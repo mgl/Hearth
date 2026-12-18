@@ -54,7 +54,9 @@ impl MediaShared {
     /// peers have time to receive the new key (no audible gap on rekey).
     pub fn set_sender(&self, s: MediaSender, delay: Option<std::time::Duration>) {
         match delay {
-            Some(d) if self.sender.lock().is_some() => *self.next_sender.lock() = Some((Instant::now() + d, s)),
+            Some(d) if self.sender.lock().is_some() => {
+                *self.next_sender.lock() = Some((Instant::now() + d, s))
+            }
             _ => {
                 *self.sender.lock() = Some(s);
                 *self.next_sender.lock() = None;
@@ -86,7 +88,9 @@ impl MediaShared {
             let Some(s) = s.as_mut() else { return false };
             s.seal(frame, scratch);
         }
-        let Some(conn) = self.net.lock().as_ref().and_then(|n| n.connection()) else { return false };
+        let Some(conn) = self.net.lock().as_ref().and_then(|n| n.connection()) else {
+            return false;
+        };
         if conn.send_datagram(Bytes::copy_from_slice(scratch)).is_ok() {
             self.frames_sent.fetch_add(1, Ordering::Relaxed);
             true
@@ -109,7 +113,11 @@ impl MediaShared {
                     // mixer not running / stalled: keep only recent audio
                     inbox.drain(..256);
                 }
-                inbox.push(IncomingFrame { sender: f.sender, counter: f.counter, payload: f.payload });
+                inbox.push(IncomingFrame {
+                    sender: f.sender,
+                    counter: f.counter,
+                    payload: f.payload,
+                });
                 drop(inbox);
                 if let Some(t) = self.mixer_thread.lock().as_ref() {
                     t.unpark();

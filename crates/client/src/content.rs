@@ -28,23 +28,49 @@ pub struct GroupState {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum DirectContent {
-    Text { id: MsgId, body: String, ts: u64 },
-    Profile { name: String },
+    Text {
+        id: MsgId,
+        body: String,
+        ts: u64,
+    },
+    Profile {
+        name: String,
+    },
     /// Full group state, only accepted from the group admin.
     GroupState(GroupState),
-    GroupLeave { group: GroupId },
+    GroupLeave {
+        group: GroupId,
+    },
     SenderKey(SenderKeyDistribution),
-    CallInvite { room: RoomId },
-    CallCancel { room: RoomId },
-    CallDecline { room: RoomId },
-    CallKey { room: RoomId, epoch: u32, key: [u8; 32] },
+    CallInvite {
+        room: RoomId,
+    },
+    CallCancel {
+        room: RoomId,
+    },
+    CallDecline {
+        room: RoomId,
+    },
+    CallKey {
+        room: RoomId,
+        epoch: u32,
+        key: [u8; 32],
+    },
     /// Voice-channel presence for a group (E2E, so the relay can't link rooms to groups).
-    VoicePresence { group: GroupId, joined: bool },
+    VoicePresence {
+        group: GroupId,
+        joined: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GroupContent {
-    Text { id: MsgId, channel: String, body: String, ts: u64 },
+    Text {
+        id: MsgId,
+        channel: String,
+        body: String,
+        ts: u64,
+    },
 }
 
 /// Messages that must not be retried forever / persisted in an outbox (real-time signalling).

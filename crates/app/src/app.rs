@@ -4,9 +4,9 @@
 //! client core; every update arrives as an event.
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FollowMode, FontWeight, Hsla,
-    KeyBinding, ListAlignment, ListState, SharedString, Stateful, Subscription, Window, actions, div, list, prelude::*,
-    px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
+    FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, SharedString, Stateful,
+    Subscription, Window, actions, div, list, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Sizable, WindowExt,
@@ -24,7 +24,10 @@ use hearth_client::*;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-actions!(hearth, [Quit, OpenProfile, AddContact, NewGroup, ConversationInfo]);
+actions!(
+    hearth,
+    [Quit, OpenProfile, AddContact, NewGroup, ConversationInfo]
+);
 
 /// Longest message the composer accepts (the protocol caps payloads anyway).
 const MAX_MESSAGE_CHARS: usize = 8000;
@@ -35,7 +38,11 @@ pub fn bind_keys(cx: &mut App) {
     // Cmd on macOS, Ctrl elsewhere.
     macro_rules! k {
         ($key:literal) => {
-            if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+            if cfg!(target_os = "macos") {
+                concat!("cmd-", $key)
+            } else {
+                concat!("ctrl-", $key)
+            }
         };
     }
     cx.bind_keys([
@@ -95,11 +102,26 @@ impl Pal {
 }
 
 enum Modal {
-    AddContact { id: Entity<InputState>, name: Entity<InputState>, error: Option<SharedString> },
-    CreateGroup { name: Entity<InputState>, selected: BTreeSet<IdentityKey> },
-    AddMembers { group: GroupId, selected: BTreeSet<IdentityKey> },
-    AddChannel { group: GroupId, name: Entity<InputState> },
-    Profile { name: Entity<InputState> },
+    AddContact {
+        id: Entity<InputState>,
+        name: Entity<InputState>,
+        error: Option<SharedString>,
+    },
+    CreateGroup {
+        name: Entity<InputState>,
+        selected: BTreeSet<IdentityKey>,
+    },
+    AddMembers {
+        group: GroupId,
+        selected: BTreeSet<IdentityKey>,
+    },
+    AddChannel {
+        group: GroupId,
+        name: Entity<InputState>,
+    },
+    Profile {
+        name: Entity<InputState>,
+    },
     ContactInfo(IdentityKey),
     GroupInfo(GroupId),
 }
@@ -142,11 +164,17 @@ fn short(id: &IdentityKey) -> String {
 }
 
 fn fmt_time(ts: u64) -> String {
-    let Ok(t) = jiff::Timestamp::from_millisecond(ts as i64) else { return String::new() };
+    let Ok(t) = jiff::Timestamp::from_millisecond(ts as i64) else {
+        return String::new();
+    };
     let tz = jiff::tz::TimeZone::system();
     let z = t.to_zoned(tz.clone());
     let today = jiff::Timestamp::now().to_zoned(tz).date();
-    if z.date() == today { z.strftime("%H:%M").to_string() } else { z.strftime("%d/%m/%Y %H:%M").to_string() }
+    if z.date() == today {
+        z.strftime("%H:%M").to_string()
+    } else {
+        z.strftime("%d/%m/%Y %H:%M").to_string()
+    }
 }
 
 fn hex(b: &[u8]) -> String {
@@ -158,7 +186,9 @@ fn icon(name: I, size: f32, color: Hsla) -> Icon {
 }
 
 fn avatar(name: &str, size: f32) -> Avatar {
-    Avatar::new().name(SharedString::from(name.to_string())).with_size(px(size))
+    Avatar::new()
+        .name(SharedString::from(name.to_string()))
+        .with_size(px(size))
 }
 
 /// Avatar with a ring that lights up while the person is speaking.
@@ -167,7 +197,11 @@ fn voice_avatar(name: &str, size: f32, speaking: bool, p: Pal) -> Div {
         .flex_none()
         .rounded_full()
         .border_2()
-        .border_color(if speaking { p.success } else { gpui::transparent_black() })
+        .border_color(if speaking {
+            p.success
+        } else {
+            gpui::transparent_black()
+        })
         .child(avatar(name, size))
 }
 
@@ -185,7 +219,11 @@ fn count_pill(n: u32, p: Pal) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(if n > 99 { "99+".to_string() } else { n.to_string() })
+        .child(if n > 99 {
+            "99+".to_string()
+        } else {
+            n.to_string()
+        })
 }
 
 fn dot(color: Hsla, size: f32) -> Div {
@@ -193,12 +231,13 @@ fn dot(color: Hsla, size: f32) -> Div {
 }
 
 fn section(label: &str, p: Pal) -> Div {
-    h_flex()
-        .px_2()
-        .pt_4()
-        .pb_1()
-        .justify_between()
-        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted_fg).child(label.to_string()))
+    h_flex().px_2().pt_4().pb_1().justify_between().child(
+        div()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.muted_fg)
+            .child(label.to_string()),
+    )
 }
 
 fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> Stateful<Div> {
@@ -211,14 +250,24 @@ fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> Stateful<Div> {
         .rounded(p.radius)
         .text_sm()
         .cursor_pointer()
-        .when(selected, |d| d.bg(p.side_active).text_color(p.side_active_fg))
-        .when(!selected, move |d| d.text_color(p.side_fg).hover(move |s| s.bg(hover)))
+        .when(selected, |d| {
+            d.bg(p.side_active).text_color(p.side_active_fg)
+        })
+        .when(!selected, move |d| {
+            d.text_color(p.side_fg).hover(move |s| s.bg(hover))
+        })
 }
 
 fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
     v_flex()
         .gap_1p5()
-        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label.to_string()))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.fg)
+                .child(label.to_string()),
+        )
         .child(body)
 }
 
@@ -314,13 +363,20 @@ impl HearthApp {
         }
         if body.chars().count() > MAX_MESSAGE_CHARS {
             window.push_notification(
-                Notification::warning(format!("Message trop long (maximum {MAX_MESSAGE_CHARS} caractères).")),
+                Notification::warning(format!(
+                    "Message trop long (maximum {MAX_MESSAGE_CHARS} caractères)."
+                )),
                 cx,
             );
             return;
         }
-        self.client.send(Command::SendText { conv, channel: self.channel.clone(), body: body.to_string() });
-        self.composer.update(cx, |s, cx| s.set_value("", window, cx));
+        self.client.send(Command::SendText {
+            conv,
+            channel: self.channel.clone(),
+            body: body.to_string(),
+        });
+        self.composer
+            .update(cx, |s, cx| s.set_value("", window, cx));
     }
 
     // ------------------------------------------------------------- events
@@ -379,7 +435,8 @@ impl HearthApp {
                 }
             }
             Event::Message(m) => {
-                let is_current = self.current == Some(m.conv) && (m.channel.is_none() || m.channel == self.channel);
+                let is_current = self.current == Some(m.conv)
+                    && (m.channel.is_none() || m.channel == self.channel);
                 if is_current {
                     let n = self.visible.len();
                     self.visible.push(m.clone());
@@ -393,10 +450,20 @@ impl HearthApp {
                 self.history.entry(m.conv).or_default().push(m);
             }
             Event::MessageStatus { conv, id, status } => {
-                if let Some(m) = self.history.get_mut(&conv).and_then(|h| h.iter_mut().rev().find(|m| m.id == id)) {
+                if let Some(m) = self
+                    .history
+                    .get_mut(&conv)
+                    .and_then(|h| h.iter_mut().rev().find(|m| m.id == id))
+                {
                     m.status = status;
                 }
-                if let Some((ix, m)) = self.visible.iter_mut().enumerate().rev().find(|(_, m)| m.id == id) {
+                if let Some((ix, m)) = self
+                    .visible
+                    .iter_mut()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, m)| m.id == id)
+                {
                     m.status = status;
                     self.list.remeasure_items(ix..ix + 1);
                 }
@@ -412,8 +479,15 @@ impl HearthApp {
                     self.levels.clear();
                 }
                 if let Some(err) = c.as_ref().and_then(|cv| cv.audio_error.as_ref()) {
-                    if self.call.as_ref().is_none_or(|old| old.audio_error.as_ref() != Some(err)) {
-                        window.push_notification(Notification::error(format!("Audio indisponible : {err}")), cx);
+                    if self
+                        .call
+                        .as_ref()
+                        .is_none_or(|old| old.audio_error.as_ref() != Some(err))
+                    {
+                        window.push_notification(
+                            Notification::error(format!("Audio indisponible : {err}")),
+                            cx,
+                        );
                     }
                 }
                 self.call = c;
@@ -428,20 +502,37 @@ impl HearthApp {
 
     fn name_of(&self, id: &IdentityKey) -> String {
         if *id == self.me {
-            return if self.display_name.is_empty() { "Moi".into() } else { self.display_name.clone() };
+            return if self.display_name.is_empty() {
+                "Moi".into()
+            } else {
+                self.display_name.clone()
+            };
         }
-        self.contacts.get(id).map(|c| c.name.clone()).unwrap_or_else(|| short(id))
+        self.contacts
+            .get(id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| short(id))
     }
 
     fn conv_title(&self, conv: &ConvId) -> String {
         match conv {
             ConvId::Direct(p) => self.name_of(p),
-            ConvId::Group(g) => self.groups.get(g).map(|g| g.name.clone()).unwrap_or_default(),
+            ConvId::Group(g) => self
+                .groups
+                .get(g)
+                .map(|g| g.name.clone())
+                .unwrap_or_default(),
         }
     }
 
     fn level_of(&self, id: &IdentityKey) -> f32 {
-        if *id == self.me { self.levels.get(&None) } else { self.levels.get(&Some(*id)) }.copied().unwrap_or(0.0)
+        if *id == self.me {
+            self.levels.get(&None)
+        } else {
+            self.levels.get(&Some(*id))
+        }
+        .copied()
+        .unwrap_or(0.0)
     }
 
     fn rebuild_visible(&mut self) {
@@ -449,7 +540,12 @@ impl HearthApp {
             Some(conv) => self
                 .history
                 .get(&conv)
-                .map(|h| h.iter().filter(|m| m.channel.is_none() || m.channel == self.channel).cloned().collect())
+                .map(|h| {
+                    h.iter()
+                        .filter(|m| m.channel.is_none() || m.channel == self.channel)
+                        .cloned()
+                        .collect()
+                })
                 .unwrap_or_default(),
             None => Vec::new(),
         };
@@ -457,7 +553,13 @@ impl HearthApp {
         self.list.scroll_to_end();
     }
 
-    fn select(&mut self, conv: Option<ConvId>, channel: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn select(
+        &mut self,
+        conv: Option<ConvId>,
+        channel: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.current = conv;
         self.channel = channel;
         if let Some(ConvId::Group(g)) = conv {
@@ -491,7 +593,12 @@ impl HearthApp {
 
     // ------------------------------------------------------------- dialogs
 
-    fn text_input(placeholder: &str, value: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+    fn text_input(
+        placeholder: &str,
+        value: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
         let placeholder = placeholder.to_string();
         cx.new(|cx| {
             let s = InputState::new(window, cx).placeholder(placeholder);
@@ -508,19 +615,45 @@ impl HearthApp {
             ModalKind::AddContact => {
                 let id = Self::text_input("Identifiant, ex. 7Hq3…", None, window, cx);
                 let name = Self::text_input("Nom à afficher", None, window, cx);
-                (Modal::AddContact { id: id.clone(), name, error: None }, Some(id))
+                (
+                    Modal::AddContact {
+                        id: id.clone(),
+                        name,
+                        error: None,
+                    },
+                    Some(id),
+                )
             }
             ModalKind::CreateGroup => {
                 let name = Self::text_input("Nom du groupe", None, window, cx);
-                (Modal::CreateGroup { name: name.clone(), selected: BTreeSet::new() }, Some(name))
+                (
+                    Modal::CreateGroup {
+                        name: name.clone(),
+                        selected: BTreeSet::new(),
+                    },
+                    Some(name),
+                )
             }
-            ModalKind::AddMembers(group) => (Modal::AddMembers { group, selected: BTreeSet::new() }, None),
+            ModalKind::AddMembers(group) => (
+                Modal::AddMembers {
+                    group,
+                    selected: BTreeSet::new(),
+                },
+                None,
+            ),
             ModalKind::AddChannel(group) => {
                 let name = Self::text_input("nouveau-salon", None, window, cx);
-                (Modal::AddChannel { group, name: name.clone() }, Some(name))
+                (
+                    Modal::AddChannel {
+                        group,
+                        name: name.clone(),
+                    },
+                    Some(name),
+                )
             }
             ModalKind::Profile => {
-                let name = Self::text_input("Votre nom", Some(self.display_name.clone()), window, cx);
+                let name =
+                    Self::text_input("Votre nom", Some(self.display_name.clone()), window, cx);
                 (Modal::Profile { name: name.clone() }, Some(name))
             }
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
@@ -536,7 +669,9 @@ impl HearthApp {
             }
             let ok_view = ok_view.clone();
             let dialog = dialog.on_ok(move |_, window, cx| {
-                ok_view.update(cx, |this, cx| this.submit_modal(window, cx)).unwrap_or(true)
+                ok_view
+                    .update(cx, |this, cx| this.submit_modal(window, cx))
+                    .unwrap_or(true)
             });
             match view.upgrade() {
                 Some(v) => v.update(cx, |this, cx| this.build_dialog(dialog, window, cx)),
@@ -554,7 +689,9 @@ impl HearthApp {
 
     /// Validate and apply the open dialog. Returns whether it should close.
     fn submit_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(modal) = self.modal.as_mut() else { return true };
+        let Some(modal) = self.modal.as_mut() else {
+            return true;
+        };
         let close = match modal {
             Modal::AddContact { id, name, error } => {
                 let raw = id.read(cx).value();
@@ -581,13 +718,19 @@ impl HearthApp {
                 if n.is_empty() {
                     false
                 } else {
-                    self.client.send(Command::CreateGroup { name: n, members: selected.iter().copied().collect() });
+                    self.client.send(Command::CreateGroup {
+                        name: n,
+                        members: selected.iter().copied().collect(),
+                    });
                     true
                 }
             }
             Modal::AddMembers { group, selected } => {
                 if !selected.is_empty() {
-                    self.client.send(Command::AddGroupMembers { group: *group, members: selected.iter().copied().collect() });
+                    self.client.send(Command::AddGroupMembers {
+                        group: *group,
+                        members: selected.iter().copied().collect(),
+                    });
                 }
                 true
             }
@@ -596,7 +739,10 @@ impl HearthApp {
                 if n.is_empty() {
                     false
                 } else {
-                    self.client.send(Command::AddChannel { group: *group, name: n });
+                    self.client.send(Command::AddChannel {
+                        group: *group,
+                        name: n,
+                    });
                     true
                 }
             }
@@ -618,28 +764,47 @@ impl HearthApp {
         close
     }
 
-    fn footer(&self, primary: Option<(&'static str, bool)>, cx: &mut Context<Self>) -> DialogFooter {
+    fn footer(
+        &self,
+        primary: Option<(&'static str, bool)>,
+        cx: &mut Context<Self>,
+    ) -> DialogFooter {
         let mut f = DialogFooter::new().child(
             Button::new("dlg-cancel")
-                .label(if primary.is_some() { "Annuler" } else { "Fermer" })
+                .label(if primary.is_some() {
+                    "Annuler"
+                } else {
+                    "Fermer"
+                })
                 .outline()
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close_modal(window, cx))),
+                .on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.close_modal(window, cx)),
+                ),
         );
         if let Some((label, danger)) = primary {
-            let b = Button::new("dlg-ok").label(label).on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                if this.submit_modal(window, cx) {
-                    window.close_dialog(cx);
-                }
-            }));
+            let b = Button::new("dlg-ok").label(label).on_click(cx.listener(
+                |this, _: &ClickEvent, window, cx| {
+                    if this.submit_modal(window, cx) {
+                        window.close_dialog(cx);
+                    }
+                },
+            ));
             f = f.child(if danger { b.danger() } else { b.primary() });
         }
         f
     }
 
-    fn build_dialog(&mut self, dialog: Dialog, _window: &mut Window, cx: &mut Context<Self>) -> Dialog {
+    fn build_dialog(
+        &mut self,
+        dialog: Dialog,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Dialog {
         let p = Pal::of(cx);
         let dialog = dialog.w(px(460.));
-        let Some(modal) = self.modal.as_ref() else { return dialog };
+        let Some(modal) = self.modal.as_ref() else {
+            return dialog;
+        };
         match modal {
             Modal::AddContact { id, name, error } => {
                 let (id, name, error) = (id.clone(), name.clone(), error.clone());
@@ -648,12 +813,9 @@ impl HearthApp {
                     .child(
                         v_flex()
                             .gap_4()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(p.muted_fg)
-                                    .child("Demandez à votre contact son identifiant Hearth et collez-le ici."),
-                            )
+                            .child(div().text_sm().text_color(p.muted_fg).child(
+                                "Demandez à votre contact son identifiant Hearth et collez-le ici.",
+                            ))
                             .child(field("Identifiant", Input::new(&id), p))
                             .child(field("Nom (visible par vous seul)", Input::new(&name), p))
                             .children(error.map(|e| div().text_sm().text_color(p.danger).child(e))),
@@ -668,14 +830,21 @@ impl HearthApp {
                         v_flex()
                             .gap_4()
                             .child(field("Nom", Input::new(&name), p))
-                            .child(field("Membres", self.contact_picker(&selected, &BTreeSet::new(), p, cx), p)),
+                            .child(field(
+                                "Membres",
+                                self.contact_picker(&selected, &BTreeSet::new(), p, cx),
+                                p,
+                            )),
                     )
                     .footer(self.footer(Some(("Créer", false)), cx))
             }
             Modal::AddMembers { group, selected } => {
                 let selected = selected.clone();
-                let existing: BTreeSet<IdentityKey> =
-                    self.groups.get(group).map(|g| g.members.iter().copied().collect()).unwrap_or_default();
+                let existing: BTreeSet<IdentityKey> = self
+                    .groups
+                    .get(group)
+                    .map(|g| g.members.iter().copied().collect())
+                    .unwrap_or_default();
                 dialog
                     .title("Ajouter des membres")
                     .child(self.contact_picker(&selected, &existing, p, cx))
@@ -721,7 +890,10 @@ impl HearthApp {
             Modal::ContactInfo(id) => {
                 let id = *id;
                 let c = self.contacts.get(&id).cloned();
-                let safety = c.as_ref().map(|c| c.safety_number.clone()).unwrap_or_default();
+                let safety = c
+                    .as_ref()
+                    .map(|c| c.safety_number.clone())
+                    .unwrap_or_default();
                 let blocks: Vec<String> = safety.split_whitespace().map(str::to_string).collect();
                 let name = self.name_of(&id);
                 dialog
@@ -783,51 +955,80 @@ impl HearthApp {
             }
             Modal::GroupInfo(g) => {
                 let g = *g;
-                let Some(group) = self.groups.get(&g).cloned() else { return dialog.title("Groupe") };
+                let Some(group) = self.groups.get(&g).cloned() else {
+                    return dialog.title("Groupe");
+                };
                 let is_admin = group.admin == self.me;
                 let mut footer = self.footer(None, cx);
                 if is_admin {
                     footer = footer
-                        .child(Button::new("add-channel").label("Nouveau salon").icon(I::Hash).outline().on_click(
-                            cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_modal(ModalKind::AddChannel(g), window, cx)
-                            }),
-                        ))
-                        .child(Button::new("add-members").label("Ajouter").icon(I::UserPlus).primary().on_click(
-                            cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_modal(ModalKind::AddMembers(g), window, cx)
-                            }),
-                        ));
+                        .child(
+                            Button::new("add-channel")
+                                .label("Nouveau salon")
+                                .icon(I::Hash)
+                                .outline()
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.open_modal(ModalKind::AddChannel(g), window, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("add-members")
+                                .label("Ajouter")
+                                .icon(I::UserPlus)
+                                .primary()
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.open_modal(ModalKind::AddMembers(g), window, cx)
+                                })),
+                        );
                 }
-                footer = footer.child(Button::new("leave-group").label("Quitter").icon(I::LogOut).danger().on_click(
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.client.send(Command::LeaveGroup(g));
-                        this.close_modal(window, cx);
-                    }),
-                ));
+                footer = footer.child(
+                    Button::new("leave-group")
+                        .label("Quitter")
+                        .icon(I::LogOut)
+                        .danger()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.client.send(Command::LeaveGroup(g));
+                            this.close_modal(window, cx);
+                        })),
+                );
                 dialog
                     .title(group.name.clone())
                     .child(
                         v_flex()
                             .gap_2()
+                            .child(div().text_sm().text_color(p.muted_fg).child(format!(
+                                "{} membres · {} salons",
+                                group.members.len(),
+                                group.channels.len()
+                            )))
                             .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(p.muted_fg)
-                                    .child(format!("{} membres · {} salons", group.members.len(), group.channels.len())),
-                            )
-                            .child(
-                                v_flex().id("members").max_h(px(320.)).overflow_y_scroll().gap_0p5().children(
-                                    group.members.iter().enumerate().map(|(i, m)| {
+                                v_flex()
+                                    .id("members")
+                                    .max_h(px(320.))
+                                    .overflow_y_scroll()
+                                    .gap_0p5()
+                                    .children(group.members.iter().enumerate().map(|(i, m)| {
                                         let m = *m;
                                         let name = self.name_of(&m);
                                         h_flex()
                                             .gap_3()
                                             .py_1()
                                             .child(avatar(&name, 28.))
-                                            .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_sm()
+                                                    .child(name),
+                                            )
                                             .when(m == group.admin, |d| {
-                                                d.child(div().text_xs().text_color(p.muted_fg).child("Administrateur"))
+                                                d.child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(p.muted_fg)
+                                                        .child("Administrateur"),
+                                                )
                                             })
                                             .when(is_admin && m != self.me, |d| {
                                                 d.child(
@@ -836,14 +1037,19 @@ impl HearthApp {
                                                         .ghost()
                                                         .small()
                                                         .tooltip("Retirer du groupe")
-                                                        .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
-                                                            this.client
-                                                                .send(Command::RemoveGroupMember { group: g, member: m })
-                                                        })),
+                                                        .on_click(cx.listener(
+                                                            move |this, _: &ClickEvent, _, _| {
+                                                                this.client.send(
+                                                                    Command::RemoveGroupMember {
+                                                                        group: g,
+                                                                        member: m,
+                                                                    },
+                                                                )
+                                                            },
+                                                        )),
                                                 )
                                             })
-                                    }),
-                                ),
+                                    })),
                             ),
                     )
                     .footer(footer)
@@ -858,15 +1064,24 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let contacts: Vec<ContactView> =
-            self.contacts.values().filter(|c| c.accepted && !exclude.contains(&c.id)).cloned().collect();
+        let contacts: Vec<ContactView> = self
+            .contacts
+            .values()
+            .filter(|c| c.accepted && !exclude.contains(&c.id))
+            .cloned()
+            .collect();
         v_flex()
             .id("picker")
             .max_h(px(260.))
             .overflow_y_scroll()
             .gap_1()
             .when(contacts.is_empty(), |d| {
-                d.child(div().text_sm().text_color(p.muted_fg).child("Aucun contact disponible."))
+                d.child(
+                    div()
+                        .text_sm()
+                        .text_color(p.muted_fg)
+                        .child("Aucun contact disponible."),
+                )
             })
             .children(contacts.into_iter().map(|c| {
                 let id = c.id;
@@ -877,8 +1092,10 @@ impl HearthApp {
                         Checkbox::new(ElementId::Name(format!("pick-{}", hex(&id)).into()))
                             .checked(selected.contains(&id))
                             .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                if let Some(Modal::CreateGroup { selected, .. } | Modal::AddMembers { selected, .. }) =
-                                    this.modal.as_mut()
+                                if let Some(
+                                    Modal::CreateGroup { selected, .. }
+                                    | Modal::AddMembers { selected, .. },
+                                ) = this.modal.as_mut()
                                 {
                                     if *checked {
                                         selected.insert(id);
@@ -911,7 +1128,12 @@ impl HearthApp {
                     .px_4()
                     .gap_2()
                     .child(icon(I::ShieldCheck, 18., p.side_fg))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.side_fg).child("Hearth")),
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.side_fg)
+                            .child("Hearth"),
+                    ),
             )
             .child(
                 v_flex()
@@ -930,7 +1152,13 @@ impl HearthApp {
 
     fn render_dm_section(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let mut contacts: Vec<ContactView> = self.contacts.values().cloned().collect();
-        let last = |c: &ContactView| self.history.get(&ConvId::Direct(c.id)).and_then(|h| h.last()).map(|m| m.ts).unwrap_or(0);
+        let last = |c: &ContactView| {
+            self.history
+                .get(&ConvId::Direct(c.id))
+                .and_then(|h| h.last())
+                .map(|m| m.ts)
+                .unwrap_or(0)
+        };
         contacts.sort_by(|a, b| last(b).cmp(&last(a)).then_with(|| a.name.cmp(&b.name)));
         let current = self.current;
         v_flex()
@@ -947,26 +1175,37 @@ impl HearthApp {
                 ),
             )
             .when(contacts.is_empty(), |d| {
-                d.child(div().px_2().py_1().text_sm().text_color(p.muted_fg).child("Aucun contact pour l'instant."))
+                d.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_sm()
+                        .text_color(p.muted_fg)
+                        .child("Aucun contact pour l'instant."),
+                )
             })
             .children(contacts.into_iter().map(|c| {
                 let id = c.id;
                 let selected = current == Some(ConvId::Direct(id));
-                nav_row(ElementId::Name(format!("c-{}", hex(&id)).into()), selected, p)
-                    .child(avatar(&c.name, 22.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(c.name.clone()),
-                    )
-                    .when(!c.accepted, |d| d.child(dot(p.warning, 7.)))
-                    .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.select(Some(ConvId::Direct(id)), None, window, cx);
-                    }))
+                nav_row(
+                    ElementId::Name(format!("c-{}", hex(&id)).into()),
+                    selected,
+                    p,
+                )
+                .child(avatar(&c.name, 22.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .child(c.name.clone()),
+                )
+                .when(!c.accepted, |d| d.child(dot(p.warning, 7.)))
+                .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.select(Some(ConvId::Direct(id)), None, window, cx);
+                }))
             }))
     }
 
@@ -979,11 +1218,20 @@ impl HearthApp {
                     .ghost()
                     .xsmall()
                     .tooltip_with_action("Nouveau groupe", &NewGroup, Some("HearthApp"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::CreateGroup, window, cx))),
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_modal(ModalKind::CreateGroup, window, cx)
+                    })),
             ),
         );
         if groups.is_empty() {
-            col = col.child(div().px_2().py_1().text_sm().text_color(p.muted_fg).child("Aucun groupe."));
+            col = col.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .text_sm()
+                    .text_color(p.muted_fg)
+                    .child("Aucun groupe."),
+            );
         }
         for g in groups {
             col = col.child(self.render_group(g, p, cx));
@@ -991,11 +1239,21 @@ impl HearthApp {
         col
     }
 
-    fn render_group(&mut self, group: GroupView, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_group(
+        &mut self,
+        group: GroupView,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let g = group.id;
         let open = !self.collapsed.contains(&g);
-        let in_voice = self.call.as_ref().is_some_and(|c| c.conv == ConvId::Group(g));
-        let current_channel = (self.current == Some(ConvId::Group(g))).then(|| self.channel.clone()).flatten();
+        let in_voice = self
+            .call
+            .as_ref()
+            .is_some_and(|c| c.conv == ConvId::Group(g));
+        let current_channel = (self.current == Some(ConvId::Group(g)))
+            .then(|| self.channel.clone())
+            .flatten();
         let hover = p.side_active.opacity(0.6);
         v_flex()
             .child(
@@ -1010,9 +1268,25 @@ impl HearthApp {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.side_fg)
                     .hover(move |s| s.bg(hover))
-                    .child(icon(if open { I::ChevronDown } else { I::ChevronRight }, 14., p.muted_fg))
-                    .child(div().flex_1().min_w_0().truncate().child(group.name.clone()))
-                    .when(!open && group.unread > 0, |d| d.child(count_pill(group.unread, p)))
+                    .child(icon(
+                        if open {
+                            I::ChevronDown
+                        } else {
+                            I::ChevronRight
+                        },
+                        14.,
+                        p.muted_fg,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(group.name.clone()),
+                    )
+                    .when(!open && group.unread > 0, |d| {
+                        d.child(count_pill(group.unread, p))
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if !this.collapsed.remove(&g) {
                             this.collapsed.insert(g);
@@ -1027,25 +1301,55 @@ impl HearthApp {
                         .children(group.channels.iter().enumerate().map(|(i, ch)| {
                             let selected = current_channel.as_ref() == Some(ch);
                             let ch2 = ch.clone();
-                            nav_row(ElementId::Name(format!("ch-{}-{i}", hex(&g)).into()), selected, p)
-                                .h(px(28.))
-                                .child(icon(I::Hash, 14., p.muted_fg))
-                                .child(div().flex_1().min_w_0().truncate().child(ch.clone()))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                    this.select(Some(ConvId::Group(g)), Some(ch2.clone()), window, cx);
-                                }))
+                            nav_row(
+                                ElementId::Name(format!("ch-{}-{i}", hex(&g)).into()),
+                                selected,
+                                p,
+                            )
+                            .h(px(28.))
+                            .child(icon(I::Hash, 14., p.muted_fg))
+                            .child(div().flex_1().min_w_0().truncate().child(ch.clone()))
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, window, cx| {
+                                    this.select(
+                                        Some(ConvId::Group(g)),
+                                        Some(ch2.clone()),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            ))
                         }))
                         .child(
-                            nav_row(ElementId::Name(format!("v-{}", hex(&g)).into()), in_voice, p)
-                                .h(px(28.))
-                                .child(icon(I::AudioLines, 14., if group.voice.is_empty() { p.muted_fg } else { p.success }))
-                                .child(div().flex_1().child("Vocal"))
-                                .when(!group.voice.is_empty(), |d| {
-                                    d.child(div().text_xs().text_color(p.muted_fg).child(group.voice.len().to_string()))
-                                })
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                            nav_row(
+                                ElementId::Name(format!("v-{}", hex(&g)).into()),
+                                in_voice,
+                                p,
+                            )
+                            .h(px(28.))
+                            .child(icon(
+                                I::AudioLines,
+                                14.,
+                                if group.voice.is_empty() {
+                                    p.muted_fg
+                                } else {
+                                    p.success
+                                },
+                            ))
+                            .child(div().flex_1().child("Vocal"))
+                            .when(!group.voice.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted_fg)
+                                        .child(group.voice.len().to_string()),
+                                )
+                            })
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, _| {
                                     this.client.send(Command::JoinVoice(g))
-                                })),
+                                },
+                            )),
                         )
                         .children(group.voice.iter().map(|m| {
                             let speaking = self.level_of(m) > SPEAKING;
@@ -1093,16 +1397,33 @@ impl HearthApp {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(status))
-                            .child(div().text_xs().text_color(p.muted_fg).truncate().child(title)),
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.fg)
+                                    .child(status),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.muted_fg)
+                                    .truncate()
+                                    .child(title),
+                            ),
                     )
                     .child(icon(I::Lock, 13., p.muted_fg)),
             )
             .when(!call.participants.is_empty(), |d| {
-                d.child(h_flex().flex_wrap().gap_1().children(call.participants.iter().map(|m| {
-                    let name = self.name_of(m);
-                    voice_avatar(&name, 24., self.level_of(m) > SPEAKING, p)
-                })))
+                d.child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(call.participants.iter().map(|m| {
+                            let name = self.name_of(m);
+                            voice_avatar(&name, 24., self.level_of(m) > SPEAKING, p)
+                        })),
+                )
             })
             .child(
                 h_flex()
@@ -1112,17 +1433,39 @@ impl HearthApp {
                             .icon(if muted { I::MicOff } else { I::Mic })
                             .small()
                             .flex_1()
-                            .tooltip(if muted { "Réactiver le micro" } else { "Couper le micro" })
-                            .with_variant(if muted { gpui_component::button::ButtonVariant::Danger } else { gpui_component::button::ButtonVariant::Secondary })
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.client.send(Command::SetMuted(!muted)))),
+                            .tooltip(if muted {
+                                "Réactiver le micro"
+                            } else {
+                                "Couper le micro"
+                            })
+                            .with_variant(if muted {
+                                gpui_component::button::ButtonVariant::Danger
+                            } else {
+                                gpui_component::button::ButtonVariant::Secondary
+                            })
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                                this.client.send(Command::SetMuted(!muted))
+                            })),
                     )
                     .child(
                         Button::new("deafen")
-                            .icon(if deafened { I::HeadphoneOff } else { I::Headphones })
+                            .icon(if deafened {
+                                I::HeadphoneOff
+                            } else {
+                                I::Headphones
+                            })
                             .small()
                             .flex_1()
-                            .tooltip(if deafened { "Réactiver le son" } else { "Couper le son" })
-                            .with_variant(if deafened { gpui_component::button::ButtonVariant::Danger } else { gpui_component::button::ButtonVariant::Secondary })
+                            .tooltip(if deafened {
+                                "Réactiver le son"
+                            } else {
+                                "Couper le son"
+                            })
+                            .with_variant(if deafened {
+                                gpui_component::button::ButtonVariant::Danger
+                            } else {
+                                gpui_component::button::ButtonVariant::Secondary
+                            })
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
                                 this.client.send(Command::SetDeafened(!deafened))
                             })),
@@ -1134,7 +1477,9 @@ impl HearthApp {
                             .flex_1()
                             .danger()
                             .tooltip("Raccrocher")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.send(Command::LeaveCall))),
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
+                                this.client.send(Command::LeaveCall)
+                            })),
                     ),
             )
     }
@@ -1143,9 +1488,13 @@ impl HearthApp {
         let (color, status) = match &self.conn {
             ConnState::Connected { rtt_ms } => (p.success, format!("En ligne · {rtt_ms} ms")),
             ConnState::Connecting { .. } => (p.warning, "Connexion…".to_string()),
-            ConnState::Offline { retry_in_ms, .. } => {
-                (p.danger, format!("Hors ligne · nouvel essai dans {} s", retry_in_ms.div_ceil(1000)))
-            }
+            ConnState::Offline { retry_in_ms, .. } => (
+                p.danger,
+                format!(
+                    "Hors ligne · nouvel essai dans {} s",
+                    retry_in_ms.div_ceil(1000)
+                ),
+            ),
         };
         let name = self.name_of(&self.me);
         let speaking = self.level_of(&self.me) > SPEAKING;
@@ -1160,14 +1509,34 @@ impl HearthApp {
                 div()
                     .relative()
                     .child(voice_avatar(&name, 30., speaking, p))
-                    .child(dot(color, 10.).absolute().bottom_0().right_0().border_2().border_color(p.side)),
+                    .child(
+                        dot(color, 10.)
+                            .absolute()
+                            .bottom_0()
+                            .right_0()
+                            .border_2()
+                            .border_color(p.side),
+                    ),
             )
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.side_fg).truncate().child(name))
-                    .child(div().text_xs().text_color(p.muted_fg).truncate().child(status)),
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.side_fg)
+                            .truncate()
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.muted_fg)
+                            .truncate()
+                            .child(status),
+                    ),
             )
             .children(matches!(self.conn, ConnState::Offline { .. }).then(|| {
                 Button::new("reconnect")
@@ -1183,7 +1552,9 @@ impl HearthApp {
                     .ghost()
                     .small()
                     .tooltip("Copier mon identifiant")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx)),
+                    ),
             )
             .child(
                 Button::new("settings")
@@ -1191,25 +1562,46 @@ impl HearthApp {
                     .ghost()
                     .small()
                     .tooltip_with_action("Profil", &OpenProfile, Some("HearthApp"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::Profile, window, cx))),
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_modal(ModalKind::Profile, window, cx)
+                    })),
             )
     }
 
     fn render_message(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = Pal::of(cx);
-        let Some(m) = self.visible.get(ix) else { return div().into_any_element() };
+        let Some(m) = self.visible.get(ix) else {
+            return div().into_any_element();
+        };
         let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
-        let grouped = prev.is_some_and(|q| q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000);
+        let grouped =
+            prev.is_some_and(|q| q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000);
         let pending = m.status == MessageStatus::Pending;
         let hover = p.muted.opacity(0.45);
         let body = h_flex()
             .items_start()
             .gap_2()
-            .child(div().flex_1().min_w_0().text_color(if pending { p.muted_fg } else { p.fg }).child(m.body.clone()))
-            .when(pending, |d| d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg))));
-        let row = h_flex().w_full().items_start().gap_3().px_5().hover(move |s| s.bg(hover));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(if pending { p.muted_fg } else { p.fg })
+                    .child(m.body.clone()),
+            )
+            .when(pending, |d| {
+                d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg)))
+            });
+        let row = h_flex()
+            .w_full()
+            .items_start()
+            .gap_3()
+            .px_5()
+            .hover(move |s| s.bg(hover));
         if grouped {
-            row.py_0p5().child(div().w(px(32.)).flex_none()).child(div().flex_1().min_w_0().child(body)).into_any_element()
+            row.py_0p5()
+                .child(div().w(px(32.)).flex_none())
+                .child(div().flex_1().min_w_0().child(body))
+                .into_any_element()
         } else {
             let name = self.name_of(&m.from);
             row.pt_3()
@@ -1223,8 +1615,16 @@ impl HearthApp {
                         .child(
                             h_flex()
                                 .gap_2()
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(name))
-                                .child(div().text_xs().text_color(p.muted_fg).child(fmt_time(m.ts))),
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.fg)
+                                        .child(name),
+                                )
+                                .child(
+                                    div().text_xs().text_color(p.muted_fg).child(fmt_time(m.ts)),
+                                ),
                         )
                         .child(body),
                 )
@@ -1233,7 +1633,9 @@ impl HearthApp {
     }
 
     fn render_main(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(conv) = self.current else { return self.render_welcome(p, cx).into_any_element() };
+        let Some(conv) = self.current else {
+            return self.render_welcome(p, cx).into_any_element();
+        };
         let offline = !matches!(self.conn, ConnState::Connected { .. });
         let header = match conv {
             ConvId::Direct(peer) => {
@@ -1246,7 +1648,12 @@ impl HearthApp {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(name),
+                            )
                             .child(
                                 h_flex()
                                     .gap_1()
@@ -1266,20 +1673,30 @@ impl HearthApp {
                             .ghost()
                             .tooltip("Appel vocal")
                             .disabled(self.call.is_some())
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.client.send(Command::StartCall(peer)))),
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                                this.client.send(Command::StartCall(peer))
+                            })),
                     )
                     .child(
                         Button::new("info")
                             .icon(I::Info)
                             .ghost()
-                            .tooltip_with_action("Détails et vérification", &ConversationInfo, Some("HearthApp"))
+                            .tooltip_with_action(
+                                "Détails et vérification",
+                                &ConversationInfo,
+                                Some("HearthApp"),
+                            )
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_modal(ModalKind::ContactInfo(peer), window, cx)
                             })),
                     )
             }
             ConvId::Group(g) => {
-                let group_name = self.groups.get(&g).map(|g| g.name.clone()).unwrap_or_default();
+                let group_name = self
+                    .groups
+                    .get(&g)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_default();
                 let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
                 h_flex()
                     .gap_3()
@@ -1288,7 +1705,12 @@ impl HearthApp {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(self.channel.clone().unwrap_or_default()))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(self.channel.clone().unwrap_or_default()),
+                            )
                             .child(
                                 h_flex()
                                     .gap_1()
@@ -1306,14 +1728,20 @@ impl HearthApp {
                                 .ghost()
                                 .small()
                                 .disabled(self.call.is_some())
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.client.send(Command::JoinVoice(g)))),
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                                    this.client.send(Command::JoinVoice(g))
+                                })),
                         )
                     })
                     .child(
                         Button::new("group-info")
                             .icon(I::Users)
                             .ghost()
-                            .tooltip_with_action("Membres et réglages", &ConversationInfo, Some("HearthApp"))
+                            .tooltip_with_action(
+                                "Membres et réglages",
+                                &ConversationInfo,
+                                Some("HearthApp"),
+                            )
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_modal(ModalKind::GroupInfo(g), window, cx)
                             })),
@@ -1326,7 +1754,15 @@ impl HearthApp {
             .min_w_0()
             .h_full()
             .bg(p.bg)
-            .child(h_flex().h(px(56.)).flex_none().px_5().border_b_1().border_color(p.border).child(header.flex_1()))
+            .child(
+                h_flex()
+                    .h(px(56.))
+                    .flex_none()
+                    .px_5()
+                    .border_b_1()
+                    .border_color(p.border)
+                    .child(header.flex_1()),
+            )
             .when(offline, |d| {
                 d.child(
                     h_flex()
@@ -1339,14 +1775,19 @@ impl HearthApp {
                         .text_xs()
                         .text_color(p.fg)
                         .child(icon(I::WifiOff, 13., p.warning))
-                        .child("Hors ligne : vos messages partiront automatiquement à la reconnexion."),
+                        .child(
+                            "Hors ligne : vos messages partiront automatiquement à la reconnexion.",
+                        ),
                 )
             })
             .child(
-                list(self.list.clone(), cx.processor(|this, ix: usize, _w, cx| this.render_message(ix, cx)))
-                    .flex_1()
-                    .w_full()
-                    .pb_3(),
+                list(
+                    self.list.clone(),
+                    cx.processor(|this, ix: usize, _w, cx| this.render_message(ix, cx)),
+                )
+                .flex_1()
+                .w_full()
+                .pb_3(),
             )
             .child(
                 div().flex_none().px_5().pb_5().child(
@@ -1362,14 +1803,22 @@ impl HearthApp {
                         .border_color(p.border)
                         .bg(p.bg)
                         .shadow_sm()
-                        .child(div().flex_1().min_w_0().py_0p5().child(Textarea::new(&self.composer).appearance(false)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .py_0p5()
+                                .child(Textarea::new(&self.composer).appearance(false)),
+                        )
                         .child(
                             Button::new("send")
                                 .icon(I::SendHorizontal)
                                 .primary()
                                 .small()
                                 .tooltip("Envoyer (Entrée) · nouvelle ligne : Maj+Entrée")
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_composer(window, cx))),
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.send_composer(window, cx)
+                                })),
                         ),
                 ),
             )
@@ -1435,54 +1884,66 @@ impl HearthApp {
         let (room, from) = *self.incoming.last()?;
         let name = self.name_of(&from);
         Some(
-            h_flex().absolute().top_4().left_0().w_full().justify_center().child(
-                h_flex()
-                    .w(px(380.))
-                    .p_3()
-                    .gap_3()
-                    .rounded(px(12.))
-                    .bg(p.popover)
-                    .border_1()
-                    .border_color(p.border)
-                    .shadow_lg()
-                    .child(voice_avatar(&name, 36., true, p))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).truncate().child(name))
-                            .child(
-                                h_flex()
-                                    .gap_1()
-                                    .text_xs()
-                                    .text_color(p.muted_fg)
-                                    .child(icon(I::PhoneIncoming, 12., p.muted_fg))
-                                    .child("Appel entrant"),
-                            ),
-                    )
-                    .child(
-                        Button::new("decline")
-                            .icon(I::PhoneOff)
-                            .danger()
-                            .tooltip("Refuser")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.client.send(Command::DeclineCall(room));
-                                this.incoming.retain(|(r, _)| *r != room);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("accept")
-                            .icon(I::Phone)
-                            .success()
-                            .tooltip("Répondre")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.client.send(Command::AcceptCall(room));
-                                this.incoming.retain(|(r, _)| *r != room);
-                                cx.notify();
-                            })),
-                    ),
-            ),
+            h_flex()
+                .absolute()
+                .top_4()
+                .left_0()
+                .w_full()
+                .justify_center()
+                .child(
+                    h_flex()
+                        .w(px(380.))
+                        .p_3()
+                        .gap_3()
+                        .rounded(px(12.))
+                        .bg(p.popover)
+                        .border_1()
+                        .border_color(p.border)
+                        .shadow_lg()
+                        .child(voice_avatar(&name, 36., true, p))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.fg)
+                                        .truncate()
+                                        .child(name),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1()
+                                        .text_xs()
+                                        .text_color(p.muted_fg)
+                                        .child(icon(I::PhoneIncoming, 12., p.muted_fg))
+                                        .child("Appel entrant"),
+                                ),
+                        )
+                        .child(
+                            Button::new("decline")
+                                .icon(I::PhoneOff)
+                                .danger()
+                                .tooltip("Refuser")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.client.send(Command::DeclineCall(room));
+                                    this.incoming.retain(|(r, _)| *r != room);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("accept")
+                                .icon(I::Phone)
+                                .success()
+                                .tooltip("Répondre")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.client.send(Command::AcceptCall(room));
+                                    this.incoming.retain(|(r, _)| *r != room);
+                                    cx.notify();
+                                })),
+                        ),
+                ),
         )
     }
 }
@@ -1494,14 +1955,24 @@ impl Render for HearthApp {
         h_flex()
             .key_context("HearthApp")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &OpenProfile, window, cx| this.open_modal(ModalKind::Profile, window, cx)))
-            .on_action(cx.listener(|this, _: &AddContact, window, cx| this.open_modal(ModalKind::AddContact, window, cx)))
-            .on_action(cx.listener(|this, _: &NewGroup, window, cx| this.open_modal(ModalKind::CreateGroup, window, cx)))
-            .on_action(cx.listener(|this, _: &ConversationInfo, window, cx| match this.current {
-                Some(ConvId::Direct(p)) => this.open_modal(ModalKind::ContactInfo(p), window, cx),
-                Some(ConvId::Group(g)) => this.open_modal(ModalKind::GroupInfo(g), window, cx),
-                None => {}
+            .on_action(cx.listener(|this, _: &OpenProfile, window, cx| {
+                this.open_modal(ModalKind::Profile, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &AddContact, window, cx| {
+                this.open_modal(ModalKind::AddContact, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NewGroup, window, cx| {
+                this.open_modal(ModalKind::CreateGroup, window, cx)
+            }))
+            .on_action(cx.listener(
+                |this, _: &ConversationInfo, window, cx| match this.current {
+                    Some(ConvId::Direct(p)) => {
+                        this.open_modal(ModalKind::ContactInfo(p), window, cx)
+                    }
+                    Some(ConvId::Group(g)) => this.open_modal(ModalKind::GroupInfo(g), window, cx),
+                    None => {}
+                },
+            ))
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 this.shutdown();
                 cx.quit();

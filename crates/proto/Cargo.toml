@@ -9,4 +9,8 @@ serde.workspace = true
 serde-big-array.workspace = true
 postcard.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { version = "1.54", default-features = false, features = ["io-util"] }
+web-time = "1.1"
+
+[dev-dependencies]
+tokio = { version = "1.54", features = ["io-util", "macros", "rt"] }

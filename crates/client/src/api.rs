@@ -28,22 +28,46 @@ pub struct ClientConfig {
 
 impl ClientConfig {
     pub fn default_data_dir() -> PathBuf {
-        dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("hearth")
+        dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("hearth")
     }
 }
 
 #[derive(Debug, Clone)]
 pub enum Command {
     SetDisplayName(String),
-    AddContact { id: IdentityKey, name: String },
-    RenameContact { id: IdentityKey, name: String },
+    AddContact {
+        id: IdentityKey,
+        name: String,
+    },
+    RenameContact {
+        id: IdentityKey,
+        name: String,
+    },
     RemoveContact(IdentityKey),
     /// `channel` is used for group conversations (defaults to the first channel).
-    SendText { conv: ConvId, channel: Option<String>, body: String },
-    CreateGroup { name: String, members: Vec<IdentityKey> },
-    AddGroupMembers { group: GroupId, members: Vec<IdentityKey> },
-    RemoveGroupMember { group: GroupId, member: IdentityKey },
-    AddChannel { group: GroupId, name: String },
+    SendText {
+        conv: ConvId,
+        channel: Option<String>,
+        body: String,
+    },
+    CreateGroup {
+        name: String,
+        members: Vec<IdentityKey>,
+    },
+    AddGroupMembers {
+        group: GroupId,
+        members: Vec<IdentityKey>,
+    },
+    RemoveGroupMember {
+        group: GroupId,
+        member: IdentityKey,
+    },
+    AddChannel {
+        group: GroupId,
+        name: String,
+    },
     LeaveGroup(GroupId),
     MarkRead(ConvId),
     /// 1:1 call (rings the peer).
@@ -142,15 +166,26 @@ pub struct Snapshot {
 pub enum Event {
     Ready(Box<Snapshot>),
     Connection(ConnState),
-    Profile { display_name: String },
+    Profile {
+        display_name: String,
+    },
     Contact(ContactView),
     ContactRemoved(IdentityKey),
     Group(GroupView),
     GroupRemoved(GroupId),
     Message(MessageView),
-    MessageStatus { conv: ConvId, id: MsgId, status: MessageStatus },
-    IncomingCall { room: RoomId, from: IdentityKey },
-    IncomingCallCancelled { room: RoomId },
+    MessageStatus {
+        conv: ConvId,
+        id: MsgId,
+        status: MessageStatus,
+    },
+    IncomingCall {
+        room: RoomId,
+        from: IdentityKey,
+    },
+    IncomingCallCancelled {
+        room: RoomId,
+    },
     Call(Option<CallView>),
     /// Smoothed audio levels 0..1 (`None` = local microphone).
     Levels(Vec<(Option<IdentityKey>, f32)>),

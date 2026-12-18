@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 pub struct Member {
     pub conn_id: u64,
     pub identity: IdentityKey,
-    pub conn: quinn::Connection,
+    pub conn: web_transport_quinn::Session,
     pub tx: mpsc::Sender<ServerMsg>,
 }
 
@@ -34,7 +34,10 @@ impl Room {
         let members = self.members.read();
         let peers: Vec<IdentityKey> = members.iter().map(|m| m.identity).collect();
         for m in members.iter() {
-            let _ = m.tx.try_send(ServerMsg::RoomPeers { room: self.id, peers: peers.clone() });
+            let _ = m.tx.try_send(ServerMsg::RoomPeers {
+                room: self.id,
+                peers: peers.clone(),
+            });
         }
     }
 }
@@ -50,7 +53,12 @@ impl Rooms {
             let mut rooms = self.rooms.lock();
             let room = rooms
                 .entry(id)
-                .or_insert_with(|| Arc::new(Room { id, members: RwLock::new(Vec::new()) }))
+                .or_insert_with(|| {
+                    Arc::new(Room {
+                        id,
+                        members: RwLock::new(Vec::new()),
+                    })
+                })
                 .clone();
             let mut members = room.members.write();
             members.retain(|m| m.identity != member.identity);
@@ -73,7 +81,10 @@ impl Rooms {
         };
         if empty {
             let mut rooms = self.rooms.lock();
-            if rooms.get(&room.id).is_some_and(|r| Arc::ptr_eq(r, room) && r.members.read().is_empty()) {
+            if rooms
+                .get(&room.id)
+                .is_some_and(|r| Arc::ptr_eq(r, room) && r.members.read().is_empty())
+            {
                 rooms.remove(&room.id);
             }
         } else {

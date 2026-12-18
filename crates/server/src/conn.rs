@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::mpsc;
+use web_transport_quinn::{RecvStream, SendStream, Session};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -38,41 +39,136 @@ pub fn ip_release(shared: &Shared, ip: IpAddr) {
 
 pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection) {
     let remote = conn.remote_address();
-    match run(shared, conn.clone()).await {
+    let web = conn
+        .handshake_data()
+        .and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
+        .and_then(|d| d.protocol)
+        .is_some_and(|p| p == WEB_ALPN);
+    let session = if web {
+        match tokio::time::timeout(HELLO_TIMEOUT, accept_web(conn.clone())).await {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => {
+                tracing::debug!(%remote, "webtransport handshake failed: {e:#}");
+                conn.close(1u32.into(), b"bad request");
+                return;
+            }
+            Err(_) => {
+                conn.close(1u32.into(), b"timeout");
+                return;
+            }
+        }
+    } else {
+        Session::raw(conn)
+    };
+    match run(shared, session.clone(), web).await {
         Ok(()) => tracing::debug!(%remote, "connection closed"),
         Err(e) => {
             tracing::debug!(%remote, "connection error: {e:#}");
-            conn.close(1u32.into(), b"protocol error");
+            session.close(1, b"protocol error");
         }
     }
 }
 
+/// HTTP/3 + WebTransport handshake of a browser session.
+async fn accept_web(conn: quinn::Connection) -> anyhow::Result<Session> {
+    let request = web_transport_quinn::Request::accept(conn).await?;
+    if request.url.path() != WEB_PATH {
+        let path = request.url.path().to_owned();
+        request.reject(http::StatusCode::NOT_FOUND).await?;
+        anyhow::bail!("unknown path {path}");
+    }
+    Ok(request.ok().await?)
+}
+
 fn verify_hello(conn: &quinn::Connection, identity: &IdentityKey, sig: &[u8; 64]) -> bool {
     let mut binding = [0u8; 32];
-    if conn.export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, b"").is_err() {
+    if conn
+        .export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, b"")
+        .is_err()
+    {
         return false;
     }
     verify(identity, &[AUTH_SIGN_CONTEXT, &binding].concat(), sig).is_ok()
 }
 
-async fn run(shared: Arc<Shared>, conn: quinn::Connection) -> anyhow::Result<()> {
-    let (mut send, mut recv) = tokio::time::timeout(HELLO_TIMEOUT, conn.accept_bi()).await??;
-    let mut scratch = Vec::new();
-    let hello: Option<ClientMsg> = tokio::time::timeout(HELLO_TIMEOUT, read_frame(&mut recv, &mut scratch)).await??;
-    let identity = match hello {
-        Some(ClientMsg::Hello { version, identity, sig }) => {
-            if version != PROTOCOL_VERSION {
-                write_frame(&mut send, &ServerMsg::Error { req: 0, code: ErrorCode::VersionMismatch }).await?;
-                anyhow::bail!("version mismatch");
-            }
-            if !verify_hello(&conn, &identity, &sig) {
-                write_frame(&mut send, &ServerMsg::Error { req: 0, code: ErrorCode::AuthFailed }).await?;
-                anyhow::bail!("auth failed");
-            }
-            identity
+/// Authenticate the connection: TLS-exporter-bound signature for native clients,
+/// nonce challenge bound to the relay's certificate or name for browsers.
+async fn authenticate(
+    shared: &Shared,
+    conn: &Session,
+    web: bool,
+    send: &mut SendStream,
+    recv: &mut RecvStream,
+    scratch: &mut Vec<u8>,
+) -> anyhow::Result<IdentityKey> {
+    let mut first: Option<ClientMsg> = read_frame(recv, scratch).await?;
+    let mut nonce = None;
+    if web && matches!(first, Some(ClientMsg::Challenge)) {
+        let mut n = [0u8; 32];
+        aws_lc_rs::rand::fill(&mut n).map_err(|_| anyhow::anyhow!("rng"))?;
+        write_frame(send, &ServerMsg::Challenge { nonce: n }).await?;
+        nonce = Some(n);
+        first = read_frame(recv, scratch).await?;
+    }
+    let (version, identity, ok) = match (first, web, nonce) {
+        (
+            Some(ClientMsg::Hello {
+                version,
+                identity,
+                sig,
+            }),
+            false,
+            _,
+        ) => (version, identity, verify_hello(conn, &identity, &sig)),
+        (
+            Some(ClientMsg::WebHello {
+                version,
+                identity,
+                binding,
+                sig,
+            }),
+            true,
+            Some(n),
+        ) => {
+            let ok = shared.certs.binding_ok(&binding)
+                && verify(&identity, &web_auth_message(&n, &binding), &sig).is_ok();
+            (version, identity, ok)
         }
         _ => anyhow::bail!("expected hello"),
     };
+    if version != PROTOCOL_VERSION {
+        write_frame(
+            send,
+            &ServerMsg::Error {
+                req: 0,
+                code: ErrorCode::VersionMismatch,
+            },
+        )
+        .await?;
+        anyhow::bail!("version mismatch");
+    }
+    if !ok {
+        write_frame(
+            send,
+            &ServerMsg::Error {
+                req: 0,
+                code: ErrorCode::AuthFailed,
+            },
+        )
+        .await?;
+        anyhow::bail!("auth failed");
+    }
+    Ok(identity)
+}
+
+async fn run(shared: Arc<Shared>, conn: Session, web: bool) -> anyhow::Result<()> {
+    let (mut send, mut recv) = tokio::time::timeout(HELLO_TIMEOUT, conn.accept_bi()).await??;
+    let mut scratch = Vec::new();
+    let identity = tokio::time::timeout(
+        HELLO_TIMEOUT,
+        authenticate(&shared, &conn, web, &mut send, &mut recv, &mut scratch),
+    )
+    .await??;
 
     let conn_id = shared.next_conn_id.fetch_add(1, Ordering::Relaxed);
     let (tx, mut rx) = mpsc::channel::<ServerMsg>(OUTBOX);
@@ -88,22 +184,43 @@ async fn run(shared: Arc<Shared>, conn: quinn::Connection) -> anyhow::Result<()>
     });
 
     // register (replacing any previous connection of the same identity)
-    let previous = shared.online.lock().insert(identity, Online { conn_id, tx: tx.clone(), conn: conn.clone() });
+    let previous = shared.online.lock().insert(
+        identity,
+        Online {
+            conn_id,
+            tx: tx.clone(),
+            conn: conn.clone(),
+        },
+    );
     if let Some(prev) = previous {
         let _ = prev.tx.try_send(ServerMsg::Replaced);
         let c = prev.conn.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(200)).await;
-            c.close(2u32.into(), b"replaced");
+            c.close(2, b"replaced");
         });
     }
 
     let (pending, otk, has_bundle) = {
         let mut st = shared.store.lock();
         st.touch(&identity, now_millis());
-        (st.pending(&identity), st.one_time_count(&identity) as u32, st.has_bundle(&identity))
+        (
+            st.pending(&identity),
+            st.one_time_count(&identity) as u32,
+            st.has_bundle(&identity),
+        )
     };
-    tx.send(ServerMsg::Welcome { one_time_remaining: otk, has_bundle }).await?;
+    tx.send(ServerMsg::Welcome {
+        one_time_remaining: otk,
+        has_bundle,
+    })
+    .await?;
+    if web {
+        let hashes = shared.certs.web_hashes();
+        if !hashes.is_empty() {
+            tx.send(ServerMsg::WebCerts { hashes }).await?;
+        }
+    }
     for m in pending {
         tx.send(m).await?;
     }
@@ -148,11 +265,11 @@ async fn run(shared: Arc<Shared>, conn: quinn::Connection) -> anyhow::Result<()>
 
 async fn control_loop(
     shared: &Arc<Shared>,
-    conn: &quinn::Connection,
+    conn: &Session,
     me: IdentityKey,
     conn_id: u64,
     tx: &mpsc::Sender<ServerMsg>,
-    recv: &mut quinn::RecvStream,
+    recv: &mut RecvStream,
     room: &Arc<Mutex<Option<Arc<Room>>>>,
 ) -> anyhow::Result<()> {
     let mut frames = TokenBucket::new(CONTROL_RATE.0, CONTROL_RATE.1);
@@ -163,28 +280,62 @@ async fn control_loop(
             return Ok(());
         };
         if !frames.take(1.0) {
-            reply(tx, ServerMsg::Error { req: 0, code: ErrorCode::RateLimited })?;
+            reply(
+                tx,
+                ServerMsg::Error {
+                    req: 0,
+                    code: ErrorCode::RateLimited,
+                },
+            )?;
             continue;
         }
         match msg {
-            ClientMsg::Hello { .. } => anyhow::bail!("duplicate hello"),
+            ClientMsg::Hello { .. } | ClientMsg::WebHello { .. } | ClientMsg::Challenge => {
+                anyhow::bail!("duplicate hello")
+            }
             ClientMsg::Ping { t } => reply(tx, ServerMsg::Pong { t })?,
-            ClientMsg::PublishBundle { identity_x, identity_x_sig, signed_prekey } => {
-                let spk_msg = [b"hearth-signed-prekey-v1".as_slice(), &signed_prekey.id.to_be_bytes(), &signed_prekey.key].concat();
+            ClientMsg::PublishBundle {
+                identity_x,
+                identity_x_sig,
+                signed_prekey,
+            } => {
+                let spk_msg = [
+                    b"hearth-signed-prekey-v1".as_slice(),
+                    &signed_prekey.id.to_be_bytes(),
+                    &signed_prekey.key,
+                ]
+                .concat();
                 if verify_identity_x(&me, &identity_x, &identity_x_sig).is_err()
                     || verify(&me, &spk_msg, &signed_prekey.sig).is_err()
                 {
-                    reply(tx, ServerMsg::Error { req: 0, code: ErrorCode::BadRequest })?;
+                    reply(
+                        tx,
+                        ServerMsg::Error {
+                            req: 0,
+                            code: ErrorCode::BadRequest,
+                        },
+                    )?;
                     continue;
                 }
                 shared.store.lock().publish_bundle(
                     me,
-                    StoredBundle { identity_x, identity_x_sig, spk: signed_prekey, last_seen: now_millis() },
+                    StoredBundle {
+                        identity_x,
+                        identity_x_sig,
+                        spk: signed_prekey,
+                        last_seen: now_millis(),
+                    },
                 );
             }
             ClientMsg::UploadOneTime { keys } => {
                 if keys.len() > MAX_ONE_TIME_PREKEYS {
-                    reply(tx, ServerMsg::Error { req: 0, code: ErrorCode::TooLarge })?;
+                    reply(
+                        tx,
+                        ServerMsg::Error {
+                            req: 0,
+                            code: ErrorCode::TooLarge,
+                        },
+                    )?;
                     continue;
                 }
                 shared.store.lock().upload_one_time(me, keys);
@@ -193,18 +344,32 @@ async fn control_loop(
                 let (bundle, remaining) = shared.store.lock().fetch_bundle(&identity);
                 if bundle.is_some() && remaining < OTK_LOW_WATERMARK {
                     if let Some(o) = shared.online.lock().get(&identity) {
-                        let _ = o.tx.try_send(ServerMsg::OneTimeLow { remaining: remaining as u32 });
+                        let _ = o.tx.try_send(ServerMsg::OneTimeLow {
+                            remaining: remaining as u32,
+                        });
                     }
                 }
                 reply(tx, ServerMsg::Bundle { req, bundle })?;
             }
             ClientMsg::Send { req, to, payload } => {
                 if payload.len() > MAX_PAYLOAD || to.len() > MAX_RECIPIENTS || to.is_empty() {
-                    reply(tx, ServerMsg::Error { req, code: ErrorCode::TooLarge })?;
+                    reply(
+                        tx,
+                        ServerMsg::Error {
+                            req,
+                            code: ErrorCode::TooLarge,
+                        },
+                    )?;
                     continue;
                 }
                 if !bytes.take((payload.len() * to.len()) as f64) {
-                    reply(tx, ServerMsg::Error { req, code: ErrorCode::RateLimited })?;
+                    reply(
+                        tx,
+                        ServerMsg::Error {
+                            req,
+                            code: ErrorCode::RateLimited,
+                        },
+                    )?;
                     continue;
                 }
                 let ts = now_millis();
@@ -229,14 +394,21 @@ async fn control_loop(
                         if let Some(o) = online.get(&r) {
                             if o.tx.try_send(m).is_err() {
                                 // stuck reader: drop it, the message stays queued
-                                o.conn.close(3u32.into(), b"backpressure");
+                                o.conn.close(3, b"backpressure");
                             }
                         }
                     }
                 }
                 reply(
                     tx,
-                    if failed { ServerMsg::Error { req, code: ErrorCode::QueueFull } } else { ServerMsg::Sent { req } },
+                    if failed {
+                        ServerMsg::Error {
+                            req,
+                            code: ErrorCode::QueueFull,
+                        }
+                    } else {
+                        ServerMsg::Sent { req }
+                    },
                 )?;
             }
             ClientMsg::Ack { ids } => {
@@ -248,10 +420,21 @@ async fn control_loop(
                 if let Some(old) = room.lock().take() {
                     shared.rooms.leave(&old, conn_id);
                 }
-                let member = Member { conn_id, identity: me, conn: conn.clone(), tx: tx.clone() };
+                let member = Member {
+                    conn_id,
+                    identity: me,
+                    conn: conn.clone(),
+                    tx: tx.clone(),
+                };
                 match shared.rooms.join(id, member) {
                     Some(r) => *room.lock() = Some(r),
-                    None => reply(tx, ServerMsg::Error { req: 0, code: ErrorCode::RoomFull })?,
+                    None => reply(
+                        tx,
+                        ServerMsg::Error {
+                            req: 0,
+                            code: ErrorCode::RoomFull,
+                        },
+                    )?,
                 }
             }
             ClientMsg::LeaveRoom => {

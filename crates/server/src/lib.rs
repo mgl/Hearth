@@ -21,7 +21,7 @@ use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 
-pub use tls::cert_fingerprint;
+pub use tls::{WebPki, cert_fingerprint, hex};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -30,6 +30,9 @@ pub struct Config {
     pub data_dir: Option<PathBuf>,
     pub max_connections: usize,
     pub max_connections_per_ip: usize,
+    /// CA-issued certificate for browsers. `None`: rotating short-lived
+    /// self-signed certificates pinned by hash.
+    pub web: Option<WebPki>,
 }
 
 impl Default for Config {
@@ -39,6 +42,7 @@ impl Default for Config {
             data_dir: None,
             max_connections: 50_000,
             max_connections_per_ip: 32,
+            web: None,
         }
     }
 }
@@ -46,7 +50,7 @@ impl Default for Config {
 pub(crate) struct Online {
     pub conn_id: u64,
     pub tx: mpsc::Sender<hearth_proto::ServerMsg>,
-    pub conn: quinn::Connection,
+    pub conn: web_transport_quinn::Session,
 }
 
 pub(crate) struct Shared {
@@ -56,6 +60,7 @@ pub(crate) struct Shared {
     pub per_ip: Mutex<HashMap<std::net::IpAddr, usize>>,
     pub next_conn_id: AtomicU64,
     pub config: Config,
+    pub certs: Arc<tls::Certs>,
 }
 
 pub struct ServerHandle {
@@ -67,6 +72,12 @@ pub struct ServerHandle {
 }
 
 impl ServerHandle {
+    /// SHA-256 hashes of the browser certificates to pin (current, next).
+    /// Empty when a CA certificate is configured.
+    pub fn web_hashes(&self) -> Vec<[u8; 32]> {
+        self.shared.certs.web_hashes()
+    }
+
     /// Graceful shutdown: close connections, persist state.
     pub async fn shutdown(self) {
         self.endpoint.close(0u32.into(), b"server shutdown");
@@ -85,8 +96,9 @@ impl ServerHandle {
 
 pub async fn start(config: Config) -> Result<ServerHandle> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let (cert_der, key_der) = tls::load_or_create(config.data_dir.as_deref())?;
-    let server_config = tls::server_config(cert_der.clone(), key_der)?;
+    let certs = tls::Certs::new(config.data_dir.as_deref(), config.web.as_ref())?;
+    let cert_der = certs.native_der.clone();
+    let server_config = tls::server_config(certs.clone())?;
     let endpoint = quinn::Endpoint::server(server_config, config.listen).context("bind")?;
     let addr = endpoint.local_addr()?;
 
@@ -105,6 +117,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         per_ip: Mutex::new(HashMap::new()),
         next_conn_id: AtomicU64::new(1),
         config: config.clone(),
+        certs,
     });
 
     let mut tasks = Vec::new();
@@ -143,6 +156,9 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
             let mut tick = tokio::time::interval(Duration::from_secs(15));
             loop {
                 tick.tick().await;
+                if let Err(e) = shared.certs.rotate() {
+                    tracing::error!("browser certificate rotation failed: {e:#}");
+                }
                 let snapshot = {
                     let mut st = shared.store.lock();
                     st.expire(hearth_proto::now_millis());
@@ -156,6 +172,22 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
             }
         }));
     }
-    tracing::info!("listening on {addr}, certificate SHA-256 {}", cert_fingerprint(&cert_der));
-    Ok(ServerHandle { addr, cert_der, endpoint, shared, tasks })
+    tracing::info!(
+        "listening on {addr}, certificate SHA-256 {}",
+        cert_fingerprint(&cert_der)
+    );
+    let web = shared.certs.web_hashes();
+    if !web.is_empty() {
+        tracing::info!(
+            "browser certificate hashes: {}",
+            web.iter().map(|h| hex(h)).collect::<Vec<_>>().join(",")
+        );
+    }
+    Ok(ServerHandle {
+        addr,
+        cert_der,
+        endpoint,
+        shared,
+        tasks,
+    })
 }

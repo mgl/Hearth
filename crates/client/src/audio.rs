@@ -45,11 +45,11 @@ impl AudioEngine {
 #[cfg(feature = "audio")]
 mod imp {
     use super::*;
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use crate::codec;
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SizedSample};
-    use opusic_sys as ffi;
     use hearth_proto::IdentityKey;
+    use opusic_sys as ffi;
     use std::collections::{BTreeMap, HashMap};
     use std::time::{Duration, Instant};
 
@@ -62,7 +62,11 @@ mod imp {
 
     impl Resampler {
         fn new(from: u32, to: u32) -> Option<Self> {
-            (from != to).then(|| Self { step: from as f64 / to as f64, pos: 0.0, prev: 0.0 })
+            (from != to).then(|| Self {
+                step: from as f64 / to as f64,
+                pos: 0.0,
+                prev: 0.0,
+            })
         }
         fn process(&mut self, x: f32, mut out: impl FnMut(f32)) {
             // emit every output sample whose position falls in [prev, x)
@@ -81,15 +85,20 @@ mod imp {
     ) -> cpal::SupportedStreamConfig {
         let mut best: Option<cpal::SupportedStreamConfig> = None;
         for r in ranges {
-            let fmt_ok = matches!(r.sample_format(), cpal::SampleFormat::F32 | cpal::SampleFormat::I16);
+            let fmt_ok = matches!(
+                r.sample_format(),
+                cpal::SampleFormat::F32 | cpal::SampleFormat::I16
+            );
             if fmt_ok && r.min_sample_rate() <= RATE && r.max_sample_rate() >= RATE {
                 let c = r.with_sample_rate(RATE);
                 let better = match &best {
                     None => true,
                     // prefer f32 and fewer channels
                     Some(b) => {
-                        (c.sample_format() == cpal::SampleFormat::F32 && b.sample_format() != cpal::SampleFormat::F32)
-                            || (c.sample_format() == b.sample_format() && c.channels() < b.channels())
+                        (c.sample_format() == cpal::SampleFormat::F32
+                            && b.sample_format() != cpal::SampleFormat::F32)
+                            || (c.sample_format() == b.sample_format()
+                                && c.channels() < b.channels())
                     }
                 };
                 if better {
@@ -197,7 +206,10 @@ mod imp {
     }
 
     impl AudioEngine {
-        pub fn start(media: Arc<MediaShared>, events: async_channel::Sender<Event>) -> Result<Self> {
+        pub fn start(
+            media: Arc<MediaShared>,
+            events: async_channel::Sender<Event>,
+        ) -> Result<Self> {
             let stop = Arc::new(AtomicBool::new(false));
             let (cap_prod, cap_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
             let (out_prod, out_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
@@ -221,40 +233,63 @@ mod imp {
             let io = {
                 let stop = stop.clone();
                 let (enc_t, mix_t) = (enc.thread().clone(), mix.thread().clone());
-                std::thread::Builder::new().name("hearth-audio-io".into()).spawn(move || {
-                    let r = (|| -> Result<(cpal::Stream, cpal::Stream)> {
-                        let host = cpal::default_host();
-                        let idev = host.default_input_device().ok_or_else(|| anyhow!("no microphone found"))?;
-                        let odev = host.default_output_device().ok_or_else(|| anyhow!("no audio output found"))?;
-                        let ic = pick_config(idev.supported_input_configs()?, idev.default_input_config()?);
-                        let oc = pick_config(odev.supported_output_configs()?, odev.default_output_config()?);
-                        let istream = match ic.sample_format() {
-                            cpal::SampleFormat::I16 => build_input::<i16>(&idev, stream_config(&ic), cap_prod, enc_t)?,
-                            _ => build_input::<f32>(&idev, stream_config(&ic), cap_prod, enc_t)?,
-                        };
-                        let ostream = match oc.sample_format() {
-                            cpal::SampleFormat::I16 => build_output::<i16>(&odev, stream_config(&oc), out_cons, mix_t)?,
-                            _ => build_output::<f32>(&odev, stream_config(&oc), out_cons, mix_t)?,
-                        };
-                        istream.play()?;
-                        ostream.play()?;
-                        Ok((istream, ostream))
-                    })();
-                    match r {
-                        Ok(streams) => {
-                            let _ = ready_tx.send(Ok(()));
-                            while !stop.load(Ordering::Acquire) {
-                                std::thread::park_timeout(Duration::from_millis(250));
+                std::thread::Builder::new()
+                    .name("hearth-audio-io".into())
+                    .spawn(move || {
+                        let r = (|| -> Result<(cpal::Stream, cpal::Stream)> {
+                            let host = cpal::default_host();
+                            let idev = host
+                                .default_input_device()
+                                .ok_or_else(|| anyhow!("no microphone found"))?;
+                            let odev = host
+                                .default_output_device()
+                                .ok_or_else(|| anyhow!("no audio output found"))?;
+                            let ic = pick_config(
+                                idev.supported_input_configs()?,
+                                idev.default_input_config()?,
+                            );
+                            let oc = pick_config(
+                                odev.supported_output_configs()?,
+                                odev.default_output_config()?,
+                            );
+                            let istream = match ic.sample_format() {
+                                cpal::SampleFormat::I16 => {
+                                    build_input::<i16>(&idev, stream_config(&ic), cap_prod, enc_t)?
+                                }
+                                _ => {
+                                    build_input::<f32>(&idev, stream_config(&ic), cap_prod, enc_t)?
+                                }
+                            };
+                            let ostream = match oc.sample_format() {
+                                cpal::SampleFormat::I16 => {
+                                    build_output::<i16>(&odev, stream_config(&oc), out_cons, mix_t)?
+                                }
+                                _ => {
+                                    build_output::<f32>(&odev, stream_config(&oc), out_cons, mix_t)?
+                                }
+                            };
+                            istream.play()?;
+                            ostream.play()?;
+                            Ok((istream, ostream))
+                        })();
+                        match r {
+                            Ok(streams) => {
+                                let _ = ready_tx.send(Ok(()));
+                                while !stop.load(Ordering::Acquire) {
+                                    std::thread::park_timeout(Duration::from_millis(250));
+                                }
+                                drop(streams);
                             }
-                            drop(streams);
+                            Err(e) => {
+                                let _ = ready_tx.send(Err(format!("{e:#}")));
+                            }
                         }
-                        Err(e) => {
-                            let _ = ready_tx.send(Err(format!("{e:#}")));
-                        }
-                    }
-                })?
+                    })?
             };
-            let engine = AudioEngine { stop, threads: vec![enc, mix, io] };
+            let engine = AudioEngine {
+                stop,
+                threads: vec![enc, mix, io],
+            };
             match ready_rx.recv_timeout(Duration::from_secs(5)) {
                 Ok(Ok(())) => Ok(engine),
                 Ok(Err(e)) => Err(anyhow!(e)),
@@ -280,7 +315,11 @@ mod imp {
         (5 + rx_loss_pct as i32 * 3 / 2).clamp(5, 30)
     }
 
-    fn encoder_thread(media: Arc<MediaShared>, stop: Arc<AtomicBool>, mut cons: rtrb::Consumer<f32>) {
+    fn encoder_thread(
+        media: Arc<MediaShared>,
+        stop: Arc<AtomicBool>,
+        mut cons: rtrb::Consumer<f32>,
+    ) {
         let mut enc = match codec::Encoder::new_voip(RATE as i32) {
             Ok(e) => e,
             Err(e) => {
@@ -314,14 +353,19 @@ mod imp {
                 std::thread::park_timeout(Duration::from_millis(20));
                 continue;
             }
-            let Ok(chunk) = cons.read_chunk(FRAME) else { continue };
+            let Ok(chunk) = cons.read_chunk(FRAME) else {
+                continue;
+            };
             let (a, b) = chunk.as_slices();
             pcm[..a.len()].copy_from_slice(a);
             pcm[a.len()..].copy_from_slice(b);
             chunk.commit_all();
             let muted = media.muted.load(Ordering::Relaxed);
             level = level * 0.6 + rms(&pcm) * 0.4;
-            media.mic_level.store(if muted { 0f32 } else { level }.to_bits(), Ordering::Relaxed);
+            media.mic_level.store(
+                if muted { 0f32 } else { level }.to_bits(),
+                Ordering::Relaxed,
+            );
             if muted || !media.active.load(Ordering::Acquire) {
                 continue;
             }
@@ -329,7 +373,11 @@ mod imp {
             if frames % 50 == 0 {
                 // once a second: follow the observed network loss
                 let hint = loss_hint(media.rx_loss_pct.load(Ordering::Relaxed));
-                if hint != loss && enc.set(ffi::OPUS_SET_PACKET_LOSS_PERC_REQUEST, hint).is_ok() {
+                if hint != loss
+                    && enc
+                        .set(ffi::OPUS_SET_PACKET_LOSS_PERC_REQUEST, hint)
+                        .is_ok()
+                {
                     loss = hint;
                 }
             }
@@ -420,11 +468,16 @@ mod imp {
                 .min(MAX_DELAY);
         }
 
-        fn pull(&mut self, dred_dec: &mut codec::DredDecoder, out: &mut [f32; FRAME]) -> Option<Outcome> {
+        fn pull(
+            &mut self,
+            dred_dec: &mut codec::DredDecoder,
+            out: &mut [f32; FRAME],
+        ) -> Option<Outcome> {
             if !self.playing {
                 // start a talk spurt once the delay is reached, or when a short
                 // utterance has been waiting longer than the delay itself
-                let waited = self.last_rx.elapsed() > Duration::from_millis(20 * self.target as u64);
+                let waited =
+                    self.last_rx.elapsed() > Duration::from_millis(20 * self.target as u64);
                 if self.buf.is_empty() || (self.buf.len() < self.target && !waited) {
                     return None;
                 }
@@ -440,7 +493,9 @@ mod imp {
             let n = self.next?;
             let r = if let Some(p) = self.buf.remove(&n) {
                 self.loss *= 0.995;
-                self.dec.decode_float(Some(&p), out, false).map(|_| Outcome::Decoded)
+                self.dec
+                    .decode_float(Some(&p), out, false)
+                    .map(|_| Outcome::Decoded)
             } else if self.buf.is_empty() && self.last_rx.elapsed() > Duration::from_millis(250) {
                 // talker went silent (DTX) or left: stop, re-tune the delay
                 self.playing = false;
@@ -457,13 +512,24 @@ mod imp {
             r.ok()
         }
 
-        fn recover(&mut self, n: u64, dred_dec: &mut codec::DredDecoder, out: &mut [f32; FRAME]) -> codec::Result<Outcome> {
+        fn recover(
+            &mut self,
+            n: u64,
+            dred_dec: &mut codec::DredDecoder,
+            out: &mut [f32; FRAME],
+        ) -> codec::Result<Outcome> {
             let Some((&t, p)) = self.buf.range(n + 1..).next() else {
-                return self.dec.decode_float(None, out, false).map(|_| Outcome::Concealed);
+                return self
+                    .dec
+                    .decode_float(None, out, false)
+                    .map(|_| Outcome::Concealed);
             };
             let gap = t - n; // frames between the lost one and the next packet we hold
             if gap == 1 && codec::packet_has_lbrr(p) {
-                return self.dec.decode_float(Some(p), out, true).map(|_| Outcome::Fec);
+                return self
+                    .dec
+                    .decode_float(Some(p), out, true)
+                    .map(|_| Outcome::Fec);
             }
             if gap <= MAX_DRED_GAP {
                 let offset = (gap as usize * FRAME) as i32;
@@ -471,16 +537,23 @@ mod imp {
                     Some((from, covered)) if from == t => covered,
                     _ => {
                         // first frame of this gap: decode all the history we need at once
-                        let covered = dred_dec.parse(&mut self.dred, p, offset, RATE as i32).unwrap_or(0);
+                        let covered = dred_dec
+                            .parse(&mut self.dred, p, offset, RATE as i32)
+                            .unwrap_or(0);
                         self.dred_from = Some((t, covered));
                         covered
                     }
                 };
                 if covered >= offset {
-                    return self.dec.decode_dred(&self.dred, offset, out).map(|_| Outcome::Dred);
+                    return self
+                        .dec
+                        .decode_dred(&self.dred, offset, out)
+                        .map(|_| Outcome::Dred);
                 }
             }
-            self.dec.decode_float(None, out, false).map(|_| Outcome::Concealed)
+            self.dec
+                .decode_float(None, out, false)
+                .map(|_| Outcome::Concealed)
         }
     }
 
@@ -536,7 +609,9 @@ mod imp {
                     match outcome {
                         Some(Outcome::Fec) => media.frames_fec.fetch_add(1, Ordering::Relaxed),
                         Some(Outcome::Dred) => media.frames_dred.fetch_add(1, Ordering::Relaxed),
-                        Some(Outcome::Concealed) => media.frames_concealed.fetch_add(1, Ordering::Relaxed),
+                        Some(Outcome::Concealed) => {
+                            media.frames_concealed.fetch_add(1, Ordering::Relaxed)
+                        }
                         _ => 0,
                     };
                     if outcome.is_some() {
@@ -553,7 +628,11 @@ mod imp {
                 // soft limiter: transparent below ~0.5, never clips
                 for m in mix.iter_mut() {
                     let x = *m;
-                    *m = if x.abs() <= 0.5 { x } else { x.signum() * (0.5 + 0.5 * ((x.abs() - 0.5) * 2.0).tanh()) };
+                    *m = if x.abs() <= 0.5 {
+                        x
+                    } else {
+                        x.signum() * (0.5 + 0.5 * ((x.abs() - 0.5) * 2.0).tanh())
+                    };
                 }
                 if let Ok(mut chunk) = prod.write_chunk_uninit(FRAME) {
                     let (a, b) = chunk.as_mut_slices();
@@ -572,13 +651,20 @@ mod imp {
                     .filter(|s| s.last_rx.elapsed() < Duration::from_secs(3))
                     .map(|s| s.loss)
                     .fold(0f32, f32::max);
-                media.rx_loss_pct.store((worst * 100.0).round() as u32, Ordering::Relaxed);
+                media
+                    .rx_loss_pct
+                    .store((worst * 100.0).round() as u32, Ordering::Relaxed);
             }
             if last_levels.elapsed() > Duration::from_millis(100) {
                 last_levels = Instant::now();
-                let mut levels: Vec<(Option<IdentityKey>, f32)> =
-                    streams.iter().map(|(k, s)| (Some(*k), (s.level * 4.0).min(1.0))).collect();
-                levels.push((None, (f32::from_bits(media.mic_level.load(Ordering::Relaxed)) * 4.0).min(1.0)));
+                let mut levels: Vec<(Option<IdentityKey>, f32)> = streams
+                    .iter()
+                    .map(|(k, s)| (Some(*k), (s.level * 4.0).min(1.0)))
+                    .collect();
+                levels.push((
+                    None,
+                    (f32::from_bits(media.mic_level.load(Ordering::Relaxed)) * 4.0).min(1.0),
+                ));
                 let _ = events.try_send(Event::Levels(levels));
             }
             std::thread::park_timeout(Duration::from_millis(5));

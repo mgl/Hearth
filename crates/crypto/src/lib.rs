@@ -19,7 +19,7 @@ pub mod sender_key;
 pub mod session;
 pub mod x3dh;
 
-pub use identity::{Identity, IdentityKey, parse_identity, identity_to_string};
+pub use identity::{Identity, IdentityKey, identity_to_string, parse_identity};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum CryptoError {

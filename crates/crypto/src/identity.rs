@@ -32,14 +32,28 @@ impl Identity {
     }
 
     fn from_parts(seed: [u8; 32], x: XKeyPair) -> Result<Self> {
-        let signing = Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| CryptoError::BadKey)?;
-        let public: IdentityKey = signing.public_key().as_ref().try_into().map_err(|_| CryptoError::BadKey)?;
+        let signing =
+            Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| CryptoError::BadKey)?;
+        let public: IdentityKey = signing
+            .public_key()
+            .as_ref()
+            .try_into()
+            .map_err(|_| CryptoError::BadKey)?;
         let x_sig = sig64(&signing, &[X_SIG_CONTEXT, &x.public].concat());
-        Ok(Self { signing, seed: zeroize::Zeroizing::new(seed), public, x, x_sig })
+        Ok(Self {
+            signing,
+            seed: zeroize::Zeroizing::new(seed),
+            public,
+            x,
+            x_sig,
+        })
     }
 
     pub fn to_secret(&self) -> IdentitySecret {
-        IdentitySecret { seed: *self.seed, x: self.x.clone() }
+        IdentitySecret {
+            seed: *self.seed,
+            x: self.x.clone(),
+        }
     }
 
     pub fn from_secret(s: &IdentitySecret) -> Result<Self> {

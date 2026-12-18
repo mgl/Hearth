@@ -7,9 +7,37 @@ use std::borrow::Cow;
 gpui_kit_assets::icon_assets!(
     AppIcons,
     [
-        AtSign, AudioLines, ChevronDown, ChevronRight, Clock, Copy, Hash, HeadphoneOff, Headphones, Info, KeyRound,
-        Lock, LogOut, MessageSquarePlus, Mic, MicOff, Phone, PhoneIncoming, PhoneOff, Plus, RefreshCw, SendHorizontal,
-        Settings, ShieldCheck, Trash, UserMinus, UserPlus, Users, UsersRound, WifiOff, X
+        AtSign,
+        AudioLines,
+        ChevronDown,
+        ChevronRight,
+        Clock,
+        Copy,
+        Hash,
+        HeadphoneOff,
+        Headphones,
+        Info,
+        KeyRound,
+        Lock,
+        LogOut,
+        MessageSquarePlus,
+        Mic,
+        MicOff,
+        Phone,
+        PhoneIncoming,
+        PhoneOff,
+        Plus,
+        RefreshCw,
+        SendHorizontal,
+        Settings,
+        ShieldCheck,
+        Trash,
+        UserMinus,
+        UserPlus,
+        Users,
+        UsersRound,
+        WifiOff,
+        X
     ]
 );
 

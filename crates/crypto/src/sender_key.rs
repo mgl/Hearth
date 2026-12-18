@@ -37,7 +37,14 @@ pub struct GroupMessage {
 }
 
 fn aad(group: &GroupId, sender: &IdentityKey, chain_id: u32, iteration: u32) -> Vec<u8> {
-    [b"hearth-group-v1".as_slice(), group, sender, &chain_id.to_be_bytes(), &iteration.to_be_bytes()].concat()
+    [
+        b"hearth-group-v1".as_slice(),
+        group,
+        sender,
+        &chain_id.to_be_bytes(),
+        &iteration.to_be_bytes(),
+    ]
+    .concat()
 }
 
 #[derive(Clone, Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
@@ -75,7 +82,12 @@ impl OwnSenderKey {
         }
     }
 
-    pub fn encrypt(&mut self, group: GroupId, sender: IdentityKey, plaintext: &[u8]) -> GroupMessage {
+    pub fn encrypt(
+        &mut self,
+        group: GroupId,
+        sender: IdentityKey,
+        plaintext: &[u8],
+    ) -> GroupMessage {
         let (next, mut mk) = kdf_ck(&self.chain_key);
         self.chain_key = next;
         let iteration = self.iteration;
@@ -84,7 +96,14 @@ impl OwnSenderKey {
         let ciphertext = seal_with_message_key(&mk, &ad, &pad(plaintext, 64));
         mk.zeroize();
         let sig = ed25519_sign(&self.signing_seed, &[ad.as_slice(), &ciphertext].concat());
-        GroupMessage { group, sender, chain_id: self.chain_id, iteration, ciphertext, sig }
+        GroupMessage {
+            group,
+            sender,
+            chain_id: self.chain_id,
+            iteration,
+            ciphertext,
+            sig,
+        }
     }
 }
 
@@ -109,9 +128,17 @@ impl Drop for RecvChain {
 impl RecvChain {
     fn decrypt(&mut self, m: &GroupMessage) -> Result<Vec<u8>> {
         let ad = aad(&m.group, &m.sender, m.chain_id, m.iteration);
-        verify(&self.signing_pub, &[ad.as_slice(), &m.ciphertext].concat(), &m.sig)?;
+        verify(
+            &self.signing_pub,
+            &[ad.as_slice(), &m.ciphertext].concat(),
+            &m.sig,
+        )?;
         let mut mk = if m.iteration < self.iteration {
-            let pos = self.skipped.iter().position(|(i, _)| *i == m.iteration).ok_or(CryptoError::Duplicate)?;
+            let pos = self
+                .skipped
+                .iter()
+                .position(|(i, _)| *i == m.iteration)
+                .ok_or(CryptoError::Duplicate)?;
             self.skipped.remove(pos).unwrap().1
         } else {
             if m.iteration - self.iteration > MAX_FORWARD {
@@ -171,8 +198,14 @@ impl GroupKeyStore {
     }
 
     pub fn decrypt(&mut self, m: &GroupMessage) -> Result<Vec<u8>> {
-        let v = self.chains.get_mut(&(m.group, m.sender)).ok_or(CryptoError::NoSession)?;
-        let chain = v.iter_mut().find(|c| c.chain_id == m.chain_id).ok_or(CryptoError::NoSession)?;
+        let v = self
+            .chains
+            .get_mut(&(m.group, m.sender))
+            .ok_or(CryptoError::NoSession)?;
+        let chain = v
+            .iter_mut()
+            .find(|c| c.chain_id == m.chain_id)
+            .ok_or(CryptoError::NoSession)?;
         let mut tmp = chain.clone();
         let pt = tmp.decrypt(m)?;
         *chain = tmp;

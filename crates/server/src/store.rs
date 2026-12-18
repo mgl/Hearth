@@ -3,7 +3,8 @@
 
 use anyhow::Result;
 use hearth_proto::{
-    ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, ServerMsg, SignedPrekey,
+    ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, ServerMsg,
+    SignedPrekey,
 };
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
@@ -68,7 +69,13 @@ impl Store {
         }
     }
 
-    pub fn enqueue(&mut self, to: IdentityKey, from: IdentityKey, ts: u64, payload: Vec<u8>) -> Result<ServerMsg, ErrorCode> {
+    pub fn enqueue(
+        &mut self,
+        to: IdentityKey,
+        from: IdentityKey,
+        ts: u64,
+        payload: Vec<u8>,
+    ) -> Result<ServerMsg, ErrorCode> {
         let bytes = self.queue_bytes.entry(to).or_default();
         let q = self.queues.entry(to).or_default();
         if q.len() >= MAX_QUEUE_MSGS || *bytes + payload.len() > MAX_QUEUE_BYTES {
@@ -77,8 +84,18 @@ impl Store {
         self.next_id += 1;
         let id = self.next_id;
         *bytes += payload.len();
-        let msg = ServerMsg::Deliver { id, from, ts, payload: payload.clone() };
-        q.push_back(Queued { id, from, ts, payload });
+        let msg = ServerMsg::Deliver {
+            id,
+            from,
+            ts,
+            payload: payload.clone(),
+        };
+        q.push_back(Queued {
+            id,
+            from,
+            ts,
+            payload,
+        });
         self.dirty = true;
         Ok(msg)
     }
@@ -88,7 +105,12 @@ impl Store {
             .get(who)
             .map(|q| {
                 q.iter()
-                    .map(|m| ServerMsg::Deliver { id: m.id, from: m.from, ts: m.ts, payload: m.payload.clone() })
+                    .map(|m| ServerMsg::Deliver {
+                        id: m.id,
+                        from: m.from,
+                        ts: m.ts,
+                        payload: m.payload.clone(),
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -119,7 +141,10 @@ impl Store {
     }
 
     pub fn publish_bundle(&mut self, who: IdentityKey, b: StoredBundle) {
-        let rotated_identity_x = self.bundles.get(&who).is_some_and(|old| old.identity_x != b.identity_x);
+        let rotated_identity_x = self
+            .bundles
+            .get(&who)
+            .is_some_and(|old| old.identity_x != b.identity_x);
         if rotated_identity_x {
             self.one_time.remove(&who);
         }
@@ -150,7 +175,9 @@ impl Store {
 
     /// Returns the bundle (consuming one one-time prekey) and the remaining count.
     pub fn fetch_bundle(&mut self, target: &IdentityKey) -> (Option<PrekeyBundle>, usize) {
-        let Some(b) = self.bundles.get(target) else { return (None, 0) };
+        let Some(b) = self.bundles.get(target) else {
+            return (None, 0);
+        };
         let otk = self.one_time.get_mut(target).and_then(|q| q.pop_front());
         if otk.is_some() {
             self.dirty = true;
