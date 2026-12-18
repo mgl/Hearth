@@ -7,6 +7,7 @@ use crate::audio::AudioEngine;
 use crate::content::*;
 use crate::media::MediaShared;
 use crate::net::{Net, NetEvent};
+use crate::rt::{self, Instant};
 use crate::store::*;
 use hearth_crypto::Identity;
 use hearth_crypto::media::MediaSender;
@@ -18,7 +19,7 @@ use hearth_proto::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::mpsc;
 
 const MAX_BODY: usize = 8000;
@@ -31,6 +32,9 @@ const ONE_TIME_BATCH: usize = 100;
 
 pub enum Internal {
     Bundle(IdentityKey, Option<PrekeyBundle>),
+    /// An asynchronous state write finished (browser storage).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Saved(Result<(), String>),
 }
 
 struct Call {
@@ -60,6 +64,9 @@ pub struct Engine {
     pub audio_enabled: bool,
     pub server_key: String,
     dirty: bool,
+    /// An asynchronous save is in flight; `acks_after_save` waits for it.
+    saving: bool,
+    acks_after_save: Vec<u64>,
     to_ack: Vec<u64>,
     inflight: HashSet<IdentityKey>,
     call: Option<Call>,
@@ -111,6 +118,8 @@ impl Engine {
             audio_enabled,
             server_key,
             dirty: false,
+            saving: false,
+            acks_after_save: Vec::new(),
             to_ack: Vec::new(),
             inflight: HashSet::new(),
             call: None,
@@ -139,10 +148,8 @@ impl Engine {
         mut internal_rx: mpsc::UnboundedReceiver<Internal>,
     ) {
         self.emit(Event::Ready(Box::new(self.snapshot())));
-        let mut flush = tokio::time::interval(Duration::from_millis(150));
-        flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut maint = tokio::time::interval(Duration::from_secs(15));
-        maint.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut flush = rt::Interval::new(Duration::from_millis(150));
+        let mut maint = rt::Interval::new(Duration::from_secs(15));
         loop {
             tokio::select! {
                 biased;
@@ -158,7 +165,17 @@ impl Engine {
         }
         self.leave_call();
         self.dirty = true;
-        self.flush();
+        // final save, waiting for an asynchronous one if needed
+        for _ in 0..3 {
+            self.flush();
+            if !self.saving {
+                break;
+            }
+            match rt::timeout(Duration::from_secs(3), internal_rx.recv()).await {
+                Ok(Some(i)) => self.internal(i),
+                _ => break,
+            }
+        }
         self.net.shutdown();
     }
 
@@ -256,18 +273,27 @@ impl Engine {
     // ---------------------------------------------------------- persistence
 
     fn flush(&mut self) {
+        if self.saving {
+            return;
+        }
         if self.dirty {
-            match self.storage.encrypt(&self.st) {
-                Ok(bytes) => {
-                    let r = tokio::task::block_in_place(|| self.storage.save_blocking(&bytes));
-                    if let Err(e) = r {
-                        self.error(format!("Échec de sauvegarde : {e:#}"));
-                        return; // do not ack what we could not persist
-                    }
-                    self.dirty = false;
-                }
+            let bytes = match self.storage.sealer.encrypt(&self.st) {
+                Ok(b) => b,
                 Err(e) => {
                     self.error(format!("Échec de sauvegarde : {e:#}"));
+                    return;
+                }
+            };
+            match self.storage.persist(bytes, &self.internal_tx) {
+                Persist::Done(Ok(())) => self.dirty = false,
+                Persist::Done(Err(e)) => {
+                    self.error(format!("Échec de sauvegarde : {e:#}"));
+                    return; // do not ack what we could not persist
+                }
+                Persist::Pending => {
+                    self.dirty = false;
+                    self.saving = true;
+                    self.acks_after_save = std::mem::take(&mut self.to_ack);
                     return;
                 }
             }
@@ -350,9 +376,11 @@ impl Engine {
                 }));
             }
             NetEvent::Rtt(rtt_ms) => self.emit(Event::Connection(ConnState::Connected { rtt_ms })),
-            NetEvent::PinLearned(fp) => {
-                self.st.server_pins.insert(self.server_key.clone(), fp);
-                self.dirty = true;
+            NetEvent::Pins(pins) => {
+                if self.st.pins(&self.server_key) != pins {
+                    self.st.set_pins(&self.server_key, &pins);
+                    self.dirty = true;
+                }
             }
             NetEvent::Connected {
                 one_time_remaining,
@@ -468,6 +496,16 @@ impl Engine {
 
     fn internal(&mut self, i: Internal) {
         match i {
+            Internal::Saved(r) => {
+                self.saving = false;
+                let mut acks = std::mem::take(&mut self.acks_after_save);
+                if let Err(e) = r {
+                    self.error(format!("Échec de sauvegarde : {e}"));
+                    self.dirty = true;
+                }
+                acks.append(&mut self.to_ack);
+                self.to_ack = acks;
+            }
             Internal::Bundle(peer, bundle) => {
                 self.inflight.remove(&peer);
                 match bundle {
@@ -493,7 +531,7 @@ impl Engine {
         }
         let req = self.st.alloc_req();
         let (net, tx) = (self.net.clone(), self.internal_tx.clone());
-        tokio::spawn(async move {
+        rt::spawn(async move {
             let r = net
                 .request(
                     req,

@@ -2250,6 +2250,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gloo-timers"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4460540da666acdb5722b2a62ac47d18f627fcfc0c728d04dc7226b3f6d40a7"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "glow"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2970,13 +2982,17 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-channel",
- "aws-lc-rs",
  "bytes",
  "cpal",
  "dirs",
+ "futures-channel",
+ "futures-util",
+ "gloo-timers",
  "hearth-crypto",
  "hearth-proto",
  "hearth-server",
+ "idb",
+ "js-sys",
  "opusic-sys",
  "parking_lot",
  "postcard",
@@ -2989,6 +3005,14 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "web-transport-quinn",
+ "web-transport-trait",
+ "web-transport-wasm",
  "zeroize",
 ]
 
@@ -3348,6 +3372,21 @@ name = "icu_segmenter_data"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "913a7d294ad056474749152107309fdee3ec17d2482d1ab70fdc61a81c64b9a3"
+
+[[package]]
+name = "idb"
+version = "0.6.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6554f394e990a1af530a528a7fdcad6e01b29cb1b990f89df3ffd62cf15f7828"
+dependencies = [
+ "indexmap",
+ "js-sys",
+ "num-traits",
+ "thiserror 2.0.21",
+ "tokio",
+ "wasm-bindgen",
+ "web-sys",
+]
 
 [[package]]
 name = "idna"
@@ -7800,6 +7839,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "15c5e4e5cf5c7fafc1825899678cfa893ed009ef70f7a367cf44c837dd3b96ce"
 dependencies = [
  "bytes",
+]
+
+[[package]]
+name = "web-transport-wasm"
+version = "0.8.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad8037a8914527619051580fa27e30efa00b3f4896f009d3828c03e263ea0ef1"
+dependencies = [
+ "bytes",
+ "js-sys",
+ "thiserror 2.0.21",
+ "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-transport-trait",
 ]
 
 [[package]]

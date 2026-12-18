@@ -1,0 +1,364 @@
+//! Connection supervisor: one session to the relay, authenticated with the
+//! identity key, automatic reconnection with exponential backoff and jitter,
+//! request/response correlation and media datagram I/O.
+//!
+//! The session itself is any `web_transport_trait::Session`: raw QUIC (quinn)
+//! on the desktop, WebTransport in the browser. Only connecting and
+//! authenticating differ, in `native` and `web`.
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+use crate::rt::{self, MaybeSend, MaybeSync};
+use anyhow::{Context, Result, anyhow};
+use bytes::Bytes;
+use hearth_crypto::Identity;
+use hearth_proto::*;
+use parking_lot::{Mutex, RwLock};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+use web_transport_trait::{RecvStream, SendStream, Session};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const PING_EVERY: Duration = Duration::from_secs(10);
+const MAX_BACKOFF_MS: u64 = 30_000;
+
+#[derive(Debug)]
+pub enum NetEvent {
+    Connecting {
+        attempt: u32,
+    },
+    Connected {
+        one_time_remaining: u32,
+        has_bundle: bool,
+    },
+    Offline {
+        retry_in_ms: u64,
+        reason: String,
+    },
+    Rtt(u32),
+    /// Certificate pins to remember for this relay (learned on first use on the
+    /// desktop; current + next browser certificate hashes on the web).
+    Pins(Vec<[u8; 32]>),
+    Msg(ServerMsg),
+}
+
+/// Receives media datagrams (on the network task).
+pub trait DatagramSinkFn: Fn(Bytes) + MaybeSend + MaybeSync {}
+impl<T: Fn(Bytes) + MaybeSend + MaybeSync> DatagramSinkFn for T {}
+pub type DatagramSink = Arc<dyn DatagramSinkFn>;
+
+/// Send side of the live session, type-erased.
+trait LiveSession: MaybeSend + MaybeSync {
+    fn send_datagram(&self, d: Bytes) -> bool;
+    fn close(&self, code: u32, reason: &str);
+}
+
+impl<S: Session> LiveSession for S {
+    fn send_datagram(&self, d: Bytes) -> bool {
+        Session::send_datagram(self, d).is_ok()
+    }
+    fn close(&self, code: u32, reason: &str) {
+        Session::close(self, code, reason)
+    }
+}
+
+#[derive(Default)]
+pub struct Net {
+    out: Mutex<Option<mpsc::UnboundedSender<ClientMsg>>>,
+    live: RwLock<Option<Box<dyn LiveSession>>>,
+    pending: Mutex<HashMap<u32, oneshot::Sender<ServerMsg>>>,
+    wake: tokio::sync::Notify,
+    stopped: std::sync::atomic::AtomicBool,
+    /// Latest browser certificate hashes pushed by the relay.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    web_pins: Mutex<Vec<[u8; 32]>>,
+}
+
+impl Net {
+    /// Queue a control message on the live connection. Returns false when offline.
+    pub fn send(&self, m: ClientMsg) -> bool {
+        self.out
+            .lock()
+            .as_ref()
+            .is_some_and(|tx| tx.send(m).is_ok())
+    }
+
+    /// Send a media datagram (never blocks; dropped when offline or congested).
+    pub fn send_datagram(&self, d: Bytes) -> bool {
+        self.live
+            .read()
+            .as_ref()
+            .is_some_and(|s| s.send_datagram(d))
+    }
+
+    /// Stop the supervisor for good and close the live connection.
+    pub fn shutdown(&self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(c) = self.live.read().as_ref() {
+            c.close(0, "shutdown");
+        }
+        self.wake.notify_one();
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Send a request and wait for the correlated response.
+    pub async fn request(&self, req: u32, m: ClientMsg, timeout: Duration) -> Option<ServerMsg> {
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().insert(req, tx);
+        if !self.send(m) {
+            self.pending.lock().remove(&req);
+            return None;
+        }
+        let r = rt::timeout(timeout, rx).await.ok().and_then(|r| r.ok());
+        self.pending.lock().remove(&req);
+        r
+    }
+
+    /// Skip the current backoff (e.g. user pressed "reconnect" / network came back).
+    pub fn reconnect_now(&self) {
+        self.wake.notify_one();
+    }
+}
+
+pub struct NetConfig {
+    pub server: String,
+    pub identity: Arc<Identity>,
+    /// Accepted certificate hashes. Desktop: the relay's long-lived certificate
+    /// (empty = trust on first use). Browser: short-lived certificate hashes
+    /// (empty = Web PKI).
+    pub pins: Vec<[u8; 32]>,
+}
+
+/// Parse `host:port[#hex[,hex...]]`.
+pub fn parse_server(s: &str) -> Result<(String, Vec<[u8; 32]>)> {
+    let (addr, fps) = match s.split_once('#') {
+        Some((a, f)) => (a.trim(), f.trim()),
+        None => (s.trim(), ""),
+    };
+    let addr = addr.trim_start_matches("https://").trim_end_matches('/');
+    if addr.is_empty() {
+        anyhow::bail!("empty server address");
+    }
+    let mut pins = Vec::new();
+    for f in fps.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+        let v: Vec<u8> = (0..f.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(f.get(i..i + 2).unwrap_or("zz"), 16))
+            .collect::<Result<_, _>>()
+            .context("bad fingerprint")?;
+        pins.push(
+            v.try_into()
+                .map_err(|_| anyhow!("fingerprint must be 32 bytes hex"))?,
+        );
+    }
+    Ok((addr.to_string(), pins))
+}
+
+/// An authenticated session, ready to be driven.
+pub(crate) struct Connected<S: Session> {
+    pub session: S,
+    pub send: S::SendStream,
+    pub recv: S::RecvStream,
+    pub one_time_remaining: u32,
+    pub has_bundle: bool,
+}
+
+pub fn spawn(
+    net: Arc<Net>,
+    cfg: NetConfig,
+    events: mpsc::UnboundedSender<NetEvent>,
+    dgram: DatagramSink,
+) {
+    rt::spawn(async move {
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut connector = native::Connector::new(&cfg);
+        #[cfg(target_arch = "wasm32")]
+        let mut connector = web::Connector::new(net.clone());
+        let mut attempt: u32 = 0;
+        loop {
+            if net.is_stopped() {
+                return;
+            }
+            let _ = events.send(NetEvent::Connecting { attempt });
+            let started = rt::Instant::now();
+            let reason = match rt::timeout(CONNECT_TIMEOUT, connector.connect(&cfg, &events)).await
+            {
+                Ok(Ok(c)) => drive(&net, c, &events, &dgram).await,
+                Ok(Err(e)) => format!("{e:#}"),
+                Err(_) => "connection timed out".into(),
+            };
+            *net.out.lock() = None;
+            *net.live.write() = None;
+            net.pending.lock().clear();
+            if started.elapsed() > Duration::from_secs(20) {
+                attempt = 0;
+            }
+            let base = (500u64 << attempt.min(6)).min(MAX_BACKOFF_MS);
+            let jitter =
+                u64::from(u16::from_be_bytes(hearth_crypto::prims::random::<2>())) % (base / 2 + 1);
+            let wait = base / 2 + jitter;
+            let _ = events.send(NetEvent::Offline {
+                retry_in_ms: wait,
+                reason,
+            });
+            attempt = attempt.saturating_add(1);
+            tokio::select! {
+                _ = rt::sleep(Duration::from_millis(wait)) => {}
+                _ = net.wake.notified() => { attempt = 0; }
+            }
+            if events.is_closed() || net.is_stopped() {
+                return;
+            }
+        }
+    });
+}
+
+/// Run an authenticated session until it ends; returns why it ended.
+async fn drive<S: Session>(
+    net: &Arc<Net>,
+    c: Connected<S>,
+    events: &mpsc::UnboundedSender<NetEvent>,
+    dgram: &DatagramSink,
+) -> String {
+    let Connected {
+        session,
+        mut send,
+        mut recv,
+        one_time_remaining,
+        has_bundle,
+    } = c;
+
+    let (tx, mut rx) = mpsc::unbounded_channel::<ClientMsg>();
+    let writer = rt::spawn(async move {
+        let mut buf = Vec::with_capacity(1024);
+        while let Some(m) = rx.recv().await {
+            if write_msg(&mut send, &m, &mut buf).await.is_err() {
+                break;
+            }
+        }
+    });
+    let dgram_task = {
+        let session = session.clone();
+        let dgram = dgram.clone();
+        rt::spawn(async move {
+            while let Ok(d) = session.recv_datagram().await {
+                dgram(d);
+            }
+        })
+    };
+    let ping_task = {
+        let tx = tx.clone();
+        rt::spawn(async move {
+            let mut i = rt::Interval::new(PING_EVERY);
+            loop {
+                i.tick().await;
+                if tx.send(ClientMsg::Ping { t: now_millis() }).is_err() {
+                    break;
+                }
+            }
+        })
+    };
+
+    *net.live.write() = Some(Box::new(session.clone()));
+    *net.out.lock() = Some(tx);
+    let _ = events.send(NetEvent::Connected {
+        one_time_remaining,
+        has_bundle,
+    });
+
+    let mut scratch = Vec::with_capacity(8192);
+    let reason = loop {
+        match read_msg::<_, ServerMsg>(&mut recv, &mut scratch).await {
+            Ok(Some(m)) => match m {
+                ServerMsg::Pong { t } => {
+                    let _ = events.send(NetEvent::Rtt(now_millis().saturating_sub(t) as u32));
+                }
+                ServerMsg::Bundle { req, .. } | ServerMsg::Error { req, .. }
+                    if net.pending.lock().contains_key(&req) =>
+                {
+                    if let Some(tx) = net.pending.lock().remove(&req) {
+                        let _ = tx.send(m);
+                    }
+                }
+                ServerMsg::Replaced => {
+                    break "this identity connected from another device".to_string();
+                }
+                ServerMsg::WebCerts { hashes } => {
+                    if hashes.len() <= 8 {
+                        *net.web_pins.lock() = hashes.clone();
+                        let _ = events.send(NetEvent::Pins(hashes));
+                    }
+                }
+                other => {
+                    let _ = events.send(NetEvent::Msg(other));
+                }
+            },
+            Ok(None) => break "server closed the stream".into(),
+            Err(e) => break format!("{e:#}"),
+        }
+    };
+    *net.out.lock() = None;
+    *net.live.write() = None;
+    writer.abort();
+    dgram_task.abort();
+    ping_task.abort();
+    Session::close(&session, 0, "bye");
+    reason
+}
+
+/// Write one length-prefixed postcard frame.
+pub(crate) async fn write_msg<W: SendStream, T: serde::Serialize>(
+    w: &mut W,
+    m: &T,
+    buf: &mut Vec<u8>,
+) -> Result<()> {
+    buf.clear();
+    buf.extend_from_slice(&[0; 4]);
+    let body = postcard::to_extend(m, std::mem::take(buf))?;
+    *buf = body;
+    let len = buf.len() - 4;
+    anyhow::ensure!(len <= MAX_FRAME, "frame too large");
+    buf[..4].copy_from_slice(&(len as u32).to_be_bytes());
+    w.write_all(buf).await.map_err(|e| anyhow!("write: {e}"))
+}
+
+async fn read_exact<R: RecvStream>(r: &mut R, mut out: &mut [u8]) -> Result<bool> {
+    let total = out.len();
+    while !out.is_empty() {
+        match r.read(out).await.map_err(|e| anyhow!("read: {e}"))? {
+            Some(n) if n > 0 => out = &mut out[n..],
+            Some(_) => continue,
+            None if out.len() == total => return Ok(false),
+            None => anyhow::bail!("stream ended inside a frame"),
+        }
+    }
+    Ok(true)
+}
+
+/// Read one frame. `Ok(None)` on clean end of stream at a frame boundary.
+pub(crate) async fn read_msg<R: RecvStream, T: serde::de::DeserializeOwned>(
+    r: &mut R,
+    scratch: &mut Vec<u8>,
+) -> Result<Option<T>> {
+    let mut len = [0u8; 4];
+    if !read_exact(r, &mut len).await? {
+        return Ok(None);
+    }
+    let len = u32::from_be_bytes(len) as usize;
+    anyhow::ensure!(len <= MAX_FRAME, "frame too large: {len}");
+    scratch.clear();
+    scratch.resize(len, 0);
+    if !read_exact(r, scratch).await? && len > 0 {
+        anyhow::bail!("stream ended inside a frame");
+    }
+    Ok(Some(postcard::from_bytes(scratch)?))
+}

@@ -12,10 +12,7 @@ audio = ["dep:cpal", "dep:opusic-sys", "dep:rtrb"]
 [dependencies]
 hearth-proto.workspace = true
 hearth-crypto.workspace = true
-aws-lc-rs.workspace = true
-tokio.workspace = true
-quinn.workspace = true
-rustls.workspace = true
+tokio = { version = "1.54", default-features = false, features = ["sync", "macros"] }
 bytes.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
@@ -27,12 +24,33 @@ tracing.workspace = true
 async-channel.workspace = true
 zeroize.workspace = true
 argon2 = "0.5"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+web-time = "1.1"
+web-transport-trait = "0.5"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+web-transport-quinn = "0.13"
 dirs = "6"
 # libopus 1.6.1 built from source and linked statically, with Deep Redundancy
 # (DRED) and OSCE (neural speech enhancement / bandwidth extension).
 opusic-sys = { version = "0.7.9", optional = true, features = ["dred", "osce"] }
 cpal = { version = "0.18", optional = true }
 rtrb = { version = "0.3", optional = true }
+
+# Browser build. Needs RUSTFLAGS="--cfg=web_sys_unstable_apis" (WebTransport, Web Locks).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-transport-wasm = "0.8.10"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Navigator", "LockManager", "LockOptions"] }
+gloo-timers = { version = "0.4", features = ["futures"] }
+futures-channel = "0.3"
+idb = "0.6.5"
+url = "2"
 
 [dev-dependencies]
 hearth-server = { path = "../server" }

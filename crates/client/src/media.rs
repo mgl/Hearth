@@ -2,15 +2,15 @@
 //! Lock hold times are a few microseconds; no allocation on the send path.
 
 use crate::net::Net;
+use crate::rt::Instant;
 use bytes::Bytes;
 use hearth_crypto::media::{MediaReceiver, MediaSender};
 use hearth_proto::IdentityKey;
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::time::Instant;
 
-#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+#[cfg_attr(not(native_audio), allow(dead_code))]
 pub struct IncomingFrame {
     pub sender: IdentityKey,
     pub counter: u64,
@@ -18,7 +18,7 @@ pub struct IncomingFrame {
 }
 
 #[derive(Default)]
-#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+#[cfg_attr(not(native_audio), allow(dead_code))]
 pub struct MediaShared {
     pub active: AtomicBool,
     pub muted: AtomicBool,
@@ -88,10 +88,10 @@ impl MediaShared {
             let Some(s) = s.as_mut() else { return false };
             s.seal(frame, scratch);
         }
-        let Some(conn) = self.net.lock().as_ref().and_then(|n| n.connection()) else {
+        let Some(net) = self.net.lock().clone() else {
             return false;
         };
-        if conn.send_datagram(Bytes::copy_from_slice(scratch)).is_ok() {
+        if net.send_datagram(Bytes::copy_from_slice(scratch)) {
             self.frames_sent.fetch_add(1, Ordering::Relaxed);
             true
         } else {

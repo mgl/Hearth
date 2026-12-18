@@ -2,12 +2,13 @@
 
 pub mod api;
 mod audio;
-#[cfg(feature = "audio")]
+#[cfg(native_audio)]
 mod codec;
 mod content;
 mod engine;
 mod media;
 mod net;
+mod rt;
 mod store;
 
 pub use api::*;
@@ -72,19 +73,21 @@ impl ClientHandle {
     }
 }
 
-/// Start the client on the current Tokio runtime (multi-threaded runtime required).
-pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let (storage, mut st) = store::Storage::open(
-        &cfg.data_dir,
-        cfg.passphrase.as_deref(),
-        hearth_proto::now_millis(),
-    )?;
+/// Wire the engine, the network supervisor and the media path together.
+fn assemble(
+    cfg: &ClientConfig,
+    storage: store::Storage,
+    mut st: store::State,
+) -> Result<(ClientHandle, impl std::future::Future<Output = ()> + use<>)> {
     let identity = Arc::new(hearth_crypto::Identity::from_secret(&st.identity)?);
-    let (server, explicit_pin) = net::parse_server(&cfg.server)?;
-    let pin = explicit_pin.or_else(|| st.server_pins.get(&server).copied());
-    if let Some(p) = explicit_pin {
-        st.server_pins.insert(server.clone(), p);
+    let (server, explicit) = net::parse_server(&cfg.server)?;
+    let pins = if explicit.is_empty() {
+        st.pins(&server)
+    } else {
+        explicit.clone()
+    };
+    if !explicit.is_empty() {
+        st.set_pins(&server, &explicit);
     }
 
     let net = Arc::new(net::Net::default());
@@ -103,7 +106,7 @@ pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
         net::NetConfig {
             server: server.clone(),
             identity: identity.clone(),
-            pin,
+            pins,
         },
         net_tx,
         sink,
@@ -120,17 +123,35 @@ pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
         cfg.audio,
         server,
     );
-    tokio::spawn(engine.run(cmd_rx, net_rx, int_rx));
-    Ok(ClientHandle {
-        cmd: cmd_tx,
-        events: events_rx,
-        me,
-        media,
-        net,
-    })
+    let run = engine.run(cmd_rx, net_rx, int_rx);
+    Ok((
+        ClientHandle {
+            cmd: cmd_tx,
+            events: events_rx,
+            me,
+            media,
+            net,
+        },
+        run,
+    ))
+}
+
+/// Start the client on the current Tokio runtime (multi-threaded runtime required).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let (storage, st) = store::Storage::open(
+        &cfg.data_dir,
+        cfg.passphrase.as_deref(),
+        hearth_proto::now_millis(),
+    )?;
+    let (handle, run) = assemble(&cfg, storage, st)?;
+    tokio::spawn(run);
+    Ok(handle)
 }
 
 /// Start the client on its own background Tokio runtime (for UI applications).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn start(cfg: ClientConfig) -> Result<ClientHandle> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -146,5 +167,21 @@ pub fn start(cfg: ClientConfig) -> Result<ClientHandle> {
         .spawn(move || {
             rt.block_on(std::future::pending::<()>());
         })?;
+    Ok(handle)
+}
+
+/// Start the client in the browser, on the page's event loop. `cfg.data_dir`
+/// names the profile in IndexedDB.
+#[cfg(target_arch = "wasm32")]
+pub async fn start_web(cfg: ClientConfig) -> Result<ClientHandle> {
+    let profile = cfg.data_dir.to_string_lossy().into_owned();
+    let (storage, st) = store::Storage::open(
+        &profile,
+        cfg.passphrase.as_deref(),
+        hearth_proto::now_millis(),
+    )
+    .await?;
+    let (handle, run) = assemble(&cfg, storage, st)?;
+    rt::spawn(run);
     Ok(handle)
 }
