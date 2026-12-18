@@ -1,11 +1,14 @@
 //! Persistent client state, encrypted at rest with AES-256-GCM.
 //!
 //! The key comes from a passphrase (Argon2id, 64 MiB, t=3) or, by default, from
-//! a random key file next to the state (protects against leaks of the state file
-//! alone, e.g. through backups or sync tools). Writes are crash-safe
-//! (temp file + fsync + atomic rename), and an exclusive lock prevents two
-//! instances from using the same identity concurrently (which would fork the
+//! a random key stored apart from the state (protects against leaks of the state
+//! file alone, e.g. through backups or sync tools). An exclusive lock prevents
+//! two instances from using the same identity concurrently (which would fork the
 //! ratchets).
+//!
+//! Desktop: files in the data directory, crash-safe writes (temp file + fsync +
+//! atomic rename), OS file lock. Browser: IndexedDB (one transaction per
+//! save), Web Locks API against a second tab.
 
 use crate::api::{ConvId, MessageView, MsgId};
 use crate::content::{DirectContent, GroupState};
@@ -18,8 +21,6 @@ use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::fs::File;
-use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 const MAGIC: &[u8; 5] = b"HRTH\x01";
@@ -136,6 +137,31 @@ impl State {
         }
     }
 
+    /// Certificate pins remembered for a relay. Stored as `server`,
+    /// `server#1`, `server#2`... entries so the state format stays unchanged.
+    pub fn pins(&self, server: &str) -> Vec<[u8; 32]> {
+        let mut v: Vec<[u8; 32]> = self.server_pins.get(server).copied().into_iter().collect();
+        if !v.is_empty() {
+            v.extend((1..8).map_while(|i| self.server_pins.get(&format!("{server}#{i}")).copied()));
+        }
+        v
+    }
+
+    pub fn set_pins(&mut self, server: &str, pins: &[[u8; 32]]) {
+        self.server_pins.remove(server);
+        for i in 1..8 {
+            self.server_pins.remove(&format!("{server}#{i}"));
+        }
+        for (i, p) in pins.iter().take(8).enumerate() {
+            let k = if i == 0 {
+                server.to_string()
+            } else {
+                format!("{server}#{i}")
+            };
+            self.server_pins.insert(k, *p);
+        }
+    }
+
     pub fn alloc_req(&mut self) -> u32 {
         let r = self.next_req;
         self.next_req = self.next_req.wrapping_add(1).max(1);
@@ -143,12 +169,11 @@ impl State {
     }
 }
 
-pub struct Storage {
-    dir: PathBuf,
+/// Encryption parameters of a profile.
+pub struct Sealer {
     key: Zeroizing<[u8; 32]>,
     kdf: u8,
     salt: [u8; 16],
-    _lock: File,
 }
 
 fn argon2_key(pass: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>> {
@@ -161,90 +186,63 @@ fn argon2_key(pass: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>> {
     Ok(k)
 }
 
-fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    let mut f = o.open(path)?;
-    f.write_all(data)?;
-    f.sync_all()
-}
-
-impl Storage {
-    /// Open (or create) the data directory, take the instance lock and load the state.
-    pub fn open(dir: &Path, passphrase: Option<&str>, now: u64) -> Result<(Storage, State)> {
-        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
-        }
-        let lock = File::create(dir.join("lock"))?;
-        if lock.try_lock().is_err() {
-            bail!("another Hearth instance is already using {}", dir.display());
-        }
-        let path = dir.join("state.hearth");
-        if path.exists() {
-            let bytes = std::fs::read(&path)?;
-            if bytes.len() < 5 + 1 + 16 + 12 + 16 || &bytes[..5] != MAGIC {
-                bail!("state file corrupted");
-            }
-            let kdf = bytes[5];
-            let salt: [u8; 16] = bytes[6..22].try_into().unwrap();
-            let nonce: [u8; 12] = bytes[22..34].try_into().unwrap();
-            let key = match (kdf, passphrase) {
-                (1, Some(p)) => argon2_key(p, &salt)?,
-                (1, None) => {
-                    bail!("this profile is protected by a passphrase (set HEARTH_PASSPHRASE)")
-                }
-                (0, _) => {
-                    let k = std::fs::read(dir.join("state.key"))
-                        .context("missing key file state.key")?;
-                    Zeroizing::new(k.as_slice().try_into().context("bad key file")?)
-                }
-                _ => bail!("unknown key derivation"),
-            };
-            let pt = Zeroizing::new(
-                Aead::new(&key)
-                    .open_to_vec(nonce, &bytes[..22], &bytes[34..])
-                    .map_err(|_| anyhow::anyhow!("cannot decrypt state (wrong passphrase?)"))?,
-            );
-            let mut st: State = postcard::from_bytes(&pt).context("decode state")?;
-            st.seen_set = st.seen.iter().copied().collect();
-            Ok((
-                Storage {
-                    dir: dir.to_path_buf(),
-                    key,
-                    kdf,
+impl Sealer {
+    /// New profile: returns the sealer and, without passphrase, the random key
+    /// to store apart from the state.
+    fn create(passphrase: Option<&str>) -> Result<(Self, Option<Zeroizing<[u8; 32]>>)> {
+        let salt = random::<16>();
+        Ok(match passphrase {
+            Some(p) if !p.is_empty() => (
+                Self {
+                    key: argon2_key(p, &salt)?,
+                    kdf: 1,
                     salt,
-                    _lock: lock,
                 },
-                st,
-            ))
-        } else {
-            let salt = random::<16>();
-            let (key, kdf) = match passphrase {
-                Some(p) if !p.is_empty() => (argon2_key(p, &salt)?, 1),
-                _ => {
-                    let k = Zeroizing::new(random::<32>());
-                    write_private(&dir.join("state.key"), k.as_ref())?;
-                    (k, 0)
-                }
-            };
-            let identity = hearth_crypto::Identity::generate().to_secret();
-            let st = State::new(identity, now);
-            let s = Storage {
-                dir: dir.to_path_buf(),
-                key,
-                kdf,
-                salt,
-                _lock: lock,
-            };
-            s.save_blocking(&s.encrypt(&st)?)?;
-            Ok((s, st))
+                None,
+            ),
+            _ => {
+                let k = Zeroizing::new(random::<32>());
+                (
+                    Self {
+                        key: k.clone(),
+                        kdf: 0,
+                        salt,
+                    },
+                    Some(k),
+                )
+            }
+        })
+    }
+
+    /// Existing profile: derive or load the key and decrypt the state.
+    fn open(
+        bytes: &[u8],
+        passphrase: Option<&str>,
+        key_file: Option<Vec<u8>>,
+    ) -> Result<(Self, State)> {
+        if bytes.len() < 5 + 1 + 16 + 12 + 16 || &bytes[..5] != MAGIC {
+            bail!("state file corrupted");
         }
+        let kdf = bytes[5];
+        let salt: [u8; 16] = bytes[6..22].try_into().unwrap();
+        let nonce: [u8; 12] = bytes[22..34].try_into().unwrap();
+        let key = match (kdf, passphrase) {
+            (1, Some(p)) => argon2_key(p, &salt)?,
+            (1, None) => bail!("this profile is protected by a passphrase (set HEARTH_PASSPHRASE)"),
+            (0, _) => {
+                let k = key_file.context("missing state key")?;
+                Zeroizing::new(k.as_slice().try_into().context("bad state key")?)
+            }
+            _ => bail!("unknown key derivation"),
+        };
+        let pt = Zeroizing::new(
+            Aead::new(&key)
+                .open_to_vec(nonce, &bytes[..22], &bytes[34..])
+                .map_err(|_| anyhow::anyhow!("cannot decrypt state (wrong passphrase?)"))?,
+        );
+        let mut st: State = postcard::from_bytes(&pt).context("decode state")?;
+        st.seen_set = st.seen.iter().copied().collect();
+        Ok((Self { key, kdf, salt }, st))
     }
 
     /// Serialise + encrypt (fast, on the caller's thread).
@@ -261,16 +259,271 @@ impl Storage {
         out.extend_from_slice(&body);
         Ok(out)
     }
+}
 
-    pub fn save_blocking(&self, data: &[u8]) -> Result<()> {
-        let tmp = self.dir.join("state.hearth.tmp");
-        write_private(&tmp, data)?;
-        std::fs::rename(&tmp, self.dir.join("state.hearth"))?;
-        Ok(())
+/// Outcome of [`Storage::persist`].
+pub enum Persist {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Done(Result<()>),
+    /// Asynchronous write; completion arrives as `Internal::Saved`.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Pending,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use fs::Storage;
+#[cfg(target_arch = "wasm32")]
+pub use idb_store::Storage;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod fs {
+    use super::*;
+    use std::fs::File;
+    use std::path::{Path, PathBuf};
+
+    pub struct Storage {
+        dir: PathBuf,
+        pub sealer: Sealer,
+        _lock: File,
+    }
+
+    fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        let mut f = o.open(path)?;
+        f.write_all(data)?;
+        f.sync_all()
+    }
+
+    impl Storage {
+        /// Open (or create) the data directory, take the instance lock and load the state.
+        pub fn open(dir: &Path, passphrase: Option<&str>, now: u64) -> Result<(Storage, State)> {
+            std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+            }
+            let lock = File::create(dir.join("lock"))?;
+            if lock.try_lock().is_err() {
+                bail!("another Hearth instance is already using {}", dir.display());
+            }
+            let path = dir.join("state.hearth");
+            if path.exists() {
+                let bytes = std::fs::read(&path)?;
+                let (sealer, st) = Sealer::open(
+                    &bytes,
+                    passphrase,
+                    std::fs::read(dir.join("state.key")).ok(),
+                )?;
+                Ok((
+                    Storage {
+                        dir: dir.to_path_buf(),
+                        sealer,
+                        _lock: lock,
+                    },
+                    st,
+                ))
+            } else {
+                let (sealer, key_file) = Sealer::create(passphrase)?;
+                if let Some(k) = key_file {
+                    write_private(&dir.join("state.key"), k.as_ref())?;
+                }
+                let st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
+                let s = Storage {
+                    dir: dir.to_path_buf(),
+                    sealer,
+                    _lock: lock,
+                };
+                s.save_blocking(&s.sealer.encrypt(&st)?)?;
+                Ok((s, st))
+            }
+        }
+
+        pub fn save_blocking(&self, data: &[u8]) -> Result<()> {
+            let tmp = self.dir.join("state.hearth.tmp");
+            write_private(&tmp, data)?;
+            std::fs::rename(&tmp, self.dir.join("state.hearth"))?;
+            Ok(())
+        }
+
+        /// Write the encrypted state (synchronously, off the async workers' budget).
+        pub fn persist(
+            &self,
+            data: Vec<u8>,
+            _notify: &tokio::sync::mpsc::UnboundedSender<crate::engine::Internal>,
+        ) -> Persist {
+            Persist::Done(tokio::task::block_in_place(|| self.save_blocking(&data)))
+        }
     }
 }
 
-#[cfg(test)]
+#[cfg(target_arch = "wasm32")]
+mod idb_store {
+    use super::*;
+    use crate::engine::Internal;
+    use idb::{Database, DatabaseEvent, Factory, ObjectStoreParams, TransactionMode};
+    use std::rc::Rc;
+    use wasm_bindgen::{JsCast, JsValue};
+
+    const DB: &str = "hearth";
+    const STORE: &str = "profiles";
+
+    pub struct Storage {
+        db: Rc<Database>,
+        profile: String,
+        pub sealer: Sealer,
+    }
+
+    fn js_err(e: impl std::fmt::Debug) -> anyhow::Error {
+        anyhow::anyhow!("IndexedDB: {e:?}")
+    }
+
+    async fn open_db() -> Result<Database> {
+        let factory = Factory::new().map_err(js_err)?;
+        let mut req = factory.open(DB, Some(1)).map_err(js_err)?;
+        req.on_upgrade_needed(|event| {
+            if let Ok(db) = event.database() {
+                if !db.store_names().iter().any(|n| n == STORE) {
+                    let _ = db.create_object_store(STORE, ObjectStoreParams::new());
+                }
+            }
+        });
+        req.await.map_err(js_err)
+    }
+
+    async fn get(db: &Database, key: &str) -> Result<Option<Vec<u8>>> {
+        let tx = db
+            .transaction(&[STORE], TransactionMode::ReadOnly)
+            .map_err(js_err)?;
+        let store = tx.object_store(STORE).map_err(js_err)?;
+        let v: Option<JsValue> = store
+            .get(JsValue::from_str(key))
+            .map_err(js_err)?
+            .await
+            .map_err(js_err)?;
+        Ok(v.and_then(|v| v.dyn_into::<js_sys::Uint8Array>().ok())
+            .map(|a| a.to_vec()))
+    }
+
+    async fn put(db: &Database, items: &[(&str, &[u8])]) -> Result<()> {
+        let tx = db
+            .transaction(&[STORE], TransactionMode::ReadWrite)
+            .map_err(js_err)?;
+        let store = tx.object_store(STORE).map_err(js_err)?;
+        for (k, v) in items {
+            let arr = js_sys::Uint8Array::from(*v);
+            store
+                .put(&arr, Some(&JsValue::from_str(k)))
+                .map_err(js_err)?
+                .await
+                .map_err(js_err)?;
+        }
+        tx.commit().map_err(js_err)?.await.map_err(js_err)?;
+        Ok(())
+    }
+
+    /// Hold an exclusive Web Lock for the profile for the lifetime of the page.
+    async fn lock(profile: &str) -> Result<()> {
+        let window = web_sys::window().context("no window")?;
+        let locks = window.navigator().locks();
+        let opts = web_sys::LockOptions::new();
+        opts.set_if_available(true);
+        let (tx, rx) = futures_channel::oneshot::channel::<bool>();
+        let tx = std::cell::RefCell::new(Some(tx));
+        let cb =
+            wasm_bindgen::closure::Closure::once_into_js(move |lock: JsValue| -> js_sys::Promise {
+                let got = !lock.is_null();
+                if let Some(tx) = tx.borrow_mut().take() {
+                    let _ = tx.send(got);
+                }
+                // never resolves: the lock is held until the page goes away
+                js_sys::Promise::new(&mut |_, _| {})
+            });
+        // called untyped: the typed binding of this unstable API keeps changing
+        let request: js_sys::Function = js_sys::Reflect::get(&locks, &JsValue::from_str("request"))
+            .map_err(js_err)?
+            .dyn_into()
+            .map_err(js_err)?;
+        request
+            .call3(
+                &locks,
+                &JsValue::from_str(&format!("hearth:{profile}")),
+                &opts,
+                &cb,
+            )
+            .map_err(js_err)?;
+        if !rx.await.unwrap_or(false) {
+            bail!("ce profil est déjà ouvert dans un autre onglet");
+        }
+        Ok(())
+    }
+
+    impl Storage {
+        pub async fn open(
+            profile: &str,
+            passphrase: Option<&str>,
+            now: u64,
+        ) -> Result<(Storage, State)> {
+            lock(profile).await?;
+            let db = open_db().await?;
+            let (k_state, k_key) = (format!("{profile}/state"), format!("{profile}/key"));
+            if let Some(bytes) = get(&db, &k_state).await? {
+                let key_file = get(&db, &k_key).await?;
+                let (sealer, st) = Sealer::open(&bytes, passphrase, key_file)?;
+                Ok((
+                    Storage {
+                        db: Rc::new(db),
+                        profile: profile.to_string(),
+                        sealer,
+                    },
+                    st,
+                ))
+            } else {
+                let (sealer, key_file) = Sealer::create(passphrase)?;
+                let st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
+                let bytes = sealer.encrypt(&st)?;
+                match &key_file {
+                    Some(k) => put(&db, &[(&k_key, k.as_ref()), (&k_state, &bytes)]).await?,
+                    None => put(&db, &[(&k_state, &bytes)]).await?,
+                }
+                Ok((
+                    Storage {
+                        db: Rc::new(db),
+                        profile: profile.to_string(),
+                        sealer,
+                    },
+                    st,
+                ))
+            }
+        }
+
+        /// Start an asynchronous write; completion is reported as `Internal::Saved`.
+        pub fn persist(
+            &self,
+            data: Vec<u8>,
+            notify: &tokio::sync::mpsc::UnboundedSender<Internal>,
+        ) -> Persist {
+            let (db, key, notify) = (
+                self.db.clone(),
+                format!("{}/state", self.profile),
+                notify.clone(),
+            );
+            crate::rt::spawn(async move {
+                let r = put(&db, &[(&key, &data)])
+                    .await
+                    .map_err(|e| format!("{e:#}"));
+                let _ = notify.send(Internal::Saved(r));
+            });
+            Persist::Pending
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 
@@ -279,7 +532,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
         let (s, mut st) = Storage::open(&dir, None, 0).unwrap();
         st.display_name = "alice".into();
-        s.save_blocking(&s.encrypt(&st).unwrap()).unwrap();
+        s.save_blocking(&s.sealer.encrypt(&st).unwrap()).unwrap();
         assert!(
             Storage::open(&dir, None, 0).is_err(),
             "second instance must be refused"
@@ -299,6 +552,16 @@ mod tests {
         assert!(Storage::open(&dir, None, 0).is_err());
         assert!(Storage::open(&dir, Some("correct horse"), 0).is_ok());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn pins_roundtrip() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        assert!(st.pins("a:1").is_empty());
+        st.set_pins("a:1", &[[1; 32], [2; 32]]);
+        assert_eq!(st.pins("a:1"), vec![[1; 32], [2; 32]]);
+        st.set_pins("a:1", &[[3; 32]]);
+        assert_eq!(st.pins("a:1"), vec![[3; 32]]);
     }
 
     fn hex(b: &[u8]) -> String {

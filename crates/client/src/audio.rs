@@ -12,10 +12,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+#[cfg_attr(not(native_audio), allow(dead_code))]
 pub const RATE: u32 = 48_000;
 /// 20 ms frames: best quality/overhead trade-off for Opus VoIP.
-#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+#[cfg_attr(not(native_audio), allow(dead_code))]
 pub const FRAME: usize = 960;
 
 pub struct AudioEngine {
@@ -35,14 +35,14 @@ impl Drop for AudioEngine {
     }
 }
 
-#[cfg(not(feature = "audio"))]
+#[cfg(not(native_audio))]
 impl AudioEngine {
     pub fn start(_media: Arc<MediaShared>, _events: async_channel::Sender<Event>) -> Result<Self> {
         Err(anyhow!("audio support not compiled in"))
     }
 }
 
-#[cfg(feature = "audio")]
+#[cfg(native_audio)]
 mod imp {
     use super::*;
     use crate::codec;

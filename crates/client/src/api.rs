@@ -27,6 +27,7 @@ pub struct ClientConfig {
 }
 
 impl ClientConfig {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn default_data_dir() -> PathBuf {
         dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("."))
