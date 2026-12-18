@@ -1,29 +1,32 @@
-//! Dark theme (Discord-like palette).
+//! Neutral light/dark theme following the OS appearance (the component
+//! library's own palette), with a few density tweaks for a chat client.
 
-use gpui::{Hsla, Rgba, rgb, rgba};
+use gpui::{App, Window, px};
+use gpui_component::{Theme, ThemeMode};
 
-pub fn rail() -> Rgba { rgb(0x1e1f22) }
-pub fn sidebar() -> Rgba { rgb(0x2b2d31) }
-pub fn main_bg() -> Rgba { rgb(0x313338) }
-pub fn panel() -> Rgba { rgb(0x232428) }
-pub fn input_bg() -> Rgba { rgb(0x383a40) }
-pub fn hover() -> Rgba { rgba(0x4e505860) }
-pub fn active() -> Rgba { rgba(0x4e5058a0) }
-pub fn text() -> Rgba { rgb(0xdbdee1) }
-pub fn text_strong() -> Rgba { rgb(0xf2f3f5) }
-pub fn text_muted() -> Hsla { rgb(0x949ba4).into() }
-pub fn muted() -> Rgba { rgb(0x949ba4) }
-pub fn accent() -> Rgba { rgb(0x5865f2) }
-pub fn accent_hover() -> Rgba { rgb(0x4752c4) }
-pub fn green() -> Rgba { rgb(0x23a55a) }
-pub fn red() -> Rgba { rgb(0xf23f43) }
-pub fn yellow() -> Rgba { rgb(0xf0b232) }
-pub fn border() -> Rgba { rgb(0x1f2023) }
-pub fn selection() -> Rgba { rgba(0x5865f260) }
-pub fn overlay() -> Rgba { rgba(0x000000b0) }
+fn apply_tweaks(cx: &mut App) {
+    let t = Theme::global_mut(cx);
+    t.font_size = px(15.);
+    t.radius = px(8.);
+    t.radius_lg = px(12.);
+    t.shadow = true;
+}
 
-/// Stable per-identity avatar colour.
-pub fn avatar(id: &[u8; 32]) -> Rgba {
-    const P: [u32; 8] = [0x5865f2, 0x3ba55c, 0xfaa61a, 0xed4245, 0xeb459e, 0x00a8fc, 0x9b59b6, 0x1abc9c];
-    rgb(P[(id[0] as usize ^ id[7] as usize) % P.len()])
+/// Apply the theme for the window's current appearance and follow changes.
+pub fn follow_system(window: &mut Window, cx: &mut App) {
+    Theme::sync_system_appearance(Some(window), cx);
+    apply_tweaks(cx);
+    window
+        .observe_window_appearance(|window, cx| {
+            Theme::sync_system_appearance(Some(window), cx);
+            apply_tweaks(cx);
+            window.refresh();
+        })
+        .detach();
+}
+
+/// Force a mode (used by `HEARTH_THEME=light|dark`).
+pub fn force(mode: ThemeMode, window: &mut Window, cx: &mut App) {
+    Theme::change(mode, Some(window), cx);
+    apply_tweaks(cx);
 }

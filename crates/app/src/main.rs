@@ -1,10 +1,11 @@
-//! Hearth desktop client (GPUI, GPU-rendered).
+//! Hearth desktop client (GPUI + gpui-component, GPU-rendered).
 
 mod app;
-mod input;
+mod assets;
 mod theme;
 
-use gpui::{App, AppContext, Bounds, Focusable, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui_component::{Root, ThemeMode};
 use hearth_client::{ClientConfig, Command};
 
 #[global_allocator]
@@ -26,6 +27,11 @@ fn main() {
         passphrase: std::env::var("HEARTH_PASSPHRASE").ok().filter(|p| !p.is_empty()),
         audio: std::env::var_os("HEARTH_NO_AUDIO").is_none(),
     };
+    let forced_theme = match std::env::var("HEARTH_THEME").as_deref() {
+        Ok("light") => Some(ThemeMode::Light),
+        Ok("dark") => Some(ThemeMode::Dark),
+        _ => None,
+    };
     let client = match hearth_client::start(cfg) {
         Ok(c) => c,
         Err(e) => {
@@ -34,22 +40,25 @@ fn main() {
         }
     };
 
-    gpui_platform::application().run(move |cx: &mut App| {
-        input::bind_keys(cx);
+    gpui_platform::application().with_assets(assets::Assets).run(move |cx: &mut App| {
+        gpui_component::init(cx);
         app::bind_keys(cx);
-        let bounds = Bounds::centered(None, size(px(1240.), px(780.)), cx);
+        let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
         let client2 = client.clone();
         let window = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions { title: Some("Hearth".into()), ..Default::default() }),
-                window_min_size: Some(size(px(860.), px(520.))),
+                window_min_size: Some(size(px(820.), px(520.))),
                 ..Default::default()
             },
             move |window, cx| {
+                match forced_theme {
+                    Some(mode) => theme::force(mode, window, cx),
+                    None => theme::follow_system(window, cx),
+                }
                 let view = cx.new(|cx| app::HearthApp::new(client2, window, cx));
-                window.focus(&view.focus_handle(cx), cx);
-                view
+                cx.new(|cx| Root::new(view, window, cx))
             },
         );
         cx.spawn(async move |_| {
