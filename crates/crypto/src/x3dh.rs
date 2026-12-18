@@ -1,0 +1,188 @@
+//! X3DH key agreement (Signal spec) with signed and one-time prekeys.
+
+use crate::identity::{Identity, IdentityKey, verify, verify_identity_x};
+use crate::prims::{XKeyPair, hkdf, random};
+use crate::{CryptoError, Result};
+use hearth_proto::{OneTimePrekey, PrekeyBundle, SignedPrekey};
+use serde::{Deserialize, Serialize};
+use serde_big_array::BigArray;
+use std::collections::BTreeMap;
+use zeroize::Zeroize;
+
+const SPK_CONTEXT: &[u8] = b"hearth-signed-prekey-v1";
+/// Signed prekeys are rotated after this many milliseconds.
+pub const SPK_ROTATION_MS: u64 = 7 * 24 * 3600 * 1000;
+
+/// Sent with every message of a session until the responder answers, so the
+/// session can be established even if the first message is lost.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrekeyHeader {
+    pub identity: IdentityKey,
+    pub identity_x: [u8; 32],
+    #[serde(with = "BigArray")]
+    pub identity_x_sig: [u8; 64],
+    pub ephemeral: [u8; 32],
+    pub spk_id: u32,
+    pub opk_id: Option<u32>,
+}
+
+/// Local prekey secrets.
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub struct PrekeyStore {
+    /// Signed prekeys by id (current + previous ones kept for late messages).
+    signed: BTreeMap<u32, (XKeyPair, u64)>,
+    current_spk: u32,
+    one_time: BTreeMap<u32, XKeyPair>,
+    next_id: u32,
+}
+
+impl PrekeyStore {
+    pub fn new(now: u64) -> Self {
+        let mut s = Self { next_id: u32::from_be_bytes(random::<4>()) & 0x3fff_ffff, ..Default::default() };
+        s.rotate_signed(now);
+        s
+    }
+
+    fn alloc_id(&mut self) -> u32 {
+        self.next_id = self.next_id.wrapping_add(1);
+        self.next_id
+    }
+
+    pub fn rotate_signed(&mut self, now: u64) {
+        let id = self.alloc_id();
+        self.signed.insert(id, (XKeyPair::generate(), now));
+        self.current_spk = id;
+        // keep at most 3 signed prekeys
+        while self.signed.len() > 3 {
+            let oldest = *self.signed.iter().min_by_key(|(_, (_, t))| *t).unwrap().0;
+            self.signed.remove(&oldest);
+        }
+    }
+
+    pub fn needs_rotation(&self, now: u64) -> bool {
+        self.signed
+            .get(&self.current_spk)
+            .map(|(_, t)| now.saturating_sub(*t) > SPK_ROTATION_MS)
+            .unwrap_or(true)
+    }
+
+    pub fn signed_prekey(&self, identity: &Identity) -> SignedPrekey {
+        let (kp, _) = &self.signed[&self.current_spk];
+        let msg = spk_message(self.current_spk, &kp.public);
+        SignedPrekey { id: self.current_spk, key: kp.public, sig: identity.sign(&msg) }
+    }
+
+    pub fn generate_one_time(&mut self, n: usize) -> Vec<OneTimePrekey> {
+        (0..n)
+            .map(|_| {
+                let id = self.alloc_id();
+                let kp = XKeyPair::generate();
+                let pk = OneTimePrekey { id, key: kp.public };
+                self.one_time.insert(id, kp);
+                pk
+            })
+            .collect()
+    }
+
+    /// Drop all local one-time prekeys (e.g. when the server lost its copy).
+    pub fn clear_one_time(&mut self) {
+        self.one_time.clear();
+    }
+
+    pub fn one_time_count(&self) -> usize {
+        self.one_time.len()
+    }
+}
+
+fn spk_message(id: u32, key: &[u8; 32]) -> Vec<u8> {
+    [SPK_CONTEXT, &id.to_be_bytes(), key].concat()
+}
+
+/// Associated data binding both identities to every message of the session.
+fn associated_data(initiator: &IdentityKey, responder: &IdentityKey) -> Vec<u8> {
+    [b"hearth-ad-v1".as_slice(), initiator, responder].concat()
+}
+
+fn derive_sk(dhs: &[[u8; 32]]) -> [u8; 32] {
+    let mut ikm = Vec::with_capacity(32 * (dhs.len() + 1));
+    ikm.extend_from_slice(&[0xffu8; 32]);
+    for d in dhs {
+        ikm.extend_from_slice(d);
+    }
+    let mut sk = [0u8; 32];
+    hkdf(&[0u8; 32], &ikm, b"hearth-x3dh-v1", &mut sk);
+    ikm.zeroize();
+    sk
+}
+
+pub struct InitiatorResult {
+    pub sk: [u8; 32],
+    pub ad: Vec<u8>,
+    pub remote_spk: [u8; 32],
+    pub header: PrekeyHeader,
+}
+
+/// Verify a fetched bundle and run X3DH as initiator.
+pub fn initiate(me: &Identity, bundle: &PrekeyBundle) -> Result<InitiatorResult> {
+    verify_identity_x(&bundle.identity, &bundle.identity_x, &bundle.identity_x_sig)?;
+    let spk = &bundle.signed_prekey;
+    verify(&bundle.identity, &spk_message(spk.id, &spk.key), &spk.sig)?;
+    let ek = XKeyPair::generate();
+    let mut dhs = vec![me.x.dh(&spk.key)?, ek.dh(&bundle.identity_x)?, ek.dh(&spk.key)?];
+    if let Some(opk) = &bundle.one_time {
+        dhs.push(ek.dh(&opk.key)?);
+    }
+    let sk = derive_sk(&dhs);
+    for d in dhs.iter_mut() {
+        d.zeroize();
+    }
+    Ok(InitiatorResult {
+        sk,
+        ad: associated_data(&me.public, &bundle.identity),
+        remote_spk: spk.key,
+        header: PrekeyHeader {
+            identity: me.public,
+            identity_x: me.x.public,
+            identity_x_sig: me.x_sig,
+            ephemeral: ek.public,
+            spk_id: spk.id,
+            opk_id: bundle.one_time.as_ref().map(|o| o.id),
+        },
+    })
+}
+
+pub struct ResponderResult {
+    pub sk: [u8; 32],
+    pub ad: Vec<u8>,
+    pub spk: XKeyPair,
+    pub consumed_opk: Option<u32>,
+}
+
+/// Run X3DH as responder. Does *not* delete the one-time prekey: the caller
+/// must call [`PrekeyStore::consume_one_time`] only after the first message
+/// authenticated, so forged headers cannot burn prekeys.
+pub fn respond(me: &Identity, store: &PrekeyStore, h: &PrekeyHeader) -> Result<ResponderResult> {
+    verify_identity_x(&h.identity, &h.identity_x, &h.identity_x_sig)?;
+    let (spk, _) = store.signed.get(&h.spk_id).ok_or(CryptoError::UnknownPrekey)?;
+    let mut dhs = vec![spk.dh(&h.identity_x)?, me.x.dh(&h.ephemeral)?, spk.dh(&h.ephemeral)?];
+    if let Some(id) = h.opk_id {
+        let opk = store.one_time.get(&id).ok_or(CryptoError::UnknownPrekey)?;
+        dhs.push(opk.dh(&h.ephemeral)?);
+    }
+    let sk = derive_sk(&dhs);
+    for d in dhs.iter_mut() {
+        d.zeroize();
+    }
+    Ok(ResponderResult {
+        sk,
+        ad: associated_data(&h.identity, &me.public),
+        spk: spk.clone(),
+        consumed_opk: h.opk_id,
+    })
+}
+
+impl PrekeyStore {
+    pub fn consume_one_time(&mut self, id: u32) {
+        self.one_time.remove(&id);
+    }
+}

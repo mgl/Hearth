@@ -1,0 +1,193 @@
+//! Pairwise sessions: X3DH bootstrap + Double Ratchet, multiple sessions per
+//! peer (handles simultaneous initiation), length padding.
+
+use crate::identity::{Identity, IdentityKey};
+use crate::prims::{pad, unpad};
+use crate::ratchet::{Ratchet, RatchetMessage};
+use crate::x3dh::{self, PrekeyHeader, PrekeyStore};
+use crate::{CryptoError, Result};
+use hearth_proto::PrekeyBundle;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+const MAX_SESSIONS_PER_PEER: usize = 3;
+const PAD_BLOCK: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectMessage {
+    pub prekey: Option<PrekeyHeader>,
+    pub msg: RatchetMessage,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Session {
+    ratchet: Ratchet,
+    /// Sent until the peer answers (initiator side only).
+    pending_prekey: Option<PrekeyHeader>,
+    /// Ephemeral key of the X3DH that created this session (responder side), to
+    /// detect replays of the initial message.
+    origin: Option<[u8; 32]>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct SessionStore {
+    peers: HashMap<IdentityKey, Vec<Session>>,
+}
+
+impl SessionStore {
+    pub fn has_session(&self, peer: &IdentityKey) -> bool {
+        self.peers.get(peer).is_some_and(|v| v.iter().any(|s| s.ratchet.can_send()))
+    }
+
+    /// Start a new session from a verified prekey bundle (becomes the active one).
+    pub fn start(&mut self, me: &Identity, bundle: &PrekeyBundle) -> Result<()> {
+        let r = x3dh::initiate(me, bundle)?;
+        let ratchet = Ratchet::init_initiator(r.sk, r.remote_spk, r.ad)?;
+        self.insert(bundle.identity, Session { ratchet, pending_prekey: Some(r.header), origin: None });
+        Ok(())
+    }
+
+    fn insert(&mut self, peer: IdentityKey, s: Session) {
+        let v = self.peers.entry(peer).or_default();
+        v.insert(0, s);
+        v.truncate(MAX_SESSIONS_PER_PEER);
+    }
+
+    pub fn encrypt(&mut self, peer: &IdentityKey, plaintext: &[u8]) -> Result<DirectMessage> {
+        let sessions = self.peers.get_mut(peer).ok_or(CryptoError::NoSession)?;
+        let s = sessions.iter_mut().find(|s| s.ratchet.can_send()).ok_or(CryptoError::NoSession)?;
+        let msg = s.ratchet.encrypt(&pad(plaintext, PAD_BLOCK))?;
+        Ok(DirectMessage { prekey: s.pending_prekey.clone(), msg })
+    }
+
+    /// Decrypt a message from `from` (the server-authenticated sender, which
+    /// must match the identity in any prekey header).
+    pub fn decrypt(
+        &mut self,
+        me: &Identity,
+        prekeys: &mut PrekeyStore,
+        from: &IdentityKey,
+        m: &DirectMessage,
+    ) -> Result<Vec<u8>> {
+        if let Some(sessions) = self.peers.get_mut(from) {
+            for i in 0..sessions.len() {
+                if let Ok(pt) = sessions[i].ratchet.decrypt(&m.msg) {
+                    let mut s = sessions.remove(i);
+                    s.pending_prekey = None;
+                    sessions.insert(0, s);
+                    return unpad(pt);
+                }
+            }
+        }
+        let Some(h) = &m.prekey else { return Err(CryptoError::NoSession) };
+        if &h.identity != from {
+            return Err(CryptoError::BadSignature);
+        }
+        if self.peers.get(from).is_some_and(|v| v.iter().any(|s| s.origin == Some(h.ephemeral))) {
+            // Session from this X3DH already exists and could not decrypt: replay.
+            return Err(CryptoError::Duplicate);
+        }
+        let r = x3dh::respond(me, prekeys, h)?;
+        let mut ratchet = Ratchet::init_responder(r.sk, r.spk, r.ad);
+        let pt = ratchet.decrypt(&m.msg)?;
+        if let Some(id) = r.consumed_opk {
+            prekeys.consume_one_time(id);
+        }
+        self.insert(*from, Session { ratchet, pending_prekey: None, origin: Some(h.ephemeral) });
+        unpad(pt)
+    }
+
+    pub fn forget(&mut self, peer: &IdentityKey) {
+        self.peers.remove(peer);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Party {
+        id: Identity,
+        pre: PrekeyStore,
+        sess: SessionStore,
+    }
+
+    impl Party {
+        fn new() -> Self {
+            Self { id: Identity::generate(), pre: PrekeyStore::new(0), sess: SessionStore::default() }
+        }
+        fn bundle(&mut self, with_otk: bool) -> PrekeyBundle {
+            PrekeyBundle {
+                identity: self.id.public,
+                identity_x: self.id.x.public,
+                identity_x_sig: self.id.x_sig,
+                signed_prekey: self.pre.signed_prekey(&self.id),
+                one_time: with_otk.then(|| self.pre.generate_one_time(1).remove(0)),
+            }
+        }
+        fn recv(&mut self, from: &IdentityKey, m: &DirectMessage) -> Result<Vec<u8>> {
+            self.sess.decrypt(&self.id, &mut self.pre, from, m)
+        }
+    }
+
+    #[test]
+    fn full_handshake_and_conversation() {
+        for otk in [true, false] {
+            let mut a = Party::new();
+            let mut b = Party::new();
+            let bundle = b.bundle(otk);
+            a.sess.start(&a.id, &bundle).unwrap();
+            let m1 = a.sess.encrypt(&b.id.public, b"hello").unwrap();
+            let m2 = a.sess.encrypt(&b.id.public, b"again").unwrap();
+            assert!(m1.prekey.is_some());
+            // second message arrives first: still establishes the session
+            assert_eq!(b.recv(&a.id.public, &m2).unwrap(), b"again");
+            assert_eq!(b.recv(&a.id.public, &m1).unwrap(), b"hello");
+            assert_eq!(b.pre.one_time_count(), 0);
+            let r = b.sess.encrypt(&a.id.public, b"hi").unwrap();
+            assert!(r.prekey.is_none());
+            assert_eq!(a.recv(&b.id.public, &r).unwrap(), b"hi");
+            let m3 = a.sess.encrypt(&b.id.public, b"x").unwrap();
+            assert!(m3.prekey.is_none(), "prekey header dropped after reply");
+            assert_eq!(b.recv(&a.id.public, &m3).unwrap(), b"x");
+            // replay of the first message is rejected
+            assert!(b.recv(&a.id.public, &m1).is_err());
+        }
+    }
+
+    #[test]
+    fn simultaneous_initiation_converges() {
+        let mut a = Party::new();
+        let mut b = Party::new();
+        let ba = b.bundle(true);
+        let ab = a.bundle(true);
+        a.sess.start(&a.id, &ba).unwrap();
+        b.sess.start(&b.id, &ab).unwrap();
+        let ma = a.sess.encrypt(&b.id.public, b"from a").unwrap();
+        let mb = b.sess.encrypt(&a.id.public, b"from b").unwrap();
+        assert_eq!(b.recv(&a.id.public, &ma).unwrap(), b"from a");
+        assert_eq!(a.recv(&b.id.public, &mb).unwrap(), b"from b");
+        for i in 0..5u8 {
+            let m = a.sess.encrypt(&b.id.public, &[i]).unwrap();
+            assert_eq!(b.recv(&a.id.public, &m).unwrap(), vec![i]);
+            let m = b.sess.encrypt(&a.id.public, &[i]).unwrap();
+            assert_eq!(a.recv(&b.id.public, &m).unwrap(), vec![i]);
+        }
+    }
+
+    #[test]
+    fn impersonation_rejected() {
+        let mut a = Party::new();
+        let mut b = Party::new();
+        let mallory = Identity::generate();
+        let bundle = b.bundle(true);
+        a.sess.start(&a.id, &bundle).unwrap();
+        let m = a.sess.encrypt(&b.id.public, b"hello").unwrap();
+        // server claims the message came from mallory
+        assert!(b.recv(&mallory.public, &m).is_err());
+        // tampered bundle signature
+        let mut bad = b.bundle(false);
+        bad.signed_prekey.key[0] ^= 1;
+        assert!(a.sess.start(&a.id, &bad).is_err());
+    }
+}

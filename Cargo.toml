@@ -1,0 +1,42 @@
+[workspace]
+resolver = "3"
+members = ["crates/proto", "crates/crypto", "crates/server", "crates/client", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+hearth-proto = { path = "crates/proto" }
+hearth-crypto = { path = "crates/crypto" }
+hearth-client = { path = "crates/client" }
+
+aws-lc-rs = "1.20"
+serde = { version = "1", features = ["derive"] }
+serde-big-array = "0.5"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal", "fs"] }
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs", "log", "bloom"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "logging", "prefer-post-quantum"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+bytes = "1"
+parking_lot = "0.12"
+async-channel = "2"
+zeroize = { version = "1", features = ["derive"] }
+bs58 = "0.5"
+mimalloc = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,4 @@
+[package]
+name="hearth-app"
+version.workspace=true
+edition.workspace=true

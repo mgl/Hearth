@@ -1,0 +1,4 @@
+[package]
+name="hearth-server"
+version.workspace=true
+edition.workspace=true

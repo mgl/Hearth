@@ -1,0 +1,15 @@
+[package]
+name = "hearth-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hearth-proto.workspace = true
+aws-lc-rs.workspace = true
+serde.workspace = true
+serde-big-array.workspace = true
+postcard.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+bs58.workspace = true
