@@ -1,0 +1,4 @@
+<key>NSMicrophoneUsageDescription</key>
+<string>Hearth utilise le micro pour les appels vocaux chiffrés de bout en bout.</string>
+<key>LSApplicationCategoryType</key>
+<string>public.app-category.social-networking</string>
