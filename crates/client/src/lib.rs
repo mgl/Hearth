@@ -181,6 +181,7 @@ pub async fn start_web(cfg: ClientConfig) -> Result<ClientHandle> {
         hearth_proto::now_millis(),
     )
     .await?;
+    tracing::debug!("profile {profile} loaded");
     let (handle, run) = assemble(&cfg, storage, st)?;
     rt::spawn(run);
     Ok(handle)

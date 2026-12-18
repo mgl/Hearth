@@ -365,9 +365,14 @@ mod fs {
 mod idb_store {
     use super::*;
     use crate::engine::Internal;
-    use idb::{Database, DatabaseEvent, Factory, ObjectStoreParams, TransactionMode};
+    use js_sys::{Promise, Uint8Array};
     use std::rc::Rc;
+    use wasm_bindgen::closure::Closure;
     use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::JsFuture;
+    use web_sys::{IdbDatabase, IdbOpenDbRequest, IdbRequest, IdbTransaction, IdbTransactionMode};
+
+    type Database = IdbDatabase;
 
     const DB: &str = "hearth";
     const STORE: &str = "profiles";
@@ -382,56 +387,86 @@ mod idb_store {
         anyhow::anyhow!("IndexedDB: {e:?}")
     }
 
+    /// Resolve when `target` fires `ok`, reject on `error`/`abort`.
+    async fn event(target: &web_sys::EventTarget, ok: &str) -> Result<()> {
+        let target = target.clone();
+        let ok = ok.to_string();
+        let p = Promise::new(&mut |resolve, reject| {
+            let on_ok = Closure::once_into_js(move |_: JsValue| {
+                let _ = resolve.call0(&JsValue::NULL);
+            });
+            let r2 = reject.clone();
+            let on_err = Closure::once_into_js(move |e: JsValue| {
+                let _ = reject.call1(&JsValue::NULL, &e);
+            });
+            let on_abort = Closure::once_into_js(move |e: JsValue| {
+                let _ = r2.call1(&JsValue::NULL, &e);
+            });
+            let _ = target.add_event_listener_with_callback(&ok, on_ok.unchecked_ref());
+            let _ = target.add_event_listener_with_callback("error", on_err.unchecked_ref());
+            let _ = target.add_event_listener_with_callback("abort", on_abort.unchecked_ref());
+        });
+        JsFuture::from(p).await.map_err(js_err)?;
+        Ok(())
+    }
+
     async fn open_db() -> Result<Database> {
-        let factory = Factory::new().map_err(js_err)?;
-        let mut req = factory.open(DB, Some(1)).map_err(js_err)?;
-        req.on_upgrade_needed(|event| {
-            if let Ok(db) = event.database() {
-                if !db.store_names().iter().any(|n| n == STORE) {
-                    let _ = db.create_object_store(STORE, ObjectStoreParams::new());
+        let factory = web_sys::window()
+            .context("no window")?
+            .indexed_db()
+            .map_err(js_err)?
+            .context("IndexedDB unavailable")?;
+        let req: IdbOpenDbRequest = factory.open_with_u32(DB, 1).map_err(js_err)?;
+        let upgrade = Closure::<dyn FnMut(JsValue)>::new({
+            let req = req.clone();
+            move |_| {
+                if let Ok(db) = req.result().and_then(|r| r.dyn_into::<IdbDatabase>()) {
+                    if !db.object_store_names().contains(STORE) {
+                        let _ = db.create_object_store(STORE);
+                    }
                 }
             }
         });
-        req.await.map_err(js_err)
+        req.set_onupgradeneeded(Some(upgrade.as_ref().unchecked_ref()));
+        event(&req, "success").await?;
+        drop(upgrade);
+        req.result().map_err(js_err)?.dyn_into().map_err(js_err)
     }
 
     async fn get(db: &Database, key: &str) -> Result<Option<Vec<u8>>> {
-        let tx = db
-            .transaction(&[STORE], TransactionMode::ReadOnly)
-            .map_err(js_err)?;
-        let store = tx.object_store(STORE).map_err(js_err)?;
-        let v: Option<JsValue> = store
-            .get(JsValue::from_str(key))
+        let tx = db.transaction_with_str(STORE).map_err(js_err)?;
+        let req: IdbRequest = tx
+            .object_store(STORE)
             .map_err(js_err)?
-            .await
+            .get(&JsValue::from_str(key))
             .map_err(js_err)?;
-        Ok(v.and_then(|v| v.dyn_into::<js_sys::Uint8Array>().ok())
-            .map(|a| a.to_vec()))
+        event(&req, "success").await?;
+        let v = req.result().map_err(js_err)?;
+        Ok(v.dyn_into::<Uint8Array>().ok().map(|a| a.to_vec()))
     }
 
+    /// Write all items in one transaction; resolves once it is durable.
     async fn put(db: &Database, items: &[(&str, &[u8])]) -> Result<()> {
-        let tx = db
-            .transaction(&[STORE], TransactionMode::ReadWrite)
+        let tx: IdbTransaction = db
+            .transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite)
             .map_err(js_err)?;
         let store = tx.object_store(STORE).map_err(js_err)?;
         for (k, v) in items {
-            let arr = js_sys::Uint8Array::from(*v);
             store
-                .put(&arr, Some(&JsValue::from_str(k)))
-                .map_err(js_err)?
-                .await
+                .put_with_key(&Uint8Array::from(*v), &JsValue::from_str(k))
                 .map_err(js_err)?;
         }
-        tx.commit().map_err(js_err)?.await.map_err(js_err)?;
-        Ok(())
+        event(&tx, "complete").await
     }
 
     /// Hold an exclusive Web Lock for the profile for the lifetime of the page.
     async fn lock(profile: &str) -> Result<()> {
         let window = web_sys::window().context("no window")?;
-        let locks = window.navigator().locks();
-        let opts = web_sys::LockOptions::new();
-        opts.set_if_available(true);
+        let locks = js_sys::Reflect::get(&window.navigator(), &JsValue::from_str("locks"))
+            .map_err(js_err)?;
+        let opts = js_sys::Object::new();
+        js_sys::Reflect::set(&opts, &JsValue::from_str("ifAvailable"), &JsValue::TRUE)
+            .map_err(js_err)?;
         let (tx, rx) = futures_channel::oneshot::channel::<bool>();
         let tx = std::cell::RefCell::new(Some(tx));
         let cb =
@@ -469,7 +504,9 @@ mod idb_store {
             now: u64,
         ) -> Result<(Storage, State)> {
             lock(profile).await?;
+            tracing::debug!("storage: profile lock acquired");
             let db = open_db().await?;
+            tracing::debug!("storage: database open");
             let (k_state, k_key) = (format!("{profile}/state"), format!("{profile}/key"));
             if let Some(bytes) = get(&db, &k_state).await? {
                 let key_file = get(&db, &k_key).await?;
@@ -486,6 +523,7 @@ mod idb_store {
                 let (sealer, key_file) = Sealer::create(passphrase)?;
                 let st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
                 let bytes = sealer.encrypt(&st)?;
+                tracing::debug!("storage: new profile created, saving");
                 match &key_file {
                     Some(k) => put(&db, &[(&k_key, k.as_ref()), (&k_state, &bytes)]).await?,
                     None => put(&db, &[(&k_state, &bytes)]).await?,

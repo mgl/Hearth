@@ -1,5 +1,8 @@
 //! Embedded assets: the component library's default icon bundle plus only the
 //! Lucide icons this app uses (no runtime file access, minimal binary growth).
+//! The browser build embeds the same icons (the library's web default would
+//! fetch them from a CDN) and the UI fonts, since a page has no system fonts
+//! GPUI can read.
 
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
@@ -41,6 +44,120 @@ gpui_kit_assets::icon_assets!(
     ]
 );
 
+#[cfg(target_arch = "wasm32")]
+gpui_kit_assets::icon_assets!(
+    ComponentIcons,
+    [
+        ALargeSmall,
+        ArrowDown,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        Asterisk,
+        Ban,
+        Battery,
+        BatteryCharging,
+        BatteryFull,
+        BatteryLow,
+        BatteryMedium,
+        BatteryWarning,
+        Bell,
+        BookOpen,
+        Bot,
+        Building2,
+        Calendar,
+        CaseSensitive,
+        ChartPie,
+        Check,
+        ChevronDown,
+        ChevronLeft,
+        ChevronRight,
+        ChevronUp,
+        ChevronsUpDown,
+        CircleAlert,
+        CircleCheck,
+        CircleUser,
+        CircleX,
+        Close,
+        Copy,
+        Cpu,
+        Dash,
+        Delete,
+        Ellipsis,
+        EllipsisVertical,
+        ExternalLink,
+        Eye,
+        EyeOff,
+        File,
+        FileText,
+        Folder,
+        FolderClosed,
+        FolderOpen,
+        Frame,
+        GalleryVerticalEnd,
+        Github,
+        Globe,
+        HardDrive,
+        Heart,
+        HeartOff,
+        Inbox,
+        Info,
+        Inspector,
+        LayoutDashboard,
+        Loader,
+        LoaderCircle,
+        Map,
+        Maximize,
+        MemoryStick,
+        Menu,
+        Mic,
+        Minimize,
+        Minus,
+        Moon,
+        Network,
+        Palette,
+        PanelBottom,
+        PanelBottomOpen,
+        PanelLeft,
+        PanelLeftClose,
+        PanelLeftOpen,
+        PanelRight,
+        PanelRightClose,
+        PanelRightOpen,
+        Pause,
+        Play,
+        Plus,
+        Redo,
+        Redo2,
+        RefreshCw,
+        Replace,
+        ResizeCorner,
+        RotateCw,
+        Search,
+        Settings,
+        Settings2,
+        SortAscending,
+        SortDescending,
+        Square,
+        SquareTerminal,
+        Star,
+        StarFill,
+        StarOff,
+        Sun,
+        ThumbsDown,
+        ThumbsUp,
+        TriangleAlert,
+        Undo,
+        Undo2,
+        User,
+        WholeWord,
+        WindowClose,
+        WindowMaximize,
+        WindowMinimize,
+        WindowRestore,
+    ]
+);
+
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -48,14 +165,30 @@ impl AssetSource for Assets {
         if let Some(bytes) = AppIcons.load(path)? {
             return Ok(Some(bytes));
         }
-        gpui_kit_assets::Assets.load(path)
+        #[cfg(not(target_arch = "wasm32"))]
+        return gpui_kit_assets::Assets.load(path);
+        #[cfg(target_arch = "wasm32")]
+        return ComponentIcons.load(path);
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        #[cfg(not(target_arch = "wasm32"))]
         let mut paths = gpui_kit_assets::Assets.list(path)?;
+        #[cfg(target_arch = "wasm32")]
+        let mut paths = ComponentIcons.list(path)?;
         paths.extend(AppIcons.list(path)?);
         paths.sort();
         paths.dedup();
         Ok(paths)
     }
+}
+
+/// UI fonts for the browser build (SIL Open Font License, see assets/fonts).
+#[cfg(target_arch = "wasm32")]
+pub fn web_fonts() -> Vec<Cow<'static, [u8]>> {
+    vec![
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterVariable.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/NotoSans-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/FiraMono-Medium.ttf").as_slice()),
+    ]
 }

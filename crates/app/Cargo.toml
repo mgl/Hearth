@@ -4,22 +4,36 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+path = "src/lib.rs"
+# rlib for the desktop binary, cdylib for the browser build (wasm-bindgen)
+crate-type = ["rlib", "cdylib"]
+
 [[bin]]
 name = "hearth"
 path = "src/main.rs"
 
 [dependencies]
-hearth-client = { path = "../client" }
+hearth-client = { path = "../client", default-features = false }
 gpui = "0.3"
 gpui-component = "1"
 gpui-kit-assets = "1"
+anyhow.workspace = true
+tracing.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+hearth-client = { path = "../client" }
 # Linux: Wayland only (no X11 backend compiled in)
 gpui_platform = { version = "0.3", features = ["wayland"] }
 jiff = "0.2"
-anyhow.workspace = true
-tracing.workspace = true
 tracing-subscriber.workspace = true
 mimalloc.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gpui_platform = { version = "0.3", default-features = false }
+jiff = { version = "0.2", features = ["js"] }
+wasm-bindgen = "0.2.130"
+web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams"] }
 
 # `cargo bundle --release` (macOS .app / Windows .msi metadata)
 [package.metadata.bundle]

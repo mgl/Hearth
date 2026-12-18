@@ -1,11 +1,7 @@
 //! Hearth desktop client (GPUI + gpui-component, GPU-rendered).
 
-mod app;
-mod assets;
-mod theme;
-
-use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-use gpui_component::{Root, ThemeMode};
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use hearth_app::ThemeMode;
 use hearth_client::{ClientConfig, Command};
 
 #[global_allocator]
@@ -46,10 +42,9 @@ fn main() {
     };
 
     gpui_platform::application()
-        .with_assets(assets::Assets)
+        .with_assets(hearth_app::Assets)
         .run(move |cx: &mut App| {
-            gpui_component::init(cx);
-            app::bind_keys(cx);
+            hearth_app::init(cx);
             let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
             let client2 = client.clone();
             let window = cx.open_window(
@@ -62,14 +57,7 @@ fn main() {
                     window_min_size: Some(size(px(820.), px(520.))),
                     ..Default::default()
                 },
-                move |window, cx| {
-                    match forced_theme {
-                        Some(mode) => theme::force(mode, window, cx),
-                        None => theme::follow_system(window, cx),
-                    }
-                    let view = cx.new(|cx| app::HearthApp::new(client2, window, cx));
-                    cx.new(|cx| Root::new(view, window, cx))
-                },
+                move |window, cx| hearth_app::main_view(client2, forced_theme, window, cx),
             );
             cx.spawn(async move |_| {
                 if let Err(e) = window.await {
