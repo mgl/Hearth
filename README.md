@@ -1,0 +1,94 @@
+# Hearth
+
+Messagerie et vocal façon Discord, en Rust, **chiffrés de bout en bout partout** et **utilisables sans compte**.
+
+![Interface](docs/screenshot-group.png)
+
+- Messages texte 1:1 et salons de groupe (plusieurs salons textuels par groupe)
+- Appels vocaux 1:1 (sonnerie, acceptation, refus) et salon vocal de groupe persistant
+- Aucune inscription : l'identité est une paire de clés Ed25519 générée sur l'appareil, partagée sous forme d'un identifiant base58
+- Interface GPUI 0.3 (rendu GPU via wgpu, Vulkan, Metal ou DX12), audio Opus 48 kHz
+
+Plateformes visées : **Windows 11**, **macOS 27** (Apple Silicon) et **Linux récent sous Wayland** (pas de X11).
+
+## Architecture
+
+```
+crates/
+  proto/   protocole filaire : trames postcard préfixées, format des datagrammes média
+  crypto/  X3DH, Double Ratchet, Sender Keys, chiffrement média, numéros de sécurité (aws-lc-rs)
+  server/  relais QUIC non fiable par conception : files hors ligne, prekeys, SFU audio
+  client/  cœur client : acteur, réseau résilient, persistance chiffrée, appels, audio temps réel
+  app/     application de bureau GPUI
+```
+
+| Couche | Choix | Pourquoi |
+|---|---|---|
+| Transport | QUIC (quinn) + TLS 1.3, BBR, datagrammes pour le média | Un seul socket UDP, pas de blocage en tête de file, migration de connexion (Wi-Fi vers 4G), GSO/GRO |
+| Crypto | aws-lc-rs | AES-256-GCM accéléré (AES-NI, VAES, ARMv8), SHA-NI, X25519 et Ed25519 formellement vérifiés, clés X25519 persistables (impossible avec ring), ML-KEM disponible pour un futur PQXDH |
+| Audio | Opus (libopus 1.5, VOIP, 40 kb/s VBR, FEC intégré, DTX), cpal | Buffers matériels de 10 ms, anneaux SPSC sans verrou (rtrb) dans les callbacks temps réel |
+| UI | GPUI 0.3 | Rendu GPU, liste de messages virtualisée, aucun travail bloquant sur le thread UI |
+
+### Modèle de sécurité
+
+- **1:1** : X3DH (prekey signée et prekeys à usage unique), puis Double Ratchet (AES-256-GCM, rembourrage à 64 octets). Le déchiffrement est transactionnel : un message forgé ou corrompu ne modifie jamais l'état. Les clés sautées sont plafonnées (anti-DoS), le rejeu est détecté et l'initiation simultanée est gérée.
+- **Groupes** : Sender Keys (chaîne de hachage par membre, signatures Ed25519), distribuées par les sessions 1:1. Rotation à chaque départ ou exclusion : un membre retiré ne lit plus rien (vérifié par le test e2e). Un nouvel arrivant ne peut pas lire le passé. Seul l'administrateur modifie le groupe, avec un état versionné pour empêcher les retours en arrière.
+- **Appels** : chaque participant possède sa propre clé média par époque, envoyée en E2E aux seuls participants autorisés (le contact, ou les membres du groupe). Un serveur malveillant ne peut donc pas injecter d'auditeur. Les clés tournent à chaque entrée ou sortie. Chaque trame est chiffrée en AES-256-GCM avec un nonce basé sur un compteur et une fenêtre anti-rejeu de 128 paquets.
+- **Authentification au relais** : signature Ed25519 sur un exporteur TLS (liaison de canal), donc impossible à rejouer ou à relayer. Certificat serveur épinglé à la première utilisation (TOFU), ou explicitement avec `hôte:port#empreinte`.
+- **Au repos** : état client chiffré en AES-256-GCM, avec une clé dérivée d'une phrase de passe par Argon2id (`HEARTH_PASSPHRASE`) ou, à défaut, d'un fichier de clé local. Écritures atomiques (fsync puis renommage). Un verrou exclusif empêche deux instances de faire diverger les ratchets.
+- **Vérification** : numéro de sécurité de 60 chiffres par contact, à comparer de vive voix.
+
+### Résilience
+
+- Reconnexion automatique (backoff exponentiel avec gigue) et reprise des appels en cours
+- Outbox persistée : les messages survivent à un redémarrage hors ligne
+- Accusés de réception envoyés **après** l'écriture sur disque : un crash ne perd aucun message et ne désynchronise pas un ratchet
+- Serveur : files bornées (10 000 messages ou 64 Mo par destinataire, rétention 30 jours), rate limiting par connexion (trames, octets, datagrammes), limites par IP, déconnexion des lecteurs bloqués, snapshots atomiques toutes les 15 s
+
+## Compiler et lancer
+
+Prérequis : Rust ≥ 1.100 (édition 2024), cmake et clang (pour aws-lc et libopus). Sous Linux, il faut aussi `libwayland-dev`, `libxkbcommon-dev`, `libasound2-dev` et `libvulkan-dev`.
+
+```bash
+cargo build --release
+```
+
+Serveur relais :
+
+```bash
+./target/release/hearth-server --listen 0.0.0.0:7443 --data ./hearth-server-data
+```
+
+Il affiche l'empreinte SHA-256 de son certificat, à communiquer aux utilisateurs qui veulent l'épingler.
+
+Client :
+
+```bash
+./target/release/hearth mon-serveur.example:7443
+```
+
+Variables d'environnement : `HEARTH_SERVER`, `HEARTH_DATA` (dossier du profil), `HEARTH_PASSPHRASE`, `HEARTH_NO_AUDIO`.
+
+Pour macOS, `cargo bundle --release -p hearth-app` produit un `.app` qui déclare la permission micro (`crates/app/macos/Info.plist.ext`).
+
+Les cibles CPU sont fixées dans `.cargo/config.toml` : `x86-64-v3` (AVX2, FMA, BMI2, présents sur tout CPU supporté par Windows 11) et `apple-m1`.
+
+## Tests
+
+```bash
+cargo test --workspace
+```
+
+Le test `crates/client/tests/e2e.rs` lance un vrai relais et 4 clients en QUIC local. Il couvre les messages 1:1 et de groupe, la livraison hors ligne après redémarrage avec un état persisté, un appel 1:1 avec média E2E, un vocal de groupe à 3, et vérifie qu'un membre exclu ne peut plus déchiffrer.
+
+L'exemple `cargo run -p hearth-client --example demo -- <serveur> <dossier-profil> <dossier-pairs>` remplit un profil de démonstration (c'est lui qui a servi à la capture ci-dessus).
+
+## Limites connues
+
+- Le relais voit des **métadonnées** : qui écrit à qui, les identifiants de groupe et qui partage une room vocale (sans pouvoir la relier à un groupe). Pas de *sealed sender* ni de chiffrement des en-têtes du ratchet.
+- Une identité correspond à un seul appareil (pas de multi-appareils).
+- Le rôle d'administrateur d'un groupe n'est pas transférable.
+- Le chemin audio réel (micro et haut-parleurs) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le chemin média chiffré est testé avec des trames synthétiques.
+- Seule la compilation Linux a été vérifiée. Les builds Windows et macOS restent à valider sur ces systèmes.
+- Le code crypto n'a pas fait l'objet d'un audit indépendant.
+- Version navigateur (WASM) prévue : WebTransport côté transport, backend crypto en Rust pur à la place d'aws-lc, WebCodecs pour Opus.

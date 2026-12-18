@@ -1,0 +1,15 @@
+# Supported platforms: Windows 11, macOS 27 (Apple Silicon), current Linux (Wayland).
+# Every CPU officially supported by Windows 11 has AVX2/FMA/BMI2 (x86-64-v3);
+# macOS 27 runs on Apple Silicon only.
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "target-cpu=apple-m1"]
+
+[env]
+MACOSX_DEPLOYMENT_TARGET = "27.0"
