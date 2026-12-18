@@ -2,12 +2,12 @@
 //! either through the Web PKI or against pinned short-lived certificate hashes;
 //! the identity proof signs a fresh relay nonce bound to that verification.
 
+use super::wt::WebTransport;
 use super::{Connected, Net, NetConfig, NetEvent, read_msg, write_msg};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use hearth_proto::*;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use web_transport_wasm::{ClientBuilder, Session};
 
 pub struct Connector {
     net: Arc<Net>,
@@ -22,7 +22,7 @@ impl Connector {
         &mut self,
         cfg: &NetConfig,
         _events: &mpsc::UnboundedSender<NetEvent>,
-    ) -> Result<Connected<Session>> {
+    ) -> Result<Connected<WebTransport>> {
         let pins = {
             let pushed = self.net.web_pins.lock().clone();
             if pushed.is_empty() {
@@ -36,23 +36,15 @@ impl Connector {
             .host_str()
             .ok_or_else(|| anyhow!("no host in {url}"))?
             .to_ascii_lowercase();
-        let builder = ClientBuilder::new().with_unreliable(true);
-        let (client, binding) = if pins.is_empty() {
-            (builder.with_system_roots(), WebBinding::Host(host))
+        let session = WebTransport::connect(url.as_str(), &pins)
+            .await
+            .context("webtransport")?;
+        let binding = if pins.is_empty() {
+            WebBinding::Host(host)
         } else {
-            (
-                builder.with_server_certificate_hashes(pins.iter().map(|p| p.to_vec()).collect()),
-                WebBinding::CertHashes(pins),
-            )
+            WebBinding::CertHashes(pins)
         };
-        let session = client
-            .connect(url)
-            .await
-            .map_err(|e| anyhow!("webtransport: {e}"))?;
-        let (mut send, mut recv) = session
-            .open_bi()
-            .await
-            .map_err(|e| anyhow!("open stream: {e}"))?;
+        let (mut send, mut recv) = session.open_bi().await.context("open stream")?;
         let mut buf = Vec::new();
         write_msg(&mut send, &ClientMsg::Challenge, &mut buf).await?;
         let nonce = match read_msg::<_, ServerMsg>(&mut recv, &mut buf).await? {

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# End-to-end test of the browser build against a local relay and a native peer.
+# Needs Node with Playwright's Chromium. Build first: scripts/build-web.sh [--dev]
+#   scripts/web-e2e.sh [output-dir]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=${1:-target/web-e2e}
+rm -rf "$out" && mkdir -p "$out"
+out=$(cd "$out" && pwd)
+cargo build -q -p hearth-server -p hearth-client --example webpeer
+pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
+
+target/debug/hearth-server --listen 127.0.0.1:7543 --data "$out/relay" >"$out/relay.log" 2>&1 & pids+=($!)
+for _ in $(seq 50); do grep -q "browser certificate hashes" "$out/relay.log" && break; sleep 0.1; done
+hashes=$(grep -v INFO "$out/relay.log" | sed -n 's/^browser certificate hashes: //p')
+
+target/debug/examples/webpeer 127.0.0.1:7543 "$out/peer" >"$out/peer.log" 2>&1 & pids+=($!)
+for _ in $(seq 50); do grep -q "webpeer id" "$out/peer.log" && break; sleep 0.1; done
+peer=$(sed -n 's/^webpeer id //p' "$out/peer.log")
+
+(cd web && exec python3 -m http.server 8089 --bind 127.0.0.1) >"$out/http.log" 2>&1 & pids+=($!)
+sleep 0.5
+
+node scripts/web-e2e.cjs "http://127.0.0.1:8089/?relay=127.0.0.1:7543&pins=$hashes&profile=e2e" "$peer" "$out"
+if grep -q "webpeer got: Bonjour depuis le navigateur" "$out/peer.log"; then
+  echo "OK: the native peer decrypted the browser's message; screenshots in $out"
+else
+  echo "FAIL: the native peer received nothing" >&2
+  exit 1
+fi

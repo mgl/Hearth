@@ -2,26 +2,29 @@
 //! identity key, automatic reconnection with exponential backoff and jitter,
 //! request/response correlation and media datagram I/O.
 //!
-//! The session itself is any `web_transport_trait::Session`: raw QUIC (quinn)
-//! on the desktop, WebTransport in the browser. Only connecting and
+//! The session is anything implementing [`link::Link`]: raw QUIC (quinn) on
+//! the desktop, the browser's WebTransport on the web. Only connecting and
 //! authenticating differ, in `native` and `web`.
 
+mod link;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(target_arch = "wasm32")]
 mod web;
+#[cfg(target_arch = "wasm32")]
+mod wt;
 
 use crate::rt::{self, MaybeSend, MaybeSync};
 use anyhow::{Context, Result, anyhow};
 use bytes::Bytes;
 use hearth_crypto::Identity;
 use hearth_proto::*;
+use link::{ByteSink, ByteSource, Link};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
-use web_transport_trait::{RecvStream, SendStream, Session};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const PING_EVERY: Duration = Duration::from_secs(10);
@@ -58,12 +61,12 @@ trait LiveSession: MaybeSend + MaybeSync {
     fn close(&self, code: u32, reason: &str);
 }
 
-impl<S: Session> LiveSession for S {
+impl<S: Link> LiveSession for S {
     fn send_datagram(&self, d: Bytes) -> bool {
-        Session::send_datagram(self, d).is_ok()
+        Link::send_datagram(self, d)
     }
     fn close(&self, code: u32, reason: &str) {
-        Session::close(self, code, reason)
+        Link::close(self, code, reason)
     }
 }
 
@@ -164,10 +167,10 @@ pub fn parse_server(s: &str) -> Result<(String, Vec<[u8; 32]>)> {
 }
 
 /// An authenticated session, ready to be driven.
-pub(crate) struct Connected<S: Session> {
+pub(crate) struct Connected<S: Link> {
     pub session: S,
-    pub send: S::SendStream,
-    pub recv: S::RecvStream,
+    pub send: S::Send,
+    pub recv: S::Recv,
     pub one_time_remaining: u32,
     pub has_bundle: bool,
 }
@@ -223,7 +226,7 @@ pub fn spawn(
 }
 
 /// Run an authenticated session until it ends; returns why it ended.
-async fn drive<S: Session>(
+async fn drive<S: Link>(
     net: &Arc<Net>,
     c: Connected<S>,
     events: &mpsc::UnboundedSender<NetEvent>,
@@ -311,12 +314,12 @@ async fn drive<S: Session>(
     writer.abort();
     dgram_task.abort();
     ping_task.abort();
-    Session::close(&session, 0, "bye");
+    Link::close(&session, 0, "bye");
     reason
 }
 
 /// Write one length-prefixed postcard frame.
-pub(crate) async fn write_msg<W: SendStream, T: serde::Serialize>(
+pub(crate) async fn write_msg<W: ByteSink, T: serde::Serialize>(
     w: &mut W,
     m: &T,
     buf: &mut Vec<u8>,
@@ -328,13 +331,13 @@ pub(crate) async fn write_msg<W: SendStream, T: serde::Serialize>(
     let len = buf.len() - 4;
     anyhow::ensure!(len <= MAX_FRAME, "frame too large");
     buf[..4].copy_from_slice(&(len as u32).to_be_bytes());
-    w.write_all(buf).await.map_err(|e| anyhow!("write: {e}"))
+    w.write_all(buf).await.context("write")
 }
 
-async fn read_exact<R: RecvStream>(r: &mut R, mut out: &mut [u8]) -> Result<bool> {
+async fn read_exact<R: ByteSource>(r: &mut R, mut out: &mut [u8]) -> Result<bool> {
     let total = out.len();
     while !out.is_empty() {
-        match r.read(out).await.map_err(|e| anyhow!("read: {e}"))? {
+        match r.read(out).await.context("read")? {
             Some(n) if n > 0 => out = &mut out[n..],
             Some(_) => continue,
             None if out.len() == total => return Ok(false),
@@ -345,7 +348,7 @@ async fn read_exact<R: RecvStream>(r: &mut R, mut out: &mut [u8]) -> Result<bool
 }
 
 /// Read one frame. `Ok(None)` on clean end of stream at a frame boundary.
-pub(crate) async fn read_msg<R: RecvStream, T: serde::de::DeserializeOwned>(
+pub(crate) async fn read_msg<R: ByteSource, T: serde::de::DeserializeOwned>(
     r: &mut R,
     scratch: &mut Vec<u8>,
 ) -> Result<Option<T>> {

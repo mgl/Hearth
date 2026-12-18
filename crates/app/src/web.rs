@@ -1,0 +1,117 @@
+//! Browser entry point. The page URL configures the client:
+//! `?relay=host:port&pins=<sha256 hex>,<sha256 hex>&profile=<name>`.
+//! Without `pins`, the relay must present a Web PKI certificate for `host`.
+
+use gpui::{
+    AnyView, App, AppContext, Context, IntoElement, ParentElement, Render, Styled, Window,
+    WindowOptions, div,
+};
+use gpui_component::ActiveTheme;
+use hearth_client::{ClientConfig, Command};
+use wasm_bindgen::prelude::*;
+
+/// Window content while the client starts: a status line, then the app.
+struct Boot {
+    status: String,
+    app: Option<AnyView>,
+}
+
+impl Render for Boot {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(app) = &self.app {
+            return div().size_full().child(app.clone());
+        }
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().muted_foreground)
+            .child(self.status.clone())
+    }
+}
+
+fn config() -> Result<ClientConfig, String> {
+    let window = web_sys::window().ok_or("no window")?;
+    let search = window.location().search().map_err(|_| "no location")?;
+    let params = web_sys::UrlSearchParams::new_with_str(&search).map_err(|_| "bad query")?;
+    let relay = params.get("relay").unwrap_or_else(|| {
+        let host = window.location().hostname().unwrap_or_default();
+        format!("{host}:7443")
+    });
+    let server = match params.get("pins").filter(|p| !p.is_empty()) {
+        Some(pins) => format!("{relay}#{pins}"),
+        None => relay,
+    };
+    let profile = params
+        .get("profile")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "default".into());
+    Ok(ClientConfig {
+        server,
+        data_dir: profile.into(),
+        passphrase: None,
+        audio: false,
+    })
+}
+
+#[wasm_bindgen(start)]
+pub fn start() {
+    gpui_platform::web_init();
+    let cfg = config();
+    gpui_platform::single_threaded_web()
+        .with_assets(crate::Assets)
+        .run(move |cx: &mut App| {
+            crate::init(cx);
+            let boot = cx.new(|_| Boot {
+                status: "Ouverture du profil…".into(),
+                app: None,
+            });
+            let b = boot.clone();
+            let window = cx.open_window(WindowOptions::default(), move |window, cx| {
+                crate::theme::follow_system(window, cx);
+                cx.new(|cx| gpui_component::Root::new(b, window, cx))
+            });
+            cx.spawn(async move |cx| {
+                let window = match window.await {
+                    Ok(w) => w,
+                    Err(e) => {
+                        tracing::error!("hearth: cannot open the window: {e:#}");
+                        return;
+                    }
+                };
+                let started = match cfg {
+                    Ok(cfg) => hearth_client::start_web(cfg)
+                        .await
+                        .map_err(|e| format!("{e:#}")),
+                    Err(e) => Err(e),
+                };
+                let _ = window.update(cx, move |_, window, cx| match started {
+                    Ok(client) => {
+                        let c = client.clone();
+                        let app = cx.new(|cx| crate::app::HearthApp::new(c, window, cx));
+                        boot.update(cx, |b, cx| {
+                            b.app = Some(app.into());
+                            cx.notify();
+                        });
+                        cx.on_app_quit(move |_, _| {
+                            client.send(Command::Shutdown);
+                            async {}
+                        })
+                        .detach();
+                    }
+                    Err(e) => {
+                        tracing::error!("hearth: {e}");
+                        boot.update(cx, |b, cx| {
+                            b.status = format!("Hearth n'a pas pu démarrer : {e}");
+                            cx.notify();
+                        });
+                    }
+                });
+            })
+            .detach();
+        });
+}

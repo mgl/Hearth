@@ -185,9 +185,21 @@ fn icon(name: I, size: f32, color: Hsla) -> Icon {
     Icon::new(name).size(px(size)).text_color(color)
 }
 
+/// Initials come from words that start with a letter or digit
+/// ("Alice (web)" -> "AW", not "A(").
 fn avatar(name: &str, size: f32) -> Avatar {
+    let clean: String = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean = if clean.is_empty() {
+        name.to_string()
+    } else {
+        clean
+    };
     Avatar::new()
-        .name(SharedString::from(name.to_string()))
+        .name(SharedString::from(clean))
         .with_size(px(size))
 }
 
@@ -407,7 +419,17 @@ impl HearthApp {
             Event::Connection(c) => self.conn = c,
             Event::Profile { display_name } => self.display_name = display_name,
             Event::Contact(c) => {
+                let current = self.current == Some(ConvId::Direct(c.id));
+                let renamed = self
+                    .contacts
+                    .get(&c.id)
+                    .is_none_or(|old| old.name != c.name);
                 self.contacts.insert(c.id, c);
+                if current && renamed {
+                    // refresh the composer placeholder with the contact's name
+                    let (conv, channel) = (self.current, self.channel.clone());
+                    self.select(conv, channel, window, cx);
+                }
             }
             Event::ContactRemoved(id) => {
                 self.contacts.remove(&id);

@@ -10,6 +10,12 @@ fn apply_tweaks(cx: &mut App) {
     t.radius = px(8.);
     t.radius_lg = px(12.);
     t.shadow = true;
+    // the browser has no system fonts for GPUI: use the embedded ones
+    #[cfg(target_arch = "wasm32")]
+    {
+        t.font_family = "Inter Variable".into();
+        t.mono_font_family = "Fira Mono".into();
+    }
 }
 
 /// Apply the theme for the window's current appearance and follow changes.
