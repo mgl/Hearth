@@ -1,4 +1,37 @@
 [package]
-name="hearth-client"
-version.workspace=true
-edition.workspace=true
+name = "hearth-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["audio"]
+## Real audio I/O (cpal + libopus). Disable for headless builds/tests.
+audio = ["dep:cpal", "dep:opus", "dep:rtrb"]
+
+[dependencies]
+hearth-proto.workspace = true
+hearth-crypto.workspace = true
+aws-lc-rs.workspace = true
+tokio.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+bytes.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde-big-array.workspace = true
+postcard.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+async-channel.workspace = true
+zeroize.workspace = true
+argon2 = "0.5"
+dirs = "6"
+opus = { version = "0.4", optional = true }
+cpal = { version = "0.18", optional = true }
+rtrb = { version = "0.3", optional = true }
+
+[dev-dependencies]
+hearth-server = { path = "../server" }
+tracing-subscriber.workspace = true
