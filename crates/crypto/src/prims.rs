@@ -1,81 +1,46 @@
-//! Thin, misuse-resistant wrappers over aws-lc-rs.
+//! Thin, misuse-resistant wrappers over the primitive backend.
 
+use crate::backend;
 use crate::{CryptoError, Result};
-use aws_lc_rs::encoding::AsBigEndian;
-use aws_lc_rs::{aead, agreement, digest, hkdf, hmac, rand};
 use zeroize::Zeroize;
 
 pub const KEY_LEN: usize = 32;
 
 pub fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
-    rand::fill(&mut b).expect("system RNG failure");
+    backend::fill_random(&mut b);
     b
 }
 
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
-    let mut ctx = digest::Context::new(&digest::SHA256);
-    for p in parts {
-        ctx.update(p);
-    }
-    ctx.finish().as_ref().try_into().unwrap()
+    backend::sha256(parts)
 }
 
 pub fn hmac256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let k = hmac::Key::new(hmac::HMAC_SHA256, key);
-    hmac::sign(&k, data).as_ref().try_into().unwrap()
-}
-
-struct Len(usize);
-impl hkdf::KeyType for Len {
-    fn len(&self) -> usize {
-        self.0
-    }
+    backend::hmac256(key, data)
 }
 
 /// HKDF-SHA256 extract-and-expand into `out`.
 pub fn hkdf(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) {
-    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, salt).extract(ikm);
-    let info = [info];
-    prk.expand(&info, Len(out.len()))
-        .and_then(|okm| okm.fill(out))
-        .expect("HKDF output length within bounds");
+    backend::hkdf(salt, ikm, info, out)
 }
 
 /// An AES-256-GCM key (hardware accelerated).
-pub struct Aead(aead::LessSafeKey);
+pub struct Aead(backend::AeadKey);
 
 impl Aead {
     pub fn new(key: &[u8; 32]) -> Self {
-        Self(aead::LessSafeKey::new(
-            aead::UnboundKey::new(&aead::AES_256_GCM, key).expect("32-byte key"),
-        ))
+        Self(backend::AeadKey::new(key))
     }
 
     /// Encrypts `buf` in place and appends the 16-byte tag.
     pub fn seal(&self, nonce: [u8; 12], aad: &[u8], buf: &mut Vec<u8>) {
-        self.0
-            .seal_in_place_append_tag(
-                aead::Nonce::assume_unique_for_key(nonce),
-                aead::Aad::from(aad),
-                buf,
-            )
-            .expect("AES-GCM seal");
+        self.0.seal(nonce, aad, buf)
     }
 
     /// Decrypts `buf` in place; on success truncates it to the plaintext.
     pub fn open(&self, nonce: [u8; 12], aad: &[u8], buf: &mut Vec<u8>) -> Result<()> {
-        let len = self
-            .0
-            .open_in_place(
-                aead::Nonce::assume_unique_for_key(nonce),
-                aead::Aad::from(aad),
-                buf,
-            )
-            .map_err(|_| CryptoError::Decrypt)?
-            .len();
-        buf.truncate(len);
-        Ok(())
+        self.0.open(nonce, aad, buf)
     }
 
     /// Decrypt a borrowed ciphertext into a fresh buffer.
@@ -128,44 +93,17 @@ impl std::fmt::Debug for XKeyPair {
 
 impl XKeyPair {
     pub fn generate() -> Self {
-        let sk = agreement::PrivateKey::generate(&agreement::X25519).expect("X25519 keygen");
-        Self::from_private(&sk)
-    }
-
-    fn from_private(sk: &agreement::PrivateKey) -> Self {
-        let secret: [u8; 32] =
-            AsBigEndian::<aws_lc_rs::encoding::Curve25519SeedBin>::as_be_bytes(sk)
-                .expect("X25519 export")
-                .as_ref()
-                .try_into()
-                .expect("32 bytes");
-        let public: [u8; 32] = sk
-            .compute_public_key()
-            .expect("pubkey")
-            .as_ref()
-            .try_into()
-            .unwrap();
-        Self { secret, public }
+        Self::from_secret(random::<32>()).expect("X25519 keygen")
     }
 
     pub fn from_secret(secret: [u8; 32]) -> Result<Self> {
-        let sk = agreement::PrivateKey::from_private_key(&agreement::X25519, &secret)
-            .map_err(|_| CryptoError::BadKey)?;
-        Ok(Self::from_private(&sk))
+        let public = backend::x25519_public(&secret)?;
+        Ok(Self { secret, public })
     }
 
     /// X25519. Rejects low-order / non-contributory peer keys (all-zero output).
     pub fn dh(&self, peer: &[u8; 32]) -> Result<[u8; 32]> {
-        let sk = agreement::PrivateKey::from_private_key(&agreement::X25519, &self.secret)
-            .map_err(|_| CryptoError::BadKey)?;
-        let peer = agreement::UnparsedPublicKey::new(&agreement::X25519, peer);
-        let out: [u8; 32] = agreement::agree(&sk, peer, CryptoError::BadKey, |k| {
-            k.try_into().map_err(|_| CryptoError::BadKey)
-        })?;
-        if out.iter().all(|&b| b == 0) {
-            return Err(CryptoError::BadKey);
-        }
-        Ok(out)
+        backend::x25519(&self.secret, peer)
     }
 }
 

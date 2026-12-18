@@ -1,8 +1,10 @@
 //! End-to-end cryptography for Hearth.
 //!
-//! All primitives come from `aws-lc-rs` (AWS-LC / BoringSSL lineage): AES-256-GCM
-//! uses AES-NI/VAES + CLMUL (or ARMv8 crypto extensions), SHA-256 uses SHA-NI,
-//! X25519/Ed25519 use the formally verified (fiat-crypto) assembly paths.
+//! Native builds take every primitive from `aws-lc-rs` (AWS-LC / BoringSSL
+//! lineage): AES-256-GCM uses AES-NI/VAES + CLMUL (or ARMv8 crypto extensions),
+//! SHA-256 uses SHA-NI, X25519/Ed25519 use the formally verified (fiat-crypto)
+//! assembly paths. The browser build uses RustCrypto and dalek instead, with
+//! identical outputs (see `backend`).
 //!
 //! * 1:1 sessions: X3DH (signed + one-time prekeys) followed by the Double Ratchet.
 //! * Groups: Sender Keys (symmetric hash ratchet per member, signed by Ed25519),
@@ -10,6 +12,7 @@
 //! * Calls: each participant has its own media key per epoch (rotated on every
 //!   membership change), distributed E2E; frames are sealed with AES-256-GCM.
 
+mod backend;
 pub mod identity;
 pub mod media;
 pub mod prims;

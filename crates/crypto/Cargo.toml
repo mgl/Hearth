@@ -6,10 +6,33 @@ license.workspace = true
 
 [dependencies]
 hearth-proto.workspace = true
-aws-lc-rs.workspace = true
 serde.workspace = true
 serde-big-array.workspace = true
 postcard.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
 bs58.workspace = true
+
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+aws-lc-rs.workspace = true
+
+# Browser build: pure-Rust primitives.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+aes-gcm = "0.11"
+hkdf = "0.13"
+hmac = "0.13"
+sha2 = "0.11"
+x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }
+ed25519-dalek = { version = "3", features = ["zeroize"] }
+
+# Native tests cross-check the pure-Rust backend against aws-lc-rs.
+[dev-dependencies]
+getrandom = "0.4"
+aes-gcm = "0.11"
+hkdf = "0.13"
+hmac = "0.13"
+sha2 = "0.11"
+x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }
+ed25519-dalek = { version = "3", features = ["zeroize"] }
