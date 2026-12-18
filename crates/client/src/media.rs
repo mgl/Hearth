@@ -10,7 +10,7 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-#[cfg_attr(not(native_audio), allow(dead_code))]
+#[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
 pub struct IncomingFrame {
     pub sender: IdentityKey,
     pub counter: u64,
@@ -18,7 +18,7 @@ pub struct IncomingFrame {
 }
 
 #[derive(Default)]
-#[cfg_attr(not(native_audio), allow(dead_code))]
+#[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
 pub struct MediaShared {
     pub active: AtomicBool,
     pub muted: AtomicBool,
@@ -28,6 +28,7 @@ pub struct MediaShared {
     pub receiver: Mutex<MediaReceiver>,
     /// Decrypted frames waiting for the mixer thread.
     pub inbox: Mutex<Vec<IncomingFrame>>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub mixer_thread: Mutex<Option<std::thread::Thread>>,
     pub frames_sent: AtomicU64,
     pub frames_received: AtomicU64,
@@ -62,6 +63,13 @@ impl MediaShared {
                 *self.next_sender.lock() = None;
             }
         }
+    }
+
+    /// Frames the mixer rebuilt so far: (FEC, DRED, concealed).
+    pub fn set_recovered(&self, fec: u64, dred: u64, concealed: u64) {
+        self.frames_fec.store(fec, Ordering::Relaxed);
+        self.frames_dred.store(dred, Ordering::Relaxed);
+        self.frames_concealed.store(concealed, Ordering::Relaxed);
     }
 
     pub fn reset(&self) {
@@ -119,6 +127,9 @@ impl MediaShared {
                     payload: f.payload,
                 });
                 drop(inbox);
+                #[cfg(target_arch = "wasm32")]
+                crate::audio::wake(self);
+                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(t) = self.mixer_thread.lock().as_ref() {
                     t.unpark();
                 }

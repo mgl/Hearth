@@ -21,16 +21,18 @@ crates/
   crypto/  X3DH, Double Ratchet, Sender Keys, chiffrement média, numéros de sécurité
            (aws-lc-rs en natif, RustCrypto/dalek dans le navigateur)
   server/  relais QUIC + WebTransport, non fiable par conception : files hors ligne, prekeys, SFU audio
-  client/  cœur client : acteur, réseau résilient, persistance chiffrée, appels, audio temps réel
+  voice/   chaîne vocale commune au bureau et au navigateur : libopus 1.6.1 (DRED, OSCE),
+           réglages de l'encodeur, jitter buffer par interlocuteur, récupération des pertes, mixeur
+  client/  cœur client : acteur, réseau résilient, persistance chiffrée, appels, E/S audio
   app/     interface GPUI : application de bureau et version navigateur
-web/       page d'accueil de la version navigateur
+web/       page de la version navigateur, worker et AudioWorklet de la voix
 ```
 
 | Couche | Choix | Pourquoi |
 |---|---|---|
 | Transport | QUIC (quinn) + TLS 1.3, BBR, datagrammes pour le média ; WebTransport (HTTP/3) pour le navigateur, sur le même port | Un seul socket UDP, pas de blocage en tête de file, migration de connexion (Wi-Fi vers 4G), GSO/GRO |
 | Crypto | aws-lc-rs | AES-256-GCM accéléré (AES-NI, VAES, ARMv8), SHA-NI, X25519 et Ed25519 formellement vérifiés, clés X25519 persistables (impossible avec ring), ML-KEM disponible pour un futur PQXDH |
-| Audio | Opus (libopus 1.6.1 compilée en statique avec DRED et OSCE, VOIP, 48 kb/s VBR, FEC, DTX), cpal | Buffers matériels de 10 ms, anneaux SPSC sans verrou (rtrb) dans les callbacks temps réel |
+| Audio | Opus (libopus 1.6.1 compilée en statique avec DRED et OSCE, VOIP, 48 kb/s VBR, FEC, DTX), cpal ; dans le navigateur, la même libopus compilée en wasm (SIMD) | Buffers matériels de 10 ms, anneaux SPSC sans verrou (rtrb) dans les callbacks temps réel ; dans le navigateur, codec dans un Web Worker, jamais sur le thread de l'interface |
 | UI | GPUI 0.3, gpui-component 1.0, icônes Lucide embarquées | Rendu GPU, liste de messages virtualisée, aucun travail bloquant sur le thread UI, accessibilité (AccessKit) |
 
 ### Modèle de sécurité
@@ -44,7 +46,7 @@ web/       page d'accueil de la version navigateur
 
 ### Résilience
 
-- **Pertes de paquets audio** : une trame perdue est reconstruite, du meilleur au moins bon, par le FEC du paquet suivant (1 trame), par la redondance neuronale DRED du prochain paquet reçu (rafales jusqu'à 1 s), sinon par le masquage neuronal (PLC). Le délai de lecture (40 à 120 ms) suit le taux de pertes observé et ne change qu'entre deux phrases. La redondance émise suit aussi ce taux. Côté réception, OSCE (LACE/NoLACE) améliore la voix à bas débit et étend la bande passante. Sur une coupure de 200 ms, DRED conserve environ 87 % de l'énergie de la voix, contre 3 % pour le masquage seul (test `dred_beats_concealment_on_long_bursts`).
+- **Pertes de paquets audio** : une trame perdue est reconstruite, du meilleur au moins bon, par le FEC du paquet suivant (1 trame), par la redondance neuronale DRED du prochain paquet reçu (rafales jusqu'à 1 s), sinon par le masquage neuronal (PLC). Le délai de lecture (40 à 120 ms) suit le taux de pertes observé et ne change qu'entre deux phrases. Si les paquets arrivent en retard plutôt que perdus (gigue, thread bloqué), le tampon masque le trou sans sauter la trame attendue : elle est jouée un peu plus tard au lieu d'être jetée, puis le retard accumulé est rattrapé dans les silences en sautant des trames muettes (test `stall_is_absorbed_not_dropped`). La redondance émise suit aussi ce taux. Côté réception, OSCE (LACE/NoLACE) améliore la voix à bas débit et étend la bande passante. Sur une coupure de 200 ms, DRED conserve environ 87 % de l'énergie de la voix, contre 3 % pour le masquage seul (test `dred_beats_concealment_on_long_bursts`).
 - Reconnexion automatique (backoff exponentiel avec gigue) et reprise des appels en cours
 - Outbox persistée : les messages survivent à un redémarrage hors ligne
 - Accusés de réception envoyés **après** l'écriture sur disque : un crash ne perd aucun message et ne désynchronise pas un ratchet
@@ -101,6 +103,8 @@ cargo install wasm-bindgen-cli --version 0.2.130
 scripts/build-web.sh          # build release dans web/pkg (--dev pour un build rapide)
 ```
 
+Le build du module vocal compile libopus avec `clang` (cible `wasm32`, présente dans tout clang récent) et `llvm-ar`.
+
 Servez ensuite le dossier `web/` en HTTPS (ou sur `localhost`, que les navigateurs considèrent comme sûr), puis ouvrez :
 
 ```
@@ -111,6 +115,22 @@ https://votre-site/?relay=relais.example:7443&pins=<empreinte>,<empreinte>&profi
 - `pins` : empreintes SHA-256 des certificats navigateur, affichées par le relais au démarrage (`browser certificate hashes`). Sans certificat d'une autorité, le relais génère des certificats ECDSA P-256 de 13 jours (limite du Web : 14 jours), renouvelés tous les 6 jours. Il envoie aux navigateurs connectés l'empreinte du certificat courant et du suivant, que le client mémorise : il suffit de revenir au moins une fois tous les 12 jours environ.
 - Avec un vrai nom de domaine, on peut donner un certificat d'autorité (Let's Encrypt par exemple) au relais : `--web-cert fullchain.pem --web-key privkey.pem --web-name relais.example`. Le paramètre `pins` devient alors inutile.
 - `profile` : nom du profil dans le stockage du navigateur (`default` par défaut). Chaque profil est une identité distincte.
+- `audio=0` désactive la voix ; `debug=1` active les journaux de débogage dans la console, y compris en release (statistiques vocales chaque seconde).
+
+### Voix dans le navigateur
+
+Seul Chromium récent est pris en charge. La voix utilise exactement la même chaîne que le bureau : libopus 1.6.1 avec DRED, OSCE et le masquage neuronal, le même jitter buffer et le même mixeur (crate `voice`). `build.rs` compile libopus en WebAssembly avec SIMD à partir des sources que `opusic-sys` fournit au build de bureau. Les deux builds utilisent donc la même version, sans dépôt de sources supplémentaire. WebCodecs n'a pas été retenu : son décodeur Opus ne sait ni exploiter le FEC ou DRED d'un paquet suivant, ni masquer une perte.
+
+```
+micro (getUserMedia : annulation d'écho, réduction de bruit, gain auto de Chromium)
+  -> AudioWorklet (web/voice-worklet.js)   découpe en trames de 20 ms ; joue le mix
+  <-> Web Worker (web/voice-worker.js)     libopus wasm : encodage, jitter buffer, DRED/OSCE, mix
+  <-> page                                 chiffrement média E2E et datagrammes WebTransport
+```
+
+L'AudioWorklet et le worker communiquent directement par un `MessageChannel`. Une trame mixée repart pour chaque trame captée, donc la lecture suit l'horloge de la carte son sans dériver. Le thread de la page, partagé avec l'interface, ne fait que chiffrer, déchiffrer et transmettre. Mesuré en wasm (Node, une voix) : environ 0,9 ms d'encodage et 1,7 ms de décodage avec NoLACE par trame de 20 ms, et 12 ms au pire lors d'une reconstruction DRED. Dans le navigateur, NoLACE est réservé aux appels de 1 à 2 interlocuteurs, LACE jusqu'à 8. Le module vocal (4,7 Mo, surtout les poids des réseaux neuronaux) n'est chargé qu'au premier appel.
+
+Sans micro, ou si l'accès est refusé, l'appel continue en écoute seule et l'interface l'indique. Chromium n'autorise le son qu'après une interaction avec la page ; le contexte audio reprend au prochain clic ou à la prochaine touche si nécessaire.
 
 Ce qui change par rapport au bureau :
 
@@ -119,7 +139,8 @@ Ce qui change par rapport au bureau :
 | Transport | QUIC brut, certificat Ed25519 épinglé | WebTransport, Web PKI ou empreintes épinglées |
 | Crypto | aws-lc-rs | RustCrypto + dalek (sorties identiques au bit près, vérifiées par un test) |
 | Stockage | fichiers, verrou de fichier | IndexedDB, Web Locks |
-| Exécution | runtime Tokio à 2 threads + threads audio | boucle d'événements de la page |
+| Exécution | runtime Tokio à 2 threads + threads audio | boucle d'événements de la page, Web Worker et AudioWorklet pour la voix |
+| Audio | cpal, traitement du signal à faire (AEC, bruit) | Web Audio, annulation d'écho et réduction de bruit de Chromium |
 
 `web-transport-wasm` n'a pas pu être utilisé : il exige `--cfg=web_sys_unstable_apis`, qui change des signatures de `web-sys` dont dépend la plateforme web de GPUI. Le client se lie donc directement à l'API WebTransport du navigateur (`crates/client/src/net/wt.rs`), sans API instable.
 
@@ -131,7 +152,7 @@ cargo test --workspace
 
 Le test `crates/client/tests/e2e.rs` lance un vrai relais et 4 clients en QUIC local. Il couvre les messages 1:1 et de groupe, la livraison hors ligne après redémarrage avec un état persisté, un appel 1:1 avec média E2E, un vocal de groupe à 3, et vérifie qu'un membre exclu ne peut plus déchiffrer.
 
-`scripts/web-e2e.sh` teste la version navigateur de bout en bout. Il lance un relais local, un pair natif (`--example webpeer`, qui répond en écho) et Chromium (via Playwright). Le scénario : création du profil, ajout du contact, envoi d'un message déchiffré côté natif, réception de l'écho, rechargement de la page (persistance) et refus d'un second onglet. Les captures, en HiDPI ×2, sont écrites dans `target/web-e2e/`. Le script force un vrai facteur d'échelle Chromium : l'émulation `deviceScaleFactor` de Playwright fausse `devicePixelContentBoxSize` en headless, et l'interface serait dessinée à moitié de sa taille puis étirée.
+`scripts/web-e2e.sh` teste la version navigateur de bout en bout. Il lance un relais local, un pair natif (`--example webpeer`, qui répond en écho) et Chromium (via Playwright). Le scénario : création du profil, ajout du contact, envoi d'un message déchiffré côté natif, réception de l'écho, rechargement de la page (persistance), refus d'un second onglet, puis un appel vocal. Chromium utilise un faux micro (un bip) ; le pair natif décroche, envoie un signal vocal encodé par la même chaîne Opus et décode ce qu'il reçoit. Le test vérifie les deux sens : le navigateur entend le pair (niveau, trames reçues), et le pair entend le micro du navigateur. Les captures, en HiDPI ×2, sont écrites dans `target/web-e2e/`. Le script force un vrai facteur d'échelle Chromium : l'émulation `deviceScaleFactor` de Playwright fausse `devicePixelContentBoxSize` en headless, et l'interface serait dessinée à moitié de sa taille puis étirée.
 
 L'exemple `cargo run -p hearth-client --example demo -- <serveur> <dossier-profil> <dossier-pairs>` remplit un profil de démonstration (c'est lui qui a servi à la capture ci-dessus).
 
@@ -140,8 +161,8 @@ L'exemple `cargo run -p hearth-client --example demo -- <serveur> <dossier-profi
 - Le relais voit des **métadonnées** : qui écrit à qui, les identifiants de groupe et qui partage une room vocale (sans pouvoir la relier à un groupe). Pas de *sealed sender* ni de chiffrement des en-têtes du ratchet.
 - Une identité correspond à un seul appareil (pas de multi-appareils).
 - Le rôle d'administrateur d'un groupe n'est pas transférable.
-- Le chemin audio réel (micro et haut-parleurs) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le chemin média chiffré est testé avec des trames synthétiques.
+- Le chemin audio du bureau (micro et haut-parleurs via cpal) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le chemin média chiffré est testé avec des trames synthétiques, et la chaîne Opus avec de vrais signaux. Dans le navigateur, la voix est testée de bout en bout avec le faux micro et la sortie audio factice de Chromium headless.
 - Seule la compilation Linux a été vérifiée. Les builds Windows et macOS restent à valider sur ces systèmes.
 - Le code crypto n'a pas fait l'objet d'un audit indépendant.
-- Navigateur : pas encore de vocal (prévu avec WebCodecs pour Opus et un AudioWorklet), pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2). Le module wasm reste volumineux.
+- Navigateur : pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2, rendu logiciel). Le module de l'application reste volumineux (21 Mo). Le réseau et le chiffrement média tournent sur le thread de la page : un blocage de l'interface retarde la voix (le jitter buffer l'absorbe, au prix de quelques dizaines de ms de délai). Le cœur client pourrait passer dans un worker, WebTransport y étant disponible.
 - Pas de repli TCP/WebSocket pour les réseaux qui bloquent l'UDP.

@@ -35,6 +35,10 @@ pub enum Internal {
     /// An asynchronous state write finished (browser storage).
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     Saved(Result<(), String>),
+    /// Audio failed after the call started (browser: permission, devices,
+    /// codec load), or only partly works (no microphone).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    AudioError(String),
 }
 
 struct Call {
@@ -496,6 +500,12 @@ impl Engine {
 
     fn internal(&mut self, i: Internal) {
         match i {
+            Internal::AudioError(e) => {
+                if let Some(c) = self.call.as_mut() {
+                    c.audio_error = Some(e);
+                    self.emit_call();
+                }
+            }
             Internal::Saved(r) => {
                 self.saving = false;
                 let mut acks = std::mem::take(&mut self.acks_after_save);
@@ -1028,7 +1038,11 @@ impl Engine {
             .set_sender(MediaSender::new(&self.me(), 1, &random()), None);
         self.media.active.store(true, Ordering::Release);
         let (audio, audio_error) = if self.audio_enabled {
-            match AudioEngine::start(self.media.clone(), self.events.clone()) {
+            match AudioEngine::start(
+                self.media.clone(),
+                self.events.clone(),
+                self.internal_tx.clone(),
+            ) {
                 Ok(a) => (Some(a), None),
                 Err(e) => (None, Some(format!("{e:#}"))),
             }

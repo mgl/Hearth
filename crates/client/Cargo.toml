@@ -6,8 +6,10 @@ license.workspace = true
 
 [features]
 default = ["audio"]
-## Real audio I/O (cpal + libopus 1.6 with DRED/OSCE). Disable for headless builds/tests.
-audio = ["dep:cpal", "dep:opusic-sys", "dep:rtrb"]
+## Real audio I/O on desktop (cpal + libopus 1.6 with DRED/OSCE). Disable for
+## headless builds/tests. The browser build always has audio (Web Audio + a
+## wasm codec worker, built separately from crates/voice).
+audio = ["dep:cpal", "dep:hearth-voice", "dep:rtrb"]
 
 [dependencies]
 hearth-proto.workspace = true
@@ -33,9 +35,7 @@ quinn.workspace = true
 rustls.workspace = true
 web-transport-quinn = "0.13"
 dirs = "6"
-# libopus 1.6.1 built from source and linked statically, with Deep Redundancy
-# (DRED) and OSCE (neural speech enhancement / bandwidth extension).
-opusic-sys = { version = "0.7.9", optional = true, features = ["dred", "osce"] }
+hearth-voice = { path = "../voice", optional = true }
 cpal = { version = "0.18", optional = true }
 rtrb = { version = "0.3", optional = true }
 
@@ -52,6 +52,11 @@ web-sys = { version = "0.3", features = [
     "WritableStream", "WritableStreamDefaultWriter", "EventTarget",
     "IdbFactory", "IdbDatabase", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction",
     "IdbTransactionMode", "IdbObjectStore", "DomStringList",
+    "MediaDevices", "MediaStream", "MediaStreamTrack", "MediaStreamConstraints",
+    "AudioContext", "AudioContextOptions", "BaseAudioContext", "AudioNode",
+    "AudioDestinationNode", "AudioWorklet", "Worklet", "AudioWorkletNode",
+    "AudioWorkletNodeOptions", "ChannelCountMode", "MediaStreamAudioSourceNode",
+    "MessagePort", "MessageChannel", "MessageEvent", "Worker", "WorkerOptions", "WorkerType",
 ] }
 gloo-timers = { version = "0.4", features = ["futures"] }
 futures-channel = "0.3"
@@ -59,4 +64,5 @@ url = "2"
 
 [dev-dependencies]
 hearth-server = { path = "../server" }
+hearth-voice = { path = "../voice" }
 tracing-subscriber.workspace = true

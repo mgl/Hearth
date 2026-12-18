@@ -1,12 +1,12 @@
-//! Minimal safe wrapper over libopus 1.6 (`opusic-sys`, statically linked,
-//! built with DRED and OSCE).
+//! Minimal safe wrapper over libopus 1.6, built with DRED and OSCE: linked
+//! from `opusic-sys` on desktop, compiled to wasm by `build.rs` in the browser.
 //!
 //! The `opus` crate exposes neither Deep Redundancy (DRED) nor the decoder
 //! complexity that enables neural PLC / OSCE, so this module wraps just what
 //! the real-time path needs. Every handle is owned, freed on drop, and only
 //! used from one thread at a time (`Send`, not `Sync`).
 
-use opusic_sys as ffi;
+use crate::ffi;
 use std::ffi::{CStr, c_int};
 use std::ptr::NonNull;
 
@@ -65,7 +65,7 @@ impl Encoder {
     /// Integer `OPUS_SET_*` request.
     pub fn set(&mut self, request: c_int, value: i32) -> Result<()> {
         // SAFETY: every SET request used here takes exactly one opus_int32.
-        check(unsafe { ffi::opus_encoder_ctl(self.0.as_ptr(), request, value) }).map(drop)
+        check(unsafe { ffi::encoder_set(self.0.as_ptr(), request, value) }).map(drop)
     }
 
     pub fn encode_float(&mut self, pcm: &[f32], out: &mut [u8]) -> Result<usize> {
@@ -103,12 +103,12 @@ impl Decoder {
     /// Integer `OPUS_SET_*` request.
     pub fn set(&mut self, request: c_int, value: i32) -> Result<()> {
         // SAFETY: every SET request used here takes exactly one opus_int32.
-        check(unsafe { ffi::opus_decoder_ctl(self.0.as_ptr(), request, value) }).map(drop)
+        check(unsafe { ffi::decoder_set(self.0.as_ptr(), request, value) }).map(drop)
     }
 
     pub fn reset(&mut self) {
         // SAFETY: OPUS_RESET_STATE takes no argument.
-        unsafe { ffi::opus_decoder_ctl(self.0.as_ptr(), ffi::OPUS_RESET_STATE) };
+        unsafe { ffi::decoder_reset(self.0.as_ptr()) };
     }
 
     /// Decode `packet` (or conceal a loss when `None`) into `out`, whose
@@ -244,6 +244,7 @@ impl Drop for Dred {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ctl;
 
     const RATE: i32 = 48_000;
     const FRAME: usize = 960;
@@ -273,10 +274,10 @@ mod tests {
     #[test]
     fn dred_recovers_a_burst() {
         let mut enc = Encoder::new_voip(RATE).unwrap();
-        enc.set(ffi::OPUS_SET_BITRATE_REQUEST, 48_000).unwrap();
-        enc.set(ffi::OPUS_SET_INBAND_FEC_REQUEST, 1).unwrap();
-        enc.set(ffi::OPUS_SET_PACKET_LOSS_PERC_REQUEST, 20).unwrap();
-        enc.set(ffi::OPUS_SET_DRED_DURATION_REQUEST, 100).unwrap();
+        enc.set(ctl::BITRATE, 48_000).unwrap();
+        enc.set(ctl::INBAND_FEC, 1).unwrap();
+        enc.set(ctl::PACKET_LOSS_PERC, 20).unwrap();
+        enc.set(ctl::DRED_DURATION, 100).unwrap();
         let mut packets = Vec::new();
         let mut out = [0u8; 1500];
         for i in 0..100 {
@@ -286,7 +287,7 @@ mod tests {
             packets.push(out[..n].to_vec());
         }
         let mut dec = Decoder::new_mono(RATE).unwrap();
-        dec.set(ffi::OPUS_SET_COMPLEXITY_REQUEST, 7).unwrap();
+        dec.set(ctl::COMPLEXITY, 7).unwrap();
         let mut dred_dec = DredDecoder::new().unwrap();
         let mut dred = Dred::new().unwrap();
         let mut pcm = [0f32; FRAME];
@@ -326,10 +327,10 @@ mod tests {
     #[test]
     fn dred_beats_concealment_on_long_bursts() {
         let mut enc = Encoder::new_voip(RATE).unwrap();
-        enc.set(ffi::OPUS_SET_BITRATE_REQUEST, 48_000).unwrap();
-        enc.set(ffi::OPUS_SET_INBAND_FEC_REQUEST, 1).unwrap();
-        enc.set(ffi::OPUS_SET_PACKET_LOSS_PERC_REQUEST, 20).unwrap();
-        enc.set(ffi::OPUS_SET_DRED_DURATION_REQUEST, 100).unwrap();
+        enc.set(ctl::BITRATE, 48_000).unwrap();
+        enc.set(ctl::INBAND_FEC, 1).unwrap();
+        enc.set(ctl::PACKET_LOSS_PERC, 20).unwrap();
+        enc.set(ctl::DRED_DURATION, 100).unwrap();
         let mut out = [0u8; 1500];
         let packets: Vec<Vec<u8>> = (0..120)
             .map(|i| {
@@ -342,7 +343,7 @@ mod tests {
         let (lost, next) = (100..110, 110);
         let run = |use_dred: bool| -> (f32, f32) {
             let mut dec = Decoder::new_mono(RATE).unwrap();
-            dec.set(ffi::OPUS_SET_COMPLEXITY_REQUEST, 7).unwrap();
+            dec.set(ctl::COMPLEXITY, 7).unwrap();
             let mut reference = Decoder::new_mono(RATE).unwrap();
             let mut dred_dec = DredDecoder::new().unwrap();
             let mut dred = Dred::new().unwrap();

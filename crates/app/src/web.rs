@@ -1,5 +1,5 @@
 //! Browser entry point. The page URL configures the client:
-//! `?relay=host:port&pins=<sha256 hex>,<sha256 hex>&profile=<name>`.
+//! `?relay=host:port&pins=<sha256 hex>,<sha256 hex>&profile=<name>[&audio=0][&debug=1]`.
 //! Without `pins`, the relay must present a Web PKI certificate for `host`.
 
 use gpui::{
@@ -34,6 +34,13 @@ impl Render for Boot {
     }
 }
 
+fn query(name: &str) -> Option<String> {
+    let search = web_sys::window()?.location().search().ok()?;
+    web_sys::UrlSearchParams::new_with_str(&search)
+        .ok()?
+        .get(name)
+}
+
 fn config() -> Result<ClientConfig, String> {
     let window = web_sys::window().ok_or("no window")?;
     let search = window.location().search().map_err(|_| "no location")?;
@@ -54,13 +61,19 @@ fn config() -> Result<ClientConfig, String> {
         server,
         data_dir: profile.into(),
         passphrase: None,
-        audio: false,
+        // `?audio=0`: calls without microphone or sound (text only)
+        audio: params.get("audio").as_deref() != Some("0"),
     })
 }
 
 #[wasm_bindgen(start)]
 pub fn start() {
     gpui_platform::web_init();
+    // `?debug=1`: debug logs in the console, release build included
+    // (connection, storage, and per-second voice statistics)
+    if query("debug").as_deref() == Some("1") {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
     let cfg = config();
     gpui_platform::single_threaded_web()
         .with_assets(crate::Assets)
