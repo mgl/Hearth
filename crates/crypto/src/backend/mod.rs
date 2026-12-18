@@ -1,0 +1,80 @@
+//! Primitive backends.
+//!
+//! Native builds use aws-lc-rs (assembly, AES-NI/VAES/ARMv8 crypto, SHA-NI).
+//! The browser build (`wasm32`) uses audited pure-Rust RustCrypto/dalek
+//! implementations. Both expose the same functions and produce bit-identical
+//! results (checked by the tests below), so a browser and a desktop client
+//! interoperate and can even share persisted state.
+
+#[cfg(not(target_arch = "wasm32"))]
+mod aws;
+#[cfg(not(target_arch = "wasm32"))]
+pub use aws::*;
+
+#[cfg(any(target_arch = "wasm32", test))]
+mod rc;
+#[cfg(target_arch = "wasm32")]
+pub use rc::*;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod cross {
+    use super::{aws, rc};
+
+    fn rnd<const N: usize>() -> [u8; N] {
+        let mut b = [0u8; N];
+        rc::fill_random(&mut b);
+        b
+    }
+
+    #[test]
+    fn backends_agree() {
+        for i in 0..64usize {
+            let data: Vec<u8> = (0..i * 37).map(|x| x as u8).collect();
+            let key = rnd::<32>();
+            assert_eq!(aws::sha256(&[&data, b"x"]), rc::sha256(&[&data, b"x"]));
+            assert_eq!(aws::hmac256(&key, &data), rc::hmac256(&key, &data));
+            let (mut a, mut b) = (vec![0u8; 44 + i], vec![0u8; 44 + i]);
+            aws::hkdf(&key, &data, b"info", &mut a);
+            rc::hkdf(&key, &data, b"info", &mut b);
+            assert_eq!(a, b);
+
+            let nonce = rnd::<12>();
+            let (mut c1, mut c2) = (data.clone(), data.clone());
+            aws::AeadKey::new(&key).seal(nonce, b"ad", &mut c1);
+            rc::AeadKey::new(&key).seal(nonce, b"ad", &mut c2);
+            assert_eq!(c1, c2);
+            rc::AeadKey::new(&key).open(nonce, b"ad", &mut c1).unwrap();
+            assert_eq!(c1, data);
+            c2[0] ^= 1;
+            assert!(rc::AeadKey::new(&key).open(nonce, b"ad", &mut c2).is_err());
+
+            let (s1, s2) = (rnd::<32>(), rnd::<32>());
+            let (p1, p2) = (
+                aws::x25519_public(&s1).unwrap(),
+                rc::x25519_public(&s2).unwrap(),
+            );
+            assert_eq!(p1, rc::x25519_public(&s1).unwrap());
+            assert_eq!(
+                aws::x25519(&s1, &p2).unwrap(),
+                rc::x25519(&s2, &p1).unwrap()
+            );
+
+            let seed = rnd::<32>();
+            let (ka, kr) = (
+                aws::Signer::from_seed(&seed).unwrap(),
+                rc::Signer::from_seed(&seed).unwrap(),
+            );
+            assert_eq!(ka.public(), kr.public());
+            let sig = ka.sign(&data);
+            assert_eq!(sig, kr.sign(&data));
+            rc::ed25519_verify(&kr.public(), &data, &sig).unwrap();
+            aws::ed25519_verify(&ka.public(), &data, &kr.sign(&data)).unwrap();
+            assert!(rc::ed25519_verify(&kr.public(), b"other", &sig).is_err());
+            assert!(
+                rc::ed25519_valid_public(&kr.public()) && aws::ed25519_valid_public(&ka.public())
+            );
+        }
+        assert!(rc::x25519(&rnd::<32>(), &[0u8; 32]).is_err());
+        assert!(aws::x25519(&rnd::<32>(), &[0u8; 32]).is_err());
+    }
+}

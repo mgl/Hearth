@@ -1,9 +1,9 @@
 //! Long-term identity: an Ed25519 signing key plus an X25519 key signed by it.
 //! Generated locally; no account, no phone number, no e-mail.
 
+use crate::Result;
+use crate::backend::{self, Signer};
 use crate::prims::XKeyPair;
-use crate::{CryptoError, Result};
-use aws_lc_rs::signature::{self, Ed25519KeyPair, KeyPair};
 use serde::{Deserialize, Serialize};
 
 pub type IdentityKey = [u8; 32];
@@ -11,7 +11,7 @@ pub type IdentityKey = [u8; 32];
 const X_SIG_CONTEXT: &[u8] = b"hearth-identity-x25519-v1";
 
 pub struct Identity {
-    signing: Ed25519KeyPair,
+    signing: Signer,
     seed: zeroize::Zeroizing<[u8; 32]>,
     pub public: IdentityKey,
     pub x: XKeyPair,
@@ -32,13 +32,8 @@ impl Identity {
     }
 
     fn from_parts(seed: [u8; 32], x: XKeyPair) -> Result<Self> {
-        let signing =
-            Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|_| CryptoError::BadKey)?;
-        let public: IdentityKey = signing
-            .public_key()
-            .as_ref()
-            .try_into()
-            .map_err(|_| CryptoError::BadKey)?;
+        let signing = Signer::from_seed(&seed)?;
+        let public: IdentityKey = signing.public();
         let x_sig = sig64(&signing, &[X_SIG_CONTEXT, &x.public].concat());
         Ok(Self {
             signing,
@@ -69,14 +64,12 @@ impl Identity {
     }
 }
 
-fn sig64(kp: &Ed25519KeyPair, msg: &[u8]) -> [u8; 64] {
-    kp.sign(msg).as_ref().try_into().expect("64-byte signature")
+fn sig64(kp: &Signer, msg: &[u8]) -> [u8; 64] {
+    kp.sign(msg)
 }
 
 pub fn verify(pk: &IdentityKey, msg: &[u8], sig: &[u8; 64]) -> Result<()> {
-    signature::UnparsedPublicKey::new(&signature::ED25519, pk)
-        .verify(msg, sig)
-        .map_err(|_| CryptoError::BadSignature)
+    backend::ed25519_verify(pk, msg, sig)
 }
 
 /// Verify that `x` is the X25519 identity key certified by `identity`.
@@ -87,12 +80,12 @@ pub fn verify_identity_x(identity: &IdentityKey, x: &[u8; 32], sig: &[u8; 64]) -
 /// Generate a fresh Ed25519 key pair (used for per-group sender signing keys).
 pub fn ed25519_generate() -> ([u8; 32], IdentityKey) {
     let seed = crate::prims::random::<32>();
-    let kp = Ed25519KeyPair::from_seed_unchecked(&seed).expect("seed");
-    (seed, kp.public_key().as_ref().try_into().unwrap())
+    let kp = Signer::from_seed(&seed).expect("seed");
+    (seed, kp.public())
 }
 
 pub fn ed25519_sign(seed: &[u8; 32], msg: &[u8]) -> [u8; 64] {
-    let kp = Ed25519KeyPair::from_seed_unchecked(seed).expect("seed");
+    let kp = Signer::from_seed(seed).expect("seed");
     sig64(&kp, msg)
 }
 
@@ -106,7 +99,7 @@ pub fn parse_identity(s: &str) -> Option<IdentityKey> {
     let pk: IdentityKey = v.try_into().ok()?;
     // Reject anything that is not a valid Ed25519 point encoding: verifying a
     // dummy signature fails either way, so validate by attempting a parse.
-    signature::ParsedPublicKey::new(&signature::ED25519, pk).ok()?;
+    backend::ed25519_valid_public(&pk).then_some(())?;
     Some(pk)
 }
 
