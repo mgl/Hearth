@@ -11,9 +11,10 @@ path = "src/main.rs"
 [dependencies]
 hearth-client = { path = "../client" }
 gpui = "0.3"
+gpui-component = "1"
+gpui-kit-assets = "1"
 # Linux: Wayland only (no X11 backend compiled in)
 gpui_platform = { version = "0.3", features = ["wayland"] }
-unicode-segmentation = "1"
 jiff = "0.2"
 anyhow.workspace = true
 tracing.workspace = true

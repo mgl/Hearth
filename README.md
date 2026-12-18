@@ -2,12 +2,14 @@
 
 Messagerie et vocal façon Discord, en Rust, **chiffrés de bout en bout partout** et **utilisables sans compte**.
 
-![Interface](docs/screenshot-group.png)
+| Sombre | Clair |
+|---|---|
+| ![Thème sombre](docs/screenshot-dark.png) | ![Thème clair, profil](docs/screenshot-light.png) |
 
 - Messages texte 1:1 et salons de groupe (plusieurs salons textuels par groupe)
 - Appels vocaux 1:1 (sonnerie, acceptation, refus) et salon vocal de groupe persistant
 - Aucune inscription : l'identité est une paire de clés Ed25519 générée sur l'appareil, partagée sous forme d'un identifiant base58
-- Interface GPUI 0.3 (rendu GPU via wgpu, Vulkan, Metal ou DX12), audio Opus 48 kHz
+- Interface GPUI 0.3 + gpui-component 1.0 (rendu GPU via wgpu, Vulkan, Metal ou DX12), thème clair ou sombre qui suit le système, audio Opus 48 kHz
 
 Plateformes visées : **Windows 11**, **macOS 27** (Apple Silicon) et **Linux récent sous Wayland** (pas de X11).
 
@@ -26,8 +28,8 @@ crates/
 |---|---|---|
 | Transport | QUIC (quinn) + TLS 1.3, BBR, datagrammes pour le média | Un seul socket UDP, pas de blocage en tête de file, migration de connexion (Wi-Fi vers 4G), GSO/GRO |
 | Crypto | aws-lc-rs | AES-256-GCM accéléré (AES-NI, VAES, ARMv8), SHA-NI, X25519 et Ed25519 formellement vérifiés, clés X25519 persistables (impossible avec ring), ML-KEM disponible pour un futur PQXDH |
-| Audio | Opus (libopus 1.5, VOIP, 40 kb/s VBR, FEC intégré, DTX), cpal | Buffers matériels de 10 ms, anneaux SPSC sans verrou (rtrb) dans les callbacks temps réel |
-| UI | GPUI 0.3 | Rendu GPU, liste de messages virtualisée, aucun travail bloquant sur le thread UI |
+| Audio | Opus (libopus 1.6.1 compilée en statique, VOIP, 40 kb/s VBR, FEC intégré, DTX), cpal | Buffers matériels de 10 ms, anneaux SPSC sans verrou (rtrb) dans les callbacks temps réel |
+| UI | GPUI 0.3, gpui-component 1.0, icônes Lucide embarquées | Rendu GPU, liste de messages virtualisée, aucun travail bloquant sur le thread UI, accessibilité (AccessKit) |
 
 ### Modèle de sécurité
 
@@ -67,7 +69,18 @@ Client :
 ./target/release/hearth mon-serveur.example:7443
 ```
 
-Variables d'environnement : `HEARTH_SERVER`, `HEARTH_DATA` (dossier du profil), `HEARTH_PASSPHRASE`, `HEARTH_NO_AUDIO`.
+Variables d'environnement : `HEARTH_SERVER`, `HEARTH_DATA` (dossier du profil), `HEARTH_PASSPHRASE`, `HEARTH_NO_AUDIO`, `HEARTH_THEME` (`light` ou `dark` ; par défaut, suit le système).
+
+Raccourcis (Cmd sur macOS, Ctrl ailleurs) :
+
+| Raccourci | Action |
+|---|---|
+| Entrée / Maj+Entrée | Envoyer / nouvelle ligne |
+| Ctrl+N | Ajouter un contact |
+| Ctrl+Maj+N | Nouveau groupe |
+| Ctrl+I | Détails de la conversation (numéro de sécurité, membres) |
+| Ctrl+, | Profil |
+| Ctrl+Q | Quitter |
 
 Pour macOS, `cargo bundle --release -p hearth-app` produit un `.app` qui déclare la permission micro (`crates/app/macos/Info.plist.ext`).
 

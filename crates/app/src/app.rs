@@ -1,48 +1,117 @@
-//! Main window: server rail, sidebar (DMs / channels / voice), message view,
-//! composer, call controls and modals. Pure view-model: every action is a
-//! non-blocking command to the client core; every update arrives as an event.
+//! Main window: one sidebar (direct messages, groups with their channels and
+//! voice room, call controls, identity), the conversation view and its
+//! composer. Pure view-model: every action is a non-blocking command to the
+//! client core; every update arrives as an event.
 
-use crate::input::{InputEvent, TextInput};
-use crate::theme;
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, Focusable, FollowMode,
-    FontWeight, KeyBinding, ListAlignment, ListState, Rgba, SharedString, Stateful, Subscription, Window, actions, div,
-    list, prelude::*, px, rgb,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FollowMode, FontWeight, Hsla,
+    KeyBinding, ListAlignment, ListState, SharedString, Stateful, Subscription, Window, actions, div, list, prelude::*,
+    px,
 };
+use gpui_component::{
+    ActiveTheme, Disableable, Icon, Sizable, WindowExt,
+    avatar::Avatar,
+    button::{Button, ButtonVariants},
+    checkbox::Checkbox,
+    dialog::{Dialog, DialogFooter},
+    h_flex,
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    notification::Notification,
+    v_flex,
+};
+use gpui_kit_assets::IconName as I;
 use hearth_client::*;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::time::Duration;
 
-actions!(hearth, [CloseModal, Quit]);
+actions!(hearth, [Quit, OpenProfile, AddContact, NewGroup, ConversationInfo]);
+
+/// Longest message the composer accepts (the protocol caps payloads anyway).
+const MAX_MESSAGE_CHARS: usize = 8000;
+const SIDEBAR_W: f32 = 272.;
+const SPEAKING: f32 = 0.08;
 
 pub fn bind_keys(cx: &mut App) {
+    // Cmd on macOS, Ctrl elsewhere.
+    macro_rules! k {
+        ($key:literal) => {
+            if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+        };
+    }
     cx.bind_keys([
-        KeyBinding::new("escape", CloseModal, None),
-        KeyBinding::new("ctrl-q", Quit, None),
-        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new(k!("q"), Quit, None),
+        KeyBinding::new(k!(","), OpenProfile, Some("HearthApp")),
+        KeyBinding::new(k!("n"), AddContact, Some("HearthApp")),
+        KeyBinding::new(k!("shift-n"), NewGroup, Some("HearthApp")),
+        KeyBinding::new(k!("i"), ConversationInfo, Some("HearthApp")),
     ]);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Nav {
-    Home,
-    Group(GroupId),
+/// Colours read once per render from the active theme.
+#[derive(Clone, Copy)]
+struct Pal {
+    bg: Hsla,
+    fg: Hsla,
+    muted: Hsla,
+    muted_fg: Hsla,
+    border: Hsla,
+    side: Hsla,
+    side_fg: Hsla,
+    side_active: Hsla,
+    side_active_fg: Hsla,
+    side_border: Hsla,
+    primary: Hsla,
+    primary_fg: Hsla,
+    success: Hsla,
+    warning: Hsla,
+    danger: Hsla,
+    popover: Hsla,
+    radius: gpui::Pixels,
+}
+
+impl Pal {
+    fn of(cx: &App) -> Self {
+        let t = cx.theme();
+        Self {
+            bg: t.background,
+            fg: t.foreground,
+            muted: t.muted,
+            muted_fg: t.muted_foreground,
+            border: t.border,
+            side: t.sidebar,
+            side_fg: t.sidebar_foreground,
+            side_active: t.sidebar_accent,
+            side_active_fg: t.sidebar_accent_foreground,
+            side_border: t.sidebar_border,
+            primary: t.primary,
+            primary_fg: t.primary_foreground,
+            success: t.success,
+            warning: t.warning,
+            danger: t.danger,
+            popover: t.popover,
+            radius: t.radius,
+        }
+    }
 }
 
 enum Modal {
-    AddContact { id: Entity<TextInput>, name: Entity<TextInput>, error: Option<String> },
-    CreateGroup { name: Entity<TextInput>, selected: BTreeSet<IdentityKey> },
+    AddContact { id: Entity<InputState>, name: Entity<InputState>, error: Option<SharedString> },
+    CreateGroup { name: Entity<InputState>, selected: BTreeSet<IdentityKey> },
     AddMembers { group: GroupId, selected: BTreeSet<IdentityKey> },
-    AddChannel { group: GroupId, name: Entity<TextInput> },
-    Profile { name: Entity<TextInput> },
+    AddChannel { group: GroupId, name: Entity<InputState> },
+    Profile { name: Entity<InputState> },
     ContactInfo(IdentityKey),
     GroupInfo(GroupId),
 }
 
-struct Toast {
-    id: u64,
-    text: String,
-    error: bool,
+enum ModalKind {
+    AddContact,
+    CreateGroup,
+    AddMembers(GroupId),
+    AddChannel(GroupId),
+    Profile,
+    ContactInfo(IdentityKey),
+    GroupInfo(GroupId),
 }
 
 pub struct HearthApp {
@@ -53,34 +122,23 @@ pub struct HearthApp {
     conn: ConnState,
     contacts: BTreeMap<IdentityKey, ContactView>,
     groups: BTreeMap<GroupId, GroupView>,
+    collapsed: BTreeSet<GroupId>,
     history: HashMap<ConvId, Vec<MessageView>>,
-    nav: Nav,
     current: Option<ConvId>,
     channel: Option<String>,
     visible: Vec<MessageView>,
     list: ListState,
-    composer: Entity<TextInput>,
+    composer: Entity<TextareaState>,
     modal: Option<Modal>,
-    modal_subs: Vec<Subscription>,
     call: Option<CallView>,
     incoming: Vec<(RoomId, IdentityKey)>,
     levels: HashMap<Option<IdentityKey>, f32>,
-    toasts: Vec<Toast>,
-    next_toast: u64,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
 
 fn short(id: &IdentityKey) -> String {
     identity_to_string(id).chars().take(8).collect()
-}
-
-fn initials(name: &str) -> String {
-    let mut s: String = name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect();
-    if s.is_empty() {
-        s = name.chars().take(2).collect();
-    }
-    s.to_uppercase()
 }
 
 fn fmt_time(ts: u64) -> String {
@@ -91,75 +149,109 @@ fn fmt_time(ts: u64) -> String {
     if z.date() == today { z.strftime("%H:%M").to_string() } else { z.strftime("%d/%m/%Y %H:%M").to_string() }
 }
 
-fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, bg: Rgba) -> Stateful<Div> {
-    div()
-        .id(id)
-        .px_3()
-        .py_1p5()
-        .rounded_md()
-        .bg(bg)
-        .text_color(rgb(0xffffff))
-        .text_sm()
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover(|s| s.opacity(0.85))
-        .child(label.into())
+fn hex(b: &[u8]) -> String {
+    b.iter().take(12).map(|x| format!("{x:02x}")).collect()
 }
 
-fn icon_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(id)
-        .size(px(32.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_md()
-        .text_color(theme::muted())
-        .cursor_pointer()
-        .hover(|s| s.bg(theme::hover()).text_color(theme::text_strong()))
-        .child(label.into())
+fn icon(name: I, size: f32, color: Hsla) -> Icon {
+    Icon::new(name).size(px(size)).text_color(color)
 }
 
-fn avatar(id: &IdentityKey, name: &str, size: f32, speaking: bool) -> Div {
+fn avatar(name: &str, size: f32) -> Avatar {
+    Avatar::new().name(SharedString::from(name.to_string())).with_size(px(size))
+}
+
+/// Avatar with a ring that lights up while the person is speaking.
+fn voice_avatar(name: &str, size: f32, speaking: bool, p: Pal) -> Div {
     div()
-        .size(px(size))
         .flex_none()
         .rounded_full()
-        .bg(theme::avatar(id))
+        .border_2()
+        .border_color(if speaking { p.success } else { gpui::transparent_black() })
+        .child(avatar(name, size))
+}
+
+fn count_pill(n: u32, p: Pal) -> Div {
+    div()
+        .flex_none()
+        .min_w(px(18.))
+        .h(px(18.))
+        .px_1p5()
+        .rounded_full()
+        .bg(p.primary)
+        .text_color(p.primary_fg)
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
         .flex()
         .items_center()
         .justify_center()
-        .text_color(rgb(0xffffff))
-        .text_size(px(size * 0.38))
-        .font_weight(FontWeight::SEMIBOLD)
-        .when(speaking, |d| d.border_2().border_color(theme::green()))
-        .child(initials(name))
+        .child(if n > 99 { "99+".to_string() } else { n.to_string() })
 }
 
-fn section_title(t: &str) -> Div {
-    div().px_2().pt_4().pb_1().text_xs().font_weight(FontWeight::BOLD).text_color(theme::muted()).child(t.to_uppercase())
+fn dot(color: Hsla, size: f32) -> Div {
+    div().flex_none().size(px(size)).rounded_full().bg(color)
 }
 
-fn input_box(input: &Entity<TextInput>) -> Div {
-    div().w_full().px_3().py_2().rounded_md().bg(theme::rail()).text_color(theme::text()).child(input.clone())
+fn section(label: &str, p: Pal) -> Div {
+    h_flex()
+        .px_2()
+        .pt_4()
+        .pb_1()
+        .justify_between()
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(p.muted_fg).child(label.to_string()))
+}
+
+fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> Stateful<Div> {
+    let hover = p.side_active.opacity(0.6);
+    h_flex()
+        .id(id)
+        .gap_2()
+        .px_2()
+        .h(px(32.))
+        .rounded(p.radius)
+        .text_sm()
+        .cursor_pointer()
+        .when(selected, |d| d.bg(p.side_active).text_color(p.side_active_fg))
+        .when(!selected, move |d| d.text_color(p.side_fg).hover(move |s| s.bg(hover)))
+}
+
+fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
+    v_flex()
+        .gap_1p5()
+        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(label.to_string()))
+        .child(body)
+}
+
+fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
+    div()
+        .px_3()
+        .py_2()
+        .rounded(p.radius)
+        .border_1()
+        .border_color(p.border)
+        .bg(p.muted.opacity(0.5))
+        .font_family("monospace")
+        .text_xs()
+        .text_color(p.fg)
+        .child(text.into())
 }
 
 impl HearthApp {
     pub fn new(client: ClientHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let composer = cx.new(|cx| TextInput::new(cx, "Sélectionnez une conversation"));
-        let sub = cx.subscribe_in(&composer, window, |this, input, ev: &InputEvent, _window, cx| {
-            if let InputEvent::Submit(text) = ev {
-                if let Some(conv) = this.current {
-                    if !text.trim().is_empty() {
-                        this.client.send(Command::SendText { conv, channel: this.channel.clone(), body: text.clone() });
-                        input.update(cx, |i, cx| i.clear(cx));
-                    }
-                }
+        let composer = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 10)
+                .submit_on_enter(true)
+                .placeholder("Sélectionnez une conversation")
+        });
+        let sub = cx.subscribe_in(&composer, window, |this, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { shift: false, .. } = ev {
+                this.send_composer(window, cx);
             }
         });
-        // event pump: batches everything that is pending into one update/render
+        // Event pump: everything pending is applied in one update and one frame.
         let events = client.events.clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while let Ok(first) = events.recv().await {
                 let mut batch = vec![first];
                 while batch.len() < 512 {
@@ -168,9 +260,9 @@ impl HearthApp {
                         Err(_) => break,
                     }
                 }
-                let alive = this.update(cx, |this, cx| {
+                let alive = this.update_in(cx, |this, window, cx| {
                     for e in batch {
-                        this.on_event(e, cx);
+                        this.on_event(e, window, cx);
                     }
                     cx.notify();
                 });
@@ -183,6 +275,8 @@ impl HearthApp {
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
         list.set_follow_mode(FollowMode::Tail);
         let me = client.me;
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         Self {
             me_str: identity_to_string(&me).into(),
             me,
@@ -191,21 +285,18 @@ impl HearthApp {
             conn: ConnState::Connecting { attempt: 0 },
             contacts: BTreeMap::new(),
             groups: BTreeMap::new(),
+            collapsed: BTreeSet::new(),
             history: HashMap::new(),
-            nav: Nav::Home,
             current: None,
             channel: None,
             visible: Vec::new(),
             list,
             composer,
             modal: None,
-            modal_subs: Vec::new(),
             call: None,
             incoming: Vec::new(),
             levels: HashMap::new(),
-            toasts: Vec::new(),
-            next_toast: 0,
-            focus: cx.focus_handle(),
+            focus,
             _subs: vec![sub],
         }
     }
@@ -214,9 +305,27 @@ impl HearthApp {
         self.client.send(Command::Shutdown);
     }
 
+    fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conv) = self.current else { return };
+        let text = self.composer.read(cx).value();
+        let body = text.trim();
+        if body.is_empty() {
+            return;
+        }
+        if body.chars().count() > MAX_MESSAGE_CHARS {
+            window.push_notification(
+                Notification::warning(format!("Message trop long (maximum {MAX_MESSAGE_CHARS} caractères).")),
+                cx,
+            );
+            return;
+        }
+        self.client.send(Command::SendText { conv, channel: self.channel.clone(), body: body.to_string() });
+        self.composer.update(cx, |s, cx| s.set_value("", window, cx));
+    }
+
     // ------------------------------------------------------------- events
 
-    fn on_event(&mut self, e: Event, cx: &mut Context<Self>) {
+    fn on_event(&mut self, e: Event, window: &mut Window, cx: &mut Context<Self>) {
         match e {
             Event::Ready(s) => {
                 self.display_name = s.display_name;
@@ -233,13 +342,10 @@ impl HearthApp {
                     .filter_map(|(c, h)| h.last().map(|m| (m.ts, *c, m.channel.clone())))
                     .max_by_key(|(ts, _, _)| *ts);
                 if let Some((_, conv, channel)) = latest {
-                    if let ConvId::Group(g) = conv {
-                        self.nav = Nav::Group(g);
-                    }
-                    self.select(Some(conv), channel, cx);
+                    self.select(Some(conv), channel, window, cx);
                 }
                 if self.display_name.is_empty() {
-                    self.open_modal(ModalKind::Profile, cx);
+                    self.open_modal(ModalKind::Profile, window, cx);
                 }
             }
             Event::Connection(c) => self.conn = c,
@@ -251,14 +357,16 @@ impl HearthApp {
                 self.contacts.remove(&id);
                 self.history.remove(&ConvId::Direct(id));
                 if self.current == Some(ConvId::Direct(id)) {
-                    self.select(None, None, cx);
+                    self.select(None, None, window, cx);
                 }
             }
             Event::Group(g) => {
-                if let Some(ch) = &self.channel {
-                    if self.current == Some(ConvId::Group(g.id)) && !g.channels.contains(ch) {
-                        self.channel = g.channels.first().cloned();
-                        self.rebuild_visible();
+                if self.current == Some(ConvId::Group(g.id)) {
+                    if let Some(ch) = &self.channel {
+                        if !g.channels.contains(ch) {
+                            self.channel = g.channels.first().cloned();
+                            self.rebuild_visible();
+                        }
                     }
                 }
                 self.groups.insert(g.id, g);
@@ -266,9 +374,8 @@ impl HearthApp {
             Event::GroupRemoved(g) => {
                 self.groups.remove(&g);
                 self.history.remove(&ConvId::Group(g));
-                if self.nav == Nav::Group(g) {
-                    self.nav = Nav::Home;
-                    self.select(None, None, cx);
+                if self.current == Some(ConvId::Group(g)) {
+                    self.select(None, None, window, cx);
                 }
             }
             Event::Message(m) => {
@@ -304,40 +411,17 @@ impl HearthApp {
                 if c.is_none() {
                     self.levels.clear();
                 }
-                if let Some(cv) = &c {
-                    if let Some(err) = &cv.audio_error {
-                        if self.call.as_ref().is_none_or(|old| old.audio_error.as_ref() != Some(err)) {
-                            self.toast(format!("Audio indisponible : {err}"), true, cx);
-                        }
+                if let Some(err) = c.as_ref().and_then(|cv| cv.audio_error.as_ref()) {
+                    if self.call.as_ref().is_none_or(|old| old.audio_error.as_ref() != Some(err)) {
+                        window.push_notification(Notification::error(format!("Audio indisponible : {err}")), cx);
                     }
                 }
                 self.call = c;
             }
-            Event::Levels(l) => {
-                for (k, v) in l {
-                    self.levels.insert(k, v);
-                }
-            }
-            Event::Notice(s) => self.toast(s, false, cx),
-            Event::Error(s) => self.toast(s, true, cx),
+            Event::Levels(l) => self.levels.extend(l),
+            Event::Notice(s) => window.push_notification(Notification::info(s), cx),
+            Event::Error(s) => window.push_notification(Notification::error(s), cx),
         }
-    }
-
-    fn toast(&mut self, text: String, error: bool, cx: &mut Context<Self>) {
-        let id = self.next_toast;
-        self.next_toast += 1;
-        self.toasts.push(Toast { id, text, error });
-        if self.toasts.len() > 4 {
-            self.toasts.remove(0);
-        }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(5)).await;
-            let _ = this.update(cx, |this, cx| {
-                this.toasts.retain(|t| t.id != id);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     // ---------------------------------------------------------- navigation
@@ -356,6 +440,10 @@ impl HearthApp {
         }
     }
 
+    fn level_of(&self, id: &IdentityKey) -> f32 {
+        if *id == self.me { self.levels.get(&None) } else { self.levels.get(&Some(*id)) }.copied().unwrap_or(0.0)
+    }
+
     fn rebuild_visible(&mut self) {
         self.visible = match self.current {
             Some(conv) => self
@@ -369,108 +457,117 @@ impl HearthApp {
         self.list.scroll_to_end();
     }
 
-    fn select(&mut self, conv: Option<ConvId>, channel: Option<String>, cx: &mut Context<Self>) {
+    fn select(&mut self, conv: Option<ConvId>, channel: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.current = conv;
         self.channel = channel;
+        if let Some(ConvId::Group(g)) = conv {
+            self.collapsed.remove(&g);
+        }
         self.rebuild_visible();
         let placeholder = match (&conv, &self.channel) {
-            (Some(ConvId::Direct(p)), _) => format!("Envoyer un message à @{}", self.name_of(p)),
-            (Some(ConvId::Group(_)), Some(ch)) => format!("Envoyer un message dans #{ch}"),
+            (Some(ConvId::Direct(p)), _) => format!("Message à {}", self.name_of(p)),
+            (Some(ConvId::Group(_)), Some(ch)) => format!("Message dans #{ch}"),
             _ => "Sélectionnez une conversation".into(),
         };
-        self.composer.update(cx, |i, cx| i.set_placeholder(placeholder, cx));
+        self.composer.update(cx, |s, cx| {
+            s.set_placeholder(placeholder, window, cx);
+            if conv.is_some() {
+                s.focus(window, cx);
+            }
+        });
+        if conv.is_none() {
+            window.focus(&self.focus, cx);
+        }
         if let Some(c) = conv {
             self.client.send(Command::MarkRead(c));
         }
         cx.notify();
     }
 
-    fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.composer.focus_handle(cx), cx);
+    fn copy_id(&self, window: &mut Window, cx: &mut App) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.me_str.to_string()));
+        window.push_notification(Notification::success("Identifiant copié."), cx);
     }
 
-    // -------------------------------------------------------------- modals
+    // ------------------------------------------------------------- dialogs
 
-    fn open_modal(&mut self, kind: ModalKind, cx: &mut Context<Self>) {
-        self.modal_subs.clear();
-        let modal = match kind {
+    fn text_input(placeholder: &str, value: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
+        let placeholder = placeholder.to_string();
+        cx.new(|cx| {
+            let s = InputState::new(window, cx).placeholder(placeholder);
+            match value {
+                Some(v) => s.default_value(v),
+                None => s,
+            }
+        })
+    }
+
+    fn open_modal(&mut self, kind: ModalKind, window: &mut Window, cx: &mut Context<Self>) {
+        window.close_all_dialogs(cx);
+        let (modal, focus) = match kind {
             ModalKind::AddContact => {
-                let id = cx.new(|cx| TextInput::new(cx, "Identifiant (ex. 7Hq3…)"));
-                let name = cx.new(|cx| TextInput::new(cx, "Nom à afficher"));
-                self.modal_subs.push(cx.subscribe(&id, |this, _, e: &InputEvent, cx| {
-                    if matches!(e, InputEvent::Submit(_)) {
-                        this.submit_modal(cx)
-                    }
-                }));
-                self.modal_subs.push(cx.subscribe(&name, |this, _, e: &InputEvent, cx| {
-                    if matches!(e, InputEvent::Submit(_)) {
-                        this.submit_modal(cx)
-                    }
-                }));
-                Modal::AddContact { id, name, error: None }
+                let id = Self::text_input("Identifiant, ex. 7Hq3…", None, window, cx);
+                let name = Self::text_input("Nom à afficher", None, window, cx);
+                (Modal::AddContact { id: id.clone(), name, error: None }, Some(id))
             }
             ModalKind::CreateGroup => {
-                let name = cx.new(|cx| TextInput::new(cx, "Nom du groupe"));
-                self.modal_subs.push(cx.subscribe(&name, |this, _, e: &InputEvent, cx| {
-                    if matches!(e, InputEvent::Submit(_)) {
-                        this.submit_modal(cx)
-                    }
-                }));
-                Modal::CreateGroup { name, selected: BTreeSet::new() }
+                let name = Self::text_input("Nom du groupe", None, window, cx);
+                (Modal::CreateGroup { name: name.clone(), selected: BTreeSet::new() }, Some(name))
             }
-            ModalKind::AddMembers(group) => Modal::AddMembers { group, selected: BTreeSet::new() },
+            ModalKind::AddMembers(group) => (Modal::AddMembers { group, selected: BTreeSet::new() }, None),
             ModalKind::AddChannel(group) => {
-                let name = cx.new(|cx| TextInput::new(cx, "nouveau-salon"));
-                self.modal_subs.push(cx.subscribe(&name, |this, _, e: &InputEvent, cx| {
-                    if matches!(e, InputEvent::Submit(_)) {
-                        this.submit_modal(cx)
-                    }
-                }));
-                Modal::AddChannel { group, name }
+                let name = Self::text_input("nouveau-salon", None, window, cx);
+                (Modal::AddChannel { group, name: name.clone() }, Some(name))
             }
             ModalKind::Profile => {
-                let current = self.display_name.clone();
-                let name = cx.new(|cx| {
-                    let mut i = TextInput::new(cx, "Votre nom (visible par vos contacts)");
-                    i.set_text(current, cx);
-                    i
-                });
-                self.modal_subs.push(cx.subscribe(&name, |this, _, e: &InputEvent, cx| {
-                    if matches!(e, InputEvent::Submit(_)) {
-                        this.submit_modal(cx)
-                    }
-                }));
-                Modal::Profile { name }
+                let name = Self::text_input("Votre nom", Some(self.display_name.clone()), window, cx);
+                (Modal::Profile { name: name.clone() }, Some(name))
             }
-            ModalKind::ContactInfo(id) => Modal::ContactInfo(id),
-            ModalKind::GroupInfo(g) => Modal::GroupInfo(g),
+            ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
+            ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
         };
         self.modal = Some(modal);
+        let view = cx.entity().downgrade();
+        let first_focus = Cell::new(focus);
+        let ok_view = view.clone();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if let Some(input) = first_focus.take() {
+                input.update(cx, |s, cx| s.focus(window, cx));
+            }
+            let ok_view = ok_view.clone();
+            let dialog = dialog.on_ok(move |_, window, cx| {
+                ok_view.update(cx, |this, cx| this.submit_modal(window, cx)).unwrap_or(true)
+            });
+            match view.upgrade() {
+                Some(v) => v.update(cx, |this, cx| this.build_dialog(dialog, window, cx)),
+                None => dialog,
+            }
+        });
         cx.notify();
     }
 
-    fn close_modal(&mut self, _: &CloseModal, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.modal = None;
-        self.modal_subs.clear();
-        self.focus_composer(window, cx);
+        window.close_dialog(cx);
         cx.notify();
     }
 
-    fn submit_modal(&mut self, cx: &mut Context<Self>) {
-        let Some(modal) = self.modal.as_mut() else { return };
+    /// Validate and apply the open dialog. Returns whether it should close.
+    fn submit_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(modal) = self.modal.as_mut() else { return true };
         let close = match modal {
             Modal::AddContact { id, name, error } => {
-                let raw = id.read(cx).text();
-                match parse_identity(&raw) {
+                let raw = id.read(cx).value();
+                match parse_identity(raw.trim()) {
                     Some(pk) if pk == self.me => {
                         *error = Some("C'est votre propre identifiant.".into());
                         false
                     }
                     Some(pk) => {
-                        let n = name.read(cx).text();
+                        let n = name.read(cx).value().trim().to_string();
                         self.client.send(Command::AddContact { id: pk, name: n });
-                        self.nav = Nav::Home;
-                        self.select(Some(ConvId::Direct(pk)), None, cx);
+                        self.modal = None;
+                        self.select(Some(ConvId::Direct(pk)), None, window, cx);
                         true
                     }
                     None => {
@@ -480,9 +577,13 @@ impl HearthApp {
                 }
             }
             Modal::CreateGroup { name, selected } => {
-                let n = name.read(cx).text();
-                self.client.send(Command::CreateGroup { name: n, members: selected.iter().copied().collect() });
-                true
+                let n = name.read(cx).value().trim().to_string();
+                if n.is_empty() {
+                    false
+                } else {
+                    self.client.send(Command::CreateGroup { name: n, members: selected.iter().copied().collect() });
+                    true
+                }
             }
             Modal::AddMembers { group, selected } => {
                 if !selected.is_empty() {
@@ -491,12 +592,17 @@ impl HearthApp {
                 true
             }
             Modal::AddChannel { group, name } => {
-                self.client.send(Command::AddChannel { group: *group, name: name.read(cx).text() });
-                true
+                let n = name.read(cx).value().trim().to_string();
+                if n.is_empty() {
+                    false
+                } else {
+                    self.client.send(Command::AddChannel { group: *group, name: n });
+                    true
+                }
             }
             Modal::Profile { name } => {
-                let n = name.read(cx).text();
-                if n.trim().is_empty() {
+                let n = name.read(cx).value().trim().to_string();
+                if n.is_empty() {
                     false
                 } else {
                     self.client.send(Command::SetDisplayName(n));
@@ -507,410 +613,618 @@ impl HearthApp {
         };
         if close {
             self.modal = None;
-            self.modal_subs.clear();
         }
         cx.notify();
+        close
+    }
+
+    fn footer(&self, primary: Option<(&'static str, bool)>, cx: &mut Context<Self>) -> DialogFooter {
+        let mut f = DialogFooter::new().child(
+            Button::new("dlg-cancel")
+                .label(if primary.is_some() { "Annuler" } else { "Fermer" })
+                .outline()
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close_modal(window, cx))),
+        );
+        if let Some((label, danger)) = primary {
+            let b = Button::new("dlg-ok").label(label).on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                if this.submit_modal(window, cx) {
+                    window.close_dialog(cx);
+                }
+            }));
+            f = f.child(if danger { b.danger() } else { b.primary() });
+        }
+        f
+    }
+
+    fn build_dialog(&mut self, dialog: Dialog, _window: &mut Window, cx: &mut Context<Self>) -> Dialog {
+        let p = Pal::of(cx);
+        let dialog = dialog.w(px(460.));
+        let Some(modal) = self.modal.as_ref() else { return dialog };
+        match modal {
+            Modal::AddContact { id, name, error } => {
+                let (id, name, error) = (id.clone(), name.clone(), error.clone());
+                dialog
+                    .title("Ajouter un contact")
+                    .child(
+                        v_flex()
+                            .gap_4()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.muted_fg)
+                                    .child("Demandez à votre contact son identifiant Hearth et collez-le ici."),
+                            )
+                            .child(field("Identifiant", Input::new(&id), p))
+                            .child(field("Nom (visible par vous seul)", Input::new(&name), p))
+                            .children(error.map(|e| div().text_sm().text_color(p.danger).child(e))),
+                    )
+                    .footer(self.footer(Some(("Ajouter", false)), cx))
+            }
+            Modal::CreateGroup { name, selected } => {
+                let (name, selected) = (name.clone(), selected.clone());
+                dialog
+                    .title("Nouveau groupe")
+                    .child(
+                        v_flex()
+                            .gap_4()
+                            .child(field("Nom", Input::new(&name), p))
+                            .child(field("Membres", self.contact_picker(&selected, &BTreeSet::new(), p, cx), p)),
+                    )
+                    .footer(self.footer(Some(("Créer", false)), cx))
+            }
+            Modal::AddMembers { group, selected } => {
+                let selected = selected.clone();
+                let existing: BTreeSet<IdentityKey> =
+                    self.groups.get(group).map(|g| g.members.iter().copied().collect()).unwrap_or_default();
+                dialog
+                    .title("Ajouter des membres")
+                    .child(self.contact_picker(&selected, &existing, p, cx))
+                    .footer(self.footer(Some(("Ajouter", false)), cx))
+            }
+            Modal::AddChannel { name, .. } => {
+                let name = name.clone();
+                dialog
+                    .title("Nouveau salon")
+                    .child(field("Nom du salon", Input::new(&name), p))
+                    .footer(self.footer(Some(("Créer", false)), cx))
+            }
+            Modal::Profile { name } => {
+                let name = name.clone();
+                dialog
+                    .title("Profil")
+                    .child(
+                        v_flex()
+                            .gap_4()
+                            .child(field("Nom affiché", Input::new(&name), p))
+                            .child(field(
+                                "Votre identifiant",
+                                h_flex().gap_2().child(mono_box(self.me_str.clone(), p).flex_1().min_w_0()).child(
+                                    Button::new("copy-me-dlg")
+                                        .icon(I::Copy)
+                                        .outline()
+                                        .tooltip("Copier")
+                                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
+                                ),
+                                p,
+                            ))
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .text_xs()
+                                    .text_color(p.muted_fg)
+                                    .child(icon(I::KeyRound, 14., p.muted_fg))
+                                    .child("Aucun compte : votre clé privée ne quitte jamais cet appareil."),
+                            ),
+                    )
+                    .footer(self.footer(Some(("Enregistrer", false)), cx))
+            }
+            Modal::ContactInfo(id) => {
+                let id = *id;
+                let c = self.contacts.get(&id).cloned();
+                let safety = c.as_ref().map(|c| c.safety_number.clone()).unwrap_or_default();
+                let blocks: Vec<String> = safety.split_whitespace().map(str::to_string).collect();
+                let name = self.name_of(&id);
+                dialog
+                    .title(
+                        h_flex()
+                            .gap_3()
+                            .child(avatar(&name, 32.))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone())),
+                    )
+                    .child(
+                        v_flex()
+                            .gap_4()
+                            .children(c.as_ref().and_then(|c| c.announced_name.clone()).map(|n| {
+                                div().text_sm().text_color(p.muted_fg).child(format!("Se présente comme « {n} »"))
+                            }))
+                            .child(field("Identifiant", mono_box(identity_to_string(&id), p), p))
+                            .child(field(
+                                "Numéro de sécurité",
+                                div()
+                                    .p_3()
+                                    .rounded(p.radius)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .bg(p.muted.opacity(0.5))
+                                    .font_family("monospace")
+                                    .text_color(p.fg)
+                                    .grid()
+                                    .grid_cols(4)
+                                    .gap_x_4()
+                                    .gap_y_1()
+                                    .children(blocks.into_iter().map(|b| div().text_center().child(b))),
+                                p,
+                            ))
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_start()
+                                    .text_xs()
+                                    .text_color(p.muted_fg)
+                                    .child(icon(I::ShieldCheck, 14., p.muted_fg))
+                                    .child(div().flex_1().child(
+                                        "Comparez ce numéro avec votre contact, de vive voix ou en personne. \
+                                         S'il est identique des deux côtés, personne ne s'interpose.",
+                                    )),
+                            ),
+                    )
+                    .footer(
+                        self.footer(None, cx).child(
+                            Button::new("remove-contact")
+                                .label("Supprimer le contact")
+                                .icon(I::Trash)
+                                .danger()
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.client.send(Command::RemoveContact(id));
+                                    this.close_modal(window, cx);
+                                })),
+                        ),
+                    )
+            }
+            Modal::GroupInfo(g) => {
+                let g = *g;
+                let Some(group) = self.groups.get(&g).cloned() else { return dialog.title("Groupe") };
+                let is_admin = group.admin == self.me;
+                let mut footer = self.footer(None, cx);
+                if is_admin {
+                    footer = footer
+                        .child(Button::new("add-channel").label("Nouveau salon").icon(I::Hash).outline().on_click(
+                            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_modal(ModalKind::AddChannel(g), window, cx)
+                            }),
+                        ))
+                        .child(Button::new("add-members").label("Ajouter").icon(I::UserPlus).primary().on_click(
+                            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_modal(ModalKind::AddMembers(g), window, cx)
+                            }),
+                        ));
+                }
+                footer = footer.child(Button::new("leave-group").label("Quitter").icon(I::LogOut).danger().on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.client.send(Command::LeaveGroup(g));
+                        this.close_modal(window, cx);
+                    }),
+                ));
+                dialog
+                    .title(group.name.clone())
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(p.muted_fg)
+                                    .child(format!("{} membres · {} salons", group.members.len(), group.channels.len())),
+                            )
+                            .child(
+                                v_flex().id("members").max_h(px(320.)).overflow_y_scroll().gap_0p5().children(
+                                    group.members.iter().enumerate().map(|(i, m)| {
+                                        let m = *m;
+                                        let name = self.name_of(&m);
+                                        h_flex()
+                                            .gap_3()
+                                            .py_1()
+                                            .child(avatar(&name, 28.))
+                                            .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
+                                            .when(m == group.admin, |d| {
+                                                d.child(div().text_xs().text_color(p.muted_fg).child("Administrateur"))
+                                            })
+                                            .when(is_admin && m != self.me, |d| {
+                                                d.child(
+                                                    Button::new(("kick", i))
+                                                        .icon(I::UserMinus)
+                                                        .ghost()
+                                                        .small()
+                                                        .tooltip("Retirer du groupe")
+                                                        .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                                                            this.client
+                                                                .send(Command::RemoveGroupMember { group: g, member: m })
+                                                        })),
+                                                )
+                                            })
+                                    }),
+                                ),
+                            ),
+                    )
+                    .footer(footer)
+            }
+        }
+    }
+
+    fn contact_picker(
+        &self,
+        selected: &BTreeSet<IdentityKey>,
+        exclude: &BTreeSet<IdentityKey>,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let contacts: Vec<ContactView> =
+            self.contacts.values().filter(|c| c.accepted && !exclude.contains(&c.id)).cloned().collect();
+        v_flex()
+            .id("picker")
+            .max_h(px(260.))
+            .overflow_y_scroll()
+            .gap_1()
+            .when(contacts.is_empty(), |d| {
+                d.child(div().text_sm().text_color(p.muted_fg).child("Aucun contact disponible."))
+            })
+            .children(contacts.into_iter().map(|c| {
+                let id = c.id;
+                h_flex()
+                    .gap_3()
+                    .py_1()
+                    .child(
+                        Checkbox::new(ElementId::Name(format!("pick-{}", hex(&id)).into()))
+                            .checked(selected.contains(&id))
+                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                if let Some(Modal::CreateGroup { selected, .. } | Modal::AddMembers { selected, .. }) =
+                                    this.modal.as_mut()
+                                {
+                                    if *checked {
+                                        selected.insert(id);
+                                    } else {
+                                        selected.remove(&id);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(avatar(&c.name, 24.))
+                    .child(div().text_sm().child(c.name.clone()))
+            }))
     }
 
     // -------------------------------------------------------------- render
 
-    fn render_rail(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let home_selected = self.nav == Nav::Home;
-        let dm_unread: u32 = self.contacts.values().map(|c| c.unread).sum();
-        let groups: Vec<GroupView> = self.groups.values().cloned().collect();
-        div()
-            .id("rail")
-            .w(px(72.))
+    fn render_sidebar(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .w(px(SIDEBAR_W))
             .h_full()
             .flex_none()
-            .bg(theme::rail())
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_2()
-            .py_3()
-            .overflow_y_scroll()
+            .bg(p.side)
+            .border_r_1()
+            .border_color(p.side_border)
             .child(
-                rail_item("home", "DM".into(), theme::accent(), home_selected, dm_unread).on_click(cx.listener(
-                    |this, _: &ClickEvent, window, cx| {
-                        this.nav = Nav::Home;
-                        this.select(None, None, cx);
-                        this.focus_composer(window, cx);
-                    },
-                )),
+                h_flex()
+                    .h(px(52.))
+                    .flex_none()
+                    .px_4()
+                    .gap_2()
+                    .child(icon(I::ShieldCheck, 18., p.side_fg))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.side_fg).child("Hearth")),
             )
-            .child(div().w(px(32.)).h(px(2.)).rounded_full().bg(theme::input_bg()))
-            .children(groups.into_iter().map(|g| {
-                let id = g.id;
-                let first_channel = g.channels.first().cloned();
-                rail_item(
-                    ElementId::Name(format!("g-{}", hex(&id)).into()),
-                    initials(&g.name),
-                    theme::sidebar(),
-                    self.nav == Nav::Group(id),
-                    g.unread,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.nav = Nav::Group(id);
-                    this.select(Some(ConvId::Group(id)), first_channel.clone(), cx);
-                    this.focus_composer(window, cx);
-                }))
-            }))
             .child(
-                rail_item("add-group", "+".into(), theme::sidebar(), false, 0)
-                    .text_color(theme::green())
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_modal(ModalKind::CreateGroup, cx))),
+                v_flex()
+                    .id("nav")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .pb_2()
+                    .child(self.render_dm_section(p, cx))
+                    .child(self.render_group_section(p, cx)),
             )
+            .children(self.call.is_some().then(|| self.render_call_panel(p, cx)))
+            .child(self.render_user_panel(p, cx))
     }
 
-    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let body: AnyElement = match self.nav {
-            Nav::Home => self.render_dm_list(cx).into_any_element(),
-            Nav::Group(g) => self.render_channels(g, cx).into_any_element(),
-        };
-        div()
-            .w(px(248.))
-            .h_full()
-            .flex_none()
-            .bg(theme::sidebar())
-            .flex()
-            .flex_col()
-            .child(body)
-            .children(self.call.is_some().then(|| self.render_call_panel(cx)))
-            .child(self.render_user_panel(cx))
-    }
-
-    fn render_dm_list(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_dm_section(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let mut contacts: Vec<ContactView> = self.contacts.values().cloned().collect();
         let last = |c: &ContactView| self.history.get(&ConvId::Direct(c.id)).and_then(|h| h.last()).map(|m| m.ts).unwrap_or(0);
         contacts.sort_by(|a, b| last(b).cmp(&last(a)).then_with(|| a.name.cmp(&b.name)));
         let current = self.current;
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .min_h_0()
+        v_flex()
             .child(
-                div()
-                    .h(px(48.))
-                    .flex_none()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(theme::border())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_strong())
-                    .child("Messages privés")
-                    .child(
-                        icon_button("add-contact", "+")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_modal(ModalKind::AddContact, cx))),
-                    ),
+                section("Messages directs", p).child(
+                    Button::new("add-contact")
+                        .icon(I::Plus)
+                        .ghost()
+                        .xsmall()
+                        .tooltip_with_action("Ajouter un contact", &AddContact, Some("HearthApp"))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_modal(ModalKind::AddContact, window, cx)
+                        })),
+                ),
             )
-            .child(
-                div()
-                    .id("dm-list")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px_2()
-                    .py_2()
-                    .when(contacts.is_empty(), |d| {
-                        d.child(div().p_3().text_sm().text_color(theme::muted()).child(
-                            "Aucun contact. Ajoutez-en un avec « + » en collant son identifiant.",
-                        ))
-                    })
-                    .children(contacts.into_iter().map(|c| {
-                        let id = c.id;
-                        let selected = current == Some(ConvId::Direct(id));
-                        div()
-                            .id(ElementId::Name(format!("c-{}", hex(&id)).into()))
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .px_2()
-                            .py_1p5()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .when(selected, |d| d.bg(theme::active()).text_color(theme::text_strong()))
-                            .when(!selected, |d| d.text_color(theme::muted()))
-                            .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
-                            .child(avatar(&id, &c.name, 32., false))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .child(div().truncate().when(c.unread > 0, |d| d.font_weight(FontWeight::BOLD).text_color(theme::text_strong())).child(c.name.clone()))
-                                    .when(!c.accepted, |d| d.child(div().text_xs().text_color(theme::yellow()).child("Demande de contact"))),
-                            )
-                            .when(c.unread > 0, |d| d.child(badge(c.unread)))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.select(Some(ConvId::Direct(id)), None, cx);
-                                this.focus_composer(window, cx);
-                            }))
-                    })),
-            )
-    }
-
-    fn render_channels(&mut self, g: GroupId, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(group) = self.groups.get(&g).cloned() else { return div().flex_1() };
-        let is_admin = group.admin == self.me;
-        let in_voice = self.call.as_ref().is_some_and(|c| c.conv == ConvId::Group(g));
-        let channel = self.channel.clone();
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .child(
-                div()
-                    .id("group-header")
-                    .h(px(48.))
-                    .flex_none()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(theme::border())
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::hover()))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_strong())
-                    .child(div().truncate().child(group.name.clone()))
-                    .child(div().text_color(theme::muted()).child("⚙"))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_modal(ModalKind::GroupInfo(g), cx))),
-            )
-            .child(
-                div()
-                    .id("channels")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px_2()
+            .when(contacts.is_empty(), |d| {
+                d.child(div().px_2().py_1().text_sm().text_color(p.muted_fg).child("Aucun contact pour l'instant."))
+            })
+            .children(contacts.into_iter().map(|c| {
+                let id = c.id;
+                let selected = current == Some(ConvId::Direct(id));
+                nav_row(ElementId::Name(format!("c-{}", hex(&id)).into()), selected, p)
+                    .child(avatar(&c.name, 22.))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(section_title("Salons textuels"))
-                            .when(is_admin, |d| {
-                                d.child(icon_button("add-channel", "+").on_click(
-                                    cx.listener(move |this, _: &ClickEvent, _, cx| this.open_modal(ModalKind::AddChannel(g), cx)),
-                                ))
-                            }),
-                    )
-                    .children(group.channels.iter().enumerate().map(|(i, ch)| {
-                        let selected = channel.as_ref() == Some(ch);
-                        let ch2 = ch.clone();
-                        div()
-                            .id(("ch", i))
-                            .flex()
-                            .gap_2()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .when(selected, |d| d.bg(theme::active()).text_color(theme::text_strong()))
-                            .when(!selected, |d| d.text_color(theme::muted()))
-                            .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
-                            .child(div().text_color(theme::muted()).child("#"))
-                            .child(div().truncate().child(ch.clone()))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.select(Some(ConvId::Group(g)), Some(ch2.clone()), cx);
-                                this.focus_composer(window, cx);
-                            }))
-                    }))
-                    .child(section_title("Salon vocal"))
-                    .child(
-                        div()
-                            .id("voice")
-                            .flex()
-                            .gap_2()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .when(in_voice, |d| d.bg(theme::active()).text_color(theme::text_strong()))
-                            .when(!in_voice, |d| d.text_color(theme::muted()))
-                            .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
-                            .child("♫")
-                            .child("Vocal")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.client.send(Command::JoinVoice(g)))),
-                    )
-                    .children(group.voice.iter().map(|m| {
-                        let speaking = self.level_of(m) > 0.08;
-                        let name = self.name_of(m);
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .pl_6()
-                            .py_0p5()
-                            .text_sm()
-                            .text_color(if speaking { theme::text_strong() } else { theme::muted() })
-                            .child(avatar(m, &name, 22., speaking))
-                            .child(name)
-                    })),
-            )
-    }
-
-    fn level_of(&self, id: &IdentityKey) -> f32 {
-        if *id == self.me { self.levels.get(&None) } else { self.levels.get(&Some(*id)) }.copied().unwrap_or(0.0)
-    }
-
-    fn render_call_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let call = self.call.clone().unwrap();
-        let title = self.conv_title(&call.conv);
-        let status = match call.phase {
-            CallPhase::Outgoing => ("Appel en cours…", theme::yellow()),
-            CallPhase::Active if call.participants.is_empty() => ("En attente des participants", theme::yellow()),
-            CallPhase::Active => ("Vocal connecté · chiffré E2E", theme::green()),
-        };
-        div()
-            .flex_none()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(theme::border())
-            .bg(theme::panel())
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(status.1).child(status.0))
-                            .child(div().text_xs().text_color(theme::muted()).truncate().child(title)),
-                    )
-                    .child(
-                        icon_button("hangup", "✕")
-                            .text_color(theme::red())
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.send(Command::LeaveCall))),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(call.participants.iter().map(|p| {
-                        let name = self.name_of(p);
-                        avatar(p, &name, 28., self.level_of(p) > 0.08)
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        button("mute", if call.muted { "Réactiver micro" } else { "Couper micro" }, if call.muted { theme::red() } else { theme::input_bg() })
                             .flex_1()
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.client.send(Command::SetMuted(!call.muted)))),
+                            .min_w_0()
+                            .truncate()
+                            .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(c.name.clone()),
                     )
-                    .child(
-                        button("deafen", if call.deafened { "Son coupé" } else { "Son" }, if call.deafened { theme::red() } else { theme::input_bg() })
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
-                                this.client.send(Command::SetDeafened(!call.deafened))
-                            })),
-                    ),
-            )
-    }
-
-    fn render_user_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (dot, status) = match &self.conn {
-            ConnState::Connected { rtt_ms } => (theme::green(), format!("En ligne · {rtt_ms} ms")),
-            ConnState::Connecting { .. } => (theme::yellow(), "Connexion…".to_string()),
-            ConnState::Offline { retry_in_ms, .. } => (theme::red(), format!("Hors ligne · nouvel essai {}s", retry_in_ms.div_ceil(1000))),
-        };
-        let name = self.name_of(&self.me);
-        let me = self.me;
-        div()
-            .h(px(56.))
-            .flex_none()
-            .px_2()
-            .bg(theme::panel())
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .relative()
-                    .child(avatar(&me, &name, 32., self.level_of(&me) > 0.08))
-                    .child(div().absolute().bottom_0().right_0().size(px(10.)).rounded_full().bg(dot).border_2().border_color(theme::panel())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_strong()).truncate().child(name))
-                    .child(div().text_xs().text_color(theme::muted()).truncate().child(status)),
-            )
-            .child(icon_button("copy-id", "ID").on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(this.me_str.to_string()));
-                this.toast("Identifiant copié.".into(), false, cx);
-            })))
-            .child(icon_button("settings", "⚙").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_modal(ModalKind::Profile, cx))))
-            .children(matches!(self.conn, ConnState::Offline { .. }).then(|| {
-                icon_button("reconnect", "↻").on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()))
+                    .when(!c.accepted, |d| d.child(dot(p.warning, 7.)))
+                    .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.select(Some(ConvId::Direct(id)), None, window, cx);
+                    }))
             }))
     }
 
-    fn render_message(&mut self, ix: usize, _cx: &mut Context<Self>) -> AnyElement {
+    fn render_group_section(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let groups: Vec<GroupView> = self.groups.values().cloned().collect();
+        let mut col = v_flex().child(
+            section("Groupes", p).child(
+                Button::new("add-group")
+                    .icon(I::Plus)
+                    .ghost()
+                    .xsmall()
+                    .tooltip_with_action("Nouveau groupe", &NewGroup, Some("HearthApp"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::CreateGroup, window, cx))),
+            ),
+        );
+        if groups.is_empty() {
+            col = col.child(div().px_2().py_1().text_sm().text_color(p.muted_fg).child("Aucun groupe."));
+        }
+        for g in groups {
+            col = col.child(self.render_group(g, p, cx));
+        }
+        col
+    }
+
+    fn render_group(&mut self, group: GroupView, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let g = group.id;
+        let open = !self.collapsed.contains(&g);
+        let in_voice = self.call.as_ref().is_some_and(|c| c.conv == ConvId::Group(g));
+        let current_channel = (self.current == Some(ConvId::Group(g))).then(|| self.channel.clone()).flatten();
+        let hover = p.side_active.opacity(0.6);
+        v_flex()
+            .child(
+                h_flex()
+                    .id(ElementId::Name(format!("g-{}", hex(&g)).into()))
+                    .gap_1p5()
+                    .px_2()
+                    .h(px(30.))
+                    .rounded(p.radius)
+                    .cursor_pointer()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.side_fg)
+                    .hover(move |s| s.bg(hover))
+                    .child(icon(if open { I::ChevronDown } else { I::ChevronRight }, 14., p.muted_fg))
+                    .child(div().flex_1().min_w_0().truncate().child(group.name.clone()))
+                    .when(!open && group.unread > 0, |d| d.child(count_pill(group.unread, p)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if !this.collapsed.remove(&g) {
+                            this.collapsed.insert(g);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(open, |d| {
+                d.child(
+                    v_flex()
+                        .pl_3()
+                        .children(group.channels.iter().enumerate().map(|(i, ch)| {
+                            let selected = current_channel.as_ref() == Some(ch);
+                            let ch2 = ch.clone();
+                            nav_row(ElementId::Name(format!("ch-{}-{i}", hex(&g)).into()), selected, p)
+                                .h(px(28.))
+                                .child(icon(I::Hash, 14., p.muted_fg))
+                                .child(div().flex_1().min_w_0().truncate().child(ch.clone()))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.select(Some(ConvId::Group(g)), Some(ch2.clone()), window, cx);
+                                }))
+                        }))
+                        .child(
+                            nav_row(ElementId::Name(format!("v-{}", hex(&g)).into()), in_voice, p)
+                                .h(px(28.))
+                                .child(icon(I::AudioLines, 14., if group.voice.is_empty() { p.muted_fg } else { p.success }))
+                                .child(div().flex_1().child("Vocal"))
+                                .when(!group.voice.is_empty(), |d| {
+                                    d.child(div().text_xs().text_color(p.muted_fg).child(group.voice.len().to_string()))
+                                })
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                                    this.client.send(Command::JoinVoice(g))
+                                })),
+                        )
+                        .children(group.voice.iter().map(|m| {
+                            let speaking = self.level_of(m) > SPEAKING;
+                            let name = self.name_of(m);
+                            h_flex()
+                                .gap_2()
+                                .pl_6()
+                                .h(px(26.))
+                                .text_xs()
+                                .text_color(if speaking { p.side_fg } else { p.muted_fg })
+                                .child(voice_avatar(&name, 18., speaking, p))
+                                .child(div().truncate().child(name))
+                        })),
+                )
+            })
+    }
+
+    fn render_call_panel(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let call = self.call.clone().unwrap();
+        let title = match &call.conv {
+            ConvId::Group(_) => format!("{} · Vocal", self.conv_title(&call.conv)),
+            ConvId::Direct(_) => self.conv_title(&call.conv),
+        };
+        let (status, color) = match call.phase {
+            CallPhase::Outgoing => ("Appel…", p.warning),
+            CallPhase::Active if call.participants.is_empty() => ("En attente", p.warning),
+            CallPhase::Active => ("Connecté", p.success),
+        };
+        let (muted, deafened) = (call.muted, call.deafened);
+        v_flex()
+            .flex_none()
+            .mx_2()
+            .mb_2()
+            .p_3()
+            .gap_2()
+            .rounded(p.radius)
+            .border_1()
+            .border_color(p.side_border)
+            .bg(p.bg)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(dot(color, 8.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.fg).child(status))
+                            .child(div().text_xs().text_color(p.muted_fg).truncate().child(title)),
+                    )
+                    .child(icon(I::Lock, 13., p.muted_fg)),
+            )
+            .when(!call.participants.is_empty(), |d| {
+                d.child(h_flex().flex_wrap().gap_1().children(call.participants.iter().map(|m| {
+                    let name = self.name_of(m);
+                    voice_avatar(&name, 24., self.level_of(m) > SPEAKING, p)
+                })))
+            })
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("mute")
+                            .icon(if muted { I::MicOff } else { I::Mic })
+                            .small()
+                            .flex_1()
+                            .tooltip(if muted { "Réactiver le micro" } else { "Couper le micro" })
+                            .with_variant(if muted { gpui_component::button::ButtonVariant::Danger } else { gpui_component::button::ButtonVariant::Secondary })
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.client.send(Command::SetMuted(!muted)))),
+                    )
+                    .child(
+                        Button::new("deafen")
+                            .icon(if deafened { I::HeadphoneOff } else { I::Headphones })
+                            .small()
+                            .flex_1()
+                            .tooltip(if deafened { "Réactiver le son" } else { "Couper le son" })
+                            .with_variant(if deafened { gpui_component::button::ButtonVariant::Danger } else { gpui_component::button::ButtonVariant::Secondary })
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                                this.client.send(Command::SetDeafened(!deafened))
+                            })),
+                    )
+                    .child(
+                        Button::new("hangup")
+                            .icon(I::PhoneOff)
+                            .small()
+                            .flex_1()
+                            .danger()
+                            .tooltip("Raccrocher")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.send(Command::LeaveCall))),
+                    ),
+            )
+    }
+
+    fn render_user_panel(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let (color, status) = match &self.conn {
+            ConnState::Connected { rtt_ms } => (p.success, format!("En ligne · {rtt_ms} ms")),
+            ConnState::Connecting { .. } => (p.warning, "Connexion…".to_string()),
+            ConnState::Offline { retry_in_ms, .. } => {
+                (p.danger, format!("Hors ligne · nouvel essai dans {} s", retry_in_ms.div_ceil(1000)))
+            }
+        };
+        let name = self.name_of(&self.me);
+        let speaking = self.level_of(&self.me) > SPEAKING;
+        h_flex()
+            .h(px(56.))
+            .flex_none()
+            .px_3()
+            .gap_2()
+            .border_t_1()
+            .border_color(p.side_border)
+            .child(
+                div()
+                    .relative()
+                    .child(voice_avatar(&name, 30., speaking, p))
+                    .child(dot(color, 10.).absolute().bottom_0().right_0().border_2().border_color(p.side)),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.side_fg).truncate().child(name))
+                    .child(div().text_xs().text_color(p.muted_fg).truncate().child(status)),
+            )
+            .children(matches!(self.conn, ConnState::Offline { .. }).then(|| {
+                Button::new("reconnect")
+                    .icon(I::RefreshCw)
+                    .ghost()
+                    .small()
+                    .tooltip("Se reconnecter")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()))
+            }))
+            .child(
+                Button::new("copy-id")
+                    .icon(I::Copy)
+                    .ghost()
+                    .small()
+                    .tooltip("Copier mon identifiant")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
+            )
+            .child(
+                Button::new("settings")
+                    .icon(I::Settings)
+                    .ghost()
+                    .small()
+                    .tooltip_with_action("Profil", &OpenProfile, Some("HearthApp"))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::Profile, window, cx))),
+            )
+    }
+
+    fn render_message(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = Pal::of(cx);
         let Some(m) = self.visible.get(ix) else { return div().into_any_element() };
         let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
-        let grouped = prev.is_some_and(|p| p.from == m.from && m.ts.saturating_sub(p.ts) < 5 * 60_000);
-        let body_color = match m.status {
-            MessageStatus::Pending => theme::muted(),
-            _ => theme::text(),
-        };
-        let body = div().text_color(body_color).child(m.body.clone());
+        let grouped = prev.is_some_and(|q| q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000);
+        let pending = m.status == MessageStatus::Pending;
+        let hover = p.muted.opacity(0.45);
+        let body = h_flex()
+            .items_start()
+            .gap_2()
+            .child(div().flex_1().min_w_0().text_color(if pending { p.muted_fg } else { p.fg }).child(m.body.clone()))
+            .when(pending, |d| d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg))));
+        let row = h_flex().w_full().items_start().gap_3().px_5().hover(move |s| s.bg(hover));
         if grouped {
-            div()
-                .w_full()
-                .pl(px(72.))
-                .pr_4()
-                .py_0p5()
-                .hover(|s| s.bg(theme::panel()))
-                .child(body)
-                .into_any_element()
+            row.py_0p5().child(div().w(px(32.)).flex_none()).child(div().flex_1().min_w_0().child(body)).into_any_element()
         } else {
             let name = self.name_of(&m.from);
-            div()
-                .w_full()
-                .flex()
-                .gap_4()
-                .px_4()
-                .pt_4()
+            row.pt_3()
                 .pb_0p5()
-                .hover(|s| s.bg(theme::panel()))
-                .child(avatar(&m.from, &name, 40., false))
+                .child(div().pt_0p5().child(avatar(&name, 32.)))
                 .child(
-                    div()
+                    v_flex()
                         .flex_1()
                         .min_w_0()
-                        .flex()
-                        .flex_col()
+                        .gap_0p5()
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
+                            h_flex()
                                 .gap_2()
-                                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::avatar(&m.from)).child(name))
-                                .child(div().text_xs().text_color(theme::muted()).child(fmt_time(m.ts)))
-                                .when(m.status == MessageStatus::Pending, |d| {
-                                    d.child(div().text_xs().text_color(theme::yellow()).child("en attente"))
-                                }),
+                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(name))
+                                .child(div().text_xs().text_color(p.muted_fg).child(fmt_time(m.ts))),
                         )
                         .child(body),
                 )
@@ -918,557 +1232,287 @@ impl HearthApp {
         }
     }
 
-    fn render_main(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(conv) = self.current else { return self.render_welcome(cx).into_any_element() };
-        let (title, prefix) = match (&conv, &self.channel) {
-            (ConvId::Direct(p), _) => (self.name_of(p), "@"),
-            (ConvId::Group(_), Some(ch)) => (ch.clone(), "#"),
-            (ConvId::Group(g), None) => (self.groups.get(g).map(|g| g.name.clone()).unwrap_or_default(), "#"),
-        };
+    fn render_main(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(conv) = self.current else { return self.render_welcome(p, cx).into_any_element() };
         let offline = !matches!(self.conn, ConnState::Connected { .. });
-        div()
+        let header = match conv {
+            ConvId::Direct(peer) => {
+                let name = self.name_of(&peer);
+                let pending = self.contacts.get(&peer).is_some_and(|c| !c.accepted);
+                h_flex()
+                    .gap_3()
+                    .child(avatar(&name, 28.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(p.muted_fg)
+                                    .child(icon(I::Lock, 11., p.muted_fg))
+                                    .child(if pending {
+                                        "Demande de contact · répondez pour l'accepter"
+                                    } else {
+                                        "Chiffré de bout en bout"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        Button::new("call")
+                            .icon(I::Phone)
+                            .ghost()
+                            .tooltip("Appel vocal")
+                            .disabled(self.call.is_some())
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.client.send(Command::StartCall(peer)))),
+                    )
+                    .child(
+                        Button::new("info")
+                            .icon(I::Info)
+                            .ghost()
+                            .tooltip_with_action("Détails et vérification", &ConversationInfo, Some("HearthApp"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_modal(ModalKind::ContactInfo(peer), window, cx)
+                            })),
+                    )
+            }
+            ConvId::Group(g) => {
+                let group_name = self.groups.get(&g).map(|g| g.name.clone()).unwrap_or_default();
+                let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
+                h_flex()
+                    .gap_3()
+                    .child(icon(I::Hash, 20., p.muted_fg))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(self.channel.clone().unwrap_or_default()))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(p.muted_fg)
+                                    .child(icon(I::Lock, 11., p.muted_fg))
+                                    .child(format!("{group_name} · chiffré de bout en bout")),
+                            ),
+                    )
+                    .when(!in_voice, |d| {
+                        d.child(
+                            Button::new("join-voice")
+                                .icon(I::Headphones)
+                                .label("Rejoindre le vocal")
+                                .ghost()
+                                .small()
+                                .disabled(self.call.is_some())
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.client.send(Command::JoinVoice(g)))),
+                        )
+                    })
+                    .child(
+                        Button::new("group-info")
+                            .icon(I::Users)
+                            .ghost()
+                            .tooltip_with_action("Membres et réglages", &ConversationInfo, Some("HearthApp"))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_modal(ModalKind::GroupInfo(g), window, cx)
+                            })),
+                    )
+            }
+        };
+        let _ = window;
+        v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
-            .flex()
-            .flex_col()
-            .bg(theme::main_bg())
-            .child(
-                div()
-                    .h(px(48.))
-                    .flex_none()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(theme::border())
-                    .child(div().text_color(theme::muted()).text_lg().child(prefix))
-                    .child(div().flex_1().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme::text_strong()).child(title))
-                    .child(div().text_xs().text_color(theme::green()).child("🔒 chiffré de bout en bout"))
-                    .when_some(match conv { ConvId::Direct(p) => Some(p), _ => None }, |d, p| {
-                        d.child(icon_button("call", "☎").on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
-                            this.client.send(Command::StartCall(p))
-                        })))
-                        .child(icon_button("info", "ⓘ").on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.open_modal(ModalKind::ContactInfo(p), cx)
-                        })))
-                    }),
-            )
+            .bg(p.bg)
+            .child(h_flex().h(px(56.)).flex_none().px_5().border_b_1().border_color(p.border).child(header.flex_1()))
             .when(offline, |d| {
                 d.child(
-                    div()
-                        .px_4()
-                        .py_1()
-                        .bg(theme::yellow())
-                        .text_color(rgb(0x1e1f22))
+                    h_flex()
+                        .gap_2()
+                        .px_5()
+                        .py_1p5()
+                        .bg(p.warning.opacity(0.12))
+                        .border_b_1()
+                        .border_color(p.border)
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Hors ligne — les messages seront envoyés automatiquement à la reconnexion."),
+                        .text_color(p.fg)
+                        .child(icon(I::WifiOff, 13., p.warning))
+                        .child("Hors ligne : vos messages partiront automatiquement à la reconnexion."),
                 )
             })
             .child(
                 list(self.list.clone(), cx.processor(|this, ix: usize, _w, cx| this.render_message(ix, cx)))
                     .flex_1()
                     .w_full()
-                    .pb_2(),
+                    .pb_3(),
             )
             .child(
-                div().flex_none().px_4().pb_6().child(
-                    div().px_4().py_3().rounded_lg().bg(theme::input_bg()).text_color(theme::text()).child(self.composer.clone()),
+                div().flex_none().px_5().pb_5().child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .pl_3()
+                        .pr_2()
+                        .py_1()
+                        .min_h(px(48.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(p.border)
+                        .bg(p.bg)
+                        .shadow_sm()
+                        .child(div().flex_1().min_w_0().py_0p5().child(Textarea::new(&self.composer).appearance(false)))
+                        .child(
+                            Button::new("send")
+                                .icon(I::SendHorizontal)
+                                .primary()
+                                .small()
+                                .tooltip("Envoyer (Entrée) · nouvelle ligne : Maj+Entrée")
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_composer(window, cx))),
+                        ),
                 ),
             )
             .into_any_element()
     }
 
-    fn render_welcome(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render_welcome(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
             .flex_1()
             .h_full()
-            .bg(theme::main_bg())
-            .flex()
-            .flex_col()
+            .bg(p.bg)
             .items_center()
             .justify_center()
-            .gap_4()
             .p_8()
-            .child(div().text_2xl().font_weight(FontWeight::BOLD).text_color(theme::text_strong()).child("Bienvenue sur Hearth"))
             .child(
-                div()
-                    .max_w(px(560.))
-                    .text_center()
-                    .text_color(theme::muted())
-                    .child("Aucun compte : votre identité est une clé générée sur cet appareil. Partagez cet identifiant avec vos contacts pour qu'ils puissent vous écrire.")
-            )
-            .child(
-                div()
-                    .px_4()
-                    .py_3()
-                    .rounded_lg()
-                    .bg(theme::rail())
-                    .text_color(theme::text_strong())
-                    .font_family("monospace")
-                    .child(self.me_str.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(button("copy-me", "Copier mon identifiant", theme::accent()).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(this.me_str.to_string()));
-                            this.toast("Identifiant copié.".into(), false, cx);
-                        },
-                    )))
-                    .child(button("add-first", "Ajouter un contact", theme::green()).on_click(cx.listener(
-                        |this, _: &ClickEvent, _, cx| this.open_modal(ModalKind::AddContact, cx),
-                    ))),
-            )
-    }
-
-    fn render_modal(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let modal = self.modal.as_ref()?;
-        let (title, content, primary): (String, AnyElement, Option<&'static str>) = match modal {
-            Modal::AddContact { id, name, error } => (
-                "Ajouter un contact".into(),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(field_label("Identifiant du contact"))
-                    .child(input_box(id))
-                    .child(field_label("Nom (local, visible par vous seul)"))
-                    .child(input_box(name))
-                    .children(error.clone().map(|e| div().text_sm().text_color(theme::red()).child(e)))
-                    .into_any_element(),
-                Some("Ajouter"),
-            ),
-            Modal::CreateGroup { name, selected } => {
-                let selected = selected.clone();
-                (
-                    "Créer un groupe".into(),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(field_label("Nom"))
-                        .child(input_box(name))
-                        .child(field_label("Membres"))
-                        .child(self.render_contact_picker(&selected, &BTreeSet::new(), cx))
-                        .into_any_element(),
-                    Some("Créer"),
-                )
-            }
-            Modal::AddMembers { group, selected } => {
-                let selected = selected.clone();
-                let existing: BTreeSet<IdentityKey> =
-                    self.groups.get(group).map(|g| g.members.iter().copied().collect()).unwrap_or_default();
-                (
-                    "Ajouter des membres".into(),
-                    self.render_contact_picker(&selected, &existing, cx).into_any_element(),
-                    Some("Ajouter"),
-                )
-            }
-            Modal::AddChannel { name, .. } => (
-                "Nouveau salon textuel".into(),
-                div().flex().flex_col().gap_3().child(field_label("Nom du salon")).child(input_box(name)).into_any_element(),
-                Some("Créer"),
-            ),
-            Modal::Profile { name } => (
-                "Profil".into(),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(field_label("Nom affiché"))
-                    .child(input_box(name))
-                    .child(field_label("Votre identifiant (à partager)"))
+                v_flex()
+                    .w(px(480.))
+                    .gap_5()
                     .child(
                         div()
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .bg(theme::rail())
-                            .text_sm()
-                            .font_family("monospace")
-                            .text_color(theme::text_strong())
-                            .child(self.me_str.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme::muted())
-                            .child("Aucun compte, aucun e-mail : votre clé privée ne quitte jamais cet appareil."),
-                    )
-                    .into_any_element(),
-                Some("Enregistrer"),
-            ),
-            Modal::ContactInfo(id) => {
-                let id = *id;
-                let c = self.contacts.get(&id).cloned();
-                let safety = c.as_ref().map(|c| c.safety_number.clone()).unwrap_or_default();
-                let groups: Vec<String> = safety.split(' ').collect::<Vec<_>>().chunks(4).map(|c| c.join("  ")).collect();
-                (
-                    self.name_of(&id),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .children(c.as_ref().and_then(|c| c.announced_name.clone()).map(|n| {
-                            div().text_sm().text_color(theme::muted()).child(format!("Se présente comme « {n} »"))
-                        }))
-                        .child(field_label("Identifiant"))
-                        .child(div().text_xs().font_family("monospace").text_color(theme::text()).child(identity_to_string(&id)))
-                        .child(field_label("Numéro de sécurité"))
-                        .child(
-                            div()
-                                .p_3()
-                                .rounded_md()
-                                .bg(theme::rail())
-                                .font_family("monospace")
-                                .text_color(theme::text_strong())
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .children(groups.into_iter().map(|g| div().child(g))),
-                        )
-                        .child(div().text_xs().text_color(theme::muted()).child(
-                            "Comparez ce numéro de vive voix avec votre contact : s'il est identique des deux côtés, personne ne s'interpose.",
-                        ))
-                        .child(
-                            div().flex().gap_2().child(
-                                button("remove-contact", "Supprimer le contact", theme::red()).on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| {
-                                        this.client.send(Command::RemoveContact(id));
-                                        this.modal = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                        )
-                        .into_any_element(),
-                    None,
-                )
-            }
-            Modal::GroupInfo(g) => {
-                let g = *g;
-                let Some(group) = self.groups.get(&g).cloned() else { return None };
-                let is_admin = group.admin == self.me;
-                (
-                    group.name.clone(),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(field_label(&format!("Membres — {}", group.members.len())))
-                        .child(
-                            div().id("members").max_h(px(280.)).overflow_y_scroll().flex().flex_col().gap_1().children(
-                                group.members.iter().enumerate().map(|(i, m)| {
-                                    let m = *m;
-                                    let name = self.name_of(&m);
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(avatar(&m, &name, 28., false))
-                                        .child(div().flex_1().truncate().text_color(theme::text()).child(name))
-                                        .when(m == group.admin, |d| d.child(div().text_xs().text_color(theme::yellow()).child("admin")))
-                                        .when(is_admin && m != self.me, |d| {
-                                            d.child(icon_button(("kick", i), "✕").on_click(cx.listener(
-                                                move |this, _: &ClickEvent, _, _| {
-                                                    this.client.send(Command::RemoveGroupMember { group: g, member: m })
-                                                },
-                                            )))
-                                        })
-                                }),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .pt_2()
-                                .when(is_admin, |d| {
-                                    d.child(button("add-members", "Ajouter des membres", theme::accent()).on_click(cx.listener(
-                                        move |this, _: &ClickEvent, _, cx| this.open_modal(ModalKind::AddMembers(g), cx),
-                                    )))
-                                })
-                                .child(button("leave-group", "Quitter le groupe", theme::red()).on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| {
-                                        this.client.send(Command::LeaveGroup(g));
-                                        this.modal = None;
-                                        cx.notify();
-                                    },
-                                ))),
-                        )
-                        .into_any_element(),
-                    None,
-                )
-            }
-        };
-        Some(
-            div()
-                .id("overlay")
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .bg(theme::overlay())
-                .flex()
-                .items_center()
-                .justify_center()
-                .on_click(cx.listener(|_, _: &ClickEvent, _, _| {}))
-                .child(
-                    div()
-                        .id("modal")
-                        .w(px(460.))
-                        .max_h(px(640.))
-                        .rounded_lg()
-                        .bg(theme::main_bg())
-                        .shadow_lg()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .px_5()
-                                .pt_5()
-                                .pb_3()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(div().text_xl().font_weight(FontWeight::BOLD).text_color(theme::text_strong()).child(title))
-                                .child(icon_button("close-modal", "✕").on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.close_modal(&CloseModal, window, cx)
-                                }))),
-                        )
-                        .child(div().px_5().pb_4().child(content))
-                        .children(primary.map(|label| {
-                            div()
-                                .px_5()
-                                .py_3()
-                                .rounded_b_lg()
-                                .bg(theme::sidebar())
-                                .flex()
-                                .justify_end()
-                                .gap_2()
-                                .child(button("cancel", "Annuler", theme::input_bg()).on_click(cx.listener(
-                                    |this, _: &ClickEvent, window, cx| this.close_modal(&CloseModal, window, cx),
-                                )))
-                                .child(button("primary", label, theme::accent()).on_click(cx.listener(
-                                    |this, _: &ClickEvent, _, cx| this.submit_modal(cx),
-                                )))
-                        })),
-                )
-                .into_any_element(),
-        )
-    }
-
-    fn render_contact_picker(
-        &self,
-        selected: &BTreeSet<IdentityKey>,
-        exclude: &BTreeSet<IdentityKey>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let contacts: Vec<ContactView> =
-            self.contacts.values().filter(|c| c.accepted && !exclude.contains(&c.id)).cloned().collect();
-        div()
-            .id("picker")
-            .max_h(px(260.))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .when(contacts.is_empty(), |d| d.child(div().text_sm().text_color(theme::muted()).child("Aucun contact disponible.")))
-            .children(contacts.into_iter().map(|c| {
-                let id = c.id;
-                let on = selected.contains(&id);
-                div()
-                    .id(ElementId::Name(format!("pick-{}", hex(&id)).into()))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme::hover()))
-                    .child(
-                        div()
-                            .size(px(18.))
-                            .rounded_sm()
-                            .border_2()
-                            .border_color(if on { theme::accent() } else { theme::muted() })
-                            .when(on, |d| d.bg(theme::accent()))
+                            .size(px(44.))
+                            .rounded(px(12.))
+                            .bg(p.muted)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_xs()
-                            .text_color(rgb(0xffffff))
-                            .child(if on { "✓" } else { "" }),
+                            .child(icon(I::ShieldCheck, 22., p.fg)),
                     )
-                    .child(avatar(&id, &c.name, 26., false))
-                    .child(div().text_color(theme::text()).child(c.name.clone()))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if let Some(Modal::CreateGroup { selected, .. } | Modal::AddMembers { selected, .. }) = this.modal.as_mut() {
-                            if !selected.remove(&id) {
-                                selected.insert(id);
-                            }
-                        }
-                        cx.notify();
-                    }))
-            }))
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Bienvenue sur Hearth"))
+                            .child(div().text_sm().text_color(p.muted_fg).child(
+                                "Pas de compte, pas d'e-mail : votre identité est une clé générée sur cet appareil. \
+                                 Messages, salons et appels sont chiffrés de bout en bout.",
+                            )),
+                    )
+                    .child(field(
+                        "Votre identifiant",
+                        h_flex().gap_2().child(mono_box(self.me_str.clone(), p).flex_1().min_w_0().truncate()).child(
+                            Button::new("copy-me")
+                                .icon(I::Copy)
+                                .outline()
+                                .tooltip("Copier")
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
+                        ),
+                        p,
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(Button::new("add-first").icon(I::UserPlus).label("Ajouter un contact").primary().on_click(
+                                cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::AddContact, window, cx)),
+                            ))
+                            .child(Button::new("group-first").icon(I::Users).label("Créer un groupe").outline().on_click(
+                                cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::CreateGroup, window, cx)),
+                            )),
+                    ),
+            )
     }
 
-    fn render_incoming(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn render_incoming(&mut self, p: Pal, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (room, from) = *self.incoming.last()?;
         let name = self.name_of(&from);
         Some(
-            div().absolute().top_4().left_0().w_full().flex().justify_center().child(
-                div()
-                    .w(px(360.))
-                    .p_4()
-                    .rounded_lg()
-                    .bg(theme::rail())
-                    .shadow_lg()
-                    .border_1()
-                    .border_color(theme::accent())
-                    .flex()
-                    .items_center()
+            h_flex().absolute().top_4().left_0().w_full().justify_center().child(
+                h_flex()
+                    .w(px(380.))
+                    .p_3()
                     .gap_3()
-                    .child(avatar(&from, &name, 44., true))
+                    .rounded(px(12.))
+                    .bg(p.popover)
+                    .border_1()
+                    .border_color(p.border)
+                    .shadow_lg()
+                    .child(voice_avatar(&name, 36., true, p))
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
-                            .flex()
-                            .flex_col()
-                            .child(div().font_weight(FontWeight::BOLD).text_color(theme::text_strong()).child(name))
-                            .child(div().text_sm().text_color(theme::muted()).child("Appel entrant…")),
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).truncate().child(name))
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(p.muted_fg)
+                                    .child(icon(I::PhoneIncoming, 12., p.muted_fg))
+                                    .child("Appel entrant"),
+                            ),
                     )
-                    .child(button("accept", "Répondre", theme::green()).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.client.send(Command::AcceptCall(room));
-                        this.incoming.retain(|(r, _)| *r != room);
-                        cx.notify();
-                    })))
-                    .child(button("decline", "Refuser", theme::red()).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.client.send(Command::DeclineCall(room));
-                        this.incoming.retain(|(r, _)| *r != room);
-                        cx.notify();
-                    }))),
+                    .child(
+                        Button::new("decline")
+                            .icon(I::PhoneOff)
+                            .danger()
+                            .tooltip("Refuser")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.client.send(Command::DeclineCall(room));
+                                this.incoming.retain(|(r, _)| *r != room);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("accept")
+                            .icon(I::Phone)
+                            .success()
+                            .tooltip("Répondre")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.client.send(Command::AcceptCall(room));
+                                this.incoming.retain(|(r, _)| *r != room);
+                                cx.notify();
+                            })),
+                    ),
             ),
         )
-    }
-
-    fn render_toasts(&self) -> impl IntoElement {
-        div()
-            .absolute()
-            .bottom_4()
-            .right_4()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .children(self.toasts.iter().map(|t| {
-                div()
-                    .max_w(px(420.))
-                    .px_4()
-                    .py_2()
-                    .rounded_md()
-                    .shadow_lg()
-                    .bg(if t.error { theme::red() } else { theme::rail() })
-                    .text_sm()
-                    .text_color(rgb(0xffffff))
-                    .child(t.text.clone())
-            }))
-    }
-}
-
-enum ModalKind {
-    AddContact,
-    CreateGroup,
-    AddMembers(GroupId),
-    AddChannel(GroupId),
-    Profile,
-    ContactInfo(IdentityKey),
-    GroupInfo(GroupId),
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().take(12).map(|x| format!("{x:02x}")).collect()
-}
-
-fn field_label(t: &str) -> Div {
-    div().text_xs().font_weight(FontWeight::BOLD).text_color(theme::muted()).child(t.to_uppercase())
-}
-
-fn badge(n: u32) -> Div {
-    div()
-        .min_w(px(18.))
-        .h(px(18.))
-        .px_1()
-        .rounded_full()
-        .bg(theme::red())
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .font_weight(FontWeight::BOLD)
-        .text_color(rgb(0xffffff))
-        .child(if n > 99 { "99+".to_string() } else { n.to_string() })
-}
-
-fn rail_item(id: impl Into<ElementId>, label: String, bg: Rgba, selected: bool, unread: u32) -> Stateful<Div> {
-    div()
-        .id(id)
-        .relative()
-        .size(px(48.))
-        .flex_none()
-        .child(
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(if selected { theme::accent() } else { bg })
-                .when(selected, |d| d.rounded_xl())
-                .when(!selected, |d| d.rounded_full())
-                .text_color(theme::text_strong())
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_pointer()
-                .hover(|s| s.bg(theme::accent_hover()).rounded_xl())
-                .child(label),
-        )
-        .when(unread > 0, |d| d.child(div().absolute().bottom(px(-2.)).right(px(-2.)).child(badge(unread))))
-}
-
-impl Focusable for HearthApp {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
     }
 }
 
 impl Render for HearthApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let modal = self.render_modal(cx);
-        let incoming = self.render_incoming(cx).map(|e| e.into_any_element());
-        div()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Pal::of(cx);
+        let incoming = self.render_incoming(p, cx).map(|e| e.into_any_element());
+        h_flex()
             .key_context("HearthApp")
             .track_focus(&self.focus)
-            .on_action(cx.listener(Self::close_modal))
+            .on_action(cx.listener(|this, _: &OpenProfile, window, cx| this.open_modal(ModalKind::Profile, window, cx)))
+            .on_action(cx.listener(|this, _: &AddContact, window, cx| this.open_modal(ModalKind::AddContact, window, cx)))
+            .on_action(cx.listener(|this, _: &NewGroup, window, cx| this.open_modal(ModalKind::CreateGroup, window, cx)))
+            .on_action(cx.listener(|this, _: &ConversationInfo, window, cx| match this.current {
+                Some(ConvId::Direct(p)) => this.open_modal(ModalKind::ContactInfo(p), window, cx),
+                Some(ConvId::Group(g)) => this.open_modal(ModalKind::GroupInfo(g), window, cx),
+                None => {}
+            }))
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 this.shutdown();
                 cx.quit();
             }))
             .size_full()
             .relative()
-            .flex()
-            .flex_row()
-            .bg(theme::main_bg())
-            .text_color(theme::text())
-            .text_size(px(15.))
-            .child(self.render_rail(cx))
-            .child(self.render_sidebar(cx))
-            .child(self.render_main(cx))
+            .items_start()
+            .bg(p.bg)
+            .text_color(p.fg)
+            .child(self.render_sidebar(p, cx))
+            .child(self.render_main(p, window, cx))
             .children(incoming)
-            .children(modal)
-            .child(self.render_toasts())
     }
 }
