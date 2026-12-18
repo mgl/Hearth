@@ -1,0 +1,46 @@
+//! End-to-end cryptography for Hearth.
+//!
+//! All primitives come from `aws-lc-rs` (AWS-LC / BoringSSL lineage): AES-256-GCM
+//! uses AES-NI/VAES + CLMUL (or ARMv8 crypto extensions), SHA-256 uses SHA-NI,
+//! X25519/Ed25519 use the formally verified (fiat-crypto) assembly paths.
+//!
+//! * 1:1 sessions: X3DH (signed + one-time prekeys) followed by the Double Ratchet.
+//! * Groups: Sender Keys (symmetric hash ratchet per member, signed by Ed25519),
+//!   distributed over the pairwise Double Ratchet sessions.
+//! * Calls: each participant has its own media key per epoch (rotated on every
+//!   membership change), distributed E2E; frames are sealed with AES-256-GCM.
+
+pub mod identity;
+pub mod media;
+pub mod prims;
+pub mod ratchet;
+pub mod safety;
+pub mod sender_key;
+pub mod session;
+pub mod x3dh;
+
+pub use identity::{Identity, IdentityKey, parse_identity, identity_to_string};
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum CryptoError {
+    #[error("invalid signature")]
+    BadSignature,
+    #[error("invalid key")]
+    BadKey,
+    #[error("decryption failed")]
+    Decrypt,
+    #[error("unknown prekey")]
+    UnknownPrekey,
+    #[error("too many skipped messages")]
+    TooManySkipped,
+    #[error("no session")]
+    NoSession,
+    #[error("duplicate or replayed message")]
+    Duplicate,
+    #[error("malformed message")]
+    Malformed,
+    #[error("internal crypto failure")]
+    Internal,
+}
+
+pub type Result<T> = std::result::Result<T, CryptoError>;
