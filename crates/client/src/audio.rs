@@ -46,7 +46,9 @@ impl AudioEngine {
 mod imp {
     use super::*;
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use crate::codec;
     use cpal::{FromSample, SizedSample};
+    use opusic_sys as ffi;
     use hearth_proto::IdentityKey;
     use std::collections::{BTreeMap, HashMap};
     use std::time::{Duration, Instant};
@@ -265,25 +267,48 @@ mod imp {
         (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
     }
 
+    /// Largest Opus payload that still fits a sealed media datagram.
+    const MAX_OPUS_BYTES: usize =
+        hearth_proto::media::MAX_MEDIA_PACKET - hearth_proto::media::HEADER_LEN - 16;
+    /// Up to 1 s of Deep Redundancy (in 10 ms units); the encoder spends bits
+    /// on it according to the expected loss rate.
+    const DRED_FRAMES_10MS: i32 = 100;
+
+    /// Expected-loss hint for the encoder: never below 5 % so a little
+    /// FEC/DRED is always there for the first lost packet, at most 30 %.
+    fn loss_hint(rx_loss_pct: u32) -> i32 {
+        (5 + rx_loss_pct as i32 * 3 / 2).clamp(5, 30)
+    }
+
     fn encoder_thread(media: Arc<MediaShared>, stop: Arc<AtomicBool>, mut cons: rtrb::Consumer<f32>) {
-        let mut enc = match opus::Encoder::new(RATE, opus::Channels::Mono, opus::Application::Voip) {
+        let mut enc = match codec::Encoder::new_voip(RATE as i32) {
             Ok(e) => e,
             Err(e) => {
                 tracing::error!("opus encoder: {e}");
                 return;
             }
         };
-        let _ = enc.set_bitrate(opus::Bitrate::Bits(40_000));
-        let _ = enc.set_vbr(true);
-        let _ = enc.set_inband_fec(true);
-        let _ = enc.set_packet_loss_perc(10);
-        let _ = enc.set_dtx(true);
-        let _ = enc.set_complexity(10);
-        let _ = enc.set_signal(opus::Signal::Voice);
+        let mut loss = loss_hint(0);
+        for (req, v) in [
+            (ffi::OPUS_SET_BITRATE_REQUEST, 48_000),
+            (ffi::OPUS_SET_VBR_REQUEST, 1),
+            (ffi::OPUS_SET_INBAND_FEC_REQUEST, 1),
+            (ffi::OPUS_SET_PACKET_LOSS_PERC_REQUEST, loss),
+            (ffi::OPUS_SET_DRED_DURATION_REQUEST, DRED_FRAMES_10MS),
+            (ffi::OPUS_SET_DTX_REQUEST, 1),
+            (ffi::OPUS_SET_COMPLEXITY_REQUEST, 10),
+            (ffi::OPUS_SET_SIGNAL_REQUEST, ffi::OPUS_SIGNAL_VOICE),
+        ] {
+            if let Err(e) = enc.set(req, v) {
+                tracing::warn!("opus encoder ctl {req}: {e}");
+            }
+        }
+        tracing::info!("audio: {} (DRED, OSCE)", codec::version());
         let mut pcm = [0f32; FRAME];
-        let mut packet = [0u8; 1275];
+        let mut packet = [0u8; MAX_OPUS_BYTES];
         let mut sealed = Vec::with_capacity(1500);
         let mut level = 0f32;
+        let mut frames = 0u32;
         while !stop.load(Ordering::Acquire) {
             if cons.slots() < FRAME {
                 std::thread::park_timeout(Duration::from_millis(20));
@@ -300,6 +325,14 @@ mod imp {
             if muted || !media.active.load(Ordering::Acquire) {
                 continue;
             }
+            frames = frames.wrapping_add(1);
+            if frames % 50 == 0 {
+                // once a second: follow the observed network loss
+                let hint = loss_hint(media.rx_loss_pct.load(Ordering::Relaxed));
+                if hint != loss && enc.set(ffi::OPUS_SET_PACKET_LOSS_PERC_REQUEST, hint).is_ok() {
+                    loss = hint;
+                }
+            }
             match enc.encode_float(&pcm, &mut packet) {
                 // <= 2 bytes: DTX silence frame, nothing worth sending
                 Ok(n) if n > 2 => {
@@ -311,28 +344,59 @@ mod imp {
         }
     }
 
-    /// Adaptive-enough jitter buffer with Opus in-band FEC and PLC.
+    /// Jitter buffer per talker. A missing frame is rebuilt, in order of
+    /// quality, from the in-band FEC of the next packet, from the Deep
+    /// Redundancy of the next packet that arrived (bursts up to 1 s), or by
+    /// neural packet-loss concealment. The playout delay grows with the
+    /// observed loss (so DRED has later packets to recover from) and only
+    /// changes between talk spurts, never mid-sentence.
     struct Stream {
-        dec: opus::Decoder,
+        dec: codec::Decoder,
+        dred: codec::Dred,
+        /// Packet whose DRED is currently decoded in `dred`, and how many
+        /// samples before it that redundancy covers.
+        dred_from: Option<(u64, i32)>,
         buf: BTreeMap<u64, Vec<u8>>,
         next: Option<u64>,
         playing: bool,
         last_rx: Instant,
         level: f32,
+        /// Moving average of the fraction of frames missing at playout.
+        loss: f32,
+        /// Playout delay (frames) applied at the start of each talk spurt.
+        target: usize,
     }
 
-    const PREBUFFER: usize = 2; // 40 ms
-    const MAX_BUFFERED: usize = 8; // 160 ms -> trim latency
+    const MIN_DELAY: usize = 2; // 40 ms
+    const MAX_DELAY: usize = 6; // 120 ms under heavy loss
+    const MAX_EXTRA: usize = 6; // trim when > target + 120 ms is queued
+    const MAX_DRED_GAP: u64 = 50; // 1 s
+
+    enum Outcome {
+        Decoded,
+        Fec,
+        Dred,
+        Concealed,
+    }
 
     impl Stream {
-        fn new() -> Option<Self> {
+        fn new(complexity: i32) -> Option<Self> {
+            let mut dec = codec::Decoder::new_mono(RATE as i32).ok()?;
+            // >= 5: neural PLC, 6: LACE, 7: NoLACE speech enhancement
+            let _ = dec.set(ffi::OPUS_SET_COMPLEXITY_REQUEST, complexity);
+            // blind bandwidth extension of wideband speech to 48 kHz
+            let _ = dec.set(ffi::OPUS_SET_OSCE_BWE_REQUEST, 1);
             Some(Self {
-                dec: opus::Decoder::new(RATE, opus::Channels::Mono).ok()?,
+                dec,
+                dred: codec::Dred::new().ok()?,
+                dred_from: None,
                 buf: BTreeMap::new(),
                 next: None,
                 playing: false,
                 last_rx: Instant::now(),
                 level: 0.0,
+                loss: 0.0,
+                target: MIN_DELAY,
             })
         }
 
@@ -347,36 +411,86 @@ mod imp {
             self.last_rx = Instant::now();
         }
 
-        fn pull(&mut self, out: &mut [f32; FRAME]) -> bool {
+        fn adapt_delay(&mut self) {
+            self.target = (MIN_DELAY
+                + (self.loss > 0.01) as usize
+                + (self.loss > 0.03) as usize
+                + (self.loss > 0.06) as usize
+                + (self.loss > 0.12) as usize)
+                .min(MAX_DELAY);
+        }
+
+        fn pull(&mut self, dred_dec: &mut codec::DredDecoder, out: &mut [f32; FRAME]) -> Option<Outcome> {
             if !self.playing {
-                if self.buf.len() < PREBUFFER {
-                    return false;
+                // start a talk spurt once the delay is reached, or when a short
+                // utterance has been waiting longer than the delay itself
+                let waited = self.last_rx.elapsed() > Duration::from_millis(20 * self.target as u64);
+                if self.buf.is_empty() || (self.buf.len() < self.target && !waited) {
+                    return None;
                 }
                 self.playing = true;
                 self.next = self.buf.keys().next().copied();
             }
-            if self.buf.len() > MAX_BUFFERED {
-                while self.buf.len() > PREBUFFER {
+            if self.buf.len() > self.target + MAX_EXTRA {
+                while self.buf.len() > self.target {
                     self.buf.pop_first();
                 }
                 self.next = self.buf.keys().next().copied();
             }
-            let Some(n) = self.next else { return false };
+            let n = self.next?;
             let r = if let Some(p) = self.buf.remove(&n) {
-                self.dec.decode_float(&p, out, false)
+                self.loss *= 0.995;
+                self.dec.decode_float(Some(&p), out, false).map(|_| Outcome::Decoded)
             } else if self.buf.is_empty() && self.last_rx.elapsed() > Duration::from_millis(250) {
-                // talker went silent (DTX) or left: stop and re-prebuffer next time
+                // talker went silent (DTX) or left: stop, re-tune the delay
                 self.playing = false;
                 self.next = None;
-                let _ = self.dec.reset_state();
-                return false;
-            } else if let Some(p) = self.buf.get(&(n + 1)) {
-                self.dec.decode_float(p, out, true) // recover from FEC of the next packet
+                self.dred_from = None;
+                self.dec.reset();
+                self.adapt_delay();
+                return None;
             } else {
-                self.dec.decode_float(&[], out, false) // packet loss concealment
+                self.loss = self.loss * 0.995 + 0.005;
+                self.recover(n, dred_dec, out)
             };
             self.next = Some(n + 1);
-            r.is_ok()
+            r.ok()
+        }
+
+        fn recover(&mut self, n: u64, dred_dec: &mut codec::DredDecoder, out: &mut [f32; FRAME]) -> codec::Result<Outcome> {
+            let Some((&t, p)) = self.buf.range(n + 1..).next() else {
+                return self.dec.decode_float(None, out, false).map(|_| Outcome::Concealed);
+            };
+            let gap = t - n; // frames between the lost one and the next packet we hold
+            if gap == 1 && codec::packet_has_lbrr(p) {
+                return self.dec.decode_float(Some(p), out, true).map(|_| Outcome::Fec);
+            }
+            if gap <= MAX_DRED_GAP {
+                let offset = (gap as usize * FRAME) as i32;
+                let covered = match self.dred_from {
+                    Some((from, covered)) if from == t => covered,
+                    _ => {
+                        // first frame of this gap: decode all the history we need at once
+                        let covered = dred_dec.parse(&mut self.dred, p, offset, RATE as i32).unwrap_or(0);
+                        self.dred_from = Some((t, covered));
+                        covered
+                    }
+                };
+                if covered >= offset {
+                    return self.dec.decode_dred(&self.dred, offset, out).map(|_| Outcome::Dred);
+                }
+            }
+            self.dec.decode_float(None, out, false).map(|_| Outcome::Concealed)
+        }
+    }
+
+    /// Decoder complexity for a call of this size: NoLACE for small calls,
+    /// lighter enhancement as the number of simultaneous talkers grows.
+    fn decoder_complexity(streams: usize) -> i32 {
+        match streams {
+            0..=6 => 7,
+            7..=16 => 6,
+            _ => 5,
         }
     }
 
@@ -392,12 +506,23 @@ mod imp {
         let mut last_levels = Instant::now();
         let target_fill = FRAME * 2; // 40 ms queued at the device
         let mut incoming = Vec::new();
+        let mut dred_dec = match codec::DredDecoder::new() {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::error!("opus DRED decoder: {e}");
+                return;
+            }
+        };
+        let mut last_loss_report = Instant::now();
         while !stop.load(Ordering::Acquire) {
             std::mem::swap(&mut incoming, &mut *media.inbox.lock());
             for f in incoming.drain(..) {
                 if let Some(s) = match streams.get_mut(&f.sender) {
                     Some(s) => Some(s),
-                    None => Stream::new().map(|s| streams.entry(f.sender).or_insert(s)),
+                    None => {
+                        let complexity = decoder_complexity(streams.len() + 1);
+                        Stream::new(complexity).map(|s| streams.entry(f.sender).or_insert(s))
+                    }
                 } {
                     s.push(f.counter, f.payload);
                 }
@@ -407,7 +532,14 @@ mod imp {
                 mix.fill(0.0);
                 let deaf = media.deafened.load(Ordering::Relaxed);
                 for s in streams.values_mut() {
-                    if s.pull(&mut tmp) {
+                    let outcome = s.pull(&mut dred_dec, &mut tmp);
+                    match outcome {
+                        Some(Outcome::Fec) => media.frames_fec.fetch_add(1, Ordering::Relaxed),
+                        Some(Outcome::Dred) => media.frames_dred.fetch_add(1, Ordering::Relaxed),
+                        Some(Outcome::Concealed) => media.frames_concealed.fetch_add(1, Ordering::Relaxed),
+                        _ => 0,
+                    };
+                    if outcome.is_some() {
                         s.level = s.level * 0.6 + rms(&tmp) * 0.4;
                         if !deaf {
                             for (m, t) in mix.iter_mut().zip(tmp.iter()) {
@@ -432,6 +564,15 @@ mod imp {
                 }
                 streams.retain(|_, s| s.last_rx.elapsed() < Duration::from_secs(10));
                 continue;
+            }
+            if last_loss_report.elapsed() > Duration::from_millis(500) {
+                last_loss_report = Instant::now();
+                let worst = streams
+                    .values()
+                    .filter(|s| s.last_rx.elapsed() < Duration::from_secs(3))
+                    .map(|s| s.loss)
+                    .fold(0f32, f32::max);
+                media.rx_loss_pct.store((worst * 100.0).round() as u32, Ordering::Relaxed);
             }
             if last_levels.elapsed() > Duration::from_millis(100) {
                 last_levels = Instant::now();

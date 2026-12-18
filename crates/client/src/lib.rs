@@ -2,6 +2,8 @@
 
 pub mod api;
 mod audio;
+#[cfg(feature = "audio")]
+mod codec;
 mod content;
 mod engine;
 mod media;
@@ -33,6 +35,12 @@ pub struct MediaStats {
     pub sent: u64,
     pub received: u64,
     pub rejected: u64,
+    /// Lost frames rebuilt from in-band FEC of the next packet.
+    pub recovered_fec: u64,
+    /// Lost frames rebuilt from Deep Redundancy (DRED).
+    pub recovered_dred: u64,
+    /// Lost frames concealed (neural PLC).
+    pub concealed: u64,
 }
 
 impl ClientHandle {
@@ -49,6 +57,9 @@ impl ClientHandle {
             sent: self.media.frames_sent.load(Ordering::Relaxed),
             received: self.media.frames_received.load(Ordering::Relaxed),
             rejected: self.media.frames_rejected.load(Ordering::Relaxed),
+            recovered_fec: self.media.frames_fec.load(Ordering::Relaxed),
+            recovered_dred: self.media.frames_dred.load(Ordering::Relaxed),
+            concealed: self.media.frames_concealed.load(Ordering::Relaxed),
         }
     }
 
