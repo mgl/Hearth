@@ -13,3 +13,7 @@ rustflags = ["-C", "target-cpu=apple-m1"]
 
 [env]
 MACOSX_DEPLOYMENT_TARGET = "27.0"
+
+# Browser build: WebAssembly SIMD (every Chromium that has WebTransport has it).
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

@@ -10,8 +10,16 @@ cargo build -p hearth-app --lib --target wasm32-unknown-unknown --profile "$prof
 wasm-bindgen --target web --no-typescript --out-dir web/pkg \
   $([[ $profile == release ]] && echo --remove-name-section --remove-producers-section) \
   "target/wasm32-unknown-unknown/$dir/hearth_app.wasm"
+# Voice worker (libopus 1.6 + jitter buffer/mixer): always optimized, it runs
+# in real time even in a dev build.
+cargo build -p hearth-voice --lib --target wasm32-unknown-unknown --release
+wasm-bindgen --target web --no-typescript --out-dir web/pkg \
+  --remove-name-section --remove-producers-section \
+  target/wasm32-unknown-unknown/release/hearth_voice.wasm
 if command -v wasm-opt >/dev/null && [[ $profile == release ]]; then
-  wasm-opt -O3 --enable-bulk-memory --enable-nontrapping-float-to-int \
-    web/pkg/hearth_app_bg.wasm -o web/pkg/hearth_app_bg.wasm
+  for m in hearth_app hearth_voice; do
+    wasm-opt -O3 --enable-bulk-memory --enable-nontrapping-float-to-int --enable-simd \
+      "web/pkg/${m}_bg.wasm" -o "web/pkg/${m}_bg.wasm"
+  done
 fi
 ls -lh web/pkg/*.wasm

@@ -10,7 +10,15 @@ const { chromium } = require('playwright');
   // Chromium report devicePixelContentBoxSize in CSS pixels, which GPUI then
   // divides by the DPR (UI laid out at half size and stretched). A real 2x
   // compositor plus a matching devicePixelRatio behaves like a HiDPI screen.
-  const browser = await chromium.launch({ args: ['--force-device-scale-factor=2'] });
+  const browser = await chromium.launch({
+    args: [
+      '--force-device-scale-factor=2',
+      // voice: auto-granted fake microphone (a beeping tone), no autoplay gate
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+      '--autoplay-policy=no-user-gesture-required',
+    ],
+  });
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 760 } });
   await ctx.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { get: () => 2 }));
   const shot = async (page, path) => {
@@ -22,7 +30,12 @@ const { chromium } = require('playwright');
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => { if (/panicked|\[ERROR\]/.test(m.text())) errors.push(m.text()); });
+  const voiceLog = [];
+  page.on('console', (m) => {
+    const t = m.text();
+    if (/panicked|\[ERROR\]/.test(t)) errors.push(t);
+    if (/voice: |audio: |voice worker/.test(t)) voiceLog.push(t);
+  });
 
   await page.goto(url);
   await page.waitForTimeout(6000);
@@ -51,7 +64,25 @@ const { chromium } = require('playwright');
   await second.goto(url);
   await second.waitForTimeout(5000);
   await shot(second, `${out}/web-second-tab.png`);
+  await second.close();
+
+  // Voice: call the native peer (it picks up, talks, and decodes us).
+  await page.bringToFront();
+  await page.mouse.click(1125, 27); // call button in the conversation header
+  await page.waitForTimeout(10000);
+  await shot(page, `${out}/web-call.png`);
+  await page.keyboard.press('Escape');
+  require('fs').writeFileSync(`${out}/voice.log`, voiceLog.join('\n') + '\n');
   await browser.close();
+
+  // the browser must have decoded the peer (a talker with a clear level) and sent
+  const last = voiceLog.filter((l) => /voice: mic/.test(l)).pop() || '';
+  const m = /talkers (\d+) \(loudest ([\d.]+) over 1 s\), sent (\d+), received (\d+)/.exec(last);
+  if (!m || +m[1] < 1 || +m[2] < 0.05 || +m[3] < 100 || +m[4] < 300) {
+    console.error('browser voice check failed: ' + (last || 'no voice stats') + '\n' + voiceLog.slice(-8).join('\n'));
+    process.exit(1);
+  }
+  console.log('browser voice: ' + last);
 
   const unexpected = errors.filter((e) => !/déjà ouvert dans un autre onglet/.test(e));
   if (unexpected.length) {

@@ -2970,6 +2970,7 @@ dependencies = [
  "gpui_platform",
  "hearth-client",
  "jiff 0.2.46",
+ "log",
  "mimalloc",
  "tracing",
  "tracing-subscriber",
@@ -2993,8 +2994,8 @@ dependencies = [
  "hearth-crypto",
  "hearth-proto",
  "hearth-server",
+ "hearth-voice",
  "js-sys",
- "opusic-sys",
  "parking_lot",
  "postcard",
  "quinn",
@@ -3072,6 +3073,18 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "web-transport-quinn",
+]
+
+[[package]]
+name = "hearth-voice"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "hearth-proto",
+ "libm",
+ "opusic-sys",
+ "wasm-bindgen",
+ "web-time",
 ]
 
 [[package]]

@@ -2,8 +2,6 @@
 
 pub mod api;
 mod audio;
-#[cfg(native_audio)]
-mod codec;
 mod content;
 mod engine;
 mod media;
@@ -70,6 +68,17 @@ impl ClientHandle {
     pub fn send_raw_media_frame(&self, frame: &[u8]) -> bool {
         let mut buf = Vec::with_capacity(256);
         self.media.send_frame(frame, &mut buf)
+    }
+
+    /// Take the decrypted audio frames received so far: (sender, counter,
+    /// Opus payload). Only meaningful without an audio engine (headless
+    /// tools and tests); with one, the mixer consumes them.
+    #[doc(hidden)]
+    pub fn take_media_frames(&self) -> Vec<(IdentityKey, u64, Vec<u8>)> {
+        std::mem::take(&mut *self.media.inbox.lock())
+            .into_iter()
+            .map(|f| (f.sender, f.counter, f.payload))
+            .collect()
     }
 }
 

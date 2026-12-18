@@ -22,10 +22,16 @@ peer=$(sed -n 's/^webpeer id //p' "$out/peer.log")
 (cd web && exec python3 -m http.server 8089 --bind 127.0.0.1) >"$out/http.log" 2>&1 & pids+=($!)
 sleep 0.5
 
-node scripts/web-e2e.cjs "http://127.0.0.1:8089/?relay=127.0.0.1:7543&pins=$hashes&profile=e2e" "$peer" "$out"
-if grep -q "webpeer got: Bonjour depuis le navigateur" "$out/peer.log"; then
-  echo "OK: the native peer decrypted the browser's message; screenshots in $out"
-else
+node scripts/web-e2e.cjs "http://127.0.0.1:8089/?relay=127.0.0.1:7543&pins=$hashes&profile=e2e&debug=1" "$peer" "$out"
+if ! grep -q "webpeer got: Bonjour depuis le navigateur" "$out/peer.log"; then
   echo "FAIL: the native peer received nothing" >&2
   exit 1
 fi
+echo "OK: the native peer decrypted the browser's message"
+# the native peer must have heard the browser's (fake, beeping) microphone
+audible=$(sed -n 's/^webpeer voice: frames [0-9]*, audible frames //p' "$out/peer.log" | tail -1)
+if [[ -z "$audible" || "$audible" -lt 50 ]]; then
+  echo "FAIL: the native peer heard ${audible:-nothing} audible frames from the browser" >&2
+  exit 1
+fi
+echo "OK: voice both ways (native peer heard $audible audible frames); screenshots in $out"
