@@ -23,9 +23,17 @@ const MAX_BACKOFF_MS: u64 = 30_000;
 
 #[derive(Debug)]
 pub enum NetEvent {
-    Connecting { attempt: u32 },
-    Connected { one_time_remaining: u32, has_bundle: bool },
-    Offline { retry_in_ms: u64, reason: String },
+    Connecting {
+        attempt: u32,
+    },
+    Connected {
+        one_time_remaining: u32,
+        has_bundle: bool,
+    },
+    Offline {
+        retry_in_ms: u64,
+        reason: String,
+    },
     Rtt(u32),
     PinLearned([u8; 32]),
     Msg(ServerMsg),
@@ -45,12 +53,16 @@ pub struct Net {
 impl Net {
     /// Queue a control message on the live connection. Returns false when offline.
     pub fn send(&self, m: ClientMsg) -> bool {
-        self.out.lock().as_ref().is_some_and(|tx| tx.send(m).is_ok())
+        self.out
+            .lock()
+            .as_ref()
+            .is_some_and(|tx| tx.send(m).is_ok())
     }
 
     /// Stop the supervisor for good and close the live connection.
     pub fn shutdown(&self) {
-        self.stopped.store(true, std::sync::atomic::Ordering::Release);
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::Release);
         if let Some(c) = self.conn.read().as_ref() {
             c.close(0u32.into(), b"shutdown");
         }
@@ -74,7 +86,10 @@ impl Net {
             self.pending.lock().remove(&req);
             return None;
         }
-        let r = tokio::time::timeout(timeout, rx).await.ok().and_then(|r| r.ok());
+        let r = tokio::time::timeout(timeout, rx)
+            .await
+            .ok()
+            .and_then(|r| r.ok());
         self.pending.lock().remove(&req);
         r
     }
@@ -104,14 +119,22 @@ pub fn parse_server(s: &str) -> Result<(String, Option<[u8; 32]>)> {
                 .map(|i| u8::from_str_radix(f.get(i..i + 2).unwrap_or("zz"), 16))
                 .collect::<Result<_, _>>()
                 .context("bad fingerprint")?;
-            Some(v.try_into().map_err(|_| anyhow!("fingerprint must be 32 bytes hex"))?)
+            Some(
+                v.try_into()
+                    .map_err(|_| anyhow!("fingerprint must be 32 bytes hex"))?,
+            )
         }
         None => None,
     };
     Ok((addr.to_string(), pin))
 }
 
-pub fn spawn(net: Arc<Net>, cfg: NetConfig, events: mpsc::UnboundedSender<NetEvent>, dgram: DatagramSink) {
+pub fn spawn(
+    net: Arc<Net>,
+    cfg: NetConfig,
+    events: mpsc::UnboundedSender<NetEvent>,
+    dgram: DatagramSink,
+) {
     tokio::spawn(async move {
         // Shared with the TLS verifier: learned on first use, enforced afterwards.
         let pin: Arc<Mutex<Option<[u8; 32]>>> = Arc::new(Mutex::new(cfg.pin));
@@ -134,9 +157,13 @@ pub fn spawn(net: Arc<Net>, cfg: NetConfig, events: mpsc::UnboundedSender<NetEve
                 attempt = 0;
             }
             let base = (500u64 << attempt.min(6)).min(MAX_BACKOFF_MS);
-            let jitter = u64::from(u16::from_be_bytes(hearth_crypto::prims::random::<2>())) % (base / 2 + 1);
+            let jitter =
+                u64::from(u16::from_be_bytes(hearth_crypto::prims::random::<2>())) % (base / 2 + 1);
             let wait = base / 2 + jitter;
-            let _ = events.send(NetEvent::Offline { retry_in_ms: wait, reason });
+            let _ = events.send(NetEvent::Offline {
+                retry_in_ms: wait,
+                reason,
+            });
             attempt = attempt.saturating_add(1);
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(wait)) => {}
@@ -151,7 +178,10 @@ pub fn spawn(net: Arc<Net>, cfg: NetConfig, events: mpsc::UnboundedSender<NetEve
 
 fn client_config(pin: Arc<Mutex<Option<[u8; 32]>>>) -> Result<quinn::ClientConfig> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let verifier = Arc::new(PinVerifier { pin, provider: provider.clone() });
+    let verifier = Arc::new(PinVerifier {
+        pin,
+        provider: provider.clone(),
+    });
     let mut tls = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .dangerous()
@@ -187,7 +217,11 @@ async fn session(
     let endpoint = match endpoints.get(&addr.is_ipv6()) {
         Some(e) => e.clone(),
         None => {
-            let bind: SocketAddr = if addr.is_ipv6() { "[::]:0".parse()? } else { "0.0.0.0:0".parse()? };
+            let bind: SocketAddr = if addr.is_ipv6() {
+                "[::]:0".parse()?
+            } else {
+                "0.0.0.0:0".parse()?
+            };
             let e = quinn::Endpoint::client(bind)?;
             endpoints.insert(addr.is_ipv6(), e.clone());
             e
@@ -212,14 +246,26 @@ async fn session(
     conn.export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, b"")
         .map_err(|_| anyhow!("exporter"))?;
     let sig = cfg.identity.sign(&[AUTH_SIGN_CONTEXT, &binding].concat());
-    write_frame(&mut send, &ClientMsg::Hello { version: PROTOCOL_VERSION, identity: cfg.identity.public, sig }).await?;
+    write_frame(
+        &mut send,
+        &ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+            identity: cfg.identity.public,
+            sig,
+        },
+    )
+    .await?;
 
     let mut scratch = Vec::with_capacity(8192);
-    let welcome: Option<ServerMsg> = tokio::time::timeout(CONNECT_TIMEOUT, read_frame(&mut recv, &mut scratch))
-        .await
-        .context("auth timeout")??;
+    let welcome: Option<ServerMsg> =
+        tokio::time::timeout(CONNECT_TIMEOUT, read_frame(&mut recv, &mut scratch))
+            .await
+            .context("auth timeout")??;
     let (otk, has_bundle) = match welcome {
-        Some(ServerMsg::Welcome { one_time_remaining, has_bundle }) => (one_time_remaining, has_bundle),
+        Some(ServerMsg::Welcome {
+            one_time_remaining,
+            has_bundle,
+        }) => (one_time_remaining, has_bundle),
         Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),
         other => bail!("unexpected greeting {other:?}"),
     };
@@ -259,7 +305,10 @@ async fn session(
 
     *net.conn.write() = Some(conn.clone());
     *net.out.lock() = Some(tx);
-    let _ = events.send(NetEvent::Connected { one_time_remaining: otk, has_bundle });
+    let _ = events.send(NetEvent::Connected {
+        one_time_remaining: otk,
+        has_bundle,
+    });
     let _ = events.send(NetEvent::Rtt(conn.rtt().as_millis() as u32));
 
     let reason = loop {
@@ -268,12 +317,16 @@ async fn session(
                 ServerMsg::Pong { t } => {
                     let _ = events.send(NetEvent::Rtt(now_millis().saturating_sub(t) as u32));
                 }
-                ServerMsg::Bundle { req, .. } | ServerMsg::Error { req, .. } if net.pending.lock().contains_key(&req) => {
+                ServerMsg::Bundle { req, .. } | ServerMsg::Error { req, .. }
+                    if net.pending.lock().contains_key(&req) =>
+                {
                     if let Some(tx) = net.pending.lock().remove(&req) {
                         let _ = tx.send(m);
                     }
                 }
-                ServerMsg::Replaced => break "this identity connected from another device".to_string(),
+                ServerMsg::Replaced => {
+                    break "this identity connected from another device".to_string();
+                }
                 other => {
                     let _ = events.send(NetEvent::Msg(other));
                 }
@@ -335,10 +388,17 @@ impl ServerCertVerifier for PinVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider.signature_verification_algorithms.supported_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }

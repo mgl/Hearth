@@ -38,7 +38,10 @@ pub struct PrekeyStore {
 
 impl PrekeyStore {
     pub fn new(now: u64) -> Self {
-        let mut s = Self { next_id: u32::from_be_bytes(random::<4>()) & 0x3fff_ffff, ..Default::default() };
+        let mut s = Self {
+            next_id: u32::from_be_bytes(random::<4>()) & 0x3fff_ffff,
+            ..Default::default()
+        };
         s.rotate_signed(now);
         s
     }
@@ -69,7 +72,11 @@ impl PrekeyStore {
     pub fn signed_prekey(&self, identity: &Identity) -> SignedPrekey {
         let (kp, _) = &self.signed[&self.current_spk];
         let msg = spk_message(self.current_spk, &kp.public);
-        SignedPrekey { id: self.current_spk, key: kp.public, sig: identity.sign(&msg) }
+        SignedPrekey {
+            id: self.current_spk,
+            key: kp.public,
+            sig: identity.sign(&msg),
+        }
     }
 
     pub fn generate_one_time(&mut self, n: usize) -> Vec<OneTimePrekey> {
@@ -128,7 +135,11 @@ pub fn initiate(me: &Identity, bundle: &PrekeyBundle) -> Result<InitiatorResult>
     let spk = &bundle.signed_prekey;
     verify(&bundle.identity, &spk_message(spk.id, &spk.key), &spk.sig)?;
     let ek = XKeyPair::generate();
-    let mut dhs = vec![me.x.dh(&spk.key)?, ek.dh(&bundle.identity_x)?, ek.dh(&spk.key)?];
+    let mut dhs = vec![
+        me.x.dh(&spk.key)?,
+        ek.dh(&bundle.identity_x)?,
+        ek.dh(&spk.key)?,
+    ];
     if let Some(opk) = &bundle.one_time {
         dhs.push(ek.dh(&opk.key)?);
     }
@@ -163,8 +174,15 @@ pub struct ResponderResult {
 /// authenticated, so forged headers cannot burn prekeys.
 pub fn respond(me: &Identity, store: &PrekeyStore, h: &PrekeyHeader) -> Result<ResponderResult> {
     verify_identity_x(&h.identity, &h.identity_x, &h.identity_x_sig)?;
-    let (spk, _) = store.signed.get(&h.spk_id).ok_or(CryptoError::UnknownPrekey)?;
-    let mut dhs = vec![spk.dh(&h.identity_x)?, me.x.dh(&h.ephemeral)?, spk.dh(&h.ephemeral)?];
+    let (spk, _) = store
+        .signed
+        .get(&h.spk_id)
+        .ok_or(CryptoError::UnknownPrekey)?;
+    let mut dhs = vec![
+        spk.dh(&h.identity_x)?,
+        me.x.dh(&h.ephemeral)?,
+        spk.dh(&h.ephemeral)?,
+    ];
     if let Some(id) = h.opk_id {
         let opk = store.one_time.get(&id).ok_or(CryptoError::UnknownPrekey)?;
         dhs.push(opk.dh(&h.ephemeral)?);

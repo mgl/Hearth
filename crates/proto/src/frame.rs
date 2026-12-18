@@ -51,7 +51,11 @@ mod tests {
     #[tokio::test]
     async fn roundtrip() {
         let (mut a, mut b) = tokio::io::duplex(1024);
-        let m = ClientMsg::Send { req: 7, to: vec![[1; 32]], payload: vec![9; 100] };
+        let m = ClientMsg::Send {
+            req: 7,
+            to: vec![[1; 32]],
+            payload: vec![9; 100],
+        };
         write_frame(&mut a, &m).await.unwrap();
         drop(a);
         let mut s = Vec::new();
@@ -65,7 +69,9 @@ mod tests {
     async fn rejects_oversized() {
         let (mut a, mut b) = tokio::io::duplex(64);
         tokio::spawn(async move {
-            a.write_all(&((MAX_FRAME as u32) + 1).to_be_bytes()).await.unwrap();
+            a.write_all(&((MAX_FRAME as u32) + 1).to_be_bytes())
+                .await
+                .unwrap();
         });
         let mut s = Vec::new();
         let r: Result<Option<ClientMsg>, _> = read_frame(&mut b, &mut s).await;

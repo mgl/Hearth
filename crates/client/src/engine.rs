@@ -82,7 +82,9 @@ fn short(id: &IdentityKey) -> String {
 }
 
 pub fn voice_room(g: &GroupState) -> RoomId {
-    sha256(&[b"hearth-voice-room-v1", &g.secret, &g.id])[..16].try_into().unwrap()
+    sha256(&[b"hearth-voice-room-v1", &g.secret, &g.id])[..16]
+        .try_into()
+        .unwrap()
 }
 
 impl Engine {
@@ -183,7 +185,11 @@ impl Engine {
             members: gr.state.members.clone(),
             channels: gr.state.channels.clone(),
             unread: gr.unread,
-            voice: self.voice.get(g).map(|v| v.iter().copied().collect()).unwrap_or_default(),
+            voice: self
+                .voice
+                .get(g)
+                .map(|v| v.iter().copied().collect())
+                .unwrap_or_default(),
         })
     }
 
@@ -191,13 +197,33 @@ impl Engine {
         Snapshot {
             me: self.me(),
             display_name: self.st.display_name.clone(),
-            contacts: self.st.contacts.keys().filter_map(|k| self.contact_view(k)).collect(),
-            groups: self.st.groups.keys().filter_map(|g| self.group_view(g)).collect(),
+            contacts: self
+                .st
+                .contacts
+                .keys()
+                .filter_map(|k| self.contact_view(k))
+                .collect(),
+            groups: self
+                .st
+                .groups
+                .keys()
+                .filter_map(|g| self.group_view(g))
+                .collect(),
             history: self
                 .st
                 .history
                 .iter()
-                .map(|(c, h)| (*c, h.iter().rev().take(SNAPSHOT_HISTORY).rev().cloned().collect()))
+                .map(|(c, h)| {
+                    (
+                        *c,
+                        h.iter()
+                            .rev()
+                            .take(SNAPSHOT_HISTORY)
+                            .rev()
+                            .cloned()
+                            .collect(),
+                    )
+                })
                 .collect(),
         }
     }
@@ -248,7 +274,11 @@ impl Engine {
         }
         // Ack only after the state that consumed the messages is on disk:
         // a crash can never lose a message nor desynchronise a ratchet.
-        if !self.to_ack.is_empty() && self.net.send(ClientMsg::Ack { ids: self.to_ack.clone() }) {
+        if !self.to_ack.is_empty()
+            && self.net.send(ClientMsg::Ack {
+                ids: self.to_ack.clone(),
+            })
+        {
             self.to_ack.clear();
         }
     }
@@ -257,23 +287,32 @@ impl Engine {
         let now = now_millis();
         // drop stale real-time signalling
         let before = self.st.outbox.len();
-        self.st.outbox.retain(|o| !o.ephemeral || now.saturating_sub(o.created) < EPHEMERAL_TTL_MS);
+        self.st
+            .outbox
+            .retain(|o| !o.ephemeral || now.saturating_sub(o.created) < EPHEMERAL_TTL_MS);
         for q in self.st.pending_plain.values_mut() {
-            q.retain(|p| !is_ephemeral(&p.content) || now.saturating_sub(p.created) < EPHEMERAL_TTL_MS);
+            q.retain(|p| {
+                !is_ephemeral(&p.content) || now.saturating_sub(p.created) < EPHEMERAL_TTL_MS
+            });
         }
         self.st.pending_plain.retain(|_, q| !q.is_empty());
         if before != self.st.outbox.len() {
             self.dirty = true;
         }
         // ringing timeouts
-        let expired: Vec<RoomId> =
-            self.ringing.iter().filter(|(_, (_, t))| t.elapsed() > RING_TIMEOUT).map(|(r, _)| *r).collect();
+        let expired: Vec<RoomId> = self
+            .ringing
+            .iter()
+            .filter(|(_, (_, t))| t.elapsed() > RING_TIMEOUT)
+            .map(|(r, _)| *r)
+            .collect();
         for r in expired {
             self.ringing.remove(&r);
             self.emit(Event::IncomingCallCancelled { room: r });
         }
         if let Some(c) = &self.call {
-            if c.phase == CallPhase::Outgoing && !c.peer_seen && c.started.elapsed() > RING_TIMEOUT {
+            if c.phase == CallPhase::Outgoing && !c.peer_seen && c.started.elapsed() > RING_TIMEOUT
+            {
                 self.emit(Event::Notice("Pas de réponse.".into()));
                 self.leave_call();
             }
@@ -296,18 +335,29 @@ impl Engine {
 
     fn net_event(&mut self, e: NetEvent) {
         match e {
-            NetEvent::Connecting { attempt } => self.emit(Event::Connection(ConnState::Connecting { attempt })),
-            NetEvent::Offline { retry_in_ms, reason } => {
+            NetEvent::Connecting { attempt } => {
+                self.emit(Event::Connection(ConnState::Connecting { attempt }))
+            }
+            NetEvent::Offline {
+                retry_in_ms,
+                reason,
+            } => {
                 self.connected = false;
                 self.inflight.clear();
-                self.emit(Event::Connection(ConnState::Offline { retry_in_ms, reason }));
+                self.emit(Event::Connection(ConnState::Offline {
+                    retry_in_ms,
+                    reason,
+                }));
             }
             NetEvent::Rtt(rtt_ms) => self.emit(Event::Connection(ConnState::Connected { rtt_ms })),
             NetEvent::PinLearned(fp) => {
                 self.st.server_pins.insert(self.server_key.clone(), fp);
                 self.dirty = true;
             }
-            NetEvent::Connected { one_time_remaining, has_bundle } => {
+            NetEvent::Connected {
+                one_time_remaining,
+                has_bundle,
+            } => {
                 self.connected = true;
                 if !has_bundle {
                     // fresh server (or it lost its state): our old one-time keys are gone
@@ -350,7 +400,11 @@ impl Engine {
 
     fn resend_outbox(&mut self) {
         for o in &self.st.outbox {
-            if !self.net.send(ClientMsg::Send { req: o.req, to: o.to.clone(), payload: o.payload.clone() }) {
+            if !self.net.send(ClientMsg::Send {
+                req: o.req,
+                to: o.to.clone(),
+                payload: o.payload.clone(),
+            }) {
                 break;
             }
         }
@@ -358,7 +412,12 @@ impl Engine {
 
     fn server_msg(&mut self, m: ServerMsg) {
         match m {
-            ServerMsg::Deliver { id, from, ts, payload } => {
+            ServerMsg::Deliver {
+                id,
+                from,
+                ts,
+                payload,
+            } => {
                 self.to_ack.push(id);
                 self.dirty = true;
                 self.deliver(from, ts, &payload);
@@ -389,7 +448,12 @@ impl Engine {
             }
             ServerMsg::OneTimeLow { .. } => self.upload_one_time(),
             ServerMsg::RoomPeers { room, peers } => self.room_peers(room, peers),
-            ServerMsg::Welcome { .. } | ServerMsg::Bundle { .. } | ServerMsg::Pong { .. } | ServerMsg::Replaced => {}
+            ServerMsg::Welcome { .. }
+            | ServerMsg::Bundle { .. }
+            | ServerMsg::Pong { .. }
+            | ServerMsg::Replaced
+            | ServerMsg::Challenge { .. }
+            | ServerMsg::WebCerts { .. } => {}
         }
     }
 
@@ -431,7 +495,14 @@ impl Engine {
         let (net, tx) = (self.net.clone(), self.internal_tx.clone());
         tokio::spawn(async move {
             let r = net
-                .request(req, ClientMsg::FetchBundle { req, identity: peer }, Duration::from_secs(8))
+                .request(
+                    req,
+                    ClientMsg::FetchBundle {
+                        req,
+                        identity: peer,
+                    },
+                    Duration::from_secs(8),
+                )
                 .await;
             let bundle = match r {
                 Some(ServerMsg::Bundle { bundle, .. }) => bundle,
@@ -443,19 +514,41 @@ impl Engine {
 
     // --------------------------------------------------------------- sending
 
-    fn enqueue(&mut self, to: Vec<IdentityKey>, env: &Envelope, msg: Option<(ConvId, MsgId)>, ephemeral: bool) {
+    fn enqueue(
+        &mut self,
+        to: Vec<IdentityKey>,
+        env: &Envelope,
+        msg: Option<(ConvId, MsgId)>,
+        ephemeral: bool,
+    ) {
         let Ok(payload) = encode(env) else { return };
         if payload.len() > MAX_PAYLOAD {
             self.error("Message trop volumineux.");
             return;
         }
         let req = self.st.alloc_req();
-        self.net.send(ClientMsg::Send { req, to: to.clone(), payload: payload.clone() });
-        self.st.outbox.push_back(OutboxItem { req, to, payload, msg, created: now_millis(), ephemeral });
+        self.net.send(ClientMsg::Send {
+            req,
+            to: to.clone(),
+            payload: payload.clone(),
+        });
+        self.st.outbox.push_back(OutboxItem {
+            req,
+            to,
+            payload,
+            msg,
+            created: now_millis(),
+            ephemeral,
+        });
         self.dirty = true;
     }
 
-    fn send_direct(&mut self, peer: IdentityKey, content: DirectContent, msg: Option<(ConvId, MsgId)>) {
+    fn send_direct(
+        &mut self,
+        peer: IdentityKey,
+        content: DirectContent,
+        msg: Option<(ConvId, MsgId)>,
+    ) {
         if peer == self.me() {
             return;
         }
@@ -471,7 +564,11 @@ impl Engine {
                 .pending_plain
                 .entry(peer)
                 .or_default()
-                .push_back(PendingPlain { content, created: now_millis(), msg });
+                .push_back(PendingPlain {
+                    content,
+                    created: now_millis(),
+                    msg,
+                });
             self.dirty = true;
             self.request_bundle(peer);
         }
@@ -495,7 +592,11 @@ impl Engine {
     }
 
     fn send_profile_if_needed(&mut self, peer: IdentityKey) {
-        let needs = self.st.contacts.get(&peer).is_some_and(|c| c.accepted && !c.profile_sent);
+        let needs = self
+            .st
+            .contacts
+            .get(&peer)
+            .is_some_and(|c| c.accepted && !c.profile_sent);
         if needs && !self.st.display_name.is_empty() {
             let name = self.st.display_name.clone();
             self.send_direct(peer, DirectContent::Profile { name }, None);
@@ -507,11 +608,20 @@ impl Engine {
 
     fn group_send(&mut self, g: GroupId, content: GroupContent, msg: Option<(ConvId, MsgId)>) {
         let me = self.me();
-        let Some(members) = self.st.groups.get(&g).map(|gr| gr.state.members.clone()) else { return };
+        let Some(members) = self.st.groups.get(&g).map(|gr| gr.state.members.clone()) else {
+            return;
+        };
         let others: Vec<IdentityKey> = members.into_iter().filter(|m| *m != me).collect();
-        let own = self.st.own_keys.entry(g).or_insert_with(|| OwnGroupKey { key: OwnSenderKey::generate(), sent_to: BTreeSet::new() });
+        let own = self.st.own_keys.entry(g).or_insert_with(|| OwnGroupKey {
+            key: OwnSenderKey::generate(),
+            sent_to: BTreeSet::new(),
+        });
         let dist = own.key.distribution(g);
-        let missing: Vec<IdentityKey> = others.iter().filter(|m| !own.sent_to.contains(*m)).copied().collect();
+        let missing: Vec<IdentityKey> = others
+            .iter()
+            .filter(|m| !own.sent_to.contains(*m))
+            .copied()
+            .collect();
         own.sent_to.extend(missing.iter().copied());
         for m in missing {
             self.send_direct(m, DirectContent::SenderKey(dist.clone()), None);
@@ -529,7 +639,9 @@ impl Engine {
     }
 
     fn broadcast_group_state(&mut self, g: &GroupId, extra: &[IdentityKey]) {
-        let Some(state) = self.st.groups.get(g).map(|gr| gr.state.clone()) else { return };
+        let Some(state) = self.st.groups.get(g).map(|gr| gr.state.clone()) else {
+            return;
+        };
         let mut targets: BTreeSet<IdentityKey> = state.members.iter().copied().collect();
         targets.extend(extra.iter().copied());
         for m in targets {
@@ -551,8 +663,13 @@ impl Engine {
                 let n = clean(&n, 48, false);
                 self.st.display_name = n.clone();
                 self.dirty = true;
-                let peers: Vec<IdentityKey> =
-                    self.st.contacts.iter().filter(|(_, c)| c.accepted).map(|(k, _)| *k).collect();
+                let peers: Vec<IdentityKey> = self
+                    .st
+                    .contacts
+                    .iter()
+                    .filter(|(_, c)| c.accepted)
+                    .map(|(k, _)| *k)
+                    .collect();
                 for p in peers {
                     if let Some(c) = self.st.contacts.get_mut(&p) {
                         c.profile_sent = false;
@@ -593,25 +710,27 @@ impl Engine {
                 self.dirty = true;
                 self.emit(Event::ContactRemoved(id));
             }
-            Command::MarkRead(conv) => {
-                match conv {
-                    ConvId::Direct(p) => {
-                        if let Some(c) = self.st.contacts.get_mut(&p).filter(|c| c.unread > 0) {
-                            c.unread = 0;
-                            self.dirty = true;
-                            self.emit_contact(&p);
-                        }
-                    }
-                    ConvId::Group(g) => {
-                        if let Some(gr) = self.st.groups.get_mut(&g).filter(|g| g.unread > 0) {
-                            gr.unread = 0;
-                            self.dirty = true;
-                            self.emit_group(&g);
-                        }
+            Command::MarkRead(conv) => match conv {
+                ConvId::Direct(p) => {
+                    if let Some(c) = self.st.contacts.get_mut(&p).filter(|c| c.unread > 0) {
+                        c.unread = 0;
+                        self.dirty = true;
+                        self.emit_contact(&p);
                     }
                 }
-            }
-            Command::SendText { conv, channel, body } => {
+                ConvId::Group(g) => {
+                    if let Some(gr) = self.st.groups.get_mut(&g).filter(|g| g.unread > 0) {
+                        gr.unread = 0;
+                        self.dirty = true;
+                        self.emit_group(&g);
+                    }
+                }
+            },
+            Command::SendText {
+                conv,
+                channel,
+                body,
+            } => {
                 let body = clean(&body, MAX_BODY, true);
                 if body.is_empty() {
                     return;
@@ -622,22 +741,55 @@ impl Engine {
                     ConvId::Direct(peer) => {
                         self.ensure_contact(peer, true);
                         self.send_profile_if_needed(peer);
-                        let view = MessageView { id, conv, channel: None, from: me, body: body.clone(), ts, outgoing: true, status: MessageStatus::Pending };
+                        let view = MessageView {
+                            id,
+                            conv,
+                            channel: None,
+                            from: me,
+                            body: body.clone(),
+                            ts,
+                            outgoing: true,
+                            status: MessageStatus::Pending,
+                        };
                         self.st.mark_seen(id);
                         self.st.push_history(view.clone());
                         self.emit(Event::Message(view));
-                        self.send_direct(peer, DirectContent::Text { id, body, ts }, Some((conv, id)));
+                        self.send_direct(
+                            peer,
+                            DirectContent::Text { id, body, ts },
+                            Some((conv, id)),
+                        );
                     }
                     ConvId::Group(g) => {
-                        let Some(gr) = self.st.groups.get(&g) else { return };
+                        let Some(gr) = self.st.groups.get(&g) else {
+                            return;
+                        };
                         let channel = channel
                             .filter(|c| gr.state.channels.contains(c))
                             .unwrap_or_else(|| gr.state.channels[0].clone());
-                        let view = MessageView { id, conv, channel: Some(channel.clone()), from: me, body: body.clone(), ts, outgoing: true, status: MessageStatus::Pending };
+                        let view = MessageView {
+                            id,
+                            conv,
+                            channel: Some(channel.clone()),
+                            from: me,
+                            body: body.clone(),
+                            ts,
+                            outgoing: true,
+                            status: MessageStatus::Pending,
+                        };
                         self.st.mark_seen(id);
                         self.st.push_history(view.clone());
                         self.emit(Event::Message(view));
-                        self.group_send(g, GroupContent::Text { id, channel, body, ts }, Some((conv, id)));
+                        self.group_send(
+                            g,
+                            GroupContent::Text {
+                                id,
+                                channel,
+                                body,
+                                ts,
+                            },
+                            Some((conv, id)),
+                        );
                     }
                 }
             }
@@ -651,7 +803,11 @@ impl Engine {
                 }
                 let state = GroupState {
                     id: random(),
-                    name: if name.is_empty() { "Groupe".into() } else { name },
+                    name: if name.is_empty() {
+                        "Groupe".into()
+                    } else {
+                        name
+                    },
                     admin: me,
                     members: ms,
                     channels: vec!["général".into()],
@@ -665,7 +821,9 @@ impl Engine {
                 self.emit_group(&g);
             }
             Command::AddGroupMembers { group, members } => {
-                let Some(gr) = self.st.groups.get_mut(&group) else { return };
+                let Some(gr) = self.st.groups.get_mut(&group) else {
+                    return;
+                };
                 if gr.state.admin != me {
                     self.error("Seul l'administrateur peut modifier le groupe.");
                     return;
@@ -681,7 +839,9 @@ impl Engine {
                 self.emit_group(&group);
             }
             Command::RemoveGroupMember { group, member } => {
-                let Some(gr) = self.st.groups.get_mut(&group) else { return };
+                let Some(gr) = self.st.groups.get_mut(&group) else {
+                    return;
+                };
                 if gr.state.admin != me || member == me {
                     self.error("Action réservée à l'administrateur.");
                     return;
@@ -695,12 +855,17 @@ impl Engine {
             }
             Command::AddChannel { group, name } => {
                 let name = clean(&name, 32, false).to_lowercase().replace(' ', "-");
-                let Some(gr) = self.st.groups.get_mut(&group) else { return };
+                let Some(gr) = self.st.groups.get_mut(&group) else {
+                    return;
+                };
                 if gr.state.admin != me {
                     self.error("Seul l'administrateur peut créer des salons.");
                     return;
                 }
-                if name.is_empty() || gr.state.channels.contains(&name) || gr.state.channels.len() >= 50 {
+                if name.is_empty()
+                    || gr.state.channels.contains(&name)
+                    || gr.state.channels.len() >= 50
+                {
                     return;
                 }
                 gr.state.channels.push(name);
@@ -710,7 +875,11 @@ impl Engine {
                 self.emit_group(&group);
             }
             Command::LeaveGroup(g) => {
-                if self.call.as_ref().is_some_and(|c| c.conv == ConvId::Group(g)) {
+                if self
+                    .call
+                    .as_ref()
+                    .is_some_and(|c| c.conv == ConvId::Group(g))
+                {
                     self.leave_call();
                 }
                 if let Some(gr) = self.st.groups.get(&g) {
@@ -724,11 +893,18 @@ impl Engine {
                 self.leave_call();
                 self.ensure_contact(peer, true);
                 let room: RoomId = random();
-                self.enter_call(room, ConvId::Direct(peer), CallPhase::Outgoing, [peer].into());
+                self.enter_call(
+                    room,
+                    ConvId::Direct(peer),
+                    CallPhase::Outgoing,
+                    [peer].into(),
+                );
                 self.send_direct(peer, DirectContent::CallInvite { room }, None);
             }
             Command::AcceptCall(room) => {
-                let Some((from, _)) = self.ringing.remove(&room) else { return };
+                let Some((from, _)) = self.ringing.remove(&room) else {
+                    return;
+                };
                 self.leave_call();
                 self.enter_call(room, ConvId::Direct(from), CallPhase::Active, [from].into());
             }
@@ -738,16 +914,31 @@ impl Engine {
                 }
             }
             Command::JoinVoice(g) => {
-                let Some(gr) = self.st.groups.get(&g) else { return };
+                let Some(gr) = self.st.groups.get(&g) else {
+                    return;
+                };
                 let room = voice_room(&gr.state);
                 if self.call.as_ref().is_some_and(|c| c.room == room) {
                     return;
                 }
-                let members: BTreeSet<IdentityKey> = gr.state.members.iter().copied().filter(|m| *m != me).collect();
+                let members: BTreeSet<IdentityKey> = gr
+                    .state
+                    .members
+                    .iter()
+                    .copied()
+                    .filter(|m| *m != me)
+                    .collect();
                 self.leave_call();
                 self.enter_call(room, ConvId::Group(g), CallPhase::Active, members.clone());
                 for m in members {
-                    self.send_direct(m, DirectContent::VoicePresence { group: g, joined: true }, None);
+                    self.send_direct(
+                        m,
+                        DirectContent::VoicePresence {
+                            group: g,
+                            joined: true,
+                        },
+                        None,
+                    );
                 }
                 self.voice.entry(g).or_default().insert(me);
                 self.emit_group(&g);
@@ -784,12 +975,19 @@ impl Engine {
 
     // ----------------------------------------------------------------- calls
 
-    fn enter_call(&mut self, room: RoomId, conv: ConvId, phase: CallPhase, allowed: BTreeSet<IdentityKey>) {
+    fn enter_call(
+        &mut self,
+        room: RoomId,
+        conv: ConvId,
+        phase: CallPhase,
+        allowed: BTreeSet<IdentityKey>,
+    ) {
         self.media.reset();
         self.media.muted.store(false, Ordering::Relaxed);
         self.media.deafened.store(false, Ordering::Relaxed);
         // initial own key, (re)distributed as peers show up in the room
-        self.media.set_sender(MediaSender::new(&self.me(), 1, &random()), None);
+        self.media
+            .set_sender(MediaSender::new(&self.me(), 1, &random()), None);
         self.media.active.store(true, Ordering::Release);
         let (audio, audio_error) = if self.audio_enabled {
             match AudioEngine::start(self.media.clone(), self.events.clone()) {
@@ -829,7 +1027,14 @@ impl Engine {
             }
             ConvId::Group(g) => {
                 for m in c.allowed.iter().copied() {
-                    self.send_direct(m, DirectContent::VoicePresence { group: g, joined: false }, None);
+                    self.send_direct(
+                        m,
+                        DirectContent::VoicePresence {
+                            group: g,
+                            joined: false,
+                        },
+                        None,
+                    );
                 }
                 if let Some(v) = self.voice.get_mut(&g) {
                     v.remove(&self.id.public);
@@ -846,8 +1051,13 @@ impl Engine {
     /// cannot add an eavesdropper.
     fn room_peers(&mut self, room: RoomId, peers: Vec<IdentityKey>) {
         let me = self.me();
-        let Some(c) = self.call.as_mut().filter(|c| c.room == room) else { return };
-        let now_in: BTreeSet<IdentityKey> = peers.into_iter().filter(|p| *p != me && c.allowed.contains(p)).collect();
+        let Some(c) = self.call.as_mut().filter(|c| c.room == room) else {
+            return;
+        };
+        let now_in: BTreeSet<IdentityKey> = peers
+            .into_iter()
+            .filter(|p| *p != me && c.allowed.contains(p))
+            .collect();
         if now_in == c.in_room {
             return;
         }
@@ -867,7 +1077,10 @@ impl Engine {
         // future, joiners can't decrypt the past
         c.epoch = c.epoch.wrapping_add(1);
         let (epoch, key) = (c.epoch, random::<32>());
-        self.media.set_sender(MediaSender::new(&me, epoch, &key), Some(Duration::from_millis(150)));
+        self.media.set_sender(
+            MediaSender::new(&me, epoch, &key),
+            Some(Duration::from_millis(150)),
+        );
         for p in now_in {
             self.send_direct(p, DirectContent::CallKey { room, epoch, key }, None);
         }
@@ -882,17 +1095,27 @@ impl Engine {
     // -------------------------------------------------------------- receiving
 
     fn deliver(&mut self, from: IdentityKey, ts: u64, payload: &[u8]) {
-        let Ok(env) = decode::<Envelope>(payload) else { return };
+        let Ok(env) = decode::<Envelope>(payload) else {
+            return;
+        };
         match env {
-            Envelope::Direct(dm) => match self.st.sessions.decrypt(&self.id, &mut self.st.prekeys, &from, &dm) {
-                Ok(plain) => {
-                    if let Ok(c) = decode::<DirectContent>(&plain) {
-                        self.direct(from, ts, c);
+            Envelope::Direct(dm) => {
+                match self
+                    .st
+                    .sessions
+                    .decrypt(&self.id, &mut self.st.prekeys, &from, &dm)
+                {
+                    Ok(plain) => {
+                        if let Ok(c) = decode::<DirectContent>(&plain) {
+                            self.direct(from, ts, c);
+                        }
+                    }
+                    Err(CryptoError::Duplicate) => {}
+                    Err(e) => {
+                        tracing::debug!("undecryptable direct message from {}: {e}", short(&from))
                     }
                 }
-                Err(CryptoError::Duplicate) => {}
-                Err(e) => tracing::debug!("undecryptable direct message from {}: {e}", short(&from)),
-            },
+            }
             Envelope::Group(gm) => {
                 if gm.sender != from {
                     return;
@@ -903,17 +1126,37 @@ impl Engine {
     }
 
     fn group_message(&mut self, gm: GroupMessage, ts: u64, queue_if_unknown: bool) {
-        let member = self.st.groups.get(&gm.group).is_some_and(|g| g.state.members.contains(&gm.sender));
-        let result = if member { self.st.group_keys.decrypt(&gm) } else { Err(CryptoError::NoSession) };
+        let member = self
+            .st
+            .groups
+            .get(&gm.group)
+            .is_some_and(|g| g.state.members.contains(&gm.sender));
+        let result = if member {
+            self.st.group_keys.decrypt(&gm)
+        } else {
+            Err(CryptoError::NoSession)
+        };
         match result {
             Ok(plain) => {
-                let Ok(GroupContent::Text { id, channel, body, ts: sent }) = decode::<GroupContent>(&plain) else { return };
+                let Ok(GroupContent::Text {
+                    id,
+                    channel,
+                    body,
+                    ts: sent,
+                }) = decode::<GroupContent>(&plain)
+                else {
+                    return;
+                };
                 if !self.st.mark_seen(id) {
                     return;
                 }
                 let g = gm.group;
                 let gr = self.st.groups.get_mut(&g).unwrap();
-                let channel = if gr.state.channels.contains(&channel) { channel } else { gr.state.channels[0].clone() };
+                let channel = if gr.state.channels.contains(&channel) {
+                    channel
+                } else {
+                    gr.state.channels[0].clone()
+                };
                 gr.unread += 1;
                 let view = MessageView {
                     id,
@@ -931,7 +1174,11 @@ impl Engine {
             }
             Err(CryptoError::NoSession) if queue_if_unknown => {
                 // the sender key (or group invite) has not arrived yet
-                self.st.pending_group.push_back(PendingGroup { from: gm.sender, msg: gm, ts });
+                self.st.pending_group.push_back(PendingGroup {
+                    from: gm.sender,
+                    msg: gm,
+                    ts,
+                });
                 while self.st.pending_group.len() > PENDING_GROUP_MAX {
                     self.st.pending_group.pop_front();
                 }
@@ -987,7 +1234,9 @@ impl Engine {
             }
             DirectContent::GroupState(state) => self.group_state(from, state),
             DirectContent::GroupLeave { group } => {
-                let Some(gr) = self.st.groups.get_mut(&group) else { return };
+                let Some(gr) = self.st.groups.get_mut(&group) else {
+                    return;
+                };
                 if !gr.state.members.contains(&from) {
                     return;
                 }
@@ -1029,13 +1278,23 @@ impl Engine {
                 }
             }
             DirectContent::CallDecline { room } => {
-                if self.call.as_ref().is_some_and(|c| c.room == room && c.conv == ConvId::Direct(from)) {
+                if self
+                    .call
+                    .as_ref()
+                    .is_some_and(|c| c.room == room && c.conv == ConvId::Direct(from))
+                {
                     self.emit(Event::Notice("Appel refusé.".into()));
                     self.leave_call();
                 }
             }
             DirectContent::CallKey { room, epoch, key } => {
-                let Some(c) = self.call.as_mut().filter(|c| c.room == room && c.allowed.contains(&from)) else { return };
+                let Some(c) = self
+                    .call
+                    .as_mut()
+                    .filter(|c| c.room == room && c.allowed.contains(&from))
+                else {
+                    return;
+                };
                 self.media.receiver.lock().add_key(from, epoch, &key);
                 if c.keyed.insert(from) {
                     c.peer_seen = true;
@@ -1044,7 +1303,11 @@ impl Engine {
                 }
             }
             DirectContent::VoicePresence { group, joined } => {
-                let ok = self.st.groups.get(&group).is_some_and(|g| g.state.members.contains(&from));
+                let ok = self
+                    .st
+                    .groups
+                    .get(&group)
+                    .is_some_and(|g| g.state.members.contains(&from));
                 if !ok {
                     return;
                 }
@@ -1061,12 +1324,19 @@ impl Engine {
 
     fn group_state(&mut self, from: IdentityKey, state: GroupState) {
         let me = self.me();
-        if state.admin != from || !state.members.contains(&state.admin) || state.channels.is_empty() {
+        if state.admin != from || !state.members.contains(&state.admin) || state.channels.is_empty()
+        {
             return;
         }
         let mut state = state;
         state.name = clean(&state.name, 64, false);
-        state.channels = state.channels.iter().map(|c| clean(c, 32, false)).filter(|c| !c.is_empty()).take(50).collect();
+        state.channels = state
+            .channels
+            .iter()
+            .map(|c| clean(c, 32, false))
+            .filter(|c| !c.is_empty())
+            .take(50)
+            .collect();
         state.members.truncate(MAX_RECIPIENTS);
         if state.channels.is_empty() {
             return;
@@ -1074,17 +1344,27 @@ impl Engine {
         let g = state.id;
         match self.st.groups.get_mut(&g) {
             Some(gr) => {
-                if gr.state.admin != from || state.version <= gr.state.version || state.secret != gr.state.secret {
+                if gr.state.admin != from
+                    || state.version <= gr.state.version
+                    || state.secret != gr.state.secret
+                {
                     return;
                 }
                 if !state.members.contains(&me) {
                     let name = gr.state.name.clone();
-                    self.emit(Event::Notice(format!("Vous avez été retiré de « {name} ».")));
+                    self.emit(Event::Notice(format!(
+                        "Vous avez été retiré de « {name} »."
+                    )));
                     self.drop_group(&g);
                     return;
                 }
-                let removed: Vec<IdentityKey> =
-                    gr.state.members.iter().filter(|m| !state.members.contains(m)).copied().collect();
+                let removed: Vec<IdentityKey> = gr
+                    .state
+                    .members
+                    .iter()
+                    .filter(|m| !state.members.contains(m))
+                    .copied()
+                    .collect();
                 gr.state = state;
                 for r in &removed {
                     self.st.group_keys.remove_member(&g, r);

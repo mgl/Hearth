@@ -75,7 +75,11 @@ impl ClientHandle {
 /// Start the client on the current Tokio runtime (multi-threaded runtime required).
 pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let (storage, mut st) = store::Storage::open(&cfg.data_dir, cfg.passphrase.as_deref(), hearth_proto::now_millis())?;
+    let (storage, mut st) = store::Storage::open(
+        &cfg.data_dir,
+        cfg.passphrase.as_deref(),
+        hearth_proto::now_millis(),
+    )?;
     let identity = Arc::new(hearth_crypto::Identity::from_secret(&st.identity)?);
     let (server, explicit_pin) = net::parse_server(&cfg.server)?;
     let pin = explicit_pin.or_else(|| st.server_pins.get(&server).copied());
@@ -94,11 +98,36 @@ pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
         let media = media.clone();
         Arc::new(move |d| media.on_datagram(d))
     };
-    net::spawn(net.clone(), net::NetConfig { server: server.clone(), identity: identity.clone(), pin }, net_tx, sink);
+    net::spawn(
+        net.clone(),
+        net::NetConfig {
+            server: server.clone(),
+            identity: identity.clone(),
+            pin,
+        },
+        net_tx,
+        sink,
+    );
     let me = identity.public;
-    let engine = engine::Engine::new(st, storage, identity, net.clone(), media.clone(), events_tx, int_tx, cfg.audio, server);
+    let engine = engine::Engine::new(
+        st,
+        storage,
+        identity,
+        net.clone(),
+        media.clone(),
+        events_tx,
+        int_tx,
+        cfg.audio,
+        server,
+    );
     tokio::spawn(engine.run(cmd_rx, net_rx, int_rx));
-    Ok(ClientHandle { cmd: cmd_tx, events: events_rx, me, media, net })
+    Ok(ClientHandle {
+        cmd: cmd_tx,
+        events: events_rx,
+        me,
+        media,
+        net,
+    })
 }
 
 /// Start the client on its own background Tokio runtime (for UI applications).
@@ -112,8 +141,10 @@ pub fn start(cfg: ClientConfig) -> Result<ClientHandle> {
         let _g = rt.enter();
         start_in_runtime(cfg)?
     };
-    std::thread::Builder::new().name("hearth-runtime".into()).spawn(move || {
-        rt.block_on(std::future::pending::<()>());
-    })?;
+    std::thread::Builder::new()
+        .name("hearth-runtime".into())
+        .spawn(move || {
+            rt.block_on(std::future::pending::<()>());
+        })?;
     Ok(handle)
 }

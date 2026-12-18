@@ -29,3 +29,6 @@ mimalloc.workspace = true
 aws-lc-rs.workspace = true
 serde-big-array.workspace = true
 clap.workspace = true
+web-transport-quinn = "0.13"
+time = "0.3"
+http = "1"

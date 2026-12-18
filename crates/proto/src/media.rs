@@ -35,7 +35,15 @@ impl MediaHeader {
         let epoch = u32::from_be_bytes(pkt[1..5].try_into().unwrap());
         let sender: [u8; 8] = pkt[5..13].try_into().unwrap();
         let counter = u64::from_be_bytes(pkt[13..21].try_into().unwrap());
-        Ok((MediaHeader { epoch, sender, counter }, &pkt[..HEADER_LEN], &pkt[HEADER_LEN..]))
+        Ok((
+            MediaHeader {
+                epoch,
+                sender,
+                counter,
+            },
+            &pkt[..HEADER_LEN],
+            &pkt[HEADER_LEN..],
+        ))
     }
 }
 

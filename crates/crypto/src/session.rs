@@ -36,14 +36,23 @@ pub struct SessionStore {
 
 impl SessionStore {
     pub fn has_session(&self, peer: &IdentityKey) -> bool {
-        self.peers.get(peer).is_some_and(|v| v.iter().any(|s| s.ratchet.can_send()))
+        self.peers
+            .get(peer)
+            .is_some_and(|v| v.iter().any(|s| s.ratchet.can_send()))
     }
 
     /// Start a new session from a verified prekey bundle (becomes the active one).
     pub fn start(&mut self, me: &Identity, bundle: &PrekeyBundle) -> Result<()> {
         let r = x3dh::initiate(me, bundle)?;
         let ratchet = Ratchet::init_initiator(r.sk, r.remote_spk, r.ad)?;
-        self.insert(bundle.identity, Session { ratchet, pending_prekey: Some(r.header), origin: None });
+        self.insert(
+            bundle.identity,
+            Session {
+                ratchet,
+                pending_prekey: Some(r.header),
+                origin: None,
+            },
+        );
         Ok(())
     }
 
@@ -55,9 +64,15 @@ impl SessionStore {
 
     pub fn encrypt(&mut self, peer: &IdentityKey, plaintext: &[u8]) -> Result<DirectMessage> {
         let sessions = self.peers.get_mut(peer).ok_or(CryptoError::NoSession)?;
-        let s = sessions.iter_mut().find(|s| s.ratchet.can_send()).ok_or(CryptoError::NoSession)?;
+        let s = sessions
+            .iter_mut()
+            .find(|s| s.ratchet.can_send())
+            .ok_or(CryptoError::NoSession)?;
         let msg = s.ratchet.encrypt(&pad(plaintext, PAD_BLOCK))?;
-        Ok(DirectMessage { prekey: s.pending_prekey.clone(), msg })
+        Ok(DirectMessage {
+            prekey: s.pending_prekey.clone(),
+            msg,
+        })
     }
 
     /// Decrypt a message from `from` (the server-authenticated sender, which
@@ -79,11 +94,17 @@ impl SessionStore {
                 }
             }
         }
-        let Some(h) = &m.prekey else { return Err(CryptoError::NoSession) };
+        let Some(h) = &m.prekey else {
+            return Err(CryptoError::NoSession);
+        };
         if &h.identity != from {
             return Err(CryptoError::BadSignature);
         }
-        if self.peers.get(from).is_some_and(|v| v.iter().any(|s| s.origin == Some(h.ephemeral))) {
+        if self
+            .peers
+            .get(from)
+            .is_some_and(|v| v.iter().any(|s| s.origin == Some(h.ephemeral)))
+        {
             // Session from this X3DH already exists and could not decrypt: replay.
             return Err(CryptoError::Duplicate);
         }
@@ -93,7 +114,14 @@ impl SessionStore {
         if let Some(id) = r.consumed_opk {
             prekeys.consume_one_time(id);
         }
-        self.insert(*from, Session { ratchet, pending_prekey: None, origin: Some(h.ephemeral) });
+        self.insert(
+            *from,
+            Session {
+                ratchet,
+                pending_prekey: None,
+                origin: Some(h.ephemeral),
+            },
+        );
         unpad(pt)
     }
 
@@ -114,7 +142,11 @@ mod tests {
 
     impl Party {
         fn new() -> Self {
-            Self { id: Identity::generate(), pre: PrekeyStore::new(0), sess: SessionStore::default() }
+            Self {
+                id: Identity::generate(),
+                pre: PrekeyStore::new(0),
+                sess: SessionStore::default(),
+            }
         }
         fn bundle(&mut self, with_otk: bool) -> PrekeyBundle {
             PrekeyBundle {

@@ -26,6 +26,12 @@ pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
 pub const AUTH_SIGN_CONTEXT: &[u8] = b"hearth-auth-v1";
+/// Signature context for browser (WebTransport) sessions, which have no TLS exporter.
+pub const AUTH_WEB_CONTEXT: &[u8] = b"hearth-web-auth-v1";
+/// HTTP/3 ALPN used by browsers for WebTransport.
+pub const WEB_ALPN: &[u8] = b"h3";
+/// Path of the WebTransport endpoint on the relay.
+pub const WEB_PATH: &str = "/hearth";
 
 /// Max size of a single control frame on the wire.
 pub const MAX_FRAME: usize = 256 * 1024;
@@ -81,15 +87,61 @@ pub enum ClientMsg {
         identity_x_sig: [u8; 64],
         signed_prekey: SignedPrekey,
     },
-    UploadOneTime { keys: Vec<OneTimePrekey> },
-    FetchBundle { req: u32, identity: IdentityKey },
+    UploadOneTime {
+        keys: Vec<OneTimePrekey>,
+    },
+    FetchBundle {
+        req: u32,
+        identity: IdentityKey,
+    },
     /// Fan-out an opaque E2E payload. The server queues it for offline recipients.
-    Send { req: u32, to: Vec<IdentityKey>, payload: Vec<u8> },
+    Send {
+        req: u32,
+        to: Vec<IdentityKey>,
+        payload: Vec<u8>,
+    },
     /// Acknowledge (and delete from the server queue) delivered messages.
-    Ack { ids: Vec<u64> },
-    JoinRoom { room: RoomId },
+    Ack {
+        ids: Vec<u64>,
+    },
+    JoinRoom {
+        room: RoomId,
+    },
     LeaveRoom,
-    Ping { t: u64 },
+    Ping {
+        t: u64,
+    },
+    /// Browser sessions only, first frame: ask for an authentication nonce.
+    Challenge,
+    /// Browser sessions only, answer to [`ServerMsg::Challenge`]. `sig` covers
+    /// [`web_auth_message`]: the relay's fresh nonce plus a binding to the relay the
+    /// browser actually authenticated, so a malicious relay cannot replay it elsewhere.
+    WebHello {
+        version: u16,
+        identity: IdentityKey,
+        binding: WebBinding,
+        #[serde(with = "BigArray")]
+        sig: [u8; 64],
+    },
+}
+
+/// What a browser knows about the relay it is talking to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WebBinding {
+    /// SHA-256 hashes of the certificates the browser was allowed to accept
+    /// (`serverCertificateHashes`).
+    CertHashes(Vec<[u8; 32]>),
+    /// Host name verified through the Web PKI.
+    Host(String),
+}
+
+/// Bytes signed by a browser client to authenticate a WebTransport session.
+pub fn web_auth_message(nonce: &[u8; 32], binding: &WebBinding) -> Vec<u8> {
+    let mut m = Vec::with_capacity(AUTH_WEB_CONTEXT.len() + 32 + 64);
+    m.extend_from_slice(AUTH_WEB_CONTEXT);
+    m.extend_from_slice(nonce);
+    m.extend_from_slice(&postcard::to_allocvec(binding).expect("binding encodes"));
+    m
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,17 +159,49 @@ pub enum ErrorCode {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerMsg {
-    Welcome { one_time_remaining: u32, has_bundle: bool },
-    Bundle { req: u32, bundle: Option<PrekeyBundle> },
-    Deliver { id: u64, from: IdentityKey, ts: u64, payload: Vec<u8> },
-    Sent { req: u32 },
-    Error { req: u32, code: ErrorCode },
-    OneTimeLow { remaining: u32 },
+    Welcome {
+        one_time_remaining: u32,
+        has_bundle: bool,
+    },
+    Bundle {
+        req: u32,
+        bundle: Option<PrekeyBundle>,
+    },
+    Deliver {
+        id: u64,
+        from: IdentityKey,
+        ts: u64,
+        payload: Vec<u8>,
+    },
+    Sent {
+        req: u32,
+    },
+    Error {
+        req: u32,
+        code: ErrorCode,
+    },
+    OneTimeLow {
+        remaining: u32,
+    },
     /// Current members of the room this connection joined (server view, untrusted).
-    RoomPeers { room: RoomId, peers: Vec<IdentityKey> },
-    Pong { t: u64 },
+    RoomPeers {
+        room: RoomId,
+        peers: Vec<IdentityKey>,
+    },
+    Pong {
+        t: u64,
+    },
     /// Another connection authenticated with the same identity.
     Replaced,
+    /// Fresh nonce for a browser session to sign.
+    Challenge {
+        nonce: [u8; 32],
+    },
+    /// Certificate hashes a browser can pin for its next connections (current and
+    /// upcoming short-lived certificates), sent after `Welcome`.
+    WebCerts {
+        hashes: Vec<[u8; 32]>,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -141,8 +225,8 @@ pub fn decode<'a, T: Deserialize<'a>>(b: &'a [u8]) -> Result<T, ProtoError> {
 }
 
 pub fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }

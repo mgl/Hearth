@@ -32,12 +32,16 @@ fn check(rc: c_int) -> Result<c_int> {
 /// Version of the linked libopus, e.g. "libopus 1.6.1".
 pub fn version() -> String {
     // SAFETY: static C string owned by libopus.
-    unsafe { CStr::from_ptr(ffi::opus_get_version_string()) }.to_string_lossy().into_owned()
+    unsafe { CStr::from_ptr(ffi::opus_get_version_string()) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Whether the packet carries in-band FEC (LBRR) for the previous frame.
 pub fn packet_has_lbrr(packet: &[u8]) -> bool {
-    let Ok(len) = i32::try_from(packet.len()) else { return false };
+    let Ok(len) = i32::try_from(packet.len()) else {
+        return false;
+    };
     // SAFETY: pointer/length describe a live slice; libopus only reads it.
     unsafe { ffi::opus_packet_has_lbrr(packet.as_ptr(), len) > 0 }
 }
@@ -68,7 +72,9 @@ impl Encoder {
         let frame = c_int::try_from(pcm.len()).map_err(|_| Error(ffi::OPUS_BAD_ARG))?;
         let max = i32::try_from(out.len()).map_err(|_| Error(ffi::OPUS_BAD_ARG))?;
         // SAFETY: input/output pointers and lengths come from live slices.
-        let n = unsafe { ffi::opus_encode_float(self.0.as_ptr(), pcm.as_ptr(), frame, out.as_mut_ptr(), max) };
+        let n = unsafe {
+            ffi::opus_encode_float(self.0.as_ptr(), pcm.as_ptr(), frame, out.as_mut_ptr(), max)
+        };
         check(n).map(|n| n as usize)
     }
 }
@@ -108,14 +114,31 @@ impl Decoder {
     /// Decode `packet` (or conceal a loss when `None`) into `out`, whose
     /// length is the frame size. `fec` decodes the LBRR copy of the previous
     /// frame carried by `packet`.
-    pub fn decode_float(&mut self, packet: Option<&[u8]>, out: &mut [f32], fec: bool) -> Result<usize> {
+    pub fn decode_float(
+        &mut self,
+        packet: Option<&[u8]>,
+        out: &mut [f32],
+        fec: bool,
+    ) -> Result<usize> {
         let frame = c_int::try_from(out.len()).map_err(|_| Error(ffi::OPUS_BAD_ARG))?;
         let (ptr, len) = match packet {
-            Some(p) => (p.as_ptr(), i32::try_from(p.len()).map_err(|_| Error(ffi::OPUS_BAD_ARG))?),
+            Some(p) => (
+                p.as_ptr(),
+                i32::try_from(p.len()).map_err(|_| Error(ffi::OPUS_BAD_ARG))?,
+            ),
             None => (std::ptr::null(), 0),
         };
         // SAFETY: input (or null for PLC) and output come from live slices.
-        let n = unsafe { ffi::opus_decode_float(self.0.as_ptr(), ptr, len, out.as_mut_ptr(), frame, fec as c_int) };
+        let n = unsafe {
+            ffi::opus_decode_float(
+                self.0.as_ptr(),
+                ptr,
+                len,
+                out.as_mut_ptr(),
+                frame,
+                fec as c_int,
+            )
+        };
         check(n).map(|n| n as usize)
     }
 
@@ -125,7 +148,13 @@ impl Decoder {
         let frame = i32::try_from(out.len()).map_err(|_| Error(ffi::OPUS_BAD_ARG))?;
         // SAFETY: `dred` was filled by opus_dred_parse; output is a live slice.
         let n = unsafe {
-            ffi::opus_decoder_dred_decode_float(self.0.as_ptr(), dred.0.as_ptr(), offset, out.as_mut_ptr(), frame)
+            ffi::opus_decoder_dred_decode_float(
+                self.0.as_ptr(),
+                dred.0.as_ptr(),
+                offset,
+                out.as_mut_ptr(),
+                frame,
+            )
         };
         check(n).map(|n| n as usize)
     }
@@ -156,12 +185,27 @@ impl DredDecoder {
     /// Parse the redundancy carried by `packet` into `dred`, decoding at most
     /// `max_samples` (48 kHz) of history. Returns how many samples before the
     /// packet are covered (0 when it carries none).
-    pub fn parse(&mut self, dred: &mut Dred, packet: &[u8], max_samples: i32, rate: i32) -> Result<i32> {
+    pub fn parse(
+        &mut self,
+        dred: &mut Dred,
+        packet: &[u8],
+        max_samples: i32,
+        rate: i32,
+    ) -> Result<i32> {
         let len = i32::try_from(packet.len()).map_err(|_| Error(ffi::OPUS_BAD_ARG))?;
         let mut end: c_int = 0;
         // SAFETY: all pointers are valid for the call; libopus only reads `packet`.
         let rc = unsafe {
-            ffi::opus_dred_parse(self.0.as_ptr(), dred.0.as_ptr(), packet.as_ptr(), len, max_samples, rate, &mut end, 0)
+            ffi::opus_dred_parse(
+                self.0.as_ptr(),
+                dred.0.as_ptr(),
+                packet.as_ptr(),
+                len,
+                max_samples,
+                rate,
+                &mut end,
+                0,
+            )
         };
         check(rc)
     }
@@ -210,7 +254,13 @@ mod tests {
                 let t = (t0 + i) as f32 / RATE as f32;
                 // harmonic-rich, amplitude-modulated tone (vowel-ish)
                 let env = 0.5 + 0.5 * (2.0 * std::f32::consts::PI * 3.0 * t).sin();
-                env * (0..6).map(|h| (2.0 * std::f32::consts::PI * 140.0 * (h + 1) as f32 * t).sin() / (h + 1) as f32).sum::<f32>() * 0.2
+                env * (0..6)
+                    .map(|h| {
+                        (2.0 * std::f32::consts::PI * 140.0 * (h + 1) as f32 * t).sin()
+                            / (h + 1) as f32
+                    })
+                    .sum::<f32>()
+                    * 0.2
             })
             .collect()
     }
@@ -230,7 +280,9 @@ mod tests {
         let mut packets = Vec::new();
         let mut out = [0u8; 1500];
         for i in 0..100 {
-            let n = enc.encode_float(&voice_like(FRAME, i * FRAME), &mut out).unwrap();
+            let n = enc
+                .encode_float(&voice_like(FRAME, i * FRAME), &mut out)
+                .unwrap();
             packets.push(out[..n].to_vec());
         }
         let mut dec = Decoder::new_mono(RATE).unwrap();
@@ -242,13 +294,25 @@ mod tests {
             dec.decode_float(Some(p), &mut pcm, false).unwrap();
         }
         // packets 90..94 lost; 94 arrives and must carry >= 80 ms of history
-        let covered = dred_dec.parse(&mut dred, &packets[94], 4 * FRAME as i32, RATE).unwrap();
-        assert!(covered >= 4 * FRAME as i32, "DRED covered only {covered} samples");
+        let covered = dred_dec
+            .parse(&mut dred, &packets[94], 4 * FRAME as i32, RATE)
+            .unwrap();
+        assert!(
+            covered >= 4 * FRAME as i32,
+            "DRED covered only {covered} samples"
+        );
         for k in (1..=4).rev() {
-            assert_eq!(dec.decode_dred(&dred, k * FRAME as i32, &mut pcm).unwrap(), FRAME);
+            assert_eq!(
+                dec.decode_dred(&dred, k * FRAME as i32, &mut pcm).unwrap(),
+                FRAME
+            );
             assert!(pcm.iter().all(|x| x.is_finite()));
         }
-        assert_eq!(dec.decode_float(Some(&packets[94]), &mut pcm, false).unwrap(), FRAME);
+        assert_eq!(
+            dec.decode_float(Some(&packets[94]), &mut pcm, false)
+                .unwrap(),
+            FRAME
+        );
         // PLC (neural at complexity >= 5) still works without any packet
         assert_eq!(dec.decode_float(None, &mut pcm, false).unwrap(), FRAME);
     }
@@ -269,7 +333,9 @@ mod tests {
         let mut out = [0u8; 1500];
         let packets: Vec<Vec<u8>> = (0..120)
             .map(|i| {
-                let n = enc.encode_float(&voice_like(FRAME, i * FRAME), &mut out).unwrap();
+                let n = enc
+                    .encode_float(&voice_like(FRAME, i * FRAME), &mut out)
+                    .unwrap();
                 out[..n].to_vec()
             })
             .collect();
@@ -286,7 +352,9 @@ mod tests {
                 reference.decode_float(Some(p), &mut refpcm, false).unwrap();
             }
             let gap = (next - lost.start) as i32;
-            let covered = dred_dec.parse(&mut dred, &packets[next], gap * FRAME as i32, RATE).unwrap();
+            let covered = dred_dec
+                .parse(&mut dred, &packets[next], gap * FRAME as i32, RATE)
+                .unwrap();
             let (mut got, mut want) = (0f32, 0f32);
             for i in lost.clone() {
                 let offset = (next - i) as i32 * FRAME as i32;
@@ -295,7 +363,9 @@ mod tests {
                 } else {
                     dec.decode_float(None, &mut pcm, false).unwrap();
                 }
-                reference.decode_float(Some(&packets[i]), &mut refpcm, false).unwrap();
+                reference
+                    .decode_float(Some(&packets[i]), &mut refpcm, false)
+                    .unwrap();
                 // energy of the second half of the burst, where PLC has faded
                 if i >= lost.start + 5 {
                     got += rms(&pcm);

@@ -1,8 +1,8 @@
 //! Thin, misuse-resistant wrappers over aws-lc-rs.
 
 use crate::{CryptoError, Result};
-use aws_lc_rs::{aead, agreement, digest, hkdf, hmac, rand};
 use aws_lc_rs::encoding::AsBigEndian;
+use aws_lc_rs::{aead, agreement, digest, hkdf, hmac, rand};
 use zeroize::Zeroize;
 
 pub const KEY_LEN: usize = 32;
@@ -55,7 +55,11 @@ impl Aead {
     /// Encrypts `buf` in place and appends the 16-byte tag.
     pub fn seal(&self, nonce: [u8; 12], aad: &[u8], buf: &mut Vec<u8>) {
         self.0
-            .seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(nonce), aead::Aad::from(aad), buf)
+            .seal_in_place_append_tag(
+                aead::Nonce::assume_unique_for_key(nonce),
+                aead::Aad::from(aad),
+                buf,
+            )
             .expect("AES-GCM seal");
     }
 
@@ -63,7 +67,11 @@ impl Aead {
     pub fn open(&self, nonce: [u8; 12], aad: &[u8], buf: &mut Vec<u8>) -> Result<()> {
         let len = self
             .0
-            .open_in_place(aead::Nonce::assume_unique_for_key(nonce), aead::Aad::from(aad), buf)
+            .open_in_place(
+                aead::Nonce::assume_unique_for_key(nonce),
+                aead::Aad::from(aad),
+                buf,
+            )
             .map_err(|_| CryptoError::Decrypt)?
             .len();
         buf.truncate(len);
@@ -125,12 +133,18 @@ impl XKeyPair {
     }
 
     fn from_private(sk: &agreement::PrivateKey) -> Self {
-        let secret: [u8; 32] = AsBigEndian::<aws_lc_rs::encoding::Curve25519SeedBin>::as_be_bytes(sk)
-            .expect("X25519 export")
+        let secret: [u8; 32] =
+            AsBigEndian::<aws_lc_rs::encoding::Curve25519SeedBin>::as_be_bytes(sk)
+                .expect("X25519 export")
+                .as_ref()
+                .try_into()
+                .expect("32 bytes");
+        let public: [u8; 32] = sk
+            .compute_public_key()
+            .expect("pubkey")
             .as_ref()
             .try_into()
-            .expect("32 bytes");
-        let public: [u8; 32] = sk.compute_public_key().expect("pubkey").as_ref().try_into().unwrap();
+            .unwrap();
         Self { secret, public }
     }
 
@@ -166,7 +180,10 @@ pub fn pad(data: &[u8], block: usize) -> Vec<u8> {
 }
 
 pub fn unpad(mut data: Vec<u8>) -> Result<Vec<u8>> {
-    let pos = data.iter().rposition(|&b| b != 0).ok_or(CryptoError::Malformed)?;
+    let pos = data
+        .iter()
+        .rposition(|&b| b != 0)
+        .ok_or(CryptoError::Malformed)?;
     if data[pos] != 0x80 {
         return Err(CryptoError::Malformed);
     }

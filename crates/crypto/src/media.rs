@@ -10,7 +10,12 @@ use std::collections::HashMap;
 
 fn derive(identity: &IdentityKey, epoch: u32, key: &[u8; 32]) -> Aead {
     let mut k = [0u8; 32];
-    hkdf(identity, key, &[b"hearth-media-v1".as_slice(), &epoch.to_be_bytes()].concat(), &mut k);
+    hkdf(
+        identity,
+        key,
+        &[b"hearth-media-v1".as_slice(), &epoch.to_be_bytes()].concat(),
+        &mut k,
+    );
     let a = Aead::new(&k);
     zeroize::Zeroize::zeroize(&mut k);
     a
@@ -32,19 +37,29 @@ pub struct MediaSender {
 
 impl MediaSender {
     pub fn new(me: &IdentityKey, epoch: u32, key: &[u8; 32]) -> Self {
-        Self { epoch, tag: sender_tag(me), aead: derive(me, epoch, key), counter: 0 }
+        Self {
+            epoch,
+            tag: sender_tag(me),
+            aead: derive(me, epoch, key),
+            counter: 0,
+        }
     }
 
     /// Seal one encoded audio frame into `out` (cleared first). Zero allocations
     /// when `out` has enough capacity.
     pub fn seal(&mut self, frame: &[u8], out: &mut Vec<u8>) {
         out.clear();
-        let h = MediaHeader { epoch: self.epoch, sender: self.tag, counter: self.counter };
+        let h = MediaHeader {
+            epoch: self.epoch,
+            sender: self.tag,
+            counter: self.counter,
+        };
         self.counter += 1;
         h.write(out);
         out.extend_from_slice(frame);
         let mut body = out.split_off(HEADER_LEN);
-        self.aead.seal(nonce(h.epoch, h.counter), &out[..HEADER_LEN], &mut body);
+        self.aead
+            .seal(nonce(h.epoch, h.counter), &out[..HEADER_LEN], &mut body);
         out.extend_from_slice(&body);
     }
 }
@@ -106,10 +121,13 @@ impl MediaReceiver {
     pub fn add_key(&mut self, sender: IdentityKey, epoch: u32, key: &[u8; 32]) {
         let tag = sender_tag(&sender);
         // keep the two most recent epochs for a smooth key transition
-        self.keys.retain(|(t, e), k| *t != tag || (k.identity == sender && e.wrapping_add(1) >= epoch));
         self.keys
-            .entry((tag, epoch))
-            .or_insert_with(|| RecvKey { identity: sender, aead: derive(&sender, epoch, key), window: ReplayWindow::default() });
+            .retain(|(t, e), k| *t != tag || (k.identity == sender && e.wrapping_add(1) >= epoch));
+        self.keys.entry((tag, epoch)).or_insert_with(|| RecvKey {
+            identity: sender,
+            aead: derive(&sender, epoch, key),
+            window: ReplayWindow::default(),
+        });
     }
 
     pub fn remove_sender(&mut self, sender: &IdentityKey) {
@@ -122,13 +140,21 @@ impl MediaReceiver {
 
     pub fn open(&mut self, pkt: &[u8]) -> Result<OpenedFrame> {
         let (h, aad, ct) = MediaHeader::parse(pkt).map_err(|_| CryptoError::Malformed)?;
-        let k = self.keys.get_mut(&(h.sender, h.epoch)).ok_or(CryptoError::NoSession)?;
+        let k = self
+            .keys
+            .get_mut(&(h.sender, h.epoch))
+            .ok_or(CryptoError::NoSession)?;
         if !k.window.check(h.counter) {
             return Err(CryptoError::Duplicate);
         }
         let payload = k.aead.open_to_vec(nonce(h.epoch, h.counter), aad, ct)?;
         k.window.mark(h.counter);
-        Ok(OpenedFrame { sender: k.identity, epoch: h.epoch, counter: h.counter, payload })
+        Ok(OpenedFrame {
+            sender: k.identity,
+            epoch: h.epoch,
+            counter: h.counter,
+            payload,
+        })
     }
 }
 
@@ -164,8 +190,15 @@ mod tests {
         rx.add_key(me, 2, &key2);
         tx2.seal(b"epoch2", &mut out);
         assert_eq!(rx.open(&out).unwrap().payload, b"epoch2");
-        assert_eq!(rx.open(&pkts[198]).unwrap().epoch, 1, "previous epoch still accepted");
+        assert_eq!(
+            rx.open(&pkts[198]).unwrap().epoch,
+            1,
+            "previous epoch still accepted"
+        );
         rx.add_key(me, 3, &key2);
-        assert!(rx.open(&pkts[197]).is_err(), "epoch 1 dropped after epoch 3");
+        assert!(
+            rx.open(&pkts[197]).is_err(),
+            "epoch 1 dropped after epoch 3"
+        );
     }
 }

@@ -10,7 +10,12 @@ pub struct TokenBucket {
 
 impl TokenBucket {
     pub fn new(rate: f64, burst: f64) -> Self {
-        Self { tokens: burst, rate, burst, last: Instant::now() }
+        Self {
+            tokens: burst,
+            rate,
+            burst,
+            last: Instant::now(),
+        }
     }
 
     pub fn take(&mut self, cost: f64) -> bool {

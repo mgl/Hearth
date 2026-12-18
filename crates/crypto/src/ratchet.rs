@@ -122,7 +122,11 @@ impl Ratchet {
         let cks = self.cks.as_ref().ok_or(CryptoError::NoSession)?;
         let (next, mut mk) = kdf_ck(cks);
         self.cks = Some(next);
-        let header = Header { dh: self.dhs.public, pn: self.pn, n: self.ns };
+        let header = Header {
+            dh: self.dhs.public,
+            pn: self.pn,
+            n: self.ns,
+        };
         self.ns = self.ns.checked_add(1).ok_or(CryptoError::Internal)?;
         let aad = [self.ad.as_slice(), &header.bytes()].concat();
         let ciphertext = seal_with_message_key(&mk, &aad, plaintext);
@@ -140,7 +144,11 @@ impl Ratchet {
     fn decrypt_inner(&mut self, msg: &RatchetMessage) -> Result<Vec<u8>> {
         let h = &msg.header;
         let aad = [self.ad.as_slice(), &h.bytes()].concat();
-        if let Some(pos) = self.skipped.iter().position(|(dh, n, _)| dh == &h.dh && *n == h.n) {
+        if let Some(pos) = self
+            .skipped
+            .iter()
+            .position(|(dh, n, _)| dh == &h.dh && *n == h.n)
+        {
             let (_, _, mut mk) = self.skipped.remove(pos).unwrap();
             let r = open_with_message_key(&mk, &aad, &msg.ciphertext);
             mk.zeroize();
@@ -164,7 +172,9 @@ impl Ratchet {
     }
 
     fn skip(&mut self, until: u32) -> Result<()> {
-        let Some(mut ck) = self.ckr else { return Ok(()) };
+        let Some(mut ck) = self.ckr else {
+            return Ok(());
+        };
         if until <= self.nr {
             return Ok(());
         }

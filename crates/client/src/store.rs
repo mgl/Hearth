@@ -152,10 +152,12 @@ pub struct Storage {
 }
 
 fn argon2_key(pass: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>> {
-    let params = argon2::Params::new(64 * 1024, 3, 1, Some(32)).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let params =
+        argon2::Params::new(64 * 1024, 3, 1, Some(32)).map_err(|e| anyhow::anyhow!("{e}"))?;
     let a = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
     let mut k = Zeroizing::new([0u8; 32]);
-    a.hash_password_into(pass.as_bytes(), salt, k.as_mut()).map_err(|e| anyhow::anyhow!("{e}"))?;
+    a.hash_password_into(pass.as_bytes(), salt, k.as_mut())
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(k)
 }
 
@@ -194,9 +196,12 @@ impl Storage {
             let nonce: [u8; 12] = bytes[22..34].try_into().unwrap();
             let key = match (kdf, passphrase) {
                 (1, Some(p)) => argon2_key(p, &salt)?,
-                (1, None) => bail!("this profile is protected by a passphrase (set HEARTH_PASSPHRASE)"),
+                (1, None) => {
+                    bail!("this profile is protected by a passphrase (set HEARTH_PASSPHRASE)")
+                }
                 (0, _) => {
-                    let k = std::fs::read(dir.join("state.key")).context("missing key file state.key")?;
+                    let k = std::fs::read(dir.join("state.key"))
+                        .context("missing key file state.key")?;
                     Zeroizing::new(k.as_slice().try_into().context("bad key file")?)
                 }
                 _ => bail!("unknown key derivation"),
@@ -208,7 +213,16 @@ impl Storage {
             );
             let mut st: State = postcard::from_bytes(&pt).context("decode state")?;
             st.seen_set = st.seen.iter().copied().collect();
-            Ok((Storage { dir: dir.to_path_buf(), key, kdf, salt, _lock: lock }, st))
+            Ok((
+                Storage {
+                    dir: dir.to_path_buf(),
+                    key,
+                    kdf,
+                    salt,
+                    _lock: lock,
+                },
+                st,
+            ))
         } else {
             let salt = random::<16>();
             let (key, kdf) = match passphrase {
@@ -221,7 +235,13 @@ impl Storage {
             };
             let identity = hearth_crypto::Identity::generate().to_secret();
             let st = State::new(identity, now);
-            let s = Storage { dir: dir.to_path_buf(), key, kdf, salt, _lock: lock };
+            let s = Storage {
+                dir: dir.to_path_buf(),
+                key,
+                kdf,
+                salt,
+                _lock: lock,
+            };
             s.save_blocking(&s.encrypt(&st)?)?;
             Ok((s, st))
         }
@@ -260,7 +280,10 @@ mod tests {
         let (s, mut st) = Storage::open(&dir, None, 0).unwrap();
         st.display_name = "alice".into();
         s.save_blocking(&s.encrypt(&st).unwrap()).unwrap();
-        assert!(Storage::open(&dir, None, 0).is_err(), "second instance must be refused");
+        assert!(
+            Storage::open(&dir, None, 0).is_err(),
+            "second instance must be refused"
+        );
         drop(s);
         let (_s, st2) = Storage::open(&dir, None, 0).unwrap();
         assert_eq!(st2.display_name, "alice");

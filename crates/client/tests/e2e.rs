@@ -20,12 +20,23 @@ fn tmp() -> PathBuf {
 fn rand_u64() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u64(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64);
+    h.write_u64(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64,
+    );
     h.finish()
 }
 
 fn start(server: &str, dir: PathBuf) -> Peer {
-    let h = start_in_runtime(ClientConfig { server: server.into(), data_dir: dir.clone(), passphrase: None, audio: false }).unwrap();
+    let h = start_in_runtime(ClientConfig {
+        server: server.into(),
+        data_dir: dir.clone(),
+        passphrase: None,
+        audio: false,
+    })
+    .unwrap();
     Peer { h, dir }
 }
 
@@ -38,11 +49,16 @@ async fn wait<T>(p: &Peer, what: &str, mut f: impl FnMut(&Event) -> Option<T>) -
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(15), fut).await.unwrap_or_else(|_| panic!("timeout waiting for {what}"))
+    tokio::time::timeout(Duration::from_secs(15), fut)
+        .await
+        .unwrap_or_else(|_| panic!("timeout waiting for {what}"))
 }
 
 async fn connected(p: &Peer) {
-    wait(p, "connection", |e| matches!(e, Event::Connection(ConnState::Connected { .. })).then_some(())).await;
+    wait(p, "connection", |e| {
+        matches!(e, Event::Connection(ConnState::Connected { .. })).then_some(())
+    })
+    .await;
 }
 
 async fn text(p: &Peer, body: &str) -> MessageView {
@@ -55,10 +71,16 @@ async fn text(p: &Peer, body: &str) -> MessageView {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn full_scenario() {
-    let _ = tracing_subscriber::fmt().with_env_filter("hearth=debug").with_test_writer().try_init();
-    let server = hearth_server::start(hearth_server::Config { listen: "127.0.0.1:0".parse().unwrap(), ..Default::default() })
-        .await
-        .unwrap();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("hearth=debug")
+        .with_test_writer()
+        .try_init();
+    let server = hearth_server::start(hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
     let addr = server.addr.to_string();
 
     let a = start(&addr, tmp());
@@ -70,32 +92,77 @@ async fn full_scenario() {
 
     // ---- 1:1 text, both directions, profile exchange
     a.h.send(Command::SetDisplayName("Alice".into()));
-    a.h.send(Command::AddContact { id: b.h.me, name: "Bob".into() });
-    a.h.send(Command::SendText { conv: ConvId::Direct(b.h.me), channel: None, body: "salut bob".into() });
+    a.h.send(Command::AddContact {
+        id: b.h.me,
+        name: "Bob".into(),
+    });
+    a.h.send(Command::SendText {
+        conv: ConvId::Direct(b.h.me),
+        channel: None,
+        body: "salut bob".into(),
+    });
     let m = text(&b, "salut bob").await;
     assert_eq!(m.from, a.h.me);
-    wait(&a, "sent status", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, .. }).then_some(())).await;
-    b.h.send(Command::AddContact { id: a.h.me, name: "Alice".into() });
-    b.h.send(Command::SendText { conv: ConvId::Direct(a.h.me), channel: None, body: "salut alice".into() });
+    wait(&a, "sent status", |e| {
+        matches!(
+            e,
+            Event::MessageStatus {
+                status: MessageStatus::Sent,
+                ..
+            }
+        )
+        .then_some(())
+    })
+    .await;
+    b.h.send(Command::AddContact {
+        id: a.h.me,
+        name: "Alice".into(),
+    });
+    b.h.send(Command::SendText {
+        conv: ConvId::Direct(a.h.me),
+        channel: None,
+        body: "salut alice".into(),
+    });
     text(&a, "salut alice").await;
     for i in 0..20 {
-        a.h.send(Command::SendText { conv: ConvId::Direct(b.h.me), channel: None, body: format!("burst {i}") });
+        a.h.send(Command::SendText {
+            conv: ConvId::Direct(b.h.me),
+            channel: None,
+            body: format!("burst {i}"),
+        });
     }
     text(&b, "burst 19").await;
 
     // ---- group creation and messaging
-    a.h.send(Command::AddContact { id: c.h.me, name: "Carol".into() });
-    a.h.send(Command::CreateGroup { name: "Équipe".into(), members: vec![b.h.me, c.h.me] });
+    a.h.send(Command::AddContact {
+        id: c.h.me,
+        name: "Carol".into(),
+    });
+    a.h.send(Command::CreateGroup {
+        name: "Équipe".into(),
+        members: vec![b.h.me, c.h.me],
+    });
     let g = wait(&b, "group invite", |e| match e {
         Event::Group(g) if g.name == "Équipe" => Some(g.id),
         _ => None,
     })
     .await;
-    wait(&c, "group invite", |e| matches!(e, Event::Group(gv) if gv.id == g).then_some(())).await;
-    a.h.send(Command::SendText { conv: ConvId::Group(g), channel: None, body: "bienvenue".into() });
+    wait(&c, "group invite", |e| {
+        matches!(e, Event::Group(gv) if gv.id == g).then_some(())
+    })
+    .await;
+    a.h.send(Command::SendText {
+        conv: ConvId::Group(g),
+        channel: None,
+        body: "bienvenue".into(),
+    });
     text(&b, "bienvenue").await;
     text(&c, "bienvenue").await;
-    c.h.send(Command::SendText { conv: ConvId::Group(g), channel: None, body: "merci de c".into() });
+    c.h.send(Command::SendText {
+        conv: ConvId::Group(g),
+        channel: None,
+        body: "merci de c".into(),
+    });
     text(&a, "merci de c").await;
     text(&b, "merci de c").await;
 
@@ -107,12 +174,20 @@ async fn full_scenario() {
     d.h.send(Command::Shutdown);
     tokio::time::sleep(Duration::from_millis(500)).await;
     drop(d);
-    a.h.send(Command::SendText { conv: ConvId::Direct(d_id), channel: None, body: "tu étais hors ligne".into() });
+    a.h.send(Command::SendText {
+        conv: ConvId::Direct(d_id),
+        channel: None,
+        body: "tu étais hors ligne".into(),
+    });
     wait(&a, "queued on server", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, conv: ConvId::Direct(x), .. } if *x == d_id).then_some(())).await;
     let d = start(&addr, d_dir.clone());
     assert_eq!(d.h.me, d_id, "identity persisted");
     text(&d, "tu étais hors ligne").await;
-    d.h.send(Command::SendText { conv: ConvId::Direct(a.h.me), channel: None, body: "bien reçu".into() });
+    d.h.send(Command::SendText {
+        conv: ConvId::Direct(a.h.me),
+        channel: None,
+        body: "bien reçu".into(),
+    });
     text(&a, "bien reçu").await;
     // restart again: ratchet state must survive
     d.h.send(Command::Shutdown);
@@ -120,7 +195,11 @@ async fn full_scenario() {
     drop(d);
     let d = start(&addr, d_dir.clone());
     connected(&d).await;
-    a.h.send(Command::SendText { conv: ConvId::Direct(d_id), channel: None, body: "après redémarrage".into() });
+    a.h.send(Command::SendText {
+        conv: ConvId::Direct(d_id),
+        channel: None,
+        body: "après redémarrage".into(),
+    });
     text(&d, "après redémarrage").await;
 
     // ---- 1:1 call with E2E media
@@ -153,13 +232,20 @@ async fn full_scenario() {
     assert!(sa.received >= 40, "A received {sa:?}");
     assert_eq!(sb.rejected, 0);
     b.h.send(Command::LeaveCall);
-    wait(&a, "call ended", |e| matches!(e, Event::Call(None)).then_some(())).await;
+    wait(&a, "call ended", |e| {
+        matches!(e, Event::Call(None)).then_some(())
+    })
+    .await;
 
     // ---- group voice: 3 participants
     for p in [&a, &b, &c] {
         p.h.send(Command::JoinVoice(g));
     }
-    for (p, others) in [(&a, [b.h.me, c.h.me]), (&b, [a.h.me, c.h.me]), (&c, [a.h.me, b.h.me])] {
+    for (p, others) in [
+        (&a, [b.h.me, c.h.me]),
+        (&b, [a.h.me, c.h.me]),
+        (&c, [a.h.me, b.h.me]),
+    ] {
         wait(p, "voice keys", |e| match e {
             Event::Call(Some(cv)) if others.iter().all(|o| cv.participants.contains(o)) => Some(()),
             _ => None,
@@ -180,17 +266,37 @@ async fn full_scenario() {
     }
 
     // ---- member removal: C must not read new messages
-    a.h.send(Command::RemoveGroupMember { group: g, member: c.h.me });
-    wait(&c, "removed", |e| matches!(e, Event::GroupRemoved(x) if *x == g).then_some(())).await;
-    wait(&b, "membership update", |e| matches!(e, Event::Group(gv) if gv.id == g && gv.members.len() == 2).then_some(())).await;
-    a.h.send(Command::SendText { conv: ConvId::Group(g), channel: None, body: "sans carol".into() });
+    a.h.send(Command::RemoveGroupMember {
+        group: g,
+        member: c.h.me,
+    });
+    wait(&c, "removed", |e| {
+        matches!(e, Event::GroupRemoved(x) if *x == g).then_some(())
+    })
+    .await;
+    wait(&b, "membership update", |e| {
+        matches!(e, Event::Group(gv) if gv.id == g && gv.members.len() == 2).then_some(())
+    })
+    .await;
+    a.h.send(Command::SendText {
+        conv: ConvId::Group(g),
+        channel: None,
+        body: "sans carol".into(),
+    });
     text(&b, "sans carol").await;
-    b.h.send(Command::SendText { conv: ConvId::Group(g), channel: None, body: "toujours sans carol".into() });
+    b.h.send(Command::SendText {
+        conv: ConvId::Group(g),
+        channel: None,
+        body: "toujours sans carol".into(),
+    });
     text(&a, "toujours sans carol").await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     while let Ok(e) = c.h.events.try_recv() {
         if let Event::Message(m) = e {
-            assert!(!m.body.contains("sans carol"), "removed member decrypted a message");
+            assert!(
+                !m.body.contains("sans carol"),
+                "removed member decrypted a message"
+            );
         }
     }
 
