@@ -10,7 +10,6 @@ license = "Apache-2.0"
 [workspace.dependencies]
 hearth-proto = { path = "crates/proto" }
 hearth-crypto = { path = "crates/crypto" }
-hearth-client = { path = "crates/client" }
 
 aws-lc-rs = "1.20"
 serde = { version = "1", features = ["derive"] }

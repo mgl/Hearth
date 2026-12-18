@@ -1,0 +1,1108 @@
+//! The client core: a single-threaded actor owning all state. Every input
+//! (UI command, server message, timer) is processed sequentially, which makes
+//! ratchet updates trivially race-free. Nothing here ever blocks the UI.
+
+use crate::api::*;
+use crate::audio::AudioEngine;
+use crate::content::*;
+use crate::media::MediaShared;
+use crate::net::{Net, NetEvent};
+use crate::store::*;
+use hearth_crypto::Identity;
+use hearth_crypto::media::MediaSender;
+use hearth_crypto::prims::{random, sha256};
+use hearth_crypto::safety::safety_number;
+use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
+use hearth_crypto::{CryptoError, identity_to_string};
+use hearth_proto::*;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+
+const MAX_BODY: usize = 8000;
+const RING_TIMEOUT: Duration = Duration::from_secs(45);
+const EPHEMERAL_TTL_MS: u64 = 60_000;
+const SNAPSHOT_HISTORY: usize = 500;
+const PENDING_GROUP_MAX: usize = 1000;
+const MIN_ONE_TIME: u32 = 40;
+const ONE_TIME_BATCH: usize = 100;
+
+pub enum Internal {
+    Bundle(IdentityKey, Option<PrekeyBundle>),
+}
+
+struct Call {
+    room: RoomId,
+    conv: ConvId,
+    phase: CallPhase,
+    allowed: BTreeSet<IdentityKey>,
+    in_room: BTreeSet<IdentityKey>,
+    keyed: BTreeSet<IdentityKey>,
+    epoch: u32,
+    muted: bool,
+    deafened: bool,
+    audio: Option<AudioEngine>,
+    audio_error: Option<String>,
+    started: Instant,
+    peer_seen: bool,
+}
+
+pub struct Engine {
+    pub st: State,
+    pub storage: Storage,
+    pub id: Arc<Identity>,
+    pub net: Arc<Net>,
+    pub media: Arc<MediaShared>,
+    pub events: async_channel::Sender<Event>,
+    pub internal_tx: mpsc::UnboundedSender<Internal>,
+    pub audio_enabled: bool,
+    pub server_key: String,
+    dirty: bool,
+    to_ack: Vec<u64>,
+    inflight: HashSet<IdentityKey>,
+    call: Option<Call>,
+    ringing: HashMap<RoomId, (IdentityKey, Instant)>,
+    voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
+    connected: bool,
+}
+
+fn clean(s: &str, max: usize, multiline: bool) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || (multiline && (*c == '\n' || *c == '\t')))
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn short(id: &IdentityKey) -> String {
+    identity_to_string(id).chars().take(8).collect()
+}
+
+pub fn voice_room(g: &GroupState) -> RoomId {
+    sha256(&[b"hearth-voice-room-v1", &g.secret, &g.id])[..16].try_into().unwrap()
+}
+
+impl Engine {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        st: State,
+        storage: Storage,
+        id: Arc<Identity>,
+        net: Arc<Net>,
+        media: Arc<MediaShared>,
+        events: async_channel::Sender<Event>,
+        internal_tx: mpsc::UnboundedSender<Internal>,
+        audio_enabled: bool,
+        server_key: String,
+    ) -> Self {
+        Self {
+            st,
+            storage,
+            id,
+            net,
+            media,
+            events,
+            internal_tx,
+            audio_enabled,
+            server_key,
+            dirty: false,
+            to_ack: Vec::new(),
+            inflight: HashSet::new(),
+            call: None,
+            ringing: HashMap::new(),
+            voice: HashMap::new(),
+            connected: false,
+        }
+    }
+
+    fn me(&self) -> IdentityKey {
+        self.id.public
+    }
+
+    fn emit(&self, e: Event) {
+        let _ = self.events.try_send(e);
+    }
+
+    fn error(&self, s: impl Into<String>) {
+        self.emit(Event::Error(s.into()));
+    }
+
+    pub async fn run(
+        mut self,
+        mut cmds: mpsc::UnboundedReceiver<Command>,
+        mut net_rx: mpsc::UnboundedReceiver<NetEvent>,
+        mut internal_rx: mpsc::UnboundedReceiver<Internal>,
+    ) {
+        self.emit(Event::Ready(Box::new(self.snapshot())));
+        let mut flush = tokio::time::interval(Duration::from_millis(150));
+        flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut maint = tokio::time::interval(Duration::from_secs(15));
+        maint.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                c = cmds.recv() => match c {
+                    Some(Command::Shutdown) | None => break,
+                    Some(c) => self.command(c),
+                },
+                Some(e) = net_rx.recv() => self.net_event(e),
+                Some(i) = internal_rx.recv() => self.internal(i),
+                _ = flush.tick() => self.flush(),
+                _ = maint.tick() => self.maintenance(),
+            }
+        }
+        self.leave_call();
+        self.dirty = true;
+        self.flush();
+        self.net.shutdown();
+    }
+
+    // ---------------------------------------------------------------- views
+
+    fn contact_view(&self, id: &IdentityKey) -> Option<ContactView> {
+        let c = self.st.contacts.get(id)?;
+        Some(ContactView {
+            id: *id,
+            name: c.name.clone(),
+            announced_name: c.announced.clone(),
+            accepted: c.accepted,
+            unread: c.unread,
+            safety_number: safety_number(&self.me(), id),
+        })
+    }
+
+    fn group_view(&self, g: &GroupId) -> Option<GroupView> {
+        let gr = self.st.groups.get(g)?;
+        Some(GroupView {
+            id: *g,
+            name: gr.state.name.clone(),
+            admin: gr.state.admin,
+            members: gr.state.members.clone(),
+            channels: gr.state.channels.clone(),
+            unread: gr.unread,
+            voice: self.voice.get(g).map(|v| v.iter().copied().collect()).unwrap_or_default(),
+        })
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            me: self.me(),
+            display_name: self.st.display_name.clone(),
+            contacts: self.st.contacts.keys().filter_map(|k| self.contact_view(k)).collect(),
+            groups: self.st.groups.keys().filter_map(|g| self.group_view(g)).collect(),
+            history: self
+                .st
+                .history
+                .iter()
+                .map(|(c, h)| (*c, h.iter().rev().take(SNAPSHOT_HISTORY).rev().cloned().collect()))
+                .collect(),
+        }
+    }
+
+    fn emit_contact(&self, id: &IdentityKey) {
+        if let Some(v) = self.contact_view(id) {
+            self.emit(Event::Contact(v));
+        }
+    }
+
+    fn emit_group(&self, g: &GroupId) {
+        if let Some(v) = self.group_view(g) {
+            self.emit(Event::Group(v));
+        }
+    }
+
+    fn emit_call(&self) {
+        let v = self.call.as_ref().map(|c| CallView {
+            room: c.room,
+            conv: c.conv,
+            phase: c.phase.clone(),
+            participants: c.keyed.iter().copied().collect(),
+            muted: c.muted,
+            deafened: c.deafened,
+            audio_error: c.audio_error.clone(),
+        });
+        self.emit(Event::Call(v));
+    }
+
+    // ---------------------------------------------------------- persistence
+
+    fn flush(&mut self) {
+        if self.dirty {
+            match self.storage.encrypt(&self.st) {
+                Ok(bytes) => {
+                    let r = tokio::task::block_in_place(|| self.storage.save_blocking(&bytes));
+                    if let Err(e) = r {
+                        self.error(format!("Échec de sauvegarde : {e:#}"));
+                        return; // do not ack what we could not persist
+                    }
+                    self.dirty = false;
+                }
+                Err(e) => {
+                    self.error(format!("Échec de sauvegarde : {e:#}"));
+                    return;
+                }
+            }
+        }
+        // Ack only after the state that consumed the messages is on disk:
+        // a crash can never lose a message nor desynchronise a ratchet.
+        if !self.to_ack.is_empty() && self.net.send(ClientMsg::Ack { ids: self.to_ack.clone() }) {
+            self.to_ack.clear();
+        }
+    }
+
+    fn maintenance(&mut self) {
+        let now = now_millis();
+        // drop stale real-time signalling
+        let before = self.st.outbox.len();
+        self.st.outbox.retain(|o| !o.ephemeral || now.saturating_sub(o.created) < EPHEMERAL_TTL_MS);
+        for q in self.st.pending_plain.values_mut() {
+            q.retain(|p| !is_ephemeral(&p.content) || now.saturating_sub(p.created) < EPHEMERAL_TTL_MS);
+        }
+        self.st.pending_plain.retain(|_, q| !q.is_empty());
+        if before != self.st.outbox.len() {
+            self.dirty = true;
+        }
+        // ringing timeouts
+        let expired: Vec<RoomId> =
+            self.ringing.iter().filter(|(_, (_, t))| t.elapsed() > RING_TIMEOUT).map(|(r, _)| *r).collect();
+        for r in expired {
+            self.ringing.remove(&r);
+            self.emit(Event::IncomingCallCancelled { room: r });
+        }
+        if let Some(c) = &self.call {
+            if c.phase == CallPhase::Outgoing && !c.peer_seen && c.started.elapsed() > RING_TIMEOUT {
+                self.emit(Event::Notice("Pas de réponse.".into()));
+                self.leave_call();
+            }
+        }
+        if self.connected {
+            // retry sessions that are still waiting for a prekey bundle
+            let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
+            for p in waiting {
+                self.request_bundle(p);
+            }
+            if self.st.prekeys.needs_rotation(now) {
+                self.st.prekeys.rotate_signed(now);
+                self.publish_bundle();
+            }
+            self.resend_outbox();
+        }
+    }
+
+    // -------------------------------------------------------------- network
+
+    fn net_event(&mut self, e: NetEvent) {
+        match e {
+            NetEvent::Connecting { attempt } => self.emit(Event::Connection(ConnState::Connecting { attempt })),
+            NetEvent::Offline { retry_in_ms, reason } => {
+                self.connected = false;
+                self.inflight.clear();
+                self.emit(Event::Connection(ConnState::Offline { retry_in_ms, reason }));
+            }
+            NetEvent::Rtt(rtt_ms) => self.emit(Event::Connection(ConnState::Connected { rtt_ms })),
+            NetEvent::PinLearned(fp) => {
+                self.st.server_pins.insert(self.server_key.clone(), fp);
+                self.dirty = true;
+            }
+            NetEvent::Connected { one_time_remaining, has_bundle } => {
+                self.connected = true;
+                if !has_bundle {
+                    // fresh server (or it lost its state): our old one-time keys are gone
+                    self.st.prekeys.clear_one_time();
+                }
+                self.publish_bundle();
+                if one_time_remaining < MIN_ONE_TIME || !has_bundle {
+                    self.upload_one_time();
+                }
+                self.resend_outbox();
+                let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
+                for p in waiting {
+                    self.request_bundle(p);
+                }
+                if let Some(c) = &self.call {
+                    self.net.send(ClientMsg::JoinRoom { room: c.room });
+                }
+            }
+            NetEvent::Msg(m) => self.server_msg(m),
+        }
+    }
+
+    fn publish_bundle(&mut self) {
+        let spk = self.st.prekeys.signed_prekey(&self.id);
+        self.net.send(ClientMsg::PublishBundle {
+            identity_x: self.id.x.public,
+            identity_x_sig: self.id.x_sig,
+            signed_prekey: spk,
+        });
+        self.dirty = true;
+    }
+
+    fn upload_one_time(&mut self) {
+        let keys = self.st.prekeys.generate_one_time(ONE_TIME_BATCH);
+        // persist the secrets before the public halves can be handed out
+        self.dirty = true;
+        self.flush();
+        self.net.send(ClientMsg::UploadOneTime { keys });
+    }
+
+    fn resend_outbox(&mut self) {
+        for o in &self.st.outbox {
+            if !self.net.send(ClientMsg::Send { req: o.req, to: o.to.clone(), payload: o.payload.clone() }) {
+                break;
+            }
+        }
+    }
+
+    fn server_msg(&mut self, m: ServerMsg) {
+        match m {
+            ServerMsg::Deliver { id, from, ts, payload } => {
+                self.to_ack.push(id);
+                self.dirty = true;
+                self.deliver(from, ts, &payload);
+            }
+            ServerMsg::Sent { req } => {
+                if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
+                    let o = self.st.outbox.remove(pos).unwrap();
+                    self.dirty = true;
+                    if let Some((conv, id)) = o.msg {
+                        self.set_status(conv, id, MessageStatus::Sent);
+                    }
+                }
+            }
+            ServerMsg::Error { req, code } => {
+                if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
+                    match code {
+                        ErrorCode::RateLimited => {} // retried by maintenance
+                        _ => {
+                            self.st.outbox.remove(pos);
+                            self.dirty = true;
+                            self.error(format!("Message refusé par le serveur ({code:?})"));
+                        }
+                    }
+                } else if code == ErrorCode::RoomFull {
+                    self.error("Le salon vocal est plein.");
+                    self.leave_call();
+                }
+            }
+            ServerMsg::OneTimeLow { .. } => self.upload_one_time(),
+            ServerMsg::RoomPeers { room, peers } => self.room_peers(room, peers),
+            ServerMsg::Welcome { .. } | ServerMsg::Bundle { .. } | ServerMsg::Pong { .. } | ServerMsg::Replaced => {}
+        }
+    }
+
+    fn set_status(&mut self, conv: ConvId, id: MsgId, status: MessageStatus) {
+        if let Some(h) = self.st.history.get_mut(&conv) {
+            if let Some(m) = h.iter_mut().rev().find(|m| m.id == id) {
+                m.status = status;
+            }
+        }
+        self.emit(Event::MessageStatus { conv, id, status });
+    }
+
+    fn internal(&mut self, i: Internal) {
+        match i {
+            Internal::Bundle(peer, bundle) => {
+                self.inflight.remove(&peer);
+                match bundle {
+                    Some(b) if b.identity == peer => match self.st.sessions.start(&self.id, &b) {
+                        Ok(()) => {
+                            self.dirty = true;
+                            let q = self.st.pending_plain.remove(&peer).unwrap_or_default();
+                            for p in q {
+                                self.send_direct(peer, p.content, p.msg);
+                            }
+                        }
+                        Err(e) => self.error(format!("Clés invalides pour {} : {e}", short(&peer))),
+                    },
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn request_bundle(&mut self, peer: IdentityKey) {
+        if !self.connected || !self.inflight.insert(peer) {
+            return;
+        }
+        let req = self.st.alloc_req();
+        let (net, tx) = (self.net.clone(), self.internal_tx.clone());
+        tokio::spawn(async move {
+            let r = net
+                .request(req, ClientMsg::FetchBundle { req, identity: peer }, Duration::from_secs(8))
+                .await;
+            let bundle = match r {
+                Some(ServerMsg::Bundle { bundle, .. }) => bundle,
+                _ => None,
+            };
+            let _ = tx.send(Internal::Bundle(peer, bundle));
+        });
+    }
+
+    // --------------------------------------------------------------- sending
+
+    fn enqueue(&mut self, to: Vec<IdentityKey>, env: &Envelope, msg: Option<(ConvId, MsgId)>, ephemeral: bool) {
+        let Ok(payload) = encode(env) else { return };
+        if payload.len() > MAX_PAYLOAD {
+            self.error("Message trop volumineux.");
+            return;
+        }
+        let req = self.st.alloc_req();
+        self.net.send(ClientMsg::Send { req, to: to.clone(), payload: payload.clone() });
+        self.st.outbox.push_back(OutboxItem { req, to, payload, msg, created: now_millis(), ephemeral });
+        self.dirty = true;
+    }
+
+    fn send_direct(&mut self, peer: IdentityKey, content: DirectContent, msg: Option<(ConvId, MsgId)>) {
+        if peer == self.me() {
+            return;
+        }
+        let ephemeral = is_ephemeral(&content);
+        if self.st.sessions.has_session(&peer) {
+            let Ok(plain) = encode(&content) else { return };
+            match self.st.sessions.encrypt(&peer, &plain) {
+                Ok(dm) => self.enqueue(vec![peer], &Envelope::Direct(dm), msg, ephemeral),
+                Err(e) => self.error(format!("Chiffrement impossible : {e}")),
+            }
+        } else {
+            self.st
+                .pending_plain
+                .entry(peer)
+                .or_default()
+                .push_back(PendingPlain { content, created: now_millis(), msg });
+            self.dirty = true;
+            self.request_bundle(peer);
+        }
+    }
+
+    fn ensure_contact(&mut self, id: IdentityKey, accepted: bool) {
+        if id == self.me() {
+            return;
+        }
+        let c = self.st.contacts.entry(id).or_insert_with(|| Contact {
+            name: short(&id),
+            announced: None,
+            accepted,
+            unread: 0,
+            profile_sent: false,
+        });
+        if accepted && !c.accepted {
+            c.accepted = true;
+        }
+        self.dirty = true;
+    }
+
+    fn send_profile_if_needed(&mut self, peer: IdentityKey) {
+        let needs = self.st.contacts.get(&peer).is_some_and(|c| c.accepted && !c.profile_sent);
+        if needs && !self.st.display_name.is_empty() {
+            let name = self.st.display_name.clone();
+            self.send_direct(peer, DirectContent::Profile { name }, None);
+            if let Some(c) = self.st.contacts.get_mut(&peer) {
+                c.profile_sent = true;
+            }
+        }
+    }
+
+    fn group_send(&mut self, g: GroupId, content: GroupContent, msg: Option<(ConvId, MsgId)>) {
+        let me = self.me();
+        let Some(members) = self.st.groups.get(&g).map(|gr| gr.state.members.clone()) else { return };
+        let others: Vec<IdentityKey> = members.into_iter().filter(|m| *m != me).collect();
+        let own = self.st.own_keys.entry(g).or_insert_with(|| OwnGroupKey { key: OwnSenderKey::generate(), sent_to: BTreeSet::new() });
+        let dist = own.key.distribution(g);
+        let missing: Vec<IdentityKey> = others.iter().filter(|m| !own.sent_to.contains(*m)).copied().collect();
+        own.sent_to.extend(missing.iter().copied());
+        for m in missing {
+            self.send_direct(m, DirectContent::SenderKey(dist.clone()), None);
+        }
+        let Ok(plain) = encode(&content) else { return };
+        let own = self.st.own_keys.get_mut(&g).unwrap();
+        let gm = own.key.encrypt(g, me, &plain);
+        if others.is_empty() {
+            if let Some((conv, id)) = msg {
+                self.set_status(conv, id, MessageStatus::Sent);
+            }
+            return;
+        }
+        self.enqueue(others, &Envelope::Group(gm), msg, false);
+    }
+
+    fn broadcast_group_state(&mut self, g: &GroupId, extra: &[IdentityKey]) {
+        let Some(state) = self.st.groups.get(g).map(|gr| gr.state.clone()) else { return };
+        let mut targets: BTreeSet<IdentityKey> = state.members.iter().copied().collect();
+        targets.extend(extra.iter().copied());
+        for m in targets {
+            self.send_direct(m, DirectContent::GroupState(state.clone()), None);
+        }
+    }
+
+    fn rotate_own_key(&mut self, g: &GroupId) {
+        self.st.own_keys.remove(g);
+        self.dirty = true;
+    }
+
+    // -------------------------------------------------------------- commands
+
+    fn command(&mut self, c: Command) {
+        let me = self.me();
+        match c {
+            Command::SetDisplayName(n) => {
+                let n = clean(&n, 48, false);
+                self.st.display_name = n.clone();
+                self.dirty = true;
+                let peers: Vec<IdentityKey> =
+                    self.st.contacts.iter().filter(|(_, c)| c.accepted).map(|(k, _)| *k).collect();
+                for p in peers {
+                    if let Some(c) = self.st.contacts.get_mut(&p) {
+                        c.profile_sent = false;
+                    }
+                    self.send_profile_if_needed(p);
+                }
+                self.emit(Event::Profile { display_name: n });
+            }
+            Command::AddContact { id, name } => {
+                if id == me {
+                    self.error("C'est votre propre identifiant.");
+                    return;
+                }
+                self.ensure_contact(id, true);
+                let name = clean(&name, 48, false);
+                if let Some(c) = self.st.contacts.get_mut(&id) {
+                    if !name.is_empty() {
+                        c.name = name;
+                    }
+                }
+                self.send_profile_if_needed(id);
+                self.emit_contact(&id);
+            }
+            Command::RenameContact { id, name } => {
+                let name = clean(&name, 48, false);
+                if let Some(c) = self.st.contacts.get_mut(&id) {
+                    if !name.is_empty() {
+                        c.name = name;
+                        self.dirty = true;
+                    }
+                }
+                self.emit_contact(&id);
+            }
+            Command::RemoveContact(id) => {
+                self.st.contacts.remove(&id);
+                self.st.history.remove(&ConvId::Direct(id));
+                self.st.pending_plain.remove(&id);
+                self.dirty = true;
+                self.emit(Event::ContactRemoved(id));
+            }
+            Command::MarkRead(conv) => {
+                match conv {
+                    ConvId::Direct(p) => {
+                        if let Some(c) = self.st.contacts.get_mut(&p).filter(|c| c.unread > 0) {
+                            c.unread = 0;
+                            self.dirty = true;
+                            self.emit_contact(&p);
+                        }
+                    }
+                    ConvId::Group(g) => {
+                        if let Some(gr) = self.st.groups.get_mut(&g).filter(|g| g.unread > 0) {
+                            gr.unread = 0;
+                            self.dirty = true;
+                            self.emit_group(&g);
+                        }
+                    }
+                }
+            }
+            Command::SendText { conv, channel, body } => {
+                let body = clean(&body, MAX_BODY, true);
+                if body.is_empty() {
+                    return;
+                }
+                let id: MsgId = random();
+                let ts = now_millis();
+                match conv {
+                    ConvId::Direct(peer) => {
+                        self.ensure_contact(peer, true);
+                        self.send_profile_if_needed(peer);
+                        let view = MessageView { id, conv, channel: None, from: me, body: body.clone(), ts, outgoing: true, status: MessageStatus::Pending };
+                        self.st.mark_seen(id);
+                        self.st.push_history(view.clone());
+                        self.emit(Event::Message(view));
+                        self.send_direct(peer, DirectContent::Text { id, body, ts }, Some((conv, id)));
+                    }
+                    ConvId::Group(g) => {
+                        let Some(gr) = self.st.groups.get(&g) else { return };
+                        let channel = channel
+                            .filter(|c| gr.state.channels.contains(c))
+                            .unwrap_or_else(|| gr.state.channels[0].clone());
+                        let view = MessageView { id, conv, channel: Some(channel.clone()), from: me, body: body.clone(), ts, outgoing: true, status: MessageStatus::Pending };
+                        self.st.mark_seen(id);
+                        self.st.push_history(view.clone());
+                        self.emit(Event::Message(view));
+                        self.group_send(g, GroupContent::Text { id, channel, body, ts }, Some((conv, id)));
+                    }
+                }
+            }
+            Command::CreateGroup { name, members } => {
+                let name = clean(&name, 64, false);
+                let mut ms: Vec<IdentityKey> = vec![me];
+                for m in members {
+                    if !ms.contains(&m) && ms.len() < MAX_RECIPIENTS {
+                        ms.push(m);
+                    }
+                }
+                let state = GroupState {
+                    id: random(),
+                    name: if name.is_empty() { "Groupe".into() } else { name },
+                    admin: me,
+                    members: ms,
+                    channels: vec!["général".into()],
+                    secret: random(),
+                    version: 1,
+                };
+                let g = state.id;
+                self.st.groups.insert(g, Group { state, unread: 0 });
+                self.dirty = true;
+                self.broadcast_group_state(&g, &[]);
+                self.emit_group(&g);
+            }
+            Command::AddGroupMembers { group, members } => {
+                let Some(gr) = self.st.groups.get_mut(&group) else { return };
+                if gr.state.admin != me {
+                    self.error("Seul l'administrateur peut modifier le groupe.");
+                    return;
+                }
+                for m in members {
+                    if !gr.state.members.contains(&m) && gr.state.members.len() < MAX_RECIPIENTS {
+                        gr.state.members.push(m);
+                    }
+                }
+                gr.state.version += 1;
+                self.dirty = true;
+                self.broadcast_group_state(&group, &[]);
+                self.emit_group(&group);
+            }
+            Command::RemoveGroupMember { group, member } => {
+                let Some(gr) = self.st.groups.get_mut(&group) else { return };
+                if gr.state.admin != me || member == me {
+                    self.error("Action réservée à l'administrateur.");
+                    return;
+                }
+                gr.state.members.retain(|m| *m != member);
+                gr.state.version += 1;
+                self.st.group_keys.remove_member(&group, &member);
+                self.rotate_own_key(&group);
+                self.broadcast_group_state(&group, &[member]);
+                self.emit_group(&group);
+            }
+            Command::AddChannel { group, name } => {
+                let name = clean(&name, 32, false).to_lowercase().replace(' ', "-");
+                let Some(gr) = self.st.groups.get_mut(&group) else { return };
+                if gr.state.admin != me {
+                    self.error("Seul l'administrateur peut créer des salons.");
+                    return;
+                }
+                if name.is_empty() || gr.state.channels.contains(&name) || gr.state.channels.len() >= 50 {
+                    return;
+                }
+                gr.state.channels.push(name);
+                gr.state.version += 1;
+                self.dirty = true;
+                self.broadcast_group_state(&group, &[]);
+                self.emit_group(&group);
+            }
+            Command::LeaveGroup(g) => {
+                if self.call.as_ref().is_some_and(|c| c.conv == ConvId::Group(g)) {
+                    self.leave_call();
+                }
+                if let Some(gr) = self.st.groups.get(&g) {
+                    for m in gr.state.members.clone() {
+                        self.send_direct(m, DirectContent::GroupLeave { group: g }, None);
+                    }
+                }
+                self.drop_group(&g);
+            }
+            Command::StartCall(peer) => {
+                self.leave_call();
+                self.ensure_contact(peer, true);
+                let room: RoomId = random();
+                self.enter_call(room, ConvId::Direct(peer), CallPhase::Outgoing, [peer].into());
+                self.send_direct(peer, DirectContent::CallInvite { room }, None);
+            }
+            Command::AcceptCall(room) => {
+                let Some((from, _)) = self.ringing.remove(&room) else { return };
+                self.leave_call();
+                self.enter_call(room, ConvId::Direct(from), CallPhase::Active, [from].into());
+            }
+            Command::DeclineCall(room) => {
+                if let Some((from, _)) = self.ringing.remove(&room) {
+                    self.send_direct(from, DirectContent::CallDecline { room }, None);
+                }
+            }
+            Command::JoinVoice(g) => {
+                let Some(gr) = self.st.groups.get(&g) else { return };
+                let room = voice_room(&gr.state);
+                if self.call.as_ref().is_some_and(|c| c.room == room) {
+                    return;
+                }
+                let members: BTreeSet<IdentityKey> = gr.state.members.iter().copied().filter(|m| *m != me).collect();
+                self.leave_call();
+                self.enter_call(room, ConvId::Group(g), CallPhase::Active, members.clone());
+                for m in members {
+                    self.send_direct(m, DirectContent::VoicePresence { group: g, joined: true }, None);
+                }
+                self.voice.entry(g).or_default().insert(me);
+                self.emit_group(&g);
+            }
+            Command::LeaveCall => self.leave_call(),
+            Command::SetMuted(m) => {
+                self.media.muted.store(m, Ordering::Relaxed);
+                if let Some(c) = self.call.as_mut() {
+                    c.muted = m;
+                }
+                self.emit_call();
+            }
+            Command::SetDeafened(d) => {
+                self.media.deafened.store(d, Ordering::Relaxed);
+                if let Some(c) = self.call.as_mut() {
+                    c.deafened = d;
+                }
+                self.emit_call();
+            }
+            Command::Shutdown => {}
+        }
+    }
+
+    fn drop_group(&mut self, g: &GroupId) {
+        self.st.groups.remove(g);
+        self.st.own_keys.remove(g);
+        self.st.group_keys.remove_group(g);
+        self.st.history.remove(&ConvId::Group(*g));
+        self.st.pending_group.retain(|p| &p.msg.group != g);
+        self.voice.remove(g);
+        self.dirty = true;
+        self.emit(Event::GroupRemoved(*g));
+    }
+
+    // ----------------------------------------------------------------- calls
+
+    fn enter_call(&mut self, room: RoomId, conv: ConvId, phase: CallPhase, allowed: BTreeSet<IdentityKey>) {
+        self.media.reset();
+        self.media.muted.store(false, Ordering::Relaxed);
+        self.media.deafened.store(false, Ordering::Relaxed);
+        // initial own key, (re)distributed as peers show up in the room
+        self.media.set_sender(MediaSender::new(&self.me(), 1, &random()), None);
+        self.media.active.store(true, Ordering::Release);
+        let (audio, audio_error) = if self.audio_enabled {
+            match AudioEngine::start(self.media.clone(), self.events.clone()) {
+                Ok(a) => (Some(a), None),
+                Err(e) => (None, Some(format!("{e:#}"))),
+            }
+        } else {
+            (None, Some("audio désactivé".into()))
+        };
+        self.call = Some(Call {
+            room,
+            conv,
+            phase,
+            allowed,
+            in_room: BTreeSet::new(),
+            keyed: BTreeSet::new(),
+            epoch: 1,
+            muted: false,
+            deafened: false,
+            audio,
+            audio_error,
+            started: Instant::now(),
+            peer_seen: false,
+        });
+        self.net.send(ClientMsg::JoinRoom { room });
+        self.emit_call();
+    }
+
+    fn leave_call(&mut self) {
+        let Some(c) = self.call.take() else { return };
+        self.net.send(ClientMsg::LeaveRoom);
+        self.media.reset();
+        drop(c.audio);
+        match c.conv {
+            ConvId::Direct(peer) if !c.peer_seen => {
+                self.send_direct(peer, DirectContent::CallCancel { room: c.room }, None)
+            }
+            ConvId::Group(g) => {
+                for m in c.allowed.iter().copied() {
+                    self.send_direct(m, DirectContent::VoicePresence { group: g, joined: false }, None);
+                }
+                if let Some(v) = self.voice.get_mut(&g) {
+                    v.remove(&self.id.public);
+                }
+                self.emit_group(&g);
+            }
+            _ => {}
+        }
+        self.emit_call();
+    }
+
+    /// The relay told us who is in the room. Only peers we allow (the contact,
+    /// or current group members) ever receive our media key: a malicious relay
+    /// cannot add an eavesdropper.
+    fn room_peers(&mut self, room: RoomId, peers: Vec<IdentityKey>) {
+        let me = self.me();
+        let Some(c) = self.call.as_mut().filter(|c| c.room == room) else { return };
+        let now_in: BTreeSet<IdentityKey> = peers.into_iter().filter(|p| *p != me && c.allowed.contains(p)).collect();
+        if now_in == c.in_room {
+            return;
+        }
+        let left: Vec<IdentityKey> = c.in_room.difference(&now_in).copied().collect();
+        let had_peers = !c.in_room.is_empty();
+        c.in_room = now_in.clone();
+        for l in &left {
+            c.keyed.remove(l);
+            self.media.receiver.lock().remove_sender(l);
+        }
+        if !now_in.is_empty() {
+            c.peer_seen = true;
+            c.phase = CallPhase::Active;
+        }
+        let direct_ended = matches!(c.conv, ConvId::Direct(_)) && had_peers && now_in.is_empty();
+        // rotate our key on every membership change: leavers can't listen to the
+        // future, joiners can't decrypt the past
+        c.epoch = c.epoch.wrapping_add(1);
+        let (epoch, key) = (c.epoch, random::<32>());
+        self.media.set_sender(MediaSender::new(&me, epoch, &key), Some(Duration::from_millis(150)));
+        for p in now_in {
+            self.send_direct(p, DirectContent::CallKey { room, epoch, key }, None);
+        }
+        if direct_ended {
+            self.emit(Event::Notice("Appel terminé.".into()));
+            self.leave_call();
+            return;
+        }
+        self.emit_call();
+    }
+
+    // -------------------------------------------------------------- receiving
+
+    fn deliver(&mut self, from: IdentityKey, ts: u64, payload: &[u8]) {
+        let Ok(env) = decode::<Envelope>(payload) else { return };
+        match env {
+            Envelope::Direct(dm) => match self.st.sessions.decrypt(&self.id, &mut self.st.prekeys, &from, &dm) {
+                Ok(plain) => {
+                    if let Ok(c) = decode::<DirectContent>(&plain) {
+                        self.direct(from, ts, c);
+                    }
+                }
+                Err(CryptoError::Duplicate) => {}
+                Err(e) => tracing::debug!("undecryptable direct message from {}: {e}", short(&from)),
+            },
+            Envelope::Group(gm) => {
+                if gm.sender != from {
+                    return;
+                }
+                self.group_message(gm, ts, true);
+            }
+        }
+    }
+
+    fn group_message(&mut self, gm: GroupMessage, ts: u64, queue_if_unknown: bool) {
+        let member = self.st.groups.get(&gm.group).is_some_and(|g| g.state.members.contains(&gm.sender));
+        let result = if member { self.st.group_keys.decrypt(&gm) } else { Err(CryptoError::NoSession) };
+        match result {
+            Ok(plain) => {
+                let Ok(GroupContent::Text { id, channel, body, ts: sent }) = decode::<GroupContent>(&plain) else { return };
+                if !self.st.mark_seen(id) {
+                    return;
+                }
+                let g = gm.group;
+                let gr = self.st.groups.get_mut(&g).unwrap();
+                let channel = if gr.state.channels.contains(&channel) { channel } else { gr.state.channels[0].clone() };
+                gr.unread += 1;
+                let view = MessageView {
+                    id,
+                    conv: ConvId::Group(g),
+                    channel: Some(channel),
+                    from: gm.sender,
+                    body: clean(&body, MAX_BODY, true),
+                    ts: sent.min(ts.max(sent)),
+                    outgoing: false,
+                    status: MessageStatus::Received,
+                };
+                self.st.push_history(view.clone());
+                self.emit(Event::Message(view));
+                self.emit_group(&g);
+            }
+            Err(CryptoError::NoSession) if queue_if_unknown => {
+                // the sender key (or group invite) has not arrived yet
+                self.st.pending_group.push_back(PendingGroup { from: gm.sender, msg: gm, ts });
+                while self.st.pending_group.len() > PENDING_GROUP_MAX {
+                    self.st.pending_group.pop_front();
+                }
+            }
+            Err(e) => tracing::debug!("group message rejected: {e}"),
+        }
+    }
+
+    fn retry_pending_group(&mut self) {
+        let pending: Vec<PendingGroup> = self.st.pending_group.drain(..).collect();
+        for p in pending {
+            self.group_message(p.msg, p.ts, true);
+        }
+    }
+
+    fn direct(&mut self, from: IdentityKey, ts: u64, c: DirectContent) {
+        let me = self.me();
+        match c {
+            DirectContent::Text { id, body, ts: sent } => {
+                if !self.st.mark_seen(id) {
+                    return;
+                }
+                self.ensure_contact(from, false);
+                self.send_profile_if_needed(from);
+                if let Some(c) = self.st.contacts.get_mut(&from) {
+                    c.unread += 1;
+                }
+                let view = MessageView {
+                    id,
+                    conv: ConvId::Direct(from),
+                    channel: None,
+                    from,
+                    body: clean(&body, MAX_BODY, true),
+                    ts: sent.min(ts.max(sent)),
+                    outgoing: false,
+                    status: MessageStatus::Received,
+                };
+                self.st.push_history(view.clone());
+                self.emit(Event::Message(view));
+                self.emit_contact(&from);
+            }
+            DirectContent::Profile { name } => {
+                self.ensure_contact(from, false);
+                let name = clean(&name, 48, false);
+                if let Some(c) = self.st.contacts.get_mut(&from) {
+                    if !c.accepted && c.name == short(&from) && !name.is_empty() {
+                        c.name = format!("{name} (?)");
+                    }
+                    c.announced = (!name.is_empty()).then_some(name);
+                }
+                self.send_profile_if_needed(from);
+                self.emit_contact(&from);
+            }
+            DirectContent::GroupState(state) => self.group_state(from, state),
+            DirectContent::GroupLeave { group } => {
+                let Some(gr) = self.st.groups.get_mut(&group) else { return };
+                if !gr.state.members.contains(&from) {
+                    return;
+                }
+                gr.state.members.retain(|m| *m != from);
+                let admin = gr.state.admin == me;
+                if admin {
+                    gr.state.version += 1;
+                }
+                self.st.group_keys.remove_member(&group, &from);
+                self.rotate_own_key(&group);
+                if let Some(v) = self.voice.get_mut(&group) {
+                    v.remove(&from);
+                }
+                if admin {
+                    self.broadcast_group_state(&group, &[]);
+                }
+                self.emit_group(&group);
+            }
+            DirectContent::SenderKey(d) => {
+                self.st.group_keys.add(from, &d);
+                self.dirty = true;
+                self.retry_pending_group();
+            }
+            DirectContent::CallInvite { room } => {
+                let known = self.st.contacts.get(&from).is_some_and(|c| c.accepted);
+                if !known {
+                    return; // only accepted contacts may ring us
+                }
+                if now_millis().saturating_sub(ts) > RING_TIMEOUT.as_millis() as u64 {
+                    return; // stale invite delivered after being offline
+                }
+                self.ringing.insert(room, (from, Instant::now()));
+                self.emit(Event::IncomingCall { room, from });
+            }
+            DirectContent::CallCancel { room } => {
+                if self.ringing.get(&room).is_some_and(|(f, _)| *f == from) {
+                    self.ringing.remove(&room);
+                    self.emit(Event::IncomingCallCancelled { room });
+                }
+            }
+            DirectContent::CallDecline { room } => {
+                if self.call.as_ref().is_some_and(|c| c.room == room && c.conv == ConvId::Direct(from)) {
+                    self.emit(Event::Notice("Appel refusé.".into()));
+                    self.leave_call();
+                }
+            }
+            DirectContent::CallKey { room, epoch, key } => {
+                let Some(c) = self.call.as_mut().filter(|c| c.room == room && c.allowed.contains(&from)) else { return };
+                self.media.receiver.lock().add_key(from, epoch, &key);
+                if c.keyed.insert(from) {
+                    c.peer_seen = true;
+                    c.phase = CallPhase::Active;
+                    self.emit_call();
+                }
+            }
+            DirectContent::VoicePresence { group, joined } => {
+                let ok = self.st.groups.get(&group).is_some_and(|g| g.state.members.contains(&from));
+                if !ok {
+                    return;
+                }
+                let v = self.voice.entry(group).or_default();
+                if joined {
+                    v.insert(from);
+                } else {
+                    v.remove(&from);
+                }
+                self.emit_group(&group);
+            }
+        }
+    }
+
+    fn group_state(&mut self, from: IdentityKey, state: GroupState) {
+        let me = self.me();
+        if state.admin != from || !state.members.contains(&state.admin) || state.channels.is_empty() {
+            return;
+        }
+        let mut state = state;
+        state.name = clean(&state.name, 64, false);
+        state.channels = state.channels.iter().map(|c| clean(c, 32, false)).filter(|c| !c.is_empty()).take(50).collect();
+        state.members.truncate(MAX_RECIPIENTS);
+        if state.channels.is_empty() {
+            return;
+        }
+        let g = state.id;
+        match self.st.groups.get_mut(&g) {
+            Some(gr) => {
+                if gr.state.admin != from || state.version <= gr.state.version || state.secret != gr.state.secret {
+                    return;
+                }
+                if !state.members.contains(&me) {
+                    let name = gr.state.name.clone();
+                    self.emit(Event::Notice(format!("Vous avez été retiré de « {name} ».")));
+                    self.drop_group(&g);
+                    return;
+                }
+                let removed: Vec<IdentityKey> =
+                    gr.state.members.iter().filter(|m| !state.members.contains(m)).copied().collect();
+                gr.state = state;
+                for r in &removed {
+                    self.st.group_keys.remove_member(&g, r);
+                }
+                if !removed.is_empty() {
+                    self.rotate_own_key(&g);
+                }
+            }
+            None => {
+                if !state.members.contains(&me) {
+                    return;
+                }
+                self.ensure_contact(from, false);
+                self.st.groups.insert(g, Group { state, unread: 0 });
+            }
+        }
+        self.dirty = true;
+        self.emit_group(&g);
+        self.retry_pending_group();
+    }
+}

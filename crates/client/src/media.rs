@@ -1,0 +1,117 @@
+//! State shared between the network, the engine and the real-time audio threads.
+//! Lock hold times are a few microseconds; no allocation on the send path.
+
+use crate::net::Net;
+use bytes::Bytes;
+use hearth_crypto::media::{MediaReceiver, MediaSender};
+use hearth_proto::IdentityKey;
+use parking_lot::Mutex;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::Instant;
+
+#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+pub struct IncomingFrame {
+    pub sender: IdentityKey,
+    pub counter: u64,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Default)]
+#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+pub struct MediaShared {
+    pub active: AtomicBool,
+    pub muted: AtomicBool,
+    pub deafened: AtomicBool,
+    sender: Mutex<Option<MediaSender>>,
+    next_sender: Mutex<Option<(Instant, MediaSender)>>,
+    pub receiver: Mutex<MediaReceiver>,
+    /// Decrypted frames waiting for the mixer thread.
+    pub inbox: Mutex<Vec<IncomingFrame>>,
+    pub mixer_thread: Mutex<Option<std::thread::Thread>>,
+    pub frames_sent: AtomicU64,
+    pub frames_received: AtomicU64,
+    pub frames_rejected: AtomicU64,
+    /// Local microphone level (f32 bits).
+    pub mic_level: AtomicU32,
+    net: Mutex<Option<Arc<Net>>>,
+}
+
+impl MediaShared {
+    pub fn new(net: Arc<Net>) -> Arc<Self> {
+        let m = Arc::new(Self::default());
+        *m.net.lock() = Some(net);
+        m
+    }
+
+    /// Install a new own media key. With `delay`, the switch happens later so the
+    /// peers have time to receive the new key (no audible gap on rekey).
+    pub fn set_sender(&self, s: MediaSender, delay: Option<std::time::Duration>) {
+        match delay {
+            Some(d) if self.sender.lock().is_some() => *self.next_sender.lock() = Some((Instant::now() + d, s)),
+            _ => {
+                *self.sender.lock() = Some(s);
+                *self.next_sender.lock() = None;
+            }
+        }
+    }
+
+    pub fn reset(&self) {
+        self.active.store(false, Ordering::Release);
+        *self.sender.lock() = None;
+        *self.next_sender.lock() = None;
+        self.receiver.lock().clear();
+        self.inbox.lock().clear();
+    }
+
+    /// Seal and send one encoded frame (called from the encoder thread).
+    pub fn send_frame(&self, frame: &[u8], scratch: &mut Vec<u8>) -> bool {
+        if !self.active.load(Ordering::Acquire) {
+            return false;
+        }
+        {
+            let mut next = self.next_sender.lock();
+            if next.as_ref().is_some_and(|(t, _)| Instant::now() >= *t) {
+                *self.sender.lock() = next.take().map(|(_, s)| s);
+            }
+        }
+        {
+            let mut s = self.sender.lock();
+            let Some(s) = s.as_mut() else { return false };
+            s.seal(frame, scratch);
+        }
+        let Some(conn) = self.net.lock().as_ref().and_then(|n| n.connection()) else { return false };
+        if conn.send_datagram(Bytes::copy_from_slice(scratch)).is_ok() {
+            self.frames_sent.fetch_add(1, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Network thread: authenticate/decrypt and hand over to the mixer.
+    pub fn on_datagram(&self, d: Bytes) {
+        if !self.active.load(Ordering::Acquire) {
+            return;
+        }
+        let opened = self.receiver.lock().open(&d);
+        match opened {
+            Ok(f) => {
+                self.frames_received.fetch_add(1, Ordering::Relaxed);
+                let mut inbox = self.inbox.lock();
+                if inbox.len() >= 512 {
+                    // mixer not running / stalled: keep only recent audio
+                    inbox.drain(..256);
+                }
+                inbox.push(IncomingFrame { sender: f.sender, counter: f.counter, payload: f.payload });
+                drop(inbox);
+                if let Some(t) = self.mixer_thread.lock().as_ref() {
+                    t.unpark();
+                }
+            }
+            Err(_) => {
+                self.frames_rejected.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
