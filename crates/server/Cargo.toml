@@ -1,4 +1,31 @@
 [package]
-name="hearth-server"
-version.workspace=true
-edition.workspace=true
+name = "hearth-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "hearth-server"
+path = "src/main.rs"
+
+[dependencies]
+hearth-proto.workspace = true
+hearth-crypto.workspace = true
+tokio.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+rcgen.workspace = true
+bytes.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+postcard.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+mimalloc.workspace = true
+aws-lc-rs.workspace = true
+serde-big-array.workspace = true
+clap.workspace = true
