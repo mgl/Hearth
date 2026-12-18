@@ -32,6 +32,12 @@ pub struct MediaShared {
     pub frames_sent: AtomicU64,
     pub frames_received: AtomicU64,
     pub frames_rejected: AtomicU64,
+    pub frames_fec: AtomicU64,
+    pub frames_dred: AtomicU64,
+    pub frames_concealed: AtomicU64,
+    /// Worst inbound loss over active streams, in percent. Used as a proxy for
+    /// our outbound loss to size the encoder's FEC/DRED redundancy.
+    pub rx_loss_pct: AtomicU32,
     /// Local microphone level (f32 bits).
     pub mic_level: AtomicU32,
     net: Mutex<Option<Arc<Net>>>,

@@ -28,7 +28,7 @@ crates/
 |---|---|---|
 | Transport | QUIC (quinn) + TLS 1.3, BBR, datagrammes pour le média | Un seul socket UDP, pas de blocage en tête de file, migration de connexion (Wi-Fi vers 4G), GSO/GRO |
 | Crypto | aws-lc-rs | AES-256-GCM accéléré (AES-NI, VAES, ARMv8), SHA-NI, X25519 et Ed25519 formellement vérifiés, clés X25519 persistables (impossible avec ring), ML-KEM disponible pour un futur PQXDH |
-| Audio | Opus (libopus 1.6.1 compilée en statique, VOIP, 40 kb/s VBR, FEC intégré, DTX), cpal | Buffers matériels de 10 ms, anneaux SPSC sans verrou (rtrb) dans les callbacks temps réel |
+| Audio | Opus (libopus 1.6.1 compilée en statique avec DRED et OSCE, VOIP, 48 kb/s VBR, FEC, DTX), cpal | Buffers matériels de 10 ms, anneaux SPSC sans verrou (rtrb) dans les callbacks temps réel |
 | UI | GPUI 0.3, gpui-component 1.0, icônes Lucide embarquées | Rendu GPU, liste de messages virtualisée, aucun travail bloquant sur le thread UI, accessibilité (AccessKit) |
 
 ### Modèle de sécurité
@@ -42,6 +42,7 @@ crates/
 
 ### Résilience
 
+- **Pertes de paquets audio** : une trame perdue est reconstruite, du meilleur au moins bon, par le FEC du paquet suivant (1 trame), par la redondance neuronale DRED du prochain paquet reçu (rafales jusqu'à 1 s), sinon par le masquage neuronal (PLC). Le délai de lecture (40 à 120 ms) suit le taux de pertes observé et ne change qu'entre deux phrases. La redondance émise suit aussi ce taux. Côté réception, OSCE (LACE/NoLACE) améliore la voix à bas débit et étend la bande passante. Sur une coupure de 200 ms, DRED conserve environ 87 % de l'énergie de la voix, contre 3 % pour le masquage seul (test `dred_beats_concealment_on_long_bursts`).
 - Reconnexion automatique (backoff exponentiel avec gigue) et reprise des appels en cours
 - Outbox persistée : les messages survivent à un redémarrage hors ligne
 - Accusés de réception envoyés **après** l'écriture sur disque : un crash ne perd aucun message et ne désynchronise pas un ratchet
