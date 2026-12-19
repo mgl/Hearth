@@ -6,14 +6,16 @@ cd "$(dirname "$0")/.."
 profile=release
 [[ "${1:-}" == "--dev" ]] && profile=dev
 dir=$([[ $profile == dev ]] && echo debug || echo release)
+strip=()
+[[ $profile == release ]] && strip=(--remove-name-section --remove-producers-section)
 cargo build -p hearth-app --lib --target wasm32-unknown-unknown --profile "$profile"
 wasm-bindgen --target web --no-typescript --out-dir web/pkg \
-  $([[ $profile == release ]] && echo --remove-name-section --remove-producers-section) \
+  ${strip[@]+"${strip[@]}"} \
   "target/wasm32-unknown-unknown/$dir/hearth_app.wasm"
 # Client worker (client core: crypto, WebTransport, IndexedDB, call state)
 cargo build -p hearth-client-web --lib --target wasm32-unknown-unknown --profile "$profile"
 wasm-bindgen --target web --no-typescript --out-dir web/pkg \
-  $([[ $profile == release ]] && echo --remove-name-section --remove-producers-section) \
+  ${strip[@]+"${strip[@]}"} \
   "target/wasm32-unknown-unknown/$dir/hearth_client_web.wasm"
 # Voice worker (libopus 1.6 + jitter buffer/mixer): always optimized, it runs
 # in real time even in a dev build.
@@ -27,6 +29,6 @@ wasm-bindgen --target web --no-typescript --out-dir web/pkg \
 # .br/.gz copies at maximum compression, served by `hearth-web serve` (or any
 # host that serves precompressed files)
 if [[ $profile == release ]]; then
-  cargo run -q --release --locked -p hearth-web -- compress web/pkg web
+  cargo run -q --locked -p hearth-web -- compress web/pkg web
 fi
 ls -lh web/pkg/*.wasm

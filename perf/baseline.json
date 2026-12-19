@@ -1,5 +1,5 @@
 {
- "_comment": "Reference values measured on a developer machine (x86-64, 2026-12); limits leave room for slower, noisier CI runners. Update with scripts/perf-report.cjs output when a change moves a metric on purpose.",
+ "_comment": "Reference values measured on a developer machine (x86-64, 2026-12, release profile; the ci profile measures the same); limits leave room for slower, noisier CI runners. Update with scripts/perf-report.cjs output when a change moves a metric on purpose.",
  "metrics": {
   "network/clean/delivered_pct": {
    "ref": 100.0,
