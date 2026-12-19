@@ -1,0 +1,6 @@
+# The toolchain CI and release builds use; rustup installs it on first use.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

@@ -1,0 +1,101 @@
+{
+ "_comment": "Reference values measured on a developer machine (x86-64, 2026-12); limits leave room for slower, noisier CI runners. Update with scripts/perf-report.cjs output when a change moves a metric on purpose.",
+ "metrics": {
+  "network/clean/delivered_pct": {
+   "ref": 100.0,
+   "min": 99
+  },
+  "network/clean/latency_p95_ms": {
+   "ref": 14.9,
+   "max": 60
+  },
+  "network/clean/concealed_pct": {
+   "ref": 5.4,
+   "max": 15
+  },
+  "network/5% loss, 40+20 ms jitter/delivered_pct": {
+   "ref": 94.1,
+   "min": 88
+  },
+  "network/5% loss, 40+20 ms jitter/latency_p95_ms": {
+   "ref": 62.4,
+   "max": 150
+  },
+  "network/5% loss, 40+20 ms jitter/concealed_pct": {
+   "ref": 6.1,
+   "max": 15
+  },
+  "network/15% loss in bursts/delivered_pct": {
+   "ref": 81.4,
+   "min": 70
+  },
+  "network/15% loss in bursts/concealed_pct": {
+   "ref": 10.9,
+   "max": 25
+  },
+  "network/uplink 64 kb/s, 2 s buffer/delivered_pct": {
+   "ref": 100.0,
+   "min": 97
+  },
+  "network/uplink 64 kb/s, 2 s buffer/latency_p95_settled_ms": {
+   "ref": 186.2,
+   "max": 400
+  },
+  "network/uplink 32 kb/s, 2 s buffer/delivered_pct": {
+   "ref": 100.0,
+   "min": 95
+  },
+  "network/uplink 32 kb/s, 2 s buffer/latency_p95_settled_ms": {
+   "ref": 202.2,
+   "max": 500
+  },
+  "network/uplink 1 Mb/s -> 40 kb/s at 4 s/delivered_pct": {
+   "ref": 100.0,
+   "min": 95
+  },
+  "network/uplink 1 Mb/s -> 40 kb/s at 4 s/latency_p95_settled_ms": {
+   "ref": 93.5,
+   "max": 400
+  },
+  "network/callee downlink 32 kb/s/delivered_pct": {
+   "ref": 100.0,
+   "min": 95
+  },
+  "network/callee downlink 32 kb/s/latency_p95_settled_ms": {
+   "ref": 196.6,
+   "max": 500
+  },
+  "voice/encode/mean_us": {
+   "ref": 249.6,
+   "max": 1500
+  },
+  "voice/decode_mix_1/mean_us": {
+   "ref": 128.2,
+   "max": 1000
+  },
+  "voice/decode_mix_4/mean_us": {
+   "ref": 312.9,
+   "max": 2000
+  },
+  "dsp/aec_agc/mean_us": {
+   "ref": 77.6,
+   "max": 1000
+  },
+  "dsp/aec_denoise_agc/mean_us": {
+   "ref": 787.5,
+   "max": 4000
+  },
+  "web/load_local/first_draw_ms": {
+   "ref": 480,
+   "max": 3000
+  },
+  "web/load_20mbps/first_draw_ms": {
+   "ref": 2780,
+   "max": 8000
+  },
+  "web/interaction/main_busy_ms": {
+   "ref": 2840,
+   "max": 10000
+  }
+ }
+}

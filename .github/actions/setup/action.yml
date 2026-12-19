@@ -1,0 +1,55 @@
+name: Set up the Hearth build
+description: >-
+  System packages (Linux), the pinned Rust toolchain, build caches, and with
+  `node` the browser build's tools (wasm-bindgen, Node, Playwright Chromium).
+inputs:
+  cache-key:
+    description: Rust cache key (one per kind of job)
+    required: true
+  node:
+    description: Also set up the browser build and its tests
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: System packages
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        # GPUI on Wayland, PipeWire/ALSA audio, libopus (cmake), and the
+        # wasm build of libopus (clang + llvm-ar)
+        sudo apt-get install -y -qq --no-install-recommends \
+          build-essential cmake pkg-config clang llvm lld libclang-dev \
+          libwayland-dev libxkbcommon-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
+          libasound2-dev libpipewire-0.3-dev
+    - name: Rust toolchain (rust-toolchain.toml)
+      shell: bash
+      run: |
+        rustup toolchain install
+        rustc --version
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
+    # DeepFilterNet3 model fetched by crates/dsp/build.rs, pinned by hash
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cargo/hearth-models
+        key: hearth-models-${{ hashFiles('crates/dsp/build.rs') }}
+    - name: wasm-bindgen
+      if: inputs.node == 'true'
+      uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+      with:
+        tool: wasm-bindgen@0.2.130
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      if: inputs.node == 'true'
+      with:
+        node-version: 24
+        cache: npm
+    - name: Playwright Chromium
+      if: inputs.node == 'true'
+      shell: bash
+      run: |
+        npm ci
+        npx playwright install --with-deps chromium
