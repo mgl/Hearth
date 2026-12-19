@@ -1,0 +1,6 @@
+# everything the images need is the sources, and web/ for the web image
+/target
+/node_modules
+/.git
+**/mutants.out*/
+*.state

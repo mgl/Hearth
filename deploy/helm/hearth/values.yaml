@@ -1,0 +1,158 @@
+# Default values for the Hearth chart.
+
+nameOverride: ""
+fullnameOverride: ""
+imagePullSecrets: []
+# Labels added to every resource.
+commonLabels: {}
+
+relay:
+  enabled: true
+  image:
+    repository: ghcr.io/mgl/hearth-relay
+    # defaults to the chart's appVersion
+    tag: ""
+    pullPolicy: IfNotPresent
+  # The relay keeps calls and offline queues in memory and on its volume:
+  # it runs as a single instance (clients would otherwise not meet).
+  port: 7443
+  # Connections open at once, in total and from one address.
+  maxConnections: 50000
+  maxConnectionsPerIp: 32
+  # RUST_LOG filter, and log format (json for collectors, or text).
+  logLevel: info
+  logFormat: json
+
+  service:
+    # UDP (QUIC, WebTransport) and TCP (fallback) on the same port: a
+    # LoadBalancer with both protocols (Kubernetes >= 1.26), or NodePort.
+    type: LoadBalancer
+    # Keep clients' addresses (per-address limits) and avoid a second hop.
+    externalTrafficPolicy: Local
+    loadBalancerIP: ""
+    loadBalancerClass: ""
+    annotations: {}
+    nodePort: null
+
+  # Browsers: a certificate from a public CA for the relay's host name, e.g.
+  # issued by cert-manager into a kubernetes.io/tls Secret. Without it,
+  # browsers pin the relay's rotating self-signed certificates by hash
+  # (given in the page URL); desktop clients pin on first use either way.
+  webCertificate:
+    secretName: ""
+    # Host names browsers use to reach the relay.
+    hostNames: []
+
+  persistence:
+    # TLS identity (desktop clients pin it) and offline message queues.
+    enabled: true
+    size: 1Gi
+    storageClassName: ""
+    accessModes: [ReadWriteOnce]
+
+  # Traces and metrics over OTLP/gRPC (any OpenTelemetry Collector).
+  opentelemetry:
+    endpoint: ""          # e.g. http://otel-collector.observability:4317
+    serviceName: hearth-relay
+    # milliseconds between metric exports (the SDK's default is 60000)
+    metricExportInterval: 15000
+    # extra resource attributes, e.g. deployment.environment=prod
+    resourceAttributes: ""
+    # headers for authenticated backends: name of a Secret whose key
+    # `headers` holds "k1=v1,k2=v2"
+    headersSecret: ""
+
+  extraEnv: []
+  resources:
+    requests: { cpu: 250m, memory: 128Mi }
+    limits: { memory: 1Gi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  podLabels: {}
+  priorityClassName: ""
+  terminationGracePeriodSeconds: 30
+
+web:
+  # The browser client, served by hearth-web (HTTP; TLS at the ingress).
+  enabled: false
+  image:
+    repository: ghcr.io/mgl/hearth-web
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicas: 2
+  port: 8080
+  # Relay the app connects to by default (host:port): the relay service's
+  # public name. Empty: the page's own host, port 7443.
+  relayAddress: ""
+  logFormat: json
+  service:
+    type: ClusterIP
+    annotations: {}
+  ingress:
+    enabled: false
+    className: ""
+    annotations: {}
+    # e.g. cert-manager.io/cluster-issuer: letsencrypt
+    host: hearth.example.org
+    tls:
+      enabled: true
+      secretName: hearth-web-tls
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits: { memory: 256Mi }
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+  podLabels: {}
+
+# Grafana dashboard for the relay, as a ConfigMap that Grafana's dashboard
+# sidecar loads (the default of the grafana and kube-prometheus-stack charts).
+# The dashboard reads the relay's OpenTelemetry metrics from Prometheus:
+# set relay.opentelemetry.endpoint to a collector that writes there.
+grafana:
+  dashboards:
+    enabled: false
+    label: grafana_dashboard
+    labelValue: "1"
+    # namespace the sidecar watches; empty: the release's
+    namespace: ""
+    folder: Hearth
+    folderAnnotation: grafana_folder
+
+# Alerting rules (Prometheus Operator PrometheusRule)
+prometheusRule:
+  enabled: false
+  # labels the Prometheus ruleSelector expects, e.g. release: kube-prometheus-stack
+  labels: {}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+# Restrict traffic to what Hearth needs (enforced by the cluster's CNI).
+networkPolicy:
+  enabled: false
+  # where the OpenTelemetry Collector runs, when restricting egress
+  otelCollectorSelector: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]

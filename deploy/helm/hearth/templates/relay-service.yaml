@@ -1,0 +1,42 @@
+{{- if .Values.relay.enabled }}
+{{- $r := .Values.relay }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "hearth.fullname" . }}-relay
+  labels:
+    {{- include "hearth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+  {{- with $r.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $r.service.type }}
+  {{- if ne $r.service.type "ClusterIP" }}
+  externalTrafficPolicy: {{ $r.service.externalTrafficPolicy }}
+  {{- end }}
+  {{- with $r.service.loadBalancerIP }}
+  loadBalancerIP: {{ . }}
+  {{- end }}
+  {{- with $r.service.loadBalancerClass }}
+  loadBalancerClass: {{ . }}
+  {{- end }}
+  selector:
+    {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 4 }}
+  ports:
+    - name: quic
+      port: {{ $r.port }}
+      targetPort: quic
+      protocol: UDP
+      {{- if and $r.service.nodePort (eq $r.service.type "NodePort") }}
+      nodePort: {{ $r.service.nodePort }}
+      {{- end }}
+    - name: tcp
+      port: {{ $r.port }}
+      targetPort: tcp
+      protocol: TCP
+      {{- if and $r.service.nodePort (eq $r.service.type "NodePort") }}
+      nodePort: {{ $r.service.nodePort }}
+      {{- end }}
+{{- end }}

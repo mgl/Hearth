@@ -1,0 +1,50 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- if .Values.relay.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "hearth.fullname" . }}-relay
+  labels:
+    {{- include "hearth.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # clients from anywhere, on the relay port only
+    - ports:
+        - { port: {{ .Values.relay.port }}, protocol: UDP }
+        - { port: {{ .Values.relay.port }}, protocol: TCP }
+  egress:
+    # the relay only answers; it opens connections to DNS and the collector
+    - ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    {{- if .Values.relay.opentelemetry.endpoint }}
+    - to:
+        - podSelector:
+            {{- toYaml (default (dict) .Values.networkPolicy.otelCollectorSelector) | nindent 12 }}
+          namespaceSelector: {}
+{{- end }}
+{{- end }}
+{{- if .Values.web.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "hearth.fullname" . }}-web
+  labels:
+    {{- include "hearth.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "hearth.selectorLabels" (dict "ctx" . "component" "web") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - { port: {{ .Values.web.port }}, protocol: TCP }
+  # static files: no outgoing connection at all
+  egress: []
+{{- end }}
+{{- end }}

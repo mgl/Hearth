@@ -1,0 +1,95 @@
+# Prometheus alerting rules for Hearth relays, on the relay's OpenTelemetry
+# metrics as Prometheus stores them (OTLP receiver or collector exporter).
+# Used as is by deploy/compose and wrapped in a PrometheusRule by the chart.
+groups:
+  - name: hearth-relay
+    rules:
+      - alert: HearthRelayAbsent
+        expr: absent(hearth_relay_rooms)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: No Hearth relay reports metrics
+          description: >-
+            No relay has sent metrics for 5 minutes: the relays are down or
+            cannot reach the OpenTelemetry collector.
+
+      - alert: HearthRelayStoppedReporting
+        expr: max_over_time(hearth_relay_rooms[1h]) unless hearth_relay_rooms
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} stopped reporting metrics"
+          description: >-
+            {{ $labels.instance }} reported metrics in the last hour but no
+            longer does.
+
+      - alert: HearthRelayConnectionsNearLimit
+        expr: |
+          (
+            sum by (job, instance) (hearth_relay_connections{transport!="tcp"})
+            / on (job, instance) max by (job, instance) (hearth_relay_connection_limit)
+          ) > 0.9
+          or
+          (
+            sum by (job, instance) (hearth_relay_connections{transport="tcp"})
+            / on (job, instance) max by (job, instance) (hearth_relay_connection_limit)
+          ) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} is near its connection limit"
+          description: >-
+            {{ $value | humanizePercentage }} of the connection limit is in
+            use: new clients will soon be refused. Raise
+            HEARTH_MAX_CONNECTIONS or add relays.
+
+      - alert: HearthRelayFull
+        expr: sum by (job, instance) (rate(hearth_relay_connections_rejected_total{reason="limit"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Relay {{ $labels.instance }} turns clients away"
+          description: >-
+            The relay is at its connection limit and refuses new clients.
+            Raise HEARTH_MAX_CONNECTIONS or add relays.
+
+      - alert: HearthRelayHandshakeFailures
+        expr: |
+          (
+            sum by (job, instance) (rate(hearth_relay_handshakes_total{result="failed"}[15m]))
+            / sum by (job, instance) (rate(hearth_relay_handshakes_total[15m]))
+          ) > 0.25
+          and sum by (job, instance) (rate(hearth_relay_handshakes_total[15m])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many failed handshakes on relay {{ $labels.instance }}"
+          description: >-
+            {{ $value | humanizePercentage }} of handshakes fail: a client
+            version mismatch, a certificate problem, or a scan.
+
+      - alert: HearthRelayMediaDrops
+        expr: |
+          (
+            sum by (job, instance) (rate(hearth_relay_datagrams_dropped_total[10m]))
+            / (
+              sum by (job, instance) (rate(hearth_relay_datagrams_forwarded_total[10m]))
+              + sum by (job, instance) (rate(hearth_relay_datagrams_dropped_total[10m]))
+            )
+          ) > 0.05
+          and sum by (job, instance) (rate(hearth_relay_datagrams_forwarded_total[10m])) > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} drops media"
+          description: >-
+            {{ $value | humanizePercentage }} of media datagrams are dropped.
+            Pacing drops mean saturated listener downlinks; rate_limit drops
+            mean misbehaving talkers. See the dashboard's drop reasons.
