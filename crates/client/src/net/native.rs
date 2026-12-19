@@ -120,7 +120,9 @@ fn client_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<quinn::ClientConfig>
         .keep_alive_interval(Some(Duration::from_secs(5)))
         .datagram_receive_buffer_size(Some(256 * 1024))
         .datagram_send_buffer_size(DATAGRAM_SEND_BUFFER)
-        .congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
+        .congestion_controller_factory(Arc::new(hearth_proto::quic::ProbedFactory(Arc::new(
+            quinn::congestion::BbrConfig::default(),
+        ))));
     cc.transport_config(Arc::new(t));
     Ok(cc)
 }

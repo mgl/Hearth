@@ -541,12 +541,14 @@ async fn voice_over_weak_networks() {
     if let Some(r) = get("15% loss in bursts") {
         assert!(r.dred > 0, "{r:?}");
     }
-    // a congested uplink costs bitrate, not seconds of delay: once adapted,
+    // a congested link, the caller's uplink or (through the relay's cap) the
+    // callee's downlink, costs bitrate, not seconds of delay: once adapted,
     // latency is back near the path's own (2 s without adaptation)
     for n in [
         "uplink 64 kb/s, 2 s buffer",
         "uplink 32 kb/s, 2 s buffer",
         "uplink 1 Mb/s -> 40 kb/s at 4 s",
+        "callee downlink 32 kb/s",
     ] {
         if let Some(r) = get(n) {
             assert!(r.delivery() > 95.0, "{n}: {r:?}");

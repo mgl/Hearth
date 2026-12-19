@@ -149,6 +149,17 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
             }
         }));
     }
+    // rate control of each call member's downlink (RateCap to the senders)
+    {
+        let shared = shared.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut tick = tokio::time::interval(hearth_proto::rate::TICK);
+            loop {
+                tick.tick().await;
+                shared.rooms.adapt_rates();
+            }
+        }));
+    }
     // maintenance: expiry + periodic persistence
     {
         let shared = shared.clone();

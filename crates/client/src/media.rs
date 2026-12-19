@@ -11,6 +11,12 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
+/// Monotonic ms since the first call, wrapping.
+fn local_ms() -> u32 {
+    static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    START.elapsed().as_millis() as u32
+}
+
 #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
 pub struct IncomingFrame {
     pub sender: IdentityKey,
@@ -45,6 +51,17 @@ pub struct MediaShared {
     tuning: AtomicU64,
     /// Media datagrams refused because the send queue was full.
     pub frames_refused: AtomicU64,
+    /// Most the other members can receive from us (wire b/s, from the
+    /// relay); 0: no cap.
+    rate_cap: AtomicU32,
+    /// Bytes of media datagrams received (as forwarded, stamp included).
+    pub bytes_received: AtomicU64,
+    /// Our own uplink's budget, from the rate control loop.
+    own_budget: AtomicU32,
+    /// One-way delay of the latest forwarded datagram: our clock minus the
+    /// relay's stamp (ms, wrapping, arbitrary offset), with bit 32 set once
+    /// there is one.
+    owd: AtomicU64,
     /// Local microphone level (f32 bits).
     pub mic_level: AtomicU32,
     /// [`crate::api::VoiceSettings`] bits, read by the audio threads.
@@ -56,6 +73,8 @@ impl MediaShared {
     pub fn new(net: Arc<Net>) -> Arc<Self> {
         let m = Arc::new(Self::default());
         *m.net.lock() = Some(net);
+        m.own_budget
+            .store(crate::congestion::START_WIRE, Ordering::Relaxed);
         m.set_tuning(Tuning::default());
         m
     }
@@ -101,8 +120,45 @@ impl MediaShared {
         self.frames_concealed.store(concealed, Ordering::Relaxed);
     }
 
+    /// Cap from the relay ([`hearth_proto::ServerMsg::RateCap`]), applied
+    /// at once: the encoder takes it with its next packet.
+    pub fn set_rate_cap(&self, bps: u32) {
+        let bps = if bps >= crate::congestion::MAX_WIRE {
+            0
+        } else {
+            bps
+        };
+        self.rate_cap.store(bps, Ordering::Relaxed);
+        let loss = self.tuning.load(Ordering::Relaxed) >> 20 & 0xFF;
+        self.apply_budgets(self.own_budget.load(Ordering::Relaxed), loss);
+    }
+
+    /// Set the encoder from our uplink's budget and the relay's cap.
+    pub fn apply_budgets(&self, own: u32, loss_pct: u64) -> Tuning {
+        self.own_budget.store(own, Ordering::Relaxed);
+        let cap = self.rate_cap().unwrap_or(u32::MAX);
+        let t = Tuning::for_budget(own.min(cap), loss_pct as u32);
+        self.set_tuning(t);
+        t
+    }
+
+    pub fn rate_cap(&self) -> Option<u32> {
+        match self.rate_cap.load(Ordering::Relaxed) {
+            0 => None,
+            b => Some(b),
+        }
+    }
+
+    /// Latest one-way delay sample (see `owd`).
+    pub fn one_way_delay(&self) -> Option<u32> {
+        let v = self.owd.load(Ordering::Relaxed);
+        (v >> 32 != 0).then_some(v as u32)
+    }
+
     pub fn reset(&self) {
         self.active.store(false, Ordering::Release);
+        self.rate_cap.store(0, Ordering::Relaxed);
+        self.owd.store(0, Ordering::Relaxed);
         *self.sender.lock() = None;
         *self.next_sender.lock() = None;
         self.receiver.lock().clear();
@@ -144,9 +200,20 @@ impl MediaShared {
         if !self.active.load(Ordering::Acquire) {
             return;
         }
-        let opened = self.receiver.lock().open(&d);
+        let Some((relay_ms, d)) = hearth_proto::media::unstamp(&d) else {
+            self.frames_rejected.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        let len = d.len();
+        let opened = self.receiver.lock().open(d);
         match opened {
             Ok(f) => {
+                self.bytes_received.fetch_add(
+                    (len + hearth_proto::media::STAMP_LEN) as u64,
+                    Ordering::Relaxed,
+                );
+                let owd = local_ms().wrapping_sub(relay_ms);
+                self.owd.store(1 << 32 | owd as u64, Ordering::Relaxed);
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
                 let mut inbox = self.inbox.lock();
                 if inbox.len() >= 512 {
