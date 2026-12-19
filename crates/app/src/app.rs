@@ -8,6 +8,7 @@ use gpui::{
     FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, SharedString, Stateful,
     Subscription, Window, actions, div, list, prelude::*, px,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Sizable, WindowExt,
     avatar::Avatar,
@@ -209,6 +210,8 @@ pub struct HearthApp {
     composer: Entity<TextareaState>,
     modal: Option<Modal>,
     call: Option<CallView>,
+    /// Link quality of the call in progress, once it has been measured.
+    quality: Option<CallQuality>,
     incoming: Vec<(RoomId, IdentityKey)>,
     levels: HashMap<Option<IdentityKey>, f32>,
     focus: FocusHandle,
@@ -423,6 +426,7 @@ impl HearthApp {
             composer,
             modal: None,
             call: None,
+            quality: None,
             incoming: Vec::new(),
             levels: HashMap::new(),
             focus,
@@ -509,13 +513,12 @@ impl HearthApp {
                 }
             }
             Event::Group(g) => {
-                if self.current == Some(ConvId::Group(g.id)) {
-                    if let Some(ch) = &self.channel {
-                        if !g.channels.contains(ch) {
-                            self.channel = g.channels.first().cloned();
-                            self.rebuild_visible();
-                        }
-                    }
+                if self.current == Some(ConvId::Group(g.id))
+                    && let Some(ch) = &self.channel
+                    && !g.channels.contains(ch)
+                {
+                    self.channel = g.channels.first().cloned();
+                    self.rebuild_visible();
                 }
                 self.groups.insert(g.id, g);
             }
@@ -566,21 +569,22 @@ impl HearthApp {
                 }
             }
             Event::IncomingCallCancelled { room } => self.incoming.retain(|(r, _)| *r != room),
+            Event::CallQuality(q) => self.quality = Some(q),
             Event::Call(c) => {
                 if c.is_none() {
                     self.levels.clear();
+                    self.quality = None;
                 }
-                if let Some(err) = c.as_ref().and_then(|cv| cv.audio_error.as_ref()) {
-                    if self
+                if let Some(err) = c.as_ref().and_then(|cv| cv.audio_error.as_ref())
+                    && self
                         .call
                         .as_ref()
                         .is_none_or(|old| old.audio_error.as_ref() != Some(err))
-                    {
-                        window.push_notification(
-                            Notification::error(format!("Audio indisponible : {err}")),
-                            cx,
-                        );
-                    }
+                {
+                    window.push_notification(
+                        Notification::error(format!("Audio indisponible : {err}")),
+                        cx,
+                    );
                 }
                 self.call = c;
             }
@@ -1671,6 +1675,8 @@ impl HearthApp {
             CallPhase::Active => ("Connecté", p.success),
         };
         let (muted, deafened) = (call.muted, call.deafened);
+        let active = call.phase == CallPhase::Active && !call.participants.is_empty();
+        let quality = self.quality;
         v_flex()
             .flex_none()
             .mx_2()
@@ -1704,6 +1710,25 @@ impl HearthApp {
                                     .child(title),
                             ),
                     )
+                    .when_some(quality.filter(|_| active), |d, q| {
+                        let (ic, color, label) = match q.grade() {
+                            QualityGrade::Good => (I::SignalHigh, p.success, "bonne"),
+                            QualityGrade::Fair => (I::SignalMedium, p.warning, "moyenne"),
+                            QualityGrade::Poor => (I::SignalLow, p.danger, "mauvaise"),
+                        };
+                        d.child(
+                            div()
+                                .id("call-quality")
+                                .child(icon(ic, 14., color))
+                                .tooltip(move |window, cx| {
+                                    let lines = quality_details(&q, label);
+                                    Tooltip::element(move |_, _| {
+                                        v_flex().gap_0p5().children(lines.clone())
+                                    })
+                                    .build(window, cx)
+                                }),
+                        )
+                    })
                     .child(icon(I::Lock, 13., p.muted_fg)),
             )
             .when(!call.participants.is_empty(), |d| {
@@ -2278,4 +2303,33 @@ impl Render for HearthApp {
             .child(self.render_main(p, window, cx))
             .children(incoming)
     }
+}
+
+/// Tooltip of the call quality indicator.
+fn quality_details(q: &CallQuality, label: &str) -> Vec<String> {
+    let mut lines = vec![
+        format!("Qualité {label}"),
+        format!(
+            "Envoi : {} kb/s, paquets de {} ms",
+            q.bitrate / 1000,
+            q.packet_ms
+        ),
+    ];
+    if let Some(rtt) = q.rtt_ms {
+        lines.push(format!("Aller-retour : {rtt} ms"));
+    }
+    lines.push(format!(
+        "Pertes reçues : {} %, audio masqué : {} %",
+        q.loss_pct, q.concealed_pct
+    ));
+    if q.downlink_queue_ms >= 50 {
+        lines.push(format!(
+            "Réception encombrée : {} ms d'attente",
+            q.downlink_queue_ms
+        ));
+    }
+    if q.capped {
+        lines.push("Débit réduit pour un participant à la connexion lente".into());
+    }
+    lines
 }

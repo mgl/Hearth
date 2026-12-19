@@ -274,11 +274,11 @@ fn slot_cert(
             d.join(format!("{k}.key.der")),
         )
     });
-    if let Some((c, kp)) = &paths {
-        if let (Ok(c), Ok(kd)) = (std::fs::read(c), std::fs::read(kp)) {
-            mem.insert(k, (c.clone(), kd.clone()));
-            return Ok((c, kd));
-        }
+    if let Some((c, kp)) = &paths
+        && let (Ok(c), Ok(kd)) = (std::fs::read(c), std::fs::read(kp))
+    {
+        mem.insert(k, (c.clone(), kd.clone()));
+        return Ok((c, kd));
     }
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
     let mut params =
@@ -363,7 +363,8 @@ mod tests {
         let again = Certs::new(Some(&dir), None).unwrap();
         assert_eq!(again.web_hashes(), h);
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(VALIDITY_SECS <= 14 * 86_400);
-        assert!(SLOT_SECS * 2 <= VALIDITY_SECS); // next slot still valid when advertised
+        const _: () = assert!(VALIDITY_SECS <= 14 * 86_400);
+        // the next slot is still valid when advertised
+        const _: () = assert!(SLOT_SECS * 2 <= VALIDITY_SECS);
     }
 }

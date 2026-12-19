@@ -175,7 +175,7 @@ pub enum ServerMsg {
     },
     Bundle {
         req: u32,
-        bundle: Option<PrekeyBundle>,
+        bundle: Option<Box<PrekeyBundle>>,
     },
     Deliver {
         id: u64,

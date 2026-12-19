@@ -1,5 +1,9 @@
 //! Hearth client core: everything except the UI.
 
+// The browser build is single-threaded: shared state holds JS handles, which
+// are neither Send nor Sync, behind the same `Arc`s as on the desktop.
+#![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
+
 pub mod api;
 mod audio;
 mod congestion;
@@ -183,7 +187,7 @@ fn assemble(
         net_tx,
         sink,
     );
-    rt::spawn(adapt_rate(net.clone(), media.clone()));
+    rt::spawn(adapt_rate(net.clone(), media.clone(), events_tx.clone()));
     let me = identity.public;
     let engine = engine::Engine::new(
         st,
@@ -210,7 +214,13 @@ fn assemble(
 
 /// Rate adaptation loop: during calls, turn the transport's statistics into
 /// encoder settings ([`congestion`]).
-async fn adapt_rate(net: Arc<net::Net>, media: Arc<media::MediaShared>) {
+async fn adapt_rate(
+    net: Arc<net::Net>,
+    media: Arc<media::MediaShared>,
+    events: async_channel::Sender<Event>,
+) {
+    // call quality for the UI, once a second: (tick count, concealed frames)
+    let (mut ticks, mut concealed) = (0u32, 0u64);
     use congestion::{MAX_WIRE, RateControl, Sample};
     // our uplink (round-trip times)
     let mut up = RateControl::new(congestion::START_WIRE);
@@ -237,6 +247,8 @@ async fn adapt_rate(net: Arc<net::Net>, media: Arc<media::MediaShared>) {
                 received.clear();
                 in_call = false;
             }
+            ticks = 0;
+            concealed = media.frames_concealed.load(Ordering::Relaxed);
             up.observe(now, p.rtt_ms);
             continue;
         }
@@ -307,6 +319,22 @@ async fn adapt_rate(net: Arc<net::Net>, media: Arc<media::MediaShared>) {
         // our uplink, and what the others' downlinks can take (the relay's cap)
         let cap = media.rate_cap();
         let t = media.apply_budgets(own, up.loss_pct() as u64);
+        ticks += 1;
+        if ticks.is_multiple_of(4) {
+            let now_concealed = media.frames_concealed.load(Ordering::Relaxed);
+            // 20 ms frames over the last second
+            let lost_ms = now_concealed.saturating_sub(concealed) * 20;
+            concealed = now_concealed;
+            let _ = events.try_send(Event::CallQuality(api::CallQuality {
+                bitrate: t.bitrate,
+                packet_ms: t.frames * 20,
+                rtt_ms: p.rtt_ms,
+                loss_pct: media.rx_loss_pct.load(Ordering::Relaxed),
+                concealed_pct: (lost_ms / 10).min(100) as u32,
+                downlink_queue_ms: down_queue,
+                capped: cap.is_some_and(|c| c < own),
+            }));
+        }
         // log steps of 4 kb/s or more, not every tick of a ramp
         if t.frames != last.frames || t.bitrate.abs_diff(last.bitrate) >= 4_000 {
             tracing::debug!(
