@@ -148,8 +148,8 @@ pub(super) async fn list_devices(ask: bool) -> Result<(Vec<AudioDevice>, Vec<Aud
         }
         let label = get(&d, "label").as_string().unwrap_or_default();
         let (to, fallback) = match get(&d, "kind").as_string().as_deref() {
-            Some("audioinput") => (&mut inputs, "Micro"),
-            Some("audiooutput") => (&mut outputs, "Sortie audio"),
+            Some("audioinput") => (&mut inputs, "Microphone"),
+            Some("audiooutput") => (&mut outputs, "Audio output"),
             _ => continue,
         };
         let name = if label.is_empty() {
@@ -246,7 +246,7 @@ pub(super) async fn start(
         }
         Err(e) => (
             None,
-            Some(format!("micro indisponible ({e}) : écoute seule")),
+            Some(format!("microphone unavailable ({e}): listening only")),
         ),
     };
 

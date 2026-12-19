@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,11 +18,11 @@
   </style>
 </head>
 <body>
-  <div id="boot">Chargement de Hearth…</div>
+  <div id="boot">Loading Hearth…</div>
   <script type="module">
     import init from './pkg/hearth_app.js';
     if (!('WebTransport' in window)) {
-      document.getElementById('boot').textContent = 'Ce navigateur ne prend pas en charge WebTransport.';
+      document.getElementById('boot').textContent = 'This browser does not support WebTransport.';
     } else {
       init().then(() => {
         // the voice module (4 MB), into the HTTP cache for the first call,
@@ -30,7 +30,7 @@
         setTimeout(() => fetch('pkg/hearth_voice_bg.wasm', { priority: 'low' }).catch(() => {}), 4000);
       }).catch((e) => {
         console.error(e);
-        document.getElementById('boot').textContent = 'Erreur de démarrage : ' + e;
+        document.getElementById('boot').textContent = 'Startup error: ' + e;
       });
     }
   </script>

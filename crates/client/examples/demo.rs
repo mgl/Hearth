@@ -53,25 +53,25 @@ async fn main() -> anyhow::Result<()> {
             body: body.into(),
         })
     };
-    dm(&bob, &alice, "Salut Alice ! Tu as testé l'appel vocal ?");
+    dm(&bob, &alice, "Hi Alice! Have you tried the voice calls?");
     settle().await;
     dm(
         &alice,
         &bob,
-        "Oui, Opus 48 kHz avec FEC, la latence est vraiment basse.",
+        "Yes, Opus at 48 kHz with FEC, the latency is really low.",
     );
     settle().await;
     dm(
         &bob,
         &alice,
-        "Et tout est chiffré de bout en bout, même le vocal 👌",
+        "And everything is end-to-end encrypted, voice too 👌",
     );
     settle().await;
-    dm(&dave, &alice, "Hello, c'est Dave. On se voit ce soir ?");
+    dm(&dave, &alice, "Hey, it's Dave. See you tonight?");
     settle().await;
 
     alice.send(Command::CreateGroup {
-        name: "Rust France".into(),
+        name: "Rust Club".into(),
         members: vec![bob.me, carol.me, dave.me],
     });
     let g = loop {
@@ -91,31 +91,25 @@ async fn main() -> anyhow::Result<()> {
             body: body.into(),
         })
     };
-    gm(
-        &alice,
-        "Bienvenue sur le serveur ! Aucun compte, juste des clés 🔑",
-    );
+    gm(&alice, "Welcome! No accounts, just keys 🔑");
     settle().await;
-    gm(
-        &carol,
-        "Trop bien. Le relais ne voit que des blobs chiffrés ?",
-    );
+    gm(&carol, "Nice. So the relay only sees encrypted blobs?");
     settle().await;
     gm(
         &alice,
-        "Exactement : X3DH + Double Ratchet en 1:1, Sender Keys pour les groupes.",
+        "Exactly: X3DH + Double Ratchet for 1:1, Sender Keys for groups.",
     );
     settle().await;
     gm(
         &bob,
-        "Et les clés média tournent à chaque entrée/sortie du vocal.",
+        "And media keys rotate whenever someone joins or leaves voice.",
     );
     settle().await;
-    gm(&dave, "Je rejoins le vocal dans 5 min.");
+    gm(&dave, "Joining voice in 5 min.");
     settle().await;
     gm(
         &carol,
-        "GPUI rend tout ça à 120 fps sans broncher, impressionnant.",
+        "GPUI renders all of this at 120 fps without breaking a sweat.",
     );
     settle().await;
     alice.send(Command::Shutdown);

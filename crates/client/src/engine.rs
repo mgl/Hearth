@@ -294,14 +294,14 @@ impl Engine {
             let bytes = match self.storage.sealer.encrypt(&self.st) {
                 Ok(b) => b,
                 Err(e) => {
-                    self.error(format!("Échec de sauvegarde : {e:#}"));
+                    self.error(format!("Could not save: {e:#}"));
                     return;
                 }
             };
             match self.storage.persist(bytes, &self.internal_tx) {
                 Persist::Done(Ok(())) => self.dirty = false,
                 Persist::Done(Err(e)) => {
-                    self.error(format!("Échec de sauvegarde : {e:#}"));
+                    self.error(format!("Could not save: {e:#}"));
                     return; // do not ack what we could not persist
                 }
                 Persist::Pending => {
@@ -355,7 +355,7 @@ impl Engine {
             && !c.peer_seen
             && c.started.elapsed() > RING_TIMEOUT
         {
-            self.emit(Event::Notice("Pas de réponse.".into()));
+            self.emit(Event::Notice("No answer.".into()));
             self.leave_call();
         }
         if self.connected {
@@ -486,11 +486,11 @@ impl Engine {
                         _ => {
                             self.st.outbox.remove(pos);
                             self.dirty = true;
-                            self.error(format!("Message refusé par le serveur ({code:?})"));
+                            self.error(format!("Message refused by the server ({code:?})"));
                         }
                     }
                 } else if code == ErrorCode::RoomFull {
-                    self.error("Le salon vocal est plein.");
+                    self.error("The voice channel is full.");
                     self.leave_call();
                 }
             }
@@ -536,7 +536,7 @@ impl Engine {
                 self.saving = false;
                 let mut acks = std::mem::take(&mut self.acks_after_save);
                 if let Err(e) = r {
-                    self.error(format!("Échec de sauvegarde : {e}"));
+                    self.error(format!("Could not save: {e}"));
                     self.dirty = true;
                 }
                 acks.append(&mut self.to_ack);
@@ -553,7 +553,7 @@ impl Engine {
                                 self.send_direct(peer, p.content, p.msg);
                             }
                         }
-                        Err(e) => self.error(format!("Clés invalides pour {} : {e}", short(&peer))),
+                        Err(e) => self.error(format!("Invalid keys for {}: {e}", short(&peer))),
                     },
                     _ => {}
                 }
@@ -754,7 +754,7 @@ impl Engine {
             }
             Command::AddContact { id, name } => {
                 if id == me {
-                    self.error("C'est votre propre identifiant.");
+                    self.error("That is your own ID.");
                     return;
                 }
                 self.ensure_contact(id, true);
@@ -878,13 +878,13 @@ impl Engine {
                 let state = GroupState {
                     id: random(),
                     name: if name.is_empty() {
-                        "Groupe".into()
+                        "Group".into()
                     } else {
                         name
                     },
                     admin: me,
                     members: ms,
-                    channels: vec!["général".into()],
+                    channels: vec!["general".into()],
                     secret: random(),
                     version: 1,
                 };
@@ -899,7 +899,7 @@ impl Engine {
                     return;
                 };
                 if gr.state.admin != me {
-                    self.error("Seul l'administrateur peut modifier le groupe.");
+                    self.error("Only the admin can change the group.");
                     return;
                 }
                 for m in members {
@@ -917,7 +917,7 @@ impl Engine {
                     return;
                 };
                 if gr.state.admin != me || member == me {
-                    self.error("Action réservée à l'administrateur.");
+                    self.error("Only the admin can do that.");
                     return;
                 }
                 gr.state.members.retain(|m| *m != member);
@@ -933,7 +933,7 @@ impl Engine {
                     return;
                 };
                 if gr.state.admin != me {
-                    self.error("Seul l'administrateur peut créer des salons.");
+                    self.error("Only the admin can create channels.");
                     return;
                 }
                 if name.is_empty()
@@ -1104,7 +1104,7 @@ impl Engine {
 
     fn start_audio(&self) -> (Option<AudioEngine>, Option<String>) {
         if !self.audio_enabled {
-            return (None, Some("audio désactivé".into()));
+            return (None, Some("audio disabled".into()));
         }
         match AudioEngine::start(
             self.media.clone(),
@@ -1204,7 +1204,7 @@ impl Engine {
             self.send_direct(p, DirectContent::CallKey { room, epoch, key }, None);
         }
         if direct_ended {
-            self.emit(Event::Notice("Appel terminé.".into()));
+            self.emit(Event::Notice("Call ended.".into()));
             self.leave_call();
             return;
         }
@@ -1402,7 +1402,7 @@ impl Engine {
                     .as_ref()
                     .is_some_and(|c| c.room == room && c.conv == ConvId::Direct(from))
                 {
-                    self.emit(Event::Notice("Appel refusé.".into()));
+                    self.emit(Event::Notice("Call declined.".into()));
                     self.leave_call();
                 }
             }
@@ -1471,9 +1471,7 @@ impl Engine {
                 }
                 if !state.members.contains(&me) {
                     let name = gr.state.name.clone();
-                    self.emit(Event::Notice(format!(
-                        "Vous avez été retiré de « {name} »."
-                    )));
+                    self.emit(Event::Notice(format!("You were removed from “{name}”.")));
                     self.drop_group(&g);
                     return;
                 }

@@ -167,7 +167,7 @@ type DeviceSelect = SelectState<Vec<DeviceItem>>;
 /// plugged in right now (kept, so that saving does not lose it).
 fn device_items(list: &[AudioDevice], chosen: Option<&AudioDevice>) -> Vec<DeviceItem> {
     let mut items = vec![DeviceItem {
-        title: "Par défaut (système)".into(),
+        title: "System default".into(),
         value: None,
     }];
     items.extend(list.iter().map(|d| DeviceItem {
@@ -232,7 +232,7 @@ fn fmt_time(ts: u64) -> String {
     if z.date() == today {
         z.strftime("%H:%M").to_string()
     } else {
-        z.strftime("%d/%m/%Y %H:%M").to_string()
+        z.strftime("%Y-%m-%d %H:%M").to_string()
     }
 }
 
@@ -370,7 +370,7 @@ impl HearthApp {
             TextareaState::new(window, cx)
                 .auto_grow(1, 10)
                 .submit_on_enter(true)
-                .placeholder("Sélectionnez une conversation")
+                .placeholder("Select a conversation")
         });
         let sub = cx.subscribe_in(&composer, window, |this, _, ev: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { shift: false, .. } = ev {
@@ -448,7 +448,7 @@ impl HearthApp {
         if body.chars().count() > MAX_MESSAGE_CHARS {
             window.push_notification(
                 Notification::warning(format!(
-                    "Message trop long (maximum {MAX_MESSAGE_CHARS} caractères)."
+                    "Message too long (at most {MAX_MESSAGE_CHARS} characters)."
                 )),
                 cx,
             );
@@ -582,7 +582,7 @@ impl HearthApp {
                         .is_none_or(|old| old.audio_error.as_ref() != Some(err))
                 {
                     window.push_notification(
-                        Notification::error(format!("Audio indisponible : {err}")),
+                        Notification::error(format!("Audio unavailable: {err}")),
                         cx,
                     );
                 }
@@ -617,7 +617,7 @@ impl HearthApp {
     fn name_of(&self, id: &IdentityKey) -> String {
         if *id == self.me {
             return if self.display_name.is_empty() {
-                "Moi".into()
+                "Me".into()
             } else {
                 self.display_name.clone()
             };
@@ -681,9 +681,9 @@ impl HearthApp {
         }
         self.rebuild_visible();
         let placeholder = match (&conv, &self.channel) {
-            (Some(ConvId::Direct(p)), _) => format!("Message à {}", self.name_of(p)),
-            (Some(ConvId::Group(_)), Some(ch)) => format!("Message dans #{ch}"),
-            _ => "Sélectionnez une conversation".into(),
+            (Some(ConvId::Direct(p)), _) => format!("Message {}", self.name_of(p)),
+            (Some(ConvId::Group(_)), Some(ch)) => format!("Message #{ch}"),
+            _ => "Select a conversation".into(),
         };
         self.composer.update(cx, |s, cx| {
             s.set_placeholder(placeholder, window, cx);
@@ -702,7 +702,7 @@ impl HearthApp {
 
     fn copy_id(&self, window: &mut Window, cx: &mut App) {
         cx.write_to_clipboard(ClipboardItem::new_string(self.me_str.to_string()));
-        window.push_notification(Notification::success("Identifiant copié."), cx);
+        window.push_notification(Notification::success("ID copied."), cx);
     }
 
     // ------------------------------------------------------------- dialogs
@@ -727,8 +727,8 @@ impl HearthApp {
         window.close_all_dialogs(cx);
         let (modal, focus) = match kind {
             ModalKind::AddContact => {
-                let id = Self::text_input("Identifiant, ex. 7Hq3…", None, window, cx);
-                let name = Self::text_input("Nom à afficher", None, window, cx);
+                let id = Self::text_input("ID, e.g. 7Hq3…", None, window, cx);
+                let name = Self::text_input("Display name", None, window, cx);
                 (
                     Modal::AddContact {
                         id: id.clone(),
@@ -739,7 +739,7 @@ impl HearthApp {
                 )
             }
             ModalKind::CreateGroup => {
-                let name = Self::text_input("Nom du groupe", None, window, cx);
+                let name = Self::text_input("Group name", None, window, cx);
                 (
                     Modal::CreateGroup {
                         name: name.clone(),
@@ -756,7 +756,7 @@ impl HearthApp {
                 None,
             ),
             ModalKind::AddChannel(group) => {
-                let name = Self::text_input("nouveau-salon", None, window, cx);
+                let name = Self::text_input("new-channel", None, window, cx);
                 (
                     Modal::AddChannel {
                         group,
@@ -767,7 +767,7 @@ impl HearthApp {
             }
             ModalKind::Settings => {
                 let name =
-                    Self::text_input("Votre nom", Some(self.display_name.clone()), window, cx);
+                    Self::text_input("Your name", Some(self.display_name.clone()), window, cx);
                 // the saved choice until the device list arrives
                 let select = |chosen: &Option<AudioDevice>, window: &mut Window, cx: &mut App| {
                     let chosen = chosen.clone();
@@ -861,7 +861,7 @@ impl HearthApp {
                 let raw = id.read(cx).value();
                 match parse_identity(raw.trim()) {
                     Some(pk) if pk == self.me => {
-                        *error = Some("C'est votre propre identifiant.".into());
+                        *error = Some("That is your own ID.".into());
                         false
                     }
                     Some(pk) => {
@@ -872,7 +872,7 @@ impl HearthApp {
                         true
                     }
                     None => {
-                        *error = Some("Identifiant invalide.".into());
+                        *error = Some("Invalid ID.".into());
                         false
                     }
                 }
@@ -958,11 +958,7 @@ impl HearthApp {
     ) -> DialogFooter {
         let mut f = DialogFooter::new().child(
             Button::new("dlg-cancel")
-                .label(if primary.is_some() {
-                    "Annuler"
-                } else {
-                    "Fermer"
-                })
+                .label(if primary.is_some() { "Cancel" } else { "Close" })
                 .outline()
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, window, cx| this.close_modal(window, cx)),
@@ -1041,34 +1037,36 @@ impl HearthApp {
             Modal::AddContact { id, name, error } => {
                 let (id, name, error) = (id.clone(), name.clone(), error.clone());
                 dialog
-                    .title("Ajouter un contact")
+                    .title("Add contact")
                     .child(
                         v_flex()
                             .gap_4()
-                            .child(div().text_sm().text_color(p.muted_fg).child(
-                                "Demandez à votre contact son identifiant Hearth et collez-le ici.",
-                            ))
-                            .child(field("Identifiant", Input::new(&id), p))
-                            .child(field("Nom (visible par vous seul)", Input::new(&name), p))
+                            .child(
+                                div().text_sm().text_color(p.muted_fg).child(
+                                    "Ask your contact for their Hearth ID and paste it here.",
+                                ),
+                            )
+                            .child(field("ID", Input::new(&id), p))
+                            .child(field("Name (only you see it)", Input::new(&name), p))
                             .children(error.map(|e| div().text_sm().text_color(p.danger).child(e))),
                     )
-                    .footer(self.footer(Some(("Ajouter", false)), cx))
+                    .footer(self.footer(Some(("Add", false)), cx))
             }
             Modal::CreateGroup { name, selected } => {
                 let (name, selected) = (name.clone(), selected.clone());
                 dialog
-                    .title("Nouveau groupe")
+                    .title("New group")
                     .child(
                         v_flex()
                             .gap_4()
-                            .child(field("Nom", Input::new(&name), p))
+                            .child(field("Name", Input::new(&name), p))
                             .child(field(
-                                "Membres",
+                                "Members",
                                 self.contact_picker(&selected, &BTreeSet::new(), p, cx),
                                 p,
                             )),
                     )
-                    .footer(self.footer(Some(("Créer", false)), cx))
+                    .footer(self.footer(Some(("Create", false)), cx))
             }
             Modal::AddMembers { group, selected } => {
                 let selected = selected.clone();
@@ -1078,16 +1076,16 @@ impl HearthApp {
                     .map(|g| g.members.iter().copied().collect())
                     .unwrap_or_default();
                 dialog
-                    .title("Ajouter des membres")
+                    .title("Add members")
                     .child(self.contact_picker(&selected, &existing, p, cx))
-                    .footer(self.footer(Some(("Ajouter", false)), cx))
+                    .footer(self.footer(Some(("Add", false)), cx))
             }
             Modal::AddChannel { name, .. } => {
                 let name = name.clone();
                 dialog
-                    .title("Nouveau salon")
-                    .child(field("Nom du salon", Input::new(&name), p))
-                    .footer(self.footer(Some(("Créer", false)), cx))
+                    .title("New channel")
+                    .child(field("Channel name", Input::new(&name), p))
+                    .footer(self.footer(Some(("Create", false)), cx))
             }
             Modal::Settings {
                 name,
@@ -1098,22 +1096,22 @@ impl HearthApp {
                 let (name, voice, mic, speakers) =
                     (name.clone(), *voice, mic.clone(), speakers.clone());
                 dialog
-                    .title("Réglages")
+                    .title("Settings")
                     .child(
                         v_flex()
                             .gap_5()
                             .child(
                                 v_flex()
                                     .gap_4()
-                                    .child(section_title("Profil", p))
-                                    .child(field("Nom affiché", Input::new(&name), p))
+                                    .child(section_title("Profile", p))
+                                    .child(field("Display name", Input::new(&name), p))
                                     .child(field(
-                                        "Votre identifiant",
+                                        "Your ID",
                                         h_flex().gap_2().child(mono_box(self.me_str.clone(), p).flex_1().min_w_0()).child(
                                             Button::new("copy-me-dlg")
                                                 .icon(I::Copy)
                                                 .outline()
-                                                .tooltip("Copier")
+                                                .tooltip("Copy")
                                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
                                         ),
                                         p,
@@ -1124,32 +1122,32 @@ impl HearthApp {
                                             .text_xs()
                                             .text_color(p.muted_fg)
                                             .child(icon(I::KeyRound, 14., p.muted_fg))
-                                            .child("Aucun compte : votre clé privée ne quitte jamais cet appareil."),
+                                            .child("No account: your private key never leaves this device."),
                                     ),
                             )
                             .child(div().h_px().bg(p.border))
                             .child(
                                 v_flex()
                                     .gap_3()
-                                    .child(section_title("Voix", p))
+                                    .child(section_title("Voice", p))
                                     .child(
                                         h_flex()
                                             .gap_3()
                                             .child(
-                                                field("Micro", Select::new(&mic).small(), p)
+                                                field("Microphone", Select::new(&mic).small(), p)
                                                     .flex_1()
                                                     .min_w_0(),
                                             )
                                             .child(
-                                                field("Haut-parleurs", Select::new(&speakers).small(), p)
+                                                field("Speakers", Select::new(&speakers).small(), p)
                                                     .flex_1()
                                                     .min_w_0(),
                                             ),
                                     )
                                     .child(self.voice_switch(
                                         "voice-echo",
-                                        "Annulation d'écho",
-                                        "Retire du micro le son de vos haut-parleurs. Inutile avec un casque.",
+                                        "Echo cancellation",
+                                        "Removes your speakers' sound from the microphone. Not needed with a headset.",
                                         voice.echo_cancellation,
                                         |v, on| v.echo_cancellation = on,
                                         p,
@@ -1157,8 +1155,8 @@ impl HearthApp {
                                     ))
                                     .child(self.voice_switch(
                                         "voice-noise",
-                                        "Réduction de bruit",
-                                        "Débruitage neuronal : clavier, ventilation, rue. À couper pour partager de la musique.",
+                                        "Noise suppression",
+                                        "Neural denoising: keyboard, fans, street. Turn off to share music.",
                                         voice.noise_suppression,
                                         |v, on| v.noise_suppression = on,
                                         p,
@@ -1166,8 +1164,8 @@ impl HearthApp {
                                     ))
                                     .child(self.voice_switch(
                                         "voice-gain",
-                                        "Gain automatique",
-                                        "Garde votre voix à un niveau constant, que vous parliez près ou loin du micro.",
+                                        "Automatic gain",
+                                        "Keeps your voice at a steady level, near or far from the microphone.",
                                         voice.auto_gain,
                                         |v, on| v.auto_gain = on,
                                         p,
@@ -1177,11 +1175,11 @@ impl HearthApp {
                                         div()
                                             .text_xs()
                                             .text_color(p.muted_fg)
-                                            .child("S'applique aussi à l'appel en cours."),
+                                            .child("Also applies to the current call."),
                                     ),
                             ),
                     )
-                    .footer(self.footer(Some(("Enregistrer", false)), cx))
+                    .footer(self.footer(Some(("Save", false)), cx))
             }
             Modal::ContactInfo(id) => {
                 let id = *id;
@@ -1203,11 +1201,11 @@ impl HearthApp {
                         v_flex()
                             .gap_4()
                             .children(c.as_ref().and_then(|c| c.announced_name.clone()).map(|n| {
-                                div().text_sm().text_color(p.muted_fg).child(format!("Se présente comme « {n} »"))
+                                div().text_sm().text_color(p.muted_fg).child(format!("Introduces themselves as “{n}”"))
                             }))
-                            .child(field("Identifiant", mono_box(identity_to_string(&id), p), p))
+                            .child(field("ID", mono_box(identity_to_string(&id), p), p))
                             .child(field(
-                                "Numéro de sécurité",
+                                "Safety number",
                                 div()
                                     .p_3()
                                     .rounded(p.radius)
@@ -1231,15 +1229,15 @@ impl HearthApp {
                                     .text_color(p.muted_fg)
                                     .child(icon(I::ShieldCheck, 14., p.muted_fg))
                                     .child(div().flex_1().child(
-                                        "Comparez ce numéro avec votre contact, de vive voix ou en personne. \
-                                         S'il est identique des deux côtés, personne ne s'interpose.",
+                                        "Compare this number with your contact, out loud or in person. \
+                                         If it matches on both sides, nobody is in the middle.",
                                     )),
                             ),
                     )
                     .footer(
                         self.footer(None, cx).child(
                             Button::new("remove-contact")
-                                .label("Supprimer le contact")
+                                .label("Remove contact")
                                 .icon(I::Trash)
                                 .danger()
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1252,7 +1250,7 @@ impl HearthApp {
             Modal::GroupInfo(g) => {
                 let g = *g;
                 let Some(group) = self.groups.get(&g).cloned() else {
-                    return dialog.title("Groupe");
+                    return dialog.title("Group");
                 };
                 let is_admin = group.admin == self.me;
                 let mut footer = self.footer(None, cx);
@@ -1260,7 +1258,7 @@ impl HearthApp {
                     footer = footer
                         .child(
                             Button::new("add-channel")
-                                .label("Nouveau salon")
+                                .label("New channel")
                                 .icon(I::Hash)
                                 .outline()
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1269,7 +1267,7 @@ impl HearthApp {
                         )
                         .child(
                             Button::new("add-members")
-                                .label("Ajouter")
+                                .label("Add")
                                 .icon(I::UserPlus)
                                 .primary()
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1279,7 +1277,7 @@ impl HearthApp {
                 }
                 footer = footer.child(
                     Button::new("leave-group")
-                        .label("Quitter")
+                        .label("Leave")
                         .icon(I::LogOut)
                         .danger()
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1293,7 +1291,7 @@ impl HearthApp {
                         v_flex()
                             .gap_2()
                             .child(div().text_sm().text_color(p.muted_fg).child(format!(
-                                "{} membres · {} salons",
+                                "{} members · {} channels",
                                 group.members.len(),
                                 group.channels.len()
                             )))
@@ -1323,7 +1321,7 @@ impl HearthApp {
                                                     div()
                                                         .text_xs()
                                                         .text_color(p.muted_fg)
-                                                        .child("Administrateur"),
+                                                        .child("Admin"),
                                                 )
                                             })
                                             .when(is_admin && m != self.me, |d| {
@@ -1332,7 +1330,7 @@ impl HearthApp {
                                                         .icon(I::UserMinus)
                                                         .ghost()
                                                         .small()
-                                                        .tooltip("Retirer du groupe")
+                                                        .tooltip("Remove from group")
                                                         .on_click(cx.listener(
                                                             move |this, _: &ClickEvent, _, _| {
                                                                 this.client.send(
@@ -1376,7 +1374,7 @@ impl HearthApp {
                     div()
                         .text_sm()
                         .text_color(p.muted_fg)
-                        .child("Aucun contact disponible."),
+                        .child("No contacts available."),
                 )
             })
             .children(contacts.into_iter().map(|c| {
@@ -1459,12 +1457,12 @@ impl HearthApp {
         let current = self.current;
         v_flex()
             .child(
-                section("Messages directs", p).child(
+                section("Direct messages", p).child(
                     Button::new("add-contact")
                         .icon(I::Plus)
                         .ghost()
                         .xsmall()
-                        .tooltip_with_action("Ajouter un contact", &AddContact, Some("HearthApp"))
+                        .tooltip_with_action("Add contact", &AddContact, Some("HearthApp"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.open_modal(ModalKind::AddContact, window, cx)
                         })),
@@ -1477,7 +1475,7 @@ impl HearthApp {
                         .py_1()
                         .text_sm()
                         .text_color(p.muted_fg)
-                        .child("Aucun contact pour l'instant."),
+                        .child("No contacts yet."),
                 )
             })
             .children(contacts.into_iter().map(|c| {
@@ -1508,12 +1506,12 @@ impl HearthApp {
     fn render_group_section(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let groups: Vec<GroupView> = self.groups.values().cloned().collect();
         let mut col = v_flex().child(
-            section("Groupes", p).child(
+            section("Groups", p).child(
                 Button::new("add-group")
                     .icon(I::Plus)
                     .ghost()
                     .xsmall()
-                    .tooltip_with_action("Nouveau groupe", &NewGroup, Some("HearthApp"))
+                    .tooltip_with_action("New group", &NewGroup, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_modal(ModalKind::CreateGroup, window, cx)
                     })),
@@ -1526,7 +1524,7 @@ impl HearthApp {
                     .py_1()
                     .text_sm()
                     .text_color(p.muted_fg)
-                    .child("Aucun groupe."),
+                    .child("No groups."),
             );
         }
         for g in groups {
@@ -1632,7 +1630,7 @@ impl HearthApp {
                                     p.success
                                 },
                             ))
-                            .child(div().flex_1().child("Vocal"))
+                            .child(div().flex_1().child("Voice"))
                             .when(!group.voice.is_empty(), |d| {
                                 d.child(
                                     div()
@@ -1666,13 +1664,13 @@ impl HearthApp {
     fn render_call_panel(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let call = self.call.clone().unwrap();
         let title = match &call.conv {
-            ConvId::Group(_) => format!("{} · Vocal", self.conv_title(&call.conv)),
+            ConvId::Group(_) => format!("{} · Voice", self.conv_title(&call.conv)),
             ConvId::Direct(_) => self.conv_title(&call.conv),
         };
         let (status, color) = match call.phase {
-            CallPhase::Outgoing => ("Appel…", p.warning),
-            CallPhase::Active if call.participants.is_empty() => ("En attente", p.warning),
-            CallPhase::Active => ("Connecté", p.success),
+            CallPhase::Outgoing => ("Calling…", p.warning),
+            CallPhase::Active if call.participants.is_empty() => ("Waiting", p.warning),
+            CallPhase::Active => ("Connected", p.success),
         };
         let (muted, deafened) = (call.muted, call.deafened);
         let active = call.phase == CallPhase::Active && !call.participants.is_empty();
@@ -1712,9 +1710,9 @@ impl HearthApp {
                     )
                     .when_some(quality.filter(|_| active), |d, q| {
                         let (ic, color, label) = match q.grade() {
-                            QualityGrade::Good => (I::SignalHigh, p.success, "bonne"),
-                            QualityGrade::Fair => (I::SignalMedium, p.warning, "moyenne"),
-                            QualityGrade::Poor => (I::SignalLow, p.danger, "mauvaise"),
+                            QualityGrade::Good => (I::SignalHigh, p.success, "Good"),
+                            QualityGrade::Fair => (I::SignalMedium, p.warning, "Fair"),
+                            QualityGrade::Poor => (I::SignalLow, p.danger, "Poor"),
                         };
                         d.child(
                             div()
@@ -1750,11 +1748,7 @@ impl HearthApp {
                             .icon(if muted { I::MicOff } else { I::Mic })
                             .small()
                             .flex_1()
-                            .tooltip(if muted {
-                                "Réactiver le micro"
-                            } else {
-                                "Couper le micro"
-                            })
+                            .tooltip(if muted { "Unmute" } else { "Mute" })
                             .with_variant(if muted {
                                 gpui_component::button::ButtonVariant::Danger
                             } else {
@@ -1773,11 +1767,7 @@ impl HearthApp {
                             })
                             .small()
                             .flex_1()
-                            .tooltip(if deafened {
-                                "Réactiver le son"
-                            } else {
-                                "Couper le son"
-                            })
+                            .tooltip(if deafened { "Undeafen" } else { "Deafen" })
                             .with_variant(if deafened {
                                 gpui_component::button::ButtonVariant::Danger
                             } else {
@@ -1793,7 +1783,7 @@ impl HearthApp {
                             .small()
                             .flex_1()
                             .danger()
-                            .tooltip("Raccrocher")
+                            .tooltip("Hang up")
                             .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
                                 this.client.send(Command::LeaveCall)
                             })),
@@ -1804,19 +1794,16 @@ impl HearthApp {
     fn render_user_panel(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let (color, status) = match &self.conn {
             ConnState::Connected { rtt_ms, tcp: false } => {
-                (p.success, format!("En ligne · {rtt_ms} ms"))
+                (p.success, format!("Online · {rtt_ms} ms"))
             }
             // UDP blocked: it works, but say why calls may lag
             ConnState::Connected { rtt_ms, tcp: true } => {
-                (p.success, format!("En ligne · {rtt_ms} ms · TCP"))
+                (p.success, format!("Online · {rtt_ms} ms · TCP"))
             }
-            ConnState::Connecting { .. } => (p.warning, "Connexion…".to_string()),
+            ConnState::Connecting { .. } => (p.warning, "Connecting…".to_string()),
             ConnState::Offline { retry_in_ms, .. } => (
                 p.danger,
-                format!(
-                    "Hors ligne · nouvel essai dans {} s",
-                    retry_in_ms.div_ceil(1000)
-                ),
+                format!("Offline · retrying in {} s", retry_in_ms.div_ceil(1000)),
             ),
         };
         let name = self.name_of(&self.me);
@@ -1866,7 +1853,7 @@ impl HearthApp {
                     .icon(I::RefreshCw)
                     .ghost()
                     .small()
-                    .tooltip("Se reconnecter")
+                    .tooltip("Reconnect")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()))
             }))
             .child(
@@ -1874,7 +1861,7 @@ impl HearthApp {
                     .icon(I::Copy)
                     .ghost()
                     .small()
-                    .tooltip("Copier mon identifiant")
+                    .tooltip("Copy my ID")
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx)),
                     ),
@@ -1884,7 +1871,7 @@ impl HearthApp {
                     .icon(I::Settings)
                     .ghost()
                     .small()
-                    .tooltip_with_action("Réglages", &OpenSettings, Some("HearthApp"))
+                    .tooltip_with_action("Settings", &OpenSettings, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_modal(ModalKind::Settings, window, cx)
                     })),
@@ -1984,9 +1971,9 @@ impl HearthApp {
                                     .text_color(p.muted_fg)
                                     .child(icon(I::Lock, 11., p.muted_fg))
                                     .child(if pending {
-                                        "Demande de contact · répondez pour l'accepter"
+                                        "Contact request · reply to accept"
                                     } else {
-                                        "Chiffré de bout en bout"
+                                        "End-to-end encrypted"
                                     }),
                             ),
                     )
@@ -1994,7 +1981,7 @@ impl HearthApp {
                         Button::new("call")
                             .icon(I::Phone)
                             .ghost()
-                            .tooltip("Appel vocal")
+                            .tooltip("Voice call")
                             .disabled(self.call.is_some())
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
                                 this.client.send(Command::StartCall(peer))
@@ -2005,7 +1992,7 @@ impl HearthApp {
                             .icon(I::Info)
                             .ghost()
                             .tooltip_with_action(
-                                "Détails et vérification",
+                                "Details and verification",
                                 &ConversationInfo,
                                 Some("HearthApp"),
                             )
@@ -2040,14 +2027,14 @@ impl HearthApp {
                                     .text_xs()
                                     .text_color(p.muted_fg)
                                     .child(icon(I::Lock, 11., p.muted_fg))
-                                    .child(format!("{group_name} · chiffré de bout en bout")),
+                                    .child(format!("{group_name} · end-to-end encrypted")),
                             ),
                     )
                     .when(!in_voice, |d| {
                         d.child(
                             Button::new("join-voice")
                                 .icon(I::Headphones)
-                                .label("Rejoindre le vocal")
+                                .label("Join voice")
                                 .ghost()
                                 .small()
                                 .disabled(self.call.is_some())
@@ -2061,7 +2048,7 @@ impl HearthApp {
                             .icon(I::Users)
                             .ghost()
                             .tooltip_with_action(
-                                "Membres et réglages",
+                                "Members and settings",
                                 &ConversationInfo,
                                 Some("HearthApp"),
                             )
@@ -2098,9 +2085,7 @@ impl HearthApp {
                         .text_xs()
                         .text_color(p.fg)
                         .child(icon(I::WifiOff, 13., p.warning))
-                        .child(
-                            "Hors ligne : vos messages partiront automatiquement à la reconnexion.",
-                        ),
+                        .child("Offline: your messages will be sent when you reconnect."),
                 )
             })
             .child(
@@ -2138,7 +2123,7 @@ impl HearthApp {
                                 .icon(I::SendHorizontal)
                                 .primary()
                                 .small()
-                                .tooltip("Envoyer (Entrée) · nouvelle ligne : Maj+Entrée")
+                                .tooltip("Send (Enter) · new line: Shift+Enter")
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.send_composer(window, cx)
                                 })),
@@ -2173,19 +2158,19 @@ impl HearthApp {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Bienvenue sur Hearth"))
+                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Welcome to Hearth"))
                             .child(div().text_sm().text_color(p.muted_fg).child(
-                                "Pas de compte, pas d'e-mail : votre identité est une clé générée sur cet appareil. \
-                                 Messages, salons et appels sont chiffrés de bout en bout.",
+                                "No account, no email: your identity is a key generated on this device. \
+                                 Messages, channels and calls are end-to-end encrypted.",
                             )),
                     )
                     .child(field(
-                        "Votre identifiant",
+                        "Your ID",
                         h_flex().gap_2().child(mono_box(self.me_str.clone(), p).flex_1().min_w_0().truncate()).child(
                             Button::new("copy-me")
                                 .icon(I::Copy)
                                 .outline()
-                                .tooltip("Copier")
+                                .tooltip("Copy")
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
                         ),
                         p,
@@ -2193,10 +2178,10 @@ impl HearthApp {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(Button::new("add-first").icon(I::UserPlus).label("Ajouter un contact").primary().on_click(
+                            .child(Button::new("add-first").icon(I::UserPlus).label("Add contact").primary().on_click(
                                 cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::AddContact, window, cx)),
                             ))
-                            .child(Button::new("group-first").icon(I::Users).label("Créer un groupe").outline().on_click(
+                            .child(Button::new("group-first").icon(I::Users).label("Create group").outline().on_click(
                                 cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::CreateGroup, window, cx)),
                             )),
                     ),
@@ -2241,14 +2226,14 @@ impl HearthApp {
                                         .text_xs()
                                         .text_color(p.muted_fg)
                                         .child(icon(I::PhoneIncoming, 12., p.muted_fg))
-                                        .child("Appel entrant"),
+                                        .child("Incoming call"),
                                 ),
                         )
                         .child(
                             Button::new("decline")
                                 .icon(I::PhoneOff)
                                 .danger()
-                                .tooltip("Refuser")
+                                .tooltip("Decline")
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.client.send(Command::DeclineCall(room));
                                     this.incoming.retain(|(r, _)| *r != room);
@@ -2259,7 +2244,7 @@ impl HearthApp {
                             Button::new("accept")
                                 .icon(I::Phone)
                                 .success()
-                                .tooltip("Répondre")
+                                .tooltip("Answer")
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.client.send(Command::AcceptCall(room));
                                     this.incoming.retain(|(r, _)| *r != room);
@@ -2314,28 +2299,28 @@ impl Render for HearthApp {
 /// Tooltip of the call quality indicator.
 fn quality_details(q: &CallQuality, label: &str) -> Vec<String> {
     let mut lines = vec![
-        format!("Qualité {label}"),
+        format!("{label} quality"),
         format!(
-            "Envoi : {} kb/s, paquets de {} ms",
+            "Sending: {} kb/s, {} ms packets",
             q.bitrate / 1000,
             q.packet_ms
         ),
     ];
     if let Some(rtt) = q.rtt_ms {
-        lines.push(format!("Aller-retour : {rtt} ms"));
+        lines.push(format!("Round trip: {rtt} ms"));
     }
     lines.push(format!(
-        "Pertes reçues : {} %, audio masqué : {} %",
+        "Received loss: {} %, concealed audio: {} %",
         q.loss_pct, q.concealed_pct
     ));
     if q.downlink_queue_ms >= 50 {
         lines.push(format!(
-            "Réception encombrée : {} ms d'attente",
+            "Congested downlink: {} ms queued",
             q.downlink_queue_ms
         ));
     }
     if q.capped {
-        lines.push("Débit réduit pour un participant à la connexion lente".into());
+        lines.push("Bitrate lowered for a participant on a slow connection".into());
     }
     lines
 }

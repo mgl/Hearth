@@ -36,7 +36,7 @@ fn main() {
     let client = match hearth_client::start(cfg) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Hearth: impossible de démarrer : {e:#}");
+            eprintln!("Hearth: could not start: {e:#}");
             std::process::exit(1);
         }
     };
@@ -61,7 +61,7 @@ fn main() {
             );
             cx.spawn(async move |_| {
                 if let Err(e) = window.await {
-                    eprintln!("Hearth: impossible d'ouvrir la fenêtre : {e:#}");
+                    eprintln!("Hearth: could not open the window: {e:#}");
                     std::process::exit(1);
                 }
             })

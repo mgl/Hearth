@@ -52,7 +52,7 @@ const { chromium } = require('playwright');
   await page.keyboard.type('Bob', { delay: 20 });
   await page.keyboard.press('Enter');
   await page.waitForTimeout(1500);
-  await page.keyboard.type('Bonjour depuis le navigateur 👋', { delay: 15 });
+  await page.keyboard.type('Hello from the browser 👋', { delay: 15 });
   await page.keyboard.press('Enter');
   await page.waitForTimeout(5000);
   await shot(page, `${out}/web-chat.png`);
@@ -79,19 +79,19 @@ const { chromium } = require('playwright');
   // without a gap in the call.
   await page.keyboard.press('Control+Comma');
   await page.waitForTimeout(1200);
-  await page.mouse.click(795, 509); // "Réduction de bruit" switch
+  await page.mouse.click(795, 527); // "Noise suppression" switch
   await page.waitForTimeout(300);
-  await page.mouse.click(708, 422); // "Haut-parleurs" list
+  await page.mouse.click(708, 422); // "Speakers" list
   await page.waitForTimeout(600);
   await page.mouse.click(680, 506); // its third entry: "Fake Audio Output 2"
   await page.waitForTimeout(300);
-  await page.mouse.click(490, 422); // "Micro" list
+  await page.mouse.click(490, 422); // "Microphone" list
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-devices.png`);
   await page.mouse.click(453, 506); // "Fake Audio Input 2"
   await page.waitForTimeout(300);
   await shot(page, `${out}/web-settings.png`);
-  await page.mouse.click(769, 685); // "Enregistrer"
+  await page.mouse.click(787, 667); // "Save"
   await page.waitForTimeout(6000);
   // Unplug the chosen microphone (Chromium's fake devices cannot be
   // unplugged: hide it from enumerateDevices and signal the change), then
@@ -105,7 +105,7 @@ const { chromium } = require('playwright');
   await page.waitForTimeout(3000);
   await page.keyboard.press('Control+Comma');
   await page.waitForTimeout(1200);
-  await page.mouse.click(490, 422); // "Micro" list: the chosen one is "(absent)"
+  await page.mouse.click(490, 422); // "Microphone" list: the chosen one is "(absent)"
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-unplugged.png`);
   // plugged back while the list is open: it redraws itself
@@ -163,7 +163,7 @@ const { chromium } = require('playwright');
   }
   console.log('browser voice: ' + last);
 
-  const unexpected = errors.filter((e) => !/déjà ouvert dans un autre onglet/.test(e));
+  const unexpected = errors.filter((e) => !/already open in another tab/.test(e));
   if (unexpected.length) {
     console.error('page errors:\n' + unexpected.join('\n'));
     process.exit(1);
