@@ -1,8 +1,9 @@
 {
   "name": "hearth-dev-tools",
   "private": true,
-  "description": "Browser tests and benchmarks of the web build (scripts/web-e2e.cjs, scripts/web-bench.cjs).",
+  "description": "Browser tests and benchmarks of the web build (scripts/web-e2e.cjs, scripts/web-bench.cjs). Install with pnpm.",
   "license": "Apache-2.0",
+  "packageManager": "pnpm@12.30.1",
   "engines": {
     "node": ">=22"
   },
