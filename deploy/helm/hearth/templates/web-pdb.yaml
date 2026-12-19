@@ -1,0 +1,14 @@
+{{- if and .Values.web.enabled .Values.web.podDisruptionBudget.enabled (gt (int .Values.web.replicas) 1) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "hearth.fullname" . }}-web
+  labels:
+    {{- include "hearth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web
+spec:
+  minAvailable: {{ .Values.web.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "hearth.selectorLabels" (dict "ctx" . "component" "web") | nindent 6 }}
+{{- end }}

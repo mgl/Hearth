@@ -1,0 +1,89 @@
+# A single-host Hearth deployment with its observability stack:
+#   relay ──OTLP──> OpenTelemetry Collector ──> Prometheus <── Grafana
+#   web (optional profile): the browser client, served by hearth-web
+#
+#   GRAFANA_ADMIN_PASSWORD=... docker compose up -d
+#   docker compose --profile web up -d     # also serve the web client
+#
+# Grafana (dashboard "Hearth relay") and Prometheus listen on localhost only:
+# http://localhost:3000 and http://localhost:9090.
+name: hearth
+
+services:
+  relay:
+    image: ${HEARTH_RELAY_IMAGE:-ghcr.io/mgl/hearth-relay:latest}
+    restart: unless-stopped
+    # a stable `instance` label on the metrics across container re-creations
+    hostname: relay
+    ports:
+      - "7443:7443/udp"
+      - "7443:7443/tcp"
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=${HEARTH_ENVIRONMENT:-production}
+      OTEL_METRIC_EXPORT_INTERVAL: "15000"
+      RUST_LOG: ${HEARTH_LOG_LEVEL:-info}
+    volumes:
+      - relay-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on: [otel-collector]
+
+  web:
+    profiles: [web]
+    image: ${HEARTH_WEB_IMAGE:-ghcr.io/mgl/hearth-web:latest}
+    restart: unless-stopped
+    ports:
+      - "${HEARTH_WEB_PORT:-8080}:8080"
+    environment:
+      # host:port of the relay as browsers reach it; empty: <page host>:7443
+      HEARTH_WEB_RELAY: ${HEARTH_WEB_RELAY:-}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  otel-collector:
+    image: otel/opentelemetry-collector:0.167.0
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+    depends_on: [prometheus]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yaml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
+      - --web.enable-otlp-receiver
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus.yaml:/etc/prometheus/prometheus.yaml:ro
+      - ../helm/hearth/rules/hearth-relay.rules.yaml:/etc/prometheus/rules/hearth-relay.rules.yaml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/hearth-relay.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../helm/hearth/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus]
+
+volumes:
+  relay-data:
+  prometheus-data:
+  grafana-data:

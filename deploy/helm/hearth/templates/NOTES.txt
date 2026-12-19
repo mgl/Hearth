@@ -1,0 +1,19 @@
+Hearth {{ .Chart.AppVersion }} is deployed.
+{{- if .Values.relay.enabled }}
+
+Relay: UDP and TCP port {{ .Values.relay.port }} on service {{ include "hearth.fullname" . }}-relay.
+{{- if eq .Values.relay.service.type "LoadBalancer" }}
+  Its public address:
+    kubectl get svc -n {{ .Release.Namespace }} {{ include "hearth.fullname" . }}-relay -o jsonpath='{.status.loadBalancer.ingress[0]}'
+{{- end }}
+  Desktop clients: hearth <address>:{{ .Values.relay.port }} (the certificate is pinned on first use).
+{{- if not .Values.relay.webCertificate.secretName }}
+  Browsers need the relay's certificate hashes in the page URL (?pins=...), printed at startup:
+    kubectl logs -n {{ .Release.Namespace }} {{ include "hearth.fullname" . }}-relay-0 | grep "browser certificate hashes"
+  For a stable setup, give the relay a CA certificate: relay.webCertificate.secretName.
+{{- end }}
+{{- end }}
+{{- if .Values.web.enabled }}
+
+Web client: service {{ include "hearth.fullname" . }}-web (port 80){{ if .Values.web.ingress.enabled }}, https://{{ .Values.web.ingress.host }}/{{ end }}.
+{{- end }}

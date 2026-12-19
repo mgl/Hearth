@@ -1,0 +1,28 @@
+# Receives the relay's metrics and traces over OTLP/gRPC and writes the
+# metrics to Prometheus through its OTLP endpoint. Traces are only logged:
+# add an exporter (Tempo, Jaeger, a vendor) to keep them.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+exporters:
+  otlp_http/prometheus:
+    metrics_endpoint: http://prometheus:9090/api/v1/otlp/v1/metrics
+    tls:
+      insecure: true
+  debug:
+    verbosity: basic
+
+service:
+  telemetry:
+    logs:
+      level: warn
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      exporters: [otlp_http/prometheus]
+    traces:
+      receivers: [otlp]
+      exporters: [debug]

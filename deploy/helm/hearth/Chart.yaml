@@ -1,0 +1,14 @@
+apiVersion: v2
+name: hearth
+description: >-
+  Hearth: end-to-end encrypted chat and voice without accounts. The relay
+  (QUIC/WebTransport over UDP, TLS/TCP fallback) and, optionally, the
+  browser client.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"
+home: https://github.com/mgl/hearth
+sources:
+  - https://github.com/mgl/hearth
+keywords: [chat, voice, e2ee, quic, webtransport]

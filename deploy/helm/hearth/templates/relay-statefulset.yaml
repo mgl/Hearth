@@ -1,0 +1,171 @@
+{{- if .Values.relay.enabled }}
+{{- $r := .Values.relay }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "hearth.fullname" . }}-relay
+  labels:
+    {{- include "hearth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+spec:
+  # one instance: call rooms and offline queues live in it
+  replicas: 1
+  serviceName: {{ include "hearth.fullname" . }}-relay
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "hearth.labels" . | nindent 8 }}
+        app.kubernetes.io/component: relay
+        {{- with $r.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with $r.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "hearth.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $r.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $r.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: relay
+          image: {{ include "hearth.image" (dict "image" $r.image "ctx" .) }}
+          imagePullPolicy: {{ $r.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: quic
+              containerPort: {{ $r.port }}
+              protocol: UDP
+            - name: tcp
+              containerPort: {{ $r.port }}
+              protocol: TCP
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: HEARTH_LISTEN
+              value: "0.0.0.0:{{ $r.port }}"
+            - name: HEARTH_DATA
+              value: /data
+            - name: HEARTH_MAX_CONNECTIONS
+              value: {{ $r.maxConnections | quote }}
+            - name: HEARTH_MAX_CONNECTIONS_PER_IP
+              value: {{ $r.maxConnectionsPerIp | quote }}
+            - name: HEARTH_LOG_FORMAT
+              value: {{ $r.logFormat | quote }}
+            - name: RUST_LOG
+              value: {{ $r.logLevel | quote }}
+            {{- if $r.webCertificate.secretName }}
+            - name: HEARTH_WEB_CERT
+              value: /certs/tls.crt
+            - name: HEARTH_WEB_KEY
+              value: /certs/tls.key
+            - name: HEARTH_WEB_NAME
+              value: {{ required "relay.webCertificate.hostNames is required with a certificate" (join "," $r.webCertificate.hostNames) | quote }}
+            {{- end }}
+            {{- with $r.opentelemetry }}
+            {{- if .endpoint }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ .endpoint | quote }}
+            - name: OTEL_SERVICE_NAME
+              value: {{ .serviceName | quote }}
+            - name: OTEL_METRIC_EXPORT_INTERVAL
+              value: {{ .metricExportInterval | quote }}
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: {{ printf "k8s.namespace.name=%s,service.instance.id=$(POD_NAME)%s" $.Release.Namespace (ternary (printf ",%s" .resourceAttributes) "" (ne .resourceAttributes "")) | quote }}
+            {{- if .headersSecret }}
+            - name: OTEL_EXPORTER_OTLP_HEADERS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .headersSecret }}
+                  key: headers
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- with $r.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # the TLS/TCP fallback listener shares the port: a TCP probe
+          # covers the process; QUIC shares its event loop
+          startupProbe:
+            tcpSocket:
+              port: tcp
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            tcpSocket:
+              port: tcp
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: tcp
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml $r.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            {{- if $r.webCertificate.secretName }}
+            - name: certs
+              mountPath: /certs
+              readOnly: true
+            {{- end }}
+      volumes:
+        {{- if not $r.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+        {{- if $r.webCertificate.secretName }}
+        - name: certs
+          secret:
+            secretName: {{ $r.webCertificate.secretName }}
+        {{- end }}
+      {{- with $r.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $r.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $r.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if $r.persistence.enabled }}
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml $r.persistence.accessModes | nindent 10 }}
+        {{- with $r.persistence.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $r.persistence.size }}
+  {{- end }}
+{{- end }}
