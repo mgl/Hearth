@@ -1,0 +1,187 @@
+# Architecture
+
+Hearth has two parts: clients that hold every key, and a relay that routes
+ciphertext. There are no accounts. An identity is an Ed25519 key pair that
+the client generates. The relay is untrusted by design: it cannot read
+messages or call audio, and it learns only the routing metadata listed in
+[security.md](security.md#known-limits).
+
+```
+ ┌──────────── desktop app ────────────┐         ┌──────── browser tab ────────┐
+ │ GPUI view ◀─events─ client core     │         │ GPUI (WebGPU) on the page   │
+ │           ─commands▶ (actor, Tokio) │         │ client core in a Web Worker │
+ │ audio threads: capture → DSP → Opus │         │ AudioWorklet + voice Worker │
+ └──────────────┬──────────────────────┘         └──────────────┬──────────────┘
+      QUIC (hearth/1), or TLS/TCP                    WebTransport (h3)
+                └────────────────┐         ┌──────────────────────┘
+                          ┌──────▼─────────▼──────┐
+                          │ relay (hearth-server) │  one UDP + TCP port
+                          │ auth, prekeys, queues │──▶ OTLP metrics
+                          │ call rooms (SFU)      │
+                          └───────────────────────┘
+```
+
+## Crates
+
+| Crate | Role |
+|---|---|
+| `hearth-proto` | Wire protocol: `ClientMsg` and `ServerMsg` as length-prefixed postcard frames, the media datagram layout, the TLS/TCP record format, and send-rate control shared by clients and relay. |
+| `hearth-crypto` | Identities, X3DH, Double Ratchet, Sender Keys, call media encryption, safety numbers. aws-lc-rs on desktop; RustCrypto and dalek in the browser, with identical outputs. |
+| `hearth-server` | The relay. |
+| `hearth-dsp` | Desktop microphone processing: high-pass, AEC3 echo cancellation, DeepFilterNet3 noise suppression, AGC2. |
+| `hearth-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
+| `hearth-client` | Client core: the engine actor, networking, encrypted storage, calls, and audio I/O. Everything except the UI. |
+| `hearth-client-web` | The client core built as a wasm module for a Web Worker. |
+| `hearth-app` | The GPUI interface, for the desktop app and the browser build. |
+| `hearth-web` | Precompresses and serves the browser build. |
+
+## Protocol
+
+A client opens one connection to the relay. On it:
+
+- **One bidirectional stream** carries control frames: a `u32` big-endian
+  length, then a postcard-encoded message, at most 256 KiB.
+- **Unreliable datagrams** carry call media.
+
+Native clients use raw QUIC with ALPN `hearth/1`. Browsers use WebTransport
+(HTTP/3, ALPN `h3`, path `/hearth`) on the same UDP port. When a network
+blocks UDP, desktop clients fall back to TLS over TCP on the same port
+number. The control stream and the datagrams then share one stream as
+`[kind u8][len u16][payload]` records. Datagrams are dropped when their queue
+is full, as on QUIC; control bytes never are.
+
+### Authentication
+
+The relay authenticates each connection by identity key, with no account and
+no password:
+
+- **Native clients** pin the relay's long-lived Ed25519 certificate on first
+  use. They sign a value exported from the TLS session
+  (`EXPORTER-hearth-auth-v1`), which binds the proof to this connection.
+- **Browsers** check the relay through the Web PKI or against pinned
+  certificate hashes. They sign a fresh relay nonce together with what they
+  verified (`hearth-web-auth-v1`).
+
+A new connection with the same identity replaces the old one, and the old
+one receives `Replaced`.
+
+### Messages
+
+1. Each client publishes a **prekey bundle**: a signed prekey plus up to 200
+   one-time prekeys. The relay asks for more when they run low
+   (`OneTimeLow`).
+2. To start a conversation, the sender fetches the peer's bundle and runs
+   **X3DH**, then uses the **Double Ratchet** for every message. Payloads are
+   padded to hide their length. Decryption is transactional: a forged or
+   corrupted message never changes the session state.
+3. **Groups** use **Sender Keys**: each member has one hash chain and one
+   Ed25519 signing key per group, sent to the other members over the pairwise
+   sessions. The keys rotate whenever membership changes, so a removed member
+   cannot read later messages.
+4. A `Send` carries one opaque payload to up to 256 recipients. The relay
+   delivers it at once to connected recipients, or queues it for offline
+   ones. A recipient acknowledges with `Ack`, and only then does the relay
+   drop it. The relay snapshots its queues and prekeys to disk and restores
+   them when it restarts.
+
+### Calls
+
+A call is a room with a random, unguessable 16-byte id chosen by the
+clients, and at most 32 members.
+
+- Each participant draws a random AES-256-GCM media key per epoch and sends
+  it end to end to the others. A new epoch starts when members join or
+  leave.
+- One datagram is `ver | epoch | sender_tag | counter | ciphertext`. Every
+  header field is authenticated as associated data, and a sliding window
+  rejects replays.
+- The relay works as an SFU that never decodes: it forwards each datagram to
+  the other members verbatim, behind a 4-byte timestamp of its own, which
+  receivers use to measure jitter.
+- **Rate control.** Congestion shows up as rising delay before any loss, so
+  clients and relay watch the round-trip time against the path's minimum.
+  Each sender adapts its uplink from 12 to 48 kb/s, and moves to 40 and
+  60 ms packets below a few tens of kb/s to save header overhead. Each
+  member also measures its downlink from the relay's timestamps and reports
+  it (`DownlinkBudget`). The relay then caps the senders (`RateCap`), so a
+  listener on a slow link is protected too. Details in [voice.md](voice.md).
+
+## Relay
+
+`hearth-server` is a single Tokio process:
+
+- It listens on one UDP port (QUIC and WebTransport, told apart by ALPN) and
+  on the same TCP port number (TLS fallback).
+- Limits: total and per-IP connections, frame and payload sizes, offline
+  queue depth, room size. Every rejection is counted in a metric.
+- State: prekeys and offline queues are snapshotted to the data directory.
+  Everything stored is public key material or end-to-end ciphertext.
+- Telemetry: OpenTelemetry metrics and traces over OTLP (`otel` feature),
+  with aggregate counts only. No identity, room, address or per-user size is
+  ever a label. See [deploy/README.md](../deploy/README.md).
+
+## Client
+
+### Engine
+
+The client core is a **single-threaded actor**. UI commands, relay messages
+and timers are handled one at a time, in order. Ratchet updates therefore
+cannot race, and nothing in the core blocks the UI. The UI sends commands
+and receives events (`crates/client/src/api.rs`). The GPUI view is a pure
+view model on top of them.
+
+A thin runtime facade (`rt.rs`) runs the same core on Tokio on the desktop
+and on the browser's event loop in a Web Worker.
+
+### Networking
+
+The connection supervisor (`net/`) keeps one session to the relay:
+
+- It reconnects with exponential backoff and jitter.
+- It matches requests to responses.
+- It carries media datagrams.
+
+QUIC connection migration keeps calls alive when the network changes, for
+example from Wi-Fi to cellular.
+
+### Storage
+
+The client state is encrypted with AES-256-GCM:
+
+- The key comes from a random key file kept apart from the state, or from a
+  passphrase through Argon2id.
+- On desktop, writes go through a temporary file, fsync and an atomic rename,
+  and an OS lock keeps a second instance away. Two processes on one identity
+  would fork its ratchets.
+- In the browser, the state lives in IndexedDB, and the Web Locks API keeps
+  out a second tab.
+
+### Desktop audio
+
+```
+mic ─cpal─▶ SPSC ─▶ encoder thread: high-pass, AEC3, DeepFilterNet3, AGC2, Opus ─▶ seal ─▶ datagram
+datagram ─▶ open ─▶ mixer thread: jitter buffers, DRED/LBRR/PLC, mix, limiter ─▶ SPSC ─cpal─▶ speakers
+                         └── played frames ─SPSC─▶ encoder thread (echo reference)
+```
+
+- The hardware callbacks use 10 ms buffers and never lock or allocate.
+- The echo canceller's reference is the exact signal sent to the speakers,
+  so no loopback capture or OS processing is needed.
+
+### Browser
+
+The page holds only what a window can have: the GPUI canvas, the
+microphone, the `AudioContext` and the AudioWorklet. The client core runs in
+a Web Worker, and libopus in a second worker. See [web.md](web.md).
+
+## Performance choices
+
+- **Release builds:** thin LTO, one codegen unit, and a target CPU of
+  `x86-64-v3` or `apple-m1`. The wasm build uses SIMD128.
+- **Hardware crypto:** AES-NI, VAES, CLMUL and SHA-NI through aws-lc-rs.
+- **Fewer syscalls:** quinn batches UDP packets with GSO and GRO where the OS
+  supports them. Both ends use BBR congestion control.
+- **Lean UI:** GPU rendering, a virtualized message list, and icons and fonts
+  embedded in the binary.
+- **Measured:** every one of these is benchmarked in CI. See
+  [testing.md](testing.md).
