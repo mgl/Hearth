@@ -1,0 +1,22 @@
+[package]
+name = "hearth-dsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Desktop capture processing: WebRTC AEC3 echo cancellation (sonora), DeepFilterNet3 neural noise suppression (tract), AGC2."
+
+[dependencies]
+anyhow = "1"
+sonora = "0.3"
+tract-onnx = "0.23"
+tract-pulse = "0.23"
+realfft = "3.5"
+tracing = "0.1"
+
+[build-dependencies]
+flate2 = "1.1"
+tar = "0.4"
+sha2 = "0.11"
+
+[dev-dependencies]
+hound = "3.5"

@@ -21,6 +21,8 @@ crates/
   crypto/  X3DH, Double Ratchet, Sender Keys, chiffrement média, numéros de sécurité
            (aws-lc-rs en natif, RustCrypto/dalek dans le navigateur)
   server/  relais QUIC + WebTransport, non fiable par conception : files hors ligne, prekeys, SFU audio
+  dsp/     traitement du micro sur le bureau : annulation d'écho AEC3, débruitage neuronal
+           DeepFilterNet3, contrôle de gain AGC2
   voice/   chaîne vocale commune au bureau et au navigateur : libopus 1.6.1 (DRED, OSCE),
            réglages de l'encodeur, jitter buffer par interlocuteur, récupération des pertes, mixeur
   client/  cœur client : acteur, réseau résilient, persistance chiffrée, appels, E/S audio
@@ -33,7 +35,7 @@ web/       page de la version navigateur, worker client, worker et AudioWorklet 
 |---|---|---|
 | Transport | QUIC (quinn) + TLS 1.3, BBR, datagrammes pour le média ; WebTransport (HTTP/3) pour le navigateur, sur le même port | Un seul socket UDP, pas de blocage en tête de file, migration de connexion (Wi-Fi vers 4G), GSO/GRO |
 | Crypto | aws-lc-rs | AES-256-GCM accéléré (AES-NI, VAES, ARMv8), SHA-NI, X25519 et Ed25519 formellement vérifiés, clés X25519 persistables (impossible avec ring), ML-KEM disponible pour un futur PQXDH |
-| Audio | Opus (libopus 1.6.1 compilée en statique avec DRED et OSCE, VOIP, 48 kb/s VBR, FEC, DTX), cpal ; dans le navigateur, la même libopus compilée en wasm (SIMD) | Buffers matériels de 10 ms, anneaux SPSC sans verrou (rtrb) dans les callbacks temps réel ; dans le navigateur, codec dans un Web Worker, jamais sur le thread de l'interface |
+| Audio | Opus (libopus 1.6.1 compilée en statique avec DRED et OSCE, VOIP, 48 kb/s VBR, FEC, DTX), cpal, annulation d'écho AEC3 et débruitage neuronal DeepFilterNet3 (voir plus bas) ; dans le navigateur, la même libopus compilée en wasm (SIMD) | Buffers matériels de 10 ms, anneaux SPSC sans verrou (rtrb) dans les callbacks temps réel ; dans le navigateur, codec dans un Web Worker, jamais sur le thread de l'interface |
 | UI | GPUI 0.3, gpui-component 1.0, icônes Lucide embarquées | Rendu GPU, liste de messages virtualisée, aucun travail bloquant sur le thread UI, accessibilité (AccessKit) |
 
 ### Modèle de sécurité
@@ -45,6 +47,27 @@ web/       page de la version navigateur, worker client, worker et AudioWorklet 
 - **Au repos** : état client chiffré en AES-256-GCM, avec une clé dérivée d'une phrase de passe par Argon2id (`HEARTH_PASSPHRASE`) ou, à défaut, d'un fichier de clé local. Écritures atomiques (fsync puis renommage). Un verrou exclusif empêche deux instances de faire diverger les ratchets. Dans le navigateur : IndexedDB (une transaction par sauvegarde) et un verrou Web Locks qui refuse un second onglet sur le même profil.
 - **Vérification** : numéro de sécurité de 60 chiffres par contact, à comparer de vive voix.
 
+### Écho et bruit (bureau)
+
+Le micro passe, par tranches de 10 ms à 48 kHz, par trois étages (crate `dsp`) avant l'encodeur Opus :
+
+```
+micro -> passe-haut + AEC3 (écho) -> DeepFilterNet3 (bruit) -> AGC2 (niveau, limiteur) -> Opus
+               ^
+               référence : le mix exact envoyé aux haut-parleurs
+```
+
+- **Écho** : AEC3, l'annuleur d'écho de WebRTC, celui de Chromium. Il est utilisé via sonora, un portage en Rust pur validé contre les 2 400 tests de la version C++. Il tourne à 48 kHz en interne (sonora traite à 32 kHz par défaut, ce qui couperait la bande haute). Sa référence est le mix que le thread de mixage envoie à la carte son, transmis par un anneau sans verrou : pas de capture de bouclage, pas de dépendance au traitement du système. AEC3 estime lui-même le délai du trajet acoustique et passe en mode transparent avec un casque.
+- **Bruit** : DeepFilterNet3 (Schröter et al., Interspeech 2023, MIT/Apache-2.0), un débruiteur neuronal pleine bande à 48 kHz. Il retire aussi les bruits non stationnaires (clavier, vaisselle, circulation) que les suppresseurs statistiques laissent passer. C'est la variante sans anticipation : 10 ms de délai seulement, contre 30 ms pour le modèle standard. Elle est aussi meilleure sur l'échantillon de référence du projet : SI-SDR de 17,5 dB contre 6,7 dB pour le modèle standard (6,1 dB en entrée). Les réseaux tournent avec tract (noyaux AVX2/FMA ou NEON choisis à l'exécution). Le traitement du signal autour d'eux (STFT, bandes ERB, filtrage profond) est réécrit dans `crates/dsp/src/dfn.rs` à partir de l'implémentation de référence, libDF, qui impose une version ancienne de tract. Sur le même enregistrement, la sortie est identique à celle de libDF à −105 dB près. Les réseaux sont préparés une fois, en tâche de fond au démarrage : décrocher n'attend rien.
+- **Niveau** : AGC2 de WebRTC (gain numérique adaptatif guidé par un détecteur de voix RNN, puis limiteur), placé après le débruitage pour ne jamais amplifier le bruit.
+
+Mesures sur un Xeon à 2,1 GHz, un cœur : AEC3 + AGC2 coûtent 0,09 ms par trame de 10 ms, et DeepFilterNet3 1,7 ms. Le tout représente 16 % du temps réel. Tests (`cargo test -p hearth-dsp`, sur signaux synthétiques) :
+- une fois AEC3 convergé, l'écho d'une pièce simulée (40 ms, multitrajets) perd 30 dB ;
+- en double parole, la voix locale passe intacte (−0,8 dB) ;
+- une voix à 3 dB de SNR ressort avec un SDR de 11 dB, et le bruit seul est supprimé.
+
+Le modèle (36 Mo) n'est pas versionné dans ce dépôt. Le build le télécharge une fois depuis le dépôt DeepFilterNet, à un commit épinglé, vérifie son SHA-256 et le met en cache dans `$CARGO_HOME/hearth-models`. Hors ligne, `HEARTH_DFN_MODEL` peut pointer vers une copie locale. Les variables `HEARTH_ECHO_CANCELLATION=0`, `HEARTH_NOISE_SUPPRESSION=0` et `HEARTH_AUTO_GAIN=0` désactivent un étage.
+
 ### Résilience
 
 - **Pertes de paquets audio** : une trame perdue est reconstruite, du meilleur au moins bon, par le FEC du paquet suivant (1 trame), par la redondance neuronale DRED du prochain paquet reçu (rafales jusqu'à 1 s), sinon par le masquage neuronal (PLC). Le délai de lecture (40 à 120 ms) suit le taux de pertes observé et ne change qu'entre deux phrases. Si les paquets arrivent en retard plutôt que perdus (gigue, thread bloqué), le tampon masque le trou sans sauter la trame attendue : elle est jouée un peu plus tard au lieu d'être jetée, puis le retard accumulé est rattrapé dans les silences en sautant des trames muettes (test `stall_is_absorbed_not_dropped`). La redondance émise suit aussi ce taux. Côté réception, OSCE (LACE/NoLACE) améliore la voix à bas débit et étend la bande passante. Sur une coupure de 200 ms, DRED conserve environ 87 % de l'énergie de la voix, contre 3 % pour le masquage seul (test `dred_beats_concealment_on_long_bursts`).
@@ -55,7 +78,7 @@ web/       page de la version navigateur, worker client, worker et AudioWorklet 
 
 ## Compiler et lancer
 
-Prérequis : Rust ≥ 1.100 (édition 2024), cmake et clang (pour aws-lc et libopus). Sous Linux, il faut aussi `libwayland-dev`, `libxkbcommon-dev`, `libasound2-dev` et `libvulkan-dev`.
+Prérequis : Rust ≥ 1.100 (édition 2024), cmake et clang (pour aws-lc et libopus), curl et un accès à raw.githubusercontent.com au premier build (modèle de débruitage, voir plus haut). Sous Linux, il faut aussi `libwayland-dev`, `libxkbcommon-dev`, `libasound2-dev` et `libvulkan-dev`.
 
 ```bash
 cargo build --release
@@ -141,7 +164,7 @@ Ce qui change par rapport au bureau :
 | Crypto | aws-lc-rs | RustCrypto + dalek (sorties identiques au bit près, vérifiées par un test) |
 | Stockage | fichiers, verrou de fichier | IndexedDB, Web Locks |
 | Exécution | runtime Tokio à 2 threads + threads audio | cœur client dans un Web Worker, la page ne fait que dessiner ; Web Worker et AudioWorklet pour la voix |
-| Audio | cpal, traitement du signal à faire (AEC, bruit) | Web Audio, annulation d'écho et réduction de bruit de Chromium |
+| Audio | cpal ; AEC3, DeepFilterNet3 et AGC2 dans le client | Web Audio, annulation d'écho et réduction de bruit de Chromium |
 
 `web-transport-wasm` n'a pas pu être utilisé : il exige `--cfg=web_sys_unstable_apis`, qui change des signatures de `web-sys` dont dépend la plateforme web de GPUI. Le client se lie donc directement à l'API WebTransport du navigateur (`crates/client/src/net/wt.rs`), sans API instable.
 
@@ -164,7 +187,7 @@ L'exemple `cargo run -p hearth-client --example demo -- <serveur> <dossier-profi
 - Le relais voit des **métadonnées** : qui écrit à qui, les identifiants de groupe et qui partage une room vocale (sans pouvoir la relier à un groupe). Pas de *sealed sender* ni de chiffrement des en-têtes du ratchet.
 - Une identité correspond à un seul appareil (pas de multi-appareils).
 - Le rôle d'administrateur d'un groupe n'est pas transférable.
-- Le chemin audio du bureau (micro et haut-parleurs via cpal) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le chemin média chiffré est testé avec des trames synthétiques, et la chaîne Opus avec de vrais signaux. Dans le navigateur, la voix est testée de bout en bout avec le faux micro et la sortie audio factice de Chromium headless.
+- Le chemin audio du bureau (micro et haut-parleurs via cpal) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le chemin média chiffré est testé avec des trames synthétiques, et la chaîne Opus avec de vrais signaux. L'annulation d'écho et le débruitage sont testés sur des signaux synthétiques et une pièce simulée, pas encore avec de vrais haut-parleurs. Il manque aussi un réglage dans l'interface pour les désactiver (utile pour la musique). Dans le navigateur, la voix est testée de bout en bout avec le faux micro et la sortie audio factice de Chromium headless.
 - Seule la compilation Linux a été vérifiée. Les builds Windows et macOS restent à valider sur ces systèmes.
 - Le code crypto n'a pas fait l'objet d'un audit indépendant.
 - Navigateur : pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2, rendu logiciel). Le module de l'application reste volumineux (20 Mo). Les statistiques média détaillées (`media_stats`) ne sont pas remontées du worker vers la page et valent zéro dans l'interface web.

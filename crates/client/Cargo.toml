@@ -6,10 +6,11 @@ license.workspace = true
 
 [features]
 default = ["audio"]
-## Real audio I/O on desktop (cpal + libopus 1.6 with DRED/OSCE). Disable for
+## Real audio I/O on desktop (cpal + libopus 1.6 with DRED/OSCE, echo
+## cancellation and neural noise suppression). Disable for
 ## headless builds/tests. The browser build always has audio (Web Audio + a
 ## wasm codec worker, built separately from crates/voice).
-audio = ["dep:cpal", "dep:hearth-voice", "dep:rtrb"]
+audio = ["dep:cpal", "dep:hearth-voice", "dep:hearth-dsp", "dep:rtrb"]
 
 [dependencies]
 hearth-proto.workspace = true
@@ -36,6 +37,7 @@ rustls.workspace = true
 web-transport-quinn = "0.13"
 dirs = "6"
 hearth-voice = { path = "../voice", optional = true }
+hearth-dsp = { path = "../dsp", optional = true }
 cpal = { version = "0.18", optional = true }
 rtrb = { version = "0.3", optional = true }
 
