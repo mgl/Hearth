@@ -79,7 +79,7 @@ async fn main() -> anyhow::Result<()> {
                     c.send(Command::SendText {
                         conv: m.conv,
                         channel: None,
-                        body: format!("écho : {}", m.body),
+                        body: format!("echo: {}", m.body),
                     });
                 }
             }

@@ -146,10 +146,10 @@ impl Bridge {
         match r {
             Ok(id) => id,
             Err(name) => {
-                let what = if input { "Micro" } else { "Sortie audio" };
+                let what = if input { "Microphone" } else { "Audio output" };
                 tracing::warn!("audio: {name} not found, using the default device");
                 self.notice(format!(
-                    "{what} « {name} » introuvable : appareil par défaut utilisé."
+                    "{what} “{name}” not found: using the default device."
                 ));
                 None
             }
@@ -205,7 +205,7 @@ impl Bridge {
             if mic == Some(in_fallback) || ended {
                 if mic == Some(true) {
                     this.notice(format!(
-                        "« {} » rebranché : l'appel l'utilise de nouveau.",
+                        "“{}” is back: the call uses it again.",
                         want_in.as_ref().map_or("", |d| d.name.as_str())
                     ));
                 }
@@ -216,7 +216,7 @@ impl Bridge {
             if out == Some(out_fallback) {
                 if out == Some(true) {
                     this.notice(format!(
-                        "« {} » rebranché : l'appel l'utilise de nouveau.",
+                        "“{}” is back: the call uses it again.",
                         want_out.as_ref().map_or("", |d| d.name.as_str())
                     ));
                 }

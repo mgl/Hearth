@@ -25,7 +25,7 @@ node scripts/serve-web.cjs web 8089 >"$out/http.log" 2>&1 & pids+=($!)
 sleep 0.5
 
 node scripts/web-e2e.cjs "http://127.0.0.1:8089/?relay=127.0.0.1:7543&pins=$hashes&profile=e2e&debug=1" "$peer" "$out"
-if ! grep -q "webpeer got: Bonjour depuis le navigateur" "$out/peer.log"; then
+if ! grep -q "webpeer got: Hello from the browser" "$out/peer.log"; then
   echo "FAIL: the native peer received nothing" >&2
   exit 1
 fi

@@ -555,7 +555,7 @@ mod idb_store {
             )
             .map_err(js_err)?;
         if !rx.await.unwrap_or(false) {
-            bail!("ce profil est déjà ouvert dans un autre onglet");
+            bail!("this profile is already open in another tab");
         }
         Ok(())
     }

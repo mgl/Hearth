@@ -81,7 +81,7 @@ pub fn start() {
         .run(move |cx: &mut App| {
             crate::init(cx);
             let boot = cx.new(|_| Boot {
-                status: "Ouverture du profil…".into(),
+                status: "Opening profile…".into(),
                 app: None,
             });
             let b = boot.clone();
@@ -121,7 +121,7 @@ pub fn start() {
                     Err(e) => {
                         tracing::error!("hearth: {e}");
                         boot.update(cx, |b, cx| {
-                            b.status = format!("Hearth n'a pas pu démarrer : {e}");
+                            b.status = format!("Hearth could not start: {e}");
                             cx.notify();
                         });
                     }

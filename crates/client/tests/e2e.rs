@@ -101,9 +101,9 @@ async fn full_scenario() {
     a.h.send(Command::SendText {
         conv: ConvId::Direct(b.h.me),
         channel: None,
-        body: "salut bob".into(),
+        body: "hi bob".into(),
     });
-    let m = text(&b, "salut bob").await;
+    let m = text(&b, "hi bob").await;
     assert_eq!(m.from, a.h.me);
     wait(&a, "sent status", |e| {
         matches!(
@@ -123,9 +123,9 @@ async fn full_scenario() {
     b.h.send(Command::SendText {
         conv: ConvId::Direct(a.h.me),
         channel: None,
-        body: "salut alice".into(),
+        body: "hi alice".into(),
     });
-    text(&a, "salut alice").await;
+    text(&a, "hi alice").await;
     for i in 0..20 {
         a.h.send(Command::SendText {
             conv: ConvId::Direct(b.h.me),
@@ -141,11 +141,11 @@ async fn full_scenario() {
         name: "Carol".into(),
     });
     a.h.send(Command::CreateGroup {
-        name: "Équipe".into(),
+        name: "Team".into(),
         members: vec![b.h.me, c.h.me],
     });
     let g = wait(&b, "group invite", |e| match e {
-        Event::Group(g) if g.name == "Équipe" => Some(g.id),
+        Event::Group(g) if g.name == "Team" => Some(g.id),
         _ => None,
     })
     .await;
@@ -156,17 +156,17 @@ async fn full_scenario() {
     a.h.send(Command::SendText {
         conv: ConvId::Group(g),
         channel: None,
-        body: "bienvenue".into(),
+        body: "welcome".into(),
     });
-    text(&b, "bienvenue").await;
-    text(&c, "bienvenue").await;
+    text(&b, "welcome").await;
+    text(&c, "welcome").await;
     c.h.send(Command::SendText {
         conv: ConvId::Group(g),
         channel: None,
-        body: "merci de c".into(),
+        body: "thanks from c".into(),
     });
-    text(&a, "merci de c").await;
-    text(&b, "merci de c").await;
+    text(&a, "thanks from c").await;
+    text(&b, "thanks from c").await;
 
     // ---- offline delivery + restart with persisted state
     let d_dir = tmp();
@@ -179,18 +179,18 @@ async fn full_scenario() {
     a.h.send(Command::SendText {
         conv: ConvId::Direct(d_id),
         channel: None,
-        body: "tu étais hors ligne".into(),
+        body: "you were offline".into(),
     });
     wait(&a, "queued on server", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, conv: ConvId::Direct(x), .. } if *x == d_id).then_some(())).await;
     let d = start(&addr, d_dir.clone());
     assert_eq!(d.h.me, d_id, "identity persisted");
-    text(&d, "tu étais hors ligne").await;
+    text(&d, "you were offline").await;
     d.h.send(Command::SendText {
         conv: ConvId::Direct(a.h.me),
         channel: None,
-        body: "bien reçu".into(),
+        body: "got it".into(),
     });
-    text(&a, "bien reçu").await;
+    text(&a, "got it").await;
     // restart again: ratchet state must survive
     d.h.send(Command::Shutdown);
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -200,9 +200,9 @@ async fn full_scenario() {
     a.h.send(Command::SendText {
         conv: ConvId::Direct(d_id),
         channel: None,
-        body: "après redémarrage".into(),
+        body: "after restart".into(),
     });
-    text(&d, "après redémarrage").await;
+    text(&d, "after restart").await;
 
     // ---- 1:1 call with E2E media
     a.h.send(Command::StartCall(b.h.me));
@@ -291,20 +291,20 @@ async fn full_scenario() {
     a.h.send(Command::SendText {
         conv: ConvId::Group(g),
         channel: None,
-        body: "sans carol".into(),
+        body: "without carol".into(),
     });
-    text(&b, "sans carol").await;
+    text(&b, "without carol").await;
     b.h.send(Command::SendText {
         conv: ConvId::Group(g),
         channel: None,
-        body: "toujours sans carol".into(),
+        body: "still without carol".into(),
     });
-    text(&a, "toujours sans carol").await;
+    text(&a, "still without carol").await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     while let Ok(e) = c.h.events.try_recv() {
         if let Event::Message(m) = e {
             assert!(
-                !m.body.contains("sans carol"),
+                !m.body.contains("without carol"),
                 "removed member decrypted a message"
             );
         }

@@ -41,6 +41,6 @@ log = "0.4"
 name = "Hearth"
 identifier = "app.hearth.desktop"
 category = "public.app-category.social-networking"
-short_description = "Messagerie et vocal chiffrés de bout en bout, sans compte"
+short_description = "End-to-end encrypted chat and voice, no account needed"
 osx_minimum_system_version = "27.0"
 osx_info_plist_exts = ["macos/Info.plist.ext"]

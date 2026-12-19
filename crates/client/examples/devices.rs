@@ -138,7 +138,7 @@ async fn main() -> anyhow::Result<()> {
     // in within 8 s to see it)
     let late = AudioDevice {
         id: "pipewire:hearth_test_late".into(),
-        name: "Micro branché en retard".into(),
+        name: "Late microphone".into(),
     };
     choose(
         &h,

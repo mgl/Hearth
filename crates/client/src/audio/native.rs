@@ -427,13 +427,13 @@ impl AudioEngine {
                         let (idev, imissing) = open_device(&host, devices.input.as_ref(), true)?;
                         let (odev, omissing) = open_device(&host, devices.output.as_ref(), false)?;
                         for (what, want, gone, input) in [
-                            ("Micro", &devices.input, imissing, true),
-                            ("Sortie audio", &devices.output, omissing, false),
+                            ("Microphone", &devices.input, imissing, true),
+                            ("Audio output", &devices.output, omissing, false),
                         ] {
                             if let Some(name) = &gone {
                                 tracing::warn!("audio: {name} not found, using the default device");
                                 let _ = events.try_send(Event::Notice(format!(
-                                    "{what} « {name} » introuvable : appareil par défaut utilisé."
+                                    "{what} “{name}” not found: using the default device."
                                 )));
                             }
                             if let Some(want) = want {
@@ -509,7 +509,7 @@ impl AudioEngine {
                                     if let Some((d, back)) = plug_change(&watched) {
                                         if back {
                                             let _ = events.try_send(Event::Notice(format!(
-                                                "« {} » rebranché : l'appel l'utilise de nouveau.",
+                                                "“{}” is back: the call uses it again.",
                                                 d.name
                                             )));
                                         }

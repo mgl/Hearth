@@ -91,10 +91,10 @@ async fn falls_back_to_tcp_when_udp_is_blocked() {
     a.send(Command::SendText {
         conv: ConvId::Direct(b.me),
         channel: None,
-        body: "par tcp".into(),
+        body: "over tcp".into(),
     });
     wait(&b, "message", |e| match e {
-        Event::Message(m) if m.body == "par tcp" && !m.outgoing => Some(()),
+        Event::Message(m) if m.body == "over tcp" && !m.outgoing => Some(()),
         _ => None,
     })
     .await;
