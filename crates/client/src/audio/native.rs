@@ -110,11 +110,46 @@ fn stream_config(sc: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
     c
 }
 
+/// Tells the engine, once per [`AudioEngine`], that the call's devices must
+/// be reopened: one was unplugged (the call falls back to the default), or
+/// the chosen one is back.
+#[derive(Clone)]
+struct Reopen {
+    fired: Arc<AtomicBool>,
+    /// The engine's stop flag: streams torn down on purpose report errors too.
+    stop: Arc<AtomicBool>,
+    internal: mpsc::UnboundedSender<Internal>,
+}
+
+impl Reopen {
+    fn fire(&self, why: &str) {
+        if !self.stop.load(Ordering::Acquire) && !self.fired.swap(true, Ordering::AcqRel) {
+            tracing::info!("audio: {why}, reopening the devices");
+            let _ = self.internal.send(Internal::AudioDevicesChanged);
+        }
+    }
+
+    /// A stream error callback: a device that went away reopens the call.
+    fn on_error(&self, what: &'static str) -> impl FnMut(cpal::Error) + Send + 'static {
+        let this = self.clone();
+        move |e| {
+            tracing::warn!("{what} stream error: {e}");
+            if matches!(
+                e.kind(),
+                cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
+            ) {
+                this.fire(&format!("{what} device lost"));
+            }
+        }
+    }
+}
+
 fn build_input<T>(
     dev: &cpal::Device,
     cfg: cpal::StreamConfig,
     mut prod: rtrb::Producer<f32>,
     wake: std::thread::Thread,
+    reopen: &Reopen,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample,
@@ -144,7 +179,7 @@ where
                 wake.unpark();
             }
         },
-        |e| tracing::warn!("input stream error: {e}"),
+        reopen.on_error("input"),
         None,
     )?;
     Ok(s)
@@ -155,6 +190,7 @@ fn build_output<T>(
     cfg: cpal::StreamConfig,
     mut cons: rtrb::Consumer<f32>,
     wake: std::thread::Thread,
+    reopen: &Reopen,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample + FromSample<f32>,
@@ -188,11 +224,28 @@ where
             }
             wake.unpark();
         },
-        |e| tracing::warn!("output stream error: {e}"),
+        reopen.on_error("output"),
         None,
     )?;
     Ok(s)
 }
+
+/// The first watched device whose presence changed, and whether it is back.
+fn plug_change(watched: &[(AudioDevice, bool, bool)]) -> Option<(AudioDevice, bool)> {
+    let host = cpal::default_host();
+    let (inputs, outputs) = (device_list(&host, true), device_list(&host, false));
+    watched.iter().find_map(|(want, input, present)| {
+        let list = if *input { &inputs } else { &outputs };
+        let now = list
+            .iter()
+            .any(|(e, _)| e.id == want.id || e.name == want.name);
+        (now != *present).then(|| (want.clone(), now))
+    })
+}
+
+/// How often a call that uses a chosen device checks that it is still
+/// there, or, running on the default because it is missing, looks for it.
+const PLUG_CHECK: Duration = Duration::from_secs(2);
 
 /// Ids that stand for "whatever the system default is" rather than a device:
 /// PipeWire's synthetic default nodes and ALSA's `default` PCM. The UI offers
@@ -326,10 +379,15 @@ impl AudioEngine {
     pub fn start(
         media: Arc<MediaShared>,
         events: async_channel::Sender<Event>,
-        _internal: mpsc::UnboundedSender<Internal>,
+        internal: mpsc::UnboundedSender<Internal>,
         devices: &DeviceChoice,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
+        let reopen = Reopen {
+            fired: Arc::new(AtomicBool::new(false)),
+            stop: stop.clone(),
+            internal,
+        };
         let (cap_prod, cap_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
         let (out_prod, out_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
         // echo reference: what the mixer plays, for the encoder thread
@@ -356,19 +414,29 @@ impl AudioEngine {
             let stop = stop.clone();
             let (enc_t, mix_t) = (enc.thread().clone(), mix.thread().clone());
             let devices = devices.clone();
+            let reopen = reopen.clone();
             std::thread::Builder::new()
                 .name("hearth-audio-io".into())
                 .spawn(move || {
+                    // chosen devices (device, input, present now), watched for
+                    // unplugging and plugging back in
+                    let mut watched: Vec<(AudioDevice, bool, bool)> = Vec::new();
                     let r = (|| -> Result<(cpal::Stream, cpal::Stream)> {
                         let host = cpal::default_host();
                         let (idev, imissing) = open_device(&host, devices.input.as_ref(), true)?;
                         let (odev, omissing) = open_device(&host, devices.output.as_ref(), false)?;
-                        for (what, name) in [("Micro", imissing), ("Sortie audio", omissing)] {
-                            if let Some(name) = name {
+                        for (what, want, gone, input) in [
+                            ("Micro", &devices.input, imissing, true),
+                            ("Sortie audio", &devices.output, omissing, false),
+                        ] {
+                            if let Some(name) = &gone {
                                 tracing::warn!("audio: {name} not found, using the default device");
                                 let _ = events.try_send(Event::Notice(format!(
                                     "{what} « {name} » introuvable : appareil par défaut utilisé."
                                 )));
+                            }
+                            if let Some(want) = want {
+                                watched.push((want.clone(), input, gone.is_none()));
                             }
                         }
                         let label = |d: &cpal::Device| {
@@ -391,16 +459,36 @@ impl AudioEngine {
                             odev.default_output_config()?,
                         );
                         let istream = match ic.sample_format() {
-                            cpal::SampleFormat::I16 => {
-                                build_input::<i16>(&idev, stream_config(&ic), cap_prod, enc_t)?
-                            }
-                            _ => build_input::<f32>(&idev, stream_config(&ic), cap_prod, enc_t)?,
+                            cpal::SampleFormat::I16 => build_input::<i16>(
+                                &idev,
+                                stream_config(&ic),
+                                cap_prod,
+                                enc_t,
+                                &reopen,
+                            )?,
+                            _ => build_input::<f32>(
+                                &idev,
+                                stream_config(&ic),
+                                cap_prod,
+                                enc_t,
+                                &reopen,
+                            )?,
                         };
                         let ostream = match oc.sample_format() {
-                            cpal::SampleFormat::I16 => {
-                                build_output::<i16>(&odev, stream_config(&oc), out_cons, mix_t)?
-                            }
-                            _ => build_output::<f32>(&odev, stream_config(&oc), out_cons, mix_t)?,
+                            cpal::SampleFormat::I16 => build_output::<i16>(
+                                &odev,
+                                stream_config(&oc),
+                                out_cons,
+                                mix_t,
+                                &reopen,
+                            )?,
+                            _ => build_output::<f32>(
+                                &odev,
+                                stream_config(&oc),
+                                out_cons,
+                                mix_t,
+                                &reopen,
+                            )?,
                         };
                         istream.play()?;
                         ostream.play()?;
@@ -409,8 +497,26 @@ impl AudioEngine {
                     match r {
                         Ok(streams) => {
                             let _ = ready_tx.send(Ok(()));
+                            let mut next_check = Instant::now() + PLUG_CHECK;
                             while !stop.load(Ordering::Acquire) {
                                 std::thread::park_timeout(Duration::from_millis(250));
+                                // Not every backend reports an unplugged device
+                                // as a stream error, and none reports one that
+                                // comes back: look for the chosen devices.
+                                if !watched.is_empty() && Instant::now() >= next_check {
+                                    next_check = Instant::now() + PLUG_CHECK;
+                                    if let Some((d, back)) = plug_change(&watched) {
+                                        if back {
+                                            let _ = events.try_send(Event::Notice(format!(
+                                                "« {} » rebranché : l'appel l'utilise de nouveau.",
+                                                d.name
+                                            )));
+                                        }
+                                        let why = if back { "is back" } else { "was unplugged" };
+                                        reopen.fire(&format!("{} {why}", d.name));
+                                        watched.clear();
+                                    }
+                                }
                             }
                             drop(streams);
                         }

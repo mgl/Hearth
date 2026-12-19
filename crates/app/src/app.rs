@@ -191,6 +191,12 @@ pub struct HearthApp {
     display_name: String,
     voice: VoiceSettings,
     devices: DeviceChoice,
+    /// Devices last shown in the open settings dialog, to redraw its lists
+    /// only when something was plugged or unplugged.
+    device_lists: Option<(Vec<AudioDevice>, Vec<AudioDevice>)>,
+    /// Bumped each time the settings dialog opens: ends the previous
+    /// dialog's device polling.
+    settings_opened: u32,
     conn: ConnState,
     contacts: BTreeMap<IdentityKey, ContactView>,
     groups: BTreeMap<GroupId, GroupView>,
@@ -403,6 +409,8 @@ impl HearthApp {
             display_name: String::new(),
             voice: VoiceSettings::default(),
             devices: DeviceChoice::default(),
+            device_lists: None,
+            settings_opened: 0,
             conn: ConnState::Connecting { attempt: 0 },
             contacts: BTreeMap::new(),
             groups: BTreeMap::new(),
@@ -580,7 +588,11 @@ impl HearthApp {
             Event::VoiceSettings(v) => self.voice = v,
             Event::DeviceChoice(d) => self.devices = d,
             Event::AudioDevices { inputs, outputs } => {
-                if let Some(Modal::Settings { mic, speakers, .. }) = &self.modal {
+                let lists = Some((inputs.clone(), outputs.clone()));
+                if let Some(Modal::Settings { mic, speakers, .. }) = &self.modal
+                    && lists != self.device_lists
+                {
+                    self.device_lists = lists;
                     for (state, list) in [(mic.clone(), inputs), (speakers.clone(), outputs)] {
                         state.update(cx, |s, cx| {
                             // keep what the user picked while the list was loading
@@ -764,7 +776,36 @@ impl HearthApp {
                 };
                 let mic = select(&self.devices.input, window, cx);
                 let speakers = select(&self.devices.output, window, cx);
+                self.device_lists = None;
                 self.client.send(Command::ListAudioDevices);
+                self.settings_opened = self.settings_opened.wrapping_add(1);
+                // The desktop has no plug notification common to all
+                // backends: list again every 2 s while the dialog is open.
+                // The browser reports changes itself (`devicechange`), and
+                // listing there may ask for the microphone permission.
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let opened = self.settings_opened;
+                    cx.spawn_in(window, async move |this, cx| {
+                        loop {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_secs(2))
+                                .await;
+                            let open = this.update(cx, |this, _| {
+                                let open = this.settings_opened == opened
+                                    && matches!(this.modal, Some(Modal::Settings { .. }));
+                                if open {
+                                    this.client.send(Command::ListAudioDevices);
+                                }
+                                open
+                            });
+                            if !matches!(open, Ok(true)) {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                }
                 (
                     Modal::Settings {
                         name: name.clone(),

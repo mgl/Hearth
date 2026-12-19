@@ -82,6 +82,16 @@ impl Live {
         Ok(())
     }
 
+    /// The microphone stopped on its own: the device was unplugged (with the
+    /// system default, Chromium does not move the track to the new default).
+    pub(super) fn mic_ended(&self) -> bool {
+        self.stream.as_ref().is_some_and(|s| {
+            s.get_audio_tracks()
+                .iter()
+                .any(|t| get(&t, "readyState").as_string().as_deref() == Some("ended"))
+        })
+    }
+
     pub(super) fn context(&self) -> AudioContext {
         self.ctx.clone()
     }
@@ -103,9 +113,10 @@ pub(super) async fn set_sink(ctx: &AudioContext, id: &str) -> Result<()> {
 /// Microphones and speakers, as `enumerateDevices` lists them. Chromium only
 /// names devices (and gives their real ids) once the page may use the
 /// microphone, so without that permission it is asked for first, the
-/// microphone released right away. The `default` and `communications`
+/// microphone released right away, unless `ask` is false (a list refreshed
+/// on its own must never prompt). The `default` and `communications`
 /// aliases are left out: the system default is the `None` choice.
-pub(super) async fn list_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>)> {
+pub(super) async fn list_devices(ask: bool) -> Result<(Vec<AudioDevice>, Vec<AudioDevice>)> {
     let window = web_sys::window().ok_or_else(|| anyhow!("no window"))?;
     let md = window.navigator().media_devices().map_err(js)?;
     let enumerate = || async {
@@ -119,7 +130,7 @@ pub(super) async fn list_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>
         get(&d, "kind").as_string().as_deref() == Some("audioinput")
             && get(&d, "label").as_string().unwrap_or_default().is_empty()
     });
-    if unnamed {
+    if unnamed && ask {
         let c = MediaStreamConstraints::new();
         c.set_audio(&true.into());
         if let Ok(p) = md.get_user_media_with_constraints(&c)
@@ -159,7 +170,7 @@ pub(super) async fn resolve(
     input: bool,
 ) -> std::result::Result<Option<String>, String> {
     let Some(want) = want else { return Ok(None) };
-    let Ok((inputs, outputs)) = list_devices().await else {
+    let Ok((inputs, outputs)) = list_devices(true).await else {
         return Ok(Some(want.id.clone()));
     };
     let list = if input { inputs } else { outputs };

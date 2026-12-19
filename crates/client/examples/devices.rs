@@ -1,7 +1,7 @@
 //! Sound device check: `cargo run -p hearth-client --example devices -- <server> <scratch-dir>`.
 //! Lists microphones and speakers, joins a voice channel alone with real
 //! audio, then switches to each listed microphone and speaker in turn,
-//! two seconds each (printing `step <n> input <id> output <id>`), and ends
+//! three seconds each (printing `step <n> input <id> output <id>`), and ends
 //! back on the system default. Watch which device the call is linked to
 //! with the platform's tools (e.g. `pw-link -l` under PipeWire).
 
@@ -42,7 +42,7 @@ async fn choose(h: &ClientHandle, step: usize, d: DeviceChoice) {
     })
     .await;
     // let events (notices, audio errors) through while the devices run
-    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+    let _ = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             match h.events.recv().await {
                 Ok(Event::Notice(n)) => println!("notice: {n}"),
@@ -133,19 +133,32 @@ async fn main() -> anyhow::Result<()> {
         .await;
         step += 1;
     }
-    // a device that is gone: the call falls back to the default
-    let gone = AudioDevice {
-        id: "pipewire:hearth_unplugged".into(),
-        name: "Unplugged".into(),
+    // a device that is not plugged in: the call falls back to the default,
+    // then returns to it when it shows up (plug `pipewire:hearth_test_late`
+    // in within 8 s to see it)
+    let late = AudioDevice {
+        id: "pipewire:hearth_test_late".into(),
+        name: "Micro branché en retard".into(),
     };
     choose(
         &h,
         step,
         DeviceChoice {
-            input: Some(gone),
+            input: Some(late),
             output: None,
         },
     )
+    .await;
+    println!("waiting for the late microphone");
+    let _ = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            match h.events.recv().await {
+                Ok(Event::Notice(n)) => println!("notice: {n}"),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    })
     .await;
     choose(&h, step + 1, DeviceChoice::default()).await;
     h.send(Command::LeaveCall);
