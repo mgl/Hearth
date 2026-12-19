@@ -100,6 +100,11 @@ impl Store {
         Ok(msg)
     }
 
+    /// Messages waiting for offline recipients, all queues together.
+    pub fn queued_total(&self) -> usize {
+        self.queues.values().map(VecDeque::len).sum()
+    }
+
     pub fn pending(&self, who: &IdentityKey) -> Vec<ServerMsg> {
         self.queues
             .get(who)

@@ -116,6 +116,7 @@ impl Room {
     pub fn forward(&self, from_conn: u64, data: Bytes) {
         // one timestamped copy, shared by every member
         let data = Bytes::from(hearth_proto::media::stamp(now_ms() as u32, &data));
+        let (mut sent, mut paced) = (0, 0);
         for m in self.members.read().iter() {
             if m.conn_id == from_conn {
                 m.pace.talked_ms.store(now_ms(), Ordering::Relaxed);
@@ -125,7 +126,16 @@ impl Room {
             // the member's queue already holds QUEUE_MS of audio.
             if m.pace.admit(&m.conn, data.len()) {
                 let _ = m.conn.send_datagram(data.clone());
+                sent += 1;
+            } else {
+                paced += 1;
             }
+        }
+        let t = &crate::telemetry::METRICS;
+        t.datagrams_out.add(sent, &[]);
+        if paced > 0 {
+            t.datagrams_dropped
+                .add(paced, &[opentelemetry::KeyValue::new("reason", "pacing")]);
         }
     }
 
@@ -193,6 +203,13 @@ pub struct Rooms {
 }
 
 impl Rooms {
+    /// Rooms in use, and their members all together.
+    pub fn counts(&self) -> (usize, usize) {
+        let rooms = self.rooms.lock();
+        let members = rooms.values().map(|r| r.members.read().len()).sum();
+        (rooms.len(), members)
+    }
+
     /// Rate control tick for every call in progress.
     pub fn adapt_rates(&self) {
         let rooms: Vec<Arc<Room>> = self.rooms.lock().values().cloned().collect();

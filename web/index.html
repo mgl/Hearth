@@ -11,28 +11,11 @@
   <link rel="modulepreload" href="pkg/hearth_app.js">
   <link rel="preload" href="pkg/hearth_app_bg.wasm" as="fetch" type="application/wasm" crossorigin>
   <link rel="preload" href="pkg/hearth_client_web_bg.wasm" as="fetch" type="application/wasm" crossorigin>
-  <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: Canvas; color: CanvasText; }
-    #boot { position: fixed; inset: 0; display: grid; place-items: center; font: 15px system-ui, sans-serif; opacity: .6; }
-    body:has(canvas) #boot { display: none; }
-  </style>
+  <link rel="modulepreload" href="boot.js">
+  <link rel="stylesheet" href="boot.css">
 </head>
 <body>
   <div id="boot">Loading Hearth…</div>
-  <script type="module">
-    import init from './pkg/hearth_app.js';
-    if (!('WebTransport' in window)) {
-      document.getElementById('boot').textContent = 'This browser does not support WebTransport.';
-    } else {
-      init().then(() => {
-        // the voice module (4 MB), into the HTTP cache for the first call,
-        // once the interface is up: not competing with its download
-        setTimeout(() => fetch('pkg/hearth_voice_bg.wasm', { priority: 'low' }).catch(() => {}), 4000);
-      }).catch((e) => {
-        console.error(e);
-        document.getElementById('boot').textContent = 'Startup error: ' + e;
-      });
-    }
-  </script>
+  <script type="module" src="boot.js"></script>
 </body>
 </html>

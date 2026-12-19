@@ -15,9 +15,11 @@ struct Args {
     /// Directory for the TLS identity and persisted queues.
     #[arg(long, default_value = "hearth-server-data", env = "HEARTH_DATA")]
     data: PathBuf,
-    #[arg(long, default_value_t = 50_000)]
+    /// Connections open at once, all clients together.
+    #[arg(long, default_value_t = 50_000, env = "HEARTH_MAX_CONNECTIONS")]
     max_connections: usize,
-    #[arg(long, default_value_t = 32)]
+    /// Connections open at once from one IP address.
+    #[arg(long, default_value_t = 32, env = "HEARTH_MAX_CONNECTIONS_PER_IP")]
     max_connections_per_ip: usize,
     /// PEM certificate chain for browsers (WebTransport), e.g. from Let's Encrypt.
     /// Without it, browsers pin rotating short-lived certificates by hash.
@@ -27,18 +29,56 @@ struct Args {
     #[arg(long, requires = "web_cert", env = "HEARTH_WEB_KEY")]
     web_key: Option<PathBuf>,
     /// Host name(s) browsers use to reach this relay (with --web-cert).
-    #[arg(long, requires = "web_cert")]
+    #[arg(
+        long,
+        requires = "web_cert",
+        env = "HEARTH_WEB_NAME",
+        value_delimiter = ','
+    )]
     web_name: Vec<String>,
+    /// Log format: `text`, or `json` (one object per line, for log collectors).
+    /// The level comes from RUST_LOG (default `info`).
+    #[arg(long, default_value = "text", env = "HEARTH_LOG_FORMAT")]
+    log_format: LogFormat,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum LogFormat {
+    Text,
+    Json,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        )
-        .init();
+    use tracing_subscriber::Layer as _;
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+
     let a = Args::parse();
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    let fmt = match a.log_format {
+        LogFormat::Text => tracing_subscriber::fmt::layer().boxed(),
+        LogFormat::Json => tracing_subscriber::fmt::layer().json().boxed(),
+    };
+    // traces and metrics over OTLP, when an endpoint is configured
+    #[cfg(feature = "otel")]
+    let otel = hearth_server::otel::Otel::init()?;
+    #[cfg(feature = "otel")]
+    let otel_layer = otel
+        .as_ref()
+        .map(|o| tracing_opentelemetry::layer().with_tracer(o.tracer()));
+    #[cfg(not(feature = "otel"))]
+    let otel_layer = None::<tracing_subscriber::layer::Identity>;
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(fmt)
+        .with(otel_layer)
+        .init();
+    #[cfg(feature = "otel")]
+    if otel.is_some() {
+        tracing::info!("exporting traces and metrics over OTLP");
+    }
     let server = hearth_server::start(hearth_server::Config {
         listen: a.listen,
         data_dir: Some(a.data),
@@ -61,8 +101,35 @@ async fn main() -> anyhow::Result<()> {
         let list: Vec<String> = web.iter().map(|h| hearth_server::hex(h)).collect();
         println!("browser certificate hashes: {}", list.join(","));
     }
-    tokio::signal::ctrl_c().await?;
+    shutdown_signal().await;
     tracing::info!("shutting down");
     server.shutdown().await;
+    #[cfg(feature = "otel")]
+    if let Some(o) = otel {
+        o.shutdown();
+    }
     Ok(())
+}
+
+/// Ctrl-C, or SIGTERM (what container runtimes send before killing).
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = term.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }

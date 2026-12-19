@@ -8,6 +8,7 @@ use crate::{Online, Shared};
 use hearth_crypto::identity::{verify, verify_identity_x};
 use hearth_proto::frame::{read_frame, write_frame};
 use hearth_proto::*;
+use opentelemetry::KeyValue;
 use parking_lot::Mutex;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
+use tracing::Instrument;
 use web_transport_quinn::Session;
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -52,11 +54,13 @@ pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection) {
         match tokio::time::timeout(HELLO_TIMEOUT, accept_web(conn.clone())).await {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => {
+                crate::telemetry::rejected("webtransport", "webtransport");
                 tracing::debug!(%remote, "webtransport handshake failed: {e:#}");
                 conn.close(1u32.into(), b"bad request");
                 return;
             }
             Err(_) => {
+                crate::telemetry::rejected("webtransport", "timeout");
                 conn.close(1u32.into(), b"timeout");
                 return;
             }
@@ -72,7 +76,12 @@ pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection) {
         return;
     };
     let wire = Wire::Quic(Box::new(session));
-    match run(shared, wire.clone(), send, recv, web, binding).await {
+    let transport = if web { "webtransport" } else { "quic" };
+    let span = tracing::info_span!("relay.connection", transport);
+    match run(shared, wire.clone(), send, recv, web, binding)
+        .instrument(span)
+        .await
+    {
         Ok(()) => tracing::debug!(%remote, "connection closed"),
         Err(e) => {
             tracing::debug!(%remote, "connection error: {e:#}");
@@ -97,6 +106,7 @@ pub async fn handle_tcp(
 ) {
     let (_, session) = tls.get_ref();
     if session.alpn_protocol() != Some(ALPN) {
+        crate::telemetry::rejected("tcp", "protocol");
         tracing::debug!(%remote, "tcp: unexpected protocol");
         return;
     }
@@ -108,7 +118,11 @@ pub async fn handle_tcp(
     let (session, send, recv) =
         hearth_proto::tcp::start(tls, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE);
     let wire = Wire::Tcp(session);
-    match run(shared, wire.clone(), send, recv, false, binding).await {
+    let span = tracing::info_span!("relay.connection", transport = "tcp");
+    match run(shared, wire.clone(), send, recv, false, binding)
+        .instrument(span)
+        .await
+    {
         Ok(()) => tracing::debug!(%remote, "tcp connection closed"),
         Err(e) => {
             tracing::debug!(%remote, "tcp connection error: {e:#}");
@@ -218,11 +232,22 @@ where
     R: AsyncRead + Unpin + Send,
 {
     let mut scratch = Vec::new();
+    let metrics = &crate::telemetry::METRICS;
+    let transport = [crate::telemetry::transport(
+        web,
+        matches!(conn, Wire::Tcp(_)),
+    )];
     let identity = tokio::time::timeout(
         HELLO_TIMEOUT,
         authenticate(&shared, binding, web, &mut send, &mut recv, &mut scratch),
     )
-    .await??;
+    .await
+    .map_err(anyhow::Error::from)
+    .and_then(|r| r);
+    let result = KeyValue::new("result", if identity.is_ok() { "ok" } else { "failed" });
+    metrics.handshakes.add(1, &[transport[0].clone(), result]);
+    let identity = identity?;
+    metrics.connections.add(1, &transport);
 
     let conn_id = shared.next_conn_id.fetch_add(1, Ordering::Relaxed);
     let (tx, mut rx) = mpsc::channel::<ServerMsg>(OUTBOX);
@@ -287,8 +312,19 @@ where
         let room = room.clone();
         tokio::spawn(async move {
             let mut bucket = TokenBucket::new(DATAGRAM_RATE.0, DATAGRAM_RATE.1);
+            let m = &crate::telemetry::METRICS;
             while let Some(d) = conn.read_datagram().await {
-                if d.len() > media::MAX_MEDIA_PACKET || !bucket.take(1.0) {
+                m.datagrams_in.add(1, &[]);
+                let drop = if d.len() > media::MAX_MEDIA_PACKET {
+                    Some("oversize")
+                } else if !bucket.take(1.0) {
+                    Some("rate_limit")
+                } else {
+                    None
+                };
+                if let Some(reason) = drop {
+                    m.datagrams_dropped
+                        .add(1, &[KeyValue::new("reason", reason)]);
                     continue;
                 }
                 let r = room.lock().clone();
@@ -312,6 +348,7 @@ where
             online.remove(&identity);
         }
     }
+    metrics.connections.add(-1, &transport);
     drop(tx);
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
     result
@@ -449,16 +486,30 @@ async fn control_loop<R: AsyncRead + Unpin>(
                         }
                     }
                 }
+                let metrics = &crate::telemetry::METRICS;
+                metrics
+                    .message_bytes
+                    .add((payload.len() * deliveries.len()) as u64, &[]);
                 {
                     let online = shared.online.lock();
+                    let (mut live, mut queued) = (0, 0);
                     for (r, m) in deliveries {
-                        if let Some(o) = online.get(&r)
-                            && o.tx.try_send(m).is_err()
-                        {
-                            // stuck reader: drop it, the message stays queued
-                            o.conn.close(3, b"backpressure");
+                        match online.get(&r) {
+                            Some(o) if o.tx.try_send(m).is_ok() => live += 1,
+                            Some(o) => {
+                                // stuck reader: drop it, the message stays queued
+                                o.conn.close(3, b"backpressure");
+                                queued += 1;
+                            }
+                            None => queued += 1,
                         }
                     }
+                    metrics
+                        .messages
+                        .add(live, &[KeyValue::new("delivery", "online")]);
+                    metrics
+                        .messages
+                        .add(queued, &[KeyValue::new("delivery", "queued")]);
                 }
                 reply(
                     tx,
@@ -515,5 +566,10 @@ async fn control_loop<R: AsyncRead + Unpin>(
 }
 
 fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> anyhow::Result<()> {
+    if let ServerMsg::Error { code, .. } = &m {
+        crate::telemetry::METRICS
+            .refusals
+            .add(1, &[KeyValue::new("code", format!("{code:?}"))]);
+    }
     tx.try_send(m).map_err(|_| anyhow::anyhow!("outbox full"))
 }

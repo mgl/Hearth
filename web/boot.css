@@ -1,0 +1,3 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: Canvas; color: CanvasText; }
+#boot { position: fixed; inset: 0; display: grid; place-items: center; font: 15px system-ui, sans-serif; opacity: .6; }
+body:has(canvas) #boot { display: none; }
