@@ -31,6 +31,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 web-time = "1.1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+hearth-proto = { workspace = true, features = ["quic"] }
 tokio.workspace = true
 quinn.workspace = true
 rustls.workspace = true

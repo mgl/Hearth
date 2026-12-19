@@ -211,7 +211,15 @@ fn assemble(
 /// Rate adaptation loop: during calls, turn the transport's statistics into
 /// encoder settings ([`congestion`]).
 async fn adapt_rate(net: Arc<net::Net>, media: Arc<media::MediaShared>) {
-    let mut rc = congestion::RateControl::default();
+    use congestion::{MAX_WIRE, RateControl, Sample};
+    // our uplink (round-trip times)
+    let mut up = RateControl::new(congestion::START_WIRE);
+    // our downlink, from the one-way delay of what the relay forwards (its
+    // budget goes to the relay, which caps the senders)
+    let mut down = RateControl::one_way(MAX_WIRE);
+    let (mut owd_base, mut reported) = (None::<u32>, MAX_WIRE);
+    // (bytes, datagrams) received over the last ticks, for the delivered rate
+    let mut received: std::collections::VecDeque<(u64, u64)> = Default::default();
     let mut tick = rt::Interval::new(congestion::TICK);
     let mut in_call = false;
     let mut last = congestion::Tuning::default();
@@ -220,37 +228,98 @@ async fn adapt_rate(net: Arc<net::Net>, media: Arc<media::MediaShared>) {
         let active = media.active.load(Ordering::Acquire);
         net.set_fast_ping(active);
         let p = net.path();
+        let now = rt::Instant::now();
         if !active {
             if in_call {
-                rc.pause();
+                up.pause();
+                down = RateControl::one_way(MAX_WIRE);
+                (owd_base, reported) = (None, MAX_WIRE);
+                received.clear();
                 in_call = false;
             }
-            rc.observe(rt::Instant::now(), p.rtt_ms);
+            up.observe(now, p.rtt_ms);
             continue;
         }
         in_call = true;
-        let t = rc.update(
-            rt::Instant::now(),
-            congestion::Sample {
-                rtt_ms: p.rtt_ms,
+
+        // one-way delays relative to the first one of the call, kept positive
+        // (the relay's clock and ours have an arbitrary offset); a jump of a
+        // minute is a new relay clock (reconnection): start over
+        let owd = media.one_way_delay().and_then(|d| {
+            let base = *owd_base.get_or_insert(d);
+            let rel = d.wrapping_sub(base) as i32;
+            if rel.unsigned_abs() > 60_000 {
+                owd_base = Some(d);
+                down = RateControl::one_way(MAX_WIRE);
+                return None;
+            }
+            Some((rel + 10_000).max(0) as u32)
+        });
+        // delivered rate over the last 500 ms, as it went on the wire: each
+        // datagram also carried QUIC and UDP/IP headers
+        received.push_back((
+            media.bytes_received.load(Ordering::Relaxed),
+            media.frames_received.load(Ordering::Relaxed),
+        ));
+        if received.len() > 3 {
+            received.pop_front();
+        }
+        let delivered_bps = match (received.front(), received.back()) {
+            (Some(a), Some(b)) if received.len() == 3 => {
+                let bytes = b.0.saturating_sub(a.0)
+                    + b.1.saturating_sub(a.1) * congestion::TRANSPORT_OVERHEAD_BYTES as u64;
+                let secs = 2.0 * congestion::TICK.as_secs_f64();
+                Some((bytes as f64 * 8.0 / secs) as u32)
+            }
+            _ => None,
+        };
+        let down_budget = down.update(
+            now,
+            Sample {
+                rtt_ms: owd,
+                media_sent: media.frames_received.load(Ordering::Relaxed),
+                delivered_bps,
+                ..Sample::default()
+            },
+        );
+        if (down_budget.abs_diff(reported) >= 2_000
+            || (down_budget == MAX_WIRE) != (reported == MAX_WIRE))
+            && net.send(hearth_proto::ClientMsg::DownlinkBudget { bps: down_budget })
+        {
+            reported = down_budget;
+        }
+
+        // the RTT also holds our downlink's queue (the ACKs wait in it):
+        // what is left is our uplink's
+        let down_queue = down.queue_ms();
+        let own = up.update(
+            now,
+            Sample {
+                rtt_ms: p.rtt_ms.map(|r| r.saturating_sub(down_queue).max(1)),
+                min_rtt_ms: p.min_rtt_ms,
                 sent_packets: p.sent_packets,
                 lost_packets: p.lost_packets,
                 drops: media.frames_refused.load(Ordering::Relaxed),
                 media_sent: media.frames_sent.load(Ordering::Relaxed),
+                delivered_bps: None,
             },
         );
+        // our uplink, and what the others' downlinks can take (the relay's cap)
+        let cap = media.rate_cap();
+        let t = media.apply_budgets(own, up.loss_pct() as u64);
         // log steps of 4 kb/s or more, not every tick of a ramp
         if t.frames != last.frames || t.bitrate.abs_diff(last.bitrate) >= 4_000 {
             tracing::debug!(
-                "voice: sending {} kb/s in {} ms packets (rtt {} ms, loss {} %)",
+                "voice: sending {} kb/s in {} ms packets (rtt {} ms, loss {} %, relay cap {}, downlink {} kb/s)",
                 t.bitrate / 1000,
                 t.frames * 20,
                 p.rtt_ms.map_or("-".into(), |r| r.to_string()),
-                t.loss_pct
+                t.loss_pct,
+                cap.map_or("none".into(), |c| format!("{} kb/s", c / 1000)),
+                down_budget / 1000,
             );
             last = t;
         }
-        media.set_tuning(t);
     }
 }
 

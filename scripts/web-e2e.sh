@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 out=${1:-target/web-e2e}
 rm -rf "$out" && mkdir -p "$out"
 out=$(cd "$out" && pwd)
-cargo build -q -p hearth-server -p hearth-client --example webpeer
+# name both targets: a target flag alone would leave the relay binary stale
+cargo build -q -p hearth-server --bin hearth-server -p hearth-client --example webpeer
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 

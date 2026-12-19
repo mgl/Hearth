@@ -1,0 +1,426 @@
+//! Send-rate control for voice, shared by the clients (their own uplink)
+//! and the relay (each member's downlink, see `ServerMsg::RateCap`).
+//!
+//! A congested uplink (a mobile network's buffer, a saturated Wi-Fi) does
+//! not drop packets at first: it queues them, and seconds of delay build up
+//! before any loss. The signal to act on is the round-trip time rising above
+//! the path's minimum. On that signal the send budget backs off
+//! multiplicatively, or straight to the floor when the queue is already
+//! large. Once the path is quiet again, it climbs back additively. The
+//! budget counts what goes on the wire, headers included: each datagram
+//! carries about 95 bytes besides the Opus payload. Below a few tens of kb/s
+//! the packets get longer (40, then 60 ms), which divides that overhead.
+//!
+//! Inputs are polled every [`TICK`] during a call:
+//! - the transport's RTT (QUIC's on the desktop and the relay, a ping over
+//!   the control stream in the browser);
+//! - its packet loss, which sizes the encoder's redundancy;
+//! - datagrams refused because the send queue already held its budget.
+
+use std::collections::VecDeque;
+use std::time::Duration;
+use web_time::Instant;
+
+/// Opus bitrate range. 48 kb/s is transparent for voice; 12 kb/s, the floor
+/// on a congested path, is still clear wideband speech.
+pub const MAX_BITRATE: u32 = 48_000;
+pub const MIN_BITRATE: u32 = 12_000;
+/// Longest packet: 60 ms (three 20 ms frames).
+pub const MAX_PACKET_FRAMES: usize = 3;
+
+pub const TICK: Duration = Duration::from_millis(250);
+
+/// Bytes per datagram besides the Opus payload: media header (21) and
+/// authentication tag (16), QUIC short header, datagram frame and tag
+/// (about 30), UDP/IPv4 (28).
+pub const OVERHEAD_BYTES: u32 = 95;
+
+/// Of [`OVERHEAD_BYTES`], what a receiver does not see in the datagram it
+/// gets: QUIC (about 30) and UDP/IPv4 (28).
+pub const TRANSPORT_OVERHEAD_BYTES: u32 = 58;
+
+/// Header cost in b/s at one packet per `frames` × 20 ms.
+pub const fn overhead_bps(frames: u32) -> u32 {
+    OVERHEAD_BYTES * 8 * 50 / frames
+}
+
+/// Wire budget range: full quality at 20 ms packets, and the floor bitrate in
+/// the longest packets.
+pub const MAX_WIRE: u32 = MAX_BITRATE + overhead_bps(1);
+pub const MIN_WIRE: u32 = MIN_BITRATE + overhead_bps(MAX_PACKET_FRAMES as u32);
+/// Where a call on an unknown path starts: 24 kb/s voice in 20 ms packets,
+/// already very good wideband speech, reaching full quality within about
+/// 8 s on a path that has the room, without first flooding one that has not.
+pub const START_WIRE: u32 = 24_000 + overhead_bps(1);
+
+/// Queuing delay (RTT above the minimum) that means congestion, that means
+/// the queue is already long (drop to the floor), and under which the rate
+/// may grow again.
+const QUEUE_HIGH_MS: u32 = 100;
+const QUEUE_SEVERE_MS: u32 = 400;
+const QUEUE_LOW_MS: u32 = 50;
+/// Window of the minimum RTT: long enough to see through a standing queue,
+/// short enough to follow a move to a slower path (Wi-Fi to cellular).
+const MIN_RTT_WINDOW: Duration = Duration::from_secs(30);
+/// While a controller is young, the minimum of its RTT samples may still be
+/// inflated (a connection set up through the very queue to measure, a
+/// smoothed RTT still converging): for its first [`PRIOR_PERIOD`] the base is
+/// at most the transport's own minimum RTT, or else [`PRIOR_BASE_MS`], above
+/// what any terrestrial path needs (a geostationary satellite path is then
+/// held at a low rate for that time only).
+const PRIOR_BASE_MS: u32 = 200;
+const PRIOR_PERIOD: Duration = Duration::from_secs(10);
+/// Spacing of decreases (the RTT needs time to reflect the previous one) and
+/// quiet time after a decrease before increasing again.
+const DOWN_EVERY: Duration = Duration::from_secs(1);
+const HOLD: Duration = Duration::from_secs(2);
+/// Transport counters, cumulative.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sample {
+    pub rtt_ms: Option<u32>,
+    /// The transport's own minimum RTT, if it keeps one.
+    pub min_rtt_ms: Option<u32>,
+    pub sent_packets: u64,
+    pub lost_packets: u64,
+    /// Media datagrams refused by the send queue.
+    pub drops: u64,
+    /// Media datagrams sent.
+    pub media_sent: u64,
+    /// Rate at which the measured path delivered to us lately (wire b/s),
+    /// when we are its receiving end: while a queue builds, that is the
+    /// bottleneck's capacity.
+    pub delivered_bps: Option<u32>,
+}
+
+pub struct RateControl {
+    budget: u32,
+    rtts: VecDeque<(Instant, u32)>,
+    /// First RTT sample.
+    born: Option<Instant>,
+    /// Whether the young-controller prior applies (round-trip times; a
+    /// one-way delay has an arbitrary offset).
+    prior: bool,
+    /// Queuing delay seen at the last sample, ms.
+    queue_ms: u32,
+    /// When the budget was last lowered, and the RTT then.
+    last_down: Option<(Instant, u32)>,
+    last_tick: Option<Instant>,
+    prev: Option<Sample>,
+    /// Packets sent and lost since the loss average was last updated.
+    window: (u64, u64),
+    /// Moving average of the path's loss, fraction.
+    loss: f32,
+}
+
+impl RateControl {
+    /// A controller whose budget starts at `start` (wire b/s).
+    pub fn new(start: u32) -> Self {
+        Self {
+            budget: start.clamp(MIN_WIRE, MAX_WIRE),
+            rtts: VecDeque::new(),
+            born: None,
+            prior: true,
+            queue_ms: 0,
+            last_down: None,
+            last_tick: None,
+            prev: None,
+            window: (0, 0),
+            loss: 0.0,
+        }
+    }
+
+    /// Between calls: counters restart, what was learnt about the path (the
+    /// budget, the minimum RTT) is kept for the next call.
+    pub fn pause(&mut self) {
+        self.prev = None;
+        self.last_tick = None;
+    }
+
+    /// A controller fed with one-way delays (any offset) rather than RTTs.
+    pub fn one_way(start: u32) -> Self {
+        Self {
+            prior: false,
+            ..Self::new(start)
+        }
+    }
+
+    /// Queuing delay (delay above its minimum) at the last sample, ms.
+    pub fn queue_ms(&self) -> u32 {
+        self.queue_ms
+    }
+
+    /// Current wire budget, b/s.
+    pub fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    /// Packet loss measured on the path, percent (moving average).
+    pub fn loss_pct(&self) -> u32 {
+        (self.loss * 100.0).round() as u32
+    }
+
+    /// Outside calls: learn the path's minimum RTT, so that a call starting
+    /// on an already congested path sees the queue for what it is.
+    pub fn observe(&mut self, now: Instant, rtt_ms: Option<u32>) {
+        if let Some(rtt) = rtt_ms {
+            self.push_rtt(now, rtt, None);
+        }
+    }
+
+    /// Record an RTT sample; returns the queuing delay it shows.
+    fn push_rtt(&mut self, now: Instant, rtt: u32, min_rtt: Option<u32>) -> u32 {
+        while self
+            .rtts
+            .front()
+            .is_some_and(|(t, _)| now.duration_since(*t) > MIN_RTT_WINDOW)
+        {
+            self.rtts.pop_front();
+        }
+        self.rtts.push_back((now, rtt));
+        let mut base = self.rtts.iter().map(|(_, r)| *r).min().unwrap_or(rtt);
+        let born = *self.born.get_or_insert(now);
+        if self.prior && now.duration_since(born) < PRIOR_PERIOD {
+            base = base.min(min_rtt.unwrap_or(PRIOR_BASE_MS));
+        }
+        rtt.saturating_sub(base)
+    }
+
+    /// One tick's sample; returns the new wire budget, b/s.
+    pub fn update(&mut self, now: Instant, s: Sample) -> u32 {
+        let prev = self.prev.replace(s).unwrap_or(s);
+        let dt = self
+            .last_tick
+            .replace(now)
+            .map_or(Duration::ZERO, |t| now.duration_since(t).min(2 * TICK));
+        self.window.0 += s.sent_packets.saturating_sub(prev.sent_packets);
+        self.window.1 += s.lost_packets.saturating_sub(prev.lost_packets);
+        if self.window.0 >= 20 {
+            let (sent, lost) = std::mem::take(&mut self.window);
+            self.loss = self.loss * 0.7 + 0.3 * (lost as f32 / sent as f32).min(1.0);
+        }
+        let queue_ms = s
+            .rtt_ms
+            .map_or(0, |rtt| self.push_rtt(now, rtt, s.min_rtt_ms));
+        self.queue_ms = queue_ms;
+        let rtt = s.rtt_ms.unwrap_or(0);
+        let refused = s.drops > prev.drops;
+        if refused || queue_ms > QUEUE_HIGH_MS {
+            // lower again once the previous decrease had time to show, or
+            // at once if the queue is still growing fast
+            let due = self.last_down.is_none_or(|(t, at)| {
+                now.duration_since(t) >= DOWN_EVERY || rtt > at + QUEUE_HIGH_MS / 2
+            });
+            if due {
+                self.budget = if queue_ms > QUEUE_SEVERE_MS {
+                    MIN_WIRE
+                } else {
+                    // below what the bottleneck delivers, so the queue
+                    // drains, in one step when that rate is known
+                    let delivered = s.delivered_bps.map_or(u32::MAX, |d| d / 20 * 17);
+                    (self.budget / 4 * 3).min(delivered)
+                };
+                self.last_down = Some((now, rtt));
+            }
+        } else if queue_ms < QUEUE_LOW_MS
+            && s.media_sent > prev.media_sent
+            && self
+                .last_down
+                .is_none_or(|(t, _)| now.duration_since(t) >= HOLD)
+        {
+            // +5 % (at least 2 kb/s) per second, only while sending: the
+            // rate is never raised on a path it has not been tried on
+            let step = (self.budget / 20).max(2_000) as f32 * dt.as_secs_f32();
+            self.budget = self.budget.saturating_add(step as u32);
+        }
+        self.budget = self.budget.clamp(MIN_WIRE, MAX_WIRE);
+        self.budget
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Sim {
+        rc: RateControl,
+        now: Instant,
+        s: Sample,
+    }
+
+    impl Sim {
+        fn new() -> Self {
+            Self {
+                rc: RateControl::new(START_WIRE),
+                now: Instant::now(),
+                s: Sample::default(),
+            }
+        }
+        fn tick(&mut self, rtt: u32) -> u32 {
+            self.now += TICK;
+            self.s.rtt_ms = Some(rtt);
+            self.s.sent_packets += 25;
+            self.s.media_sent += 25;
+            self.rc.update(self.now, self.s)
+        }
+        /// `secs` seconds of ticks at a steady RTT.
+        fn run(&mut self, secs: f32, rtt: u32) -> u32 {
+            let mut t = 0;
+            for _ in 0..(secs / TICK.as_secs_f32()).round() as usize {
+                t = self.tick(rtt);
+            }
+            t
+        }
+    }
+
+    #[test]
+    fn reaches_and_keeps_full_rate_on_a_quiet_path() {
+        let mut sim = Sim::new();
+        assert_eq!(sim.tick(40), START_WIRE);
+        sim.run(10.0, 40);
+        for i in 0..100 {
+            let b = sim.tick(40 + (i % 3) * 10); // 20 ms of jitter
+            assert_eq!(b, MAX_WIRE, "tick {i}");
+        }
+    }
+
+    #[test]
+    fn backs_off_on_queuing_then_recovers() {
+        let mut sim = Sim::new();
+        sim.run(10.0, 40);
+        assert_eq!(sim.rc.budget(), MAX_WIRE);
+        // 150 ms of queuing: -25 % per second, faster only while the queue
+        // keeps growing
+        let t1 = sim.tick(190);
+        assert_eq!(sim.rc.budget(), MAX_WIRE / 4 * 3);
+        let t2 = sim.run(0.75, 200);
+        assert_eq!(t1, t2);
+        sim.tick(190);
+        assert_eq!(sim.rc.budget(), MAX_WIRE / 4 * 3 / 4 * 3);
+        sim.tick(300); // growing: no wait
+        assert!(sim.rc.budget() < MAX_WIRE / 2);
+        // a long queue: straight to the floor
+        sim.tick(40 + QUEUE_SEVERE_MS + 50);
+        assert_eq!(sim.rc.budget(), MIN_WIRE);
+        // quiet again: held for 2 s, then back to full rate within 30 s
+        sim.run(1.75, 40);
+        assert_eq!(sim.rc.budget(), MIN_WIRE);
+        sim.run(30.0, 40);
+        assert_eq!(sim.rc.budget(), MAX_WIRE);
+    }
+
+    #[test]
+    fn refused_datagrams_count_as_congestion() {
+        let mut sim = Sim::new();
+        sim.tick(40);
+        sim.s.drops += 3;
+        sim.tick(40);
+        assert!(sim.rc.budget() < START_WIRE);
+    }
+
+    #[test]
+    fn measures_path_loss() {
+        let mut sim = Sim::new();
+        for _ in 0..20 {
+            sim.s.lost_packets += 2; // 2 of 25: 8 %
+            sim.tick(40);
+        }
+        sim.tick(40);
+        assert_eq!(sim.rc.loss_pct(), 6); // decaying after the last loss
+        // a few packets per tick (60 ms packets) still count
+        let mut sim = Sim::new();
+        for _ in 0..20 {
+            sim.now += TICK;
+            sim.s.sent_packets += 8;
+            sim.s.lost_packets += 1;
+            sim.rc.update(sim.now, sim.s);
+        }
+        assert_eq!(sim.rc.loss_pct(), 11); // 1 in 8, averaged
+    }
+
+    #[test]
+    fn minimum_rtt_learnt_between_calls() {
+        let mut sim = Sim::new();
+        for _ in 0..10 {
+            sim.now += TICK;
+            sim.rc.observe(sim.now, Some(40));
+        }
+        // the call starts on a path whose queue is already 300 ms deep
+        sim.tick(340);
+        assert!(sim.rc.budget() < START_WIRE);
+    }
+
+    #[test]
+    fn inflated_first_rtt_does_not_hide_a_queue() {
+        let mut sim = Sim::new();
+        // joined through a queue: the first samples are 400 ms, the path's
+        // own RTT is 100 ms, and the queue keeps growing
+        sim.tick(400);
+        sim.tick(350);
+        sim.tick(420);
+        assert!(sim.rc.budget() < START_WIRE);
+    }
+
+    #[test]
+    fn transport_minimum_reveals_a_queue_at_once() {
+        let mut sim = Sim::new();
+        sim.s.min_rtt_ms = Some(60);
+        sim.tick(220);
+        assert!(sim.rc.budget() < START_WIRE);
+    }
+
+    #[test]
+    fn satellite_path_is_only_held_for_the_prior_period() {
+        let mut sim = Sim::new();
+        sim.run(10.0, 600);
+        assert_eq!(sim.rc.budget(), MIN_WIRE);
+        sim.run(30.0, 600);
+        assert_eq!(sim.rc.budget(), MAX_WIRE);
+    }
+
+    #[test]
+    fn one_way_delays_have_no_prior() {
+        let mut rc = RateControl::one_way(START_WIRE);
+        let mut now = Instant::now();
+        let mut s = Sample::default();
+        for _ in 0..10 {
+            now += TICK;
+            s.rtt_ms = Some(10_000); // arbitrary offset, no queue
+            s.media_sent += 10;
+            rc.update(now, s);
+        }
+        assert_eq!(rc.queue_ms(), 0);
+        assert!(rc.budget() > START_WIRE);
+        now += TICK;
+        s.rtt_ms = Some(10_150);
+        rc.update(now, s);
+        assert_eq!(rc.queue_ms(), 150);
+        assert!(rc.budget() < START_WIRE);
+    }
+
+    #[test]
+    fn backs_off_to_the_delivered_rate_at_once() {
+        let mut rc = RateControl::one_way(MAX_WIRE);
+        let mut now = Instant::now();
+        let mut s = Sample::default();
+        for d in [10_000, 10_000, 10_150] {
+            now += TICK;
+            s.rtt_ms = Some(d);
+            s.media_sent += 10;
+            s.delivered_bps = Some(32_000);
+            rc.update(now, s);
+        }
+        assert_eq!(rc.budget(), 32_000 / 20 * 17);
+    }
+
+    #[test]
+    fn follows_a_slower_path_after_the_window() {
+        let mut sim = Sim::new();
+        sim.tick(20);
+        // moved to a path with 200 ms more RTT: congested at first, then
+        // that RTT becomes the new minimum
+        sim.run(30.0, 220);
+        assert_eq!(sim.rc.budget(), MIN_WIRE);
+        sim.run(30.0, 220);
+        assert_eq!(sim.rc.budget(), MAX_WIRE);
+    }
+}

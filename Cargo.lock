@@ -3213,6 +3213,8 @@ name = "hearth-proto"
 version = "0.1.0"
 dependencies = [
  "postcard",
+ "quinn",
+ "quinn-proto",
  "serde",
  "serde-big-array",
  "thiserror 2.0.21",

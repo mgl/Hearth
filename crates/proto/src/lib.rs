@@ -11,6 +11,9 @@
 
 pub mod frame;
 pub mod media;
+#[cfg(feature = "quic")]
+pub mod quic;
+pub mod rate;
 
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
@@ -123,6 +126,13 @@ pub enum ClientMsg {
         #[serde(with = "BigArray")]
         sig: [u8; 64],
     },
+    /// Most our downlink can currently take in the room we are in, b/s on
+    /// the wire, measured from the one-way delay of the media the relay
+    /// forwards (see [`media::stamp`]). The relay caps the senders
+    /// accordingly ([`ServerMsg::RateCap`]).
+    DownlinkBudget {
+        bps: u32,
+    },
 }
 
 /// What a browser knows about the relay it is talking to.
@@ -201,6 +211,14 @@ pub enum ServerMsg {
     /// upcoming short-lived certificates), sent after `Welcome`.
     WebCerts {
         hashes: Vec<[u8; 32]>,
+    },
+    /// Most the other members of `room` can currently receive from us, in
+    /// b/s on the wire (see [`rate`]): the lowest of their
+    /// [`ClientMsg::DownlinkBudget`]s, shared among the members talking to
+    /// each. [`rate::MAX_WIRE`] lifts the cap.
+    RateCap {
+        room: RoomId,
+        bps: u32,
     },
 }
 

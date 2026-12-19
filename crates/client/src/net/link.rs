@@ -11,6 +11,7 @@ use std::future::Future;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PathStats {
     pub rtt_ms: Option<u32>,
+    pub min_rtt_ms: Option<u32>,
     pub sent_packets: u64,
     pub lost_packets: u64,
     /// Bytes of datagrams waiting to be sent.
@@ -62,8 +63,13 @@ mod quic {
         fn path(&self) -> PathStats {
             let c: &quinn::Connection = self;
             let p = c.stats().path;
+            let probe = hearth_proto::quic::probe(c);
             PathStats {
-                rtt_ms: Some(c.rtt().as_millis().min(u32::MAX as u128) as u32),
+                rtt_ms: probe
+                    .as_ref()
+                    .and_then(|p| p.rtt_ms())
+                    .or(Some(c.rtt().as_millis().min(u32::MAX as u128) as u32)),
+                min_rtt_ms: probe.and_then(|p| p.min_ms()),
                 sent_packets: p.sent_packets,
                 lost_packets: p.lost_packets,
                 queued: crate::net::native::DATAGRAM_SEND_BUFFER

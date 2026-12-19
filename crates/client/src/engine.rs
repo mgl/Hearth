@@ -487,6 +487,11 @@ impl Engine {
             }
             ServerMsg::OneTimeLow { .. } => self.upload_one_time(),
             ServerMsg::RoomPeers { room, peers } => self.room_peers(room, peers),
+            ServerMsg::RateCap { room, bps } => {
+                if self.call.as_ref().is_some_and(|c| c.room == room) {
+                    self.media.set_rate_cap(bps);
+                }
+            }
             ServerMsg::Welcome { .. }
             | ServerMsg::Bundle { .. }
             | ServerMsg::Pong { .. }

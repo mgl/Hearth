@@ -426,6 +426,7 @@ async fn control_loop(
                     conn: conn.clone(),
                     tx: tx.clone(),
                     pace: Default::default(),
+                    rate: Default::default(),
                 };
                 match shared.rooms.join(id, member) {
                     Some(r) => *room.lock() = Some(r),
@@ -441,6 +442,11 @@ async fn control_loop(
             ClientMsg::LeaveRoom => {
                 if let Some(old) = room.lock().take() {
                     shared.rooms.leave(&old, conn_id);
+                }
+            }
+            ClientMsg::DownlinkBudget { bps } => {
+                if let Some(r) = room.lock().clone() {
+                    r.set_downlink(conn_id, bps);
                 }
             }
         }

@@ -4,7 +4,10 @@
 //! | ver u8 | epoch u32 BE | sender_tag [u8; 8] | counter u64 BE | ciphertext (opus || tag16) |
 //! ```
 //!
-//! The relay forwards datagrams verbatim to the other room members.
+//! The relay forwards datagrams to the other room members verbatim, behind a
+//! 4-byte timestamp of its own (ms on its clock, wrapping): the receiver
+//! measures the one-way delay variation of its downlink with it, which
+//! round-trip times cannot separate from the uplink's.
 
 use crate::ProtoError;
 
@@ -12,6 +15,22 @@ pub const MEDIA_VERSION: u8 = 1;
 pub const HEADER_LEN: usize = 1 + 4 + 8 + 8;
 /// Conservative bound that fits inside a QUIC datagram on any sane path MTU.
 pub const MAX_MEDIA_PACKET: usize = 1100;
+/// The relay's timestamp in front of forwarded datagrams.
+pub const STAMP_LEN: usize = 4;
+
+/// A media datagram as the relay forwards it: `relay_ms` then `pkt`.
+pub fn stamp(relay_ms: u32, pkt: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(STAMP_LEN + pkt.len());
+    out.extend_from_slice(&relay_ms.to_be_bytes());
+    out.extend_from_slice(pkt);
+    out
+}
+
+/// Split a forwarded datagram into the relay's timestamp and the packet.
+pub fn unstamp(d: &[u8]) -> Option<(u32, &[u8])> {
+    let (ts, pkt) = d.split_first_chunk::<STAMP_LEN>()?;
+    Some((u32::from_be_bytes(*ts), pkt))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaHeader {
@@ -50,4 +69,16 @@ impl MediaHeader {
 /// Short, stable tag for an identity used in media headers.
 pub fn sender_tag(identity: &[u8; 32]) -> [u8; 8] {
     identity[..8].try_into().unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamp_round_trip() {
+        let d = stamp(0xDEAD_BEEF, b"media");
+        assert_eq!(unstamp(&d), Some((0xDEAD_BEEF, &b"media"[..])));
+        assert_eq!(unstamp(b"abc"), None);
+    }
 }

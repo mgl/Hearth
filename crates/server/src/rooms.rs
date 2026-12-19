@@ -1,6 +1,7 @@
 //! Call rooms: forward sealed media datagrams to the other members.
 
 use bytes::Bytes;
+use hearth_proto::rate::{MAX_WIRE, MIN_WIRE};
 use hearth_proto::{IdentityKey, MAX_ROOM_SIZE, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
@@ -16,6 +17,37 @@ pub struct Member {
     pub conn: web_transport_quinn::Session,
     pub tx: mpsc::Sender<ServerMsg>,
     pub pace: Pace,
+    pub rate: Mutex<DownlinkRate>,
+}
+
+/// What a member's downlink can take, as it reported it
+/// ([`ClientMsg::DownlinkBudget`](hearth_proto::ClientMsg)), and the cap last
+/// sent to it as a sender.
+pub struct DownlinkRate {
+    reported: Option<(u32, Instant)>,
+    cap_sent: u32,
+}
+
+impl Default for DownlinkRate {
+    fn default() -> Self {
+        Self {
+            reported: None,
+            cap_sent: MAX_WIRE,
+        }
+    }
+}
+
+/// A budget not refreshed for this long no longer holds (the member's
+/// client reports changes, and at least every few seconds while capped).
+const BUDGET_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+
+impl DownlinkRate {
+    fn budget(&self, now: Instant) -> u32 {
+        match self.reported {
+            Some((bps, at)) if now.duration_since(at) < BUDGET_TTL => bps,
+            _ => MAX_WIRE,
+        }
+    }
 }
 
 /// Most audio a member's datagram queue may hold, in time: on a congested
@@ -34,6 +66,8 @@ pub struct Pace {
     /// Bytes per second over the last full window.
     rate: AtomicU64,
     pub dropped: AtomicU64,
+    /// When this member last sent media, ms.
+    talked_ms: AtomicU64,
 }
 
 fn now_ms() -> u64 {
@@ -81,11 +115,63 @@ pub struct Room {
 impl Room {
     /// Hot path: one read lock, refcounted `Bytes` clones, no allocation.
     pub fn forward(&self, from_conn: u64, data: Bytes) {
+        // one timestamped copy, shared by every member
+        let data = Bytes::from(hearth_proto::media::stamp(now_ms() as u32, &data));
         for m in self.members.read().iter() {
+            if m.conn_id == from_conn {
+                m.pace.talked_ms.store(now_ms(), Ordering::Relaxed);
+                continue;
+            }
             // Datagrams are unreliable by design; drop on any error or when
             // the member's queue already holds QUEUE_MS of audio.
-            if m.conn_id != from_conn && m.pace.admit(&m.conn, data.len()) {
+            if m.pace.admit(&m.conn, data.len()) {
                 let _ = m.conn.send_datagram(data.clone());
+            }
+        }
+    }
+
+    /// A member's report of what its downlink can take.
+    pub fn set_downlink(&self, conn_id: u64, bps: u32) {
+        if let Some(m) = self.members.read().iter().find(|m| m.conn_id == conn_id) {
+            m.rate.lock().reported = Some((bps.clamp(MIN_WIRE, MAX_WIRE), Instant::now()));
+        }
+        // the senders' caps at once, not at the next tick
+        self.adapt_rates();
+    }
+
+    /// Tell each sender the most every other member can take from it: that
+    /// member's downlink budget, shared among the members talking to it.
+    fn adapt_rates(&self) {
+        let members = self.members.read();
+        let now = Instant::now();
+        let now_ms = now_ms();
+        let budgets: Vec<u32> = members.iter().map(|m| m.rate.lock().budget(now)).collect();
+        let talking: Vec<bool> = members
+            .iter()
+            .map(|m| now_ms.saturating_sub(m.pace.talked_ms.load(Ordering::Relaxed)) < 1000)
+            .collect();
+        for (i, sender) in members.iter().enumerate() {
+            let cap = (0..members.len())
+                .filter(|&j| j != i)
+                .map(|j| {
+                    let talkers = (0..members.len())
+                        .filter(|&k| k != j && (talking[k] || k == i))
+                        .count()
+                        .max(1) as u32;
+                    budgets[j] / talkers
+                })
+                .min()
+                .unwrap_or(MAX_WIRE)
+                .clamp(MIN_WIRE, MAX_WIRE);
+            let mut st = sender.rate.lock();
+            // a message per real change, not per tick of a ramp
+            if cap.abs_diff(st.cap_sent) >= 2_000 || (cap == MAX_WIRE) != (st.cap_sent == MAX_WIRE)
+            {
+                st.cap_sent = cap;
+                let _ = sender.tx.try_send(ServerMsg::RateCap {
+                    room: self.id,
+                    bps: cap,
+                });
             }
         }
     }
@@ -108,6 +194,14 @@ pub struct Rooms {
 }
 
 impl Rooms {
+    /// Rate control tick for every call in progress.
+    pub fn adapt_rates(&self) {
+        let rooms: Vec<Arc<Room>> = self.rooms.lock().values().cloned().collect();
+        for r in rooms {
+            r.adapt_rates();
+        }
+    }
+
     pub fn join(&self, id: RoomId, member: Member) -> Option<Arc<Room>> {
         let room = {
             let mut rooms = self.rooms.lock();

@@ -20,16 +20,11 @@ pub fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
 }
 
-/// Encoder bitrate range. 48 kb/s is transparent for voice; 12 kb/s, the
-/// floor on a congested path, is still clear wideband speech.
-pub const MAX_BITRATE: u32 = 48_000;
-pub const MIN_BITRATE: u32 = 12_000;
-
-/// Longest packet the encoder makes: 60 ms (three frames). Each datagram
-/// carries about 95 bytes of headers (media header and tag, QUIC, UDP/IP):
-/// 38 kb/s at one packet per 20 ms, 13 kb/s at one per 60 ms, which is what
-/// lets a call fit a 32 kb/s uplink.
-pub const MAX_PACKET_FRAMES: usize = 3;
+/// Encoder bitrate range and longest packet (60 ms), shared with the rate
+/// control. Each datagram carries about 95 bytes of headers (media header and
+/// tag, QUIC, UDP/IP): 38 kb/s at one packet per 20 ms, 13 kb/s at one per
+/// 60 ms, which is what lets a call fit a 32 kb/s link.
+pub use hearth_proto::rate::{MAX_BITRATE, MAX_PACKET_FRAMES, MIN_BITRATE};
 /// Longest packet a receiver accepts (Opus allows up to 120 ms).
 const MAX_RX_FRAMES: usize = 6;
 
