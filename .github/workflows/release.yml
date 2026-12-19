@@ -1,0 +1,226 @@
+name: Release
+
+# Push a tag vX.Y.Z (X.Y.Z-rc.N for a pre-release) whose version matches
+# Cargo.toml: the whole CI suite runs, then this builds and publishes
+#   - the desktop app for Linux, Windows and macOS, and the relay binaries
+#   - the browser build (static files, precompressed)
+#   - multi-arch relay and web images on ghcr.io (amd64 and arm64)
+#   - the Helm chart, as an OCI artifact on ghcr.io and as a .tgz
+# and a GitHub release with all files, SHA256SUMS and the CHANGELOG section.
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: v
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          chart=$(sed -n 's/^appVersion: "\{0,1\}\([^"]*\)"\{0,1\}/\1/p' deploy/helm/hearth/Chart.yaml)
+          [[ $v == "$crate" ]] || { echo "::error::tag $v, Cargo.toml $crate"; exit 1; }
+          [[ $v == "$chart" ]] || { echo "::error::tag $v, Chart.yaml appVersion $chart"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$([[ $v == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  desktop:
+    name: Desktop (${{ matrix.platform }})
+    needs: [version, ci]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux-x86_64 }
+          - { os: windows-latest, platform: windows-x86_64 }
+          - { os: macos-latest, platform: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: release
+      - name: Build (release)
+        run: >-
+          scripts/ci-run.sh cargo build --release --locked
+          -p hearth-app -p hearth-server -p hearth-web --features hearth-server/otel
+      - name: Package
+        run: scripts/package-desktop.sh "${{ needs.version.outputs.version }}" "${{ matrix.platform }}" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/
+          if-no-files-found: error
+
+  images:
+    name: Container images
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # the browser build that CI tested, from this run
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: target/dist
+      - name: Unpack the browser build
+        run: tar -xzf target/dist/hearth-web-client-*.tar.gz --strip-components=1 -C web
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: relay-meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/hearth-relay
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.version.outputs.prerelease == 'false' }}
+            type=raw,value=latest,enable=${{ needs.version.outputs.prerelease == 'false' }}
+      - id: web-meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/hearth-web
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ needs.version.outputs.prerelease == 'false' }}
+            type=raw,value=latest,enable=${{ needs.version.outputs.prerelease == 'false' }}
+      # binaries cross-compiled on the runner's own architecture inside the
+      # Dockerfile (no emulation), then copied into distroless images
+      - name: Relay image (amd64, arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: relay
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.relay-meta.outputs.tags }}
+          labels: ${{ steps.relay-meta.outputs.labels }}
+          annotations: ${{ steps.relay-meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=release-images
+          cache-to: type=gha,scope=release-images,mode=max
+      - name: Web image (amd64, arm64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: web
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.web-meta.outputs.tags }}
+          labels: ${{ steps.web-meta.outputs.labels }}
+          annotations: ${{ steps.web-meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=release-images
+
+  chart:
+    name: Helm chart
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Package and push (oci://ghcr.io/${{ github.repository_owner }}/charts)
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          helm package deploy/helm/hearth --version "$VERSION" --app-version "$VERSION" -d dist
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push "dist/hearth-$VERSION.tgz" "oci://ghcr.io/${OWNER,,}/charts"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-chart
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: GitHub release
+    needs: [version, desktop, images, chart]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: dist
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      # build provenance (Sigstore); GitHub offers it to public repositories
+      # (and to private ones on Enterprise Cloud)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: github.event.repository.visibility == 'public'
+        with:
+          subject-path: dist/*
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          scripts/release-notes.sh "$VERSION" > notes.md
+          cat >> notes.md <<EOF
+
+          ### Install
+
+          - **Desktop**: download the archive for your system below. macOS: open \`Hearth.app\` (not notarized: right-click, Open, the first time). Linux (Wayland): run \`install.sh\` from the archive.
+          - **Relay**: \`docker run -p 7443:7443/udp -p 7443:7443/tcp -v hearth:/data ghcr.io/${OWNER,,}/hearth-relay:$VERSION\`, or \`helm install hearth oci://ghcr.io/${OWNER,,}/charts/hearth --version $VERSION\`
+          - **Web client**: \`ghcr.io/${OWNER,,}/hearth-web:$VERSION\`, or serve \`hearth-web-client-$VERSION.tar.gz\`
+
+          Verify downloads with \`sha256sum -c SHA256SUMS\`.
+          EOF
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          flags=()
+          [[ "${{ needs.version.outputs.prerelease }}" == true ]] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "Hearth $VERSION" --notes-file notes.md "${flags[@]}"
