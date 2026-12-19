@@ -6,7 +6,7 @@
 //! neither audio frames nor packets ever pass through this thread.
 
 use super::{get, js_err as js, msg, obj};
-use crate::api::VoiceSettings;
+use crate::api::{AudioDevice, VoiceSettings};
 use anyhow::{Result, anyhow};
 use js_sys::Array;
 use wasm_bindgen::JsCast;
@@ -81,18 +81,110 @@ impl Live {
         stop_tracks(self.stream.replace(s).as_ref());
         Ok(())
     }
+
+    pub(super) fn context(&self) -> AudioContext {
+        self.ctx.clone()
+    }
 }
 
-/// Opens the microphone with Chromium's processing set as `v` says.
-pub(super) async fn open_mic(v: VoiceSettings) -> Result<MediaStream> {
+/// Plays `ctx` on output `id` (`""` is the system default) with
+/// `AudioContext.setSinkId` (Chromium 110+), bound by hand: web-sys only has
+/// it under `web_sys_unstable_apis`, which the GPUI web platform cannot use.
+pub(super) async fn set_sink(ctx: &AudioContext, id: &str) -> Result<()> {
+    let f = js_sys::Reflect::get(ctx, &"setSinkId".into()).map_err(js)?;
+    let Some(f) = f.dyn_ref::<js_sys::Function>() else {
+        return Err(anyhow!("this browser cannot choose the audio output"));
+    };
+    let p = f.call1(ctx, &id.into()).map_err(js)?;
+    JsFuture::from(js_sys::Promise::from(p)).await.map_err(js)?;
+    Ok(())
+}
+
+/// Microphones and speakers, as `enumerateDevices` lists them. Chromium only
+/// names devices (and gives their real ids) once the page may use the
+/// microphone, so without that permission it is asked for first, the
+/// microphone released right away. The `default` and `communications`
+/// aliases are left out: the system default is the `None` choice.
+pub(super) async fn list_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>)> {
+    let window = web_sys::window().ok_or_else(|| anyhow!("no window"))?;
+    let md = window.navigator().media_devices().map_err(js)?;
+    let enumerate = || async {
+        let list = JsFuture::from(md.enumerate_devices().map_err(js)?)
+            .await
+            .map_err(js)?;
+        Ok::<_, anyhow::Error>(Array::from(&list))
+    };
+    let mut list = enumerate().await?;
+    let unnamed = list.iter().any(|d| {
+        get(&d, "kind").as_string().as_deref() == Some("audioinput")
+            && get(&d, "label").as_string().unwrap_or_default().is_empty()
+    });
+    if unnamed {
+        let c = MediaStreamConstraints::new();
+        c.set_audio(&true.into());
+        if let Ok(p) = md.get_user_media_with_constraints(&c)
+            && let Ok(s) = JsFuture::from(p).await
+        {
+            stop_tracks(s.dyn_ref::<MediaStream>());
+            list = enumerate().await?;
+        }
+    }
+    let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
+    for d in list.iter() {
+        let id = get(&d, "deviceId").as_string().unwrap_or_default();
+        if id.is_empty() || id == "default" || id == "communications" {
+            continue;
+        }
+        let label = get(&d, "label").as_string().unwrap_or_default();
+        let (to, fallback) = match get(&d, "kind").as_string().as_deref() {
+            Some("audioinput") => (&mut inputs, "Micro"),
+            Some("audiooutput") => (&mut outputs, "Sortie audio"),
+            _ => continue,
+        };
+        let name = if label.is_empty() {
+            format!("{fallback} {}", to.len() + 1)
+        } else {
+            label
+        };
+        to.push(AudioDevice { id, name });
+    }
+    Ok((inputs, outputs))
+}
+
+/// The `deviceId` to ask for: the chosen device's id if it is still there,
+/// else a device with the same name (ids change when the site's data is
+/// cleared), else the default (`None`, with the missing name in `Err`).
+pub(super) async fn resolve(
+    want: Option<&AudioDevice>,
+    input: bool,
+) -> std::result::Result<Option<String>, String> {
+    let Some(want) = want else { return Ok(None) };
+    let Ok((inputs, outputs)) = list_devices().await else {
+        return Ok(Some(want.id.clone()));
+    };
+    let list = if input { inputs } else { outputs };
+    list.iter()
+        .find(|d| d.id == want.id)
+        .or_else(|| list.iter().find(|d| d.name == want.name))
+        .map(|d| Some(d.id.clone()))
+        .ok_or_else(|| want.name.clone())
+}
+
+/// Opens microphone `device` (a `deviceId`, `None` for the default) with
+/// Chromium's processing set as `v` says.
+pub(super) async fn open_mic(v: VoiceSettings, device: Option<&str>) -> Result<MediaStream> {
     let window = web_sys::window().ok_or_else(|| anyhow!("no window"))?;
     let constraints = MediaStreamConstraints::new();
-    constraints.set_audio(&obj(&[
+    let audio = obj(&[
         ("echoCancellation", v.echo_cancellation.into()),
         ("noiseSuppression", v.noise_suppression.into()),
         ("autoGainControl", v.auto_gain.into()),
         ("channelCount", 1.into()),
-    ]));
+    ]);
+    if let Some(id) = device {
+        let _ = js_sys::Reflect::set(&audio, &"deviceId".into(), &obj(&[("exact", id.into())]));
+    }
+    constraints.set_audio(&audio);
     let devices = window.navigator().media_devices().map_err(js)?;
     let p = devices
         .get_user_media_with_constraints(&constraints)
@@ -102,6 +194,15 @@ pub(super) async fn open_mic(v: VoiceSettings) -> Result<MediaStream> {
         .map_err(js)?
         .dyn_into::<MediaStream>()
         .map_err(|_| anyhow!("getUserMedia returned no stream"))
+}
+
+/// The device behind the microphone stream, as the browser names it.
+pub(super) fn mic_label(s: &MediaStream) -> String {
+    s.get_audio_tracks()
+        .get(0)
+        .dyn_into::<web_sys::MediaStreamTrack>()
+        .map(|t| t.label())
+        .unwrap_or_default()
 }
 
 pub(super) fn stop_tracks(s: Option<&MediaStream>) {
@@ -120,13 +221,18 @@ pub(super) async fn start(
     client: &Worker,
     id: u32,
     voice: VoiceSettings,
+    input: Option<String>,
+    output: Option<String>,
 ) -> Result<(Live, MessagePort, Option<String>)> {
     let window = web_sys::window().ok_or_else(|| anyhow!("no window"))?;
 
     // Microphone first: the permission prompt, if any, comes up right away.
     // Without one the call still works, listen-only.
-    let (stream, warning) = match open_mic(voice).await {
-        Ok(s) => (Some(s), None),
+    let (stream, warning) = match open_mic(voice, input.as_deref()).await {
+        Ok(s) => {
+            tracing::info!("audio: microphone {}", mic_label(&s));
+            (Some(s), None)
+        }
         Err(e) => (
             None,
             Some(format!("micro indisponible ({e}) : écoute seule")),
@@ -190,6 +296,11 @@ pub(super) async fn start(
     }
     node.connect_with_audio_node(&ctx.destination())
         .map_err(js)?;
+    if let Some(o) = &output
+        && let Err(e) = set_sink(&ctx, o).await
+    {
+        tracing::warn!("audio output: {e:#}");
+    }
 
     let wopts = WorkerOptions::new();
     wopts.set_type(WorkerType::Module);

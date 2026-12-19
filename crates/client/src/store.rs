@@ -10,7 +10,7 @@
 //! atomic rename), OS file lock. Browser: IndexedDB (one transaction per
 //! save), Web Locks API against a second tab.
 
-use crate::api::{ConvId, MessageView, MsgId, VoiceSettings};
+use crate::api::{ConvId, DeviceChoice, MessageView, MsgId, VoiceSettings};
 use crate::content::{DirectContent, GroupState};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::identity::IdentitySecret;
@@ -94,6 +94,9 @@ pub struct State {
     /// Stored after the state as an extension record (see [`Extensions`]).
     #[serde(skip)]
     pub voice: VoiceSettings,
+    /// Extension record too.
+    #[serde(skip)]
+    pub devices: DeviceChoice,
 }
 
 /// Settings added after the state format was fixed. postcard is not
@@ -105,18 +108,30 @@ pub struct State {
 struct Extensions(Vec<(u16, Vec<u8>)>);
 
 const EXT_VOICE: u16 = 1;
+const EXT_DEVICES: u16 = 2;
 
 impl Extensions {
     fn of(st: &State) -> Result<Self> {
-        Ok(Self(vec![(EXT_VOICE, postcard::to_allocvec(&st.voice)?)]))
+        Ok(Self(vec![
+            (EXT_VOICE, postcard::to_allocvec(&st.voice)?),
+            (EXT_DEVICES, postcard::to_allocvec(&st.devices)?),
+        ]))
     }
     fn apply(self, st: &mut State) {
         // records from newer versions are skipped
         for (tag, data) in self.0 {
-            if tag == EXT_VOICE
-                && let Ok(v) = postcard::from_bytes(&data)
-            {
-                st.voice = v;
+            match tag {
+                EXT_VOICE => {
+                    if let Ok(v) = postcard::from_bytes(&data) {
+                        st.voice = v;
+                    }
+                }
+                EXT_DEVICES => {
+                    if let Ok(d) = postcard::from_bytes(&data) {
+                        st.devices = d;
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -142,6 +157,7 @@ impl State {
             seen_set: HashSet::new(),
             next_req: 1,
             voice: VoiceSettings::default(),
+            devices: DeviceChoice::default(),
         }
     }
 
@@ -668,9 +684,23 @@ mod tests {
             noise_suppression: true,
             auto_gain: false,
         };
+        st.devices.input = Some(crate::api::AudioDevice {
+            id: "alsa:hw:1,0".into(),
+            name: "USB Microphone".into(),
+        });
         let (_, loaded) =
             Sealer::open(&sealer.encrypt(&st).unwrap(), None, Some(key.clone())).unwrap();
         assert_eq!(loaded.voice, st.voice);
+        assert_eq!(loaded.devices, st.devices);
+
+        // an older version that only knew the voice record
+        let mut pt = postcard::to_allocvec(&st).unwrap();
+        let mut ext = Extensions::of(&st).unwrap();
+        ext.0.retain(|(t, _)| *t == EXT_VOICE);
+        pt.extend_from_slice(&postcard::to_allocvec(&ext).unwrap());
+        let (_, loaded) = Sealer::open(&sealer.seal(&pt), None, Some(key.clone())).unwrap();
+        assert_eq!(loaded.voice, st.voice);
+        assert_eq!(loaded.devices, DeviceChoice::default());
 
         // a newer version's unknown record is skipped
         let mut pt = postcard::to_allocvec(&st).unwrap();
@@ -679,6 +709,7 @@ mod tests {
         pt.extend_from_slice(&postcard::to_allocvec(&ext).unwrap());
         let (_, loaded) = Sealer::open(&sealer.seal(&pt), None, Some(key)).unwrap();
         assert_eq!(loaded.voice, st.voice);
+        assert_eq!(loaded.devices, st.devices);
     }
 
     fn hex(b: &[u8]) -> String {

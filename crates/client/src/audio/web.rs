@@ -10,7 +10,7 @@
 //!
 //! Neither thread is the one that draws the interface.
 
-use crate::api::Event;
+use crate::api::{DeviceChoice, Event};
 use crate::engine::Internal;
 use crate::media::MediaShared;
 use crate::web::{Slot, get, kind, msg, post_ui};
@@ -92,12 +92,17 @@ struct Inner {
 }
 
 impl AudioEngine {
+    /// The page applies a new device choice to the running call itself
+    /// (`getUserMedia` / `setSinkId`), without restarting the codec.
+    pub const RESTART_ON_DEVICE_CHANGE: bool = false;
+
     /// Returns at once: the page sets up devices and codec (permission
     /// prompt included), and failures come back as `Internal::AudioError`.
     pub fn start(
         media: Arc<MediaShared>,
         events: async_channel::Sender<Event>,
         internal: mpsc::UnboundedSender<Internal>,
+        _devices: &DeviceChoice,
     ) -> Result<Self> {
         let id = NEXT_ID.with(|n| n.replace(n.get().wrapping_add(1)));
         let inner = Rc::new(Inner {

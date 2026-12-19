@@ -75,6 +75,15 @@ Chaque étage se coupe dans **Réglages › Voix** (Ctrl+, ou l'engrenage) :
 
 Les réglages s'appliquent à l'appel en cours, entre deux trames, sans le couper. Seul l'étage modifié est reconstruit : l'annuleur d'écho garde sa convergence quand on touche au bruit ou au gain. Ils sont enregistrés avec le profil, chiffrés comme le reste de l'état, dans un bloc d'extension placé après l'état postcard. Les profils créés avant ce bloc se rechargent tels quels, et une version plus ancienne ignore les blocs qu'elle ne connaît pas (test `settings_extensions_are_backward_and_forward_compatible`).
 
+### Choix des appareils
+
+**Réglages › Voix** propose aussi le micro et les haut-parleurs, avec une entrée « Par défaut (système) » qui suit l'appareil par défaut du système (sous PipeWire et dans Chromium, même s'il change pendant l'appel). La liste est relue à chaque ouverture du dialogue. Un appareil choisi mais débranché reste affiché « (absent) », pour ne pas perdre le choix en enregistrant.
+
+- **Bureau** : sous Linux, cpal parle directement à PipeWire (avec un repli sur ALSA si le démon ne tourne pas). Les listes ne gardent que les vraies sources et sorties : ni les flux des autres applications, ni les moniteurs de sortie. L'appareil est identifié par son nom de nœud PipeWire (identifiant cpal sous Windows et macOS). Si l'identifiant a changé, l'appareil est retrouvé par son nom, sinon l'appel bascule sur l'appareil par défaut avec une notification. Un changement en cours d'appel rouvre les flux de la carte son (environ 100 ms) ; les clés, la room et les décodeurs des pairs ne bougent pas.
+- **Navigateur** : `enumerateDevices` sur la page, car le worker n'a pas accès à `navigator.mediaDevices`. Chromium ne nomme les appareils qu'après l'autorisation du micro : si elle manque, elle est demandée à l'ouverture des réglages. Le micro est rouvert avec `deviceId` exact et branché à chaud sur l'AudioWorklet, comme pour les réglages de traitement. La sortie passe par `AudioContext.setSinkId`, sans toucher au graphe audio.
+
+Le choix est enregistré avec le profil, dans un second bloc d'extension.
+
 ### Résilience
 
 - **Pertes de paquets audio** : une trame perdue est reconstruite, du meilleur au moins bon, par le FEC du paquet suivant (1 trame), par la redondance neuronale DRED du prochain paquet reçu (rafales jusqu'à 1 s), sinon par le masquage neuronal (PLC). Le délai de lecture (40 à 120 ms) suit le taux de pertes observé et ne change qu'entre deux phrases. Si les paquets arrivent en retard plutôt que perdus (gigue, thread bloqué), le tampon masque le trou sans sauter la trame attendue : elle est jouée un peu plus tard au lieu d'être jetée, puis le retard accumulé est rattrapé dans les silences en sautant des trames muettes (test `stall_is_absorbed_not_dropped`). La redondance émise suit aussi ce taux. Côté réception, OSCE (LACE/NoLACE) améliore la voix à bas débit et étend la bande passante. Sur une coupure de 200 ms, DRED conserve environ 87 % de l'énergie de la voix, contre 3 % pour le masquage seul (test `dred_beats_concealment_on_long_bursts`).
@@ -85,7 +94,7 @@ Les réglages s'appliquent à l'appel en cours, entre deux trames, sans le coupe
 
 ## Compiler et lancer
 
-Prérequis : Rust ≥ 1.100 (édition 2024), cmake et clang (pour aws-lc et libopus), curl et un accès à raw.githubusercontent.com au premier build (modèle de débruitage, voir plus haut). Sous Linux, il faut aussi `libwayland-dev`, `libxkbcommon-dev`, `libasound2-dev` et `libvulkan-dev`.
+Prérequis : Rust ≥ 1.100 (édition 2024), cmake et clang (pour aws-lc et libopus), curl et un accès à raw.githubusercontent.com au premier build (modèle de débruitage, voir plus haut). Sous Linux, il faut aussi `libwayland-dev`, `libxkbcommon-dev`, `libasound2-dev`, `libpipewire-0.3-dev` et `libvulkan-dev`.
 
 ```bash
 cargo build --release
@@ -115,7 +124,7 @@ Raccourcis (Cmd sur macOS, Ctrl ailleurs) :
 | Ctrl+N | Ajouter un contact |
 | Ctrl+Maj+N | Nouveau groupe |
 | Ctrl+I | Détails de la conversation (numéro de sécurité, membres) |
-| Ctrl+, | Réglages (profil, voix) |
+| Ctrl+, | Réglages (profil, voix, appareils) |
 | Ctrl+Q | Quitter |
 
 Pour macOS, `cargo bundle --release -p hearth-app` produit un `.app` qui déclare la permission micro (`crates/app/macos/Info.plist.ext`).
@@ -185,7 +194,9 @@ cargo test --workspace
 
 Le test `crates/client/tests/e2e.rs` lance un vrai relais et 4 clients en QUIC local. Il couvre les messages 1:1 et de groupe, la livraison hors ligne après redémarrage avec un état persisté, un appel 1:1 avec média E2E, un vocal de groupe à 3, et vérifie qu'un membre exclu ne peut plus déchiffrer.
 
-`scripts/web-e2e.sh` teste la version navigateur de bout en bout. Il lance un relais local, un pair natif (`--example webpeer`, qui répond en écho) et Chromium (via Playwright). Le scénario : création du profil, ajout du contact, envoi d'un message déchiffré côté natif, réception de l'écho, rechargement de la page (persistance), refus d'un second onglet, puis un appel vocal. Chromium utilise un faux micro (un bip) ; le pair natif décroche, envoie un signal vocal encodé par la même chaîne Opus et décode ce qu'il reçoit. Le test vérifie les deux sens : le navigateur entend le pair (niveau, trames reçues), et le pair entend le micro du navigateur. Les captures, en HiDPI ×2, sont écrites dans `target/web-e2e/`. Le script force un vrai facteur d'échelle Chromium : l'émulation `deviceScaleFactor` de Playwright fausse `devicePixelContentBoxSize` en headless, et l'interface serait dessinée à moitié de sa taille puis étirée.
+`scripts/web-e2e.sh` teste la version navigateur de bout en bout. Il lance un relais local, un pair natif (`--example webpeer`, qui répond en écho) et Chromium (via Playwright). Le scénario : création du profil, ajout du contact, envoi d'un message déchiffré côté natif, réception de l'écho, rechargement de la page (persistance), refus d'un second onglet, puis un appel vocal. Chromium utilise un faux micro (un bip) ; le pair natif décroche, envoie un signal vocal encodé par la même chaîne Opus et décode ce qu'il reçoit. Le test vérifie les deux sens : le navigateur entend le pair (niveau, trames reçues), et le pair entend le micro du navigateur. Pendant l'appel, il coupe la réduction de bruit et choisit le second faux micro et la seconde fausse sortie de Chromium. Il vérifie ensuite que le micro est rouvert sur cet appareil (nom de la piste), que la sortie de l'appel a changé et que tout est conservé après rechargement.
+
+`cargo run -p hearth-client --example devices -- <serveur> <dossier>` liste les appareils du bureau, rejoint un salon vocal avec le vrai audio, puis passe sur chaque micro et chaque sortie, et enfin sur un appareil absent. Il a été exécuté contre un PipeWire 1.0 avec WirePlumber et des nœuds factices. Les listes étaient correctes, chaque flux ciblait le nœud choisi (`target.object`) et le repli sur l'appareil par défaut a fonctionné, notification comprise. Les captures, en HiDPI ×2, sont écrites dans `target/web-e2e/`. Le script force un vrai facteur d'échelle Chromium : l'émulation `deviceScaleFactor` de Playwright fausse `devicePixelContentBoxSize` en headless, et l'interface serait dessinée à moitié de sa taille puis étirée.
 
 L'exemple `cargo run -p hearth-client --example demo -- <serveur> <dossier-profil> <dossier-pairs>` remplit un profil de démonstration (c'est lui qui a servi à la capture ci-dessus).
 
@@ -194,8 +205,8 @@ L'exemple `cargo run -p hearth-client --example demo -- <serveur> <dossier-profi
 - Le relais voit des **métadonnées** : qui écrit à qui, les identifiants de groupe et qui partage une room vocale (sans pouvoir la relier à un groupe). Pas de *sealed sender* ni de chiffrement des en-têtes du ratchet.
 - Une identité correspond à un seul appareil (pas de multi-appareils).
 - Le rôle d'administrateur d'un groupe n'est pas transférable.
-- Le chemin audio du bureau (micro et haut-parleurs via cpal) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le chemin média chiffré est testé avec des trames synthétiques, et la chaîne Opus avec de vrais signaux. L'annulation d'écho et le débruitage sont testés sur des signaux synthétiques et une pièce simulée, pas encore avec de vrais haut-parleurs. Dans le navigateur, la voix est testée de bout en bout avec le faux micro et la sortie audio factice de Chromium headless.
+- Le chemin audio du bureau (micro et haut-parleurs via cpal) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le choix des appareils a été vérifié contre PipeWire avec des nœuds factices, mais sans son réel. Un appareil débranché en plein appel n'est pas encore remplacé automatiquement : il faut le rechoisir ou raccrocher. Le chemin média chiffré est testé avec des trames synthétiques, et la chaîne Opus avec de vrais signaux. L'annulation d'écho et le débruitage sont testés sur des signaux synthétiques et une pièce simulée, pas encore avec de vrais haut-parleurs. Dans le navigateur, la voix est testée de bout en bout avec le faux micro et la sortie audio factice de Chromium headless.
 - Seule la compilation Linux a été vérifiée. Les builds Windows et macOS restent à valider sur ces systèmes.
 - Le code crypto n'a pas fait l'objet d'un audit indépendant.
-- Navigateur : pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2, rendu logiciel). Le module de l'application reste volumineux (20 Mo). Les statistiques média détaillées (`media_stats`) ne sont pas remontées du worker vers la page et valent zéro dans l'interface web.
+- Navigateur : pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2, rendu logiciel). Le module de l'application reste volumineux (21 Mo). Les statistiques média détaillées (`media_stats`) ne sont pas remontées du worker vers la page et valent zéro dans l'interface web.
 - Pas de repli TCP/WebSocket pour les réseaux qui bloquent l'UDP.

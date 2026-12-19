@@ -1,7 +1,7 @@
 //! On the page: start the client worker and stand in for the core.
 
 use super::{Slot, audio_host, decode, encode, get, js_err, kind, msg};
-use crate::api::VoiceSettings;
+use crate::api::{DeviceChoice, VoiceSettings};
 use crate::{Backend, ClientConfig, ClientHandle, Command, Event, IdentityKey};
 use anyhow::{Result, anyhow};
 use js_sys::{Array, Uint8Array};
@@ -26,6 +26,8 @@ pub struct Bridge {
     cancelled: RefCell<HashSet<u32>>,
     /// Microphone settings, as last reported by the core.
     voice: Cell<VoiceSettings>,
+    /// Chosen microphone and speakers, as last reported by the core.
+    devices: RefCell<DeviceChoice>,
     /// Bumped on each settings change, so a slow microphone reopen never
     /// overrides a later one.
     mic_generation: Cell<u32>,
@@ -55,6 +57,15 @@ impl Bridge {
                     match &e {
                         Event::Ready(s) => {
                             self.voice.set(s.voice);
+                            *self.devices.borrow_mut() = s.devices.clone();
+                            let name = |d: &Option<crate::api::AudioDevice>| {
+                                d.as_ref().map_or("default".to_string(), |d| d.name.clone())
+                            };
+                            tracing::debug!(
+                                "audio: devices: microphone {}, speakers {}",
+                                name(&s.devices.input),
+                                name(&s.devices.output)
+                            );
                             tracing::debug!(
                                 "audio: voice settings: echo cancellation {}, noise suppression {}, gain control {}",
                                 s.voice.echo_cancellation,
@@ -64,7 +75,16 @@ impl Bridge {
                         }
                         Event::VoiceSettings(v) if *v != self.voice.get() => {
                             self.voice.set(*v);
-                            self.reopen_mics(*v);
+                            self.reopen_mics();
+                        }
+                        Event::DeviceChoice(d) if *d != *self.devices.borrow() => {
+                            let old = self.devices.replace(d.clone());
+                            if old.input != d.input {
+                                self.reopen_mics();
+                            }
+                            if old.output != d.output {
+                                self.set_outputs();
+                            }
                         }
                         _ => {}
                     }
@@ -99,16 +119,87 @@ impl Bridge {
         }
     }
 
-    /// Applies new settings to calls in progress: Chromium fixes its audio
-    /// processing when the microphone is opened, so it is opened again.
-    fn reopen_mics(self: &Rc<Self>, v: VoiceSettings) {
+    fn notice(&self, s: String) {
+        let _ = self.events.try_send(Event::Notice(s));
+    }
+
+    /// `deviceId`s for the chosen microphone (`input`) or speakers, with a
+    /// notice when the device is gone and the default is used instead.
+    async fn device_id(&self, input: bool) -> Option<String> {
+        let want = {
+            let d = self.devices.borrow();
+            if input {
+                d.input.clone()
+            } else {
+                d.output.clone()
+            }
+        };
+        match audio_host::resolve(want.as_ref(), input).await {
+            Ok(id) => id,
+            Err(name) => {
+                let what = if input { "Micro" } else { "Sortie audio" };
+                tracing::warn!("audio: {name} not found, using the default device");
+                self.notice(format!(
+                    "{what} « {name} » introuvable : appareil par défaut utilisé."
+                ));
+                None
+            }
+        }
+    }
+
+    /// Answers [`Command::ListAudioDevices`]: only the page can enumerate.
+    fn list_devices(self: &Rc<Self>) {
+        let this = self.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let (inputs, outputs) = audio_host::list_devices().await.unwrap_or_else(|e| {
+                tracing::warn!("audio devices: {e:#}");
+                Default::default()
+            });
+            tracing::debug!("audio: {} inputs, {} outputs", inputs.len(), outputs.len());
+            let _ = this
+                .events
+                .try_send(Event::AudioDevices { inputs, outputs });
+        });
+    }
+
+    /// Moves calls in progress to the chosen speakers.
+    fn set_outputs(self: &Rc<Self>) {
+        let this = self.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let id = this.device_id(false).await.unwrap_or_default();
+            // the calls' contexts, so that no borrow is held across an await
+            let contexts: Vec<_> = this.audio.borrow().values().map(|l| l.context()).collect();
+            for ctx in contexts {
+                {
+                    match audio_host::set_sink(&ctx, &id).await {
+                        Ok(()) => tracing::info!(
+                            "audio: speakers set to {}",
+                            this.devices
+                                .borrow()
+                                .output
+                                .as_ref()
+                                .map_or("the default device", |d| d.name.as_str())
+                        ),
+                        Err(e) => tracing::warn!("audio output: {e:#}"),
+                    }
+                }
+            }
+        });
+    }
+
+    /// Applies new settings or a new microphone to calls in progress:
+    /// Chromium fixes its audio processing when the microphone is opened, so
+    /// it is opened again.
+    fn reopen_mics(self: &Rc<Self>) {
         let generation = self.mic_generation.get().wrapping_add(1);
         self.mic_generation.set(generation);
         let ids: Vec<u32> = self.audio.borrow().keys().copied().collect();
         for id in ids {
             let this = self.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let s = match audio_host::open_mic(v).await {
+                let v = this.voice.get();
+                let device = this.device_id(true).await;
+                let s = match audio_host::open_mic(v, device.as_deref()).await {
                     Ok(s) => s,
                     Err(e) => {
                         tracing::warn!("microphone: {e:#}");
@@ -117,10 +208,11 @@ impl Bridge {
                 };
                 let current = this.mic_generation.get() == generation;
                 let mut audio = this.audio.borrow_mut();
+                let label = audio_host::mic_label(&s);
                 match audio.get_mut(&id).filter(|_| current) {
                     Some(live) => match live.replace_mic(s) {
                         Ok(()) => tracing::info!(
-                            "audio: microphone reopened (echo cancellation {}, noise suppression {}, gain control {})",
+                            "audio: microphone reopened ({label}; echo cancellation {}, noise suppression {}, gain control {})",
                             v.echo_cancellation,
                             v.noise_suppression,
                             v.auto_gain
@@ -134,7 +226,9 @@ impl Bridge {
     }
 
     async fn start_audio(&self, id: u32) {
-        let r = audio_host::start(&self.worker, id, self.voice.get()).await;
+        let input = self.device_id(true).await;
+        let output = self.device_id(false).await;
+        let r = audio_host::start(&self.worker, id, self.voice.get(), input, output).await;
         if self.cancelled.borrow_mut().remove(&id) {
             return; // call already over: `r` is dropped, devices released
         }
@@ -177,6 +271,7 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
         audio: RefCell::new(HashMap::new()),
         cancelled: RefCell::new(HashSet::new()),
         voice: Cell::new(VoiceSettings::default()),
+        devices: RefCell::new(DeviceChoice::default()),
         mic_generation: Cell::new(0),
         _on_message: RefCell::new(None),
         _on_error: RefCell::new(None),
@@ -224,6 +319,10 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
     let fwd = bridge.clone();
     wasm_bindgen_futures::spawn_local(async move {
         while let Some(c) = cmd_rx.recv().await {
+            if matches!(c, Command::ListAudioDevices) {
+                fwd.list_devices();
+                continue;
+            }
             if let Some(b) = encode(&c) {
                 let buf: JsValue = b.buffer().into();
                 fwd.post(&msg("cmd", &[("b", b.into())]), &[buf]);

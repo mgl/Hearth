@@ -2,8 +2,8 @@
 // Opens the web build, names the profile, adds the native test peer, sends a
 // message, waits for its echo, reloads (IndexedDB persistence) and checks
 // that a second tab on the same profile is refused. Then a call: voice both
-// ways, and a voice setting changed mid-call (microphone reopened, setting
-// kept across a reload). Screenshots go to OUT.
+// ways, and a voice setting and the devices changed mid-call (microphone
+// reopened on the chosen device, output moved, all kept across a reload). Screenshots go to OUT.
 const { chromium } = require('playwright');
 
 (async () => {
@@ -72,15 +72,25 @@ const { chromium } = require('playwright');
   await page.bringToFront();
   await page.mouse.click(1125, 27); // call button in the conversation header
   await page.waitForTimeout(4000);
-  // Settings during the call: turn noise suppression off and save. The page
-  // must reopen the microphone with the new constraints, without a gap in
-  // the call.
+  // Settings during the call: turn noise suppression off, pick the second
+  // fake microphone and speakers, save. The page must reopen the microphone
+  // on that device with the new constraints and move the call's output,
+  // without a gap in the call.
   await page.keyboard.press('Control+Comma');
   await page.waitForTimeout(1200);
-  await page.mouse.click(795, 448); // "Réduction de bruit" switch
-  await page.waitForTimeout(500);
+  await page.mouse.click(795, 509); // "Réduction de bruit" switch
+  await page.waitForTimeout(300);
+  await page.mouse.click(708, 422); // "Haut-parleurs" list
+  await page.waitForTimeout(600);
+  await page.mouse.click(680, 506); // its third entry: "Fake Audio Output 2"
+  await page.waitForTimeout(300);
+  await page.mouse.click(490, 422); // "Micro" list
+  await page.waitForTimeout(600);
+  await shot(page, `${out}/web-devices.png`);
+  await page.mouse.click(453, 506); // "Fake Audio Input 2"
+  await page.waitForTimeout(300);
   await shot(page, `${out}/web-settings.png`);
-  await page.mouse.click(769, 625); // "Enregistrer"
+  await page.mouse.click(769, 685); // "Enregistrer"
   await page.waitForTimeout(6000);
   await shot(page, `${out}/web-call.png`);
   await page.keyboard.press('Escape');
@@ -91,17 +101,23 @@ const { chromium } = require('playwright');
   require('fs').writeFileSync(`${out}/voice.log`, voiceLog.join('\n') + '\n');
   await browser.close();
 
-  const reopened = voiceLog.find((l) => /microphone reopened/.test(l)) || '';
-  if (!/noise suppression false/.test(reopened) || !/echo cancellation true/.test(reopened)) {
-    console.error('settings check failed: microphone not reopened without noise suppression\n' + voiceLog.slice(-8).join('\n'));
+  const reopened = voiceLog.filter((l) => /microphone reopened/.test(l)).pop() || '';
+  if (!/Fake Audio Input 2; .*noise suppression false/.test(reopened) || !/echo cancellation true/.test(reopened)) {
+    console.error('settings check failed: chosen microphone not reopened without noise suppression\n' + voiceLog.slice(-8).join('\n'));
+    process.exit(1);
+  }
+  const speakers = voiceLog.filter((l) => /speakers set to/.test(l)).pop() || '';
+  if (!/Fake Audio Output 2/.test(speakers)) {
+    console.error('settings check failed: call output not moved: ' + (speakers || 'nothing logged'));
     process.exit(1);
   }
   const saved = voiceLog.filter((l) => /voice settings:/.test(l)).pop() || '';
-  if (!/noise suppression false/.test(saved)) {
-    console.error('settings check failed: not kept across a reload: ' + saved);
+  const devices = voiceLog.filter((l) => /devices: microphone/.test(l)).pop() || '';
+  if (!/noise suppression false/.test(saved) || !/Fake Audio Input 2, speakers Fake Audio Output 2/.test(devices)) {
+    console.error('settings check failed: not kept across a reload: ' + saved + ' / ' + devices);
     process.exit(1);
   }
-  console.log('settings: ' + reopened.replace(/^.*audio: /, '') + '; kept after reload');
+  console.log('settings: ' + reopened.replace(/^.*audio: /, '') + '; ' + speakers.replace(/^.*audio: /, '') + '; kept after reload');
 
   // the browser must have decoded the peer (a talker with a clear level) and sent
   const last = voiceLog.filter((l) => /voice: mic/.test(l)).pop() || ''; // during the call

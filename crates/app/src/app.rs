@@ -17,6 +17,8 @@ use gpui_component::{
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     notification::Notification,
+    searchable_list::SearchableListItem,
+    select::{Select, SelectState},
     switch::Switch,
     v_flex,
 };
@@ -124,6 +126,8 @@ enum Modal {
         name: Entity<InputState>,
         /// Edited copy, applied on save.
         voice: VoiceSettings,
+        mic: Entity<DeviceSelect>,
+        speakers: Entity<DeviceSelect>,
     },
     ContactInfo(IdentityKey),
     GroupInfo(GroupId),
@@ -139,12 +143,54 @@ enum ModalKind {
     GroupInfo(GroupId),
 }
 
+/// An entry of the microphone or speaker list; `None` is the system default.
+#[derive(Clone)]
+struct DeviceItem {
+    title: SharedString,
+    value: Option<AudioDevice>,
+}
+
+impl SearchableListItem for DeviceItem {
+    type Value = Option<AudioDevice>;
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+    fn value(&self) -> &Self::Value {
+        &self.value
+    }
+}
+
+type DeviceSelect = SelectState<Vec<DeviceItem>>;
+
+/// "System default", the devices present, and the chosen one if it is not
+/// plugged in right now (kept, so that saving does not lose it).
+fn device_items(list: &[AudioDevice], chosen: Option<&AudioDevice>) -> Vec<DeviceItem> {
+    let mut items = vec![DeviceItem {
+        title: "Par défaut (système)".into(),
+        value: None,
+    }];
+    items.extend(list.iter().map(|d| DeviceItem {
+        title: d.name.clone().into(),
+        value: Some(d.clone()),
+    }));
+    if let Some(c) = chosen
+        && !list.contains(c)
+    {
+        items.push(DeviceItem {
+            title: format!("{} (absent)", c.name).into(),
+            value: Some(c.clone()),
+        });
+    }
+    items
+}
+
 pub struct HearthApp {
     client: ClientHandle,
     me: IdentityKey,
     me_str: SharedString,
     display_name: String,
     voice: VoiceSettings,
+    devices: DeviceChoice,
     conn: ConnState,
     contacts: BTreeMap<IdentityKey, ContactView>,
     groups: BTreeMap<GroupId, GroupView>,
@@ -356,6 +402,7 @@ impl HearthApp {
             client,
             display_name: String::new(),
             voice: VoiceSettings::default(),
+            devices: DeviceChoice::default(),
             conn: ConnState::Connecting { attempt: 0 },
             contacts: BTreeMap::new(),
             groups: BTreeMap::new(),
@@ -426,6 +473,7 @@ impl HearthApp {
                     self.select(Some(conv), channel, window, cx);
                 }
                 self.voice = s.voice;
+                self.devices = s.devices;
                 if self.display_name.is_empty() {
                     self.open_modal(ModalKind::Settings, window, cx);
                 }
@@ -530,6 +578,19 @@ impl HearthApp {
             }
             Event::Levels(l) => self.levels.extend(l),
             Event::VoiceSettings(v) => self.voice = v,
+            Event::DeviceChoice(d) => self.devices = d,
+            Event::AudioDevices { inputs, outputs } => {
+                if let Some(Modal::Settings { mic, speakers, .. }) = &self.modal {
+                    for (state, list) in [(mic.clone(), inputs), (speakers.clone(), outputs)] {
+                        state.update(cx, |s, cx| {
+                            // keep what the user picked while the list was loading
+                            let picked = s.selected_value().cloned().flatten();
+                            s.set_items(device_items(&list, picked.as_ref()), window, cx);
+                            s.set_selected_value(&picked, window, cx);
+                        });
+                    }
+                }
+            }
             Event::Notice(s) => window.push_notification(Notification::info(s), cx),
             Event::Error(s) => window.push_notification(Notification::error(s), cx),
         }
@@ -691,10 +752,25 @@ impl HearthApp {
             ModalKind::Settings => {
                 let name =
                     Self::text_input("Votre nom", Some(self.display_name.clone()), window, cx);
+                // the saved choice until the device list arrives
+                let select = |chosen: &Option<AudioDevice>, window: &mut Window, cx: &mut App| {
+                    let chosen = chosen.clone();
+                    cx.new(|cx| {
+                        let mut s =
+                            SelectState::new(device_items(&[], chosen.as_ref()), None, window, cx);
+                        s.set_selected_value(&chosen, window, cx);
+                        s
+                    })
+                };
+                let mic = select(&self.devices.input, window, cx);
+                let speakers = select(&self.devices.output, window, cx);
+                self.client.send(Command::ListAudioDevices);
                 (
                     Modal::Settings {
                         name: name.clone(),
                         voice: self.voice,
+                        mic,
+                        speakers,
                     },
                     Some(name),
                 )
@@ -789,7 +865,12 @@ impl HearthApp {
                     true
                 }
             }
-            Modal::Settings { name, voice } => {
+            Modal::Settings {
+                name,
+                voice,
+                mic,
+                speakers,
+            } => {
                 let n = name.read(cx).value().trim().to_string();
                 if n.is_empty() {
                     false
@@ -799,6 +880,19 @@ impl HearthApp {
                     }
                     if *voice != self.voice {
                         self.client.send(Command::SetVoiceSettings(*voice));
+                    }
+                    let picked = |s: &Entity<DeviceSelect>, current: &Option<AudioDevice>| {
+                        s.read(cx)
+                            .selected_value()
+                            .cloned()
+                            .unwrap_or_else(|| current.clone())
+                    };
+                    let devices = DeviceChoice {
+                        input: picked(mic, &self.devices.input),
+                        output: picked(speakers, &self.devices.output),
+                    };
+                    if devices != self.devices {
+                        self.client.send(Command::SetAudioDevices(devices));
                     }
                     true
                 }
@@ -950,8 +1044,14 @@ impl HearthApp {
                     .child(field("Nom du salon", Input::new(&name), p))
                     .footer(self.footer(Some(("Créer", false)), cx))
             }
-            Modal::Settings { name, voice } => {
-                let (name, voice) = (name.clone(), *voice);
+            Modal::Settings {
+                name,
+                voice,
+                mic,
+                speakers,
+            } => {
+                let (name, voice, mic, speakers) =
+                    (name.clone(), *voice, mic.clone(), speakers.clone());
                 dialog
                     .title("Réglages")
                     .child(
@@ -987,6 +1087,20 @@ impl HearthApp {
                                 v_flex()
                                     .gap_3()
                                     .child(section_title("Voix", p))
+                                    .child(
+                                        h_flex()
+                                            .gap_3()
+                                            .child(
+                                                field("Micro", Select::new(&mic).small(), p)
+                                                    .flex_1()
+                                                    .min_w_0(),
+                                            )
+                                            .child(
+                                                field("Haut-parleurs", Select::new(&speakers).small(), p)
+                                                    .flex_1()
+                                                    .min_w_0(),
+                                            ),
+                                    )
                                     .child(self.voice_switch(
                                         "voice-echo",
                                         "Annulation d'écho",
