@@ -84,6 +84,7 @@ struct Inner {
     ready: Cell<bool>,
     /// (send, deaf) as last told to the voice worker.
     flags: Cell<Option<(bool, bool)>>,
+    tuned: Cell<Option<(u32, u32, u32)>>,
     scratch: RefCell<Vec<u8>>,
     reports: Cell<u32>,
     loudest: Cell<f32>,
@@ -114,6 +115,7 @@ impl AudioEngine {
             on_message: RefCell::new(None),
             ready: Cell::new(false),
             flags: Cell::new(None),
+            tuned: Cell::new(None),
             scratch: RefCell::new(Vec::with_capacity(1500)),
             reports: Cell::new(0),
             loudest: Cell::new(0.0),
@@ -157,6 +159,19 @@ impl Inner {
                 &[("send", send.into()), ("deaf", deaf.into())],
             ));
         }
+        let t = m.tuning();
+        let tuned = (t.bitrate, t.frames, t.loss_pct);
+        if self.tuned.get() != Some(tuned) {
+            self.tuned.set(Some(tuned));
+            let _ = worker.post_message(&msg(
+                "tune",
+                &[
+                    ("bitrate", t.bitrate.into()),
+                    ("frames", t.frames.into()),
+                    ("loss", t.loss_pct.into()),
+                ],
+            ));
+        }
     }
 
     /// Decrypted frames -> voice worker.
@@ -183,7 +198,9 @@ impl Inner {
         match get(&data, "t").as_string().as_deref() {
             Some("packet") => {
                 let p = Uint8Array::new(&get(&data, "data")).to_vec();
-                self.media.send_frame(&p, &mut self.scratch.borrow_mut());
+                let frames = get(&data, "frames").as_f64().unwrap_or(1.0) as u32;
+                self.media
+                    .send_frame(&p, frames.clamp(1, 3), &mut self.scratch.borrow_mut());
             }
             Some("levels") => {
                 let mic = get(&data, "mic").as_f64().unwrap_or(0.0) as f32;

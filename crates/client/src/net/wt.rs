@@ -57,6 +57,9 @@ struct Inner {
     swallow: Closure<dyn FnMut(JsValue)>,
 }
 
+/// Most time a datagram may wait in the browser's queue, ms.
+const DATAGRAM_MAX_AGE_MS: f64 = 100.0;
+
 #[derive(Clone)]
 pub struct WebTransport(Rc<Inner>);
 
@@ -80,6 +83,10 @@ impl WebTransport {
         let wt = JsWebTransport::new(url, &opts).map_err(js)?;
         JsFuture::from(wt.ready()).await.map_err(js)?;
         let d = wt.datagrams();
+        // A voice packet older than this is worth less than nothing: Chromium
+        // drops it from its send queue instead of letting seconds of delay
+        // build up behind a congested uplink.
+        let _ = Reflect::set(&d, &"outgoingMaxAge".into(), &DATAGRAM_MAX_AGE_MS.into());
         let writable: WritableStream = get(&d, "writable")?.unchecked_into();
         let readable: ReadableStream = get(&d, "readable")?.unchecked_into();
         Ok(Self(Rc::new(Inner {

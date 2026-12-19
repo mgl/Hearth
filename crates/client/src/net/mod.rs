@@ -19,6 +19,7 @@ use anyhow::{Context, Result, anyhow};
 use bytes::Bytes;
 use hearth_crypto::Identity;
 use hearth_proto::*;
+pub use link::PathStats;
 use link::{ByteSink, ByteSource, Link};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
@@ -59,11 +60,15 @@ pub type DatagramSink = Arc<dyn DatagramSinkFn>;
 trait LiveSession: MaybeSend + MaybeSync {
     fn send_datagram(&self, d: Bytes) -> bool;
     fn close(&self, code: u32, reason: &str);
+    fn path(&self) -> PathStats;
 }
 
 impl<S: Link> LiveSession for S {
     fn send_datagram(&self, d: Bytes) -> bool {
         Link::send_datagram(self, d)
+    }
+    fn path(&self) -> PathStats {
+        Link::path(self)
     }
     fn close(&self, code: u32, reason: &str) {
         Link::close(self, code, reason)
@@ -80,6 +85,11 @@ pub struct Net {
     /// Latest browser certificate hashes pushed by the relay.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     web_pins: Mutex<Vec<[u8; 32]>>,
+    /// Latest control-stream ping RTT, ms (0: none yet).
+    ping_rtt_ms: std::sync::atomic::AtomicU32,
+    /// Ping every second rather than every [`PING_EVERY`] (during calls,
+    /// where the transport has no RTT of its own to offer).
+    fast_ping: std::sync::atomic::AtomicBool,
 }
 
 impl Net {
@@ -91,12 +101,44 @@ impl Net {
             .is_some_and(|tx| tx.send(m).is_ok())
     }
 
-    /// Send a media datagram (never blocks; dropped when offline or congested).
-    pub fn send_datagram(&self, d: Bytes) -> bool {
+    /// Send a media datagram (never blocks; dropped when offline, congested,
+    /// or when `max_queued` bytes already wait to be sent).
+    pub fn send_datagram(&self, d: Bytes, max_queued: usize) -> bool {
         self.live
             .read()
             .as_ref()
-            .is_some_and(|s| s.send_datagram(d))
+            .is_some_and(|s| s.path().queued + d.len() <= max_queued && s.send_datagram(d))
+    }
+
+    /// The live path's statistics; RTT from the control-stream pings when
+    /// the transport has none.
+    pub fn path(&self) -> PathStats {
+        let mut p = self
+            .live
+            .read()
+            .as_ref()
+            .map(|s| s.path())
+            .unwrap_or_default();
+        if p.rtt_ms.is_none() {
+            p.rtt_ms = match self.ping_rtt_ms.load(std::sync::atomic::Ordering::Relaxed) {
+                0 => None,
+                r => Some(r),
+            };
+        }
+        p
+    }
+
+    /// Ping every second while the transport has no RTT of its own (the
+    /// browser) and a call needs one.
+    pub fn set_fast_ping(&self, on: bool) {
+        let on = on
+            && self
+                .live
+                .read()
+                .as_ref()
+                .is_some_and(|s| s.path().rtt_ms.is_none());
+        self.fast_ping
+            .store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Stop the supervisor for good and close the live connection.
@@ -109,7 +151,7 @@ impl Net {
         self.wake.notify_one();
     }
 
-    fn is_stopped(&self) -> bool {
+    pub fn is_stopped(&self) -> bool {
         self.stopped.load(std::sync::atomic::Ordering::Acquire)
     }
 
@@ -259,12 +301,17 @@ async fn drive<S: Link>(
         })
     };
     let ping_task = {
-        let tx = tx.clone();
+        let (tx, net) = (tx.clone(), net.clone());
         rt::spawn(async move {
-            let mut i = rt::Interval::new(PING_EVERY);
+            let mut i = rt::Interval::new(Duration::from_secs(1));
+            let mut n = PING_EVERY.as_secs() - 1; // the first tick pings
             loop {
                 i.tick().await;
-                if tx.send(ClientMsg::Ping { t: now_millis() }).is_err() {
+                let fast = net.fast_ping.load(std::sync::atomic::Ordering::Relaxed);
+                n += 1;
+                if (fast || n.is_multiple_of(PING_EVERY.as_secs()))
+                    && tx.send(ClientMsg::Ping { t: now_millis() }).is_err()
+                {
                     break;
                 }
             }
@@ -283,7 +330,10 @@ async fn drive<S: Link>(
         match read_msg::<_, ServerMsg>(&mut recv, &mut scratch).await {
             Ok(Some(m)) => match m {
                 ServerMsg::Pong { t } => {
-                    let _ = events.send(NetEvent::Rtt(now_millis().saturating_sub(t) as u32));
+                    let rtt = now_millis().saturating_sub(t).max(1) as u32;
+                    net.ping_rtt_ms
+                        .store(rtt, std::sync::atomic::Ordering::Relaxed);
+                    let _ = events.send(NetEvent::Rtt(rtt));
                 }
                 ServerMsg::Bundle { req, .. } | ServerMsg::Error { req, .. }
                     if net.pending.lock().contains_key(&req) =>
@@ -311,6 +361,8 @@ async fn drive<S: Link>(
     };
     *net.out.lock() = None;
     *net.live.write() = None;
+    net.ping_rtt_ms
+        .store(0, std::sync::atomic::Ordering::Relaxed);
     writer.abort();
     dgram_task.abort();
     ping_task.abort();

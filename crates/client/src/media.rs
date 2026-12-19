@@ -1,6 +1,7 @@
 //! State shared between the network, the engine and the real-time audio threads.
 //! Lock hold times are a few microseconds; no allocation on the send path.
 
+use crate::congestion::Tuning;
 use crate::net::Net;
 use crate::rt::Instant;
 use bytes::Bytes;
@@ -36,9 +37,14 @@ pub struct MediaShared {
     pub frames_fec: AtomicU64,
     pub frames_dred: AtomicU64,
     pub frames_concealed: AtomicU64,
-    /// Worst inbound loss over active streams, in percent. Used as a proxy for
-    /// our outbound loss to size the encoder's FEC/DRED redundancy.
+    /// Worst inbound loss over active streams, in percent. With the loss
+    /// measured on our own path, sizes the encoder's FEC/DRED redundancy.
     pub rx_loss_pct: AtomicU32,
+    /// Encoder settings and queue budget from rate adaptation
+    /// ([`crate::congestion`]), packed by [`MediaShared::set_tuning`].
+    tuning: AtomicU64,
+    /// Media datagrams refused because the send queue was full.
+    pub frames_refused: AtomicU64,
     /// Local microphone level (f32 bits).
     pub mic_level: AtomicU32,
     /// [`crate::api::VoiceSettings`] bits, read by the audio threads.
@@ -50,7 +56,28 @@ impl MediaShared {
     pub fn new(net: Arc<Net>) -> Arc<Self> {
         let m = Arc::new(Self::default());
         *m.net.lock() = Some(net);
+        m.set_tuning(Tuning::default());
         m
+    }
+
+    pub fn set_tuning(&self, t: Tuning) {
+        let packed = (t.bitrate as u64 / 100)
+            | (t.frames as u64 & 0xF) << 16
+            | (t.loss_pct.min(100) as u64) << 20
+            | (t.max_queued as u64) << 32;
+        self.tuning.store(packed, Ordering::Relaxed);
+    }
+
+    /// Current encoder settings. `loss_pct` is the worse of our path's loss
+    /// and what we receive (the transport measures no loss in the browser).
+    pub fn tuning(&self) -> Tuning {
+        let p = self.tuning.load(Ordering::Relaxed);
+        Tuning {
+            bitrate: (p & 0xFFFF) as u32 * 100,
+            frames: ((p >> 16) & 0xF) as u32,
+            loss_pct: (((p >> 20) & 0xFF) as u32).max(self.rx_loss_pct.load(Ordering::Relaxed)),
+            max_queued: (p >> 32) as u32,
+        }
     }
 
     /// Install a new own media key. With `delay`, the switch happens later so the
@@ -82,8 +109,9 @@ impl MediaShared {
         self.inbox.lock().clear();
     }
 
-    /// Seal and send one encoded frame (called from the encoder thread).
-    pub fn send_frame(&self, frame: &[u8], scratch: &mut Vec<u8>) -> bool {
+    /// Seal and send one encoded packet of `frames` 20 ms frames (called from
+    /// the encoder thread).
+    pub fn send_frame(&self, frame: &[u8], frames: u32, scratch: &mut Vec<u8>) -> bool {
         if !self.active.load(Ordering::Acquire) {
             return false;
         }
@@ -96,15 +124,17 @@ impl MediaShared {
         {
             let mut s = self.sender.lock();
             let Some(s) = s.as_mut() else { return false };
-            s.seal(frame, scratch);
+            s.seal_frames(frame, frames as u64, scratch);
         }
         let Some(net) = self.net.lock().clone() else {
             return false;
         };
-        if net.send_datagram(Bytes::copy_from_slice(scratch)) {
+        let max_queued = (self.tuning.load(Ordering::Relaxed) >> 32) as usize;
+        if net.send_datagram(Bytes::copy_from_slice(scratch), max_queued) {
             self.frames_sent.fetch_add(1, Ordering::Relaxed);
             true
         } else {
+            self.frames_refused.fetch_add(1, Ordering::Relaxed);
             false
         }
     }

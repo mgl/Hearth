@@ -32,8 +32,11 @@ async fn voice(c: ClientHandle) {
     let (mut k, mut heard, mut loud, mut last) = (0usize, 0u32, 0u32, Instant::now());
     loop {
         tick.tick().await;
-        if let Ok(Some(p)) = enc.process(&test_signal(k), true, 0) {
-            c.send_raw_media_frame(p);
+        let (rate, frames, loss) = c.media_tuning();
+        enc.set_bitrate(rate);
+        enc.set_packet_frames(frames as usize);
+        if let Ok(Some((p, n))) = enc.process(&test_signal(k), true, loss) {
+            c.send_raw_media_packet(p, n as u32);
         }
         k += 1;
         for (from, counter, payload) in c.take_media_frames() {
