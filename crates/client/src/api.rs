@@ -13,7 +13,7 @@ pub enum ConvId {
     Group(GroupId),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientConfig {
     /// Server address, `host:port`, optionally followed by `#<sha256 cert fingerprint hex>`
     /// to pin it explicitly (otherwise trust-on-first-use).
@@ -35,7 +35,7 @@ impl ClientConfig {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
     SetDisplayName(String),
     AddContact {
@@ -83,7 +83,7 @@ pub enum Command {
     Shutdown,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ConnState {
     Connecting { attempt: u32 },
     Connected { rtt_ms: u32 },
@@ -135,14 +135,14 @@ pub enum MessageStatus {
     Received,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CallPhase {
     /// We are ringing a peer.
     Outgoing,
     Active,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallView {
     pub room: RoomId,
     pub conv: ConvId,
@@ -154,7 +154,7 @@ pub struct CallView {
     pub audio_error: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub me: IdentityKey,
     pub display_name: String,
@@ -163,7 +163,7 @@ pub struct Snapshot {
     pub history: Vec<(ConvId, Vec<MessageView>)>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
     Ready(Box<Snapshot>),
     Connection(ConnState),

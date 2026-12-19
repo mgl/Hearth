@@ -1,0 +1,13 @@
+[package]
+name = "hearth-client-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The browser's client worker: the Hearth client core as a wasm module for a Web Worker."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+hearth-client = { path = "../client", default-features = false }
+wasm-bindgen = "0.2.130"

@@ -410,12 +410,19 @@ mod idb_store {
         Ok(())
     }
 
+    /// A property of the global scope: the page's `window` or, for the
+    /// client worker, its `self`.
+    fn global(name: &str) -> Result<JsValue> {
+        let v =
+            js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str(name)).map_err(js_err)?;
+        if v.is_undefined() {
+            bail!("{name} unavailable");
+        }
+        Ok(v)
+    }
+
     async fn open_db() -> Result<Database> {
-        let factory = web_sys::window()
-            .context("no window")?
-            .indexed_db()
-            .map_err(js_err)?
-            .context("IndexedDB unavailable")?;
+        let factory: web_sys::IdbFactory = global("indexedDB")?.dyn_into().map_err(js_err)?;
         let req: IdbOpenDbRequest = factory.open_with_u32(DB, 1).map_err(js_err)?;
         let upgrade = Closure::<dyn FnMut(JsValue)>::new({
             let req = req.clone();
@@ -459,10 +466,10 @@ mod idb_store {
         event(&tx, "complete").await
     }
 
-    /// Hold an exclusive Web Lock for the profile for the lifetime of the page.
+    /// Hold an exclusive Web Lock for the profile for the lifetime of the
+    /// page (or of the worker that runs the client).
     async fn lock(profile: &str) -> Result<()> {
-        let window = web_sys::window().context("no window")?;
-        let locks = js_sys::Reflect::get(&window.navigator(), &JsValue::from_str("locks"))
+        let locks = js_sys::Reflect::get(&global("navigator")?, &JsValue::from_str("locks"))
             .map_err(js_err)?;
         let opts = js_sys::Object::new();
         js_sys::Reflect::set(&opts, &JsValue::from_str("ifAvailable"), &JsValue::TRUE)

@@ -1,22 +1,36 @@
-// Hearth voice worker: libopus 1.6 (wasm) between the AudioWorklet and the page.
+// Hearth voice worker: libopus 1.6 (wasm) between the AudioWorklet and the
+// client worker (which holds the keys and the connection).
 //
-//   worklet --20 ms mic frame--> worker --Opus packet--> page (seal, send)
-//   page --decrypted frames--> worker --20 ms mix--> worklet (play)
+//   worklet --20 ms mic frame--> here --Opus packet--> client worker (seal, send)
+//   client worker --decrypted frames--> here --20 ms mix--> worklet (play)
 //
 // One mixed frame goes out per captured frame, so playback runs on the sound
-// card's own clock and never drifts.
+// card's own clock and never drifts. The page only created the two channels.
 import init, { Voice } from './pkg/hearth_voice.js';
 
 let voice = null;
 let worklet = null;
+let client = null;
 let send = false;
 let deaf = false;
 let lastReport = 0;
+let announced = false;
 const early = []; // frames that arrived before the codec was ready
+
+function toClient(m, transfer) {
+  if (client) client.postMessage(m, transfer || []);
+}
+
+function announce() {
+  if (voice && client && !announced) {
+    announced = true;
+    toClient({ t: 'ready', version: Voice.version() });
+  }
+}
 
 function report(now) {
   lastReport = now;
-  postMessage({
+  toClient({
     t: 'levels',
     mic: voice.mic_level(),
     keys: voice.talker_keys(),
@@ -29,23 +43,18 @@ function onCapture(pcm) {
   if (!voice) return;
   try {
     const packet = voice.capture(pcm, send);
-    if (packet) postMessage({ t: 'packet', data: packet }, [packet.buffer]);
+    if (packet) toClient({ t: 'packet', data: packet }, [packet.buffer]);
     const out = voice.mix(deaf);
     worklet.postMessage(out, [out.buffer]);
     const now = performance.now();
     if (now - lastReport >= 100) report(now);
   } catch (e) {
-    postMessage({ t: 'error', message: String(e) });
+    toClient({ t: 'error', message: String(e) });
   }
 }
 
-self.onmessage = (e) => {
-  const m = e.data;
+function fromClient(m) {
   switch (m.t) {
-    case 'init':
-      worklet = m.port;
-      worklet.onmessage = (ev) => onCapture(ev.data);
-      break;
     case 'frames':
       // [sender (32 bytes), counter (BigInt), payload] triples
       if (!voice) { early.push(m.frames); break; }
@@ -55,8 +64,22 @@ self.onmessage = (e) => {
       send = m.send;
       deaf = m.deaf;
       break;
+  }
+}
+
+self.onmessage = (e) => {
+  const m = e.data;
+  switch (m.t) {
+    case 'init':
+      worklet = m.port;
+      worklet.onmessage = (ev) => onCapture(ev.data);
+      client = m.client;
+      client.onmessage = (ev) => fromClient(ev.data);
+      announce();
+      break;
     case 'stop':
-      if (worklet) worklet.close();
+      worklet?.close();
+      client?.close();
       voice?.free();
       voice = null;
       close();
@@ -67,8 +90,8 @@ self.onmessage = (e) => {
 try {
   await init();
   voice = new Voice();
-  for (const f of early.splice(0)) self.onmessage({ data: { t: 'frames', frames: f } });
-  postMessage({ t: 'ready', version: Voice.version() });
+  for (const f of early.splice(0)) fromClient({ t: 'frames', frames: f });
+  announce();
 } catch (e) {
-  postMessage({ t: 'error', message: 'codec: ' + e });
+  toClient({ t: 'error', message: 'codec: ' + e });
 }

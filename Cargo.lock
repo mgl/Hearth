@@ -2996,6 +2996,7 @@ dependencies = [
  "hearth-server",
  "hearth-voice",
  "js-sys",
+ "log",
  "parking_lot",
  "postcard",
  "quinn",
@@ -3014,6 +3015,14 @@ dependencies = [
  "web-time",
  "web-transport-quinn",
  "zeroize",
+]
+
+[[package]]
+name = "hearth-client-web"
+version = "0.1.0"
+dependencies = [
+ "hearth-client",
+ "wasm-bindgen",
 ]
 
 [[package]]

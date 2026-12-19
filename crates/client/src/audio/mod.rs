@@ -16,7 +16,7 @@ pub use native::AudioEngine;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
-pub use web::{AudioEngine, wake};
+pub use web::{AudioEngine, on_page, wake};
 
 #[cfg(not(any(native_audio, target_arch = "wasm32")))]
 mod disabled {

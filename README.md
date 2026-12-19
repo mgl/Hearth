@@ -24,8 +24,9 @@ crates/
   voice/   chaîne vocale commune au bureau et au navigateur : libopus 1.6.1 (DRED, OSCE),
            réglages de l'encodeur, jitter buffer par interlocuteur, récupération des pertes, mixeur
   client/  cœur client : acteur, réseau résilient, persistance chiffrée, appels, E/S audio
+  client-web/  module du worker client dans le navigateur (cœur client hors du thread de l'interface)
   app/     interface GPUI : application de bureau et version navigateur
-web/       page de la version navigateur, worker et AudioWorklet de la voix
+web/       page de la version navigateur, worker client, worker et AudioWorklet de la voix
 ```
 
 | Couche | Choix | Pourquoi |
@@ -125,10 +126,10 @@ Seul Chromium récent est pris en charge. La voix utilise exactement la même ch
 micro (getUserMedia : annulation d'écho, réduction de bruit, gain auto de Chromium)
   -> AudioWorklet (web/voice-worklet.js)   découpe en trames de 20 ms ; joue le mix
   <-> Web Worker (web/voice-worker.js)     libopus wasm : encodage, jitter buffer, DRED/OSCE, mix
-  <-> page                                 chiffrement média E2E et datagrammes WebTransport
+  <-> worker client (web/client-worker.js) chiffrement média E2E et datagrammes WebTransport
 ```
 
-L'AudioWorklet et le worker communiquent directement par un `MessageChannel`. Une trame mixée repart pour chaque trame captée, donc la lecture suit l'horloge de la carte son sans dériver. Le thread de la page, partagé avec l'interface, ne fait que chiffrer, déchiffrer et transmettre. Mesuré en wasm (Node, une voix) : environ 0,9 ms d'encodage et 1,7 ms de décodage avec NoLACE par trame de 20 ms, et 12 ms au pire lors d'une reconstruction DRED. Dans le navigateur, NoLACE est réservé aux appels de 1 à 2 interlocuteurs, LACE jusqu'à 8. Le module vocal (4,7 Mo, surtout les poids des réseaux neuronaux) n'est chargé qu'au premier appel.
+Chaque flèche est un `MessageChannel` direct : la page ne fait que créer le contexte audio, l'AudioWorklet et les canaux, puis se retire du chemin. Une trame mixée repart pour chaque trame captée, donc la lecture suit l'horloge de la carte son sans dériver. Mesuré en wasm (Node, une voix) : environ 0,9 ms d'encodage et 1,7 ms de décodage avec NoLACE par trame de 20 ms, et 12 ms au pire lors d'une reconstruction DRED. Dans le navigateur, NoLACE est réservé aux appels de 1 à 2 interlocuteurs, LACE jusqu'à 8. Le module vocal (4,7 Mo, surtout les poids des réseaux neuronaux) n'est chargé qu'au premier appel.
 
 Sans micro, ou si l'accès est refusé, l'appel continue en écoute seule et l'interface l'indique. Chromium n'autorise le son qu'après une interaction avec la page ; le contexte audio reprend au prochain clic ou à la prochaine touche si nécessaire.
 
@@ -139,10 +140,12 @@ Ce qui change par rapport au bureau :
 | Transport | QUIC brut, certificat Ed25519 épinglé | WebTransport, Web PKI ou empreintes épinglées |
 | Crypto | aws-lc-rs | RustCrypto + dalek (sorties identiques au bit près, vérifiées par un test) |
 | Stockage | fichiers, verrou de fichier | IndexedDB, Web Locks |
-| Exécution | runtime Tokio à 2 threads + threads audio | boucle d'événements de la page, Web Worker et AudioWorklet pour la voix |
+| Exécution | runtime Tokio à 2 threads + threads audio | cœur client dans un Web Worker, la page ne fait que dessiner ; Web Worker et AudioWorklet pour la voix |
 | Audio | cpal, traitement du signal à faire (AEC, bruit) | Web Audio, annulation d'écho et réduction de bruit de Chromium |
 
 `web-transport-wasm` n'a pas pu être utilisé : il exige `--cfg=web_sys_unstable_apis`, qui change des signatures de `web-sys` dont dépend la plateforme web de GPUI. Le client se lie donc directement à l'API WebTransport du navigateur (`crates/client/src/net/wt.rs`), sans API instable.
+
+Le cœur client (réseau, ratchets, stockage, appels) tourne dans un Web Worker (`web/client-worker.js`, module wasm d'environ 1 Mo). La page garde un `ClientHandle` identique à celui du bureau : commandes et événements traversent la frontière en postcard, dans des tampons transférés sans copie. IndexedDB et Web Locks sont atteints depuis le worker. Un blocage du thread de l'interface ne retarde donc plus ni les messages ni la voix : en test, le navigateur émet environ 480 paquets vocaux par 10 s (contre environ 165 quand le cœur partageait le thread de la page) et ne masque plus aucune trame.
 
 ## Tests
 
@@ -164,5 +167,5 @@ L'exemple `cargo run -p hearth-client --example demo -- <serveur> <dossier-profi
 - Le chemin audio du bureau (micro et haut-parleurs via cpal) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le chemin média chiffré est testé avec des trames synthétiques, et la chaîne Opus avec de vrais signaux. Dans le navigateur, la voix est testée de bout en bout avec le faux micro et la sortie audio factice de Chromium headless.
 - Seule la compilation Linux a été vérifiée. Les builds Windows et macOS restent à valider sur ces systèmes.
 - Le code crypto n'a pas fait l'objet d'un audit indépendant.
-- Navigateur : pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2, rendu logiciel). Le module de l'application reste volumineux (21 Mo). Le réseau et le chiffrement média tournent sur le thread de la page : un blocage de l'interface retarde la voix (le jitter buffer l'absorbe, au prix de quelques dizaines de ms de délai). Le cœur client pourrait passer dans un worker, WebTransport y étant disponible.
+- Navigateur : pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2, rendu logiciel). Le module de l'application reste volumineux (20 Mo). Les statistiques média détaillées (`media_stats`) ne sont pas remontées du worker vers la page et valent zéro dans l'interface web.
 - Pas de repli TCP/WebSocket pour les réseaux qui bloquent l'UDP.

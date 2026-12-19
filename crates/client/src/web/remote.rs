@@ -1,0 +1,181 @@
+//! On the page: start the client worker and stand in for the core.
+
+use super::{Slot, audio_host, decode, encode, get, js_err, kind, msg};
+use crate::{Backend, ClientConfig, ClientHandle, Command, Event, IdentityKey};
+use anyhow::{Result, anyhow};
+use js_sys::{Array, Uint8Array};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
+use tokio::sync::mpsc;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+use web_sys::{MessageEvent, Worker, WorkerOptions, WorkerType};
+
+const CLIENT_WORKER_URL: &str = "client-worker.js";
+
+/// The page's side of the bridge, shared by every `ClientHandle` clone.
+pub struct Bridge {
+    worker: Worker,
+    events: async_channel::Sender<Event>,
+    started: RefCell<Option<futures_channel::oneshot::Sender<Result<IdentityKey, String>>>>,
+    /// Audio of the current call, set up on the worker's request.
+    audio: RefCell<HashMap<u32, audio_host::Live>>,
+    /// Calls that ended while their audio was still being set up.
+    cancelled: RefCell<HashSet<u32>>,
+    _on_message: Slot<MessageEvent>,
+    _on_error: Slot<JsValue>,
+}
+
+impl Bridge {
+    pub(crate) fn reconnect_now(&self) {
+        let _ = self.worker.post_message(&msg("reconnect", &[]));
+    }
+
+    fn post(&self, m: &JsValue, transfer: &[JsValue]) {
+        let t = Array::new();
+        for v in transfer {
+            t.push(v);
+        }
+        if let Err(e) = self.worker.post_message_with_transfer(m, &t) {
+            tracing::warn!("page -> client worker: {}", js_err(e));
+        }
+    }
+
+    fn on_message(self: &Rc<Self>, data: JsValue) {
+        match kind(&data).as_str() {
+            "ev" => match decode::<Event>(&get(&data, "b")) {
+                Some(e) => {
+                    let _ = self.events.try_send(e);
+                }
+                None => tracing::warn!("client worker: undecodable event"),
+            },
+            "started" => {
+                let me = IdentityKey::try_from(Uint8Array::new(&get(&data, "me")).to_vec());
+                if let Some(tx) = self.started.borrow_mut().take() {
+                    let _ = tx.send(me.map_err(|_| "bad identity".into()));
+                }
+            }
+            "start-error" => {
+                let m = get(&data, "message").as_string().unwrap_or_default();
+                if let Some(tx) = self.started.borrow_mut().take() {
+                    let _ = tx.send(Err(m));
+                }
+            }
+            "audio-start" => {
+                let id = get(&data, "id").as_f64().unwrap_or(0.0) as u32;
+                let this = self.clone();
+                wasm_bindgen_futures::spawn_local(async move { this.start_audio(id).await });
+            }
+            "audio-stop" => {
+                let id = get(&data, "id").as_f64().unwrap_or(0.0) as u32;
+                if self.audio.borrow_mut().remove(&id).is_none() {
+                    self.cancelled.borrow_mut().insert(id);
+                }
+            }
+            other => tracing::warn!("page: unknown message {other:?} from the client worker"),
+        }
+    }
+
+    async fn start_audio(&self, id: u32) {
+        let r = audio_host::start(&self.worker, id).await;
+        if self.cancelled.borrow_mut().remove(&id) {
+            return; // call already over: `r` is dropped, devices released
+        }
+        match r {
+            Ok((live, port, warning)) => {
+                self.audio.borrow_mut().insert(id, live);
+                let mut fields = vec![("id", id.into()), ("port", port.clone().into())];
+                if let Some(w) = warning {
+                    fields.push(("warning", w.into()));
+                }
+                self.post(&msg("audio-port", &fields), &[port.into()]);
+            }
+            Err(e) => {
+                tracing::warn!("audio: {e:#}");
+                self.post(
+                    &msg(
+                        "audio-error",
+                        &[("id", id.into()), ("message", format!("{e:#}").into())],
+                    ),
+                    &[],
+                );
+            }
+        }
+    }
+}
+
+/// Start the client core in a Web Worker (`web/client-worker.js`) and return
+/// a handle that forwards commands to it and receives its events. `debug`
+/// turns on the worker's debug logs.
+pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle> {
+    let opts = WorkerOptions::new();
+    opts.set_type(WorkerType::Module);
+    let worker = Worker::new_with_options(CLIENT_WORKER_URL, &opts).map_err(js_err)?;
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let (started_tx, started_rx) = futures_channel::oneshot::channel();
+    let bridge = Rc::new(Bridge {
+        worker: worker.clone(),
+        events: events_tx,
+        started: RefCell::new(Some(started_tx)),
+        audio: RefCell::new(HashMap::new()),
+        cancelled: RefCell::new(HashSet::new()),
+        _on_message: RefCell::new(None),
+        _on_error: RefCell::new(None),
+    });
+    let weak: Weak<Bridge> = Rc::downgrade(&bridge);
+    let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
+        if let Some(b) = weak.upgrade() {
+            b.on_message(e.data());
+        }
+    });
+    worker.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    let weak: Weak<Bridge> = Rc::downgrade(&bridge);
+    let on_error = Closure::<dyn FnMut(JsValue)>::new(move |e: JsValue| {
+        let m = format!(
+            "client worker: {}",
+            get(&e, "message").as_string().unwrap_or_default()
+        );
+        tracing::error!("{m}");
+        if let Some(b) = weak.upgrade() {
+            match b.started.borrow_mut().take() {
+                Some(tx) => {
+                    let _ = tx.send(Err(m));
+                }
+                None => {
+                    let _ = b.events.try_send(Event::Error(m));
+                }
+            }
+        }
+    });
+    worker.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+    *bridge._on_message.borrow_mut() = Some(on_message);
+    *bridge._on_error.borrow_mut() = Some(on_error);
+
+    let cfg = encode(&cfg).ok_or_else(|| anyhow!("config"))?;
+    bridge.post(
+        &msg("start", &[("cfg", cfg.into()), ("debug", debug.into())]),
+        &[],
+    );
+    let me = started_rx
+        .await
+        .map_err(|_| anyhow!("client worker stopped"))?
+        .map_err(|e| anyhow!(e))?;
+
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<Command>();
+    let fwd = bridge.clone();
+    wasm_bindgen_futures::spawn_local(async move {
+        while let Some(c) = cmd_rx.recv().await {
+            if let Some(b) = encode(&c) {
+                let buf: JsValue = b.buffer().into();
+                fwd.post(&msg("cmd", &[("b", b.into())]), &[buf]);
+            }
+        }
+    });
+    Ok(ClientHandle {
+        cmd: cmd_tx,
+        events: events_rx,
+        me,
+        backend: Backend::Remote(bridge),
+    })
+}
