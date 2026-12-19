@@ -55,6 +55,9 @@ fn main() {
                         ..Default::default()
                     }),
                     window_min_size: Some(size(px(820.), px(520.))),
+                    // Wayland app id: matches the installed app.hearth.Hearth.desktop,
+                    // which gives the window its name and icon in the shell
+                    app_id: Some("app.hearth.Hearth".into()),
                     ..Default::default()
                 },
                 move |window, cx| hearth_app::main_view(client2, forced_theme, window, cx),
