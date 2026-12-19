@@ -66,7 +66,14 @@ Mesures sur un Xeon à 2,1 GHz, un cœur : AEC3 + AGC2 coûtent 0,09 ms par tram
 - en double parole, la voix locale passe intacte (−0,8 dB) ;
 - une voix à 3 dB de SNR ressort avec un SDR de 11 dB, et le bruit seul est supprimé.
 
-Le modèle (36 Mo) n'est pas versionné dans ce dépôt. Le build le télécharge une fois depuis le dépôt DeepFilterNet, à un commit épinglé, vérifie son SHA-256 et le met en cache dans `$CARGO_HOME/hearth-models`. Hors ligne, `HEARTH_DFN_MODEL` peut pointer vers une copie locale. Les variables `HEARTH_ECHO_CANCELLATION=0`, `HEARTH_NOISE_SUPPRESSION=0` et `HEARTH_AUTO_GAIN=0` désactivent un étage.
+Le modèle (36 Mo) n'est pas versionné dans ce dépôt. Le build le télécharge une fois depuis le dépôt DeepFilterNet, à un commit épinglé, vérifie son SHA-256 et le met en cache dans `$CARGO_HOME/hearth-models`. Hors ligne, `HEARTH_DFN_MODEL` peut pointer vers une copie locale.
+
+Chaque étage se coupe dans **Réglages › Voix** (Ctrl+, ou l'engrenage) :
+- l'annulation d'écho est inutile avec un casque ;
+- la réduction de bruit est à couper pour partager de la musique ;
+- le gain automatique, pour un micro de studio déjà réglé.
+
+Les réglages s'appliquent à l'appel en cours, entre deux trames, sans le couper. Seul l'étage modifié est reconstruit : l'annuleur d'écho garde sa convergence quand on touche au bruit ou au gain. Ils sont enregistrés avec le profil, chiffrés comme le reste de l'état, dans un bloc d'extension placé après l'état postcard. Les profils créés avant ce bloc se rechargent tels quels, et une version plus ancienne ignore les blocs qu'elle ne connaît pas (test `settings_extensions_are_backward_and_forward_compatible`).
 
 ### Résilience
 
@@ -108,7 +115,7 @@ Raccourcis (Cmd sur macOS, Ctrl ailleurs) :
 | Ctrl+N | Ajouter un contact |
 | Ctrl+Maj+N | Nouveau groupe |
 | Ctrl+I | Détails de la conversation (numéro de sécurité, membres) |
-| Ctrl+, | Profil |
+| Ctrl+, | Réglages (profil, voix) |
 | Ctrl+Q | Quitter |
 
 Pour macOS, `cargo bundle --release -p hearth-app` produit un `.app` qui déclare la permission micro (`crates/app/macos/Info.plist.ext`).
@@ -154,7 +161,7 @@ micro (getUserMedia : annulation d'écho, réduction de bruit, gain auto de Chro
 
 Chaque flèche est un `MessageChannel` direct : la page ne fait que créer le contexte audio, l'AudioWorklet et les canaux, puis se retire du chemin. Une trame mixée repart pour chaque trame captée, donc la lecture suit l'horloge de la carte son sans dériver. Mesuré en wasm (Node, une voix) : environ 0,9 ms d'encodage et 1,7 ms de décodage avec NoLACE par trame de 20 ms, et 12 ms au pire lors d'une reconstruction DRED. Dans le navigateur, NoLACE est réservé aux appels de 1 à 2 interlocuteurs, LACE jusqu'à 8. Le module vocal (4,7 Mo, surtout les poids des réseaux neuronaux) n'est chargé qu'au premier appel.
 
-Sans micro, ou si l'accès est refusé, l'appel continue en écoute seule et l'interface l'indique. Chromium n'autorise le son qu'après une interaction avec la page ; le contexte audio reprend au prochain clic ou à la prochaine touche si nécessaire.
+Sans micro, ou si l'accès est refusé, l'appel continue en écoute seule et l'interface l'indique. Les réglages de voix pilotent ici le traitement de Chromium (`echoCancellation`, `noiseSuppression`, `autoGainControl`). Chromium le fixe à l'ouverture du micro : un changement en cours d'appel rouvre donc le micro avec les nouvelles contraintes et bascule la source de l'AudioWorklet, sans interrompre l'appel. Chromium n'autorise le son qu'après une interaction avec la page ; le contexte audio reprend au prochain clic ou à la prochaine touche si nécessaire.
 
 Ce qui change par rapport au bureau :
 
@@ -187,7 +194,7 @@ L'exemple `cargo run -p hearth-client --example demo -- <serveur> <dossier-profi
 - Le relais voit des **métadonnées** : qui écrit à qui, les identifiants de groupe et qui partage une room vocale (sans pouvoir la relier à un groupe). Pas de *sealed sender* ni de chiffrement des en-têtes du ratchet.
 - Une identité correspond à un seul appareil (pas de multi-appareils).
 - Le rôle d'administrateur d'un groupe n'est pas transférable.
-- Le chemin audio du bureau (micro et haut-parleurs via cpal) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le chemin média chiffré est testé avec des trames synthétiques, et la chaîne Opus avec de vrais signaux. L'annulation d'écho et le débruitage sont testés sur des signaux synthétiques et une pièce simulée, pas encore avec de vrais haut-parleurs. Il manque aussi un réglage dans l'interface pour les désactiver (utile pour la musique). Dans le navigateur, la voix est testée de bout en bout avec le faux micro et la sortie audio factice de Chromium headless.
+- Le chemin audio du bureau (micro et haut-parleurs via cpal) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le chemin média chiffré est testé avec des trames synthétiques, et la chaîne Opus avec de vrais signaux. L'annulation d'écho et le débruitage sont testés sur des signaux synthétiques et une pièce simulée, pas encore avec de vrais haut-parleurs. Dans le navigateur, la voix est testée de bout en bout avec le faux micro et la sortie audio factice de Chromium headless.
 - Seule la compilation Linux a été vérifiée. Les builds Windows et macOS restent à valider sur ces systèmes.
 - Le code crypto n'a pas fait l'objet d'un audit indépendant.
 - Navigateur : pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2, rendu logiciel). Le module de l'application reste volumineux (20 Mo). Les statistiques média détaillées (`media_stats`) ne sont pas remontées du worker vers la page et valent zéro dans l'interface web.

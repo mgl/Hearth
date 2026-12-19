@@ -111,6 +111,7 @@ impl Engine {
         audio_enabled: bool,
         server_key: String,
     ) -> Self {
+        media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
         Self {
             st,
             storage,
@@ -218,6 +219,7 @@ impl Engine {
         Snapshot {
             me: self.me(),
             display_name: self.st.display_name.clone(),
+            voice: self.st.voice,
             contacts: self
                 .st
                 .contacts
@@ -1005,6 +1007,14 @@ impl Engine {
                     c.deafened = d;
                 }
                 self.emit_call();
+            }
+            Command::SetVoiceSettings(v) => {
+                if v != self.st.voice {
+                    self.st.voice = v;
+                    self.dirty = true;
+                    self.media.voice.store(v.to_bits(), Ordering::Relaxed);
+                }
+                self.emit(Event::VoiceSettings(v));
             }
             Command::Shutdown => {}
         }

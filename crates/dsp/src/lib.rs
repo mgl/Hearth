@@ -81,51 +81,75 @@ fn pipeline() -> Pipeline {
     }
 }
 
+fn echo_canceller(on: bool) -> AudioProcessing {
+    AudioProcessing::builder()
+        .config(Config {
+            pipeline: pipeline(),
+            high_pass_filter: Some(HighPassFilter::default()),
+            echo_canceller: on.then(EchoCanceller::default),
+            ..Default::default()
+        })
+        .capture_config(stream())
+        .render_config(stream())
+        .build()
+}
+
+fn gain_control(on: bool) -> AudioProcessing {
+    AudioProcessing::builder()
+        .config(Config {
+            pipeline: pipeline(),
+            gain_controller2: on.then(|| GainController2 {
+                adaptive_digital: Some(AdaptiveDigital::default()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .capture_config(stream())
+        .render_config(stream())
+        .build()
+}
+
+fn denoiser() -> Option<Denoiser> {
+    match Denoiser::new() {
+        Ok(d) => Some(d),
+        Err(e) => {
+            tracing::warn!("noise suppression unavailable: {e:#}");
+            None
+        }
+    }
+}
+
 impl CaptureProcessor {
     /// Builds the chain. If the neural denoiser cannot be loaded, it falls back
     /// to no noise suppression and says so in the log; echo cancellation and
     /// gain control do not depend on it.
     pub fn new(settings: Settings) -> Self {
-        let aec = AudioProcessing::builder()
-            .config(Config {
-                pipeline: pipeline(),
-                high_pass_filter: Some(HighPassFilter::default()),
-                echo_canceller: settings.echo_cancellation.then(EchoCanceller::default),
-                ..Default::default()
-            })
-            .capture_config(stream())
-            .render_config(stream())
-            .build();
-        let agc = AudioProcessing::builder()
-            .config(Config {
-                pipeline: pipeline(),
-                gain_controller2: settings.auto_gain.then(|| GainController2 {
-                    adaptive_digital: Some(AdaptiveDigital::default()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
-            .capture_config(stream())
-            .render_config(stream())
-            .build();
-        let denoiser = if settings.noise_suppression {
-            match Denoiser::new() {
-                Ok(d) => Some(d),
-                Err(e) => {
-                    tracing::warn!("noise suppression unavailable: {e:#}");
-                    None
-                }
-            }
-        } else {
-            None
-        };
         Self {
             settings,
-            aec,
-            denoiser,
-            agc,
+            aec: echo_canceller(settings.echo_cancellation),
+            denoiser: settings.noise_suppression.then(denoiser).flatten(),
+            agc: gain_control(settings.auto_gain),
             out: [0.; FRAME],
         }
+    }
+
+    /// Changes the settings between two frames. Only the stages that change
+    /// are rebuilt, so the echo canceller keeps its convergence when noise
+    /// suppression or gain control is toggled.
+    pub fn set_settings(&mut self, s: Settings) {
+        if s.echo_cancellation != self.settings.echo_cancellation {
+            let delay = self.aec.stream_delay_ms();
+            self.aec = echo_canceller(s.echo_cancellation);
+            let _ = self.aec.set_stream_delay_ms(delay);
+        }
+        if s.auto_gain != self.settings.auto_gain {
+            self.agc = gain_control(s.auto_gain);
+        }
+        if s.noise_suppression != self.settings.noise_suppression {
+            // a fresh state: what the network remembered predates the pause
+            self.denoiser = s.noise_suppression.then(denoiser).flatten();
+        }
+        self.settings = s;
     }
 
     pub fn settings(&self) -> Settings {
@@ -158,7 +182,11 @@ impl CaptureProcessor {
         if !transmit {
             return Ok(());
         }
-        if let Some(d) = self.denoiser.as_mut() {
+        if let Some(d) = self
+            .denoiser
+            .as_mut()
+            .filter(|_| self.settings.noise_suppression)
+        {
             d.process(frame)?;
         }
         if self.settings.auto_gain {

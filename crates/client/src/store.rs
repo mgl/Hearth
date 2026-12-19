@@ -10,7 +10,7 @@
 //! atomic rename), OS file lock. Browser: IndexedDB (one transaction per
 //! save), Web Locks API against a second tab.
 
-use crate::api::{ConvId, MessageView, MsgId};
+use crate::api::{ConvId, MessageView, MsgId, VoiceSettings};
 use crate::content::{DirectContent, GroupState};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::identity::IdentitySecret;
@@ -91,6 +91,35 @@ pub struct State {
     #[serde(skip)]
     pub seen_set: HashSet<MsgId>,
     pub next_req: u32,
+    /// Stored after the state as an extension record (see [`Extensions`]).
+    #[serde(skip)]
+    pub voice: VoiceSettings,
+}
+
+/// Settings added after the state format was fixed. postcard is not
+/// self-describing, so a new field in [`State`] would make older profiles
+/// unreadable; instead each setting is a tagged record after the state.
+/// Unknown tags are skipped and missing ones take their default, so profiles
+/// load in both directions across versions.
+#[derive(Serialize, Deserialize, Default)]
+struct Extensions(Vec<(u16, Vec<u8>)>);
+
+const EXT_VOICE: u16 = 1;
+
+impl Extensions {
+    fn of(st: &State) -> Result<Self> {
+        Ok(Self(vec![(EXT_VOICE, postcard::to_allocvec(&st.voice)?)]))
+    }
+    fn apply(self, st: &mut State) {
+        // records from newer versions are skipped
+        for (tag, data) in self.0 {
+            if tag == EXT_VOICE
+                && let Ok(v) = postcard::from_bytes(&data)
+            {
+                st.voice = v;
+            }
+        }
+    }
 }
 
 impl State {
@@ -112,6 +141,7 @@ impl State {
             seen: VecDeque::new(),
             seen_set: HashSet::new(),
             next_req: 1,
+            voice: VoiceSettings::default(),
         }
     }
 
@@ -240,14 +270,24 @@ impl Sealer {
                 .open_to_vec(nonce, &bytes[..22], &bytes[34..])
                 .map_err(|_| anyhow::anyhow!("cannot decrypt state (wrong passphrase?)"))?,
         );
-        let mut st: State = postcard::from_bytes(&pt).context("decode state")?;
+        let (mut st, rest): (State, _) = postcard::take_from_bytes(&pt).context("decode state")?;
+        if !rest.is_empty() {
+            postcard::from_bytes::<Extensions>(rest)
+                .context("decode state extensions")?
+                .apply(&mut st);
+        }
         st.seen_set = st.seen.iter().copied().collect();
         Ok((Self { key, kdf, salt }, st))
     }
 
     /// Serialise + encrypt (fast, on the caller's thread).
     pub fn encrypt(&self, st: &State) -> Result<Vec<u8>> {
-        let pt = Zeroizing::new(postcard::to_allocvec(st)?);
+        let mut pt = Zeroizing::new(postcard::to_allocvec(st)?);
+        pt.extend_from_slice(&postcard::to_allocvec(&Extensions::of(st)?)?);
+        Ok(self.seal(&pt))
+    }
+
+    fn seal(&self, pt: &[u8]) -> Vec<u8> {
         let nonce = random::<12>();
         let mut out = Vec::with_capacity(pt.len() + 64);
         out.extend_from_slice(MAGIC);
@@ -257,7 +297,7 @@ impl Sealer {
         Aead::new(&self.key).seal(nonce, &out, &mut body);
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&body);
-        Ok(out)
+        out
     }
 }
 
@@ -607,6 +647,38 @@ mod tests {
         assert_eq!(st.pins("a:1"), vec![[1; 32], [2; 32]]);
         st.set_pins("a:1", &[[3; 32]]);
         assert_eq!(st.pins("a:1"), vec![[3; 32]]);
+    }
+
+    #[test]
+    fn settings_extensions_are_backward_and_forward_compatible() {
+        let (sealer, key) = Sealer::create(None).unwrap();
+        let key = key.unwrap().to_vec();
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        st.display_name = "alice".into();
+
+        // a profile saved before extensions existed: defaults apply
+        let old = sealer.seal(&postcard::to_allocvec(&st).unwrap());
+        let (_, loaded) = Sealer::open(&old, None, Some(key.clone())).unwrap();
+        assert_eq!(loaded.display_name, "alice");
+        assert_eq!(loaded.voice, VoiceSettings::default());
+
+        // round trip
+        st.voice = VoiceSettings {
+            echo_cancellation: false,
+            noise_suppression: true,
+            auto_gain: false,
+        };
+        let (_, loaded) =
+            Sealer::open(&sealer.encrypt(&st).unwrap(), None, Some(key.clone())).unwrap();
+        assert_eq!(loaded.voice, st.voice);
+
+        // a newer version's unknown record is skipped
+        let mut pt = postcard::to_allocvec(&st).unwrap();
+        let mut ext = Extensions::of(&st).unwrap();
+        ext.0.insert(0, (999, vec![1, 2, 3]));
+        pt.extend_from_slice(&postcard::to_allocvec(&ext).unwrap());
+        let (_, loaded) = Sealer::open(&sealer.seal(&pt), None, Some(key)).unwrap();
+        assert_eq!(loaded.voice, st.voice);
     }
 
     fn hex(b: &[u8]) -> String {
