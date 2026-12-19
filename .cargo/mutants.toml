@@ -1,0 +1,25 @@
+# Mutation testing with cargo-mutants: every mutant of the code (an operator
+# flipped, a function body replaced by a default value...) must make a test
+# fail. CI runs it weekly over the whole workspace, and on pull requests over
+# the changed lines (.github/workflows/mutants.yml). Locally:
+#   cargo mutants -p hearth-proto
+#   cargo mutants --in-diff <(git diff main)
+profile = "mutants"
+timeout_multiplier = 3
+# slow, timing-based benchmark: no use as a mutant killer
+additional_cargo_test_args = ["--", "--skip", "voice_over_weak_networks"]
+exclude_globs = [
+    # UI layer: views, checked by the end-to-end and screenshot tests
+    "crates/app/**",
+    # browser-only glue, not compiled natively
+    "crates/client-web/**",
+    "crates/client/src/web/**",
+    "crates/voice/src/web.rs",
+    "crates/voice/src/wasm_libc.rs",
+    # hardware audio I/O (no devices on CI)
+    "crates/client/src/audio/native.rs",
+]
+exclude_re = [
+    # diagnostics only
+    "impl (std::fmt::)?(Debug|Display)",
+]

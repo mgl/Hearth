@@ -1,0 +1,12 @@
+{
+  "name": "hearth-dev-tools",
+  "private": true,
+  "description": "Browser tests and benchmarks of the web build (scripts/web-e2e.cjs, scripts/web-bench.cjs).",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}
