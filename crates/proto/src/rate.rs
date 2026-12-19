@@ -423,4 +423,103 @@ mod tests {
         sim.run(30.0, 220);
         assert_eq!(sim.rc.budget(), MAX_WIRE);
     }
+
+    #[test]
+    fn thresholds_are_exclusive() {
+        let fresh = || {
+            let mut sim = Sim::new();
+            sim.run(12.0, 40);
+            assert_eq!(sim.rc.budget(), MAX_WIRE);
+            sim
+        };
+        // a queue of exactly QUEUE_HIGH_MS is tolerated, one ms more is not
+        let mut sim = fresh();
+        sim.tick(40 + QUEUE_HIGH_MS);
+        assert_eq!(sim.rc.budget(), MAX_WIRE);
+        let at = 40 + QUEUE_HIGH_MS + 1;
+        sim.tick(at);
+        let once = MAX_WIRE / 4 * 3;
+        assert_eq!(sim.rc.budget(), once);
+        // within DOWN_EVERY: growth of exactly QUEUE_HIGH_MS / 2 waits, more does not
+        sim.tick(at + QUEUE_HIGH_MS / 2);
+        assert_eq!(sim.rc.budget(), once);
+        sim.tick(at + QUEUE_HIGH_MS / 2 + 1);
+        assert_eq!(sim.rc.budget(), once / 4 * 3);
+
+        // a queue of exactly QUEUE_SEVERE_MS steps down, one ms more floors
+        let mut sim = fresh();
+        sim.tick(40 + QUEUE_SEVERE_MS);
+        assert_eq!(sim.rc.budget(), MAX_WIRE / 4 * 3);
+        let mut sim = fresh();
+        sim.tick(40 + QUEUE_SEVERE_MS + 1);
+        assert_eq!(sim.rc.budget(), MIN_WIRE);
+
+        // rises only below QUEUE_LOW_MS, and only while sending
+        sim.run(2.5, 40);
+        let b = sim.rc.budget();
+        assert!(b > MIN_WIRE);
+        sim.tick(40 + QUEUE_LOW_MS);
+        assert_eq!(sim.rc.budget(), b);
+        sim.tick(40 + QUEUE_LOW_MS - 1);
+        let b = sim.rc.budget();
+        sim.now += TICK;
+        sim.s.sent_packets += 25; // pings, no media
+        assert_eq!(sim.rc.update(sim.now, sim.s), b);
+    }
+
+    #[test]
+    fn learnt_minimum_reveals_a_queue_the_prior_would_hide() {
+        let mut sim = Sim::new();
+        for _ in 0..10 {
+            sim.now += TICK;
+            sim.rc.observe(sim.now, Some(40));
+        }
+        // 160 ms of queue: under the prior alone (200 ms) it would read as none
+        sim.tick(200);
+        assert!(sim.rc.budget() < START_WIRE);
+    }
+
+    #[test]
+    fn minimum_rtt_is_kept_for_its_window() {
+        let mut rc = RateControl::one_way(START_WIRE);
+        let t0 = Instant::now();
+        rc.observe(t0, Some(1000));
+        let s = Sample {
+            rtt_ms: Some(1100),
+            ..Default::default()
+        };
+        rc.update(t0 + MIN_RTT_WINDOW, s);
+        assert_eq!(rc.queue_ms(), 100);
+        rc.update(t0 + MIN_RTT_WINDOW + Duration::from_millis(1), s);
+        assert_eq!(rc.queue_ms(), 0);
+    }
+
+    #[test]
+    fn prior_lasts_its_period() {
+        let mut rc = RateControl::new(START_WIRE);
+        let t0 = Instant::now();
+        let s = Sample {
+            rtt_ms: Some(300),
+            ..Default::default()
+        };
+        rc.update(t0, s);
+        assert_eq!(rc.queue_ms(), 300 - PRIOR_BASE_MS);
+        rc.update(t0 + PRIOR_PERIOD - Duration::from_millis(1), s);
+        assert_eq!(rc.queue_ms(), 300 - PRIOR_BASE_MS);
+        rc.update(t0 + PRIOR_PERIOD, s);
+        assert_eq!(rc.queue_ms(), 0);
+    }
+
+    #[test]
+    fn pause_forgets_the_counters_of_the_last_call() {
+        let mut sim = Sim::new();
+        sim.run(5.0, 40);
+        sim.rc.pause();
+        // between calls the connection lost half its packets (no call to blame)
+        sim.now += Duration::from_secs(60);
+        sim.s.sent_packets += 100;
+        sim.s.lost_packets += 50;
+        sim.tick(40);
+        assert_eq!(sim.rc.loss_pct(), 0);
+    }
 }

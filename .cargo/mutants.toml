@@ -5,6 +5,8 @@
 #   cargo mutants -p hearth-proto
 #   cargo mutants --in-diff <(git diff main)
 profile = "mutants"
+# feature-gated modules (the TCP fallback, the QUIC RTT probe) are code too
+all_features = true
 timeout_multiplier = 3
 # slow, timing-based benchmark: no use as a mutant killer
 additional_cargo_test_args = ["--", "--skip", "voice_over_weak_networks"]
@@ -22,4 +24,9 @@ exclude_globs = [
 exclude_re = [
     # diagnostics only
     "impl (std::fmt::)?(Debug|Display)",
+    # calls the RTT probe forwards to the wrapped congestion controller and
+    # that the controllers available to a test ignore
+    "<impl Controller for Probed>::(on_sent|on_end_acks|on_mtu_update) with \\(\\)",
+    # the Windows send buffer size, compiled out elsewhere
+    "replace \\* with . in tune",
 ]
