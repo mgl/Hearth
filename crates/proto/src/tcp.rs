@@ -190,7 +190,7 @@ async fn read_loop<R: AsyncRead>(
             KIND_DATAGRAM => {
                 let _ = datagrams.try_send(Bytes::from(payload));
             }
-            KIND_CLOSE => break,
+            // KIND_CLOSE, or a kind this version does not know
             _ => break,
         }
     }
@@ -317,6 +317,51 @@ mod tests {
         b_in.read_to_end(&mut rest).await.unwrap();
         assert!(sb.is_ended());
         assert!(!sa.send_datagram(Bytes::from_static(b"late")));
+    }
+
+    #[tokio::test]
+    async fn record_and_queue_limits_are_inclusive() {
+        let (a, b) = tokio::io::duplex(1 << 20);
+        let (sa, _a_out, _a_in) = start(a, MAX_RECORD + 300, IDLE);
+        let (sb, _b_out, _b_in) = start(b, 8192, IDLE);
+        assert!(!sa.is_ended());
+        assert!(!sa.send_datagram(Bytes::from(vec![1; MAX_RECORD + 1])));
+        // nothing has been written yet (the writer has not run): the queue
+        // takes exactly its limit
+        assert!(sa.send_datagram(Bytes::from(vec![2; MAX_RECORD])));
+        for _ in 0..3 {
+            assert!(sa.send_datagram(Bytes::from(vec![3; 100])));
+        }
+        assert_eq!(sa.queued(), MAX_RECORD + 300);
+        assert!(!sa.send_datagram(Bytes::from(vec![4; 1])));
+        // the largest record crosses intact (its length uses both bytes)
+        assert_eq!(sb.recv_datagram().await.unwrap().len(), MAX_RECORD);
+        for _ in 0..3 {
+            assert_eq!(sb.recv_datagram().await.unwrap().len(), 100);
+        }
+        assert_eq!(sa.queued(), 0);
+    }
+
+    #[tokio::test]
+    async fn control_is_buffered_while_the_network_stalls() {
+        // the peer never reads: the control pipe still takes 32 KiB
+        let (a, _b) = tokio::io::duplex(1024);
+        let (_sa, mut a_out, _a_in) = start(a, 2000, IDLE);
+        tokio::time::timeout(Duration::from_secs(5), a_out.write_all(&[5; 32 * 1024]))
+            .await
+            .expect("control pipe too small")
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn tuned_socket_sends_without_delay() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let connect = tokio::net::TcpStream::connect(listener.local_addr().unwrap());
+        let (stream, _) = tokio::join!(connect, listener.accept());
+        let stream = stream.unwrap();
+        tune(&stream);
+        assert!(stream.nodelay().unwrap());
+        assert!(socket2::SockRef::from(&stream).keepalive().unwrap());
     }
 
     #[tokio::test]

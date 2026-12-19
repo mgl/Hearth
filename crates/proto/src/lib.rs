@@ -250,3 +250,27 @@ pub fn now_millis() -> u64 {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The limits are part of the protocol: both ends must agree on them.
+    #[test]
+    fn protocol_limits() {
+        assert_eq!(MAX_FRAME, 262_144);
+        assert_eq!(MAX_PAYLOAD, 131_072);
+        assert_eq!(MAX_RECIPIENTS, 256);
+        assert_eq!(MAX_ROOM_SIZE, 32);
+    }
+
+    #[test]
+    fn clock_is_unix_milliseconds() {
+        // after 2025-01-01, before 2100-01-01
+        let now = now_millis();
+        assert!(
+            (1_735_689_600_000..4_102_444_800_000).contains(&now),
+            "{now}"
+        );
+    }
+}

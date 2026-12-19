@@ -65,6 +65,37 @@ mod tests {
         assert!(eof.is_none());
     }
 
+    /// A reader that fails like a reset connection.
+    struct Reset;
+    impl AsyncRead for Reset {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Err(std::io::ErrorKind::ConnectionReset.into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn errors_are_not_end_of_stream() {
+        let r: Result<Option<ClientMsg>, _> = read_frame(&mut Reset, &mut Vec::new()).await;
+        assert!(matches!(r, Err(ProtoError::Io(_))));
+    }
+
+    #[tokio::test]
+    async fn largest_frame_crosses() {
+        // a byte vector of MAX_FRAME - 3 encodes as a 3-byte length + data
+        let biggest = vec![1u8; MAX_FRAME - 3];
+        assert_eq!(postcard::to_allocvec(&biggest).unwrap().len(), MAX_FRAME);
+        let (mut a, mut b) = tokio::io::duplex(1 << 20);
+        write_frame(&mut a, &biggest).await.unwrap();
+        let got: Option<Vec<u8>> = read_frame(&mut b, &mut Vec::new()).await.unwrap();
+        assert_eq!(got, Some(biggest));
+        let r = write_frame(&mut a, &vec![1u8; MAX_FRAME - 2]).await;
+        assert!(matches!(r, Err(ProtoError::TooLarge(n)) if n == MAX_FRAME + 1));
+    }
+
     #[tokio::test]
     async fn rejects_oversized() {
         let (mut a, mut b) = tokio::io::duplex(64);

@@ -3255,6 +3255,8 @@ dependencies = [
  "postcard",
  "quinn",
  "quinn-proto",
+ "rcgen",
+ "rustls",
  "serde",
  "serde-big-array",
  "socket2",

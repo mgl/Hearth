@@ -130,3 +130,117 @@ pub fn probe(c: &quinn::Connection) -> Option<Arc<RttProbe>> {
         .ok()
         .map(|p| p.probe.clone())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn milliseconds_never_read_as_unknown() {
+        assert_eq!(to_ms(Duration::from_micros(300)), 1);
+        assert_eq!(to_ms(Duration::from_millis(37)), 37);
+        assert_eq!(to_ms(Duration::MAX), u32::MAX);
+        let p = RttProbe {
+            rtt_ms: AtomicU32::new(50),
+            min_ms: AtomicU32::new(20),
+        };
+        assert_eq!((p.rtt_ms(), p.min_ms()), (Some(50), Some(20)));
+        let unknown = RttProbe::default();
+        assert_eq!((unknown.rtt_ms(), unknown.min_ms()), (None, None));
+    }
+
+    #[test]
+    fn delegates_to_the_wrapped_controller() {
+        let now = Instant::now();
+        let reno = Arc::new(quinn::congestion::NewRenoConfig::default());
+        let mut plain = reno.clone().build(now, 1200);
+        let mut probed = Arc::new(ProbedFactory(reno)).build(now, 1200);
+        let same = |a: &dyn Controller, b: &dyn Controller| {
+            assert_eq!(a.window(), b.window());
+            assert_eq!(a.initial_window(), b.initial_window());
+            assert_eq!(a.metrics().congestion_window, b.metrics().congestion_window);
+        };
+        same(&*plain, &*probed);
+        // a loss after the controller started: NewReno halves its window
+        let later = now + Duration::from_millis(10);
+        for c in [&mut plain, &mut probed] {
+            c.on_sent(later, 1200, 1);
+            c.on_mtu_update(1400);
+            c.on_congestion_event(later, later, false, 1200);
+            c.on_end_acks(later, 0, false, Some(1));
+        }
+        same(&*plain, &*probed);
+        assert!(probed.window() < probed.initial_window());
+        same(&*plain.clone_box(), &*probed.clone_box());
+    }
+
+    /// A real connection: the client's controller is probed, the server's is not.
+    #[tokio::test]
+    async fn probe_reads_the_rtt_of_a_live_connection() {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let der = cert.der().clone();
+        let tls = rustls::ServerConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![der.clone()],
+                rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+            )
+            .unwrap();
+        let server_config = quinn::ServerConfig::with_crypto(Arc::new(
+            quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap(),
+        ));
+        let server =
+            quinn::Endpoint::server(server_config, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = server.local_addr().unwrap();
+
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(der).unwrap();
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let mut client_config = quinn::ClientConfig::new(Arc::new(
+            quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap(),
+        ));
+        let mut transport = quinn::TransportConfig::default();
+        transport.congestion_controller_factory(Arc::new(ProbedFactory(Arc::new(
+            quinn::congestion::BbrConfig::default(),
+        ))));
+        client_config.transport_config(Arc::new(transport));
+        let mut client = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        client.set_default_client_config(client_config);
+
+        let accept = tokio::spawn(async move {
+            let conn = server.accept().await.unwrap().await.unwrap();
+            let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+            let data = recv.read_to_end(1 << 16).await.unwrap();
+            send.write_all(&data).await.unwrap();
+            send.finish().unwrap();
+            let unprobed = probe(&conn).is_none();
+            conn.closed().await;
+            unprobed
+        });
+        let conn = client.connect(addr, "localhost").unwrap().await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        send.write_all(&[7; 4096]).await.unwrap();
+        send.finish().unwrap();
+        assert_eq!(recv.read_to_end(1 << 16).await.unwrap(), vec![7; 4096]);
+        let p = probe(&conn).expect("probed controller");
+        let (rtt, min) = (p.rtt_ms().unwrap(), p.min_ms().unwrap());
+        assert!(min <= rtt && rtt < 1000, "rtt {rtt} min {min}");
+        conn.close(0u32.into(), b"");
+        assert!(
+            accept.await.unwrap(),
+            "the server's controller is not probed"
+        );
+    }
+}

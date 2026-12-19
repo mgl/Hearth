@@ -81,4 +81,31 @@ mod tests {
         assert_eq!(unstamp(&d), Some((0xDEAD_BEEF, &b"media"[..])));
         assert_eq!(unstamp(b"abc"), None);
     }
+
+    fn packet(len: usize) -> Vec<u8> {
+        let mut p = Vec::new();
+        MediaHeader {
+            epoch: 7,
+            sender: [9; 8],
+            counter: 1 << 40,
+        }
+        .write(&mut p);
+        p.resize(len, 0xAB);
+        p
+    }
+
+    #[test]
+    fn parse_accepts_exactly_the_valid_lengths() {
+        // shortest: a header and an empty ciphertext's 16-byte tag
+        let p = packet(HEADER_LEN + 16);
+        let (h, aad, body) = MediaHeader::parse(&p).unwrap();
+        assert_eq!((h.epoch, h.sender, h.counter), (7, [9; 8], 1 << 40));
+        assert_eq!((aad.len(), body.len()), (HEADER_LEN, 16));
+        assert!(MediaHeader::parse(&packet(HEADER_LEN + 15)).is_err());
+        assert!(MediaHeader::parse(&packet(MAX_MEDIA_PACKET)).is_ok());
+        assert!(MediaHeader::parse(&packet(MAX_MEDIA_PACKET + 1)).is_err());
+        let mut other_version = packet(100);
+        other_version[0] = MEDIA_VERSION + 1;
+        assert!(MediaHeader::parse(&other_version).is_err());
+    }
 }
