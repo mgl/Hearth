@@ -71,7 +71,8 @@ pub fn start() {
     gpui_platform::web_init();
     // `?debug=1`: debug logs in the console, release build included
     // (connection, storage, and per-second voice statistics)
-    if query("debug").as_deref() == Some("1") {
+    let debug = query("debug").as_deref() == Some("1");
+    if debug {
         log::set_max_level(log::LevelFilter::Debug);
     }
     let cfg = config();
@@ -97,7 +98,8 @@ pub fn start() {
                     }
                 };
                 let started = match cfg {
-                    Ok(cfg) => hearth_client::start_web(cfg)
+                    // the core runs in a Web Worker: this thread only draws
+                    Ok(cfg) => hearth_client::start_remote(cfg, debug)
                         .await
                         .map_err(|e| format!("{e:#}")),
                     Err(e) => Err(e),

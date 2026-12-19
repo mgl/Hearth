@@ -1,0 +1,74 @@
+//! The browser runs the client core in a dedicated Web Worker
+//! (`web/client-worker.js`), off the thread that renders the interface:
+//! network, end-to-end crypto, storage and the media path never wait for a
+//! frame to be drawn, and drawing never waits for them.
+//!
+//! ```text
+//! page (GPUI)  --Command (postcard)-->  client worker (engine, WebTransport, IndexedDB)
+//!              <--Event (postcard)---
+//! page: AudioContext, microphone, AudioWorklet (Window-only APIs), set up on
+//!       the worker's request; then voice worker <-> client worker directly
+//! ```
+//!
+//! Messages are small JS objects `{t: <type>, ...}`; commands and events are
+//! postcard bytes in a transferred `Uint8Array`.
+
+mod audio_host;
+mod log;
+pub mod remote;
+mod worker;
+
+pub use remote::start_remote;
+pub(crate) use worker::post_ui;
+pub use worker::worker_main;
+
+use js_sys::{Object, Reflect};
+use std::cell::RefCell;
+use wasm_bindgen::closure::Closure;
+
+/// A JS callback kept alive by its owner, installed once it exists.
+pub(crate) type Slot<A> = RefCell<Option<Closure<dyn FnMut(A)>>>;
+use wasm_bindgen::{JsCast, JsValue};
+
+pub(crate) fn js_err(e: JsValue) -> anyhow::Error {
+    let s = e
+        .dyn_ref::<js_sys::Error>()
+        .map(|e| format!("{}: {}", e.name(), e.message()))
+        .or_else(|| e.as_string())
+        .unwrap_or_else(|| format!("{e:?}"));
+    anyhow::anyhow!(s)
+}
+
+pub(crate) fn obj(fields: &[(&str, JsValue)]) -> Object {
+    let o = Object::new();
+    for (k, v) in fields {
+        let _ = Reflect::set(&o, &JsValue::from_str(k), v);
+    }
+    o
+}
+
+/// `{t, ...fields}`
+pub(crate) fn msg(t: &str, fields: &[(&str, JsValue)]) -> Object {
+    let o = obj(fields);
+    let _ = Reflect::set(&o, &"t".into(), &t.into());
+    o
+}
+
+pub(crate) fn get(o: &JsValue, k: &str) -> JsValue {
+    Reflect::get(o, &JsValue::from_str(k)).unwrap_or(JsValue::UNDEFINED)
+}
+
+pub(crate) fn kind(o: &JsValue) -> String {
+    get(o, "t").as_string().unwrap_or_default()
+}
+
+/// postcard bytes in a fresh `Uint8Array` (to be transferred).
+pub(crate) fn encode<T: serde::Serialize>(v: &T) -> Option<js_sys::Uint8Array> {
+    postcard::to_allocvec(v)
+        .ok()
+        .map(|b| js_sys::Uint8Array::from(&b[..]))
+}
+
+pub(crate) fn decode<T: serde::de::DeserializeOwned>(v: &JsValue) -> Option<T> {
+    postcard::from_bytes(&js_sys::Uint8Array::new(v).to_vec()).ok()
+}

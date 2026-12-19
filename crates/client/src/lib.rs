@@ -8,6 +8,8 @@ mod media;
 mod net;
 mod rt;
 mod store;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 pub use api::*;
 pub use hearth_crypto::sender_key::GroupId;
@@ -19,14 +21,29 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 
+#[cfg(target_arch = "wasm32")]
+pub use web::{start_remote, worker_main};
+
 /// Handle owned by the UI. Cheap to clone; all methods are non-blocking.
 #[derive(Clone)]
 pub struct ClientHandle {
     cmd: mpsc::UnboundedSender<Command>,
     pub events: async_channel::Receiver<Event>,
     pub me: IdentityKey,
-    media: Arc<media::MediaShared>,
-    net: Arc<net::Net>,
+    backend: Backend,
+}
+
+/// Where the client core runs.
+#[derive(Clone)]
+enum Backend {
+    /// In this process (desktop, tests, and the browser's client worker).
+    Local {
+        media: Arc<media::MediaShared>,
+        net: Arc<net::Net>,
+    },
+    /// In a Web Worker, behind a message bridge (the browser's page).
+    #[cfg(target_arch = "wasm32")]
+    Remote(std::rc::Rc<web::remote::Bridge>),
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -48,17 +65,34 @@ impl ClientHandle {
     }
 
     pub fn reconnect_now(&self) {
-        self.net.reconnect_now();
+        match &self.backend {
+            Backend::Local { net, .. } => net.reconnect_now(),
+            #[cfg(target_arch = "wasm32")]
+            Backend::Remote(b) => b.reconnect_now(),
+        }
     }
 
+    fn local_media(&self) -> Option<&Arc<media::MediaShared>> {
+        match &self.backend {
+            Backend::Local { media, .. } => Some(media),
+            #[cfg(target_arch = "wasm32")]
+            Backend::Remote(_) => None,
+        }
+    }
+
+    /// Media counters of the current call (zero when the core runs in a
+    /// worker: see the worker's debug log instead).
     pub fn media_stats(&self) -> MediaStats {
+        let Some(m) = self.local_media() else {
+            return MediaStats::default();
+        };
         MediaStats {
-            sent: self.media.frames_sent.load(Ordering::Relaxed),
-            received: self.media.frames_received.load(Ordering::Relaxed),
-            rejected: self.media.frames_rejected.load(Ordering::Relaxed),
-            recovered_fec: self.media.frames_fec.load(Ordering::Relaxed),
-            recovered_dred: self.media.frames_dred.load(Ordering::Relaxed),
-            concealed: self.media.frames_concealed.load(Ordering::Relaxed),
+            sent: m.frames_sent.load(Ordering::Relaxed),
+            received: m.frames_received.load(Ordering::Relaxed),
+            rejected: m.frames_rejected.load(Ordering::Relaxed),
+            recovered_fec: m.frames_fec.load(Ordering::Relaxed),
+            recovered_dred: m.frames_dred.load(Ordering::Relaxed),
+            concealed: m.frames_concealed.load(Ordering::Relaxed),
         }
     }
 
@@ -66,8 +100,11 @@ impl ClientHandle {
     /// (used by tests and tools; the audio engine does this internally).
     #[doc(hidden)]
     pub fn send_raw_media_frame(&self, frame: &[u8]) -> bool {
+        let Some(m) = self.local_media() else {
+            return false;
+        };
         let mut buf = Vec::with_capacity(256);
-        self.media.send_frame(frame, &mut buf)
+        m.send_frame(frame, &mut buf)
     }
 
     /// Take the decrypted audio frames received so far: (sender, counter,
@@ -75,7 +112,10 @@ impl ClientHandle {
     /// tools and tests); with one, the mixer consumes them.
     #[doc(hidden)]
     pub fn take_media_frames(&self) -> Vec<(IdentityKey, u64, Vec<u8>)> {
-        std::mem::take(&mut *self.media.inbox.lock())
+        let Some(m) = self.local_media() else {
+            return Vec::new();
+        };
+        std::mem::take(&mut *m.inbox.lock())
             .into_iter()
             .map(|f| (f.sender, f.counter, f.payload))
             .collect()
@@ -138,8 +178,7 @@ fn assemble(
             cmd: cmd_tx,
             events: events_rx,
             me,
-            media,
-            net,
+            backend: Backend::Local { media, net },
         },
         run,
     ))
@@ -179,8 +218,9 @@ pub fn start(cfg: ClientConfig) -> Result<ClientHandle> {
     Ok(handle)
 }
 
-/// Start the client in the browser, on the page's event loop. `cfg.data_dir`
-/// names the profile in IndexedDB.
+/// Start the client core on the current event loop of a browser context (the
+/// client worker: the page uses `start_remote`). `cfg.data_dir` names the
+/// profile in IndexedDB.
 #[cfg(target_arch = "wasm32")]
 pub async fn start_web(cfg: ClientConfig) -> Result<ClientHandle> {
     let profile = cfg.data_dir.to_string_lossy().into_owned();
