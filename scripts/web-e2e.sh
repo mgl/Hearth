@@ -20,7 +20,8 @@ target/debug/examples/webpeer 127.0.0.1:7543 "$out/peer" >"$out/peer.log" 2>&1 &
 for _ in $(seq 50); do grep -q "webpeer id" "$out/peer.log" && break; sleep 0.1; done
 peer=$(sed -n 's/^webpeer id //p' "$out/peer.log")
 
-(cd web && exec python3 -m http.server 8089 --bind 127.0.0.1) >"$out/http.log" 2>&1 & pids+=($!)
+# served as it should be hosted: precompressed files, revalidated
+node scripts/serve-web.cjs web 8089 >"$out/http.log" 2>&1 & pids+=($!)
 sleep 0.5
 
 node scripts/web-e2e.cjs "http://127.0.0.1:8089/?relay=127.0.0.1:7543&pins=$hashes&profile=e2e&debug=1" "$peer" "$out"

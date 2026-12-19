@@ -21,10 +21,11 @@ cargo build -p hearth-voice --lib --target wasm32-unknown-unknown --release
 wasm-bindgen --target web --no-typescript --out-dir web/pkg \
   --remove-name-section --remove-producers-section \
   target/wasm32-unknown-unknown/release/hearth_voice.wasm
-if command -v wasm-opt >/dev/null && [[ $profile == release ]]; then
-  for m in hearth_app hearth_client_web hearth_voice; do
-    wasm-opt -O3 --enable-bulk-memory --enable-nontrapping-float-to-int --enable-simd \
-      "web/pkg/${m}_bg.wasm" -o "web/pkg/${m}_bg.wasm"
-  done
+# No wasm-opt and no size-optimized profile (measured, see README): wasm-opt
+# -O3 saves ~5 % CPU but slows the first frame and grows the Brotli download;
+# opt-level "s"/"z" shrink the module but cost 15-34 % CPU on the UI thread.
+# .br/.gz copies for hosts that serve precompressed files (serve-web.cjs)
+if command -v node >/dev/null && [[ $profile == release ]]; then
+  node scripts/precompress.cjs web/pkg web
 fi
 ls -lh web/pkg/*.wasm
