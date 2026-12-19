@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>Hearth</title>
+  <!-- every download the first screen needs starts now, side by side, not
+       one after the other (the client worker's module is fetched by the
+       worker, from the HTTP cache this warms) -->
+  <link rel="modulepreload" href="pkg/hearth_app.js">
+  <link rel="preload" href="pkg/hearth_app_bg.wasm" as="fetch" type="application/wasm" crossorigin>
+  <link rel="preload" href="pkg/hearth_client_web_bg.wasm" as="fetch" type="application/wasm" crossorigin>
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: Canvas; color: CanvasText; }
     #boot { position: fixed; inset: 0; display: grid; place-items: center; font: 15px system-ui, sans-serif; opacity: .6; }
@@ -18,7 +24,11 @@
     if (!('WebTransport' in window)) {
       document.getElementById('boot').textContent = 'Ce navigateur ne prend pas en charge WebTransport.';
     } else {
-      init().catch((e) => {
+      init().then(() => {
+        // the voice module (4 MB), into the HTTP cache for the first call,
+        // once the interface is up: not competing with its download
+        setTimeout(() => fetch('pkg/hearth_voice_bg.wasm', { priority: 'low' }).catch(() => {}), 4000);
+      }).catch((e) => {
         console.error(e);
         document.getElementById('boot').textContent = 'Erreur de démarrage : ' + e;
       });

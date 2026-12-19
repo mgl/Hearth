@@ -153,7 +153,15 @@ scripts/build-web.sh          # build release dans web/pkg (--dev pour un build 
 
 Le build du module vocal compile libopus avec `clang` (cible `wasm32`, présente dans tout clang récent) et `llvm-ar`.
 
-Servez ensuite le dossier `web/` en HTTPS (ou sur `localhost`, que les navigateurs considèrent comme sûr), puis ouvrez :
+Servez ensuite le dossier `web/` en HTTPS (ou sur `localhost`, que les navigateurs considèrent comme sûr). Le build release écrit à côté de chaque fichier une copie Brotli (`.br`) et gzip (`.gz`), si Node est installé. Le module de l'application passe ainsi de 21 Mo à 4,9 Mo à télécharger, et l'ensemble de 27 à 9 Mo. Pour en profiter, l'hébergement doit servir ces copies avec `Content-Encoding` : `precompressed br gzip` dans Caddy, `brotli_static`/`gzip_static` dans nginx, ou le petit serveur fourni :
+
+```bash
+node scripts/serve-web.cjs web 8089      # copies compressées, application/wasm, ETag + no-cache
+```
+
+`Cache-Control: no-cache` avec un `ETag` fait revalider chaque fichier : une mise à jour est vue tout de suite, et un fichier inchangé ne coûte qu'une réponse 304 (le navigateur garde alors aussi le code wasm déjà compilé). La page lance dès son analyse les téléchargements nécessaires au premier écran, l'application et le module du worker client, en parallèle et non plus l'un après l'autre. Le module vocal (3,8 Mo compressé) n'est récupéré qu'après l'affichage, en priorité basse, pour être prêt au premier appel. Mesuré dans Chromium avec un débit limité à 20 Mb/s et 40 ms de latence : premier affichage en 3,1 s, contre 9,4 s en servant les fichiers bruts sans préchargement.
+
+Puis ouvrez :
 
 ```
 https://votre-site/?relay=relais.example:7443&pins=<empreinte>,<empreinte>&profile=perso
@@ -230,7 +238,7 @@ L'exemple `cargo run -p hearth-client --example demo -- <serveur> <dossier-profi
 - Le chemin audio du bureau (micro et haut-parleurs via cpal) n'a pas pu être exercé dans l'environnement de développement, qui n'a pas de carte son. Le choix des appareils a été vérifié contre PipeWire avec des nœuds factices, mais sans son réel. Le chemin média chiffré est testé avec des trames synthétiques, et la chaîne Opus avec de vrais signaux. L'annulation d'écho et le débruitage sont testés sur des signaux synthétiques et une pièce simulée, pas encore avec de vrais haut-parleurs. Dans le navigateur, la voix est testée de bout en bout avec le faux micro et la sortie audio factice de Chromium headless.
 - Seule la compilation Linux a été vérifiée. Les builds Windows et macOS restent à valider sur ces systèmes.
 - Le code crypto n'a pas fait l'objet d'un audit indépendant.
-- Navigateur : pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2, rendu logiciel). Le module de l'application reste volumineux (21 Mo).
+- Navigateur : pas de saisie de phrase de passe (la clé de l'état est stockée dans la même origine que l'état). Seul Chromium a été testé, sans GPU (donc en WebGL2, rendu logiciel). Le module de l'application pèse 21 Mo (4,9 Mo en Brotli), dont 1,6 Mo de polices et 1,5 Mo de décodeurs d'images que GPUI inclut sans option pour les retirer. Le compiler pour la taille (`opt-level = "z"`) le ramènerait à 16,5 Mo (4 Mo en Brotli), mais le fil de l'interface y passerait 34 % de temps CPU en plus. Avec `"s"`, ce serait 15 % de plus pour 18 Mo, et avec `wasm-opt -O3` 5 % de moins mais un premier affichage plus lent. Le build reste donc en `opt-level = 3`, sans `wasm-opt`.
 - Le repli TCP n'existe que sur le bureau. Le navigateur n'a pas de repli : un WebSocket exigerait un certificat reconnu par le navigateur (donc un nom de domaine), alors que WebTransport se contente d'empreintes. Le banc de réseau dégradé ne mesure pas la voix sur TCP.
 - Le débit s'adapte par paliers (baisse de 25 %, remontée de 5 % par seconde) : sur un lien montant de 64 kb/s, il oscille et n'en utilise qu'environ 44 kb/s, au profit de la latence. Le premier pic de file d'un lien descendant lent (0,6 s sur le banc) dure le temps que l'auditeur le mesure et que le plafond revienne à l'émetteur. Le plafond par room ne distingue pas les auditeurs : un seul lien lent baisse la qualité de tous (pas de transcodage ni de couches, le relais ne voit que du chiffré).
 - Dans le navigateur, le RTT vient d'un ping par seconde (WebTransport n'expose pas de statistiques de chemin dans Chromium) : la réaction à une congestion du lien montant y est plus lente que sur le bureau. Le lien descendant est mesuré partout de la même façon (horodatage du relais). Ce chemin n'a pas été mesuré sur le banc, qui n'émule que des clients natifs.
