@@ -62,7 +62,8 @@ runs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       if: inputs.node == 'true'
       with:
-        node-version: 24
+        # .node-version: Node 26 (LTS)
+        node-version-file: .node-version
     - name: Node packages
       if: inputs.node == 'true'
       shell: bash
