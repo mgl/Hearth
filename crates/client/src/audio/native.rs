@@ -11,7 +11,7 @@
 //! woken by the callbacks; the codec work itself is `hearth_voice`, shared
 //! with the browser.
 
-use crate::api::{Event, VoiceSettings};
+use crate::api::{AudioDevice, DeviceChoice, Event, VoiceSettings};
 use crate::engine::Internal;
 use crate::media::MediaShared;
 use anyhow::{Result, anyhow};
@@ -194,11 +194,140 @@ where
     Ok(s)
 }
 
+/// Ids that stand for "whatever the system default is" rather than a device:
+/// PipeWire's synthetic default nodes and ALSA's `default` PCM. The UI offers
+/// the system default as its own entry.
+fn is_default_alias(id: &cpal::DeviceId) -> bool {
+    matches!(
+        id.id(),
+        "default" | "sysdefault" | "input_default" | "output_default" | "sink_default"
+    )
+}
+
+/// Whether `d` belongs in the microphone (`input`) or speaker list.
+fn listable(d: &cpal::Device, id: &cpal::DeviceId, input: bool) -> bool {
+    if is_default_alias(id) {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    if id.host() == cpal::HostId::PipeWire {
+        // PipeWire lists every node: hardware and virtual devices (created
+        // by a factory) but also other applications' streams (no factory),
+        // and lets a sink's monitor be recorded. Keep sources as inputs and
+        // sinks as outputs.
+        let Ok(desc) = d.description() else {
+            return false;
+        };
+        return desc.driver().is_some()
+            && match desc.direction() {
+                cpal::DeviceDirection::Input => input,
+                cpal::DeviceDirection::Output | cpal::DeviceDirection::Duplex => !input,
+                _ => false,
+            };
+    }
+    if input {
+        d.supports_input()
+    } else {
+        d.supports_output()
+    }
+}
+
+fn device_list(host: &cpal::Host, input: bool) -> Vec<(AudioDevice, cpal::Device)> {
+    let Ok(devices) = host.devices() else {
+        return Vec::new();
+    };
+    let mut out: Vec<(AudioDevice, cpal::Device)> = Vec::new();
+    for d in devices {
+        let Ok(id) = d.id() else { continue };
+        if !listable(&d, &id, input) {
+            continue;
+        }
+        let name = d
+            .description()
+            .map(|n| n.name().to_string())
+            .unwrap_or_else(|_| id.id().to_string());
+        let entry = AudioDevice {
+            id: id.to_string(),
+            name,
+        };
+        if !out.iter().any(|(e, _)| e.id == entry.id) {
+            out.push((entry, d));
+        }
+    }
+    out
+}
+
+/// Enumerate the sound devices on a short-lived thread (a backend can take
+/// a few hundred milliseconds) and answer with [`Event::AudioDevices`].
+pub fn list_devices(events: async_channel::Sender<Event>) {
+    let r = std::thread::Builder::new()
+        .name("hearth-audio-list".into())
+        .spawn(move || {
+            let host = cpal::default_host();
+            let names = |input| {
+                device_list(&host, input)
+                    .into_iter()
+                    .map(|(e, _)| e)
+                    .collect::<Vec<_>>()
+            };
+            let (inputs, outputs) = (names(true), names(false));
+            tracing::debug!(
+                "audio: {} host, {} inputs, {} outputs",
+                host.id().name(),
+                inputs.len(),
+                outputs.len()
+            );
+            let _ = events.try_send(Event::AudioDevices { inputs, outputs });
+        });
+    if let Err(e) = r {
+        tracing::warn!("audio: cannot list devices: {e}");
+    }
+}
+
+/// The chosen device if it is still there (by id, then by name: ALSA card
+/// numbers move when USB devices are plugged in a different order), else the
+/// system default. The second value is the choice that could not be honoured.
+fn open_device(
+    host: &cpal::Host,
+    want: Option<&AudioDevice>,
+    input: bool,
+) -> Result<(cpal::Device, Option<String>)> {
+    let default = || {
+        if input {
+            host.default_input_device()
+                .ok_or_else(|| anyhow!("no microphone found"))
+        } else {
+            host.default_output_device()
+                .ok_or_else(|| anyhow!("no audio output found"))
+        }
+    };
+    let Some(want) = want else {
+        return Ok((default()?, None));
+    };
+    if let Ok(id) = want.id.parse::<cpal::DeviceId>()
+        && let Some(d) = host.device_by_id(&id)
+    {
+        return Ok((d, None));
+    }
+    if let Some((_, d)) = device_list(host, input)
+        .into_iter()
+        .find(|(e, _)| e.name == want.name)
+    {
+        return Ok((d, None));
+    }
+    Ok((default()?, Some(want.name.clone())))
+}
+
 impl AudioEngine {
+    /// The sound devices are opened once per call: a new choice restarts
+    /// the engine.
+    pub const RESTART_ON_DEVICE_CHANGE: bool = true;
+
     pub fn start(
         media: Arc<MediaShared>,
         events: async_channel::Sender<Event>,
         _internal: mpsc::UnboundedSender<Internal>,
+        devices: &DeviceChoice,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (cap_prod, cap_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
@@ -226,17 +355,33 @@ impl AudioEngine {
         let io = {
             let stop = stop.clone();
             let (enc_t, mix_t) = (enc.thread().clone(), mix.thread().clone());
+            let devices = devices.clone();
             std::thread::Builder::new()
                 .name("hearth-audio-io".into())
                 .spawn(move || {
                     let r = (|| -> Result<(cpal::Stream, cpal::Stream)> {
                         let host = cpal::default_host();
-                        let idev = host
-                            .default_input_device()
-                            .ok_or_else(|| anyhow!("no microphone found"))?;
-                        let odev = host
-                            .default_output_device()
-                            .ok_or_else(|| anyhow!("no audio output found"))?;
+                        let (idev, imissing) = open_device(&host, devices.input.as_ref(), true)?;
+                        let (odev, omissing) = open_device(&host, devices.output.as_ref(), false)?;
+                        for (what, name) in [("Micro", imissing), ("Sortie audio", omissing)] {
+                            if let Some(name) = name {
+                                tracing::warn!("audio: {name} not found, using the default device");
+                                let _ = events.try_send(Event::Notice(format!(
+                                    "{what} « {name} » introuvable : appareil par défaut utilisé."
+                                )));
+                            }
+                        }
+                        let label = |d: &cpal::Device| {
+                            d.description()
+                                .map(|n| n.name().to_string())
+                                .unwrap_or_default()
+                        };
+                        tracing::info!(
+                            "audio: {} host, input {}, output {}",
+                            host.id().name(),
+                            label(&idev),
+                            label(&odev)
+                        );
                         let ic = pick_config(
                             idev.supported_input_configs()?,
                             idev.default_input_config()?,
@@ -340,7 +485,7 @@ fn encoder_thread(
     let mut dsp = hearth_dsp::CaptureProcessor::new(settings);
     log_settings(settings);
     const SUB: usize = hearth_dsp::FRAME;
-    const _: () = assert!(FRAME % SUB == 0);
+    const _: () = assert!(FRAME.is_multiple_of(SUB));
     let mut far_frame = [0f32; SUB];
     let mut last_stats = Instant::now();
     let mut pcm = [0f32; FRAME];

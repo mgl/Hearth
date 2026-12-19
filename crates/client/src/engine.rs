@@ -220,6 +220,7 @@ impl Engine {
             me: self.me(),
             display_name: self.st.display_name.clone(),
             voice: self.st.voice,
+            devices: self.st.devices.clone(),
             contacts: self
                 .st
                 .contacts
@@ -1016,6 +1017,17 @@ impl Engine {
                 }
                 self.emit(Event::VoiceSettings(v));
             }
+            Command::ListAudioDevices => crate::audio::list_devices(self.events.clone()),
+            Command::SetAudioDevices(d) => {
+                if d != self.st.devices {
+                    self.st.devices = d.clone();
+                    self.dirty = true;
+                    if AudioEngine::RESTART_ON_DEVICE_CHANGE {
+                        self.restart_audio();
+                    }
+                }
+                self.emit(Event::DeviceChoice(d));
+            }
             Command::Shutdown => {}
         }
     }
@@ -1047,18 +1059,7 @@ impl Engine {
         self.media
             .set_sender(MediaSender::new(&self.me(), 1, &random()), None);
         self.media.active.store(true, Ordering::Release);
-        let (audio, audio_error) = if self.audio_enabled {
-            match AudioEngine::start(
-                self.media.clone(),
-                self.events.clone(),
-                self.internal_tx.clone(),
-            ) {
-                Ok(a) => (Some(a), None),
-                Err(e) => (None, Some(format!("{e:#}"))),
-            }
-        } else {
-            (None, Some("audio désactivé".into()))
-        };
+        let (audio, audio_error) = self.start_audio();
         self.call = Some(Call {
             room,
             conv,
@@ -1075,6 +1076,39 @@ impl Engine {
             peer_seen: false,
         });
         self.net.send(ClientMsg::JoinRoom { room });
+        self.emit_call();
+    }
+
+    fn start_audio(&self) -> (Option<AudioEngine>, Option<String>) {
+        if !self.audio_enabled {
+            return (None, Some("audio désactivé".into()));
+        }
+        match AudioEngine::start(
+            self.media.clone(),
+            self.events.clone(),
+            self.internal_tx.clone(),
+            &self.st.devices,
+        ) {
+            Ok(a) => (Some(a), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        }
+    }
+
+    /// Reopen the sound devices of the call in progress (new device choice).
+    /// Keys, jitter buffers' peers and the room are untouched: only ~100 ms
+    /// of audio is lost while the streams restart.
+    fn restart_audio(&mut self) {
+        let Some(c) = self.call.as_mut() else {
+            return;
+        };
+        // release the old devices before opening the new ones
+        c.audio = None;
+        c.audio_error = None;
+        let (audio, audio_error) = self.start_audio();
+        if let Some(c) = self.call.as_mut() {
+            c.audio = audio;
+            c.audio_error = audio_error;
+        }
         self.emit_call();
     }
 

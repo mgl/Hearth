@@ -41,6 +41,13 @@ hearth-dsp = { path = "../dsp", optional = true }
 cpal = { version = "0.18", optional = true }
 rtrb = { version = "0.3", optional = true }
 
+# Linux targets Wayland desktops, which all run PipeWire: talk to it
+# directly (named devices, routing by the session manager) instead of
+# through the ALSA compatibility layer. cpal falls back to ALSA when the
+# PipeWire daemon is not running.
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18", optional = true, features = ["pipewire"] }
+
 # Browser build (stable web-sys only: GPUI's web platform breaks under
 # web_sys_unstable_apis, so WebTransport and Web Locks are bound directly).
 [target.'cfg(target_arch = "wasm32")'.dependencies]

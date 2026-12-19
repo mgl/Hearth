@@ -83,6 +83,11 @@ pub enum Command {
     /// Microphone processing; applies at once, including to a call in
     /// progress, and is saved with the profile.
     SetVoiceSettings(VoiceSettings),
+    /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
+    ListAudioDevices,
+    /// Microphone and speakers to use; applies at once, including to a call
+    /// in progress, and is saved with the profile.
+    SetAudioDevices(DeviceChoice),
     Shutdown,
 }
 
@@ -193,11 +198,28 @@ impl VoiceSettings {
     }
 }
 
+/// A sound device. `id` is stable across restarts where the platform allows
+/// (cpal device id on the desktop, `deviceId` in the browser); `name` is shown
+/// to the user and also used to find the device again if its id changed.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AudioDevice {
+    pub id: String,
+    pub name: String,
+}
+
+/// The devices chosen by the user; `None` follows the system default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceChoice {
+    pub input: Option<AudioDevice>,
+    pub output: Option<AudioDevice>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub me: IdentityKey,
     pub display_name: String,
     pub voice: VoiceSettings,
+    pub devices: DeviceChoice,
     pub contacts: Vec<ContactView>,
     pub groups: Vec<GroupView>,
     pub history: Vec<(ConvId, Vec<MessageView>)>,
@@ -231,6 +253,13 @@ pub enum Event {
     /// Smoothed audio levels 0..1 (`None` = local microphone).
     Levels(Vec<(Option<IdentityKey>, f32)>),
     VoiceSettings(VoiceSettings),
+    /// Devices present now, in the platform's order (default device excluded:
+    /// "system default" is [`DeviceChoice`]'s `None`).
+    AudioDevices {
+        inputs: Vec<AudioDevice>,
+        outputs: Vec<AudioDevice>,
+    },
+    DeviceChoice(DeviceChoice),
     Notice(String),
     Error(String),
 }
