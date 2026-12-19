@@ -22,6 +22,8 @@ pub struct Voice {
     enc: VoiceEncoder,
     mixer: Mixer<[u8; 32]>,
     out: [f32; FRAME],
+    /// Loss on our path, as measured by the client.
+    path_loss: u32,
 }
 
 fn js_err(e: codec::Error) -> JsError {
@@ -43,6 +45,7 @@ impl Voice {
             enc,
             mixer: Mixer::new(web_complexity).map_err(js_err)?,
             out: [0.0; FRAME],
+            path_loss: 0,
         })
     }
 
@@ -57,11 +60,24 @@ impl Voice {
         let Ok(pcm) = <&[f32; FRAME]>::try_from(pcm) else {
             return Err(JsError::new("capture frame must be 960 samples"));
         };
-        let loss = self.mixer.loss_pct();
+        let loss = self.mixer.loss_pct().max(self.path_loss);
         self.enc
             .process(pcm, send, loss)
-            .map(|p| p.map(<[u8]>::to_vec))
+            .map(|p| p.map(|(p, _)| p.to_vec()))
             .map_err(js_err)
+    }
+
+    /// 20 ms frames in the packets `capture` returns.
+    pub fn packet_frames(&self) -> u32 {
+        self.enc.packet_frames() as u32
+    }
+
+    /// Encoder settings from the client's rate adaptation: Opus bitrate
+    /// (b/s), 20 ms frames per packet, loss expected on the path (%).
+    pub fn tune(&mut self, bitrate: u32, frames: u32, loss_pct: u32) {
+        self.enc.set_bitrate(bitrate);
+        self.enc.set_packet_frames(frames as usize);
+        self.path_loss = loss_pct;
     }
 
     /// A decrypted frame from a talker (32-byte identity).

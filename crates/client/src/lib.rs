@@ -2,6 +2,7 @@
 
 pub mod api;
 mod audio;
+mod congestion;
 mod content;
 mod engine;
 mod media;
@@ -104,7 +105,29 @@ impl ClientHandle {
             return false;
         };
         let mut buf = Vec::with_capacity(256);
-        m.send_frame(frame, &mut buf)
+        m.send_frame(frame, 1, &mut buf)
+    }
+
+    /// Like [`Self::send_raw_media_frame`], for a packet of `frames` 20 ms
+    /// frames (the media counter advances by that much).
+    #[doc(hidden)]
+    pub fn send_raw_media_packet(&self, packet: &[u8], frames: u32) -> bool {
+        let Some(m) = self.local_media() else {
+            return false;
+        };
+        let mut buf = Vec::with_capacity(512);
+        m.send_frame(packet, frames, &mut buf)
+    }
+
+    /// Encoder settings chosen by rate adaptation for the current call:
+    /// (Opus bitrate b/s, 20 ms frames per packet, expected loss %).
+    #[doc(hidden)]
+    pub fn media_tuning(&self) -> (u32, u32, u32) {
+        let Some(m) = self.local_media() else {
+            return (congestion::MAX_BITRATE, 1, 0);
+        };
+        let t = m.tuning();
+        (t.bitrate, t.frames, t.loss_pct)
     }
 
     /// Take the decrypted audio frames received so far: (sender, counter,
@@ -160,6 +183,7 @@ fn assemble(
         net_tx,
         sink,
     );
+    rt::spawn(adapt_rate(net.clone(), media.clone()));
     let me = identity.public;
     let engine = engine::Engine::new(
         st,
@@ -182,6 +206,52 @@ fn assemble(
         },
         run,
     ))
+}
+
+/// Rate adaptation loop: during calls, turn the transport's statistics into
+/// encoder settings ([`congestion`]).
+async fn adapt_rate(net: Arc<net::Net>, media: Arc<media::MediaShared>) {
+    let mut rc = congestion::RateControl::default();
+    let mut tick = rt::Interval::new(congestion::TICK);
+    let mut in_call = false;
+    let mut last = congestion::Tuning::default();
+    while !net.is_stopped() {
+        tick.tick().await;
+        let active = media.active.load(Ordering::Acquire);
+        net.set_fast_ping(active);
+        let p = net.path();
+        if !active {
+            if in_call {
+                rc.pause();
+                in_call = false;
+            }
+            rc.observe(rt::Instant::now(), p.rtt_ms);
+            continue;
+        }
+        in_call = true;
+        let t = rc.update(
+            rt::Instant::now(),
+            congestion::Sample {
+                rtt_ms: p.rtt_ms,
+                sent_packets: p.sent_packets,
+                lost_packets: p.lost_packets,
+                drops: media.frames_refused.load(Ordering::Relaxed),
+                media_sent: media.frames_sent.load(Ordering::Relaxed),
+            },
+        );
+        // log steps of 4 kb/s or more, not every tick of a ramp
+        if t.frames != last.frames || t.bitrate.abs_diff(last.bitrate) >= 4_000 {
+            tracing::debug!(
+                "voice: sending {} kb/s in {} ms packets (rtt {} ms, loss {} %)",
+                t.bitrate / 1000,
+                t.frames * 20,
+                p.rtt_ms.map_or("-".into(), |r| r.to_string()),
+                t.loss_pct
+            );
+            last = t;
+        }
+        media.set_tuning(t);
+    }
 }
 
 /// Start the client on the current Tokio runtime (multi-threaded runtime required).

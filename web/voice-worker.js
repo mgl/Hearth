@@ -43,7 +43,7 @@ function onCapture(pcm) {
   if (!voice) return;
   try {
     const packet = voice.capture(pcm, send);
-    if (packet) toClient({ t: 'packet', data: packet }, [packet.buffer]);
+    if (packet) toClient({ t: 'packet', data: packet, frames: voice.packet_frames() }, [packet.buffer]);
     const out = voice.mix(deaf);
     worklet.postMessage(out, [out.buffer]);
     const now = performance.now();
@@ -63,6 +63,11 @@ function fromClient(m) {
     case 'flags':
       send = m.send;
       deaf = m.deaf;
+      break;
+    case 'tune':
+      // rate adaptation: bitrate (b/s), 20 ms frames per packet, path loss (%)
+      if (voice) voice.tune(m.bitrate, m.frames, m.loss);
+      else early.push(m);
       break;
   }
 }
@@ -90,7 +95,7 @@ self.onmessage = (e) => {
 try {
   await init();
   voice = new Voice();
-  for (const f of early.splice(0)) fromClient({ t: 'frames', frames: f });
+  for (const f of early.splice(0)) fromClient(f.t ? f : { t: 'frames', frames: f });
   announce();
 } catch (e) {
   toClient({ t: 'error', message: 'codec: ' + e });

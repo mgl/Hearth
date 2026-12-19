@@ -11,6 +11,10 @@ use rustls::{DigitallySignedStruct, SignatureScheme};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+
+/// Room for outgoing datagrams; what is actually queued is bounded in time by
+/// the media path (see `congestion::Tuning::max_queued`).
+pub const DATAGRAM_SEND_BUFFER: usize = 64 * 1024;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use web_transport_quinn::Session;
@@ -115,7 +119,7 @@ fn client_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<quinn::ClientConfig>
     t.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()))
         .keep_alive_interval(Some(Duration::from_secs(5)))
         .datagram_receive_buffer_size(Some(256 * 1024))
-        .datagram_send_buffer_size(64 * 1024)
+        .datagram_send_buffer_size(DATAGRAM_SEND_BUFFER)
         .congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
     cc.transport_config(Arc::new(t));
     Ok(cc)

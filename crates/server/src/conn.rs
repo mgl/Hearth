@@ -425,6 +425,7 @@ async fn control_loop(
                     identity: me,
                     conn: conn.clone(),
                     tx: tx.clone(),
+                    pace: Default::default(),
                 };
                 match shared.rooms.join(id, member) {
                     Some(r) => *room.lock() = Some(r),

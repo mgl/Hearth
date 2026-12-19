@@ -48,13 +48,19 @@ impl MediaSender {
     /// Seal one encoded audio frame into `out` (cleared first). Zero allocations
     /// when `out` has enough capacity.
     pub fn seal(&mut self, frame: &[u8], out: &mut Vec<u8>) {
+        self.seal_frames(frame, 1, out)
+    }
+
+    /// Seal a packet holding `frames` 20 ms frames: the counter (and nonce)
+    /// advances by that much, so receivers place it on the audio timeline.
+    pub fn seal_frames(&mut self, frame: &[u8], frames: u64, out: &mut Vec<u8>) {
         out.clear();
         let h = MediaHeader {
             epoch: self.epoch,
             sender: self.tag,
             counter: self.counter,
         };
-        self.counter += 1;
+        self.counter += frames.max(1);
         h.write(out);
         out.extend_from_slice(frame);
         let mut body = out.split_off(HEADER_LEN);

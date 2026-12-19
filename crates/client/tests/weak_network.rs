@@ -1,0 +1,556 @@
+//! Voice over bad networks: a real relay and two clients in a 1:1 call, the
+//! caller's connection going through a userspace network emulator (rate
+//! limit with a drop-tail queue, delay, jitter, random and bursty loss).
+//! The caller sends 12 s of Opus-encoded synthetic speech with the bitrate
+//! and packet length the client's rate adaptation picks, as the desktop
+//! encoder would; the callee measures one-way latency and delivery and plays
+//! the stream through the real jitter buffer (FEC, DRED, concealment).
+//!
+//! `cargo test --release -p hearth-client --test weak_network -- --nocapture`
+//! prints one line per scenario; `HEARTH_SCENARIO=<part of a name>` runs only
+//! the matching ones, `HEARTH_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms
+//! packets (no adaptation) for comparison.
+
+use hearth_client::*;
+use hearth_voice::pipeline::{Mixer, VoiceEncoder};
+use hearth_voice::{FRAME, RATE};
+use parking_lot::Mutex;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+use tokio::net::UdpSocket;
+
+// ------------------------------------------------------------- emulator
+
+/// One direction of an emulated access link.
+#[derive(Clone, Copy, Debug)]
+struct Path {
+    /// One-way propagation delay.
+    delay_ms: u64,
+    /// Extra random delay, 0..jitter_ms (packets are not reordered, as in a
+    /// queue whose depth varies).
+    jitter_ms: u64,
+    /// Random loss probability.
+    loss: f64,
+    /// Bursty loss (Gilbert-Elliott): probability of entering, then of
+    /// leaving, a state where every packet is lost.
+    burst: Option<(f64, f64)>,
+    /// Bottleneck rate; packets wait in a FIFO of `queue_ms` worth of bytes
+    /// and are dropped when it is full (a mobile uplink's buffer).
+    rate_kbps: Option<u64>,
+    queue_ms: u64,
+}
+
+const CLEAN: Path = Path {
+    delay_ms: 10,
+    jitter_ms: 0,
+    loss: 0.0,
+    burst: None,
+    rate_kbps: None,
+    queue_ms: 0,
+};
+
+/// What a link carries besides the UDP payload (IPv4 + UDP headers).
+const IP_UDP_HEADERS: usize = 28;
+
+struct Rng(u64);
+
+impl Rng {
+    fn f64(&mut self) -> f64 {
+        // xorshift64*
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Emulated link state for one direction.
+struct Shaper {
+    path: Arc<Mutex<Path>>,
+    rng: Rng,
+    in_burst: bool,
+    /// When the bottleneck finishes sending what is queued.
+    free_at: Instant,
+    last_arrival: Instant,
+}
+
+impl Shaper {
+    fn new(path: Arc<Mutex<Path>>, seed: u64) -> Self {
+        Self {
+            path,
+            rng: Rng(seed),
+            in_burst: false,
+            free_at: Instant::now(),
+            last_arrival: Instant::now(),
+        }
+    }
+
+    /// When a packet of `len` bytes sent now arrives, or `None` if lost.
+    fn admit(&mut self, len: usize) -> Option<Instant> {
+        let p = *self.path.lock();
+        let now = Instant::now();
+        if let Some((enter, leave)) = p.burst {
+            let flip = if self.in_burst { leave } else { enter };
+            if self.rng.f64() < flip {
+                self.in_burst = !self.in_burst;
+            }
+            if self.in_burst {
+                return None;
+            }
+        }
+        if self.rng.f64() < p.loss {
+            return None;
+        }
+        let len = len + IP_UDP_HEADERS;
+        let mut depart = now;
+        if let Some(kbps) = p.rate_kbps {
+            let start = self.free_at.max(now);
+            if start.duration_since(now) > Duration::from_millis(p.queue_ms) {
+                return None; // queue full: tail drop
+            }
+            depart = start + Duration::from_micros(len as u64 * 8 * 1000 / kbps);
+            self.free_at = depart;
+        }
+        let jitter = (self.rng.f64() * p.jitter_ms as f64 * 1000.0) as u64;
+        let arrival = (depart + Duration::from_millis(p.delay_ms) + Duration::from_micros(jitter))
+            .max(self.last_arrival);
+        self.last_arrival = arrival;
+        Some(arrival)
+    }
+}
+
+/// A UDP relay for one client: `up` shapes client -> server, `down` server ->
+/// client. Returns the address the client should use as its server.
+async fn emulator(
+    server: SocketAddr,
+    up: Arc<Mutex<Path>>,
+    down: Arc<Mutex<Path>>,
+    up_bytes: Arc<AtomicU64>,
+) -> SocketAddr {
+    let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let back = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    back.connect(server).await.unwrap();
+    let addr = front.local_addr().unwrap();
+    let client: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
+    {
+        let (front, back, client) = (front.clone(), back.clone(), client.clone());
+        tokio::spawn(async move {
+            let mut s = Shaper::new(up, 0x9E37_79B9_7F4A_7C15);
+            let mut buf = vec![0u8; 65536];
+            while let Ok((n, from)) = front.recv_from(&mut buf).await {
+                *client.lock() = Some(from);
+                up_bytes.fetch_add((n + IP_UDP_HEADERS) as u64, Ordering::Relaxed);
+                if let Some(at) = s.admit(n) {
+                    let (back, d) = (back.clone(), buf[..n].to_vec());
+                    tokio::spawn(async move {
+                        tokio::time::sleep_until(at.into()).await;
+                        let _ = back.send(&d).await;
+                    });
+                }
+            }
+        });
+    }
+    tokio::spawn(async move {
+        let mut s = Shaper::new(down, 0xD1B5_4A32_D192_ED03);
+        let mut buf = vec![0u8; 65536];
+        while let Ok(n) = back.recv(&mut buf).await {
+            let Some(to) = *client.lock() else { continue };
+            if let Some(at) = s.admit(n) {
+                let (front, d) = (front.clone(), buf[..n].to_vec());
+                tokio::spawn(async move {
+                    tokio::time::sleep_until(at.into()).await;
+                    let _ = front.send_to(&d, to).await;
+                });
+            }
+        }
+    });
+    addr
+}
+
+// ------------------------------------------------------------- clients
+
+fn tmp() -> PathBuf {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(Instant::now().elapsed().as_nanos());
+    std::env::temp_dir().join(format!("hearth-weak-{:x}", h.finish()))
+}
+
+fn client(server: &str) -> (ClientHandle, PathBuf) {
+    let dir = tmp();
+    let h = start_in_runtime(ClientConfig {
+        server: server.into(),
+        data_dir: dir.clone(),
+        passphrase: None,
+        audio: false,
+    })
+    .unwrap();
+    (h, dir)
+}
+
+async fn wait<T>(h: &ClientHandle, what: &str, mut f: impl FnMut(&Event) -> Option<T>) -> T {
+    let fut = async {
+        loop {
+            if let Some(t) = f(&h.events.recv().await.expect("events")) {
+                return t;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), fut)
+        .await
+        .unwrap_or_else(|_| panic!("timeout waiting for {what}"))
+}
+
+/// Synthetic speech: a gliding harmonic voice with syllables and a short
+/// pause every 2 s (so DTX and talk spurts happen as in a conversation).
+fn speech(n: usize) -> [f32; FRAME] {
+    std::array::from_fn(|i| {
+        let t = (n * FRAME + i) as f32 / RATE as f32;
+        if t % 2.0 > 1.7 {
+            return 0.0;
+        }
+        let f0 = 130.0 + 30.0 * (t * 1.3).sin();
+        let env = (0.5 + 0.5 * (t * 2.0 * std::f32::consts::PI * 4.0).sin()).powf(0.7);
+        let mut v = 0.0;
+        for k in 1..=12 {
+            let fk = f0 * k as f32;
+            let formant = (-((fk - 700.0) / 400.0).powi(2)).exp()
+                + 0.6 * (-((fk - 1200.0) / 500.0).powi(2)).exp()
+                + 0.3 * (-((fk - 2600.0) / 700.0).powi(2)).exp();
+            v += formant * (2.0 * std::f32::consts::PI * fk * t).sin();
+        }
+        0.15 * env * v
+    })
+}
+
+#[derive(Debug, Default)]
+struct Report {
+    /// Packets sent and delivered.
+    sent: usize,
+    delivered: usize,
+    /// 20 ms frames sent.
+    frames: u64,
+    /// (seconds into the call it was sent, one-way latency ms) of delivered
+    /// packets.
+    latency: Vec<(f64, f64)>,
+    /// Opus payload bitrate, and everything the uplink carried (headers,
+    /// signalling), kb/s.
+    kbps: f64,
+    wire_kbps: f64,
+    /// Lowest and highest encoder bitrate (kb/s), and packet length (ms).
+    rate_range: (u32, u32),
+    ptime_range: (u32, u32),
+    fec: u64,
+    dred: u64,
+    concealed: u64,
+}
+
+impl Report {
+    /// Latency percentile over the packets sent after `from` seconds.
+    fn pct_from(&self, from: f64, q: f64) -> f64 {
+        let mut v: Vec<f64> = self
+            .latency
+            .iter()
+            .filter(|(t, _)| *t >= from)
+            .map(|(_, l)| *l)
+            .collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v.get(((v.len() as f64 - 1.0) * q) as usize)
+            .copied()
+            .unwrap_or(f64::NAN)
+    }
+    fn pct(&self, q: f64) -> f64 {
+        self.pct_from(0.0, q)
+    }
+    fn delivery(&self) -> f64 {
+        100.0 * self.delivered as f64 / self.sent.max(1) as f64
+    }
+    /// Frames played as concealment (missing audio), per frame sent.
+    fn concealed_pct(&self) -> f64 {
+        100.0 * self.concealed as f64 / self.frames.max(1) as f64
+    }
+}
+
+/// `HEARTH_FIXED_RATE=1`: ignore rate adaptation and always send 48 kb/s in
+/// 20 ms packets, for comparison.
+fn fixed_rate() -> bool {
+    std::env::var_os("HEARTH_FIXED_RATE").is_some()
+}
+
+/// Run one 1:1 call over the emulated uplink `up` (changed at the given
+/// times) and report what the callee got.
+async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>) -> Report {
+    let server = hearth_server::start(hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let up = Arc::new(Mutex::new(schedule[0].1));
+    let down = Arc::new(Mutex::new(Path {
+        delay_ms: schedule[0].1.delay_ms,
+        ..CLEAN
+    }));
+    let up_bytes = Arc::new(AtomicU64::new(0));
+    let via = emulator(server.addr, up.clone(), down, up_bytes.clone()).await;
+    let (a, da) = client(&via.to_string());
+    let b_via = match callee_down {
+        Some(p) => {
+            let up = Arc::new(Mutex::new(Path {
+                delay_ms: p.delay_ms,
+                ..CLEAN
+            }));
+            emulator(server.addr, up, Arc::new(Mutex::new(p)), Arc::default()).await
+        }
+        None => server.addr,
+    };
+    let (b, db) = client(&b_via.to_string());
+    for h in [&a, &b] {
+        wait(h, "connection", |e| {
+            matches!(e, Event::Connection(ConnState::Connected { .. })).then_some(())
+        })
+        .await;
+    }
+    a.send(Command::AddContact {
+        id: b.me,
+        name: "B".into(),
+    });
+    b.send(Command::AddContact {
+        id: a.me,
+        name: "A".into(),
+    });
+    a.send(Command::SendText {
+        conv: ConvId::Direct(b.me),
+        channel: None,
+        body: "hello".into(),
+    });
+    wait(&b, "text", |e| {
+        matches!(e, Event::Message(m) if !m.outgoing).then_some(())
+    })
+    .await;
+    a.send(Command::StartCall(b.me));
+    let room = wait(&b, "incoming call", |e| match e {
+        Event::IncomingCall { room, .. } => Some(*room),
+        _ => None,
+    })
+    .await;
+    b.send(Command::AcceptCall(room));
+    for (h, peer) in [(&a, b.me), (&b, a.me)] {
+        wait(h, "call", |e| match e {
+            Event::Call(Some(c)) if c.participants.contains(&peer) => Some(()),
+            _ => None,
+        })
+        .await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await; // key switch-over
+
+    let start = Instant::now();
+    let wire_start = up_bytes.load(Ordering::Relaxed);
+    const SECONDS: u64 = 12;
+    let frames = (SECONDS * 50) as usize;
+
+    // caller: encode a frame every 20 ms with the settings the client's rate
+    // adaptation asks for, and send packets framed as [seq u32][opus], with
+    // the send time kept aside; `seq` counts packets sent (DTX silence is not
+    // a loss)
+    let sent_at = Arc::new(Mutex::new(vec![None::<Instant>; frames]));
+    let sender = {
+        let (sent_at, a, up) = (sent_at.clone(), a.clone(), up.clone());
+        tokio::spawn(async move {
+            let (mut enc, _) = VoiceEncoder::new().unwrap();
+            let mut tick = tokio::time::interval(Duration::from_millis(20));
+            let (mut bytes, mut next, mut seq, mut sent_frames) = (0usize, 1, 0, 0u64);
+            let (mut rate, mut ptime) = ((u32::MAX, 0u32), (u32::MAX, 0u32));
+            for n in 0..frames {
+                tick.tick().await;
+                if next < schedule.len() && start.elapsed() >= Duration::from_secs(schedule[next].0)
+                {
+                    *up.lock() = schedule[next].1;
+                    next += 1;
+                }
+                let (bitrate, per_packet, loss) = if fixed_rate() {
+                    (48_000, 1, 0)
+                } else {
+                    a.media_tuning()
+                };
+                enc.set_bitrate(bitrate);
+                enc.set_packet_frames(per_packet as usize);
+                let Some((p, k)) = enc.process(&speech(n), true, loss).unwrap() else {
+                    continue; // DTX, or filling a longer packet
+                };
+                rate = (rate.0.min(bitrate / 1000), rate.1.max(bitrate / 1000));
+                ptime = (ptime.0.min(k as u32 * 20), ptime.1.max(k as u32 * 20));
+                let mut f = (seq as u32).to_le_bytes().to_vec();
+                f.extend_from_slice(p);
+                bytes += p.len();
+                sent_frames += k as u64;
+                sent_at.lock()[seq] = Some(Instant::now());
+                seq += 1;
+                a.send_raw_media_packet(&f, k as u32);
+            }
+            (bytes, rate, ptime, sent_frames)
+        })
+    };
+
+    // callee: take frames as they arrive, play 20 ms every 20 ms
+    let mut mixer = Mixer::<u8>::new(|_| 5).unwrap();
+    let mut arrived = vec![None::<Instant>; frames];
+    let mut out = [0f32; FRAME];
+    let mut next_mix = Instant::now();
+    let end = start + Duration::from_secs(SECONDS) + Duration::from_millis(1500);
+    while Instant::now() < end {
+        for (_, counter, p) in b.take_media_frames() {
+            let seq = u32::from_le_bytes(p[..4].try_into().unwrap()) as usize;
+            if seq < frames && arrived[seq].is_none() {
+                arrived[seq] = Some(Instant::now());
+            }
+            mixer.push(0, counter, p[4..].to_vec());
+        }
+        if Instant::now() >= next_mix {
+            mixer.mix(&mut out, false);
+            next_mix += Duration::from_millis(20);
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let (bytes, rate_range, ptime_range, sent_frames) = sender.await.unwrap();
+    let wire = up_bytes.load(Ordering::Relaxed) - wire_start;
+    let sent_at = sent_at.lock();
+    let mut r = Report {
+        frames: sent_frames,
+        kbps: bytes as f64 * 8.0 / SECONDS as f64 / 1000.0,
+        wire_kbps: wire as f64 * 8.0 / (SECONDS as f64 + 1.5) / 1000.0,
+        rate_range,
+        ptime_range,
+        fec: mixer.recovered.fec,
+        dred: mixer.recovered.dred,
+        concealed: mixer.recovered.concealed,
+        ..Default::default()
+    };
+    for (s, a) in sent_at.iter().zip(&arrived) {
+        if let Some(s) = s {
+            r.sent += 1;
+            if let Some(a) = a {
+                r.delivered += 1;
+                r.latency.push((
+                    s.duration_since(start).as_secs_f64(),
+                    a.duration_since(*s).as_secs_f64() * 1000.0,
+                ));
+            }
+        }
+    }
+    println!(
+        "{name:<30} opus {:>2.0} kb/s ({:>2}-{:>2}) {:>2}-{:>2} ms | wire {:>3.0} kb/s | delivered {:>5.1}% | latency p50 {:>5.0} p95 {:>5.0} (last 4 s {:>4.0}) ms | fec {:>3} dred {:>3} | concealed {:>4.1}%",
+        r.kbps,
+        r.rate_range.0,
+        r.rate_range.1,
+        r.ptime_range.0,
+        r.ptime_range.1,
+        r.wire_kbps,
+        r.delivery(),
+        r.pct(0.5),
+        r.pct(0.95),
+        r.pct_from(SECONDS as f64 - 4.0, 0.95),
+        r.fec,
+        r.dred,
+        r.concealed_pct()
+    );
+    a.send(Command::Shutdown);
+    b.send(Command::Shutdown);
+    let _ = std::fs::remove_dir_all(da);
+    let _ = std::fs::remove_dir_all(db);
+    r
+}
+
+/// Name, caller's uplink over time (from the given second on), callee's
+/// downlink.
+type Scenario = (&'static str, Vec<(u64, Path)>, Option<Path>);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn voice_over_weak_networks() {
+    let lossy = |loss| Path {
+        delay_ms: 40,
+        jitter_ms: 20,
+        loss,
+        ..CLEAN
+    };
+    let bottleneck = |kbps| Path {
+        delay_ms: 40,
+        jitter_ms: 10,
+        rate_kbps: Some(kbps),
+        queue_ms: 2000,
+        ..CLEAN
+    };
+    // (name, caller's uplink over time, callee's downlink)
+    let scenarios: Vec<Scenario> = vec![
+        ("clean", vec![(0, CLEAN)], None),
+        ("5% loss, 40+20 ms jitter", vec![(0, lossy(0.05))], None),
+        (
+            "15% loss in bursts",
+            vec![(
+                0,
+                Path {
+                    burst: Some((0.04, 0.25)),
+                    ..lossy(0.0)
+                },
+            )],
+            None,
+        ),
+        (
+            "uplink 64 kb/s, 2 s buffer",
+            vec![(0, bottleneck(64))],
+            None,
+        ),
+        (
+            "uplink 32 kb/s, 2 s buffer",
+            vec![(0, bottleneck(32))],
+            None,
+        ),
+        (
+            "uplink 1 Mb/s -> 40 kb/s at 4 s",
+            vec![(0, bottleneck(1000)), (4, bottleneck(40))],
+            None,
+        ),
+        (
+            "callee downlink 32 kb/s",
+            vec![(0, CLEAN)],
+            Some(bottleneck(32)),
+        ),
+    ];
+    // one at a time: timings must not depend on the other scenarios' load
+    let mut reports = Vec::new();
+    let only = std::env::var("HEARTH_SCENARIO").ok();
+    for (name, up, down) in scenarios {
+        if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
+            continue;
+        }
+        reports.push((name, call(name, up, down).await));
+    }
+    if fixed_rate() {
+        return;
+    }
+    let get = |n: &str| reports.iter().find(|(name, _)| *name == n).map(|r| &r.1);
+    // a clean path is clean
+    if let Some(r) = get("clean") {
+        assert!(r.delivery() > 99.0, "{r:?}");
+        assert!(r.pct(0.95) < 80.0, "{r:?}");
+    }
+    // bursts are rebuilt from Deep Redundancy
+    if let Some(r) = get("15% loss in bursts") {
+        assert!(r.dred > 0, "{r:?}");
+    }
+    // a congested uplink costs bitrate, not seconds of delay: once adapted,
+    // latency is back near the path's own (2 s without adaptation)
+    for n in [
+        "uplink 64 kb/s, 2 s buffer",
+        "uplink 32 kb/s, 2 s buffer",
+        "uplink 1 Mb/s -> 40 kb/s at 4 s",
+    ] {
+        if let Some(r) = get(n) {
+            assert!(r.delivery() > 95.0, "{n}: {r:?}");
+            assert!(r.pct_from(8.0, 0.95) < 400.0, "{n}: {r:?}");
+        }
+    }
+}

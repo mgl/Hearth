@@ -67,6 +67,10 @@ pub fn cert_fingerprint(der: &[u8]) -> String {
     hex(&sha256(der))
 }
 
+/// Room for outgoing datagrams; what is actually queued is bounded in time
+/// per member (see `rooms::Pace`).
+pub const DATAGRAM_SEND_BUFFER: usize = 64 * 1024;
+
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
@@ -335,7 +339,7 @@ pub fn transport() -> quinn::TransportConfig {
         .max_concurrent_bidi_streams(4u32.into())
         .max_concurrent_uni_streams(4u32.into())
         .datagram_receive_buffer_size(Some(256 * 1024))
-        .datagram_send_buffer_size(64 * 1024)
+        .datagram_send_buffer_size(DATAGRAM_SEND_BUFFER)
         .congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
     t
 }

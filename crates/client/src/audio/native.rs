@@ -633,10 +633,12 @@ fn encoder_thread(
                 s.snr_db.map_or("-".into(), |v| format!("{v:.0}")),
             );
         }
-        let rx_loss = media.rx_loss_pct.load(Ordering::Relaxed);
-        match enc.process(&pcm, send, rx_loss) {
-            Ok(Some(packet)) => {
-                media.send_frame(packet, &mut sealed);
+        let tuning = media.tuning();
+        enc.set_bitrate(tuning.bitrate);
+        enc.set_packet_frames(tuning.frames as usize);
+        match enc.process(&pcm, send, tuning.loss_pct) {
+            Ok(Some((packet, frames))) => {
+                media.send_frame(packet, frames as u32, &mut sealed);
             }
             Ok(None) => {}
             Err(e) => tracing::warn!("opus encode: {e}"),
