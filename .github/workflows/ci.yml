@@ -3,7 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    # documentation alone does not need the suite
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   workflow_dispatch:
   # release.yml runs the whole suite before building a release
   workflow_call:
@@ -18,6 +21,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  # no debug info in dev and test builds: smaller caches, faster links
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_BACKTRACE: short
 
 jobs:
@@ -43,7 +49,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: scripts/ci-run.sh cargo doc --workspace --no-deps --locked
       - name: Shell scripts
-        run: shellcheck scripts/*.sh
+        run: scripts/ci-run.sh shellcheck scripts/*.sh
       - name: Helm chart
         run: |
           all="web.enabled=true,web.ingress.enabled=true,web.ingress.host=chat.example.org,grafana.dashboards.enabled=true,prometheusRule.enabled=true,networkPolicy.enabled=true,relay.opentelemetry.endpoint=http://otel:4317"
@@ -79,13 +85,14 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-key: test
-      - name: Build (every binary, release)
-        run: scripts/ci-run.sh cargo build --workspace --release --locked --bins
+      # optimized like release, minus LTO (profile.ci in Cargo.toml)
+      - name: Build (every binary)
+        run: scripts/ci-run.sh cargo build --workspace --profile ci --locked --bins
       # unit, integration, regression (wire format, known answers), end to end
-      # (relay + clients over QUIC and over TLS/TCP), all in release like users
+      # (relay + clients over QUIC and over TLS/TCP)
       - name: Tests
         run: >-
-          scripts/ci-run.sh cargo test --workspace --release --locked
+          scripts/ci-run.sh cargo test --workspace --profile ci --locked
           -- --skip voice_over_weak_networks
       # benchmarks: on one reference platform, compared run to run
       - name: Network benchmark (emulated weak links)
@@ -93,14 +100,14 @@ jobs:
         env:
           HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: >-
-          scripts/ci-run.sh cargo test --release --locked -p hearth-client
+          scripts/ci-run.sh cargo test --profile ci --locked -p hearth-client
           --test weak_network -- --nocapture
       - name: CPU benchmarks (voice pipeline, capture chain)
         if: runner.os == 'Linux'
         env:
           HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: >-
-          scripts/ci-run.sh cargo test --release --locked -p hearth-voice -p hearth-dsp
+          scripts/ci-run.sh cargo test --profile ci --locked -p hearth-voice -p hearth-dsp
           --test realtime -- --ignored --nocapture
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Linux'
@@ -160,24 +167,33 @@ jobs:
           path: target/dist
       - name: Unpack the browser build
         run: tar -xzf target/dist/hearth-web-client-*.tar.gz --strip-components=1 -C web
+      # binaries built here with the Rust cache, packaged by the Dockerfile
+      # (BINARIES=prebuilt); the release workflow cross-compiles in Docker
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: images
+      - name: Relay and web server binaries
+        run: |
+          scripts/ci-run.sh cargo build --profile ci --locked -p hearth-server -p hearth-web --features hearth-server/otel
+          mkdir -p dist/linux-amd64
+          cp target/ci/hearth-server target/ci/hearth-web dist/linux-amd64/
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Relay image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: relay
+          build-args: BINARIES=prebuilt
           load: true
           tags: hearth-relay:ci
-          cache-from: type=gha,scope=images
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=images,mode=max' || '' }}
       - name: Web image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: web
+          build-args: BINARIES=prebuilt
           load: true
           tags: hearth-web:ci
-          cache-from: type=gha,scope=images
       - name: Smoke test
         run: scripts/ci-run.sh scripts/image-smoke.sh hearth-relay:ci hearth-web:ci
       - name: Observability stack configuration
