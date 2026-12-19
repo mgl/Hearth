@@ -1,0 +1,203 @@
+# Testing
+
+Every push and pull request runs the whole suite on Linux, Windows and macOS
+([ci.yml](../.github/workflows/ci.yml)). Mutation testing runs on pull
+requests and weekly ([mutants.yml](../.github/workflows/mutants.yml)).
+
+| Kind | What | Where |
+|---|---|---|
+| Unit | Every crate, next to the code | `cargo test --workspace` |
+| End to end, native | A real relay and real clients over local QUIC and TLS/TCP | `crates/client/tests/` |
+| End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
+| Regression | Wire format goldens, cryptographic known answers | `crates/proto/tests/`, `crates/crypto/tests/` |
+| Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates |
+| Mutation | Every surviving mutant is a missing test | `cargo mutants` |
+| Deployment | Container images, Helm chart, alert rules, dashboard | `scripts/image-smoke.sh` |
+
+## Running the tests
+
+```bash
+cargo test --workspace -- --skip voice_over_weak_networks
+```
+
+The weak network benchmark is skipped here because it runs for about a
+minute; see below.
+
+## End to end
+
+`crates/client/tests/e2e.rs` starts a real relay and four clients over local
+QUIC, and covers:
+
+- 1:1 and group messages;
+- offline delivery across a client restart, with persisted state;
+- a 1:1 call with end-to-end encrypted media, and a three-way group call;
+- that a member removed from a group can no longer decrypt.
+
+`crates/client/tests/tcp_fallback.rs` puts the clients behind a forwarder
+that passes only TCP. They must switch to TLS/TCP within 5 s (about 1.5 s in
+practice), then exchange a message and hold a call with media both ways.
+
+`scripts/web-e2e.sh` builds the relay, `hearth-web` and a native peer
+(`crates/client/examples/webpeer.rs`), then drives the browser build in
+Chromium through Playwright (`scripts/web-e2e.cjs`):
+
+- profile creation, adding a contact, messages both ways, reload;
+- a second tab on the same profile is refused;
+- a voice call with the native peer;
+- the settings dialog, device switching, and a simulated unplug and replug
+  of the microphone.
+
+Screenshots and logs go to `target/web-e2e/`, and CI keeps them as an
+artifact. To run it locally:
+
+```bash
+pnpm install
+pnpm exec playwright install --with-deps chromium
+scripts/build-web.sh --dev
+scripts/web-e2e.sh
+```
+
+## Regression
+
+- **Wire format.** `crates/proto/tests/wire_format.rs` encodes every
+  `ClientMsg`, `ServerMsg`, media datagram and TLS/TCP record, and compares
+  the bytes with golden files. Any change to the protocol shows up as a diff.
+- **Cryptography.** `crates/crypto/tests/known_answers.rs` derives hashes,
+  HKDF, padding, identity keys and signatures, X25519, safety numbers, message
+  sealing and media frames from fixed inputs, and compares them with recorded
+  values. Both backends must give the same values: aws-lc-rs on desktop,
+  RustCrypto in the browser. X3DH, the Double Ratchet and Sender Keys are
+  tested end to end by the crate's unit tests.
+
+After an intended change, record the files again and review the diff:
+
+```bash
+HEARTH_BLESS=1 cargo test -p hearth-proto --test wire_format
+HEARTH_BLESS=1 cargo test -p hearth-crypto --test known_answers
+```
+
+## Performance
+
+The benchmarks write JSON results under `HEARTH_BENCH_DIR`.
+`scripts/perf-report.cjs` compares them with
+[perf/baseline.json](../perf/baseline.json) and fails when a hard limit is
+crossed. CI runs them on `ubuntu-latest` and adds the report to the job
+summary.
+
+```bash
+export HEARTH_BENCH_DIR=$PWD/target/perf
+cargo test --release -p hearth-client --test weak_network -- --nocapture
+cargo test --release -p hearth-voice -p hearth-dsp --test realtime -- --ignored --nocapture
+node scripts/perf-report.cjs target/perf
+```
+
+### Weak networks
+
+`crates/client/tests/weak_network.rs` runs a 1:1 call through a real relay.
+The caller's link goes through a userspace network emulator: rate limit with
+a drop-tail queue, delay, jitter, and random and bursty loss. The caller sends
+12 s of encoded synthetic speech with the bitrate and packet length that rate
+adaptation picks, and the callee plays it through the real jitter buffer.
+
+| Scenario | Without adaptation | With adaptation |
+|---|---|---|
+| Clean link | p95 15 ms | p95 15 ms, ramps up to 48 kb/s |
+| 5 % random loss | 94 % delivered, 5.4 % concealed | 94.1 % delivered, 6.1 % concealed |
+| 15 % loss in bursts | 11 % concealed | 10.9 % concealed, 45 frames rebuilt by DRED |
+| Uplink 64 kb/s | 85 % delivered, 1.7 s | 100 % delivered, p50 81 ms, p95 186 ms once settled |
+| Uplink 32 kb/s | 43 % delivered, 2.1 s | 100 % delivered, p50 107 ms, p95 202 ms once settled |
+| Uplink 1 Mb/s, then 40 kb/s | 70 % delivered, 2.1 s | 100 % delivered, p95 93 ms once settled |
+| Callee downlink 32 kb/s | 2.1 s | 100 % delivered, p50 116 ms, p95 197 ms once settled |
+
+- `HEARTH_SCENARIO=<part of a name>` runs only the matching scenarios.
+- `HEARTH_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms packets, which
+  gives the column without adaptation.
+
+### CPU
+
+- `crates/voice/tests/realtime.rs`: Opus encoding, and decoding and mixing of
+  one to four talkers, per 20 ms frame.
+- `crates/dsp/tests/realtime.rs`: the desktop capture chain (AEC3,
+  DeepFilterNet3, AGC2) per 10 ms frame.
+- `crates/dsp/tests/chain.rs` (a normal test): objective checks of echo
+  reduction, noise reduction and level on synthetic speech.
+
+### Browser
+
+`scripts/web-bench.cjs` loads the browser build in Chromium:
+
+- time to the first frame, unthrottled and over a 20 Mb/s, 40 ms link;
+- main thread CPU time for a scripted workload (typing, window resizes).
+
+```bash
+target/debug/hearth-web serve --root web --listen 127.0.0.1:8090 &
+node scripts/web-bench.cjs "http://127.0.0.1:8090/?relay=127.0.0.1:9" target/perf
+```
+
+### Relay load
+
+`crates/client/examples/loadgen.rs` drives a relay with real clients:
+
+- groups of members in voice calls, one talker per group rotating every 5 s;
+- a message about every 3 s from each member.
+
+Use it to check capacity and the Grafana dashboard:
+
+```bash
+cargo run --release -p hearth-client --example loadgen -- 127.0.0.1:7443 20 5 300
+```
+
+The arguments are the relay, the number of groups, the members per group, and
+the duration in seconds.
+
+## Mutation testing
+
+[cargo-mutants](https://mutants.rs) changes the code one mutation at a time:
+it flips an operator, removes a branch, or replaces a function body with a
+default value. Each mutant must make a test fail. A mutant that survives
+points to behaviour no test pins down.
+
+```bash
+cargo install cargo-mutants --locked
+cargo mutants -p hearth-proto
+cargo mutants --in-diff <(git diff main)
+```
+
+The exclusions in [.cargo/mutants.toml](../.cargo/mutants.toml) are:
+
+- the UI, covered by the end-to-end tests;
+- browser-only glue;
+- hardware audio I/O;
+- `Debug` and `Display` implementations.
+
+On pull requests, CI mutates the changed lines. Every week it mutates the
+whole workspace in shards and publishes the surviving mutants in the run
+summary.
+
+## Deployment
+
+`scripts/image-smoke.sh` starts the relay and web images read-only, with every
+capability dropped, and checks:
+
+- that they run as `nonroot`;
+- the relay's TLS handshake;
+- the web server's health check, Brotli encoding, content security policy,
+  injected relay and wasm content type.
+
+CI also runs `helm lint` and renders the chart with default and with all
+options. It validates the alert rules with `promtool` and the Grafana
+dashboard JSON.
+
+## Manual checks
+
+- `cargo run -p hearth-client --example devices -- <relay> <dir>` lists the
+  microphones and speakers, joins a voice channel with real audio, and
+  switches to each device in turn. Watch the links with the platform's tools,
+  such as `pw-link -l` under PipeWire.
+- `cargo run -p hearth-client --example demo -- <relay> <profile-dir> <dir>`
+  fills a profile with contacts, groups and messages from headless peers, then
+  keeps them online. Start the app on that profile to try it, or to take
+  screenshots.
+
+Desktop audio has not been tested on real hardware on every platform; see
+[known limits](security.md#known-limits).
