@@ -81,6 +81,8 @@ pub struct Engine {
     ringing: HashMap<RoomId, (IdentityKey, Instant)>,
     voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
     connected: bool,
+    /// The live session goes over TCP (UDP blocked).
+    over_tcp: bool,
 }
 
 fn clean(s: &str, max: usize, multiline: bool) -> String {
@@ -135,6 +137,7 @@ impl Engine {
             ringing: HashMap::new(),
             voice: HashMap::new(),
             connected: false,
+            over_tcp: false,
         }
     }
 
@@ -387,7 +390,10 @@ impl Engine {
                     reason,
                 }));
             }
-            NetEvent::Rtt(rtt_ms) => self.emit(Event::Connection(ConnState::Connected { rtt_ms })),
+            NetEvent::Rtt(rtt_ms) => self.emit(Event::Connection(ConnState::Connected {
+                rtt_ms,
+                tcp: self.over_tcp,
+            })),
             NetEvent::Pins(pins) => {
                 if self.st.pins(&self.server_key) != pins {
                     self.st.set_pins(&self.server_key, &pins);
@@ -397,8 +403,10 @@ impl Engine {
             NetEvent::Connected {
                 one_time_remaining,
                 has_bundle,
+                tcp,
             } => {
                 self.connected = true;
+                self.over_tcp = tcp;
                 if !has_bundle {
                     // fresh server (or it lost its state): our old one-time keys are gone
                     self.st.prekeys.clear_one_time();

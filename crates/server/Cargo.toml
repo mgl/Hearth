@@ -12,7 +12,8 @@ name = "hearth-server"
 path = "src/main.rs"
 
 [dependencies]
-hearth-proto.workspace = true
+hearth-proto = { workspace = true, features = ["tcp"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 hearth-crypto.workspace = true
 tokio.workspace = true
 quinn.workspace = true

@@ -14,7 +14,7 @@ use tokio::sync::mpsc;
 pub struct Member {
     pub conn_id: u64,
     pub identity: IdentityKey,
-    pub conn: web_transport_quinn::Session,
+    pub conn: crate::wire::Wire,
     pub tx: mpsc::Sender<ServerMsg>,
     pub pace: Pace,
     pub rate: Mutex<DownlinkRate>,
@@ -77,7 +77,7 @@ fn now_ms() -> u64 {
 
 impl Pace {
     /// Whether `len` more bytes fit the member's queue budget.
-    fn admit(&self, conn: &web_transport_quinn::Session, len: usize) -> bool {
+    fn admit(&self, conn: &crate::wire::Wire, len: usize) -> bool {
         let now = now_ms();
         let bytes = self.bytes.fetch_add(len as u64, Ordering::Relaxed) + len as u64;
         let start = self.window_start_ms.load(Ordering::Relaxed);
@@ -97,8 +97,7 @@ impl Pace {
             rate = rate.max(bytes * 1000 / elapsed);
         }
         let budget = (rate * QUEUE_MS / 1000).max(MIN_QUEUE) as usize;
-        let queued =
-            crate::tls::DATAGRAM_SEND_BUFFER.saturating_sub(conn.datagram_send_buffer_space());
+        let queued = conn.queued();
         if queued + len > budget {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return false;

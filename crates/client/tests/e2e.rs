@@ -55,10 +55,12 @@ async fn wait<T>(p: &Peer, what: &str, mut f: impl FnMut(&Event) -> Option<T>) -
 }
 
 async fn connected(p: &Peer) {
-    wait(p, "connection", |e| {
-        matches!(e, Event::Connection(ConnState::Connected { .. })).then_some(())
+    let tcp = wait(p, "connection", |e| match e {
+        Event::Connection(ConnState::Connected { tcp, .. }) => Some(*tcp),
+        _ => None,
     })
     .await;
+    assert!(!tcp, "UDP works here: QUIC, not the TCP fallback");
 }
 
 async fn text(p: &Peer, body: &str) -> MessageView {

@@ -93,9 +93,19 @@ pub enum Command {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ConnState {
-    Connecting { attempt: u32 },
-    Connected { rtt_ms: u32 },
-    Offline { retry_in_ms: u64, reason: String },
+    Connecting {
+        attempt: u32,
+    },
+    /// `tcp`: the network blocks UDP, the relay is reached over TCP (calls
+    /// work, with more latency when the path is lossy).
+    Connected {
+        rtt_ms: u32,
+        tcp: bool,
+    },
+    Offline {
+        retry_in_ms: u64,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -14,6 +14,8 @@ pub mod media;
 #[cfg(feature = "quic")]
 pub mod quic;
 pub mod rate;
+#[cfg(feature = "tcp")]
+pub mod tcp;
 
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;

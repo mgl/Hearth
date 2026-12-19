@@ -3152,6 +3152,7 @@ dependencies = [
  "serde-big-array",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -3212,11 +3213,14 @@ dependencies = [
 name = "hearth-proto"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "libc",
  "postcard",
  "quinn",
  "quinn-proto",
  "serde",
  "serde-big-array",
+ "socket2",
  "thiserror 2.0.21",
  "tokio",
  "web-time",
@@ -3243,6 +3247,7 @@ dependencies = [
  "serde-big-array",
  "time",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
  "web-transport-quinn",
