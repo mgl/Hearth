@@ -80,6 +80,9 @@ pub enum Command {
     LeaveCall,
     SetMuted(bool),
     SetDeafened(bool),
+    /// Microphone processing; applies at once, including to a call in
+    /// progress, and is saved with the profile.
+    SetVoiceSettings(VoiceSettings),
     Shutdown,
 }
 
@@ -154,10 +157,47 @@ pub struct CallView {
     pub audio_error: Option<String>,
 }
 
+/// Microphone processing. On the desktop: AEC3 echo cancellation,
+/// DeepFilterNet3 neural noise suppression and AGC2 gain control; in the
+/// browser, Chromium's equivalents. All on by default; turning one off suits
+/// a headset (echo), music (noise) or a studio microphone (gain).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceSettings {
+    pub echo_cancellation: bool,
+    pub noise_suppression: bool,
+    pub auto_gain: bool,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            echo_cancellation: true,
+            noise_suppression: true,
+            auto_gain: true,
+        }
+    }
+}
+
+impl VoiceSettings {
+    pub fn to_bits(self) -> u8 {
+        self.echo_cancellation as u8
+            | (self.noise_suppression as u8) << 1
+            | (self.auto_gain as u8) << 2
+    }
+    pub fn from_bits(b: u8) -> Self {
+        Self {
+            echo_cancellation: b & 1 != 0,
+            noise_suppression: b & 2 != 0,
+            auto_gain: b & 4 != 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub me: IdentityKey,
     pub display_name: String,
+    pub voice: VoiceSettings,
     pub contacts: Vec<ContactView>,
     pub groups: Vec<GroupView>,
     pub history: Vec<(ConvId, Vec<MessageView>)>,
@@ -190,6 +230,7 @@ pub enum Event {
     Call(Option<CallView>),
     /// Smoothed audio levels 0..1 (`None` = local microphone).
     Levels(Vec<(Option<IdentityKey>, f32)>),
+    VoiceSettings(VoiceSettings),
     Notice(String),
     Error(String),
 }

@@ -8,7 +8,7 @@ use hearth_crypto::media::{MediaReceiver, MediaSender};
 use hearth_proto::IdentityKey;
 use parking_lot::Mutex;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
 pub struct IncomingFrame {
@@ -41,6 +41,8 @@ pub struct MediaShared {
     pub rx_loss_pct: AtomicU32,
     /// Local microphone level (f32 bits).
     pub mic_level: AtomicU32,
+    /// [`crate::api::VoiceSettings`] bits, read by the audio threads.
+    pub voice: AtomicU8,
     net: Mutex<Option<Arc<Net>>>,
 }
 

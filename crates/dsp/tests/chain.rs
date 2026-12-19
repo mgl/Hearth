@@ -48,8 +48,8 @@ fn db(x: &[f32]) -> f32 {
 fn run_denoiser(x: &[f32]) -> Vec<f32> {
     let mut d = Denoiser::new().unwrap();
     let mut out = Vec::with_capacity(x.len());
-    for c in x.chunks_exact(FRAME) {
-        let mut f: [f32; FRAME] = c.try_into().unwrap();
+    for c in x.as_chunks::<FRAME>().0 {
+        let mut f = *c;
         d.process(&mut f).unwrap();
         out.extend_from_slice(&f);
     }
@@ -114,9 +114,14 @@ fn echo_of(far: &[f32]) -> Vec<f32> {
 
 fn run_chain(p: &mut CaptureProcessor, far: &[f32], mic: &[f32]) -> Vec<f32> {
     let mut out = Vec::with_capacity(mic.len());
-    for (f, m) in far.chunks_exact(FRAME).zip(mic.chunks_exact(FRAME)) {
-        p.render(f.try_into().unwrap());
-        let mut frame: [f32; FRAME] = m.try_into().unwrap();
+    for (f, m) in far
+        .as_chunks::<FRAME>()
+        .0
+        .iter()
+        .zip(mic.as_chunks::<FRAME>().0)
+    {
+        p.render(f);
+        let mut frame = *m;
         p.capture(&mut frame, true).unwrap();
         out.extend_from_slice(&frame);
     }
@@ -172,4 +177,38 @@ fn full_chain_runs_in_real_time() {
         rtf < if cfg!(debug_assertions) { 20. } else { 0.5 },
         "rtf {rtf}"
     );
+}
+
+#[test]
+fn settings_change_between_frames() {
+    let n = 48_000 * 2;
+    let w = noise(n, 0.05, 7);
+    let silence = vec![0f32; n];
+    let mut p = CaptureProcessor::new(Settings {
+        echo_cancellation: true,
+        noise_suppression: false,
+        auto_gain: false,
+    });
+    // noise suppression off: the noise goes through
+    let out = run_chain(&mut p, &silence, &w);
+    let passed = db(&out[n / 2..]) - db(&w[n / 2..]);
+    assert!(
+        passed > -3.,
+        "without suppression the noise should pass ({passed:.1} dB)"
+    );
+    // turned on mid-stream: it goes away
+    p.set_settings(Settings {
+        noise_suppression: true,
+        ..p.settings()
+    });
+    let out = run_chain(&mut p, &silence, &w);
+    let removed = db(&w[n / 2..]) - db(&out[n / 2..]);
+    assert!(removed > 25., "noise attenuation {removed:.1} dB");
+    // and off again
+    p.set_settings(Settings {
+        noise_suppression: false,
+        ..p.settings()
+    });
+    let out = run_chain(&mut p, &silence, &w);
+    assert!(db(&out[n / 2..]) - db(&w[n / 2..]) > -3.);
 }

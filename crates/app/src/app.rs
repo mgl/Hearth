@@ -17,6 +17,7 @@ use gpui_component::{
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     notification::Notification,
+    switch::Switch,
     v_flex,
 };
 use gpui_kit_assets::IconName as I;
@@ -26,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 actions!(
     hearth,
-    [Quit, OpenProfile, AddContact, NewGroup, ConversationInfo]
+    [Quit, OpenSettings, AddContact, NewGroup, ConversationInfo]
 );
 
 /// Longest message the composer accepts (the protocol caps payloads anyway).
@@ -47,7 +48,7 @@ pub fn bind_keys(cx: &mut App) {
     }
     cx.bind_keys([
         KeyBinding::new(k!("q"), Quit, None),
-        KeyBinding::new(k!(","), OpenProfile, Some("HearthApp")),
+        KeyBinding::new(k!(","), OpenSettings, Some("HearthApp")),
         KeyBinding::new(k!("n"), AddContact, Some("HearthApp")),
         KeyBinding::new(k!("shift-n"), NewGroup, Some("HearthApp")),
         KeyBinding::new(k!("i"), ConversationInfo, Some("HearthApp")),
@@ -119,8 +120,10 @@ enum Modal {
         group: GroupId,
         name: Entity<InputState>,
     },
-    Profile {
+    Settings {
         name: Entity<InputState>,
+        /// Edited copy, applied on save.
+        voice: VoiceSettings,
     },
     ContactInfo(IdentityKey),
     GroupInfo(GroupId),
@@ -131,7 +134,7 @@ enum ModalKind {
     CreateGroup,
     AddMembers(GroupId),
     AddChannel(GroupId),
-    Profile,
+    Settings,
     ContactInfo(IdentityKey),
     GroupInfo(GroupId),
 }
@@ -141,6 +144,7 @@ pub struct HearthApp {
     me: IdentityKey,
     me_str: SharedString,
     display_name: String,
+    voice: VoiceSettings,
     conn: ConnState,
     contacts: BTreeMap<IdentityKey, ContactView>,
     groups: BTreeMap<GroupId, GroupView>,
@@ -283,6 +287,14 @@ fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
         .child(body)
 }
 
+fn section_title(label: &str, p: Pal) -> Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.muted_fg)
+        .child(label.to_uppercase())
+}
+
 fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
     div()
         .px_3()
@@ -343,6 +355,7 @@ impl HearthApp {
             me,
             client,
             display_name: String::new(),
+            voice: VoiceSettings::default(),
             conn: ConnState::Connecting { attempt: 0 },
             contacts: BTreeMap::new(),
             groups: BTreeMap::new(),
@@ -412,8 +425,9 @@ impl HearthApp {
                 if let Some((_, conv, channel)) = latest {
                     self.select(Some(conv), channel, window, cx);
                 }
+                self.voice = s.voice;
                 if self.display_name.is_empty() {
-                    self.open_modal(ModalKind::Profile, window, cx);
+                    self.open_modal(ModalKind::Settings, window, cx);
                 }
             }
             Event::Connection(c) => self.conn = c,
@@ -515,6 +529,7 @@ impl HearthApp {
                 self.call = c;
             }
             Event::Levels(l) => self.levels.extend(l),
+            Event::VoiceSettings(v) => self.voice = v,
             Event::Notice(s) => window.push_notification(Notification::info(s), cx),
             Event::Error(s) => window.push_notification(Notification::error(s), cx),
         }
@@ -673,10 +688,16 @@ impl HearthApp {
                     Some(name),
                 )
             }
-            ModalKind::Profile => {
+            ModalKind::Settings => {
                 let name =
                     Self::text_input("Votre nom", Some(self.display_name.clone()), window, cx);
-                (Modal::Profile { name: name.clone() }, Some(name))
+                (
+                    Modal::Settings {
+                        name: name.clone(),
+                        voice: self.voice,
+                    },
+                    Some(name),
+                )
             }
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
@@ -768,12 +789,17 @@ impl HearthApp {
                     true
                 }
             }
-            Modal::Profile { name } => {
+            Modal::Settings { name, voice } => {
                 let n = name.read(cx).value().trim().to_string();
                 if n.is_empty() {
                     false
                 } else {
-                    self.client.send(Command::SetDisplayName(n));
+                    if n != self.display_name {
+                        self.client.send(Command::SetDisplayName(n));
+                    }
+                    if *voice != self.voice {
+                        self.client.send(Command::SetVoiceSettings(*voice));
+                    }
                     true
                 }
             }
@@ -814,6 +840,51 @@ impl HearthApp {
             f = f.child(if danger { b.danger() } else { b.primary() });
         }
         f
+    }
+
+    /// One microphone processing option: title, explanation and its switch,
+    /// editing the dialog's copy of the settings.
+    #[allow(clippy::too_many_arguments)]
+    fn voice_switch(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        help: &'static str,
+        on: bool,
+        set: fn(&mut VoiceSettings, bool),
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        h_flex()
+            .gap_4()
+            .items_start()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.fg)
+                            .child(title),
+                    )
+                    .child(div().w_full().text_xs().text_color(p.muted_fg).child(help)),
+            )
+            .child(
+                div().flex_none().pt_0p5().child(
+                    Switch::new(id)
+                        .checked(on)
+                        .accessibility_label(title)
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            if let Some(Modal::Settings { voice, .. }) = this.modal.as_mut() {
+                                set(voice, *checked);
+                            }
+                            cx.notify();
+                        })),
+                ),
+            )
     }
 
     fn build_dialog(
@@ -879,32 +950,76 @@ impl HearthApp {
                     .child(field("Nom du salon", Input::new(&name), p))
                     .footer(self.footer(Some(("Créer", false)), cx))
             }
-            Modal::Profile { name } => {
-                let name = name.clone();
+            Modal::Settings { name, voice } => {
+                let (name, voice) = (name.clone(), *voice);
                 dialog
-                    .title("Profil")
+                    .title("Réglages")
                     .child(
                         v_flex()
-                            .gap_4()
-                            .child(field("Nom affiché", Input::new(&name), p))
-                            .child(field(
-                                "Votre identifiant",
-                                h_flex().gap_2().child(mono_box(self.me_str.clone(), p).flex_1().min_w_0()).child(
-                                    Button::new("copy-me-dlg")
-                                        .icon(I::Copy)
-                                        .outline()
-                                        .tooltip("Copier")
-                                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
-                                ),
-                                p,
-                            ))
+                            .gap_5()
                             .child(
-                                h_flex()
-                                    .gap_2()
-                                    .text_xs()
-                                    .text_color(p.muted_fg)
-                                    .child(icon(I::KeyRound, 14., p.muted_fg))
-                                    .child("Aucun compte : votre clé privée ne quitte jamais cet appareil."),
+                                v_flex()
+                                    .gap_4()
+                                    .child(section_title("Profil", p))
+                                    .child(field("Nom affiché", Input::new(&name), p))
+                                    .child(field(
+                                        "Votre identifiant",
+                                        h_flex().gap_2().child(mono_box(self.me_str.clone(), p).flex_1().min_w_0()).child(
+                                            Button::new("copy-me-dlg")
+                                                .icon(I::Copy)
+                                                .outline()
+                                                .tooltip("Copier")
+                                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
+                                        ),
+                                        p,
+                                    ))
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .text_xs()
+                                            .text_color(p.muted_fg)
+                                            .child(icon(I::KeyRound, 14., p.muted_fg))
+                                            .child("Aucun compte : votre clé privée ne quitte jamais cet appareil."),
+                                    ),
+                            )
+                            .child(div().h_px().bg(p.border))
+                            .child(
+                                v_flex()
+                                    .gap_3()
+                                    .child(section_title("Voix", p))
+                                    .child(self.voice_switch(
+                                        "voice-echo",
+                                        "Annulation d'écho",
+                                        "Retire du micro le son de vos haut-parleurs. Inutile avec un casque.",
+                                        voice.echo_cancellation,
+                                        |v, on| v.echo_cancellation = on,
+                                        p,
+                                        cx,
+                                    ))
+                                    .child(self.voice_switch(
+                                        "voice-noise",
+                                        "Réduction de bruit",
+                                        "Débruitage neuronal : clavier, ventilation, rue. À couper pour partager de la musique.",
+                                        voice.noise_suppression,
+                                        |v, on| v.noise_suppression = on,
+                                        p,
+                                        cx,
+                                    ))
+                                    .child(self.voice_switch(
+                                        "voice-gain",
+                                        "Gain automatique",
+                                        "Garde votre voix à un niveau constant, que vous parliez près ou loin du micro.",
+                                        voice.auto_gain,
+                                        |v, on| v.auto_gain = on,
+                                        p,
+                                        cx,
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(p.muted_fg)
+                                            .child("S'applique aussi à l'appel en cours."),
+                                    ),
                             ),
                     )
                     .footer(self.footer(Some(("Enregistrer", false)), cx))
@@ -1583,9 +1698,9 @@ impl HearthApp {
                     .icon(I::Settings)
                     .ghost()
                     .small()
-                    .tooltip_with_action("Profil", &OpenProfile, Some("HearthApp"))
+                    .tooltip_with_action("Réglages", &OpenSettings, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_modal(ModalKind::Profile, window, cx)
+                        this.open_modal(ModalKind::Settings, window, cx)
                     })),
             )
     }
@@ -1977,8 +2092,8 @@ impl Render for HearthApp {
         h_flex()
             .key_context("HearthApp")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &OpenProfile, window, cx| {
-                this.open_modal(ModalKind::Profile, window, cx)
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+                this.open_modal(ModalKind::Settings, window, cx)
             }))
             .on_action(cx.listener(|this, _: &AddContact, window, cx| {
                 this.open_modal(ModalKind::AddContact, window, cx)

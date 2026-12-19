@@ -11,7 +11,7 @@
 //! woken by the callbacks; the codec work itself is `hearth_voice`, shared
 //! with the browser.
 
-use crate::api::Event;
+use crate::api::{Event, VoiceSettings};
 use crate::engine::Internal;
 use crate::media::MediaShared;
 use anyhow::{Result, anyhow};
@@ -297,15 +297,23 @@ fn read_into(cons: &mut rtrb::Consumer<f32>, out: &mut [f32]) {
     }
 }
 
-/// Microphone processing settings; `HEARTH_ECHO_CANCELLATION=0`,
-/// `HEARTH_NOISE_SUPPRESSION=0` or `HEARTH_AUTO_GAIN=0` turn a stage off.
-fn dsp_settings() -> hearth_dsp::Settings {
-    let on = |k: &str| std::env::var(k).map_or(true, |v| v != "0");
+/// The user's microphone processing settings, as last stored by the engine.
+fn dsp_settings(media: &MediaShared) -> hearth_dsp::Settings {
+    let v = VoiceSettings::from_bits(media.voice.load(Ordering::Relaxed));
     hearth_dsp::Settings {
-        echo_cancellation: on("HEARTH_ECHO_CANCELLATION"),
-        noise_suppression: on("HEARTH_NOISE_SUPPRESSION"),
-        auto_gain: on("HEARTH_AUTO_GAIN"),
+        echo_cancellation: v.echo_cancellation,
+        noise_suppression: v.noise_suppression,
+        auto_gain: v.auto_gain,
     }
+}
+
+fn log_settings(s: hearth_dsp::Settings) {
+    tracing::info!(
+        "audio: echo cancellation {}, noise suppression {}, gain control {}",
+        on_off(s.echo_cancellation),
+        on_off(s.noise_suppression),
+        on_off(s.auto_gain),
+    );
 }
 
 fn encoder_thread(
@@ -328,14 +336,9 @@ fn encoder_thread(
         }
     };
     tracing::info!("audio: {} (DRED, OSCE)", codec::version());
-    let settings = dsp_settings();
+    let settings = dsp_settings(&media);
     let mut dsp = hearth_dsp::CaptureProcessor::new(settings);
-    tracing::info!(
-        "audio: echo cancellation {}, noise suppression {}, gain control {}",
-        on_off(settings.echo_cancellation),
-        on_off(settings.noise_suppression),
-        on_off(settings.auto_gain),
-    );
+    log_settings(settings);
     const SUB: usize = hearth_dsp::FRAME;
     const _: () = assert!(FRAME % SUB == 0);
     let mut far_frame = [0f32; SUB];
@@ -350,6 +353,11 @@ fn encoder_thread(
         read_into(&mut cons, &mut pcm);
         let muted = media.muted.load(Ordering::Relaxed);
         let send = !muted && media.active.load(Ordering::Acquire);
+        let settings = dsp_settings(&media);
+        if settings != dsp.settings() {
+            dsp.set_settings(settings);
+            log_settings(settings);
+        }
         // the reference first (everything played so far), then the microphone,
         // 10 ms at a time
         while far.slots() >= SUB {

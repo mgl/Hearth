@@ -1,10 +1,11 @@
 //! On the page: start the client worker and stand in for the core.
 
 use super::{Slot, audio_host, decode, encode, get, js_err, kind, msg};
+use crate::api::VoiceSettings;
 use crate::{Backend, ClientConfig, ClientHandle, Command, Event, IdentityKey};
 use anyhow::{Result, anyhow};
 use js_sys::{Array, Uint8Array};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use tokio::sync::mpsc;
@@ -23,6 +24,11 @@ pub struct Bridge {
     audio: RefCell<HashMap<u32, audio_host::Live>>,
     /// Calls that ended while their audio was still being set up.
     cancelled: RefCell<HashSet<u32>>,
+    /// Microphone settings, as last reported by the core.
+    voice: Cell<VoiceSettings>,
+    /// Bumped on each settings change, so a slow microphone reopen never
+    /// overrides a later one.
+    mic_generation: Cell<u32>,
     _on_message: Slot<MessageEvent>,
     _on_error: Slot<JsValue>,
 }
@@ -46,6 +52,22 @@ impl Bridge {
         match kind(&data).as_str() {
             "ev" => match decode::<Event>(&get(&data, "b")) {
                 Some(e) => {
+                    match &e {
+                        Event::Ready(s) => {
+                            self.voice.set(s.voice);
+                            tracing::debug!(
+                                "audio: voice settings: echo cancellation {}, noise suppression {}, gain control {}",
+                                s.voice.echo_cancellation,
+                                s.voice.noise_suppression,
+                                s.voice.auto_gain
+                            );
+                        }
+                        Event::VoiceSettings(v) if *v != self.voice.get() => {
+                            self.voice.set(*v);
+                            self.reopen_mics(*v);
+                        }
+                        _ => {}
+                    }
                     let _ = self.events.try_send(e);
                 }
                 None => tracing::warn!("client worker: undecodable event"),
@@ -77,8 +99,42 @@ impl Bridge {
         }
     }
 
+    /// Applies new settings to calls in progress: Chromium fixes its audio
+    /// processing when the microphone is opened, so it is opened again.
+    fn reopen_mics(self: &Rc<Self>, v: VoiceSettings) {
+        let generation = self.mic_generation.get().wrapping_add(1);
+        self.mic_generation.set(generation);
+        let ids: Vec<u32> = self.audio.borrow().keys().copied().collect();
+        for id in ids {
+            let this = self.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let s = match audio_host::open_mic(v).await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::warn!("microphone: {e:#}");
+                        return;
+                    }
+                };
+                let current = this.mic_generation.get() == generation;
+                let mut audio = this.audio.borrow_mut();
+                match audio.get_mut(&id).filter(|_| current) {
+                    Some(live) => match live.replace_mic(s) {
+                        Ok(()) => tracing::info!(
+                            "audio: microphone reopened (echo cancellation {}, noise suppression {}, gain control {})",
+                            v.echo_cancellation,
+                            v.noise_suppression,
+                            v.auto_gain
+                        ),
+                        Err(e) => tracing::warn!("microphone: {e:#}"),
+                    },
+                    None => audio_host::stop_tracks(Some(&s)),
+                }
+            });
+        }
+    }
+
     async fn start_audio(&self, id: u32) {
-        let r = audio_host::start(&self.worker, id).await;
+        let r = audio_host::start(&self.worker, id, self.voice.get()).await;
         if self.cancelled.borrow_mut().remove(&id) {
             return; // call already over: `r` is dropped, devices released
         }
@@ -120,6 +176,8 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
         started: RefCell::new(Some(started_tx)),
         audio: RefCell::new(HashMap::new()),
         cancelled: RefCell::new(HashSet::new()),
+        voice: Cell::new(VoiceSettings::default()),
+        mic_generation: Cell::new(0),
         _on_message: RefCell::new(None),
         _on_error: RefCell::new(None),
     });

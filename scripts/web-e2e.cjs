@@ -1,7 +1,9 @@
 // Browser end-to-end check, driven by scripts/web-e2e.sh.
 // Opens the web build, names the profile, adds the native test peer, sends a
 // message, waits for its echo, reloads (IndexedDB persistence) and checks
-// that a second tab on the same profile is refused. Screenshots go to OUT.
+// that a second tab on the same profile is refused. Then a call: voice both
+// ways, and a voice setting changed mid-call (microphone reopened, setting
+// kept across a reload). Screenshots go to OUT.
 const { chromium } = require('playwright');
 
 (async () => {
@@ -69,14 +71,40 @@ const { chromium } = require('playwright');
   // Voice: call the native peer (it picks up, talks, and decodes us).
   await page.bringToFront();
   await page.mouse.click(1125, 27); // call button in the conversation header
-  await page.waitForTimeout(10000);
+  await page.waitForTimeout(4000);
+  // Settings during the call: turn noise suppression off and save. The page
+  // must reopen the microphone with the new constraints, without a gap in
+  // the call.
+  await page.keyboard.press('Control+Comma');
+  await page.waitForTimeout(1200);
+  await page.mouse.click(795, 448); // "Réduction de bruit" switch
+  await page.waitForTimeout(500);
+  await shot(page, `${out}/web-settings.png`);
+  await page.mouse.click(769, 625); // "Enregistrer"
+  await page.waitForTimeout(6000);
   await shot(page, `${out}/web-call.png`);
   await page.keyboard.press('Escape');
+
+  // the setting is part of the profile: still off after a reload
+  await page.reload();
+  await page.waitForTimeout(6000);
   require('fs').writeFileSync(`${out}/voice.log`, voiceLog.join('\n') + '\n');
   await browser.close();
 
+  const reopened = voiceLog.find((l) => /microphone reopened/.test(l)) || '';
+  if (!/noise suppression false/.test(reopened) || !/echo cancellation true/.test(reopened)) {
+    console.error('settings check failed: microphone not reopened without noise suppression\n' + voiceLog.slice(-8).join('\n'));
+    process.exit(1);
+  }
+  const saved = voiceLog.filter((l) => /voice settings:/.test(l)).pop() || '';
+  if (!/noise suppression false/.test(saved)) {
+    console.error('settings check failed: not kept across a reload: ' + saved);
+    process.exit(1);
+  }
+  console.log('settings: ' + reopened.replace(/^.*audio: /, '') + '; kept after reload');
+
   // the browser must have decoded the peer (a talker with a clear level) and sent
-  const last = voiceLog.filter((l) => /voice: mic/.test(l)).pop() || '';
+  const last = voiceLog.filter((l) => /voice: mic/.test(l)).pop() || ''; // during the call
   const m = /talkers (\d+) \(loudest ([\d.]+) over 1 s\), sent (\d+), received (\d+)/.exec(last);
   if (!m || +m[1] < 1 || +m[2] < 0.05 || +m[3] < 100 || +m[4] < 300) {
     console.error('browser voice check failed: ' + (last || 'no voice stats') + '\n' + voiceLog.slice(-8).join('\n'));
