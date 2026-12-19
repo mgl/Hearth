@@ -330,6 +330,18 @@ pub fn server_config(certs: Arc<Certs>) -> Result<quinn::ServerConfig> {
     Ok(sc)
 }
 
+/// TLS over TCP for native clients whose network blocks UDP: same
+/// certificate (the one they pin), same protocol name.
+pub fn tcp_config(certs: Arc<Certs>) -> Result<rustls::ServerConfig> {
+    let mut tls = rustls::ServerConfig::builder_with_provider(certs.provider.clone())
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_no_client_auth()
+        .with_cert_resolver(certs);
+    tls.alpn_protocols = vec![ALPN.to_vec()];
+    tls.max_early_data_size = 0;
+    Ok(tls)
+}
+
 pub fn transport() -> quinn::TransportConfig {
     let mut t = quinn::TransportConfig::default();
     t.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()))

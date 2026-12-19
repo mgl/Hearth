@@ -1,6 +1,8 @@
-//! Desktop transport: raw QUIC (quinn) with the relay's certificate pinned
-//! (trust on first use), authenticated by a signature bound to the TLS session.
+//! Desktop transport: raw QUIC (quinn), or TLS over TCP when the network
+//! blocks UDP, with the relay's certificate pinned (trust on first use),
+//! authenticated by a signature bound to the TLS session.
 
+use super::link::{NativeLink, NativeRecv, NativeSend};
 use super::{Connected, NetConfig, NetEvent, read_msg, write_msg};
 use anyhow::{Context, Result, anyhow, bail};
 use hearth_proto::*;
@@ -19,17 +21,30 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 use web_transport_quinn::Session;
 
+/// How long QUIC has alone before TCP joins the race (happy eyeballs).
+const TCP_DELAY: Duration = Duration::from_millis(1500);
+/// Without a record from the relay this long, a TCP session is gone (we
+/// ping every 10 s; during calls, every second).
+const TCP_IDLE: Duration = Duration::from_secs(30);
+
 pub struct Connector {
     /// Shared with the TLS verifier: learned on first use, enforced afterwards.
     pins: Arc<Mutex<Vec<[u8; 32]>>>,
     endpoints: HashMap<bool, quinn::Endpoint>,
+    /// QUIC failed and TCP worked last time: race both at once.
+    udp_blocked: bool,
 }
+
+/// A session with its control stream, and the TLS exporter value the hello
+/// signature is bound to.
+type Opened = (NativeLink, NativeSend, NativeRecv, [u8; 32]);
 
 impl Connector {
     pub fn new(cfg: &NetConfig) -> Self {
         Self {
             pins: Arc::new(Mutex::new(cfg.pins.clone())),
             endpoints: HashMap::new(),
+            udp_blocked: false,
         }
     }
 
@@ -37,40 +52,19 @@ impl Connector {
         &mut self,
         cfg: &NetConfig,
         events: &mpsc::UnboundedSender<NetEvent>,
-    ) -> Result<Connected<Session>> {
+    ) -> Result<Connected<NativeLink>> {
         let addr: SocketAddr = tokio::net::lookup_host(&cfg.server)
             .await
             .with_context(|| format!("resolve {}", cfg.server))?
             .next()
             .ok_or_else(|| anyhow!("no address for {}", cfg.server))?;
-        let endpoint = match self.endpoints.get(&addr.is_ipv6()) {
-            Some(e) => e.clone(),
-            None => {
-                let bind: SocketAddr = if addr.is_ipv6() {
-                    "[::]:0".parse()?
-                } else {
-                    "0.0.0.0:0".parse()?
-                };
-                let e = quinn::Endpoint::client(bind)?;
-                self.endpoints.insert(addr.is_ipv6(), e.clone());
-                e
-            }
-        };
         let had_pin = !self.pins.lock().is_empty();
-        let conn = endpoint
-            .connect_with(client_config(self.pins.clone())?, addr, "hearth")?
-            .await
-            .context("connect")?;
+        let (session, mut send, mut recv, binding) = self.open(addr).await?;
         if !had_pin {
             let pins = self.pins.lock().clone();
             let _ = events.send(NetEvent::Pins(pins));
         }
 
-        let mut binding = [0u8; 32];
-        conn.export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, b"")
-            .map_err(|_| anyhow!("exporter"))?;
-        let session = Session::raw(conn);
-        let (mut send, mut recv) = session.open_bi().await?;
         let sig = cfg.identity.sign(&[AUTH_SIGN_CONTEXT, &binding].concat());
         let mut buf = Vec::new();
         write_msg(
@@ -98,9 +92,112 @@ impl Connector {
             other => bail!("unexpected greeting {other:?}"),
         }
     }
+
+    /// QUIC, and TLS/TCP once QUIC has had [`TCP_DELAY`] or failed: the
+    /// first session up wins. A network that blocks UDP costs that delay
+    /// once; the next attempts start both at once.
+    async fn open(&mut self, addr: SocketAddr) -> Result<Opened> {
+        let quic = self.open_quic(addr);
+        let tcp = open_tcp(addr, self.pins.clone());
+        tokio::pin!(quic, tcp);
+        let delay = if self.udp_blocked {
+            Duration::ZERO
+        } else {
+            TCP_DELAY
+        };
+        let quic_error = tokio::select! {
+            r = &mut quic => match r {
+                Ok(o) => return Ok(o),
+                Err(e) => Some(e),
+            },
+            _ = tokio::time::sleep(delay) => None,
+        };
+        let opened = match quic_error {
+            Some(qe) => tcp
+                .await
+                .map_err(|te| anyhow!("quic: {qe:#}; tcp: {te:#}"))?,
+            None => tokio::select! {
+                r = &mut quic => match r {
+                    Ok(o) => o,
+                    Err(qe) => tcp.await.map_err(|te| anyhow!("quic: {qe:#}; tcp: {te:#}"))?,
+                },
+                r = &mut tcp => match r {
+                    Ok(o) => o,
+                    Err(te) => quic.await.map_err(|qe| anyhow!("quic: {qe:#}; tcp: {te:#}"))?,
+                },
+            },
+        };
+        let over_tcp = matches!(opened.0, NativeLink::Tcp(_));
+        if over_tcp != self.udp_blocked {
+            if over_tcp {
+                tracing::info!("net: no answer over UDP, connected over TCP");
+            }
+            self.udp_blocked = over_tcp;
+        }
+        Ok(opened)
+    }
+
+    fn open_quic(&mut self, addr: SocketAddr) -> impl Future<Output = Result<Opened>> + use<> {
+        let endpoint = match self.endpoints.get(&addr.is_ipv6()) {
+            Some(e) => Ok(e.clone()),
+            None => {
+                let bind: SocketAddr = if addr.is_ipv6() {
+                    "[::]:0".parse().unwrap()
+                } else {
+                    "0.0.0.0:0".parse().unwrap()
+                };
+                quinn::Endpoint::client(bind).inspect(|e| {
+                    self.endpoints.insert(addr.is_ipv6(), e.clone());
+                })
+            }
+        };
+        let config = quic_config(self.pins.clone());
+        async move {
+            let conn = endpoint?
+                .connect_with(config?, addr, "hearth")?
+                .await
+                .context("connect")?;
+            let mut binding = [0u8; 32];
+            conn.export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, b"")
+                .map_err(|_| anyhow!("exporter"))?;
+            let session = Session::raw(conn);
+            let (send, recv) = session.open_bi().await?;
+            Ok((
+                NativeLink::Quic(Box::new(session)),
+                NativeSend::Quic(send),
+                NativeRecv::Quic(recv),
+                binding,
+            ))
+        }
+    }
 }
 
-fn client_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<quinn::ClientConfig> {
+async fn open_tcp(addr: SocketAddr, pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<Opened> {
+    let stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .context("tcp connect")?;
+    hearth_proto::tcp::tune(&stream);
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config(pins)?));
+    let tls = connector
+        .connect(ServerName::try_from("hearth")?, stream)
+        .await
+        .context("tls")?;
+    let mut binding = [0u8; 32];
+    tls.get_ref()
+        .1
+        .export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, Some(b""))
+        .map_err(|_| anyhow!("exporter"))?;
+    let (session, send, recv) = hearth_proto::tcp::start(tls, DATAGRAM_SEND_BUFFER, TCP_IDLE);
+    Ok((
+        NativeLink::Tcp(session),
+        NativeSend::Tcp(send),
+        NativeRecv::Tcp(recv),
+        binding,
+    ))
+}
+
+/// TLS 1.3 with the relay's certificate pinned (trust on first use).
+fn tls_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<rustls::ClientConfig> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = Arc::new(PinVerifier {
         pins,
@@ -113,7 +210,11 @@ fn client_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<quinn::ClientConfig>
         .with_no_client_auth();
     tls.alpn_protocols = vec![ALPN.to_vec()];
     tls.enable_early_data = false;
-    let qc = quinn::crypto::rustls::QuicClientConfig::try_from(tls)?;
+    Ok(tls)
+}
+
+fn quic_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<quinn::ClientConfig> {
+    let qc = quinn::crypto::rustls::QuicClientConfig::try_from(tls_config(pins)?)?;
     let mut cc = quinn::ClientConfig::new(Arc::new(qc));
     let mut t = quinn::TransportConfig::default();
     t.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()))

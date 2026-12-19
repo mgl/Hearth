@@ -10,6 +10,7 @@ mod limits;
 mod rooms;
 mod store;
 mod tls;
+mod wire;
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -50,7 +51,7 @@ impl Default for Config {
 pub(crate) struct Online {
     pub conn_id: u64,
     pub tx: mpsc::Sender<hearth_proto::ServerMsg>,
-    pub conn: web_transport_quinn::Session,
+    pub conn: wire::Wire,
 }
 
 pub(crate) struct Shared {
@@ -159,6 +160,49 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                 shared.rooms.adapt_rates();
             }
         }));
+    }
+    // the same service over TLS/TCP, on the same port, for clients whose
+    // network blocks UDP
+    match tokio::net::TcpListener::bind(addr).await {
+        Ok(listener) => {
+            let acceptor =
+                tokio_rustls::TlsAcceptor::from(Arc::new(tls::tcp_config(shared.certs.clone())?));
+            let shared = shared.clone();
+            let sem = Arc::new(Semaphore::new(config.max_connections));
+            tasks.push(tokio::spawn(async move {
+                loop {
+                    let (stream, remote) = match listener.accept().await {
+                        Ok(a) => a,
+                        Err(_) => {
+                            // out of descriptors or the like: do not spin
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            continue;
+                        }
+                    };
+                    let Ok(permit) = sem.clone().try_acquire_owned() else {
+                        continue;
+                    };
+                    let ip = remote.ip();
+                    if !conn::ip_admit(&shared, ip) {
+                        continue;
+                    }
+                    hearth_proto::tcp::tune(&stream);
+                    let (shared, acceptor) = (shared.clone(), acceptor.clone());
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        let tls =
+                            tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream))
+                                .await;
+                        match tls {
+                            Ok(Ok(tls)) => conn::handle_tcp(shared.clone(), tls, remote).await,
+                            _ => tracing::debug!(%remote, "tcp: tls handshake failed"),
+                        }
+                        conn::ip_release(&shared, ip);
+                    });
+                }
+            }));
+        }
+        Err(e) => tracing::warn!("tcp fallback disabled, cannot listen on {addr}: {e}"),
     }
     // maintenance: expiry + periodic persistence
     {

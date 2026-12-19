@@ -8,7 +8,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[derive(Parser)]
 #[command(version)]
 struct Args {
-    /// UDP address to listen on (QUIC).
+    /// Address to listen on: UDP for QUIC, and TCP on the same port for
+    /// clients whose network blocks UDP.
     #[arg(long, default_value = "0.0.0.0:7443", env = "HEARTH_LISTEN")]
     listen: std::net::SocketAddr,
     /// Directory for the TLS identity and persisted queues.

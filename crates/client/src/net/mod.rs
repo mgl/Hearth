@@ -39,6 +39,7 @@ pub enum NetEvent {
     Connected {
         one_time_remaining: u32,
         has_bundle: bool,
+        tcp: bool,
     },
     Offline {
         retry_in_ms: u64,
@@ -323,6 +324,7 @@ async fn drive<S: Link>(
     let _ = events.send(NetEvent::Connected {
         one_time_remaining,
         has_bundle,
+        tcp: session.over_tcp(),
     });
 
     let mut scratch = Vec::with_capacity(8192);

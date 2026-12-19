@@ -1803,7 +1803,13 @@ impl HearthApp {
 
     fn render_user_panel(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let (color, status) = match &self.conn {
-            ConnState::Connected { rtt_ms } => (p.success, format!("En ligne · {rtt_ms} ms")),
+            ConnState::Connected { rtt_ms, tcp: false } => {
+                (p.success, format!("En ligne · {rtt_ms} ms"))
+            }
+            // UDP blocked: it works, but say why calls may lag
+            ConnState::Connected { rtt_ms, tcp: true } => {
+                (p.success, format!("En ligne · {rtt_ms} ms · TCP"))
+            }
             ConnState::Connecting { .. } => (p.warning, "Connexion…".to_string()),
             ConnState::Offline { retry_in_ms, .. } => (
                 p.danger,

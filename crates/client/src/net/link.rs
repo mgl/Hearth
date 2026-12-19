@@ -26,6 +26,10 @@ pub trait Link: Clone + MaybeSend + MaybeSync + 'static {
     fn send_datagram(&self, d: Bytes) -> bool;
     fn recv_datagram(&self) -> impl Future<Output = Result<Bytes>> + MaybeSend;
     fn close(&self, code: u32, reason: &str);
+    /// The fallback for networks that block UDP.
+    fn over_tcp(&self) -> bool {
+        false
+    }
     /// Nothing known by default (the browser exposes no path statistics; it
     /// bounds its datagram queue itself, see `wt.rs`).
     fn path(&self) -> PathStats {
@@ -43,25 +47,73 @@ pub trait ByteSource: MaybeSend {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod quic {
+pub use native::{NativeLink, NativeRecv, NativeSend};
+
+/// Desktop: raw QUIC, or the same protocol over TLS/TCP when the network
+/// blocks UDP ([`hearth_proto::tcp`]).
+#[cfg(not(target_arch = "wasm32"))]
+mod native {
     use super::*;
+    use hearth_proto::tcp::{ControlRecv, ControlSend, TcpSession};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use web_transport_quinn::{RecvStream, SendStream, Session};
 
-    impl Link for Session {
-        type Send = SendStream;
-        type Recv = RecvStream;
+    #[derive(Clone)]
+    pub enum NativeLink {
+        Quic(Box<Session>),
+        Tcp(TcpSession),
+    }
+
+    pub enum NativeSend {
+        Quic(SendStream),
+        Tcp(ControlSend),
+    }
+
+    pub enum NativeRecv {
+        Quic(RecvStream),
+        Tcp(ControlRecv),
+    }
+
+    impl Link for NativeLink {
+        type Send = NativeSend;
+        type Recv = NativeRecv;
 
         fn send_datagram(&self, d: Bytes) -> bool {
-            Session::send_datagram(self, d).is_ok()
+            match self {
+                NativeLink::Quic(s) => s.send_datagram(d).is_ok(),
+                NativeLink::Tcp(s) => s.send_datagram(d),
+            }
         }
         async fn recv_datagram(&self) -> Result<Bytes> {
-            Ok(self.read_datagram().await?)
+            match self {
+                NativeLink::Quic(s) => Ok(s.read_datagram().await?),
+                NativeLink::Tcp(s) => s
+                    .recv_datagram()
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("connection closed")),
+            }
         }
         fn close(&self, code: u32, reason: &str) {
-            Session::close(self, code, reason.as_bytes())
+            match self {
+                NativeLink::Quic(s) => s.close(code, reason.as_bytes()),
+                NativeLink::Tcp(s) => s.close(code, reason.as_bytes()),
+            }
+        }
+        fn over_tcp(&self) -> bool {
+            matches!(self, NativeLink::Tcp(_))
         }
         fn path(&self) -> PathStats {
-            let c: &quinn::Connection = self;
+            let c: &quinn::Connection = match self {
+                NativeLink::Quic(s) => s,
+                // TCP hides its path: the RTT comes from pings, like in the
+                // browser
+                NativeLink::Tcp(s) => {
+                    return PathStats {
+                        queued: s.queued(),
+                        ..PathStats::default()
+                    };
+                }
+            };
             let p = c.stats().path;
             let probe = hearth_proto::quic::probe(c);
             PathStats {
@@ -78,15 +130,24 @@ mod quic {
         }
     }
 
-    impl ByteSink for SendStream {
+    impl ByteSink for NativeSend {
         async fn write_all(&mut self, buf: &[u8]) -> Result<()> {
-            Ok(SendStream::write_all(self, buf).await?)
+            match self {
+                NativeSend::Quic(s) => Ok(SendStream::write_all(s, buf).await?),
+                NativeSend::Tcp(s) => Ok(AsyncWriteExt::write_all(s, buf).await?),
+            }
         }
     }
 
-    impl ByteSource for RecvStream {
+    impl ByteSource for NativeRecv {
         async fn read(&mut self, buf: &mut [u8]) -> Result<Option<usize>> {
-            Ok(RecvStream::read(self, buf).await?)
+            match self {
+                NativeRecv::Quic(s) => Ok(RecvStream::read(s, buf).await?),
+                NativeRecv::Tcp(s) => match AsyncReadExt::read(s, buf).await? {
+                    0 if !buf.is_empty() => Ok(None),
+                    n => Ok(Some(n)),
+                },
+            }
         }
     }
 }

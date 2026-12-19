@@ -3,6 +3,7 @@
 use crate::limits::*;
 use crate::rooms::{Member, Room};
 use crate::store::{OTK_LOW_WATERMARK, StoredBundle};
+use crate::wire::Wire;
 use crate::{Online, Shared};
 use hearth_crypto::identity::{verify, verify_identity_x};
 use hearth_proto::frame::{read_frame, write_frame};
@@ -12,10 +13,13 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
-use web_transport_quinn::{RecvStream, SendStream, Session};
+use web_transport_quinn::Session;
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// A TCP client silent this long is gone (it pings every 10 s).
+const TCP_IDLE: Duration = Duration::from_secs(30);
 
 pub fn ip_admit(shared: &Shared, ip: IpAddr) -> bool {
     let mut m = shared.per_ip.lock();
@@ -58,13 +62,57 @@ pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection) {
             }
         }
     } else {
-        Session::raw(conn)
+        Session::raw(conn.clone())
     };
-    match run(shared, session.clone(), web).await {
+    // native clients bind their signature to the TLS session
+    let binding = if web { None } else { exporter(&conn) };
+    let streams = tokio::time::timeout(HELLO_TIMEOUT, session.accept_bi()).await;
+    let Ok(Ok((send, recv))) = streams else {
+        session.close(1, b"no control stream");
+        return;
+    };
+    let wire = Wire::Quic(Box::new(session));
+    match run(shared, wire.clone(), send, recv, web, binding).await {
         Ok(()) => tracing::debug!(%remote, "connection closed"),
         Err(e) => {
             tracing::debug!(%remote, "connection error: {e:#}");
-            session.close(1, b"protocol error");
+            wire.close(1, b"protocol error");
+        }
+    }
+}
+
+fn exporter(conn: &quinn::Connection) -> Option<[u8; 32]> {
+    let mut binding = [0u8; 32];
+    conn.export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, b"")
+        .ok()?;
+    Some(binding)
+}
+
+/// A native client whose network blocks UDP: the same protocol over one
+/// TLS/TCP stream ([`hearth_proto::tcp`]).
+pub async fn handle_tcp(
+    shared: Arc<Shared>,
+    tls: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+    remote: std::net::SocketAddr,
+) {
+    let (_, session) = tls.get_ref();
+    if session.alpn_protocol() != Some(ALPN) {
+        tracing::debug!(%remote, "tcp: unexpected protocol");
+        return;
+    }
+    let mut binding = [0u8; 32];
+    let binding = session
+        .export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, Some(b""))
+        .ok()
+        .copied();
+    let (session, send, recv) =
+        hearth_proto::tcp::start(tls, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE);
+    let wire = Wire::Tcp(session);
+    match run(shared, wire.clone(), send, recv, false, binding).await {
+        Ok(()) => tracing::debug!(%remote, "tcp connection closed"),
+        Err(e) => {
+            tracing::debug!(%remote, "tcp connection error: {e:#}");
+            wire.close(1, b"protocol error");
         }
     }
 }
@@ -80,25 +128,21 @@ async fn accept_web(conn: quinn::Connection) -> anyhow::Result<Session> {
     Ok(request.ok().await?)
 }
 
-fn verify_hello(conn: &quinn::Connection, identity: &IdentityKey, sig: &[u8; 64]) -> bool {
-    let mut binding = [0u8; 32];
-    if conn
-        .export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, b"")
-        .is_err()
-    {
+fn verify_hello(binding: Option<[u8; 32]>, identity: &IdentityKey, sig: &[u8; 64]) -> bool {
+    let Some(binding) = binding else {
         return false;
-    }
+    };
     verify(identity, &[AUTH_SIGN_CONTEXT, &binding].concat(), sig).is_ok()
 }
 
 /// Authenticate the connection: TLS-exporter-bound signature for native clients,
 /// nonce challenge bound to the relay's certificate or name for browsers.
-async fn authenticate(
+async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
     shared: &Shared,
-    conn: &Session,
+    binding: Option<[u8; 32]>,
     web: bool,
-    send: &mut SendStream,
-    recv: &mut RecvStream,
+    send: &mut W,
+    recv: &mut R,
     scratch: &mut Vec<u8>,
 ) -> anyhow::Result<IdentityKey> {
     let mut first: Option<ClientMsg> = read_frame(recv, scratch).await?;
@@ -119,7 +163,7 @@ async fn authenticate(
             }),
             false,
             _,
-        ) => (version, identity, verify_hello(conn, &identity, &sig)),
+        ) => (version, identity, verify_hello(binding, &identity, &sig)),
         (
             Some(ClientMsg::WebHello {
                 version,
@@ -161,12 +205,22 @@ async fn authenticate(
     Ok(identity)
 }
 
-async fn run(shared: Arc<Shared>, conn: Session, web: bool) -> anyhow::Result<()> {
-    let (mut send, mut recv) = tokio::time::timeout(HELLO_TIMEOUT, conn.accept_bi()).await??;
+async fn run<W, R>(
+    shared: Arc<Shared>,
+    conn: Wire,
+    mut send: W,
+    mut recv: R,
+    web: bool,
+    binding: Option<[u8; 32]>,
+) -> anyhow::Result<()>
+where
+    W: AsyncWrite + Unpin + Send + 'static,
+    R: AsyncRead + Unpin + Send,
+{
     let mut scratch = Vec::new();
     let identity = tokio::time::timeout(
         HELLO_TIMEOUT,
-        authenticate(&shared, &conn, web, &mut send, &mut recv, &mut scratch),
+        authenticate(&shared, binding, web, &mut send, &mut recv, &mut scratch),
     )
     .await??;
 
@@ -180,7 +234,7 @@ async fn run(shared: Arc<Shared>, conn: Session, web: bool) -> anyhow::Result<()
                 break;
             }
         }
-        let _ = send.finish();
+        let _ = send.shutdown().await;
     });
 
     // register (replacing any previous connection of the same identity)
@@ -233,7 +287,7 @@ async fn run(shared: Arc<Shared>, conn: Session, web: bool) -> anyhow::Result<()
         let room = room.clone();
         tokio::spawn(async move {
             let mut bucket = TokenBucket::new(DATAGRAM_RATE.0, DATAGRAM_RATE.1);
-            while let Ok(d) = conn.read_datagram().await {
+            while let Some(d) = conn.read_datagram().await {
                 if d.len() > media::MAX_MEDIA_PACKET || !bucket.take(1.0) {
                     continue;
                 }
@@ -263,13 +317,13 @@ async fn run(shared: Arc<Shared>, conn: Session, web: bool) -> anyhow::Result<()
     result
 }
 
-async fn control_loop(
+async fn control_loop<R: AsyncRead + Unpin>(
     shared: &Arc<Shared>,
-    conn: &Session,
+    conn: &Wire,
     me: IdentityKey,
     conn_id: u64,
     tx: &mpsc::Sender<ServerMsg>,
-    recv: &mut RecvStream,
+    recv: &mut R,
     room: &Arc<Mutex<Option<Arc<Room>>>>,
 ) -> anyhow::Result<()> {
     let mut frames = TokenBucket::new(CONTROL_RATE.0, CONTROL_RATE.1);
