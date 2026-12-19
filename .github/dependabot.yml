@@ -1,11 +1,59 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
-
+# Dependency updates, weekly, grouped so that minor and patch bumps of an
+# ecosystem arrive as one pull request (major bumps come one by one).
+# A new release waits a few days before it is proposed, so a compromised or
+# broken release is usually yanked before it reaches us. Every update goes
+# through CI, cargo-deny included.
+#
+# Not covered on purpose: the Rust toolchain (rust-toolchain.toml and the
+# Dockerfile's RUST_VERSION move together, by hand). The wasm-bindgen CLI
+# follows the crate in Cargo.lock by itself (.github/actions/setup).
 version: 2
 updates:
-  - package-ecosystem: "cargo" # See documentation for possible values
-    directory: "/" # Location of package manifests
+  - package-ecosystem: cargo
+    directory: /
     schedule:
-      interval: "weekly"
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      cargo:
+        update-types: [minor, patch]
+
+  # actions are pinned by commit SHA; Dependabot updates the SHA and the
+  # version comment, in the workflows and in the composite setup action
+  - package-ecosystem: github-actions
+    directories: [/, /.github/actions/setup]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  # Playwright, for the browser tests and benchmarks
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+
+  # base images of the relay and web images (distroless, pinned by digest)
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+
+  # OpenTelemetry Collector, Prometheus and Grafana of the Compose stack
+  - package-ecosystem: docker-compose
+    directory: /deploy/compose
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      observability:
+        update-types: [minor, patch]
