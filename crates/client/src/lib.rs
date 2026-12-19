@@ -188,6 +188,16 @@ fn assemble(
 #[cfg(not(target_arch = "wasm32"))]
 pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    // prepare the noise suppression networks now, so answering a call does
+    // not wait for them
+    #[cfg(native_audio)]
+    let _ = std::thread::Builder::new()
+        .name("hearth-dsp-load".into())
+        .spawn(|| {
+            if let Err(e) = hearth_dsp::preload() {
+                tracing::warn!("noise suppression unavailable: {e:#}");
+            }
+        });
     let (storage, st) = store::Storage::open(
         &cfg.data_dir,
         cfg.passphrase.as_deref(),

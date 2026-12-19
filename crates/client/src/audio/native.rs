@@ -1,5 +1,10 @@
-//! Desktop audio I/O: capture -> encoder thread -> seal -> QUIC datagram, and
+//! Desktop audio I/O: capture -> encoder thread (echo cancellation, neural
+//! noise suppression, gain control, Opus) -> seal -> QUIC datagram, and
 //! datagram -> open -> mixer thread (jitter buffer, loss recovery) -> playback.
+//!
+//! The mixer also hands every frame it plays to the encoder thread (a third
+//! SPSC ring): that is the echo canceller's reference, the exact signal sent
+//! to the speakers, with no loopback capture or OS processing involved.
 //!
 //! The cpal device callbacks only touch wait-free SPSC ring buffers (`rtrb`),
 //! never locks or allocations. Encoding and mixing run on dedicated threads
@@ -16,7 +21,7 @@ use hearth_proto::IdentityKey;
 use hearth_voice::pipeline::{Mixer, VoiceEncoder, desktop_complexity};
 use hearth_voice::{FRAME, RATE, codec};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -198,18 +203,21 @@ impl AudioEngine {
         let stop = Arc::new(AtomicBool::new(false));
         let (cap_prod, cap_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
         let (out_prod, out_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
+        // echo reference: what the mixer plays, for the encoder thread
+        let (far_prod, far_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 2);
+        let queued_ms = Arc::new(AtomicU32::new(0));
 
         let enc = {
-            let (media, stop) = (media.clone(), stop.clone());
+            let (media, stop, queued_ms) = (media.clone(), stop.clone(), queued_ms.clone());
             std::thread::Builder::new()
                 .name("hearth-audio-enc".into())
-                .spawn(move || encoder_thread(media, stop, cap_cons))?
+                .spawn(move || encoder_thread(media, stop, cap_cons, far_cons, queued_ms))?
         };
         let mix = {
             let (media, stop, events) = (media.clone(), stop.clone(), events.clone());
             std::thread::Builder::new()
                 .name("hearth-audio-mix".into())
-                .spawn(move || mixer_thread(media, stop, out_prod, events))?
+                .spawn(move || mixer_thread(media, stop, out_prod, far_prod, queued_ms, events))?
         };
         *media.mixer_thread.lock() = Some(mix.thread().clone());
 
@@ -279,7 +287,34 @@ impl AudioEngine {
     }
 }
 
-fn encoder_thread(media: Arc<MediaShared>, stop: Arc<AtomicBool>, mut cons: rtrb::Consumer<f32>) {
+/// Read exactly `out.len()` samples from a ring that holds at least that many.
+fn read_into(cons: &mut rtrb::Consumer<f32>, out: &mut [f32]) {
+    if let Ok(chunk) = cons.read_chunk(out.len()) {
+        let (a, b) = chunk.as_slices();
+        out[..a.len()].copy_from_slice(a);
+        out[a.len()..].copy_from_slice(b);
+        chunk.commit_all();
+    }
+}
+
+/// Microphone processing settings; `HEARTH_ECHO_CANCELLATION=0`,
+/// `HEARTH_NOISE_SUPPRESSION=0` or `HEARTH_AUTO_GAIN=0` turn a stage off.
+fn dsp_settings() -> hearth_dsp::Settings {
+    let on = |k: &str| std::env::var(k).map_or(true, |v| v != "0");
+    hearth_dsp::Settings {
+        echo_cancellation: on("HEARTH_ECHO_CANCELLATION"),
+        noise_suppression: on("HEARTH_NOISE_SUPPRESSION"),
+        auto_gain: on("HEARTH_AUTO_GAIN"),
+    }
+}
+
+fn encoder_thread(
+    media: Arc<MediaShared>,
+    stop: Arc<AtomicBool>,
+    mut cons: rtrb::Consumer<f32>,
+    mut far: rtrb::Consumer<f32>,
+    queued_ms: Arc<AtomicU32>,
+) {
     let mut enc = match VoiceEncoder::new() {
         Ok((e, refused)) => {
             for (req, e) in refused {
@@ -293,6 +328,18 @@ fn encoder_thread(media: Arc<MediaShared>, stop: Arc<AtomicBool>, mut cons: rtrb
         }
     };
     tracing::info!("audio: {} (DRED, OSCE)", codec::version());
+    let settings = dsp_settings();
+    let mut dsp = hearth_dsp::CaptureProcessor::new(settings);
+    tracing::info!(
+        "audio: echo cancellation {}, noise suppression {}, gain control {}",
+        on_off(settings.echo_cancellation),
+        on_off(settings.noise_suppression),
+        on_off(settings.auto_gain),
+    );
+    const SUB: usize = hearth_dsp::FRAME;
+    const _: () = assert!(FRAME % SUB == 0);
+    let mut far_frame = [0f32; SUB];
+    let mut last_stats = Instant::now();
     let mut pcm = [0f32; FRAME];
     let mut sealed = Vec::with_capacity(1500);
     while !stop.load(Ordering::Acquire) {
@@ -300,15 +347,33 @@ fn encoder_thread(media: Arc<MediaShared>, stop: Arc<AtomicBool>, mut cons: rtrb
             std::thread::park_timeout(Duration::from_millis(20));
             continue;
         }
-        let Ok(chunk) = cons.read_chunk(FRAME) else {
-            continue;
-        };
-        let (a, b) = chunk.as_slices();
-        pcm[..a.len()].copy_from_slice(a);
-        pcm[a.len()..].copy_from_slice(b);
-        chunk.commit_all();
+        read_into(&mut cons, &mut pcm);
         let muted = media.muted.load(Ordering::Relaxed);
         let send = !muted && media.active.load(Ordering::Acquire);
+        // the reference first (everything played so far), then the microphone,
+        // 10 ms at a time
+        while far.slots() >= SUB {
+            read_into(&mut far, &mut far_frame);
+            dsp.render(&far_frame);
+        }
+        // reference -> speaker: the playout queue, plus device and capture
+        // buffering; AEC3 refines this itself
+        dsp.set_delay_ms(queued_ms.load(Ordering::Relaxed) as i32 + 30);
+        for sub in pcm.as_chunks_mut::<SUB>().0 {
+            if let Err(e) = dsp.capture(sub, send) {
+                tracing::warn!("voice processing: {e:#}");
+            }
+        }
+        if last_stats.elapsed() > Duration::from_secs(5) && send {
+            last_stats = Instant::now();
+            let s = dsp.stats();
+            tracing::debug!(
+                "voice processing: echo removed {} dB (delay {} ms), speech/noise {} dB",
+                s.erle_db.map_or("-".into(), |v| format!("{v:.0}")),
+                s.echo_delay_ms.map_or("-".into(), |v| v.to_string()),
+                s.snr_db.map_or("-".into(), |v| format!("{v:.0}")),
+            );
+        }
         let rx_loss = media.rx_loss_pct.load(Ordering::Relaxed);
         match enc.process(&pcm, send, rx_loss) {
             Ok(Some(packet)) => {
@@ -322,10 +387,16 @@ fn encoder_thread(media: Arc<MediaShared>, stop: Arc<AtomicBool>, mut cons: rtrb
     }
 }
 
+fn on_off(b: bool) -> &'static str {
+    if b { "on" } else { "off" }
+}
+
 fn mixer_thread(
     media: Arc<MediaShared>,
     stop: Arc<AtomicBool>,
     mut prod: rtrb::Producer<f32>,
+    mut far: rtrb::Producer<f32>,
+    queued_ms: Arc<AtomicU32>,
     events: async_channel::Sender<Event>,
 ) {
     let mut mixer = match Mixer::<IdentityKey>::new(desktop_complexity) {
@@ -358,6 +429,16 @@ fn mixer_thread(
                 // SAFETY: every slot of the chunk was written just above.
                 unsafe { chunk.commit_all() };
             }
+            // the echo canceller's reference (dropped if the encoder stalls)
+            if let Ok(mut chunk) = far.write_chunk_uninit(FRAME) {
+                let (a, b) = chunk.as_mut_slices();
+                for (dst, src) in a.iter_mut().chain(b.iter_mut()).zip(mix.iter()) {
+                    dst.write(*src);
+                }
+                // SAFETY: every slot of the chunk was written just above.
+                unsafe { chunk.commit_all() };
+            }
+            queued_ms.store((queued * 1000 / RATE as usize) as u32, Ordering::Relaxed);
             continue;
         }
         if last_loss_report.elapsed() > Duration::from_millis(500) {
