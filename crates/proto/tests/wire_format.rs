@@ -1,0 +1,342 @@
+//! Wire-format regression tests: every message, as bytes, pinned in
+//! `tests/golden/wire.txt`. A change to a message's encoding breaks clients
+//! and relays of other versions, so it must be deliberate: bump
+//! `PROTOCOL_VERSION` (or add variants at the end of an enum only), then
+//! re-record with `HEARTH_BLESS=1 cargo test -p hearth-proto --test wire_format`.
+
+use hearth_proto::media::{MediaHeader, sender_tag, stamp, unstamp};
+use hearth_proto::*;
+use std::fmt::Write;
+
+fn key(b: u8) -> [u8; 32] {
+    std::array::from_fn(|i| b.wrapping_add(i as u8))
+}
+
+fn sig(b: u8) -> [u8; 64] {
+    std::array::from_fn(|i| b.wrapping_mul(3).wrapping_add(i as u8))
+}
+
+fn bundle() -> PrekeyBundle {
+    PrekeyBundle {
+        identity: key(1),
+        identity_x: key(2),
+        identity_x_sig: sig(3),
+        signed_prekey: SignedPrekey {
+            id: 7,
+            key: key(4),
+            sig: sig(5),
+        },
+        one_time: Some(OneTimePrekey {
+            id: 300,
+            key: key(6),
+        }),
+    }
+}
+
+fn client_messages() -> Vec<(&'static str, ClientMsg)> {
+    vec![
+        (
+            "client.hello",
+            ClientMsg::Hello {
+                version: PROTOCOL_VERSION,
+                identity: key(1),
+                sig: sig(2),
+            },
+        ),
+        (
+            "client.publish_bundle",
+            ClientMsg::PublishBundle {
+                identity_x: key(2),
+                identity_x_sig: sig(3),
+                signed_prekey: SignedPrekey {
+                    id: 1,
+                    key: key(4),
+                    sig: sig(5),
+                },
+            },
+        ),
+        (
+            "client.upload_one_time",
+            ClientMsg::UploadOneTime {
+                keys: vec![
+                    OneTimePrekey { id: 1, key: key(6) },
+                    OneTimePrekey {
+                        id: 70000,
+                        key: key(7),
+                    },
+                ],
+            },
+        ),
+        (
+            "client.fetch_bundle",
+            ClientMsg::FetchBundle {
+                req: 42,
+                identity: key(8),
+            },
+        ),
+        (
+            "client.send",
+            ClientMsg::Send {
+                req: 43,
+                to: vec![key(9), key(10)],
+                payload: b"opaque ciphertext".to_vec(),
+            },
+        ),
+        (
+            "client.ack",
+            ClientMsg::Ack {
+                ids: vec![1, 128, u64::MAX],
+            },
+        ),
+        ("client.join_room", ClientMsg::JoinRoom { room: [0xAB; 16] }),
+        ("client.leave_room", ClientMsg::LeaveRoom),
+        (
+            "client.ping",
+            ClientMsg::Ping {
+                t: 1_766_000_000_000,
+            },
+        ),
+        ("client.challenge", ClientMsg::Challenge),
+        (
+            "client.web_hello.hashes",
+            ClientMsg::WebHello {
+                version: PROTOCOL_VERSION,
+                identity: key(11),
+                binding: WebBinding::CertHashes(vec![key(12), key(13)]),
+                sig: sig(14),
+            },
+        ),
+        (
+            "client.web_hello.host",
+            ClientMsg::WebHello {
+                version: PROTOCOL_VERSION,
+                identity: key(11),
+                binding: WebBinding::Host("relay.example.org".into()),
+                sig: sig(14),
+            },
+        ),
+        (
+            "client.downlink_budget",
+            ClientMsg::DownlinkBudget { bps: 52_600 },
+        ),
+    ]
+}
+
+fn server_messages() -> Vec<(&'static str, ServerMsg)> {
+    vec![
+        (
+            "server.welcome",
+            ServerMsg::Welcome {
+                one_time_remaining: 99,
+                has_bundle: true,
+            },
+        ),
+        (
+            "server.bundle.some",
+            ServerMsg::Bundle {
+                req: 42,
+                bundle: Some(Box::new(bundle())),
+            },
+        ),
+        (
+            "server.bundle.none",
+            ServerMsg::Bundle {
+                req: 42,
+                bundle: None,
+            },
+        ),
+        (
+            "server.deliver",
+            ServerMsg::Deliver {
+                id: 12345,
+                from: key(15),
+                ts: 1_766_000_000_000,
+                payload: vec![0, 1, 2, 255],
+            },
+        ),
+        ("server.sent", ServerMsg::Sent { req: 43 }),
+        (
+            "server.error",
+            ServerMsg::Error {
+                req: 44,
+                code: ErrorCode::RoomFull,
+            },
+        ),
+        (
+            "server.one_time_low",
+            ServerMsg::OneTimeLow { remaining: 3 },
+        ),
+        (
+            "server.room_peers",
+            ServerMsg::RoomPeers {
+                room: [0xCD; 16],
+                peers: vec![key(16), key(17)],
+            },
+        ),
+        (
+            "server.pong",
+            ServerMsg::Pong {
+                t: 1_766_000_000_000,
+            },
+        ),
+        ("server.replaced", ServerMsg::Replaced),
+        ("server.challenge", ServerMsg::Challenge { nonce: key(18) }),
+        (
+            "server.web_certs",
+            ServerMsg::WebCerts {
+                hashes: vec![key(19)],
+            },
+        ),
+        (
+            "server.rate_cap",
+            ServerMsg::RateCap {
+                room: [0xEF; 16],
+                bps: rate::MAX_WIRE,
+            },
+        ),
+    ]
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().fold(String::new(), |mut s, x| {
+        let _ = write!(s, "{x:02x}");
+        s
+    })
+}
+
+/// Compare `lines` with the golden file, or rewrite it under `HEARTH_BLESS`.
+fn golden(file: &str, lines: &[(String, String)]) {
+    let path = format!("{}/tests/golden/{file}", env!("CARGO_MANIFEST_DIR"));
+    let text: String = lines.iter().map(|(n, v)| format!("{n} {v}\n")).collect();
+    if std::env::var_os("HEARTH_BLESS").is_some() {
+        std::fs::write(&path, text).unwrap();
+        return;
+    }
+    let want = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{path}: {e} (record it with HEARTH_BLESS=1)"));
+    let want: Vec<&str> = want.lines().collect();
+    let got: Vec<&str> = text.lines().collect();
+    for (w, g) in want.iter().zip(&got) {
+        assert_eq!(g, w, "wire format changed (see the module docs)");
+    }
+    assert_eq!(got.len(), want.len(), "golden entries added or removed");
+}
+
+#[test]
+fn messages_encode_as_recorded() {
+    let mut lines = Vec::new();
+    for (name, m) in client_messages() {
+        let b = encode(&m).unwrap();
+        assert_eq!(decode::<ClientMsg>(&b).unwrap(), m, "{name}");
+        lines.push((name.to_string(), hex(&b)));
+    }
+    for (name, m) in server_messages() {
+        let b = encode(&m).unwrap();
+        assert_eq!(decode::<ServerMsg>(&b).unwrap(), m, "{name}");
+        lines.push((name.to_string(), hex(&b)));
+    }
+    golden("wire.txt", &lines);
+}
+
+/// Every variant is covered: a new one must be added above (and recorded).
+#[test]
+fn every_variant_is_recorded() {
+    use std::collections::HashSet;
+    let tag = |b: Vec<u8>| b[0];
+    let c: HashSet<u8> = client_messages()
+        .into_iter()
+        .map(|(_, m)| tag(encode(&m).unwrap()))
+        .collect();
+    let s: HashSet<u8> = server_messages()
+        .into_iter()
+        .map(|(_, m)| tag(encode(&m).unwrap()))
+        .collect();
+    // postcard writes the variant index first; the next index must not decode
+    assert_eq!(c.len(), 12);
+    assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
+    assert_eq!(s.len(), 12);
+    assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
+}
+
+#[test]
+fn media_and_framing_layouts_as_recorded() {
+    let mut lines = Vec::new();
+    let h = MediaHeader {
+        epoch: 0x0102_0304,
+        sender: sender_tag(&key(20)),
+        counter: 0x1122_3344_5566_7788,
+    };
+    let mut pkt = Vec::new();
+    h.write(&mut pkt);
+    pkt.extend_from_slice(&[0xEE; 16]);
+    let (parsed, aad, body) = MediaHeader::parse(&pkt).unwrap();
+    assert_eq!(parsed, h);
+    assert_eq!(aad.len(), media::HEADER_LEN);
+    assert_eq!(body, &[0xEE; 16]);
+    lines.push(("media.packet".into(), hex(&pkt)));
+    let s = stamp(0xDEAD_BEEF, &pkt);
+    assert_eq!(unstamp(&s), Some((0xDEAD_BEEF, &pkt[..])));
+    lines.push(("media.stamped".into(), hex(&s)));
+    lines.push((
+        "web.auth_message.hashes".into(),
+        hex(&web_auth_message(
+            &key(21),
+            &WebBinding::CertHashes(vec![key(22)]),
+        )),
+    ));
+    lines.push((
+        "web.auth_message.host".into(),
+        hex(&web_auth_message(
+            &key(21),
+            &WebBinding::Host("relay.example.org".into()),
+        )),
+    ));
+    // a control frame on the stream: u32 BE length, then the message
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let framed = rt.block_on(async {
+        let mut out = Vec::new();
+        frame::write_frame(&mut out, &ClientMsg::Ping { t: 1 })
+            .await
+            .unwrap();
+        out
+    });
+    lines.push(("frame.ping".into(), hex(&framed)));
+    lines.push((
+        "constants".into(),
+        format!(
+            "proto={PROTOCOL_VERSION} media={} alpn={}",
+            media::MEDIA_VERSION,
+            String::from_utf8_lossy(ALPN)
+        ),
+    ));
+    golden("layouts.txt", &lines);
+}
+
+/// TLS/TCP fallback records: `[kind u8][len u16 BE][payload]`.
+#[cfg(feature = "tcp")]
+#[test]
+fn tcp_records_as_recorded() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let bytes = rt.block_on(async {
+        let (a, mut b) = tokio::io::duplex(4096);
+        let (session, mut send, _recv) = tcp::start(a, 8, std::time::Duration::from_secs(30));
+        assert!(session.send_datagram(bytes::Bytes::from_static(b"dgram")));
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        send.write_all(b"ctl").await.unwrap();
+        send.flush().await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        session.close(0, b"");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let mut got = vec![0; 64];
+        let n = b.read(&mut got).await.unwrap();
+        got.truncate(n);
+        got
+    });
+    golden("tcp.txt", &[("tcp.records".into(), hex(&bytes))]);
+}

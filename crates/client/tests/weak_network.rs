@@ -9,7 +9,9 @@
 //! `cargo test --release -p hearth-client --test weak_network -- --nocapture`
 //! prints one line per scenario; `HEARTH_SCENARIO=<part of a name>` runs only
 //! the matching ones, `HEARTH_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms
-//! packets (no adaptation) for comparison.
+//! packets (no adaptation) for comparison. `HEARTH_BENCH_DIR=<dir>` also
+//! writes the results to `<dir>/network.json`, which `scripts/perf-report.cjs`
+//! checks against `perf/baseline.json` in CI.
 
 use hearth_client::*;
 use hearth_voice::pipeline::{Mixer, VoiceEncoder};
@@ -272,6 +274,30 @@ impl Report {
     fn concealed_pct(&self) -> f64 {
         100.0 * self.concealed as f64 / self.frames.max(1) as f64
     }
+    /// One JSON object (no serde: plain numbers and a name without quotes).
+    fn json(&self, name: &str) -> String {
+        let num = |x: f64| {
+            if x.is_finite() {
+                format!("{x:.1}")
+            } else {
+                "null".into()
+            }
+        };
+        format!(
+            "\"{name}\":{{\"opus_kbps\":{},\"wire_kbps\":{},\"delivered_pct\":{},\
+             \"latency_p50_ms\":{},\"latency_p95_ms\":{},\"latency_p95_settled_ms\":{},\
+             \"fec\":{},\"dred\":{},\"concealed_pct\":{}}}",
+            num(self.kbps),
+            num(self.wire_kbps),
+            num(self.delivery()),
+            num(self.pct(0.5)),
+            num(self.pct(0.95)),
+            num(self.pct_from(8.0, 0.95)),
+            self.fec,
+            self.dred,
+            num(self.concealed_pct()),
+        )
+    }
 }
 
 /// `HEARTH_FIXED_RATE=1`: ignore rate adaptation and always send 48 kb/s in
@@ -527,6 +553,17 @@ async fn voice_over_weak_networks() {
             continue;
         }
         reports.push((name, call(name, up, down).await));
+    }
+    if let Some(dir) = std::env::var_os("HEARTH_BENCH_DIR")
+        && !fixed_rate()
+    {
+        let rows: Vec<String> = reports.iter().map(|(n, r)| r.json(n)).collect();
+        let json = format!(
+            "{{\"suite\":\"network\",\"results\":{{\n{}\n}}}}\n",
+            rows.join(",\n")
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(std::path::Path::new(&dir).join("network.json"), json).unwrap();
     }
     if fixed_rate() {
         return;

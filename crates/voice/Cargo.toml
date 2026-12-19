@@ -1,6 +1,7 @@
 [package]
 name = "hearth-voice"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 description = "Voice pipeline shared by the desktop and browser clients: libopus 1.6 (DRED, OSCE), encoder settings, per-talker jitter buffer and mixer."
