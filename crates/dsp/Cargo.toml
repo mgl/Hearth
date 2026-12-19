@@ -1,6 +1,7 @@
 [package]
 name = "hearth-dsp"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 description = "Desktop capture processing: WebRTC AEC3 echo cancellation (sonora), DeepFilterNet3 neural noise suppression (tract), AGC2."
