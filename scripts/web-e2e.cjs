@@ -3,7 +3,8 @@
 // message, waits for its echo, reloads (IndexedDB persistence) and checks
 // that a second tab on the same profile is refused. Then a call: voice both
 // ways, and a voice setting and the devices changed mid-call (microphone
-// reopened on the chosen device, output moved, all kept across a reload). Screenshots go to OUT.
+// reopened on the chosen device, output moved, the chosen microphone
+// unplugged and plugged back, all kept across a reload). Screenshots go to OUT.
 const { chromium } = require('playwright');
 
 (async () => {
@@ -92,6 +93,33 @@ const { chromium } = require('playwright');
   await shot(page, `${out}/web-settings.png`);
   await page.mouse.click(769, 685); // "Enregistrer"
   await page.waitForTimeout(6000);
+  // Unplug the chosen microphone (Chromium's fake devices cannot be
+  // unplugged: hide it from enumerateDevices and signal the change), then
+  // plug it back. The call must move to the default microphone and back.
+  await page.evaluate(() => {
+    const md = navigator.mediaDevices;
+    md.__enumerate = md.enumerateDevices.bind(md);
+    md.enumerateDevices = async () => (await md.__enumerate()).filter((d) => d.label !== 'Fake Audio Input 2');
+    md.dispatchEvent(new Event('devicechange'));
+  });
+  await page.waitForTimeout(3000);
+  await page.keyboard.press('Control+Comma');
+  await page.waitForTimeout(1200);
+  await page.mouse.click(490, 422); // "Micro" list: the chosen one is "(absent)"
+  await page.waitForTimeout(600);
+  await shot(page, `${out}/web-unplugged.png`);
+  // plugged back while the list is open: it redraws itself
+  await page.evaluate(() => {
+    const md = navigator.mediaDevices;
+    md.enumerateDevices = md.__enumerate;
+    md.dispatchEvent(new Event('devicechange'));
+  });
+  await page.waitForTimeout(3000);
+  await shot(page, `${out}/web-replugged.png`);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
   await shot(page, `${out}/web-call.png`);
   await page.keyboard.press('Escape');
 
@@ -106,6 +134,12 @@ const { chromium } = require('playwright');
     console.error('settings check failed: chosen microphone not reopened without noise suppression\n' + voiceLog.slice(-8).join('\n'));
     process.exit(1);
   }
+  const mics = voiceLog.filter((l) => /microphone reopened/.test(l)).map((l) => /\(([^;]*);/.exec(l)[1]);
+  const n = mics.length;
+  if (n < 3 || mics[n - 3] !== 'Fake Audio Input 2' || !/Default/.test(mics[n - 2]) || mics[n - 1] !== 'Fake Audio Input 2') {
+    console.error('unplug check failed: microphones in turn: ' + mics.join(', '));
+    process.exit(1);
+  }
   const speakers = voiceLog.filter((l) => /speakers set to/.test(l)).pop() || '';
   if (!/Fake Audio Output 2/.test(speakers)) {
     console.error('settings check failed: call output not moved: ' + (speakers || 'nothing logged'));
@@ -118,6 +152,7 @@ const { chromium } = require('playwright');
     process.exit(1);
   }
   console.log('settings: ' + reopened.replace(/^.*audio: /, '') + '; ' + speakers.replace(/^.*audio: /, '') + '; kept after reload');
+  console.log('unplug: ' + mics.slice(-3).join(' -> '));
 
   // the browser must have decoded the peer (a talker with a clear level) and sent
   const last = voiceLog.filter((l) => /voice: mic/.test(l)).pop() || ''; // during the call

@@ -39,6 +39,10 @@ pub enum Internal {
     /// codec load), or only partly works (no microphone).
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     AudioError(String),
+    /// A sound device of the call was unplugged, or the chosen one is back:
+    /// reopen them (desktop).
+    #[cfg_attr(not(native_audio), allow(dead_code))]
+    AudioDevicesChanged,
 }
 
 struct Call {
@@ -503,6 +507,11 @@ impl Engine {
 
     fn internal(&mut self, i: Internal) {
         match i {
+            Internal::AudioDevicesChanged => {
+                if self.call.as_ref().is_some_and(|c| c.audio.is_some()) {
+                    self.restart_audio();
+                }
+            }
             Internal::AudioError(e) => {
                 if let Some(c) = self.call.as_mut() {
                     c.audio_error = Some(e);

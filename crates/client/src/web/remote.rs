@@ -28,6 +28,10 @@ pub struct Bridge {
     voice: Cell<VoiceSettings>,
     /// Chosen microphone and speakers, as last reported by the core.
     devices: RefCell<DeviceChoice>,
+    /// The calls run on the default microphone / speakers because the
+    /// chosen one is missing.
+    fallback: Cell<(bool, bool)>,
+    _on_device_change: RefCell<Option<Closure<dyn FnMut()>>>,
     /// Bumped on each settings change, so a slow microphone reopen never
     /// overrides a later one.
     mic_generation: Cell<u32>,
@@ -134,7 +138,12 @@ impl Bridge {
                 d.output.clone()
             }
         };
-        match audio_host::resolve(want.as_ref(), input).await {
+        let r = audio_host::resolve(want.as_ref(), input).await;
+        let (i, o) = self.fallback.get();
+        let missing = r.is_err();
+        self.fallback
+            .set(if input { (missing, o) } else { (i, missing) });
+        match r {
             Ok(id) => id,
             Err(name) => {
                 let what = if input { "Micro" } else { "Sortie audio" };
@@ -151,7 +160,7 @@ impl Bridge {
     fn list_devices(self: &Rc<Self>) {
         let this = self.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let (inputs, outputs) = audio_host::list_devices().await.unwrap_or_else(|e| {
+            let (inputs, outputs) = audio_host::list_devices(true).await.unwrap_or_else(|e| {
                 tracing::warn!("audio devices: {e:#}");
                 Default::default()
             });
@@ -159,6 +168,60 @@ impl Bridge {
             let _ = this
                 .events
                 .try_send(Event::AudioDevices { inputs, outputs });
+        });
+    }
+
+    /// Something was plugged in or unplugged: refresh the lists (the
+    /// settings dialog redraws them if they changed), then move calls in
+    /// progress off a device that went away, or back to a chosen device that
+    /// returned.
+    fn on_device_change(self: &Rc<Self>) {
+        let this = self.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let Ok((inputs, outputs)) = audio_host::list_devices(false).await else {
+                return;
+            };
+            let _ = this.events.try_send(Event::AudioDevices {
+                inputs: inputs.clone(),
+                outputs: outputs.clone(),
+            });
+            if this.audio.borrow().is_empty() {
+                return;
+            }
+            let present = |want: &Option<crate::api::AudioDevice>,
+                           list: &[crate::api::AudioDevice]| {
+                want.as_ref()
+                    .map(|w| list.iter().any(|d| d.id == w.id || d.name == w.name))
+            };
+            let (want_in, want_out) = {
+                let d = this.devices.borrow();
+                (d.input.clone(), d.output.clone())
+            };
+            let (in_fallback, out_fallback) = this.fallback.get();
+            // `Some(true)`: chosen and present. A change of either against the
+            // fallback state means unplugged (now default) or back.
+            let mic = present(&want_in, &inputs);
+            let ended = this.audio.borrow().values().any(|l| l.mic_ended());
+            if mic == Some(in_fallback) || ended {
+                if mic == Some(true) {
+                    this.notice(format!(
+                        "« {} » rebranché : l'appel l'utilise de nouveau.",
+                        want_in.as_ref().map_or("", |d| d.name.as_str())
+                    ));
+                }
+                tracing::info!("audio: microphone plugged or unplugged, reopening it");
+                this.reopen_mics();
+            }
+            let out = present(&want_out, &outputs);
+            if out == Some(out_fallback) {
+                if out == Some(true) {
+                    this.notice(format!(
+                        "« {} » rebranché : l'appel l'utilise de nouveau.",
+                        want_out.as_ref().map_or("", |d| d.name.as_str())
+                    ));
+                }
+                this.set_outputs();
+            }
         });
     }
 
@@ -272,6 +335,8 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
         cancelled: RefCell::new(HashSet::new()),
         voice: Cell::new(VoiceSettings::default()),
         devices: RefCell::new(DeviceChoice::default()),
+        fallback: Cell::new((false, false)),
+        _on_device_change: RefCell::new(None),
         mic_generation: Cell::new(0),
         _on_message: RefCell::new(None),
         _on_error: RefCell::new(None),
@@ -302,6 +367,17 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
         }
     });
     worker.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+    if let Some(md) = web_sys::window().and_then(|w| w.navigator().media_devices().ok()) {
+        let weak: Weak<Bridge> = Rc::downgrade(&bridge);
+        let on_change = Closure::<dyn FnMut()>::new(move || {
+            if let Some(b) = weak.upgrade() {
+                b.on_device_change();
+            }
+        });
+        let _ =
+            md.add_event_listener_with_callback("devicechange", on_change.as_ref().unchecked_ref());
+        *bridge._on_device_change.borrow_mut() = Some(on_change);
+    }
     *bridge._on_message.borrow_mut() = Some(on_message);
     *bridge._on_error.borrow_mut() = Some(on_error);
 
