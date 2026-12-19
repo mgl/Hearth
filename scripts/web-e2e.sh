@@ -8,7 +8,8 @@ out=${1:-target/web-e2e}
 rm -rf "$out" && mkdir -p "$out"
 out=$(cd "$out" && pwd)
 # name both targets: a target flag alone would leave the relay binary stale
-cargo build -q -p hearth-server --bin hearth-server -p hearth-client --example webpeer
+cargo build -q -p hearth-server --bin hearth-server -p hearth-web --bin hearth-web \
+  -p hearth-client --example webpeer
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 
@@ -21,8 +22,8 @@ for _ in $(seq 50); do grep -q "webpeer id" "$out/peer.log" && break; sleep 0.1;
 peer=$(sed -n 's/^webpeer id //p' "$out/peer.log")
 
 # served as it should be hosted: precompressed files, revalidated
-node scripts/serve-web.cjs web 8089 >"$out/http.log" 2>&1 & pids+=($!)
-sleep 0.5
+target/debug/hearth-web serve --root web --listen 127.0.0.1:8089 >"$out/http.log" 2>&1 & pids+=($!)
+for _ in $(seq 100); do grep -q "serving" "$out/http.log" && break; sleep 0.1; done
 
 node scripts/web-e2e.cjs "http://127.0.0.1:8089/?relay=127.0.0.1:7543&pins=$hashes&profile=e2e&debug=1" "$peer" "$out"
 if ! grep -q "webpeer got: Hello from the browser" "$out/peer.log"; then

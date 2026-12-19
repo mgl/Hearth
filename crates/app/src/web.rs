@@ -41,14 +41,29 @@ fn query(name: &str) -> Option<String> {
         .get(name)
 }
 
+/// `content` of the page's `<meta name="...">`, if any.
+fn meta(window: &web_sys::Window, name: &str) -> Option<String> {
+    window
+        .document()?
+        .query_selector(&format!("meta[name=\"{name}\"]"))
+        .ok()??
+        .get_attribute("content")
+        .filter(|c| !c.is_empty())
+}
+
 fn config() -> Result<ClientConfig, String> {
     let window = web_sys::window().ok_or("no window")?;
     let search = window.location().search().map_err(|_| "no location")?;
     let params = web_sys::UrlSearchParams::new_with_str(&search).map_err(|_| "bad query")?;
-    let relay = params.get("relay").unwrap_or_else(|| {
-        let host = window.location().hostname().unwrap_or_default();
-        format!("{host}:7443")
-    });
+    // the URL's ?relay=, else the one the server named in the page
+    // (`hearth-web serve --relay`), else this host
+    let relay = params
+        .get("relay")
+        .or_else(|| meta(&window, "hearth-relay"))
+        .unwrap_or_else(|| {
+            let host = window.location().hostname().unwrap_or_default();
+            format!("{host}:7443")
+        });
     let server = match params.get("pins").filter(|p| !p.is_empty()) {
         Some(pins) => format!("{relay}#{pins}"),
         None => relay,

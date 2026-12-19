@@ -24,8 +24,9 @@ wasm-bindgen --target web --no-typescript --out-dir web/pkg \
 # No wasm-opt and no size-optimized profile (measured, see README): wasm-opt
 # -O3 saves ~5 % CPU but slows the first frame and grows the Brotli download;
 # opt-level "s"/"z" shrink the module but cost 15-34 % CPU on the UI thread.
-# .br/.gz copies for hosts that serve precompressed files (serve-web.cjs)
-if command -v node >/dev/null && [[ $profile == release ]]; then
-  node scripts/precompress.cjs web/pkg web
+# .br/.gz copies at maximum compression, served by `hearth-web serve` (or any
+# host that serves precompressed files)
+if [[ $profile == release ]]; then
+  cargo run -q --release --locked -p hearth-web -- compress web/pkg web
 fi
 ls -lh web/pkg/*.wasm

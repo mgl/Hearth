@@ -9,8 +9,12 @@ mod conn;
 mod limits;
 mod rooms;
 mod store;
+mod telemetry;
 mod tls;
 mod wire;
+
+#[cfg(feature = "otel")]
+pub mod otel;
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -120,6 +124,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         config: config.clone(),
         certs,
     });
+    telemetry::register_gauges(&shared);
 
     let mut tasks = Vec::new();
     // accept loop
@@ -130,11 +135,13 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         tasks.push(tokio::spawn(async move {
             while let Some(incoming) = endpoint.accept().await {
                 let Ok(permit) = sem.clone().try_acquire_owned() else {
+                    telemetry::rejected("quic", "limit");
                     incoming.refuse();
                     continue;
                 };
                 let ip = incoming.remote_address().ip();
                 if !conn::ip_admit(&shared, ip) {
+                    telemetry::rejected("quic", "ip_limit");
                     incoming.refuse();
                     continue;
                 }
@@ -143,7 +150,10 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                     let _permit = permit;
                     match incoming.await {
                         Ok(c) => conn::handle(shared.clone(), c).await,
-                        Err(e) => tracing::debug!("handshake failed: {e}"),
+                        Err(e) => {
+                            telemetry::rejected("quic", "tls");
+                            tracing::debug!("handshake failed: {e}");
+                        }
                     }
                     conn::ip_release(&shared, ip);
                 });
@@ -180,10 +190,12 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                         }
                     };
                     let Ok(permit) = sem.clone().try_acquire_owned() else {
+                        telemetry::rejected("tcp", "limit");
                         continue;
                     };
                     let ip = remote.ip();
                     if !conn::ip_admit(&shared, ip) {
+                        telemetry::rejected("tcp", "ip_limit");
                         continue;
                     }
                     hearth_proto::tcp::tune(&stream);
@@ -195,7 +207,10 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                                 .await;
                         match tls {
                             Ok(Ok(tls)) => conn::handle_tcp(shared.clone(), tls, remote).await,
-                            _ => tracing::debug!(%remote, "tcp: tls handshake failed"),
+                            _ => {
+                                telemetry::rejected("tcp", "tls");
+                                tracing::debug!(%remote, "tcp: tls handshake failed");
+                            }
                         }
                         conn::ip_release(&shared, ip);
                     });

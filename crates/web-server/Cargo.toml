@@ -1,0 +1,25 @@
+[package]
+name = "hearth-web"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+description = "Static server and precompressor for Hearth's browser build."
+
+[[bin]]
+name = "hearth-web"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["json"] }
+mimalloc.workspace = true
+hyper = { version = "1.9", features = ["server", "http1", "http2"] }
+hyper-util = { version = "0.1.22", features = ["tokio", "server", "server-auto", "server-graceful"] }
+http-body-util = "0.1.5"
+brotli = { version = "9", default-features = false, features = ["std"] }
+flate2 = "1.1"

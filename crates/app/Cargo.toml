@@ -1,6 +1,7 @@
 [package]
 name = "hearth-app"
 version.workspace = true
+publish = false
 edition.workspace = true
 license.workspace = true
 
@@ -33,7 +34,7 @@ mimalloc.workspace = true
 gpui_platform = { version = "0.3", default-features = false }
 jiff = { version = "0.2", features = ["js"] }
 wasm-bindgen = "0.2.130"
-web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams"] }
+web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "Document", "Element"] }
 log = "0.4"
 
 # `cargo bundle --release` (macOS .app / Windows .msi metadata)
