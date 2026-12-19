@@ -75,10 +75,9 @@ fn main() {
             let c = client.clone();
             cx.on_app_quit(move |cx| {
                 c.send(Command::Shutdown);
-                let timer = cx
-                    .background_executor()
-                    .timer(std::time::Duration::from_millis(300));
-                async move { timer.await }
+
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(300))
             })
             .detach();
             cx.activate(true);

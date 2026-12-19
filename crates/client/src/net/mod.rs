@@ -48,7 +48,7 @@ pub enum NetEvent {
     /// Certificate pins to remember for this relay (learned on first use on the
     /// desktop; current + next browser certificate hashes on the web).
     Pins(Vec<[u8; 32]>),
-    Msg(ServerMsg),
+    Msg(Box<ServerMsg>),
 }
 
 /// Receives media datagrams (on the network task).
@@ -352,7 +352,7 @@ async fn drive<S: Link>(
                     }
                 }
                 other => {
-                    let _ = events.send(NetEvent::Msg(other));
+                    let _ = events.send(NetEvent::Msg(Box::new(other)));
                 }
             },
             Ok(None) => break "server closed the stream".into(),

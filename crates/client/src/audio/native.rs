@@ -102,10 +102,11 @@ fn stream_config(sc: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
     let mut c = sc.config();
     // 10 ms device buffers when the backend allows it: low latency
     let want = sc.sample_rate() / 100;
-    if let cpal::SupportedBufferSize::Range { min, max } = sc.buffer_size() {
-        if *min <= want && want <= *max {
-            c.buffer_size = cpal::BufferSize::Fixed(want);
-        }
+    if let cpal::SupportedBufferSize::Range { min, max } = sc.buffer_size()
+        && *min <= want
+        && want <= *max
+    {
+        c.buffer_size = cpal::BufferSize::Fixed(want);
     }
     c
 }

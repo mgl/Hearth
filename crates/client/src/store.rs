@@ -167,10 +167,10 @@ impl State {
             return false;
         }
         self.seen.push_back(id);
-        if self.seen.len() > SEEN_IDS {
-            if let Some(old) = self.seen.pop_front() {
-                self.seen_set.remove(&old);
-            }
+        if self.seen.len() > SEEN_IDS
+            && let Some(old) = self.seen.pop_front()
+        {
+            self.seen_set.remove(&old);
         }
         true
     }
@@ -483,10 +483,10 @@ mod idb_store {
         let upgrade = Closure::<dyn FnMut(JsValue)>::new({
             let req = req.clone();
             move |_| {
-                if let Ok(db) = req.result().and_then(|r| r.dyn_into::<IdbDatabase>()) {
-                    if !db.object_store_names().contains(STORE) {
-                        let _ = db.create_object_store(STORE);
-                    }
+                if let Ok(db) = req.result().and_then(|r| r.dyn_into::<IdbDatabase>())
+                    && !db.object_store_names().contains(STORE)
+                {
+                    let _ = db.create_object_store(STORE);
                 }
             }
         });

@@ -231,6 +231,14 @@ async fn full_scenario() {
     assert!(sb.received >= 40, "B received {sb:?}");
     assert!(sa.received >= 40, "A received {sa:?}");
     assert_eq!(sb.rejected, 0);
+    // the UI's quality indicator: a report each second during the call
+    let q = wait(&b, "call quality", |e| match e {
+        Event::CallQuality(q) => Some(*q),
+        _ => None,
+    })
+    .await;
+    assert!(q.bitrate >= 12_000 && q.packet_ms >= 20, "{q:?}");
+    assert_eq!(q.grade(), QualityGrade::Good, "{q:?}");
     b.h.send(Command::LeaveCall);
     wait(&a, "call ended", |e| {
         matches!(e, Event::Call(None)).then_some(())

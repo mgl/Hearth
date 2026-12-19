@@ -162,6 +162,55 @@ pub struct CallView {
     pub audio_error: Option<String>,
 }
 
+/// How the current call is doing, about once a second while it lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CallQuality {
+    /// What we send: Opus bitrate (b/s) and packet duration (ms).
+    pub bitrate: u32,
+    pub packet_ms: u32,
+    /// Round trip to the relay.
+    pub rtt_ms: Option<u32>,
+    /// Loss of the audio we receive, before repair, percent.
+    pub loss_pct: u32,
+    /// Audio we had to conceal over the last second (lost and not rebuilt
+    /// by FEC or DRED), percent of a stream.
+    pub concealed_pct: u32,
+    /// Queue on our own downlink (measured from the relay's timestamps).
+    pub downlink_queue_ms: u32,
+    /// The relay lowered our rate for a listener whose downlink is congested.
+    pub capped: bool,
+}
+
+/// [`CallQuality`] in three steps, for an indicator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum QualityGrade {
+    Good,
+    Fair,
+    Poor,
+}
+
+impl CallQuality {
+    pub fn grade(&self) -> QualityGrade {
+        let rtt = self.rtt_ms.unwrap_or(0);
+        if rtt > 500
+            || self.loss_pct > 15
+            || self.concealed_pct > 10
+            || self.downlink_queue_ms > 300
+        {
+            QualityGrade::Poor
+        } else if rtt > 250
+            || self.loss_pct > 5
+            || self.concealed_pct > 3
+            || self.downlink_queue_ms > 100
+            || self.bitrate < 20_000
+        {
+            QualityGrade::Fair
+        } else {
+            QualityGrade::Good
+        }
+    }
+}
+
 /// Microphone processing. On the desktop: AEC3 echo cancellation,
 /// DeepFilterNet3 neural noise suppression and AGC2 gain control; in the
 /// browser, Chromium's equivalents. All on by default; turning one off suits
@@ -250,6 +299,8 @@ pub enum Event {
         room: RoomId,
     },
     Call(Option<CallView>),
+    /// Link quality of the call in progress (see [`CallQuality`]).
+    CallQuality(CallQuality),
     /// Smoothed audio levels 0..1 (`None` = local microphone).
     Levels(Vec<(Option<IdentityKey>, f32)>),
     VoiceSettings(VoiceSettings),
@@ -262,4 +313,44 @@ pub enum Event {
     DeviceChoice(DeviceChoice),
     Notice(String),
     Error(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_quality_grades() {
+        let good = CallQuality {
+            bitrate: 48_000,
+            packet_ms: 20,
+            rtt_ms: Some(40),
+            loss_pct: 0,
+            concealed_pct: 0,
+            downlink_queue_ms: 0,
+            capped: false,
+        };
+        assert_eq!(good.grade(), QualityGrade::Good);
+        let low_rate = CallQuality {
+            bitrate: 12_000,
+            packet_ms: 60,
+            ..good
+        };
+        assert_eq!(low_rate.grade(), QualityGrade::Fair);
+        let lossy = CallQuality {
+            loss_pct: 8,
+            ..good
+        };
+        assert_eq!(lossy.grade(), QualityGrade::Fair);
+        let queued = CallQuality {
+            downlink_queue_ms: 400,
+            ..good
+        };
+        assert_eq!(queued.grade(), QualityGrade::Poor);
+        let far = CallQuality {
+            rtt_ms: Some(700),
+            ..good
+        };
+        assert_eq!(far.grade(), QualityGrade::Poor);
+    }
 }

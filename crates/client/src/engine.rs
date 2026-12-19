@@ -31,7 +31,7 @@ const MIN_ONE_TIME: u32 = 40;
 const ONE_TIME_BATCH: usize = 100;
 
 pub enum Internal {
-    Bundle(IdentityKey, Option<PrekeyBundle>),
+    Bundle(IdentityKey, Option<Box<PrekeyBundle>>),
     /// An asynchronous state write finished (browser storage).
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     Saved(Result<(), String>),
@@ -347,12 +347,13 @@ impl Engine {
             self.ringing.remove(&r);
             self.emit(Event::IncomingCallCancelled { room: r });
         }
-        if let Some(c) = &self.call {
-            if c.phase == CallPhase::Outgoing && !c.peer_seen && c.started.elapsed() > RING_TIMEOUT
-            {
-                self.emit(Event::Notice("Pas de réponse.".into()));
-                self.leave_call();
-            }
+        if let Some(c) = &self.call
+            && c.phase == CallPhase::Outgoing
+            && !c.peer_seen
+            && c.started.elapsed() > RING_TIMEOUT
+        {
+            self.emit(Event::Notice("Pas de réponse.".into()));
+            self.leave_call();
         }
         if self.connected {
             // retry sessions that are still waiting for a prekey bundle
@@ -415,7 +416,7 @@ impl Engine {
                     self.net.send(ClientMsg::JoinRoom { room: c.room });
                 }
             }
-            NetEvent::Msg(m) => self.server_msg(m),
+            NetEvent::Msg(m) => self.server_msg(*m),
         }
     }
 
@@ -502,10 +503,10 @@ impl Engine {
     }
 
     fn set_status(&mut self, conv: ConvId, id: MsgId, status: MessageStatus) {
-        if let Some(h) = self.st.history.get_mut(&conv) {
-            if let Some(m) = h.iter_mut().rev().find(|m| m.id == id) {
-                m.status = status;
-            }
+        if let Some(h) = self.st.history.get_mut(&conv)
+            && let Some(m) = h.iter_mut().rev().find(|m| m.id == id)
+        {
+            m.status = status;
         }
         self.emit(Event::MessageStatus { conv, id, status });
     }
@@ -750,21 +751,21 @@ impl Engine {
                 }
                 self.ensure_contact(id, true);
                 let name = clean(&name, 48, false);
-                if let Some(c) = self.st.contacts.get_mut(&id) {
-                    if !name.is_empty() {
-                        c.name = name;
-                    }
+                if let Some(c) = self.st.contacts.get_mut(&id)
+                    && !name.is_empty()
+                {
+                    c.name = name;
                 }
                 self.send_profile_if_needed(id);
                 self.emit_contact(&id);
             }
             Command::RenameContact { id, name } => {
                 let name = clean(&name, 48, false);
-                if let Some(c) = self.st.contacts.get_mut(&id) {
-                    if !name.is_empty() {
-                        c.name = name;
-                        self.dirty = true;
-                    }
+                if let Some(c) = self.st.contacts.get_mut(&id)
+                    && !name.is_empty()
+                {
+                    c.name = name;
+                    self.dirty = true;
                 }
                 self.emit_contact(&id);
             }

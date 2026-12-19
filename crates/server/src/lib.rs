@@ -175,10 +175,10 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                     st.expire(hearth_proto::now_millis());
                     st.take_dirty().then(|| st.snapshot())
                 };
-                if let (Some(dir), Some(s)) = (&shared.config.data_dir, snapshot) {
-                    if let Err(e) = store::save(dir, &s).await {
-                        tracing::error!("snapshot failed: {e:#}");
-                    }
+                if let (Some(dir), Some(s)) = (&shared.config.data_dir, snapshot)
+                    && let Err(e) = store::save(dir, &s).await
+                {
+                    tracing::error!("snapshot failed: {e:#}");
                 }
             }
         }));

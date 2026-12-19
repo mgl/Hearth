@@ -342,14 +342,21 @@ async fn control_loop(
             }
             ClientMsg::FetchBundle { req, identity } => {
                 let (bundle, remaining) = shared.store.lock().fetch_bundle(&identity);
-                if bundle.is_some() && remaining < OTK_LOW_WATERMARK {
-                    if let Some(o) = shared.online.lock().get(&identity) {
-                        let _ = o.tx.try_send(ServerMsg::OneTimeLow {
-                            remaining: remaining as u32,
-                        });
-                    }
+                if bundle.is_some()
+                    && remaining < OTK_LOW_WATERMARK
+                    && let Some(o) = shared.online.lock().get(&identity)
+                {
+                    let _ = o.tx.try_send(ServerMsg::OneTimeLow {
+                        remaining: remaining as u32,
+                    });
                 }
-                reply(tx, ServerMsg::Bundle { req, bundle })?;
+                reply(
+                    tx,
+                    ServerMsg::Bundle {
+                        req,
+                        bundle: bundle.map(Box::new),
+                    },
+                )?;
             }
             ClientMsg::Send { req, to, payload } => {
                 if payload.len() > MAX_PAYLOAD || to.len() > MAX_RECIPIENTS || to.is_empty() {
@@ -391,11 +398,11 @@ async fn control_loop(
                 {
                     let online = shared.online.lock();
                     for (r, m) in deliveries {
-                        if let Some(o) = online.get(&r) {
-                            if o.tx.try_send(m).is_err() {
-                                // stuck reader: drop it, the message stays queued
-                                o.conn.close(3, b"backpressure");
-                            }
+                        if let Some(o) = online.get(&r)
+                            && o.tx.try_send(m).is_err()
+                        {
+                            // stuck reader: drop it, the message stays queued
+                            o.conn.close(3, b"backpressure");
                         }
                     }
                 }
