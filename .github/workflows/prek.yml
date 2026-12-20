@@ -10,8 +10,9 @@ on:
     types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
+# a title edit must not cancel the run of a push (its file checks are skipped)
 concurrency:
-  group: prek-${{ github.ref }}-${{ github.event_name }}
+  group: prek-${{ github.ref }}-${{ github.event_name }}-${{ github.event.action == 'edited' && 'title' || 'code' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
