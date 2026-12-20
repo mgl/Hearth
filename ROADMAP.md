@@ -24,3 +24,9 @@ Planned, roughly in this order:
 6. **Dependency updates**: move every dependency to its latest release,
    including major versions that need code changes, and keep them current
    with Dependabot.
+7. **Post-quantum encryption**: check what is already quantum-safe (the
+   relay links negotiate the hybrid X25519MLKEM768 key exchange; the
+   symmetric layers use AES-256) and add the rest: PQXDH with ML-KEM-768 for
+   new sessions and a hybrid ratchet, on desktop and in the browser.
+8. **Installers and updates**: a Windows installer, Linux packages, and an
+   in-app updater that installs signed releases.
