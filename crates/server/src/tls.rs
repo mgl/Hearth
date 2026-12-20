@@ -184,10 +184,14 @@ impl Certs {
 
     /// Move to the current slot if it changed. Cheap when nothing to do.
     pub fn rotate(&self) -> Result<()> {
+        self.rotate_at(now_secs())
+    }
+
+    fn rotate_at(&self, now: i64) -> Result<()> {
         let WebMode::Auto { dir } = &self.mode else {
             return Ok(());
         };
-        let slot = now_secs().div_euclid(SLOT_SECS);
+        let slot = now.div_euclid(SLOT_SECS);
         if self.auto.read().as_ref().is_some_and(|a| a.slot == slot) {
             return Ok(());
         }
@@ -378,5 +382,278 @@ mod tests {
         const _: () = assert!(VALIDITY_SECS <= 14 * 86_400);
         // the next slot is still valid when advertised
         const _: () = assert!(SLOT_SECS * 2 <= VALIDITY_SECS);
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hearth-tls-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn state<T>(certs: &Certs, f: impl FnOnce(&AutoState) -> T) -> T {
+        f(certs.auto.read().as_ref().unwrap())
+    }
+
+    /// notBefore and notAfter of a DER certificate, as Unix times: the first
+    /// two UTCTimes (`YYMMDDHHMMSSZ`) in it are its validity.
+    fn validity(der: &[u8]) -> (i64, i64) {
+        let times: Vec<i64> = der
+            .windows(15)
+            .filter(|w| w[0] == 0x17 && w[1] == 13 && w[14] == b'Z')
+            .take(2)
+            .map(|w| {
+                let n = |i: usize| (w[2 + i] - b'0') * 10 + (w[3 + i] - b'0');
+                let date = time::Date::from_calendar_date(
+                    2000 + n(0) as i32,
+                    time::Month::try_from(n(2)).unwrap(),
+                    n(4),
+                )
+                .unwrap();
+                date.with_hms(n(6), n(8), n(10))
+                    .unwrap()
+                    .assume_utc()
+                    .unix_timestamp()
+            })
+            .collect();
+        (times[0], times[1])
+    }
+
+    #[test]
+    fn rotation_constants() {
+        assert_eq!(SLOT_SECS, 518_400); // 6 days
+        assert_eq!(VALIDITY_SECS, 1_123_200); // 13 days
+        assert_eq!(SKEW_SECS, 3_600);
+    }
+
+    #[test]
+    fn clock_is_unix_seconds() {
+        let sys = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        assert!((now_secs() - sys).abs() <= 1, "{} vs {sys}", now_secs());
+    }
+
+    #[test]
+    fn hex_and_fingerprints() {
+        assert_eq!(hex(&[0x00, 0xab, 0x10, 0xff]), "00ab10ff");
+        assert_eq!(
+            cert_fingerprint(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn slots_move_forward_and_old_ones_are_pruned() {
+        let dir = temp_dir("slots");
+        let certs = Certs::new(Some(&dir), None).unwrap();
+        let web = dir.join("webtransport");
+        // a few slots ahead: everything from now is pruned, and the dates
+        // still fit the certificates' two-digit years
+        let s = now_secs() / SLOT_SECS + 5;
+        let t = s * SLOT_SECS + 10;
+        certs.rotate_at(t).unwrap();
+        let cert = |k: i64| std::fs::read(web.join(format!("{k}.cert.der"))).unwrap();
+        // each slot's certificate: valid from an hour before its slot,
+        // for 13 days
+        for k in [s - 1, s, s + 1] {
+            let start = k * SLOT_SECS - SKEW_SECS;
+            assert_eq!(
+                validity(&cert(k)),
+                (start, start + VALIDITY_SECS),
+                "slot {k}"
+            );
+        }
+        let (prev, cur, next) = (sha256(&cert(s - 1)), sha256(&cert(s)), sha256(&cert(s + 1)));
+        assert_eq!(certs.web_hashes(), vec![cur, next]);
+        state(&certs, |a| assert_eq!(a.accepted, vec![prev, cur, next]));
+        let serving = state(&certs, |a| a.serving.cert[0].to_vec());
+        assert_eq!(serving, cert(s));
+        // the same slot later: nothing changes
+        certs.rotate_at(t + SLOT_SECS - 20).unwrap();
+        assert_eq!(certs.web_hashes(), vec![cur, next]);
+        // the next slot: the advertised next becomes current, the old
+        // current is still accepted, and the slot before it is removed
+        certs.rotate_at(t + SLOT_SECS).unwrap();
+        let after = sha256(&cert(s + 2));
+        assert_eq!(certs.web_hashes(), vec![next, after]);
+        state(&certs, |a| assert_eq!(a.accepted, vec![cur, next, after]));
+        assert!(certs.binding_ok(&WebBinding::CertHashes(vec![cur])));
+        assert!(!certs.binding_ok(&WebBinding::CertHashes(vec![prev])));
+        let mut files: Vec<_> = std::fs::read_dir(&web)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        let expect: Vec<String> = [s, s + 1, s + 2]
+            .iter()
+            .flat_map(|k| [format!("{k}.cert.der"), format!("{k}.key.der")])
+            .collect();
+        assert_eq!(files, expect);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn memory_mode_keeps_three_slots() {
+        let certs = Certs::new(None, None).unwrap();
+        let s = now_secs() / SLOT_SECS + 5;
+        certs.rotate_at(s * SLOT_SECS).unwrap();
+        let first = certs.web_hashes();
+        certs.rotate_at((s + 1) * SLOT_SECS).unwrap();
+        assert_eq!(certs.web_hashes()[0], first[1]);
+        state(&certs, |a| {
+            assert_eq!(
+                a.mem.keys().copied().collect::<Vec<_>>(),
+                vec![s, s + 1, s + 2]
+            );
+        });
+        // a binding naming many hashes is refused even with a good one
+        let mut many = vec![[9; 32]; 16];
+        assert!(!certs.binding_ok(&WebBinding::CertHashes(many.clone())));
+        many[15] = first[1];
+        assert!(certs.binding_ok(&WebBinding::CertHashes(many.clone())));
+        many.push([9; 32]);
+        assert!(!certs.binding_ok(&WebBinding::CertHashes(many)));
+    }
+
+    #[test]
+    fn identity_is_recreated_when_half_of_it_is_missing() {
+        let dir = temp_dir("half");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tls.cert.der"), b"stale").unwrap();
+        let (cert, key) = load_or_create(Some(&dir)).unwrap();
+        assert_ne!(cert, b"stale");
+        assert_eq!(std::fs::read(dir.join("tls.cert.der")).unwrap(), cert);
+        assert_eq!(std::fs::read(dir.join("tls.key.der")).unwrap(), key);
+        // and kept from then on
+        assert_eq!(load_or_create(Some(&dir)).unwrap(), (cert, key));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ca_certificate_binds_host_names() {
+        let dir = temp_dir("pki");
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["chat.example.org".into()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let pki = WebPki {
+            cert_pem: dir.join("cert.pem"),
+            key_pem: dir.join("key.pem"),
+            names: vec!["Chat.Example.org".into()],
+        };
+        std::fs::write(&pki.cert_pem, cert.pem()).unwrap();
+        std::fs::write(&pki.key_pem, key.serialize_pem()).unwrap();
+        let certs = Certs::new(None, Some(&pki)).unwrap();
+        assert!(certs.web_hashes().is_empty());
+        assert!(certs.binding_ok(&WebBinding::Host("chat.example.org".into())));
+        assert!(certs.binding_ok(&WebBinding::Host("CHAT.example.org".into())));
+        assert!(!certs.binding_ok(&WebBinding::Host("example.org".into())));
+        assert!(!certs.binding_ok(&WebBinding::CertHashes(vec![sha256(cert.der())])));
+        // browsers get the CA certificate, native clients the pinned one
+        assert_eq!(served(&certs, &[WEB_ALPN]), cert.der().to_vec());
+        assert_eq!(served(&certs, &[ALPN]), certs.native_der);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Accepts any certificate: these tests look at which one is served.
+    #[derive(Debug)]
+    struct AnyCert(Arc<CryptoProvider>);
+
+    impl rustls::client::danger::ServerCertVerifier for AnyCert {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &rustls::pki_types::ServerName<'_>,
+            _: &[u8],
+            _: rustls::pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            self.0.signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    /// The certificate a client offering `alpn` gets, over an in-memory TLS
+    /// handshake with the relay's certificate choice.
+    fn served(certs: &Arc<Certs>, alpn: &[&[u8]]) -> Vec<u8> {
+        let mut sc = rustls::ServerConfig::builder_with_provider(certs.provider.clone())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(certs.clone());
+        sc.alpn_protocols = vec![ALPN.to_vec(), WEB_ALPN.to_vec()];
+        let mut cc = rustls::ClientConfig::builder_with_provider(certs.provider.clone())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AnyCert(certs.provider.clone())))
+            .with_no_client_auth();
+        cc.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
+        let mut client =
+            rustls::ClientConnection::new(Arc::new(cc), "localhost".try_into().unwrap()).unwrap();
+        let mut server = rustls::ServerConnection::new(Arc::new(sc)).unwrap();
+        for _ in 0..10 {
+            let mut buf = Vec::new();
+            client.write_tls(&mut buf).unwrap();
+            server.read_tls(&mut &buf[..]).unwrap();
+            server.process_new_packets().unwrap();
+            let mut buf = Vec::new();
+            server.write_tls(&mut buf).unwrap();
+            client.read_tls(&mut &buf[..]).unwrap();
+            client.process_new_packets().unwrap();
+            if let Some(c) = client.peer_certificates() {
+                return c[0].to_vec();
+            }
+        }
+        panic!("no certificate served");
+    }
+
+    #[test]
+    fn certificate_follows_the_protocol() {
+        let certs = Certs::new(None, None).unwrap();
+        let web = state(&certs, |a| a.serving.cert[0].to_vec());
+        assert_eq!(served(&certs, &[ALPN]), certs.native_der);
+        assert_eq!(served(&certs, &[WEB_ALPN]), web);
+        assert_eq!(sha256(&web), certs.web_hashes()[0]);
+        // offering both, or neither: the native certificate
+        assert_eq!(served(&certs, &[WEB_ALPN, ALPN]), certs.native_der);
+        assert_eq!(served(&certs, &[ALPN, WEB_ALPN]), certs.native_der);
+        assert_eq!(served(&certs, &[]), certs.native_der);
+    }
+
+    #[test]
+    fn transport_settings() {
+        let t = format!("{:?}", transport());
+        for field in [
+            "max_concurrent_bidi_streams: 4,",
+            "max_concurrent_uni_streams: 4,",
+            "max_idle_timeout: Some(30000)",
+            "keep_alive_interval: Some(10s)",
+            "datagram_receive_buffer_size: Some(262144)",
+            "datagram_send_buffer_size: 65536",
+        ] {
+            assert!(t.contains(field), "{field} not in {t}");
+        }
     }
 }

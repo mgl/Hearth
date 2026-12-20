@@ -1,4 +1,5 @@
-use std::time::Instant;
+// tokio's clock: the same as std's, and tests can pause and advance it
+use tokio::time::Instant;
 
 /// Classic token bucket.
 pub struct TokenBucket {
@@ -28,7 +29,10 @@ impl TokenBucket {
     }
 
     pub fn take(&mut self, cost: f64) -> bool {
-        let now = Instant::now();
+        self.take_at(cost, Instant::now())
+    }
+
+    fn take_at(&mut self, cost: f64, now: Instant) -> bool {
         let dt = now.duration_since(self.last).as_secs_f64();
         self.last = now;
         self.tokens = (self.tokens + dt * self.rate).min(self.burst);
@@ -55,3 +59,75 @@ pub const BULK_OUTBOX: usize = 4;
 pub const DATAGRAM_RATE: (f64, f64) = (150.0, 300.0);
 /// Outgoing control frames buffered per connection before it is considered stuck.
 pub const OUTBOX: usize = 4096;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn refills_at_the_rate_up_to_the_burst() {
+        let t0 = Instant::now();
+        let mut b = TokenBucket::new(10.0, 5.0);
+        b.last = t0;
+        // starts full: the burst, then nothing
+        for _ in 0..5 {
+            assert!(b.take_at(1.0, t0));
+        }
+        assert!(!b.take_at(1.0, t0));
+        assert!(!b.take_at(0.5, t0));
+        // 10 tokens/s: one token after 100 ms, not two
+        let t1 = t0 + Duration::from_millis(100);
+        assert!(b.take_at(1.0, t1));
+        assert!(!b.take_at(1.0, t1));
+        // a cost larger than what is there takes nothing
+        let t2 = t1 + Duration::from_millis(250);
+        assert!(!b.take_at(3.0, t2));
+        assert!(b.take_at(2.5, t2));
+        assert!(!b.take_at(0.1, t2));
+        // a long pause refills the burst only
+        let t3 = t2 + Duration::from_secs(60);
+        assert!(b.take_at(5.0, t3));
+        assert!(!b.take_at(0.1, t3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waits_exactly_for_the_missing_tokens() {
+        let mut b = TokenBucket::new(10.0, 5.0);
+        assert!(b.take(5.0));
+        tokio::time::advance(Duration::from_millis(100)).await;
+        // one token there, three needed: 200 ms more at 10/s
+        let start = Instant::now();
+        // (a broken refill would wait forever: the paused clock jumps to
+        // the timeout instead)
+        tokio::time::timeout(Duration::from_secs(60), b.take_when_ready(3.0))
+            .await
+            .expect("never ready");
+        // (the timer rounds up to the millisecond)
+        let waited = start.elapsed();
+        assert!(
+            waited >= Duration::from_millis(200) && waited <= Duration::from_millis(202),
+            "{waited:?}"
+        );
+        // and they were taken
+        assert!(!b.take(0.1));
+        // enough already there: no wait
+        tokio::time::advance(Duration::from_millis(500)).await;
+        let start = Instant::now();
+        tokio::time::timeout(Duration::from_secs(60), b.take_when_ready(5.0))
+            .await
+            .expect("never ready");
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        assert!(!b.take(0.1));
+    }
+
+    #[test]
+    fn relay_limits() {
+        const MIB: f64 = 1024.0 * 1024.0;
+        assert_eq!(CONTROL_RATE, (60.0, 300.0));
+        assert_eq!(BYTES_RATE, (2.0 * MIB, 8.0 * MIB));
+        assert_eq!(BYTES_RATE, (2_097_152.0, 8_388_608.0));
+        assert_eq!(BLOB_RATE, (8_388_608.0, 33_554_432.0));
+        assert_eq!(DATAGRAM_RATE, (150.0, 300.0));
+    }
+}

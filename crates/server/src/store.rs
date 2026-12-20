@@ -250,3 +250,228 @@ pub async fn load(dir: &Path) -> Result<Store> {
     s.recompute();
     Ok(s)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const A: IdentityKey = [1; 32];
+    const B: IdentityKey = [2; 32];
+    const C: IdentityKey = [3; 32];
+    const DAY: u64 = 24 * 3600 * 1000;
+
+    fn bundle(x: u8, last_seen: u64) -> StoredBundle {
+        StoredBundle {
+            identity_x: [x; 32],
+            identity_x_sig: [x; 64],
+            spk: SignedPrekey {
+                id: 1,
+                key: [x; 32],
+                sig: [x; 64],
+            },
+            last_seen,
+        }
+    }
+
+    fn otk(id: u32) -> OneTimePrekey {
+        OneTimePrekey {
+            id,
+            key: [id as u8; 32],
+        }
+    }
+
+    fn ids(msgs: &[ServerMsg]) -> Vec<u64> {
+        msgs.iter()
+            .map(|m| match m {
+                ServerMsg::Deliver { id, .. } => *id,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn limits() {
+        assert_eq!(MAX_QUEUE_MSGS, 10_000);
+        assert_eq!(MAX_QUEUE_BYTES, 67_108_864); // 64 MiB
+        assert_eq!(QUEUE_TTL_MS, 30 * DAY);
+        assert_eq!(QUEUE_TTL_MS, 2_592_000_000);
+        assert_eq!(BUNDLE_TTL_MS, 15_552_000_000); // 180 days
+        assert_eq!(OTK_LOW_WATERMARK, 20);
+    }
+
+    #[test]
+    fn queues_number_their_messages_and_count_them() {
+        let mut s = Store::default();
+        assert!(!s.take_dirty());
+        let m = s.enqueue(A, 7, b"one".to_vec()).unwrap();
+        assert_eq!(
+            m,
+            ServerMsg::Deliver {
+                id: 1,
+                ts: 7,
+                payload: b"one".to_vec()
+            }
+        );
+        assert!(s.take_dirty());
+        assert!(!s.take_dirty());
+        s.enqueue(A, 8, b"two".to_vec()).unwrap();
+        s.enqueue(B, 9, b"three".to_vec()).unwrap();
+        assert_eq!(ids(&s.pending(&A)), vec![1, 2]);
+        assert_eq!(ids(&s.pending(&B)), vec![3]);
+        assert!(s.pending(&C).is_empty());
+        assert_eq!(s.queued_total(), 3);
+        assert_eq!(s.queue_bytes[&A], 6);
+        assert_eq!(s.queue_bytes[&B], 5);
+    }
+
+    #[test]
+    fn a_queue_holds_at_most_its_bytes() {
+        let mut s = Store::default();
+        // exactly the limit fits, one byte more does not
+        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 1]).unwrap();
+        s.enqueue(A, 0, vec![0; 1]).unwrap();
+        assert_eq!(s.enqueue(A, 0, vec![0; 1]), Err(ErrorCode::QueueFull));
+        assert_eq!(s.enqueue(A, 0, vec![]).map(|_| ()), Ok(()));
+        // other recipients are not affected
+        s.enqueue(B, 0, vec![0; 10]).unwrap();
+    }
+
+    #[test]
+    fn a_queue_holds_at_most_its_messages() {
+        let mut s = Store::default();
+        for _ in 0..MAX_QUEUE_MSGS {
+            s.enqueue(A, 0, vec![1]).unwrap();
+        }
+        assert_eq!(s.enqueue(A, 0, vec![1]), Err(ErrorCode::QueueFull));
+        assert_eq!(s.queued_total(), MAX_QUEUE_MSGS);
+    }
+
+    #[test]
+    fn acks_remove_messages_and_free_their_bytes() {
+        let mut s = Store::default();
+        s.enqueue(A, 0, vec![0; 10]).unwrap();
+        s.enqueue(A, 0, vec![0; 20]).unwrap();
+        s.enqueue(A, 0, vec![0; 40]).unwrap();
+        s.enqueue(B, 0, vec![0; 5]).unwrap();
+        s.take_dirty();
+        // unknown ids, or someone else's: nothing changes
+        s.ack(&A, &[4, 99]);
+        s.ack(&C, &[1]);
+        assert!(!s.take_dirty());
+        assert_eq!(s.queue_bytes[&A], 70);
+        s.ack(&A, &[2]);
+        assert!(s.take_dirty());
+        assert_eq!(ids(&s.pending(&A)), vec![1, 3]);
+        assert_eq!(s.queue_bytes[&A], 50);
+        // the freed bytes are usable again
+        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 50]).unwrap();
+        s.ack(&A, &[1, 3, 5]);
+        assert!(s.pending(&A).is_empty());
+        assert!(!s.queues.contains_key(&A) && !s.queue_bytes.contains_key(&A));
+        assert_eq!(s.queued_total(), 1);
+    }
+
+    #[test]
+    fn bundles_and_one_time_prekeys() {
+        let mut s = Store::default();
+        assert!(!s.has_bundle(&A));
+        assert_eq!(s.fetch_bundle(&A), (None, 0));
+        s.publish_bundle(A, bundle(1, 0));
+        assert!(s.has_bundle(&A) && !s.has_bundle(&B));
+        assert!(s.take_dirty());
+        s.upload_one_time(A, vec![otk(1), otk(2), otk(2), otk(3), otk(1)]);
+        assert!(s.take_dirty());
+        assert_eq!(s.one_time_count(&A), 3);
+        assert_eq!(s.one_time_count(&B), 0);
+        // one per fetch, oldest first, then none
+        let (b, left) = s.fetch_bundle(&A);
+        let b = b.unwrap();
+        assert_eq!(
+            (b.identity, b.identity_x, b.one_time, left),
+            (A, [1; 32], Some(otk(1)), 2)
+        );
+        assert!(s.take_dirty());
+        s.fetch_bundle(&A);
+        s.fetch_bundle(&A);
+        s.take_dirty();
+        let (b, left) = s.fetch_bundle(&A);
+        assert_eq!((b.unwrap().one_time, left), (None, 0));
+        assert!(!s.take_dirty());
+        // at most MAX_ONE_TIME_PREKEYS are kept
+        s.upload_one_time(A, (0..300).map(otk).collect());
+        assert_eq!(s.one_time_count(&A), MAX_ONE_TIME_PREKEYS);
+        // the same X25519 identity: the prekeys stay
+        s.publish_bundle(A, bundle(1, 5));
+        assert_eq!(s.one_time_count(&A), MAX_ONE_TIME_PREKEYS);
+        // a new one: they were for the old key, they go
+        s.publish_bundle(A, bundle(9, 5));
+        assert_eq!(s.one_time_count(&A), 0);
+        assert_eq!(s.fetch_bundle(&A).0.unwrap().identity_x, [9; 32]);
+    }
+
+    #[test]
+    fn old_messages_and_silent_identities_expire() {
+        let t = 1_000 * DAY;
+        let mut s = Store::default();
+        s.enqueue(A, t, vec![0; 10]).unwrap();
+        s.enqueue(A, t + 1, vec![0; 20]).unwrap();
+        s.enqueue(B, t + 1, vec![0; 30]).unwrap();
+        s.publish_bundle(A, bundle(1, t));
+        s.publish_bundle(B, bundle(2, t));
+        s.upload_one_time(B, vec![otk(1)]);
+        s.take_dirty();
+        // nothing old enough yet
+        s.expire(t + QUEUE_TTL_MS - 1);
+        assert!(!s.take_dirty());
+        assert_eq!(s.queued_total(), 3);
+        // the first message is 30 days old: gone, its bytes too
+        s.expire(t + QUEUE_TTL_MS);
+        assert!(s.take_dirty());
+        assert_eq!(ids(&s.pending(&A)), vec![2]);
+        assert_eq!(ids(&s.pending(&B)), vec![3]);
+        assert_eq!(s.queue_bytes[&A], 20);
+        s.expire(t + 1 + QUEUE_TTL_MS);
+        assert_eq!(s.queued_total(), 0);
+        assert!(s.queues.is_empty() && s.queue_bytes.is_empty());
+        // an identity seen recently keeps its bundle
+        s.touch(&A, t + DAY);
+        s.touch(&C, t + DAY);
+        s.take_dirty();
+        s.expire(t + BUNDLE_TTL_MS);
+        assert!(s.has_bundle(&A) && s.has_bundle(&B));
+        assert!(!s.take_dirty());
+        s.expire(t + BUNDLE_TTL_MS + 1);
+        assert!(s.has_bundle(&A) && !s.has_bundle(&B));
+        assert_eq!(s.one_time_count(&B), 0);
+        assert!(s.take_dirty());
+        s.expire(t + DAY + BUNDLE_TTL_MS + 1);
+        assert!(!s.has_bundle(&A));
+    }
+
+    #[tokio::test]
+    async fn saved_state_loads_back() {
+        let dir = std::env::temp_dir().join(format!("hearth-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // nothing saved yet: empty
+        assert_eq!(load(&dir).await.unwrap().queued_total(), 0);
+        let mut s = Store::default();
+        s.enqueue(A, 5, vec![7; MAX_QUEUE_BYTES - 10]).unwrap();
+        s.enqueue(A, 6, b"hello".to_vec()).unwrap();
+        s.publish_bundle(B, bundle(2, 9));
+        s.upload_one_time(B, vec![otk(4), otk(5)]);
+        save(&dir, &s.snapshot()).await.unwrap();
+        let mut l = load(&dir).await.unwrap();
+        assert_eq!(l.pending(&A), s.pending(&A));
+        assert_eq!(l.fetch_bundle(&B), s.fetch_bundle(&B));
+        assert_eq!(l.one_time_count(&B), 1);
+        // the byte counts are rebuilt, not saved
+        assert_eq!(l.queue_bytes[&A], MAX_QUEUE_BYTES - 5);
+        assert_eq!(l.enqueue(A, 0, vec![0; 6]), Err(ErrorCode::QueueFull));
+        // and numbering goes on
+        assert_eq!(ids(&[l.enqueue(B, 0, vec![]).unwrap()]), vec![3]);
+        // a corrupt file is an error, not an empty relay
+        std::fs::write(dir.join("state.bin"), [0xff; 3]).unwrap();
+        assert!(load(&dir).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

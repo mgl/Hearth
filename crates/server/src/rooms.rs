@@ -76,9 +76,9 @@ fn now_ms() -> u64 {
 }
 
 impl Pace {
-    /// Whether `len` more bytes fit the member's queue budget.
-    fn admit(&self, conn: &crate::wire::Wire, len: usize) -> bool {
-        let now = now_ms();
+    /// Whether `len` more bytes fit the member's queue budget, with
+    /// `queued` bytes already waiting; `now` in ms.
+    fn admit(&self, queued: usize, len: usize, now: u64) -> bool {
         let bytes = self.bytes.fetch_add(len as u64, Ordering::Relaxed) + len as u64;
         let start = self.window_start_ms.load(Ordering::Relaxed);
         let elapsed = now.saturating_sub(start);
@@ -97,7 +97,6 @@ impl Pace {
             rate = rate.max(bytes * 1000 / elapsed);
         }
         let budget = (rate * QUEUE_MS / 1000).max(MIN_QUEUE) as usize;
-        let queued = conn.queued();
         if queued + len > budget {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return false;
@@ -113,18 +112,21 @@ pub struct Room {
 
 impl Room {
     /// Hot path: one read lock, refcounted `Bytes` clones, no allocation.
-    pub fn forward(&self, from_conn: u64, data: Bytes) {
+    /// Returns how many members it was sent to, and how many it was dropped
+    /// for (their queue was full).
+    pub fn forward(&self, from_conn: u64, data: Bytes) -> (u64, u64) {
+        let now = now_ms();
         // one timestamped copy, shared by every member
-        let data = Bytes::from(hearth_proto::media::stamp(now_ms() as u32, &data));
+        let data = Bytes::from(hearth_proto::media::stamp(now as u32, &data));
         let (mut sent, mut paced) = (0, 0);
         for m in self.members.read().iter() {
             if m.conn_id == from_conn {
-                m.pace.talked_ms.store(now_ms(), Ordering::Relaxed);
+                m.pace.talked_ms.store(now, Ordering::Relaxed);
                 continue;
             }
             // Datagrams are unreliable by design; drop on any error or when
             // the member's queue already holds QUEUE_MS of audio.
-            if m.pace.admit(&m.conn, data.len()) {
+            if m.pace.admit(m.conn.queued(), data.len(), now) {
                 let _ = m.conn.send_datagram(data.clone());
                 sent += 1;
             } else {
@@ -133,10 +135,9 @@ impl Room {
         }
         let t = &crate::telemetry::METRICS;
         t.datagrams_out.add(sent, &[]);
-        if paced > 0 {
-            t.datagrams_dropped
-                .add(paced, &[opentelemetry::KeyValue::new("reason", "pacing")]);
-        }
+        t.datagrams_dropped
+            .add(paced, &[opentelemetry::KeyValue::new("reason", "pacing")]);
+        (sent, paced)
     }
 
     /// A member's report of what its downlink can take.
@@ -151,9 +152,11 @@ impl Room {
     /// Tell each sender the most every other member can take from it: that
     /// member's downlink budget, shared among the members talking to it.
     fn adapt_rates(&self) {
+        self.adapt_rates_at(Instant::now(), now_ms());
+    }
+
+    fn adapt_rates_at(&self, now: Instant, now_ms: u64) {
         let members = self.members.read();
-        let now = Instant::now();
-        let now_ms = now_ms();
         let budgets: Vec<u32> = members.iter().map(|m| m.rate.lock().budget(now)).collect();
         let talking: Vec<bool> = members
             .iter()
@@ -260,5 +263,274 @@ impl Rooms {
         } else {
             room.broadcast_peers();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A member over an in-memory TLS/TCP session, the peer's end of that
+    /// session, and what the relay sends it on its control channel.
+    fn member(
+        conn_id: u64,
+    ) -> (
+        Member,
+        hearth_proto::tcp::TcpSession,
+        mpsc::Receiver<ServerMsg>,
+    ) {
+        let (a, b) = tokio::io::duplex(1 << 20);
+        let idle = Duration::from_secs(60);
+        let (relay_end, ..) = hearth_proto::tcp::start(a, 1 << 20, idle);
+        let (peer_end, ..) = hearth_proto::tcp::start(b, 1 << 20, idle);
+        let (tx, rx) = mpsc::channel(64);
+        let m = Member {
+            conn_id,
+            identity: [conn_id as u8; 32],
+            conn: crate::wire::Wire::Tcp(relay_end),
+            tx,
+            pace: Pace::default(),
+            rate: Mutex::new(DownlinkRate::default()),
+        };
+        (m, peer_end, rx)
+    }
+
+    fn room(members: Vec<Member>) -> Room {
+        Room {
+            id: [9; 16],
+            members: RwLock::new(members),
+        }
+    }
+
+    /// The caps sent so far, newest last.
+    fn caps(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<u32> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|m| match m {
+                ServerMsg::RateCap { bps, .. } => Some(bps),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reported_budget_holds_for_ten_seconds() {
+        let t0 = Instant::now();
+        let mut r = DownlinkRate::default();
+        assert_eq!(r.budget(t0), MAX_WIRE);
+        r.reported = Some((30_000, t0));
+        assert_eq!(r.budget(t0), 30_000);
+        assert_eq!(r.budget(t0 + Duration::from_millis(9_999)), 30_000);
+        assert_eq!(r.budget(t0 + Duration::from_secs(10)), MAX_WIRE);
+    }
+
+    #[test]
+    fn the_queue_holds_150_ms_at_the_measured_rate() {
+        assert_eq!((QUEUE_MS, MIN_QUEUE), (150, 1500));
+        let p = Pace::default();
+        // nothing measured yet: 16 kB/s, so 2 400 bytes
+        assert!(p.admit(0, 2400, 0));
+        assert!(!p.admit(1, 2400, 0));
+        assert_eq!(p.dropped.load(Ordering::Relaxed), 1);
+        // 50 000 bytes offered in the first second (admitted or not): the
+        // rate, measured over the full window, gives 7 500 bytes
+        assert!(!p.admit(0, 50_000 - 2 * 2400 - 100, 999));
+        assert!(p.admit(7400, 100, 1000));
+        assert_eq!(p.rate.load(Ordering::Relaxed), 50_000);
+        assert!(!p.admit(7401, 100, 1000));
+        // too early in the next window to tell (under 200 ms): the last rate
+        assert!(!p.admit(1 << 30, 60_000, 1199));
+        assert!(p.admit(7400, 100, 1199));
+        assert!(!p.admit(7401, 100, 1199));
+        // later in it, the current window's rate when it is higher: here
+        // 100 000 bytes in 500 ms, 200 000 B/s, a 30 000-byte budget
+        assert!(!p.admit(1 << 30, 99_000 - 60_300, 1500));
+        assert!(p.admit(29_000, 1000, 1500));
+        assert!(!p.admit(29_500, 1000, 1500)); // 202 000 B/s: 30 300 bytes
+        // a slow member: never under a few packets
+        let p = Pace::default();
+        p.rate.store(1, Ordering::Relaxed);
+        assert!(p.admit(1000, 500, 0));
+        assert!(!p.admit(1001, 500, 0));
+    }
+
+    #[tokio::test]
+    async fn media_goes_to_the_others_and_marks_the_talker() {
+        // the relay's clock has run a little
+        let _ = now_ms();
+        std::thread::sleep(Duration::from_millis(2));
+        let (a, _pa, _) = member(1);
+        let (b, pb, _) = member(2);
+        let (c, pc, _) = member(3);
+        let r = room(vec![a, b, c]);
+        assert_eq!(r.forward(1, Bytes::from_static(b"opus")), (2, 0));
+        for p in [&pb, &pc] {
+            let d = tokio::time::timeout(Duration::from_secs(5), p.recv_datagram())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(hearth_proto::media::unstamp(&d).unwrap().1, b"opus");
+        }
+        {
+            let members = r.members.read();
+            assert!(members[0].pace.talked_ms.load(Ordering::Relaxed) > 0);
+            assert_eq!(members[1].pace.talked_ms.load(Ordering::Relaxed), 0);
+            // more than a member's queue budget is dropped for that member only
+            members[2].pace.rate.store(1_000_000, Ordering::Relaxed);
+        }
+        assert_eq!(r.forward(2, Bytes::from(vec![0u8; 3000])), (1, 1));
+        let d = tokio::time::timeout(Duration::from_secs(5), pc.recv_datagram()).await;
+        assert_eq!(d.unwrap().unwrap().len(), 3004);
+    }
+
+    #[tokio::test]
+    async fn senders_are_capped_by_what_the_others_can_take() {
+        const { assert!(MIN_WIRE < 25_000 && 50_000 < MAX_WIRE && MIN_WIRE < MAX_WIRE / 2) };
+        let (a, _pa, mut ra) = member(1);
+        let (b, _pb, mut rb) = member(2);
+        let (c, _pc, mut rc) = member(3);
+        let r = room(vec![a, b, c]);
+        let t = Instant::now();
+        let now = 10_000;
+        {
+            let m = r.members.read();
+            // B's downlink takes 50 kb/s; A talks, C stopped a second ago
+            m[1].rate.lock().reported = Some((50_000, t));
+            m[0].pace.talked_ms.store(now - 500, Ordering::Relaxed);
+            m[2].pace.talked_ms.store(now - 1000, Ordering::Relaxed);
+        }
+        r.adapt_rates_at(t, now);
+        // A: what B takes, A being its only talker
+        assert_eq!(caps(&mut ra), vec![50_000]);
+        // B: A's and C's downlinks, each shared by B and A
+        assert_eq!(caps(&mut rb), vec![MAX_WIRE / 2]);
+        // C: B's downlink, shared by C and A
+        assert_eq!(caps(&mut rc), vec![25_000]);
+        // the same again: no message
+        r.adapt_rates_at(t, now);
+        assert!(caps(&mut ra).is_empty() && caps(&mut rb).is_empty() && caps(&mut rc).is_empty());
+        // C talks again: B's 50 kb/s is shared by A and C
+        r.members.read()[2]
+            .pace
+            .talked_ms
+            .store(now - 999, Ordering::Relaxed);
+        r.adapt_rates_at(t, now);
+        assert_eq!(caps(&mut ra), vec![25_000]);
+        // B's report expires and nobody talks: no cap any more
+        r.adapt_rates_at(t + Duration::from_secs(10), now + 5000);
+        assert_eq!(caps(&mut ra), vec![MAX_WIRE]);
+        assert_eq!(caps(&mut rc), vec![MAX_WIRE]);
+    }
+
+    #[tokio::test]
+    async fn only_real_changes_are_sent() {
+        let (a, _pa, mut ra) = member(1);
+        let (b, _pb, _rb) = member(2);
+        let r = room(vec![a, b]);
+        let t = Instant::now();
+        let report = |bps| r.members.read()[1].rate.lock().reported = Some((bps, t));
+        // just under the maximum: sent, it is a cap at all
+        report(MAX_WIRE - 1000);
+        r.adapt_rates_at(t, 0);
+        assert_eq!(caps(&mut ra), vec![MAX_WIRE - 1000]);
+        // under 2 kb/s of change: not worth a message
+        report(MAX_WIRE - 2999);
+        r.adapt_rates_at(t, 0);
+        assert!(caps(&mut ra).is_empty());
+        report(MAX_WIRE - 3000);
+        r.adapt_rates_at(t, 0);
+        assert_eq!(caps(&mut ra), vec![MAX_WIRE - 3000]);
+        // back to the maximum: always sent, it lifts the cap
+        report(MAX_WIRE - 1500);
+        r.adapt_rates_at(t, 0);
+        assert!(caps(&mut ra).is_empty());
+        report(MAX_WIRE);
+        r.adapt_rates_at(t, 0);
+        assert_eq!(caps(&mut ra), vec![MAX_WIRE]);
+    }
+
+    #[tokio::test]
+    async fn rooms_count_members_and_apply_reports_at_once() {
+        let rooms = Rooms::default();
+        assert_eq!(rooms.counts(), (0, 0));
+        let (a, _pa, mut ra) = member(1);
+        let (b, _pb, mut rb) = member(2);
+        let (c, _pc, _rc) = member(3);
+        let r = rooms.join([1; 16], a).unwrap();
+        rooms.join([1; 16], b).unwrap();
+        rooms.join([2; 16], c).unwrap();
+        assert_eq!(rooms.counts(), (2, 3));
+        // everyone learns who is in the room
+        let peers = |rx: &mut mpsc::Receiver<ServerMsg>| {
+            std::iter::from_fn(|| rx.try_recv().ok())
+                .filter_map(|m| match m {
+                    ServerMsg::RoomPeers { peers, .. } => Some(peers.len()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(peers(&mut ra), vec![1, 2]);
+        assert_eq!(peers(&mut rb), vec![2]);
+        // B's report caps A now, not at the next tick
+        r.set_downlink(2, 40_000);
+        assert_eq!(caps(&mut ra), vec![40_000]);
+        assert!(caps(&mut rb).is_empty());
+        // reports are clamped to what a call can use
+        r.set_downlink(2, 1);
+        assert_eq!(caps(&mut ra), vec![MIN_WIRE]);
+        // the periodic tick covers every room
+        r.members.read()[1].rate.lock().reported = Some((30_000, Instant::now()));
+        rooms.adapt_rates();
+        assert_eq!(caps(&mut ra), vec![30_000]);
+        rooms.leave(&r, 1);
+        assert_eq!(rooms.counts(), (2, 2));
+        assert_eq!(peers(&mut rb), vec![1]);
+        rooms.leave(&r, 2);
+        assert_eq!(rooms.counts(), (1, 1));
+    }
+
+    #[test]
+    fn the_media_clock_counts_milliseconds() {
+        let a = now_ms();
+        std::thread::sleep(Duration::from_millis(30));
+        let b = now_ms();
+        assert!((30..5_000).contains(&(b - a)), "{a} then {b}");
+    }
+
+    #[tokio::test]
+    async fn leaving_removes_only_the_room_left() {
+        let rooms = Rooms::default();
+        let (m, _p, _rx) = member(1);
+        let old = rooms.join([1; 16], m).unwrap();
+        // the id now names another room, empty for the moment
+        let other = Arc::new(Room {
+            id: [1; 16],
+            members: RwLock::new(Vec::new()),
+        });
+        rooms.rooms.lock().insert([1; 16], other.clone());
+        rooms.leave(&old, 1);
+        assert!(Arc::ptr_eq(&rooms.rooms.lock()[&[1; 16]], &other));
+        rooms.leave(&other, 1);
+        assert_eq!(rooms.counts(), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn rooms_are_bounded_and_rejoining_replaces() {
+        let rooms = Rooms::default();
+        let mut keep = Vec::new();
+        for i in 0..MAX_ROOM_SIZE as u64 {
+            let (m, p, rx) = member(i + 1);
+            assert!(rooms.join([1; 16], m).is_some());
+            keep.push((p, rx));
+        }
+        let (extra, _p, _rx) = member(100);
+        assert!(rooms.join([1; 16], extra).is_none());
+        // the same identity on a new connection takes its old place
+        let (mut again, _p2, _rx2) = member(200);
+        again.identity = [1; 32];
+        let r = rooms.join([1; 16], again).unwrap();
+        assert_eq!(rooms.counts(), (1, MAX_ROOM_SIZE));
+        assert!(r.members.read().iter().any(|m| m.conn_id == 200));
+        assert!(!r.members.read().iter().any(|m| m.conn_id == 1));
     }
 }
