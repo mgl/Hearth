@@ -1,0 +1,12 @@
+{
+ "_comment": "Line coverage floors per crate, in percent, checked by scripts/coverage-report.cjs in CI. Each sits about 2 points under the value measured on main (2026-12, cargo llvm-cov, Linux), so that adding code without tests or removing tests fails the job. Raise a floor when a crate's coverage goes up for good. The app crate (GPUI views) has none: it is checked by the end-to-end and screenshot tests.",
+ "lines": {
+  "client": 64,
+  "crypto": 97,
+  "dsp": 88,
+  "proto": 97,
+  "server": 73,
+  "voice": 96,
+  "web-server": 66
+ }
+}
