@@ -56,6 +56,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A keyboard shortcut pressed right after confirming a dialog (Ctrl+N after
+  the first-run dialog) did nothing: the dialog gave the focus back only once
+  it had faded out.
 - Connecting over a narrow link (16 kb/s): the deadline of a connection
   attempt doubles after each attempt that runs out of time (8, 16, then
   32 s), instead of giving up after 8 s every time while the abandoned
