@@ -31,11 +31,20 @@ const { chromium } = require('playwright');
     await cdp.detach();
   };
   const page = await ctx.newPage();
+  // Playwright reports a file picker only if it turned on interception
+  // (CDP Page.setInterceptFileChooserDialog) before the picker opened. It
+  // does so when the first listener is added, asynchronously: a listener
+  // added along with the click (waitForEvent) often loses that race, and the
+  // picker opens unseen. Listen from the start instead.
+  const choosers = [];
+  page.on('filechooser', (c) => choosers.push(c));
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const voiceLog = [];
+  const pageLog = [];
   page.on('console', (m) => {
     const t = m.text();
+    pageLog.push(`${m.type()}: ${t}`);
     if (/panicked|\[ERROR\]/.test(t)) errors.push(t);
     if (/voice: |audio: |voice worker/.test(t)) voiceLog.push(t);
   });
@@ -69,7 +78,27 @@ const { chromium } = require('playwright');
   await page.keyboard.type('Hello from the browser 👋', { delay: 15 });
   await page.keyboard.press('Enter');
   await page.waitForTimeout(5000);
-  await shot(page, `${out}/web-chat.png`);
+  await shot(page, `${out}/web-chat.png`); // with the peer's picture inline
+
+  // Files: send one with the attach button, through the browser's picker.
+  // The peer downloads it and logs its size and FNV-1a checksum.
+  const file = Buffer.from('Hearth file test\n'.repeat(6000)); // 2 chunks
+  let fnv = 0xcbf29ce484222325n;
+  for (const b of file) fnv = ((fnv ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;
+  require('fs').writeFileSync(`${out}/file.expected`, `${file.length} bytes, fnv ${fnv.toString(16).padStart(16, '0')}\n`);
+  // Paperclip, left of the composer.
+  await page.mouse.click(318, 716);
+  for (let end = Date.now() + 10000; !choosers.length; await page.waitForTimeout(100)) {
+    if (Date.now() > end) {
+      await shot(page, `${out}/web-file-picker.png`);
+      console.error('page log:\n' + pageLog.slice(-30).join('\n'));
+      throw new Error('the file picker did not open in 10 s');
+    }
+  }
+  const chooser = choosers.shift();
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: file });
+  await page.waitForTimeout(3000);
+  await shot(page, `${out}/web-file.png`);
 
   await page.reload();
   await page.waitForTimeout(6000);
