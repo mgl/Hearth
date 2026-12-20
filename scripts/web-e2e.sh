@@ -23,7 +23,8 @@ peer=$(sed -n 's/^webpeer id //p' "$out/peer.log")
 
 # served as it should be hosted: precompressed files, revalidated
 target/debug/hearth-web serve --root web --listen 127.0.0.1:8089 >"$out/http.log" 2>&1 & pids+=($!)
-for _ in $(seq 100); do grep -q "serving" "$out/http.log" && break; sleep 0.1; done
+# a dev build is compressed at startup, which takes minutes
+for _ in $(seq 6000); do grep -q "serving" "$out/http.log" && break; sleep 0.1; done
 
 node scripts/web-e2e.cjs "http://127.0.0.1:8089/?relay=127.0.0.1:7543&pins=$hashes&profile=e2e&debug=1" "$peer" "$out"
 if ! grep -q "webpeer got: Hello from the browser" "$out/peer.log"; then
@@ -31,6 +32,13 @@ if ! grep -q "webpeer got: Hello from the browser" "$out/peer.log"; then
   exit 1
 fi
 echo "OK: the native peer decrypted the browser's message"
+expected=$(cat "$out/file.expected")
+if ! grep -q "webpeer file: $expected" "$out/peer.log"; then
+  echo "FAIL: the native peer did not receive the browser's file ($expected)" >&2
+  grep "webpeer.*file" "$out/peer.log" >&2 || true
+  exit 1
+fi
+echo "OK: the native peer downloaded and decrypted the browser's file"
 # the native peer must have heard the browser's (fake, beeping) microphone
 audible=$(sed -n 's/^webpeer voice: frames [0-9]*, audible frames //p' "$out/peer.log" | tail -1)
 if [[ -z "$audible" || "$audible" -lt 50 ]]; then

@@ -37,6 +37,11 @@ QUIC, and covers:
 - a 1:1 call with end-to-end encrypted media, and a three-way group call;
 - that a member removed from a group can no longer decrypt.
 
+`crates/client/tests/files.rs` covers files: a multi-chunk file and an image
+in a 1:1 conversation, a 1 MB file in a group, a relay restart (stored blobs
+survive), a client restart (the file opens from the local cache with the
+relay down), and the size limit.
+
 `crates/client/tests/tcp_fallback.rs` puts the clients behind a forwarder
 that passes only TCP. They must switch to TLS/TCP within 5 s (about 1.5 s in
 practice), then exchange a message and hold a call with media both ways.
@@ -46,6 +51,8 @@ practice), then exchange a message and hold a call with media both ways.
 Chromium through Playwright (`scripts/web-e2e.cjs`):
 
 - profile creation, adding a contact, messages both ways, reload;
+- an image from the native peer shown inline, and a file sent with the
+  attach button, downloaded and checked by the peer;
 - a second tab on the same profile is refused;
 - a voice call with the native peer;
 - the settings dialog, device switching, and a simulated unplug and replug

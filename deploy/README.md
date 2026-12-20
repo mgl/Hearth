@@ -50,8 +50,9 @@ helm install hearth deploy/helm/hearth \
   --set prometheusRule.enabled=true --set prometheusRule.labels.release=kube-prometheus-stack
 ```
 
-The relay runs as a single-replica StatefulSet (its TLS identity and the
-offline message queues live on a persistent volume) behind a `LoadBalancer`
+The relay runs as a single-replica StatefulSet (its TLS identity, the
+offline message queues and the encrypted files live on a persistent volume,
+12 GiB by default, with `relay.blobs.*` for the file limits) behind a `LoadBalancer`
 service with `externalTrafficPolicy: Local`, so the relay sees client
 addresses (needed for per-address limits). To serve the web client too, set
 `web.enabled=true` and `web.ingress.*`. Every option is documented in
@@ -85,6 +86,9 @@ images (`HEARTH_LOG_FORMAT=json`).
 | `hearth_relay_rooms`, `hearth_relay_room_members` | gauge | |
 | `hearth_relay_datagrams_received_total`, `hearth_relay_datagrams_forwarded_total` | counter | |
 | `hearth_relay_datagrams_dropped_total` | counter | `reason` (`pacing`, `rate_limit`, `oversize`) |
+| `hearth_relay_blob_bytes_total` | counter | `direction` (`upload`, `download`) |
+| `hearth_relay_blobs`, `hearth_relay_blob_stored_bytes` | gauge | |
+| `hearth_relay_blob_storage_limit_bytes` | gauge | |
 
 `job` is the service name (`hearth-relay`) and `instance` the pod or
 container name.
