@@ -208,9 +208,22 @@ const MIN_DELAY: usize = 2; // 40 ms
 const MAX_DELAY: usize = 6; // 120 ms under heavy loss
 const MAX_EXTRA: usize = 6; // trim when > target + 120 ms is queued
 const MAX_DRED_GAP: u64 = 50; // 1 s
+/// Deep Redundancy is decoded in 40 ms chunks, the newest ending 15 ms before
+/// its packet: asking for exactly the history a frame needs can stop one
+/// chunk short (20 ms back yields only 15 ms). Ask for one chunk more.
+const DRED_CHUNK: i32 = 1920; // 40 ms at 48 kHz
+
+fn dred_request(offset: i32) -> i32 {
+    offset + DRED_CHUNK
+}
 /// RMS under which a decoded frame counts as silence (about -50 dBFS).
 const QUIET: f32 = 0.003;
 
+fn quiet(pcm: &[f32]) -> bool {
+    rms(pcm) < QUIET
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
     Decoded,
     Fec,
@@ -219,7 +232,7 @@ enum Outcome {
 }
 
 impl Stream {
-    fn new(complexity: i32) -> Option<Self> {
+    fn new(complexity: i32, now: Instant) -> Option<Self> {
         let mut dec = Decoder::new_mono(RATE as i32).ok()?;
         // >= 5: neural PLC, 6: LACE, 7: NoLACE speech enhancement
         let _ = dec.set(ctl::COMPLEXITY, complexity);
@@ -232,7 +245,7 @@ impl Stream {
             buf: BTreeMap::new(),
             next: None,
             playing: false,
-            last_rx: Instant::now(),
+            last_rx: now,
             level: 0.0,
             loss: 0.0,
             target: MIN_DELAY,
@@ -244,16 +257,17 @@ impl Stream {
         })
     }
 
-    /// Store a packet of `frames` frames; false if it came too late to be
-    /// played.
-    fn push(&mut self, counter: u64, p: Vec<u8>, frames: usize) -> bool {
-        self.last_rx = Instant::now();
+    /// Store a packet of `frames` frames, received at `now`; false if it
+    /// came too late to be played.
+    fn push(&mut self, counter: u64, p: Vec<u8>, frames: usize, now: Instant) -> bool {
+        self.last_rx = now;
         if self.next.is_some_and(|n| counter < n) {
             return false;
         }
         self.pkt_frames = frames;
+        // one packet in at a time, so at most one out
         self.buf.insert(counter, (p, frames));
-        while self.buf.len() > 64 {
+        if self.buf.len() > 64 {
             self.buf.pop_first();
         }
         true
@@ -302,7 +316,17 @@ impl Stream {
         Ok(())
     }
 
-    fn pull(&mut self, dred_dec: &mut DredDecoder, out: &mut [f32; FRAME]) -> Option<Outcome> {
+    /// Time since the last packet arrived.
+    fn idle(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.last_rx)
+    }
+
+    fn pull(
+        &mut self,
+        now: Instant,
+        dred_dec: &mut DredDecoder,
+        out: &mut [f32; FRAME],
+    ) -> Option<Outcome> {
         if self.pcm_left > 0 {
             // the rest of a 40/60 ms packet
             out.copy_from_slice(&self.pcm[self.pcm_at..][..FRAME]);
@@ -313,7 +337,7 @@ impl Stream {
         if !self.playing {
             // start a talk spurt once the delay is reached, or when a short
             // utterance has been waiting longer than the delay itself
-            let waited = self.last_rx.elapsed() > Duration::from_millis(20 * self.delay() as u64);
+            let waited = self.idle(now) > Duration::from_millis(20 * self.delay() as u64);
             if self.buf.is_empty() || (self.queued() < self.delay() && !waited) {
                 return None;
             }
@@ -340,7 +364,7 @@ impl Stream {
             if r.is_ok()
                 && frames == 1
                 && self.queued() > self.delay() + 1
-                && rms(out) < QUIET
+                && quiet(out)
                 && self.buf.get(&(n + 1)).is_some_and(|(_, f)| *f == 1)
                 && let Some((p, _)) = self.buf.remove(&(n + 1))
             {
@@ -354,7 +378,7 @@ impl Stream {
             }
             r.map(|_| Outcome::Decoded)
         } else if self.buf.is_empty() {
-            if self.last_rx.elapsed() > Duration::from_millis(250) {
+            if self.idle(now) > Duration::from_millis(250) {
                 // talker went silent (DTX) or left: stop, re-tune the delay
                 self.playing = false;
                 self.next = None;
@@ -386,7 +410,8 @@ impl Stream {
         dred_dec: &mut DredDecoder,
         out: &mut [f32; FRAME],
     ) -> codec::Result<Outcome> {
-        let Some((&t, (p, frames))) = self.buf.range(n + 1..).next() else {
+        // `n` itself is missing: the first packet from it on is the next one
+        let Some((&t, (p, frames))) = self.buf.range(n..).next() else {
             return self
                 .dec
                 .decode_float(None, out, false)
@@ -408,7 +433,7 @@ impl Stream {
                 _ => {
                     // first frame of this gap: decode all the history we need at once
                     let covered = dred_dec
-                        .parse(&mut self.dred, p, offset, RATE as i32)
+                        .parse(&mut self.dred, p, dred_request(offset), RATE as i32)
                         .unwrap_or(0);
                     self.dred_from = Some((t, covered));
                     covered
@@ -453,6 +478,15 @@ pub struct Mixer<K> {
     skipped_gone: u64,
 }
 
+/// Soft limiter: transparent below 0.5, never clips.
+fn limit(x: f32) -> f32 {
+    if x.abs() <= 0.5 {
+        x
+    } else {
+        x.signum() * (0.5 + 0.5 * ((x.abs() - 0.5) * 2.0).tanh())
+    }
+}
+
 /// NoLACE for small calls, lighter enhancement as the number of simultaneous
 /// talkers grows.
 pub fn desktop_complexity(streams: usize) -> i32 {
@@ -477,6 +511,10 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
 
     /// A decrypted packet from `sender`; `counter` counts 20 ms frames.
     pub fn push(&mut self, sender: K, counter: u64, payload: Vec<u8>) {
+        self.push_at(Instant::now(), sender, counter, payload);
+    }
+
+    fn push_at(&mut self, now: Instant, sender: K, counter: u64, payload: Vec<u8>) {
         let frames = codec::packet_frames(&payload);
         if !(1..=MAX_RX_FRAMES).contains(&frames) {
             return; // not a voice packet we can play
@@ -484,13 +522,13 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
         let s = match self.streams.get_mut(&sender) {
             Some(s) => s,
             None => {
-                let Some(s) = Stream::new((self.complexity)(self.streams.len() + 1)) else {
+                let Some(s) = Stream::new((self.complexity)(self.streams.len() + 1), now) else {
                     return;
                 };
                 self.streams.entry(sender).or_insert(s)
             }
         };
-        if !s.push(counter, payload, frames) {
+        if !s.push(counter, payload, frames, now) {
             self.recovered.late += 1;
         }
     }
@@ -498,9 +536,13 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
     /// The next 20 ms of every talker, summed and soft-limited into `out`
     /// (silence when `deaf`, though the streams still advance).
     pub fn mix(&mut self, out: &mut [f32; FRAME], deaf: bool) {
+        self.mix_at(Instant::now(), out, deaf);
+    }
+
+    fn mix_at(&mut self, now: Instant, out: &mut [f32; FRAME], deaf: bool) {
         out.fill(0.0);
         for s in self.streams.values_mut() {
-            let outcome = s.pull(&mut self.dred_dec, &mut self.tmp);
+            let outcome = s.pull(now, &mut self.dred_dec, &mut self.tmp);
             match outcome {
                 Some(Outcome::Fec) => self.recovered.fec += 1,
                 Some(Outcome::Dred) => self.recovered.dred += 1,
@@ -520,18 +562,12 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
         }
         self.recovered.skipped =
             self.streams.values().map(|s| s.skipped).sum::<u64>() + self.skipped_gone;
-        // soft limiter: transparent below ~0.5, never clips
         for m in out.iter_mut() {
-            let x = *m;
-            *m = if x.abs() <= 0.5 {
-                x
-            } else {
-                x.signum() * (0.5 + 0.5 * ((x.abs() - 0.5) * 2.0).tanh())
-            };
+            *m = limit(*m);
         }
         let mut gone = 0;
         self.streams.retain(|_, s| {
-            let keep = s.last_rx.elapsed() < Duration::from_secs(10);
+            let keep = s.idle(now) < Duration::from_secs(10);
             if !keep {
                 gone += s.skipped;
             }
@@ -542,10 +578,14 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
 
     /// Worst loss over the talkers heard in the last 3 s, in percent.
     pub fn loss_pct(&self) -> u32 {
+        self.loss_pct_at(Instant::now())
+    }
+
+    fn loss_pct_at(&self, now: Instant) -> u32 {
         let worst = self
             .streams
             .values()
-            .filter(|s| s.last_rx.elapsed() < Duration::from_secs(3))
+            .filter(|s| s.idle(now) < Duration::from_secs(3))
             .map(|s| s.loss)
             .fold(0f32, f32::max);
         (worst * 100.0).round() as u32
@@ -688,5 +728,531 @@ mod tests {
         assert!(heard > 20.0, "mixed output too quiet: {heard}");
         assert_eq!(r.fec + r.dred + r.concealed, 3, "{r:?}");
         assert_eq!(r.late, 0, "{r:?}");
+    }
+
+    // ---- deterministic tests: the clock is injected ----
+
+    fn ms(t0: Instant, ms: u64) -> Instant {
+        t0 + Duration::from_millis(ms)
+    }
+
+    fn sine(t0: usize, amp: f32) -> [f32; FRAME] {
+        std::array::from_fn(|i| {
+            let t = (t0 + i) as f32 / RATE as f32;
+            amp * (2.0 * std::f32::consts::PI * 220.0 * t).sin()
+        })
+    }
+
+    /// Quiet, but not silent enough for DTX.
+    fn hiss(t0: usize) -> [f32; FRAME] {
+        std::array::from_fn(|j| 0.0005 * (((t0 + j) * 7919 % 1000) as f32 / 1000.0 - 0.5))
+    }
+
+    /// One packet per frame of `pcm`, from the default encoder with the
+    /// loss hint for `loss` %, in-band FEC on or off.
+    fn encode(pcm: impl IntoIterator<Item = [f32; FRAME]>, loss: u32, fec: bool) -> Vec<Vec<u8>> {
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        enc.loss_pct = loss;
+        enc.update_hint();
+        enc.enc.set(ctl::INBAND_FEC, fec as i32).unwrap();
+        pcm.into_iter()
+            .map(|f| enc.process(&f, true, loss).unwrap().unwrap().0.to_vec())
+            .collect()
+    }
+
+    fn tones(n: usize) -> Vec<Vec<u8>> {
+        encode((0..n).map(|i| sine(i * FRAME, 0.3)), 10, true)
+    }
+
+    /// Real-time playout of 20 ms packets, one push and one pull per 20 ms,
+    /// `lost` never arriving, at the longest delay (bursts of up to 5 frames
+    /// are rebuilt): what was played for each frame, and its level.
+    fn play(packets: &[Vec<u8>], lost: &[usize]) -> (Stream, Vec<(Option<Outcome>, f32)>) {
+        let t0 = Instant::now();
+        let mut s = Stream::new(7, t0).unwrap();
+        s.target = MAX_DELAY;
+        let mut dred_dec = DredDecoder::new().unwrap();
+        let mut out = [0f32; FRAME];
+        let mut played = Vec::new();
+        for (i, p) in packets.iter().enumerate() {
+            let now = ms(t0, 20 * i as u64);
+            if !lost.contains(&i) {
+                s.push(i as u64, p.clone(), 1, now);
+            }
+            if let Some(o) = s.pull(now, &mut dred_dec, &mut out) {
+                played.push((Some(o), rms(&out)));
+            } else if !played.is_empty() {
+                played.push((None, 0.0));
+            }
+        }
+        (s, played)
+    }
+
+    fn outcomes(played: &[(Option<Outcome>, f32)]) -> Vec<Option<Outcome>> {
+        played.iter().map(|(o, _)| *o).collect()
+    }
+
+    #[test]
+    fn packet_budget_fits_a_media_datagram() {
+        use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET};
+        assert_eq!(MAX_OPUS_BYTES + HEADER_LEN + 16, MAX_MEDIA_PACKET);
+    }
+
+    #[test]
+    fn rms_of_a_frame() {
+        assert!((rms(&[3.0, 4.0]) - 12.5f32.sqrt()).abs() < 1e-6);
+        assert!(quiet(&[0.002; 8]) && !quiet(&[0.004; 8]));
+    }
+
+    #[test]
+    fn loss_hint_follows_the_path() {
+        assert_eq!(loss_hint(0, MAX_BITRATE), 15);
+        assert_eq!(loss_hint(0, 40_000), 15);
+        assert_eq!(loss_hint(0, 39_999), 5);
+        assert_eq!(loss_hint(3, MIN_BITRATE), 11);
+        assert_eq!(loss_hint(12, MIN_BITRATE), 29);
+        assert_eq!(loss_hint(13, MIN_BITRATE), 30);
+        assert_eq!(loss_hint(u32::MAX, MIN_BITRATE), 30);
+    }
+
+    #[test]
+    fn complexity_drops_with_the_number_of_talkers() {
+        let c: Vec<i32> = [0, 1, 6, 7, 16, 17, 100]
+            .into_iter()
+            .map(desktop_complexity)
+            .collect();
+        assert_eq!(c, [7, 7, 7, 6, 6, 5, 5]);
+    }
+
+    #[test]
+    fn limiter_is_transparent_then_soft() {
+        assert_eq!(limit(0.3), 0.3);
+        assert_eq!(limit(-0.5), -0.5);
+        let one = 0.5 + 0.5 * 1f32.tanh();
+        assert!((limit(1.0) - one).abs() < 1e-6, "{}", limit(1.0));
+        assert!((limit(-1.0) + one).abs() < 1e-6);
+        assert!(limit(100.0) <= 1.0 && limit(-100.0) >= -1.0);
+    }
+
+    #[test]
+    fn encoder_level_is_smoothed() {
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        assert_eq!(enc.level(), 0.0);
+        enc.process(&[0.5; FRAME], false, 0).unwrap();
+        assert!((enc.level() - 0.2).abs() < 1e-6, "{}", enc.level());
+        enc.process(&[0.5; FRAME], false, 0).unwrap();
+        assert!((enc.level() - 0.32).abs() < 1e-6, "{}", enc.level());
+    }
+
+    #[test]
+    fn encoder_settings_reach_libopus() {
+        const GET: i32 = 1; // OPUS_GET_x = OPUS_SET_x + 1
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        assert_eq!(enc.bitrate(), MAX_BITRATE);
+        assert_eq!(enc.enc.get(ctl::PACKET_LOSS_PERC + GET).unwrap(), 15);
+        enc.set_bitrate(20_000);
+        assert_eq!(enc.bitrate(), 20_000);
+        assert_eq!(enc.enc.get(ctl::BITRATE + GET).unwrap(), 20_000);
+        // below 40 kb/s the hint falls to its floor
+        assert_eq!(enc.enc.get(ctl::PACKET_LOSS_PERC + GET).unwrap(), 5);
+        enc.set_bitrate(1);
+        assert_eq!(enc.bitrate(), MIN_BITRATE);
+        enc.set_bitrate(u32::MAX);
+        assert_eq!(enc.bitrate(), MAX_BITRATE);
+        assert_eq!(enc.enc.get(ctl::BITRATE + GET).unwrap(), MAX_BITRATE as i32);
+        // the observed loss is taken once a second (50 frames)
+        for i in 0..49 {
+            enc.process(&sine(i * FRAME, 0.3), true, 10).unwrap();
+        }
+        assert_eq!(enc.enc.get(ctl::PACKET_LOSS_PERC + GET).unwrap(), 15);
+        enc.process(&sine(49 * FRAME, 0.3), true, 10).unwrap();
+        assert_eq!(enc.enc.get(ctl::PACKET_LOSS_PERC + GET).unwrap(), 25);
+    }
+
+    #[test]
+    fn packet_length_changes_between_packets() {
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        assert_eq!(enc.packet_frames(), 1);
+        enc.set_packet_frames(2);
+        assert!(enc.process(&sine(0, 0.3), true, 0).unwrap().is_none());
+        assert_eq!(enc.packet_frames(), 2);
+        // a request mid-packet waits for the next one
+        enc.set_packet_frames(3);
+        let (_, n) = enc.process(&sine(FRAME, 0.3), true, 0).unwrap().unwrap();
+        assert_eq!((n, enc.packet_frames()), (2, 2));
+        // muting drops the frames waiting for a packet
+        enc.process(&sine(2 * FRAME, 0.3), true, 0).unwrap();
+        enc.process(&sine(3 * FRAME, 0.3), false, 0).unwrap();
+        for i in 4..6 {
+            assert!(
+                enc.process(&sine(i * FRAME, 0.3), true, 0)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let (_, n) = enc
+            .process(&sine(6 * FRAME, 0.3), true, 0)
+            .unwrap()
+            .unwrap();
+        assert_eq!((n, enc.packet_frames()), (3, 3));
+    }
+
+    #[test]
+    fn buffer_holds_at_most_64_packets() {
+        let t0 = Instant::now();
+        let mut s = Stream::new(7, t0).unwrap();
+        for c in 0..64 {
+            assert!(s.push(c, vec![0], 1, t0));
+        }
+        assert_eq!(s.buf.len(), 64);
+        for c in 64..70 {
+            s.push(c, vec![0], 1, t0);
+        }
+        assert_eq!(s.buf.len(), 64);
+        assert_eq!(s.buf.keys().next(), Some(&6));
+    }
+
+    #[test]
+    fn late_packets_are_refused() {
+        let t0 = Instant::now();
+        let mut s = Stream::new(7, t0).unwrap();
+        s.next = Some(10);
+        assert!(!s.push(9, vec![0], 1, t0));
+        assert!(s.push(10, vec![0], 1, t0));
+    }
+
+    #[test]
+    fn delay_grows_with_loss() {
+        let mut s = Stream::new(7, Instant::now()).unwrap();
+        let mut at = |loss: f32| {
+            s.loss = loss;
+            s.adapt_delay();
+            s.target
+        };
+        let steps: Vec<usize> = [0.0, 0.01, 0.02, 0.03, 0.05, 0.06, 0.1, 0.12, 0.2, 1.0]
+            .into_iter()
+            .map(&mut at)
+            .collect();
+        assert_eq!(steps, [2, 2, 3, 3, 4, 4, 5, 5, 6, 6]);
+    }
+
+    #[test]
+    fn talk_spurt_starts_at_the_delay_or_after_waiting_for_it() {
+        let p = tones(2);
+        let mut dred_dec = DredDecoder::new().unwrap();
+        let mut out = [0f32; FRAME];
+        // one packet: waits for the delay (2 frames, 40 ms), not longer
+        let t0 = Instant::now();
+        let mut s = Stream::new(7, t0).unwrap();
+        s.push(0, p[0].clone(), 1, t0);
+        assert_eq!(s.queued(), 1);
+        assert!(s.pull(ms(t0, 40), &mut dred_dec, &mut out).is_none());
+        assert_eq!(
+            s.pull(ms(t0, 41), &mut dred_dec, &mut out),
+            Some(Outcome::Decoded)
+        );
+        // two packets: the delay is reached at once
+        let mut s = Stream::new(7, t0).unwrap();
+        s.push(0, p[0].clone(), 1, t0);
+        s.push(1, p[1].clone(), 1, t0);
+        assert_eq!(s.pull(t0, &mut dred_dec, &mut out), Some(Outcome::Decoded));
+    }
+
+    #[test]
+    fn a_backlog_is_trimmed_to_the_delay() {
+        let p = tones(9);
+        let mut dred_dec = DredDecoder::new().unwrap();
+        let mut out = [0f32; FRAME];
+        let t0 = Instant::now();
+        let fill = |n: usize| {
+            let mut s = Stream::new(7, t0).unwrap();
+            for (c, p) in p[..n].iter().enumerate() {
+                s.push(c as u64, p.clone(), 1, t0);
+            }
+            s
+        };
+        // delay + MAX_EXTRA queued: kept
+        let mut s = fill(8);
+        s.pull(t0, &mut dred_dec, &mut out).unwrap();
+        assert_eq!(s.next, Some(1));
+        // one more: dropped down to the delay
+        let mut s = fill(9);
+        s.pull(t0, &mut dred_dec, &mut out).unwrap();
+        assert_eq!(s.next, Some(8));
+        assert_eq!(s.buf.keys().copied().collect::<Vec<_>>(), [8]);
+        // the last packet is kept even when it is longer than the delay
+        let long = encode((0..3).map(|i| sine(i * FRAME, 0.3)), 0, true);
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        enc.set_packet_frames(3);
+        let mut three = None;
+        for i in 0..3 {
+            three = enc
+                .process(&sine(i * FRAME, 0.3), true, 0)
+                .unwrap()
+                .map(|(p, _)| p.to_vec());
+        }
+        let mut s = Stream::new(7, t0).unwrap();
+        s.push(20, three.unwrap(), 3, t0);
+        s.push(0, long[0].clone(), 1, t0);
+        assert_eq!(s.delay(), 2);
+        assert_eq!(s.pull(t0, &mut dred_dec, &mut out), Some(Outcome::Decoded));
+        assert_eq!(s.next, Some(23));
+        assert_eq!(s.queued(), 2, "rest of the 60 ms packet");
+    }
+
+    #[test]
+    fn loss_average_moves_with_each_frame() {
+        let p = tones(3);
+        let mut dred_dec = DredDecoder::new().unwrap();
+        let mut out = [0f32; FRAME];
+        let t0 = Instant::now();
+        let mut s = Stream::new(7, t0).unwrap();
+        s.push(0, p[0].clone(), 1, t0);
+        s.push(2, p[2].clone(), 1, t0);
+        s.loss = 0.5;
+        // played
+        s.pull(t0, &mut dred_dec, &mut out).unwrap();
+        assert!((s.loss - 0.4975).abs() < 1e-6, "{}", s.loss);
+        // lost, rebuilt from the next packet
+        s.loss = 0.5;
+        s.pull(t0, &mut dred_dec, &mut out).unwrap();
+        assert!((s.loss - 0.5025).abs() < 1e-6, "{}", s.loss);
+        assert_eq!(s.next, Some(2));
+        s.pull(t0, &mut dred_dec, &mut out).unwrap();
+        // underrun: concealed in place, waiting for frame 3
+        s.loss = 0.5;
+        assert_eq!(
+            s.pull(t0, &mut dred_dec, &mut out),
+            Some(Outcome::Concealed)
+        );
+        assert!((s.loss - 0.5025).abs() < 1e-6, "{}", s.loss);
+        assert_eq!(s.next, Some(3));
+    }
+
+    #[test]
+    fn talker_stops_after_250_ms_without_packets() {
+        let p = tones(2);
+        let mut dred_dec = DredDecoder::new().unwrap();
+        let mut out = [0f32; FRAME];
+        let last = Instant::now();
+        let mut s = Stream::new(7, last).unwrap();
+        s.push(0, p[0].clone(), 1, last);
+        s.push(1, p[1].clone(), 1, last);
+        for _ in 0..2 {
+            assert_eq!(
+                s.pull(last, &mut dred_dec, &mut out),
+                Some(Outcome::Decoded)
+            );
+        }
+        s.loss = 0.2;
+        let at = |ms| last + Duration::from_millis(ms);
+        assert_eq!(
+            s.pull(at(250), &mut dred_dec, &mut out),
+            Some(Outcome::Concealed)
+        );
+        assert!(s.pull(at(251), &mut dred_dec, &mut out).is_none());
+        assert!(!s.playing && s.next.is_none());
+        assert_eq!(s.target, 6, "delay re-tuned for the loss seen");
+    }
+
+    #[test]
+    fn quiet_frames_are_skipped_to_cut_the_delay() {
+        let p = encode((0..5).map(|i| hiss(i * FRAME)), 0, true);
+        let mut dred_dec = DredDecoder::new().unwrap();
+        let mut out = [0f32; FRAME];
+        let t0 = Instant::now();
+        let fill = |n: usize| {
+            let mut s = Stream::new(7, t0).unwrap();
+            for (c, p) in p[..n].iter().enumerate() {
+                s.push(c as u64, p.clone(), 1, t0);
+            }
+            s
+        };
+        // 3 frames left after this one: delay + 1, kept
+        let mut s = fill(4);
+        s.pull(t0, &mut dred_dec, &mut out).unwrap();
+        assert!(quiet(&out));
+        assert_eq!((s.next, s.skipped), (Some(1), 0));
+        // 4 left: one quiet frame skipped
+        let mut s = fill(5);
+        s.pull(t0, &mut dred_dec, &mut out).unwrap();
+        assert_eq!((s.next, s.skipped), (Some(2), 1));
+        // never in the middle of a word
+        let p = tones(5);
+        let mut s = Stream::new(7, t0).unwrap();
+        for (c, p) in p.iter().enumerate() {
+            s.push(c as u64, p.clone(), 1, t0);
+        }
+        s.pull(t0, &mut dred_dec, &mut out).unwrap();
+        assert_eq!((s.next, s.skipped), (Some(1), 0));
+    }
+
+    #[test]
+    fn single_loss_is_rebuilt_from_fec() {
+        let p = tones(30);
+        assert!(!codec::packet_has_lbrr(&p[0]), "nothing before the first");
+        assert!(codec::packet_has_lbrr(&p[2]) && codec::packet_has_lbrr(&p[22]));
+        let (_, played) = play(&p, &[1]);
+        assert_eq!(outcomes(&played)[1], Some(Outcome::Fec));
+        // two in a row: DRED for the first, FEC for the second
+        let (_, played) = play(&p, &[20, 21]);
+        let o = outcomes(&played);
+        assert_eq!(
+            o[20..22],
+            [Some(Outcome::Dred), Some(Outcome::Fec)],
+            "{o:?}"
+        );
+    }
+
+    #[test]
+    fn without_fec_a_loss_is_rebuilt_from_dred() {
+        let p = encode((0..30).map(|i| sine(i * FRAME, 0.3)), 10, false);
+        assert!(p.iter().all(|p| !codec::packet_has_lbrr(p)));
+        let (_, played) = play(&p, &[20]);
+        let o = outcomes(&played);
+        assert_eq!(o[20], Some(Outcome::Dred), "{o:?}");
+    }
+
+    /// DRED rebuilds each lost frame from its own point in the history,
+    /// with the redundancy of the packet that follows that burst: a loud
+    /// burst, then a quiet one ending on a loud frame, each come back at
+    /// their own level.
+    #[test]
+    fn dred_rebuilds_each_frame_of_a_burst() {
+        // loud, quiet 40..44, loud from 44 on
+        let amp = |i: usize| if (40..44).contains(&i) { 0.01 } else { 0.3 };
+        let p = encode((0..60).map(|i| sine(i * FRAME, amp(i))), 10, false);
+        let lost = [30, 31, 32, 41, 42, 43, 44];
+        let (_, played) = play(&p, &lost);
+        for &i in &lost {
+            assert_eq!(played[i].0, Some(Outcome::Dred), "frame {i}: {played:?}");
+        }
+        // levels from the neural decoder vary a little with the CPU: compare
+        let loud = played[31].1.min(played[32].1);
+        let quiet = played[42].1.max(played[43].1);
+        assert!(quiet < 0.06, "quiet burst played loud: {played:?}");
+        assert!(loud > 2.0 * quiet, "bursts at the same level: {played:?}");
+    }
+
+    // ---- mixer ----
+
+    static TALKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    fn counting(n: usize) -> i32 {
+        TALKERS.store(n, std::sync::atomic::Ordering::Relaxed);
+        7
+    }
+
+    #[test]
+    fn mixer_sizes_complexity_for_the_new_talker_count() {
+        let p = tones(1);
+        let mut mixer = Mixer::<u8>::new(counting).unwrap();
+        let t0 = Instant::now();
+        mixer.push_at(t0, 1, 0, p[0].clone());
+        assert_eq!(TALKERS.load(std::sync::atomic::Ordering::Relaxed), 1);
+        mixer.push_at(t0, 2, 0, p[0].clone());
+        assert_eq!(TALKERS.load(std::sync::atomic::Ordering::Relaxed), 2);
+        // not a playable packet: no stream
+        mixer.push_at(t0, 3, 0, vec![]);
+        assert_eq!(mixer.streams.len(), 2);
+    }
+
+    #[test]
+    fn mixer_counts_late_packets_and_recoveries() {
+        let p = tones(8);
+        let t0 = Instant::now();
+        let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+        let mut out = [0f32; FRAME];
+        for (i, p) in p.iter().enumerate() {
+            let now = ms(t0, 20 * i as u64);
+            if i != 2 && i != 4 {
+                mixer.push_at(now, 1, i as u64, p.clone());
+            }
+            mixer.mix_at(now, &mut out, false);
+        }
+        mixer.push_at(ms(t0, 160), 1, 2, p[2].clone());
+        let r = mixer.recovered;
+        assert_eq!((r.fec, r.dred, r.concealed, r.late), (2, 0, 0, 1), "{r:?}");
+
+        let p = encode((0..30).map(|i| sine(i * FRAME, 0.3)), 10, false);
+        let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+        for (i, p) in p.iter().enumerate() {
+            let now = ms(t0, 20 * i as u64);
+            if i != 20 {
+                mixer.push_at(now, 1, i as u64, p.clone());
+            }
+            mixer.mix_at(now, &mut out, false);
+        }
+        let r = mixer.recovered;
+        assert_eq!((r.fec, r.dred, r.concealed), (0, 1, 0), "{r:?}");
+    }
+
+    #[test]
+    fn mixer_output_and_levels() {
+        let p = tones(4);
+        let t0 = Instant::now();
+        let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+        let mut out = [0f32; FRAME];
+        mixer.push_at(t0, 1, 0, p[0].clone());
+        // waiting for the delay: the level decays
+        mixer.streams.get_mut(&1).unwrap().level = 0.5;
+        mixer.mix_at(t0, &mut out, false);
+        assert_eq!(mixer.levels().collect::<Vec<_>>(), [(1, 0.3)]);
+        assert!(out.iter().all(|&x| x == 0.0));
+        mixer.streams.get_mut(&1).unwrap().level = 0.0;
+        let mut expected = 0.0;
+        for i in 1..4 {
+            mixer.push_at(t0, 1, i, p[i as usize].clone());
+            mixer.mix_at(t0, &mut out, false);
+            assert_eq!(out, mixer.tmp, "under the limiter: the talker as is");
+            expected = expected * 0.6 + rms(&out) * 0.4;
+            let (_, level) = mixer.levels().next().unwrap();
+            assert!((level - expected).abs() < 1e-6, "{level} != {expected}");
+        }
+        assert!(expected > 0.05);
+        // deaf: silence, but the stream still plays
+        mixer.mix_at(t0, &mut out, true);
+        assert!(out.iter().all(|&x| x == 0.0));
+        assert!(mixer.tmp.iter().any(|&x| x != 0.0));
+    }
+
+    #[test]
+    fn mixer_forgets_talkers_after_10_s_but_not_their_skips() {
+        let p = tones(1);
+        let t0 = Instant::now();
+        let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+        let mut out = [0f32; FRAME];
+        mixer.push_at(t0, 1, 0, p[0].clone());
+        mixer.push_at(t0, 2, 0, p[0].clone());
+        mixer.streams.get_mut(&1).unwrap().skipped = 3;
+        mixer.streams.get_mut(&2).unwrap().skipped = 2;
+        mixer.push_at(ms(t0, 1), 2, 1, p[0].clone());
+        mixer.mix_at(ms(t0, 9_999), &mut out, false);
+        assert_eq!((mixer.streams.len(), mixer.skipped_gone), (2, 0));
+        assert_eq!(mixer.recovered.skipped, 5);
+        mixer.mix_at(ms(t0, 10_000), &mut out, false);
+        assert_eq!((mixer.streams.len(), mixer.skipped_gone), (1, 3));
+        mixer.mix_at(ms(t0, 10_000), &mut out, false);
+        assert_eq!(mixer.recovered.skipped, 5);
+    }
+
+    #[test]
+    fn mixer_loss_is_the_worst_recent_talker() {
+        let p = tones(1);
+        let t0 = Instant::now();
+        let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+        assert_eq!(mixer.loss_pct_at(t0), 0);
+        mixer.push_at(t0, 1, 0, p[0].clone());
+        mixer.push_at(ms(t0, 1_000), 2, 0, p[0].clone());
+        mixer.streams.get_mut(&1).unwrap().loss = 0.123;
+        mixer.streams.get_mut(&2).unwrap().loss = 0.05;
+        assert_eq!(mixer.loss_pct_at(ms(t0, 2_999)), 12);
+        // talker 1 not heard for 3 s: no longer counted
+        assert_eq!(mixer.loss_pct_at(ms(t0, 3_000)), 5);
+        // on the real clock, both were just heard
+        let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+        mixer.push(1, 0, p[0].clone());
+        mixer.streams.get_mut(&1).unwrap().loss = 0.123;
+        assert_eq!(mixer.loss_pct(), 12);
     }
 }
