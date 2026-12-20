@@ -25,6 +25,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Desktop: identity keys that are not valid Ed25519 points are rejected, as
   in the browser.
 
+### Fixed
+
+- Voice: a lost frame an odd number of frames before the next packet (a
+  single loss, the first of three...) was concealed instead of rebuilt from
+  Deep Redundancy, which is decoded in 40 ms chunks.
+
 ## [0.1.0] - 2026-12-19
 
 First release.
