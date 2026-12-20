@@ -32,6 +32,9 @@ struct Session {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct SessionStore {
     peers: HashMap<IdentityKey, Vec<Session>>,
+    /// X25519 identity key of each peer, signed by its identity, which
+    /// envelopes to that peer are sealed to ([`crate::seal`]).
+    peer_x: HashMap<IdentityKey, [u8; 32]>,
 }
 
 impl SessionStore {
@@ -41,10 +44,16 @@ impl SessionStore {
             .is_some_and(|v| v.iter().any(|s| s.ratchet.can_send()))
     }
 
+    /// The X25519 identity key of `peer`, known once a session exists.
+    pub fn peer_x(&self, peer: &IdentityKey) -> Option<[u8; 32]> {
+        self.peer_x.get(peer).copied()
+    }
+
     /// Start a new session from a verified prekey bundle (becomes the active one).
     pub fn start(&mut self, me: &Identity, bundle: &PrekeyBundle) -> Result<()> {
         let r = x3dh::initiate(me, bundle)?;
         let ratchet = Ratchet::init_initiator(r.sk, r.remote_spk, r.ad)?;
+        self.peer_x.insert(bundle.identity, bundle.identity_x);
         self.insert(
             bundle.identity,
             Session {
@@ -75,8 +84,8 @@ impl SessionStore {
         })
     }
 
-    /// Decrypt a message from `from` (the server-authenticated sender, which
-    /// must match the identity in any prekey header).
+    /// Decrypt a message from `from` (the sender named by the sealed envelope,
+    /// which must match the identity in any prekey header).
     pub fn decrypt(
         &mut self,
         me: &Identity,
@@ -114,6 +123,7 @@ impl SessionStore {
         if let Some(id) = r.consumed_opk {
             prekeys.consume_one_time(id);
         }
+        self.peer_x.insert(*from, h.identity_x);
         self.insert(
             *from,
             Session {
@@ -127,6 +137,7 @@ impl SessionStore {
 
     pub fn forget(&mut self, peer: &IdentityKey) {
         self.peers.remove(peer);
+        self.peer_x.remove(peer);
     }
 }
 
@@ -228,11 +239,19 @@ mod tests {
         let mut a = Party::new();
         let mut b = Party::new();
         assert!(!a.sess.has_session(&b.id.public));
+        assert_eq!(a.sess.peer_x(&b.id.public), None);
         let bundle = b.bundle(true);
         a.sess.start(&a.id, &bundle).unwrap();
         assert!(a.sess.has_session(&b.id.public));
+        assert_eq!(a.sess.peer_x(&b.id.public), Some(b.id.x.public));
+        // the responder learns it from the first message
+        let m = a.sess.encrypt(&b.id.public, b"x").unwrap();
+        assert_eq!(b.sess.peer_x(&a.id.public), None);
+        b.recv(&a.id.public, &m).unwrap();
+        assert_eq!(b.sess.peer_x(&a.id.public), Some(a.id.x.public));
         a.sess.forget(&b.id.public);
         assert!(!a.sess.has_session(&b.id.public));
+        assert_eq!(a.sess.peer_x(&b.id.public), None);
         assert!(a.sess.encrypt(&b.id.public, b"x").is_err());
     }
 
