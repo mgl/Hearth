@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2522"/>
+      <stop offset="1" stop-color="#151211"/>
+    </linearGradient>
+    <linearGradient id="outer" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#e8471c"/>
+      <stop offset="0.55" stop-color="#f7801f"/>
+      <stop offset="1" stop-color="#fbb040"/>
+    </linearGradient>
+    <linearGradient id="inner" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#fef3c7"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <!-- flame -->
+  <path fill="url(#outer)" d="M512 176
+    C 560 286, 700 352, 700 548
+    C 700 676, 616 772, 512 772
+    C 408 772, 324 676, 324 548
+    C 324 452, 380 404, 412 336
+    C 428 404, 452 436, 484 452
+    C 470 352, 480 260, 512 176 Z"/>
+  <path fill="url(#inner)" d="M512 452
+    C 540 520, 604 552, 604 628
+    C 604 690, 562 732, 512 732
+    C 462 732, 420 690, 420 628
+    C 420 584, 446 556, 462 526
+    C 474 560, 488 574, 504 580
+    C 498 536, 500 492, 512 452 Z"/>
+  <!-- hearth stones -->
+  <rect x="300" y="800" width="424" height="40" rx="20" fill="#57534e"/>
+</svg>

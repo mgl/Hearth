@@ -10,7 +10,7 @@ Planned, roughly in this order:
    little as possible about who talks to whom (sealed sender, encrypted
    ratchet headers, unlinkable voice rooms); then multiple devices per
    identity, a transferable group administrator role and a passphrase in the
-   browser. See [known limits](docs/security.md#known-limits).
+   browser. See [known limits](https://mgl.github.io/hearth/reference/security/#known-limits).
 3. **Several relays**: run more than one relay for capacity and availability,
    with messages, prekeys, offline queues and voice rooms routed or shared
    across them, and a Helm chart that scales out.

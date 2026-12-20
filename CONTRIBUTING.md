@@ -19,7 +19,7 @@ pass, and how releases are made.
 - **Windows**: Visual Studio Build Tools with the C++ workload.
 - **macOS**: Xcode command line tools.
 - **Browser build**: the `wasm32-unknown-unknown` target, `wasm-bindgen-cli`,
-  `clang` and `llvm-ar` (see [docs/web.md](docs/web.md#building)).
+  `clang` and `llvm-ar` (see [docs/web.md](https://mgl.github.io/hearth/reference/web/#building)).
 - **Browser tests**: Node.js 26 and pnpm. Run `pnpm install`, then
   `pnpm exec playwright install --with-deps chromium`.
 
@@ -39,14 +39,16 @@ Also run what matches your change:
   explain the diff in the pull request. A change to the wire format needs a
   new `PROTOCOL_VERSION`.
 - **Voice, DSP or networking**: run the benchmarks and `perf-report`. See
-  [docs/testing.md](docs/testing.md#performance).
+  [docs/testing.md](https://mgl.github.io/hearth/reference/testing/#performance).
 - **New logic**: run `cargo mutants --in-diff <(git diff main)`. No mutant of
   the new code should survive.
 - **Browser**: run `scripts/build-web.sh --dev && scripts/web-e2e.sh`.
+- **Documentation**: run `pnpm install && pnpm build` in `docs/` (see
+  [Build from source](https://mgl.github.io/hearth/guides/build/#this-documentation)).
 - **Deployment**: run `helm lint deploy/helm/hearth` and
   `scripts/image-smoke.sh`.
 
-[docs/testing.md](docs/testing.md) describes every suite.
+[docs/testing.md](https://mgl.github.io/hearth/reference/testing/) describes every suite.
 
 ## Guidelines
 

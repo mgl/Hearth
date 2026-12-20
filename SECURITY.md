@@ -28,12 +28,12 @@ In scope:
 - anything that lets the relay, the network or another user read messages or
   call audio, forge or replay them, or impersonate an identity;
 - the relay learning more than the metadata listed in
-  [known limits](docs/security.md#known-limits);
+  [known limits](https://mgl.github.io/hearth/reference/security/#known-limits);
 - leaks of keys or plaintext at rest, in logs or in telemetry;
 - crashes or resource exhaustion of the relay from a remote client;
 - weaknesses in the container images, the Helm chart or the release process.
 
-The [known limits](docs/security.md#known-limits) themselves are not
+The [known limits](https://mgl.github.io/hearth/reference/security/#known-limits) themselves are not
 vulnerabilities, but a way to exploit them beyond what the page describes is.
 
 ## Supported versions
@@ -42,5 +42,5 @@ Only the latest release receives security fixes.
 
 ## Design
 
-[docs/security.md](docs/security.md) describes the protocol, the threat model
+[docs/security.md](https://mgl.github.io/hearth/reference/security/) describes the protocol, the threat model
 and the known limits. The code has not been audited by a third party yet.

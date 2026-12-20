@@ -1,9 +1,14 @@
-# Browser client
+---
+title: Browser client
+description: Building, hosting and running the browser client.
+---
 
 Hearth runs in recent Chromium-based browsers (Chrome, Edge, Brave, …) from
 the same Rust code as the desktop app. GPUI draws through WebGPU, with a
 WebGL2 fallback; the client core, the cryptography and the voice engine are
 the desktop crates compiled to WebAssembly.
+
+![Hearth running in Chromium](../../../assets/screenshot-web.png)
 
 ## Building
 

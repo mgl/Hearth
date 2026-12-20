@@ -1,4 +1,7 @@
-# Voice
+---
+title: Voice
+description: How the voice pipeline handles echo, noise, codec, jitter and lossy networks.
+---
 
 ## Echo and noise (desktop)
 
@@ -36,7 +39,7 @@ mic -> high-pass + AEC3 (echo) -> DeepFilterNet3 (noise) -> AGC2 (level, limiter
 
 Cost, one core of an x86-64 desktop: AEC3 + AGC2 0.08 ms per 10 ms frame,
 the full chain with DeepFilterNet3 0.79 ms, 7.9 % of real time (checked in CI,
-see [testing](testing.md)). Tests (`cargo test -p hearth-dsp`, on synthetic
+see [testing](../testing/)). Tests (`cargo test -p hearth-dsp`, on synthetic
 signals):
 
 - once AEC3 has converged, the echo of a simulated room (40 ms, multipath)
