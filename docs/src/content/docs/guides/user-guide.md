@@ -1,0 +1,128 @@
+---
+title: User guide
+description: Contacts, messages, files, groups and channels, calls and voice rooms, verification and settings.
+---
+
+Shortcuts below use <kbd>Ctrl</kbd>; on macOS, use <kbd>Cmd</kbd> instead.
+
+## Your profile
+
+The first time Hearth starts, it creates your identity on this device and
+asks for your name. Your name is only sent to your contacts, encrypted, and
+you can change it in the settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
+
+Your **ID** is how people reach you: a base58 string derived from your public
+key. Click **Copy my ID**, next to your name at the bottom left, and send it
+to the people you want to talk to, any way you like. It is not secret.
+
+There is no account and no password reset: your identity is the private key
+in your profile folder, and it never leaves the device.
+
+| System | Profile folder |
+|---|---|
+| Linux | `~/.local/share/hearth` |
+| macOS | `~/Library/Application Support/hearth` |
+| Windows | `%LOCALAPPDATA%\hearth` |
+| Browser | the site's storage (IndexedDB) |
+
+Losing the folder loses the identity: your contacts would have to add your
+new ID. To encrypt the profile with a passphrase on the desktop, set
+`HEARTH_PASSPHRASE` before starting Hearth.
+
+## Contacts
+
+**Add a contact**: <kbd>Ctrl</kbd>+<kbd>N</kbd>, paste their ID, and give them
+a name. That name is yours alone; the contact's own name appears next to it
+once they accept.
+
+When someone who is not in your contacts writes to you, the conversation is
+marked **Contact request · reply to accept**. Reply to accept them. Until
+then, they cannot call you, and the name they announce is shown with a
+**(?)**.
+
+To remove a contact, open the conversation's details (<kbd>Ctrl</kbd>+<kbd>I</kbd>)
+and choose **Remove contact**.
+
+## Messages
+
+Type in the composer and press <kbd>Enter</kbd> to send;
+<kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line.
+
+Messages to someone who is offline wait on the relay, encrypted, until they
+connect. If you are offline yourself, Hearth says so at the top of the
+conversation and sends your messages when you reconnect; a message that
+could not be sent is marked **Not sent**.
+
+## Files and images
+
+Click the paperclip left of the composer, or drop files on the conversation
+(desktop). Files up to 100 MB are encrypted on your device, in chunks, before
+they leave it; the relay keeps them for 30 days by default. Images show
+inline. Transfers resume after a disconnection.
+
+To keep a file, click **Save**: the desktop app asks where, the browser puts
+it in your downloads.
+
+## Groups and channels
+
+**Create a group**: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>, name it, and
+pick members among your contacts. You are its **admin**.
+
+A group has text channels. The admin creates them with **New channel**.
+
+Open **Members and settings** to see who is in the group. The admin can
+**Add members** and **Remove from group**; anyone can **Leave**. A removed
+member no longer receives the group's messages. The admin role cannot be
+handed over yet.
+
+## Calls
+
+**Call a contact**: click the phone icon at the top right of the
+conversation. They see **Incoming call** and can answer or decline.
+
+**Voice rooms**: each group has one. Click **Join voice** to enter it; the
+others in the room hear you at once, and anyone can join or leave at any
+time.
+
+During a call, the call bar at the bottom left shows:
+
+- a **signal icon**, good, fair or poor: hover it for the round-trip time,
+  the loss, and the bitrate in use;
+- **Mute** (your microphone) and **Deafen** (your speakers too);
+- **Hang up**.
+
+Voice adapts to the network on its own: the bitrate goes from 12 to 48 kb/s,
+lost packets are rebuilt, and if your network blocks UDP, Hearth switches to
+TLS over TCP.
+
+## Verify a contact
+
+Each conversation has a 60-digit **safety number**, shown in the details
+(<kbd>Ctrl</kbd>+<kbd>I</kbd>). You and your contact see the same number only
+if nobody, the relay included, has put their own keys between you. Compare it
+in person, or over a call where you recognize each other's voice.
+
+## Settings
+
+<kbd>Ctrl</kbd>+<kbd>,</kbd> opens the settings:
+
+| Setting | |
+|---|---|
+| **Display name** | the name your contacts see |
+| **Microphone**, **Speakers** | the devices for calls, or the system's default. Hearth switches back on its own when a device you chose is unplugged and plugged in again. |
+| **Echo cancellation** | removes your speakers' sound from the microphone. Not needed with a headset. |
+| **Noise suppression** | neural denoising: keyboard, fans, street. Turn it off to share music. |
+| **Automatic gain** | keeps your voice at a steady level, near or far from the microphone. |
+
+Changes apply to the call in progress too.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> | send / new line |
+| <kbd>Ctrl</kbd>+<kbd>N</kbd> | add a contact |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | new group |
+| <kbd>Ctrl</kbd>+<kbd>I</kbd> | conversation details: safety number, members |
+| <kbd>Ctrl</kbd>+<kbd>,</kbd> | settings |
+| <kbd>Ctrl</kbd>+<kbd>Q</kbd> | quit |

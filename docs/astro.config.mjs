@@ -18,9 +18,18 @@ export default defineConfig({
 			customCss: ['./src/styles/custom.css'],
 			sidebar: [
 				{
-					label: 'Getting started',
+					label: 'Start here',
+					items: [
+						{ slug: 'why' },
+						{ slug: 'guides/quick-start' },
+					],
+				},
+				{
+					label: 'Guides',
 					items: [
 						{ label: 'Install', slug: 'guides/install' },
+						{ slug: 'guides/user-guide' },
+						{ slug: 'guides/deploy' },
 						{ label: 'Build from source', slug: 'guides/build' },
 					],
 				},

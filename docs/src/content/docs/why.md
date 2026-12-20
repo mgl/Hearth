@@ -1,0 +1,66 @@
+---
+title: Why Hearth
+description: What Hearth is for, the choices behind it, and what it does not do yet.
+---
+
+Hearth is chat and voice for small circles: friends, a team, a club. It keeps
+what made Discord-style apps pleasant, direct messages, groups with channels
+and a voice room you can drop into, and leaves out what most of them require:
+an account, a phone number, and trust in whoever runs the server.
+
+## Principles
+
+**No account.** Your identity is a key pair made on your device the first
+time you start Hearth. There is nothing to sign up for, no email or phone
+number, no password to leak. You share your ID, a short base58 string, with
+the people you want to talk to.
+
+**End-to-end encrypted, everything.** Messages, files, group membership and
+voice are encrypted on your device and decrypted on your contacts' devices.
+The relay that carries them cannot read them, and neither can whoever runs
+it. Hearth uses well-studied protocols: X3DH and the Double Ratchet for
+conversations between two people, Sender Keys for groups, and a key per
+participant for calls. See the [security model](../reference/security/).
+
+**A relay you can run yourself.** The relay is a single small program, or a
+container, that anyone can host. It routes encrypted messages, keeps them for
+contacts who are offline, and forwards voice. It is built to be untrusted:
+it never holds a key that would let it read anything.
+
+**Voice that holds up.** Calls use Opus with neural redundancy and
+enhancement, echo cancellation and neural noise suppression. The bitrate
+adapts from 12 to 48 kb/s to the network, and when a network blocks UDP,
+Hearth falls back to TLS over TCP on its own. See [voice](../reference/voice/).
+
+**Fast on every platform.** The interface is drawn on the GPU (Vulkan, Metal,
+DirectX 12, WebGPU) and the client is written in Rust. The same code runs as a
+desktop app on Windows, macOS and Linux, and in Chromium as WebAssembly.
+
+**Open.** Hearth is Apache-2.0. Its protocol, its tests and its measurements
+are in the repository; [performance](../reference/testing/) is checked
+against recorded baselines on every change.
+
+## Who it is for
+
+- Groups who want a private place to talk and call, hosted by one of them or
+  by someone they trust to keep it running, not to keep it private.
+- People who would rather not hand a phone number or an email address to a
+  chat service.
+- Teams who need voice that stays clear on hotel Wi-Fi and mobile networks.
+
+## What Hearth does not do yet
+
+Hearth is young. Before you rely on it, know its limits:
+
+- The relay sees **metadata**: who writes to whom and when, and who is in a
+  call together. It cannot read content.
+- **One identity is one device.** Your profile lives on the device that made
+  it; there is no syncing to a second device yet.
+- **No video or screen sharing** yet.
+- **One relay per conversation**: everyone in a conversation uses the same
+  relay. Relays do not talk to each other.
+- The cryptography has **not been independently audited**.
+
+The full list is in [known limits](../reference/security/#known-limits), and
+what comes next is in the
+[roadmap](https://github.com/mgl/hearth/blob/main/ROADMAP.md).
