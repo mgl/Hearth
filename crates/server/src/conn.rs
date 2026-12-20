@@ -119,10 +119,19 @@ pub async fn handle_tcp(
         hearth_proto::tcp::start(tls, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE);
     let wire = Wire::Tcp(session);
     let span = tracing::info_span!("relay.connection", transport = "tcp");
-    match run(shared, wire.clone(), send, recv, false, binding)
-        .instrument(span)
-        .await
-    {
+    let closing = shared.closing.clone();
+    let run = run(shared, wire.clone(), send, recv, false, binding).instrument(span);
+    tokio::pin!(run);
+    // QUIC connections close with the endpoint; these are closed here, and
+    // then end as a client that leaves
+    let result = tokio::select! {
+        r = &mut run => r,
+        _ = closing.cancelled() => {
+            wire.close(0, b"server shutdown");
+            run.await
+        }
+    };
+    match result {
         Ok(()) => tracing::debug!(%remote, "tcp connection closed"),
         Err(e) => {
             tracing::debug!(%remote, "tcp connection error: {e:#}");
@@ -507,7 +516,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                         if !seen.insert(*r) {
                             continue;
                         }
-                        match st.enqueue(*r, me, ts, payload.clone()) {
+                        match st.enqueue(*r, ts, payload.clone()) {
                             Ok(m) => deliveries.push((*r, m)),
                             Err(_) => failed = true,
                         }
