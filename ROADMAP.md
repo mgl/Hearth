@@ -21,7 +21,8 @@ Planned, roughly in this order:
    memory use and peaks, CPU use and peaks, and system calls for the desktop
    app and the browser client, in idle, chat and call scenarios, and track
    them in CI next to the existing benchmarks.
-6. **Dependency updates**: move every dependency to its latest release,
+6. **Dependency updates**: move every dependency (crates, pnpm packages,
+   container base images) and every GitHub Action to its latest release,
    including major versions that need code changes, and keep them current
    with Dependabot.
 7. **Post-quantum encryption**: check what is already quantum-safe (the
@@ -30,3 +31,25 @@ Planned, roughly in this order:
    new sessions and a hybrid ratchet, on desktop and in the browser.
 8. **Installers and updates**: a Windows installer, Linux packages, and an
    in-app updater that installs signed releases.
+9. **Formal verification**: prove the key properties of the design and of
+   the code. For the protocols, a model in a protocol prover (ProVerif or
+   Tamarin): secrecy and authentication of X3DH and the Double Ratchet,
+   integrity of files and sender keys. For the code, study
+   [Aeneas](https://github.com/AeneasVerif/aeneas), which translates safe
+   Rust (through Charon) into a pure Lean model: a candidate to prove in
+   Lean that the parsers, the replay window, the file chunking and the
+   client's state machine behave as specified (no message lost or
+   duplicated).
+10. **Coverage and benchmarks**: measure test coverage in CI
+    (`cargo llvm-cov`, native and wasm where possible), publish it on every
+    pull request and fail on a drop; add micro-benchmarks for the hot paths
+    (ratchet, sender keys, media and file encryption, framing, the jitter
+    buffer and DSP) and compare each pull request with `main`, so a
+    performance regression shows up before it merges, alongside the existing
+    end-to-end performance gates.
+11. **Documentation rewrite**: a documentation site built with
+    [Starlight](https://starlight.astro.build/) (Astro, pnpm), published
+    from CI, with every page short, plain and easy to follow: Mermaid
+    diagrams for the architecture, the protocols and the message flows, and
+    GitHub Markdown features (alerts, tables, collapsible details, task
+    lists) in the pages that stay in the repository.
