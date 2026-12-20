@@ -16,9 +16,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   longer names the sender of a delivered message nor keeps it in its queues.
   Protocol version 2; profiles and relay state of earlier versions are not
   read.
+- A group's secret changes when a member leaves or is removed, so the
+  member who left can no longer open the group's envelopes or find its voice
+  room; members in the voice channel move to the new room.
 
 ### Added
 
+- Voice: a lifeline below 12 kb/s, down to 6 kb/s of narrowband speech in
+  120 ms packets (12.3 kb/s on the wire), so a call holds on a 16 kb/s
+  uplink. A long queue still drops to 12 kb/s in 60 ms packets at once; the
+  lifeline is only reached when the queue keeps growing there or the
+  bottleneck is measured that narrow.
 - Documentation site at https://mgl.github.io/hearth/, built with Starlight
   from `docs/` and published to GitHub Pages.
 - Files and images in direct messages and group channels, end-to-end
@@ -33,6 +41,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Connecting over a narrow link (16 kb/s): the deadline of a connection
+  attempt doubles after each attempt that runs out of time (8, 16, then
+  32 s), instead of giving up after 8 s every time while the abandoned
+  attempts' packets still fill the link.
+- Browser: the attach button opened the file picker from a task run after
+  the click. On a busy page the browser could refuse it, as no longer in
+  response to the user. The picker now opens during the click.
 - Clients acknowledge the last messages they receive before they close.
   Those acknowledgements were lost when the connection closed right after
   them, so the relay kept the messages and delivered them again at every

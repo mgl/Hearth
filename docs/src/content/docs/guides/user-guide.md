@@ -91,7 +91,7 @@ During a call, the call bar at the bottom left shows:
 - **Mute** (your microphone) and **Deafen** (your speakers too);
 - **Hang up**.
 
-Voice adapts to the network on its own: the bitrate goes from 12 to 48 kb/s,
+Voice adapts to the network on its own: the bitrate goes from 6 to 48 kb/s,
 lost packets are rebuilt, and if your network blocks UDP, Hearth switches to
 TLS over TCP.
 
