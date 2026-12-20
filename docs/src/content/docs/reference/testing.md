@@ -14,7 +14,8 @@ requests and weekly ([mutants.yml](https://github.com/mgl/hearth/blob/main/.gith
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
 | Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
 | Regression | Wire format goldens, cryptographic known answers | `crates/proto/tests/`, `crates/crypto/tests/` |
-| Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates |
+| Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates, compared with `main` |
+| Coverage | Lines, functions and regions per crate | `perf/coverage.json` floors |
 | Mutation | Every surviving mutant is a missing test | `cargo mutants` |
 | Deployment | Container images, Helm chart, alert rules, dashboard | `scripts/image-smoke.sh` |
 
@@ -118,11 +119,19 @@ The benchmarks write JSON results under `HEARTH_BENCH_DIR`.
 crossed. CI runs them on `ubuntu-latest` and adds the report to the job
 summary.
 
+The *Performance gates* job also downloads the results of the latest
+successful run on `main` and shows, for each metric, the change from `main`.
+A metric more than 25 % worse than on `main` is flagged with a warning
+rather than a failure, because shared CI runners vary from run to run; the
+hard limits stay the gate.
+
 ```bash
 export HEARTH_BENCH_DIR=$PWD/target/perf
 cargo test --release -p hearth-client --test weak_network -- --nocapture
 cargo test --release -p hearth-voice -p hearth-dsp --test realtime -- --ignored --nocapture
 node scripts/perf-report.cjs target/perf
+# with the results of another run (for example main's) to compare with
+node scripts/perf-report.cjs target/perf perf/baseline.json path/to/main-results
 ```
 
 ### Weak networks
@@ -146,6 +155,9 @@ adaptation picks, and the callee plays it through the real jitter buffer.
 - `HEARTH_SCENARIO=<part of a name>` runs only the matching scenarios.
 - `HEARTH_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms packets, which
   gives the column without adaptation.
+- `HEARTH_HARSH=1` adds very bad networks (heavy loss, 2G-class uplinks, a
+  satellite hop). They are not gated; [Very bad networks](../bad-networks/)
+  discusses the results.
 
 ### CPU
 
@@ -183,6 +195,41 @@ cargo run --release -p hearth-client --example loadgen -- 127.0.0.1:7443 20 5 30
 
 The arguments are the relay, the number of groups, the members per group, and
 the duration in seconds.
+
+## Coverage
+
+The *Coverage* job runs the same suite as the test jobs, instrumented with
+[cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) on
+`ubuntu-latest`. It adds line, function and region coverage per crate to the
+job summary, keeps `lcov.info` as the `coverage` artifact, and fails when a
+crate's line coverage drops below its floor in
+[perf/coverage.json](https://github.com/mgl/hearth/blob/main/perf/coverage.json).
+
+| Crate | Lines | Floor |
+|---|---:|---:|
+| `crypto` | 99.3 % | 97 % |
+| `proto` | 99.5 % | 97 % |
+| `voice` | 98.0 % | 96 % |
+| `dsp` | 90.7 % | 88 % |
+| `server` | 75.8 % | 73 % |
+| `web-server` | 68.3 % | 66 % |
+| `client` | 66.2 % | 64 % |
+| `app` | 0 % | none |
+
+:::note
+The `app` crate is the GPUI interface: the browser end-to-end test and the
+screenshots check it, not unit tests. Coverage says which lines ran, not that
+a test checked what they did; mutation testing (below) answers that.
+:::
+
+```bash
+rustup component add llvm-tools
+cargo install cargo-llvm-cov
+cargo llvm-cov --no-report --workspace -- --skip voice_over_weak_networks
+cargo llvm-cov report --json --summary-only --output-path target/coverage/summary.json
+node scripts/coverage-report.cjs
+cargo llvm-cov report --html   # browsable, in target/llvm-cov/html
+```
 
 ## Mutation testing
 

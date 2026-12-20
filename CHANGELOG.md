@@ -48,6 +48,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   uploads per identity and bytes per second, and a retention period
   (`--blob-max-mb`, `--blob-storage-gb`, `--blob-daily-mb`,
   `--blob-ttl-days`). New metrics for blob traffic and storage.
+- Test coverage in CI: lines, functions and regions per crate in the job
+  summary, an `lcov.info` artifact, and a floor per crate
+  (`perf/coverage.json`) that fails the job when coverage drops.
+- The performance report compares every metric with the latest successful
+  run on `main`, and flags one more than 25 % worse.
 
 ### Fixed
 
@@ -78,6 +83,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Voice: a lost frame an odd number of frames before the next packet (a
   single loss, the first of three...) was concealed instead of rebuilt from
   Deep Redundancy, which is decoded in 40 ms chunks.
+
+### Changed
+
+- Dependencies updated to their latest versions, including new major versions
+  of argon2, dirs, jiff, parking_lot and rtrb.
 
 ## [0.1.0] - 2026-12-19
 
