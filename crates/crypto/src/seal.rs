@@ -20,12 +20,15 @@ use zeroize::Zeroize;
 
 const DIRECT_INFO: &[u8] = b"hearth-seal-direct-v1";
 const DIRECT_SENDER_INFO: &[u8] = b"hearth-seal-direct-v1 sender";
-const GROUP_INFO: &[u8] = b"hearth-seal-group-v1";
+const GROUP_KEY_INFO: &[u8] = b"hearth-seal-group-v1 key";
+const GROUP_HINT_INFO: &[u8] = b"hearth-seal-group-v1 hint";
 /// Sender identity, its X25519 key and the signature binding the two.
 const SENDER_LEN: usize = 32 + 32 + 64;
 const TAG: usize = 16;
 const NONCE: usize = 12;
 const HINT: usize = 8;
+/// A [`OneKey`]: an AES-256 key and its nonce.
+const ONE_KEY: usize = 32 + NONCE;
 /// Bytes a direct envelope adds to what it seals.
 pub const DIRECT_OVERHEAD: usize = 32 + SENDER_LEN + 2 * TAG;
 /// Bytes a group envelope adds to what it seals.
@@ -40,26 +43,56 @@ pub struct Opened {
     pub inner: Vec<u8>,
 }
 
-/// Each key seals a single message, so a fixed nonce is safe.
-const ONCE: [u8; NONCE] = [0; NONCE];
+/// A key and nonce that seal a single message, both derived from the
+/// exchanges of one envelope.
+struct OneKey {
+    key: [u8; 32],
+    nonce: [u8; NONCE],
+}
 
-fn sender_key(dh: &[u8; 32], eph: &[u8; 32], recipient_x: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
-    let mut okm = [0u8; 64];
+impl OneKey {
+    fn from(okm: &[u8]) -> Self {
+        Self {
+            key: okm[..32].try_into().unwrap(),
+            nonce: okm[32..ONE_KEY].try_into().unwrap(),
+        }
+    }
+
+    fn seal(&self, aad: &[u8], buf: &mut Vec<u8>) {
+        Aead::new(&self.key).seal(self.nonce, aad, buf)
+    }
+
+    fn open(&self, aad: &[u8], ct: &[u8]) -> Result<Vec<u8>> {
+        Aead::new(&self.key).open_to_vec(self.nonce, aad, ct)
+    }
+}
+
+impl Drop for OneKey {
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
+}
+
+/// The key of the sender block, and the chain that the content key extends.
+fn sender_key(dh: &[u8; 32], eph: &[u8; 32], recipient_x: &[u8; 32]) -> (OneKey, [u8; 32]) {
+    let mut okm = [0u8; ONE_KEY + 32];
     hkdf(
         &[eph.as_slice(), recipient_x].concat(),
         dh,
         DIRECT_SENDER_INFO,
         &mut okm,
     );
-    let key = okm[..32].try_into().unwrap();
-    let chain = okm[32..].try_into().unwrap();
+    let key = OneKey::from(&okm);
+    let chain = okm[ONE_KEY..].try_into().unwrap();
     okm.zeroize();
     (key, chain)
 }
 
-fn content_key(chain: &[u8; 32], dh: &[u8; 32]) -> [u8; 32] {
-    let mut key = [0u8; 32];
-    hkdf(chain, dh, DIRECT_INFO, &mut key);
+fn content_key(chain: &[u8; 32], dh: &[u8; 32]) -> OneKey {
+    let mut okm = [0u8; ONE_KEY];
+    hkdf(chain, dh, DIRECT_INFO, &mut okm);
+    let key = OneKey::from(&okm);
+    okm.zeroize();
     key
 }
 
@@ -67,7 +100,7 @@ fn content_key(chain: &[u8; 32], dh: &[u8; 32]) -> [u8; 32] {
 pub fn seal_direct(me: &Identity, recipient_x: &[u8; 32], inner: &[u8]) -> Result<Vec<u8>> {
     let eph = XKeyPair::generate();
     let mut dh = eph.dh(recipient_x)?;
-    let (mut k1, mut chain) = sender_key(&dh, &eph.public, recipient_x);
+    let (k1, mut chain) = sender_key(&dh, &eph.public, recipient_x);
     dh.zeroize();
 
     let mut out = Vec::with_capacity(DIRECT_OVERHEAD + inner.len());
@@ -76,17 +109,16 @@ pub fn seal_direct(me: &Identity, recipient_x: &[u8; 32], inner: &[u8]) -> Resul
     sender.extend_from_slice(&me.public);
     sender.extend_from_slice(&me.x.public);
     sender.extend_from_slice(&me.x_sig);
-    Aead::new(&k1).seal(ONCE, &eph.public, &mut sender);
-    k1.zeroize();
+    k1.seal(&eph.public, &mut sender);
+    drop(k1);
     out.extend_from_slice(&sender);
 
     let mut dh = me.x.dh(recipient_x)?;
-    let mut k2 = content_key(&chain, &dh);
+    let k2 = content_key(&chain, &dh);
     dh.zeroize();
     chain.zeroize();
     let mut body = inner.to_vec();
-    Aead::new(&k2).seal(ONCE, &out, &mut body);
-    k2.zeroize();
+    k2.seal(&out, &mut body);
     out.extend_from_slice(&body);
     Ok(out)
 }
@@ -99,10 +131,10 @@ pub fn open_direct(me: &Identity, sealed: &[u8]) -> Result<Opened> {
     let (head, body) = sealed.split_at(32 + SENDER_LEN + TAG);
     let eph: [u8; 32] = head[..32].try_into().unwrap();
     let mut dh = me.x.dh(&eph)?;
-    let (mut k1, mut chain) = sender_key(&dh, &eph, &me.x.public);
+    let (k1, mut chain) = sender_key(&dh, &eph, &me.x.public);
     dh.zeroize();
-    let sender = Aead::new(&k1).open_to_vec(ONCE, &eph, &head[32..]);
-    k1.zeroize();
+    let sender = k1.open(&eph, &head[32..]);
+    drop(k1);
     let Ok(sender) = sender else {
         chain.zeroize();
         return Err(CryptoError::Decrypt);
@@ -115,11 +147,10 @@ pub fn open_direct(me: &Identity, sealed: &[u8]) -> Result<Opened> {
         chain.zeroize();
         return Err(CryptoError::BadSignature);
     };
-    let mut k2 = content_key(&chain, &dh);
+    let k2 = content_key(&chain, &dh);
     dh.zeroize();
     chain.zeroize();
-    let inner = Aead::new(&k2).open_to_vec(ONCE, head, body);
-    k2.zeroize();
+    let inner = k2.open(head, body);
     Ok(Opened {
         sender: identity,
         sender_x,
@@ -143,14 +174,10 @@ impl Drop for GroupSeal {
 
 impl GroupSeal {
     pub fn new(secret: &[u8; 32]) -> Self {
-        let mut okm = [0u8; 64];
-        hkdf(&[], secret, GROUP_INFO, &mut okm);
-        let s = Self {
-            key: okm[..32].try_into().unwrap(),
-            hint: okm[32..].try_into().unwrap(),
-        };
-        okm.zeroize();
-        s
+        Self {
+            key: hmac256(secret, GROUP_KEY_INFO),
+            hint: hmac256(secret, GROUP_HINT_INFO),
+        }
     }
 
     fn hint_of(&self, nonce: &[u8]) -> [u8; HINT] {
@@ -261,7 +288,7 @@ mod tests {
         let mut forged = eph.public.to_vec();
         let mut sender = [alice.public, alice.x.public].concat();
         sender.extend_from_slice(&alice.x_sig);
-        Aead::new(&k1).seal(ONCE, &eph.public, &mut sender);
+        k1.seal(&eph.public, &mut sender);
         forged.extend_from_slice(&sender);
         let real = seal_direct(&mallory, &bob.x.public, b"hi").unwrap();
         forged.extend_from_slice(&real[32 + SENDER_LEN + TAG..]);
@@ -270,7 +297,7 @@ mod tests {
         // an X25519 key that the claimed identity did not sign
         let mut sender = [alice.public, mallory.x.public].concat();
         sender.extend_from_slice(&mallory.x_sig);
-        Aead::new(&k1).seal(ONCE, &eph.public, &mut sender);
+        k1.seal(&eph.public, &mut sender);
         let mut forged = eph.public.to_vec();
         forged.extend_from_slice(&sender);
         forged.extend_from_slice(&real[32 + SENDER_LEN + TAG..]);
@@ -289,9 +316,9 @@ mod tests {
         let eph: [u8; 32] = sealed[..32].try_into().unwrap();
         let block = &sealed[32..32 + SENDER_LEN + TAG];
         let (right, _) = sender_key(&bob.x.dh(&eph).unwrap(), &eph, &bob.x.public);
-        assert!(Aead::new(&right).open_to_vec(ONCE, &eph, block).is_ok());
+        assert!(right.open(&eph, block).is_ok());
         let (k, _) = sender_key(&eve.x.dh(&eph).unwrap(), &eph, &bob.x.public);
-        assert!(Aead::new(&k).open_to_vec(ONCE, &eph, block).is_err());
+        assert!(k.open(&eph, block).is_err());
     }
 
     /// Even with the ephemeral secret, the content needs the exchange between
@@ -307,12 +334,9 @@ mod tests {
         let eph: [u8; 32] = head[..32].try_into().unwrap();
         let (_, chain) = sender_key(&bob.x.dh(&eph).unwrap(), &eph, &bob.x.public);
         let right = content_key(&chain, &bob.x.dh(&alice.x.public).unwrap());
-        assert_eq!(
-            Aead::new(&right).open_to_vec(ONCE, head, body).unwrap(),
-            b"hello"
-        );
+        assert_eq!(right.open(head, body).unwrap(), b"hello");
         let wrong = content_key(&chain, &eve.x.dh(&alice.x.public).unwrap());
-        assert!(Aead::new(&wrong).open_to_vec(ONCE, head, body).is_err());
+        assert!(wrong.open(head, body).is_err());
     }
 
     #[test]
