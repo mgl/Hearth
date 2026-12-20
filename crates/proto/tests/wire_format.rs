@@ -119,6 +119,30 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             "client.downlink_budget",
             ClientMsg::DownlinkBudget { bps: 52_600 },
         ),
+        (
+            "client.blob_create",
+            ClientMsg::BlobCreate {
+                req: 20,
+                size: 200_000,
+            },
+        ),
+        (
+            "client.blob_put",
+            ClientMsg::BlobPut {
+                req: 21,
+                blob: [0xB1; 16],
+                index: 3,
+                data: vec![0xDA; 5],
+            },
+        ),
+        (
+            "client.blob_get",
+            ClientMsg::BlobGet {
+                req: 22,
+                blob: [0xB1; 16],
+                index: 3,
+            },
+        ),
     ]
 }
 
@@ -194,6 +218,28 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 bps: rate::MAX_WIRE,
             },
         ),
+        (
+            "server.blob_created",
+            ServerMsg::BlobCreated {
+                req: 20,
+                blob: [0xB1; 16],
+            },
+        ),
+        ("server.blob_stored", ServerMsg::BlobStored { req: 21 }),
+        (
+            "server.blob_data",
+            ServerMsg::BlobData {
+                req: 22,
+                data: vec![0xDA; 5],
+            },
+        ),
+        (
+            "server.error.quota",
+            ServerMsg::Error {
+                req: 20,
+                code: ErrorCode::QuotaExceeded,
+            },
+        ),
     ]
 }
 
@@ -252,9 +298,9 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 12);
+    assert_eq!(c.len(), 15);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
-    assert_eq!(s.len(), 12);
+    assert_eq!(s.len(), 15);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
 }
 

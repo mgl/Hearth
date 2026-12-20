@@ -5,6 +5,7 @@
 //! bundles, queues opaque E2E payloads for offline recipients and forwards
 //! encrypted call media between members of a room (SFU without decoding).
 
+mod blobs;
 mod conn;
 mod limits;
 mod rooms;
@@ -26,6 +27,7 @@ use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 
+pub use blobs::BlobLimits;
 pub use tls::{WebPki, cert_fingerprint, hex};
 
 #[derive(Debug, Clone)]
@@ -38,6 +40,8 @@ pub struct Config {
     /// CA-issued certificate for browsers. `None`: rotating short-lived
     /// self-signed certificates pinned by hash.
     pub web: Option<WebPki>,
+    /// Attachment storage.
+    pub blobs: BlobLimits,
 }
 
 impl Default for Config {
@@ -48,6 +52,7 @@ impl Default for Config {
             max_connections: 50_000,
             max_connections_per_ip: 32,
             web: None,
+            blobs: BlobLimits::default(),
         }
     }
 }
@@ -66,6 +71,7 @@ pub(crate) struct Shared {
     pub next_conn_id: AtomicU64,
     pub config: Config,
     pub certs: Arc<tls::Certs>,
+    pub blobs: blobs::Blobs,
 }
 
 pub struct ServerHandle {
@@ -115,6 +121,10 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         None => store::Store::default(),
     };
 
+    let blobs = match &config.data_dir {
+        Some(dir) => blobs::Blobs::open(dir, config.blobs.clone()).context("blob storage")?,
+        None => blobs::Blobs::memory(config.blobs.clone()),
+    };
     let shared = Arc::new(Shared {
         store: Mutex::new(initial),
         online: Mutex::new(HashMap::new()),
@@ -123,6 +133,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         next_conn_id: AtomicU64::new(1),
         config: config.clone(),
         certs,
+        blobs,
     });
     telemetry::register_gauges(&shared);
 
@@ -229,6 +240,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                 if let Err(e) = shared.certs.rotate() {
                     tracing::error!("browser certificate rotation failed: {e:#}");
                 }
+                shared.blobs.expire(hearth_proto::now_millis()).await;
                 let snapshot = {
                     let mut st = shared.store.lock();
                     st.expire(hearth_proto::now_millis());
