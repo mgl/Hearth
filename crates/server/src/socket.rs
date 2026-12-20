@@ -18,13 +18,19 @@ pub fn bind(
     addr: SocketAddr,
     runtime: &Arc<dyn Runtime>,
 ) -> io::Result<(Arc<dyn AsyncUdpSocket>, oneshot::Receiver<()>)> {
-    let inner = runtime.wrap_udp_socket(std::net::UdpSocket::bind(addr)?)?;
+    Ok(wrap(
+        runtime.wrap_udp_socket(std::net::UdpSocket::bind(addr)?)?,
+    ))
+}
+
+/// The wrapper around `inner`, and its signal.
+fn wrap(inner: Arc<dyn AsyncUdpSocket>) -> (Arc<dyn AsyncUdpSocket>, oneshot::Receiver<()>) {
     let (tx, rx) = oneshot::channel();
     let socket = Closing {
         inner: Some(inner),
         closed: Some(tx),
     };
-    Ok((Arc::new(socket), rx))
+    (Arc::new(socket), rx)
 }
 
 struct Closing {
@@ -103,5 +109,122 @@ struct Poller {
 impl UdpPoller for Poller {
     fn poll_writable(mut self: Pin<&mut Self>, cx: &mut Context) -> Poll<io::Result<()>> {
         self.inner.as_mut().poll_writable(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A socket that answers with values of its own and records its drop.
+    #[derive(Debug)]
+    struct Fake {
+        fragment: bool,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[derive(Debug)]
+    struct Busy(#[allow(dead_code)] Arc<Fake>);
+
+    impl UdpPoller for Busy {
+        fn poll_writable(self: Pin<&mut Self>, _: &mut Context) -> Poll<io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    impl AsyncUdpSocket for Fake {
+        fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
+            Box::pin(Busy(self))
+        }
+        fn try_send(&self, _: &Transmit) -> io::Result<()> {
+            Err(io::ErrorKind::WouldBlock.into())
+        }
+        fn poll_recv(
+            &self,
+            _: &mut Context,
+            _: &mut [IoSliceMut<'_>],
+            _: &mut [RecvMeta],
+        ) -> Poll<io::Result<usize>> {
+            Poll::Pending
+        }
+        fn local_addr(&self) -> io::Result<SocketAddr> {
+            Ok("192.0.2.1:7".parse().unwrap())
+        }
+        fn max_transmit_segments(&self) -> usize {
+            7
+        }
+        fn max_receive_segments(&self) -> usize {
+            9
+        }
+        fn may_fragment(&self) -> bool {
+            self.fragment
+        }
+    }
+
+    fn fake(fragment: bool) -> (Arc<dyn AsyncUdpSocket>, Arc<AtomicBool>) {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let fake = Fake {
+            fragment,
+            dropped: dropped.clone(),
+        };
+        (Arc::new(fake), dropped)
+    }
+
+    #[test]
+    fn the_wrapper_is_the_socket_it_wraps() {
+        for fragment in [false, true] {
+            let (inner, _) = fake(fragment);
+            let (s, _) = wrap(inner);
+            assert_eq!(s.max_transmit_segments(), 7);
+            assert_eq!(s.max_receive_segments(), 9);
+            assert_eq!(s.may_fragment(), fragment);
+            assert_eq!(s.local_addr().unwrap().port(), 7);
+            let transmit = Transmit {
+                destination: "192.0.2.2:9".parse().unwrap(),
+                ecn: None,
+                contents: b"x",
+                segment_size: None,
+                src_ip: None,
+            };
+            assert_eq!(
+                s.try_send(&transmit).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+            assert!(format!("{s:?}").contains("Fake"));
+            let waker = std::task::Waker::noop();
+            let mut cx = Context::from_waker(waker);
+            let mut buf = [0u8; 8];
+            let mut meta = [RecvMeta::default()];
+            let mut bufs = [IoSliceMut::new(&mut buf)];
+            assert!(s.poll_recv(&mut cx, &mut bufs, &mut meta).is_pending());
+            assert!(
+                s.clone()
+                    .create_io_poller()
+                    .as_mut()
+                    .poll_writable(&mut cx)
+                    .is_pending()
+            );
+        }
+    }
+
+    #[test]
+    fn the_signal_comes_once_the_socket_is_closed() {
+        let (inner, dropped) = fake(false);
+        let (s, mut closed) = wrap(inner);
+        let poller = s.clone().create_io_poller();
+        drop(s);
+        // a poller still holds the socket
+        assert!(closed.try_recv().is_err());
+        assert!(!dropped.load(Ordering::SeqCst));
+        drop(poller);
+        assert_eq!(closed.try_recv(), Ok(()));
+        assert!(dropped.load(Ordering::SeqCst));
     }
 }
