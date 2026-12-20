@@ -227,8 +227,8 @@ fn fmt_time(ts: u64) -> String {
         return String::new();
     };
     let tz = jiff::tz::TimeZone::system();
-    let z = t.to_zoned(tz.clone());
-    let today = jiff::Timestamp::now().to_zoned(tz).date();
+    let z = t.to_zoned_datetime(tz.clone());
+    let today = jiff::Timestamp::now().to_zoned_datetime(tz).date();
     if z.date() == today {
         z.strftime("%H:%M").to_string()
     } else {

@@ -27,7 +27,7 @@ thiserror.workspace = true
 tracing.workspace = true
 async-channel.workspace = true
 zeroize.workspace = true
-argon2 = "0.5"
+argon2 = "0.6"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 web-time = "1.1"
 
@@ -38,11 +38,11 @@ tokio.workspace = true
 quinn.workspace = true
 rustls.workspace = true
 web-transport-quinn = "0.13"
-dirs = "6"
+dirs = "7"
 hearth-voice = { path = "../voice", optional = true }
 hearth-dsp = { path = "../dsp", optional = true }
 cpal = { version = "0.18", optional = true }
-rtrb = { version = "0.3", optional = true }
+rtrb = { version = "0.4", optional = true }
 
 # Linux targets Wayland desktops, which all run PipeWire: talk to it
 # directly (named devices, routing by the session manager) instead of
