@@ -27,6 +27,7 @@ hearth-proto = { workspace = true, features = ["tcp"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 hearth-crypto.workspace = true
 tokio.workspace = true
+tokio-util = { version = "0.7", features = ["rt"] }
 quinn.workspace = true
 rustls.workspace = true
 rcgen.workspace = true
