@@ -151,12 +151,13 @@ adaptation picks, and the callee plays it through the real jitter buffer.
 | Uplink 32 kb/s | 43 % delivered, 2.1 s | 100 % delivered, p50 107 ms, p95 202 ms once settled |
 | Uplink 1 Mb/s, then 40 kb/s | 70 % delivered, 2.1 s | 100 % delivered, p95 93 ms once settled |
 | Callee downlink 32 kb/s | 2.1 s | 100 % delivered, p50 116 ms, p95 197 ms once settled |
+| Uplink 16 kb/s, 300 ms, 3 s buffer | 21 % delivered, 3.4 s | 100 % delivered at 6 to 13 kb/s, p95 450 to 620 ms once settled, 9 % concealed |
 
 - `HEARTH_SCENARIO=<part of a name>` runs only the matching scenarios.
 - `HEARTH_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms packets, which
   gives the column without adaptation.
-- `HEARTH_HARSH=1` adds very bad networks (heavy loss, 2G-class uplinks, a
-  satellite hop). They are not gated; [Very bad networks](../bad-networks/)
+- `HEARTH_HARSH=1` adds very bad networks (heavy loss, 24 and 10 kb/s
+  uplinks, a satellite hop). They are not gated; [Very bad networks](../bad-networks/)
   discusses the results.
 
 ### CPU
