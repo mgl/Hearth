@@ -21,6 +21,14 @@ impersonate users.
   members). A malicious relay therefore cannot slip in a listener. Keys rotate
   whenever someone joins or leaves. Every frame is encrypted with AES-256-GCM,
   with a counter-based nonce and a 128-packet anti-replay window.
+- **Files and images**: each file gets a random 256-bit key and is sealed in
+  64 KiB AES-256-GCM chunks. The nonce holds the chunk index and the
+  associated data the chunk count, so the relay cannot reorder, swap, drop
+  or append chunks. The relay stores only the sealed blob; the key, the blob
+  id, the name, the type and the image dimensions travel inside the end-to-end
+  encrypted message that announces the file. Received names lose their
+  directories and their control and bidirectional characters. The desktop
+  caches files sealed with their own key, next to the encrypted state.
 
 ## Authentication to the relay
 
@@ -57,6 +65,10 @@ address or per-user message size is ever an attribute.
 - The relay sees **metadata**: who writes to whom, group identifiers, and who
   shares a voice room (without being able to tie it to a group). There is no
   sealed sender and no encryption of the ratchet headers.
+- For files, the relay also sees each blob's **size** (rounded up to 16 bytes
+  per 64 KiB chunk), who uploaded it, who downloads it and when. Anyone who
+  learns a blob id can download the ciphertext, but not open it without the
+  key. Blobs expire after the relay's retention period (30 days by default).
 - One identity is one device (no multi-device).
 - A group's administrator role cannot be transferred.
 - The cryptography has not been independently audited.

@@ -55,7 +55,21 @@ const { chromium } = require('playwright');
   await page.keyboard.type('Hello from the browser 👋', { delay: 15 });
   await page.keyboard.press('Enter');
   await page.waitForTimeout(5000);
-  await shot(page, `${out}/web-chat.png`);
+  await shot(page, `${out}/web-chat.png`); // with the peer's picture inline
+
+  // Files: send one with the attach button, through the browser's picker.
+  // The peer downloads it and logs its size and FNV-1a checksum.
+  const file = Buffer.from('Hearth file test\n'.repeat(6000)); // 2 chunks
+  let fnv = 0xcbf29ce484222325n;
+  for (const b of file) fnv = ((fnv ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;
+  require('fs').writeFileSync(`${out}/file.expected`, `${file.length} bytes, fnv ${fnv.toString(16).padStart(16, '0')}\n`);
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 10000 }),
+    page.mouse.click(318, 716), // paperclip, left of the composer
+  ]);
+  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: file });
+  await page.waitForTimeout(3000);
+  await shot(page, `${out}/web-file.png`);
 
   await page.reload();
   await page.waitForTimeout(6000);

@@ -84,6 +84,24 @@ one receives `Replaced`.
    drop it. The relay snapshots its queues and prekeys to disk and restores
    them when it restarts.
 
+### Files
+
+1. The sender draws a random key and seals the file in 64 KiB chunks
+   (`crypto::file`).
+2. `BlobCreate` reserves a blob of the sealed size and returns its random id.
+   `BlobPut` uploads chunks strictly in order, up to 8 in flight; an upload
+   resumes after a reconnection at the first chunk the relay has not
+   acknowledged, and starts over if the relay forgot it.
+3. Once the relay holds every chunk, the sender sends a `File` message
+   (direct or group) with the blob id, the key and what the UI shows.
+4. A recipient fetches it on demand with `BlobGet`, also 8 chunks in flight,
+   and opens each chunk as it arrives. The relay sends file data on a
+   separate bulk queue, so messages and call signalling never wait behind it.
+
+Images up to 16 MiB are fetched automatically and shown inline. The desktop
+keeps sent and opened files, sealed, in `files/` next to the state (2 GiB at
+most); both platforms keep recent ones in memory.
+
 ### Calls
 
 A call is a room with a random, unguessable 16-byte id chosen by the
@@ -116,6 +134,9 @@ clients, and at most 32 members.
   queue depth, room size. Every rejection is counted in a metric.
 - State: prekeys and offline queues are snapshotted to the data directory.
   Everything stored is public key material or end-to-end ciphertext.
+- Blobs (files) live in `blobs/` in the data directory, or in memory without
+  one. Limits: size per file, total storage, uploads per identity per day,
+  bytes per second per connection, and a retention period.
 - Telemetry: OpenTelemetry metrics and traces over OTLP (`otel` feature),
   with aggregate counts only. No identity, room, address or per-user size is
   ever a label. See [deploy/README.md](../deploy/README.md).

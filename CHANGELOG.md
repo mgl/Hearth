@@ -6,6 +6,23 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Files and images in direct messages and group channels, end-to-end
+  encrypted: sealed in 64 KiB AES-256-GCM chunks under a per-file key and
+  stored on the relay as opaque blobs. Up to 100 MB per file, resumable
+  uploads and downloads, inline previews for images, drag and drop on the
+  desktop, and a sealed local cache.
+- Relay: blob storage on disk with limits on file size, total storage, daily
+  uploads per identity and bytes per second, and a retention period
+  (`--blob-max-mb`, `--blob-storage-gb`, `--blob-daily-mb`,
+  `--blob-ttl-days`). New metrics for blob traffic and storage.
+
+### Fixed
+
+- Desktop: identity keys that are not valid Ed25519 points are rejected, as
+  in the browser.
+
 ## [0.1.0] - 2026-12-19
 
 First release.

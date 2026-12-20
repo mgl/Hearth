@@ -10,8 +10,8 @@
 //! atomic rename), OS file lock. Browser: IndexedDB (one transaction per
 //! save), Web Locks API against a second tab.
 
-use crate::api::{ConvId, DeviceChoice, MessageView, MsgId, VoiceSettings};
-use crate::content::{DirectContent, GroupState};
+use crate::api::{AttachmentView, ConvId, DeviceChoice, MessageView, MsgId, VoiceSettings};
+use crate::content::{DirectContent, FileRef, GroupState};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::identity::IdentitySecret;
 use hearth_crypto::prims::{Aead, random};
@@ -82,6 +82,8 @@ pub struct State {
     pub own_keys: HashMap<GroupId, OwnGroupKey>,
     pub contacts: HashMap<IdentityKey, Contact>,
     pub groups: HashMap<GroupId, Group>,
+    /// Attachments are stored apart, in an extension record.
+    #[serde(with = "history_format")]
     pub history: HashMap<ConvId, VecDeque<MessageView>>,
     pub outbox: VecDeque<OutboxItem>,
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
@@ -97,6 +99,92 @@ pub struct State {
     /// Extension record too.
     #[serde(skip)]
     pub devices: DeviceChoice,
+    /// How to fetch the file of a message (extension record, with the
+    /// attachments of the history).
+    #[serde(skip)]
+    pub files: HashMap<MsgId, FileRef>,
+}
+
+/// The history as it was stored before attachments: a message without its
+/// `attachment`, which goes to the [`EXT_ATTACHMENTS`] record.
+mod history_format {
+    use super::*;
+    use crate::api::MessageStatus;
+    use hearth_proto::IdentityKey;
+    use serde::{Deserializer, Serializer};
+
+    #[derive(Serialize)]
+    struct Ref<'a> {
+        id: &'a MsgId,
+        conv: &'a ConvId,
+        channel: &'a Option<String>,
+        from: &'a IdentityKey,
+        body: &'a str,
+        ts: u64,
+        outgoing: bool,
+        status: MessageStatus,
+    }
+
+    #[derive(Deserialize)]
+    struct Owned {
+        id: MsgId,
+        conv: ConvId,
+        channel: Option<String>,
+        from: IdentityKey,
+        body: String,
+        ts: u64,
+        outgoing: bool,
+        status: MessageStatus,
+    }
+
+    struct Conv<'a>(&'a VecDeque<MessageView>);
+
+    impl Serialize for Conv<'_> {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.collect_seq(self.0.iter().map(|m| Ref {
+                id: &m.id,
+                conv: &m.conv,
+                channel: &m.channel,
+                from: &m.from,
+                body: &m.body,
+                ts: m.ts,
+                outgoing: m.outgoing,
+                status: m.status,
+            }))
+        }
+    }
+
+    pub fn serialize<S: Serializer>(
+        h: &HashMap<ConvId, VecDeque<MessageView>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        s.collect_map(h.iter().map(|(c, v)| (c, Conv(v))))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<HashMap<ConvId, VecDeque<MessageView>>, D::Error> {
+        let h = HashMap::<ConvId, VecDeque<Owned>>::deserialize(d)?;
+        Ok(h.into_iter()
+            .map(|(c, v)| {
+                let v = v
+                    .into_iter()
+                    .map(|m| MessageView {
+                        id: m.id,
+                        conv: m.conv,
+                        channel: m.channel,
+                        from: m.from,
+                        body: m.body,
+                        ts: m.ts,
+                        outgoing: m.outgoing,
+                        status: m.status,
+                        attachment: None,
+                    })
+                    .collect();
+                (c, v)
+            })
+            .collect())
+    }
 }
 
 /// Settings added after the state format was fixed. postcard is not
@@ -109,12 +197,26 @@ struct Extensions(Vec<(u16, Vec<u8>)>);
 
 const EXT_VOICE: u16 = 1;
 const EXT_DEVICES: u16 = 2;
+/// The attachments of the history, with their file keys once uploaded.
+const EXT_ATTACHMENTS: u16 = 3;
+
+type Attachments = Vec<(MsgId, AttachmentView, Option<FileRef>)>;
 
 impl Extensions {
     fn of(st: &State) -> Result<Self> {
+        let attachments: Attachments = st
+            .history
+            .values()
+            .flatten()
+            .filter_map(|m| {
+                let a = m.attachment.clone()?;
+                Some((m.id, a, st.files.get(&m.id).cloned()))
+            })
+            .collect();
         Ok(Self(vec![
             (EXT_VOICE, postcard::to_allocvec(&st.voice)?),
             (EXT_DEVICES, postcard::to_allocvec(&st.devices)?),
+            (EXT_ATTACHMENTS, postcard::to_allocvec(&attachments)?),
         ]))
     }
     fn apply(self, st: &mut State) {
@@ -129,6 +231,20 @@ impl Extensions {
                 EXT_DEVICES => {
                     if let Ok(d) = postcard::from_bytes(&data) {
                         st.devices = d;
+                    }
+                }
+                EXT_ATTACHMENTS => {
+                    if let Ok(a) = postcard::from_bytes::<Attachments>(&data) {
+                        let mut a: HashMap<MsgId, (AttachmentView, Option<FileRef>)> =
+                            a.into_iter().map(|(id, v, f)| (id, (v, f))).collect();
+                        for m in st.history.values_mut().flatten() {
+                            if let Some((v, f)) = a.remove(&m.id) {
+                                m.attachment = Some(v);
+                                if let Some(f) = f {
+                                    st.files.insert(m.id, f);
+                                }
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -158,6 +274,7 @@ impl State {
             next_req: 1,
             voice: VoiceSettings::default(),
             devices: DeviceChoice::default(),
+            files: HashMap::new(),
         }
     }
 
@@ -208,9 +325,10 @@ impl State {
         }
     }
 
+    /// A request id. They stay below 2^31: transfers use the upper half.
     pub fn alloc_req(&mut self) -> u32 {
-        let r = self.next_req;
-        self.next_req = self.next_req.wrapping_add(1).max(1);
+        let r = self.next_req.clamp(1, 0x7fff_ffff);
+        self.next_req = if r == 0x7fff_ffff { 1 } else { r + 1 };
         r
     }
 }
@@ -397,6 +515,11 @@ mod fs {
                 s.save_blocking(&s.sealer.encrypt(&st)?)?;
                 Ok((s, st))
             }
+        }
+
+        /// Where files sent and received are cached (sealed).
+        pub fn files_dir(&self) -> Option<PathBuf> {
+            Some(self.dir.join("files"))
         }
 
         pub fn save_blocking(&self, data: &[u8]) -> Result<()> {
@@ -602,6 +725,11 @@ mod idb_store {
             }
         }
 
+        /// No file cache in the browser.
+        pub fn files_dir(&self) -> Option<std::path::PathBuf> {
+            None
+        }
+
         /// Start an asynchronous write; completion is reported as `Internal::Saved`.
         pub fn persist(
             &self,
@@ -714,5 +842,122 @@ mod tests {
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    fn message(id: u8, attachment: Option<AttachmentView>) -> MessageView {
+        MessageView {
+            id: [id; 16],
+            conv: ConvId::Direct([9; 32]),
+            channel: None,
+            from: [9; 32],
+            body: format!("m{id}"),
+            ts: 1000 + u64::from(id),
+            outgoing: id.is_multiple_of(2),
+            status: crate::api::MessageStatus::Sent,
+            attachment,
+        }
+    }
+
+    #[test]
+    fn history_keeps_the_format_of_older_versions() {
+        // MessageView as it was before attachments
+        #[derive(Serialize)]
+        struct Old {
+            id: MsgId,
+            conv: ConvId,
+            channel: Option<String>,
+            from: IdentityKey,
+            body: String,
+            ts: u64,
+            outgoing: bool,
+            status: crate::api::MessageStatus,
+        }
+        #[derive(Serialize)]
+        struct H<'a>(#[serde(with = "history_format")] &'a HashMap<ConvId, VecDeque<MessageView>>);
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        st.push_history(message(1, None));
+        st.push_history(message(2, None));
+        let old: HashMap<ConvId, VecDeque<Old>> = st
+            .history
+            .iter()
+            .map(|(c, v)| {
+                let v = v
+                    .iter()
+                    .map(|m| Old {
+                        id: m.id,
+                        conv: m.conv,
+                        channel: m.channel.clone(),
+                        from: m.from,
+                        body: m.body.clone(),
+                        ts: m.ts,
+                        outgoing: m.outgoing,
+                        status: m.status,
+                    })
+                    .collect();
+                (*c, v)
+            })
+            .collect();
+        assert_eq!(
+            postcard::to_allocvec(&H(&st.history)).unwrap(),
+            postcard::to_allocvec(&old).unwrap()
+        );
+    }
+
+    #[test]
+    fn attachments_survive_a_save() {
+        let (sealer, key) = Sealer::create(None).unwrap();
+        let key = key.unwrap().to_vec();
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let a = AttachmentView {
+            name: "cat.png".into(),
+            mime: "image/png".into(),
+            size: 1234,
+            dims: Some((640, 480)),
+        };
+        let f = FileRef {
+            blob: [3; 16],
+            key: [4; 32],
+            size: 1234,
+            name: a.name.clone(),
+            mime: a.mime.clone(),
+            dims: a.dims,
+        };
+        st.push_history(message(1, Some(a.clone()))); // uploaded
+        st.push_history(message(2, Some(a.clone()))); // upload never finished
+        st.push_history(message(3, None));
+        st.files.insert([1; 16], f.clone());
+        st.files.insert([7; 16], f.clone()); // no longer in the history
+        let (_, loaded) =
+            Sealer::open(&sealer.encrypt(&st).unwrap(), None, Some(key.clone())).unwrap();
+        let h = &loaded.history[&ConvId::Direct([9; 32])];
+        assert_eq!(h[0].attachment.as_ref(), Some(&a));
+        assert_eq!(h[1].attachment.as_ref(), Some(&a));
+        assert_eq!(h[2].attachment, None);
+        assert_eq!(loaded.files.len(), 1);
+        assert_eq!(loaded.files[&[1; 16]], f);
+
+        // a version without attachments reads the same profile, minus files
+        let mut pt = postcard::to_allocvec(&st).unwrap();
+        let mut ext = Extensions::of(&st).unwrap();
+        ext.0.retain(|(t, _)| *t != EXT_ATTACHMENTS);
+        pt.extend_from_slice(&postcard::to_allocvec(&ext).unwrap());
+        let (_, loaded) = Sealer::open(&sealer.seal(&pt), None, Some(key)).unwrap();
+        assert_eq!(loaded.history[&ConvId::Direct([9; 32])].len(), 3);
+        assert!(loaded.files.is_empty());
+    }
+
+    #[test]
+    fn request_ids_stay_in_the_lower_half() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        st.next_req = 0x7fff_fffe;
+        assert_eq!(st.alloc_req(), 0x7fff_fffe);
+        assert_eq!(st.alloc_req(), 0x7fff_ffff);
+        assert_eq!(st.alloc_req(), 1);
+        assert_eq!(st.alloc_req(), 2);
+        st.next_req = 0;
+        assert_eq!(st.alloc_req(), 1);
+        st.next_req = u32::MAX;
+        assert_eq!(st.alloc_req(), 0x7fff_ffff);
+        assert_eq!(st.alloc_req(), 1);
     }
 }
