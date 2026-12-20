@@ -84,6 +84,14 @@ impl Encoder {
         check(unsafe { ffi::encoder_set(self.0.as_ptr(), request, value) }).map(drop)
     }
 
+    /// Integer `OPUS_GET_*` request (`OPUS_SET_*` + 1), to check settings.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub fn get(&mut self, request: c_int) -> Result<i32> {
+        let mut v = 0;
+        // SAFETY: GET requests write exactly one opus_int32.
+        check(unsafe { ffi::encoder_get(self.0.as_ptr(), request, &mut v) }).map(|_| v)
+    }
+
     pub fn encode_float(&mut self, pcm: &[f32], out: &mut [u8]) -> Result<usize> {
         let frame = c_int::try_from(pcm.len()).map_err(|_| Error(ffi::OPUS_BAD_ARG))?;
         let max = i32::try_from(out.len()).map_err(|_| Error(ffi::OPUS_BAD_ARG))?;
@@ -396,5 +404,37 @@ mod tests {
         eprintln!("burst 100-200 ms energy: reference {want:.3}, DRED {dred:.3}, PLC {plc:.3}");
         assert!(dred > 0.5 * want, "DRED kept {dred:.3} of {want:.3}");
         assert!(dred > 2.0 * plc, "DRED {dred:.3} vs PLC {plc:.3}");
+    }
+
+    #[test]
+    fn decoder_refuses_bad_settings() {
+        let mut dec = Decoder::new_mono(RATE).unwrap();
+        assert!(dec.set(ctl::COMPLEXITY, 10).is_ok());
+        assert_eq!(dec.set(ctl::COMPLEXITY, 11), Err(Error(ffi::OPUS_BAD_ARG)));
+    }
+
+    /// After a reset, concealment has no history to extend: silence.
+    #[test]
+    fn decoder_reset_forgets_the_talker() {
+        let mut enc = Encoder::new_voip(RATE).unwrap();
+        let mut dec = Decoder::new_mono(RATE).unwrap();
+        let mut out = [0u8; 1500];
+        let mut pcm = [0f32; FRAME];
+        for i in 0..10 {
+            let n = enc
+                .encode_float(&voice_like(FRAME, i * FRAME), &mut out)
+                .unwrap();
+            dec.decode_float(Some(&out[..n]), &mut pcm, false).unwrap();
+        }
+        let level = |p: &[f32]| p.iter().map(|v| v * v).sum::<f32>();
+        dec.decode_float(None, &mut pcm, false).unwrap();
+        assert!(
+            level(&pcm) > 0.1,
+            "concealment extends the speech: {}",
+            level(&pcm)
+        );
+        dec.reset();
+        dec.decode_float(None, &mut pcm, false).unwrap();
+        assert!(level(&pcm) < 1e-6, "{}", level(&pcm));
     }
 }
