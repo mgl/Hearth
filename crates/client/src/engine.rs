@@ -597,7 +597,7 @@ impl Engine {
     ) {
         let Ok(payload) = encode(env) else { return };
         if payload.len() > MAX_PAYLOAD {
-            self.error("Message trop volumineux.");
+            self.error("Message too large.");
             return;
         }
         let req = self.st.alloc_req();
@@ -631,7 +631,7 @@ impl Engine {
             let Ok(plain) = encode(&content) else { return };
             match self.st.sessions.encrypt(&peer, &plain) {
                 Ok(dm) => self.enqueue(vec![peer], &Envelope::Direct(dm), msg, ephemeral),
-                Err(e) => self.error(format!("Chiffrement impossible : {e}")),
+                Err(e) => self.error(format!("Could not encrypt: {e}")),
             }
         } else {
             self.st
