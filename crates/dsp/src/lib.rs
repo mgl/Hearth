@@ -207,3 +207,72 @@ impl CaptureProcessor {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OFF: Settings = Settings {
+        echo_cancellation: false,
+        noise_suppression: false,
+        auto_gain: false,
+    };
+
+    #[test]
+    fn stages_are_configured_at_48_khz() {
+        for on in [false, true] {
+            let aec = echo_canceller(on);
+            let c = aec.config();
+            assert_eq!(
+                c.pipeline.maximum_internal_processing_rate,
+                MaxProcessingRate::Rate48kHz
+            );
+            assert!(c.high_pass_filter.is_some(), "high-pass always on");
+            assert_eq!(c.echo_canceller.is_some(), on);
+            let agc = gain_control(on);
+            let c = agc.config();
+            assert_eq!(
+                c.pipeline.maximum_internal_processing_rate,
+                MaxProcessingRate::Rate48kHz
+            );
+            assert_eq!(
+                c.gain_controller2
+                    .as_ref()
+                    .map(|g| g.adaptive_digital.is_some()),
+                on.then_some(true)
+            );
+        }
+    }
+
+    #[test]
+    fn settings_rebuild_the_stages_that_change() {
+        let mut p = CaptureProcessor::new(OFF);
+        assert_eq!(p.settings(), OFF);
+        assert!(p.denoiser.is_none());
+        p.set_delay_ms(37);
+        assert_eq!(p.aec.stream_delay_ms(), 37);
+
+        let all = Settings::default();
+        p.set_settings(all);
+        assert_eq!(p.settings(), all);
+        assert!(p.aec.config().echo_canceller.is_some());
+        assert!(p.agc.config().gain_controller2.is_some());
+        assert!(p.denoiser.is_some());
+        assert_eq!(p.aec.stream_delay_ms(), 37, "kept across the rebuild");
+
+        p.set_settings(OFF);
+        assert!(p.aec.config().echo_canceller.is_none());
+        assert!(p.agc.config().gain_controller2.is_none());
+        assert!(p.denoiser.is_none());
+    }
+
+    #[test]
+    fn stats_report_the_denoiser() {
+        let mut p = CaptureProcessor::new(Settings::default());
+        let mut frame: [f32; FRAME] = std::array::from_fn(|i| 0.1 * (i as f32 * 0.05).sin());
+        p.capture(&mut frame, true).unwrap();
+        let snr = p.stats().snr_db.expect("denoiser on");
+        assert_eq!(Some(snr), p.denoiser.as_ref().map(|d| d.lsnr));
+        assert!(CaptureProcessor::new(OFF).stats().snr_db.is_none());
+    }
+}

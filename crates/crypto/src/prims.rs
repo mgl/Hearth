@@ -7,9 +7,7 @@ use zeroize::Zeroize;
 pub const KEY_LEN: usize = 32;
 
 pub fn random<const N: usize>() -> [u8; N] {
-    let mut b = [0u8; N];
-    backend::fill_random(&mut b);
-    b
+    backend::random()
 }
 
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
