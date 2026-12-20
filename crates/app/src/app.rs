@@ -636,17 +636,22 @@ impl HearthApp {
             .detach();
         }
         #[cfg(target_arch = "wasm32")]
-        cx.spawn_in(window, async move |this, cx| {
-            let picked = crate::web::pick_files().await;
-            let _ = this.update_in(cx, |this, window, cx| match picked {
-                Ok(files) => this.send_files(files, window, cx),
-                Err(e) => window.push_notification(
-                    Notification::error(format!("Could not open the files: {e}")),
-                    cx,
-                ),
-            });
-        })
-        .detach();
+        {
+            // opened here, during the click: the task below may run too late
+            // for the browser to still count it as the user's
+            let picked = crate::web::pick_files();
+            cx.spawn_in(window, async move |this, cx| {
+                let picked = picked.await;
+                let _ = this.update_in(cx, |this, window, cx| match picked {
+                    Ok(files) => this.send_files(files, window, cx),
+                    Err(e) => window.push_notification(
+                        Notification::error(format!("Could not open the files: {e}")),
+                        cx,
+                    ),
+                });
+            })
+            .detach();
+        }
     }
 
     /// Save a message's file where the user chooses (desktop) or to the
