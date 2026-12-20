@@ -67,35 +67,52 @@ const { chromium } = require('playwright');
     if (/panicked|\[ERROR\]/.test(t)) errors.push(t);
     if (/voice: |audio: |voice worker/.test(t)) voiceLog.push(t);
   });
-  // Waits for a voice log line matching `re` logged after line `from`: a
-  // call or a device change takes longer on a loaded machine, so the steps
-  // that depend on one wait for it rather than for a fixed time.
+  // Waits for a page log line matching `re` logged after line `from` (see
+  // `mark`): everything takes longer on a loaded machine, so each step waits
+  // for what the previous one did rather than for a fixed time. The app logs
+  // `ui: ...` lines for this when it opens or closes a dialog, opens a
+  // conversation or the file picker.
+  const mark = () => pageLog.length;
   const waitLog = async (re, what, from = 0, ms = 30000) => {
     const end = Date.now() + ms;
-    while (!voiceLog.slice(from).some((l) => re.test(l))) {
+    while (!pageLog.slice(from).some((l) => re.test(l))) {
       if (Date.now() > end) {
-        console.error(`timed out waiting for ${what}\n` + voiceLog.slice(-8).join('\n'));
+        await shot(page, `${out}/web-timeout.png`);
+        console.error(`timed out waiting for ${what}\n` + pageLog.slice(-12).join('\n'));
         process.exit(1);
       }
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(100);
     }
+    await settle();
+  };
+  // Presses keys once the page has drawn what the last step changed.
+  const press = async (key) => {
+    await settle();
+    await page.keyboard.press(key);
+  };
+  const type = async (text, delay = 10) => {
+    await settle();
+    await page.keyboard.type(text, { delay });
   };
   const reopened = /microphone reopened/;
 
   await page.goto(url);
-  await page.waitForTimeout(6000);
-  await page.keyboard.type('Alice (web)', { delay: 20 }); // first run: profile dialog
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(800);
-  await page.keyboard.press('Control+n'); // add contact
-  await page.waitForTimeout(800);
-  await page.keyboard.type(peer, { delay: 5 });
-  await page.keyboard.press('Tab');
-  await page.keyboard.type('Bob', { delay: 20 });
-  await page.keyboard.press('Enter');
-  await page.waitForTimeout(1500);
-  await page.keyboard.type('Hello from the browser 👋', { delay: 15 });
-  await page.keyboard.press('Enter');
+  await waitLog(/ui: dialog open/, 'the first-run dialog', 0, 60000);
+  await type('Alice (web)');
+  let at = mark();
+  await press('Enter');
+  await waitLog(/ui: dialog done/, 'the first-run dialog to close', at);
+  at = mark();
+  await press('Control+n'); // add contact
+  await waitLog(/ui: dialog open/, 'the add-contact dialog', at);
+  await type(peer, 5);
+  await press('Tab');
+  await type('Bob');
+  at = mark();
+  await press('Enter');
+  await waitLog(/ui: conversation open/, 'the conversation with the peer', at);
+  await type('Hello from the browser 👋');
+  await press('Enter');
   await page.waitForTimeout(5000);
   await shot(page, `${out}/web-chat.png`); // with the peer's picture inline
 
@@ -106,7 +123,9 @@ const { chromium } = require('playwright');
   for (const b of file) fnv = ((fnv ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;
   require('fs').writeFileSync(`${out}/file.expected`, `${file.length} bytes, fnv ${fnv.toString(16).padStart(16, '0')}\n`);
   // Paperclip, left of the composer.
+  at = mark();
   await click(318, 716);
+  await waitLog(/ui: file picker/, 'the attach button to open the file picker', at);
   for (let end = Date.now() + 10000; !choosers.length; await page.waitForTimeout(100)) {
     if (Date.now() > end) {
       await shot(page, `${out}/web-file-picker.png`);
@@ -119,10 +138,12 @@ const { chromium } = require('playwright');
   await page.waitForTimeout(3000);
   await shot(page, `${out}/web-file.png`);
 
+  at = mark();
   await page.reload();
-  await page.waitForTimeout(6000);
+  await waitLog(/ui: ready/, 'the page to reload', at, 60000);
+  at = mark();
   await click(100, 105); // first direct conversation
-  await page.waitForTimeout(1000);
+  await waitLog(/ui: conversation open/, 'the conversation to reopen', at);
   await shot(page, `${out}/web-after-reload.png`);
 
   const second = await ctx.newPage();
@@ -140,8 +161,11 @@ const { chromium } = require('playwright');
   // fake microphone and speakers, save. The page must reopen the microphone
   // on that device with the new constraints and move the call's output,
   // without a gap in the call.
-  await page.keyboard.press('Control+Comma');
-  await page.waitForTimeout(1200);
+  // The lists of devices arrive after the dialog opens: wait for them, or
+  // the entries clicked below are not there yet.
+  at = mark();
+  await press('Control+Comma');
+  await waitLog(/ui: device lists \(2 inputs, 2 outputs\)/, 'the lists of devices', at);
   await click(795, 527); // "Noise suppression" switch
   await page.waitForTimeout(300);
   await click(708, 422); // "Speakers" list
@@ -154,15 +178,16 @@ const { chromium } = require('playwright');
   await click(453, 506); // "Fake Audio Input 2"
   await page.waitForTimeout(300);
   await shot(page, `${out}/web-settings.png`);
-  let before = voiceLog.length;
+  let before = mark();
   await click(787, 667); // "Save"
+  await waitLog(/ui: dialog done/, 'the settings to be saved', before);
   await waitLog(reopened, 'the microphone to reopen with the new settings', before);
   await waitLog(/speakers set to/, 'the call to move to the chosen speakers', before);
   await page.waitForTimeout(2000);
   // Unplug the chosen microphone (Chromium's fake devices cannot be
   // unplugged: hide it from enumerateDevices and signal the change), then
   // plug it back. The call must move to the default microphone and back.
-  before = voiceLog.length;
+  before = mark();
   await page.evaluate(() => {
     const md = navigator.mediaDevices;
     md.__enumerate = md.enumerateDevices.bind(md);
@@ -170,13 +195,14 @@ const { chromium } = require('playwright');
     md.dispatchEvent(new Event('devicechange'));
   });
   await waitLog(reopened, 'the call to move to the default microphone', before);
-  await page.keyboard.press('Control+Comma');
-  await page.waitForTimeout(1200);
+  at = mark();
+  await press('Control+Comma');
+  await waitLog(/ui: device lists \(1 inputs, 2 outputs\)/, 'the lists of devices', at);
   await click(490, 422); // "Microphone" list: the chosen one is "(absent)"
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-unplugged.png`);
   // plugged back while the list is open: it redraws itself
-  before = voiceLog.length;
+  before = mark();
   await page.evaluate(() => {
     const md = navigator.mediaDevices;
     md.enumerateDevices = md.__enumerate;
@@ -185,16 +211,17 @@ const { chromium } = require('playwright');
   await waitLog(reopened, 'the call to move back to the chosen microphone', before);
   await page.waitForTimeout(1000);
   await shot(page, `${out}/web-replugged.png`);
-  await page.keyboard.press('Escape');
+  await press('Escape');
   await page.waitForTimeout(300);
-  await page.keyboard.press('Escape');
+  await press('Escape');
   await page.waitForTimeout(500);
   await shot(page, `${out}/web-call.png`);
-  await page.keyboard.press('Escape');
+  await press('Escape');
 
   // the setting is part of the profile: still off after a reload
+  at = mark();
   await page.reload();
-  await page.waitForTimeout(6000);
+  await waitLog(/ui: ready/, 'the page to reload', at, 60000);
   require('fs').writeFileSync(`${out}/voice.log`, voiceLog.join('\n') + '\n');
   await browser.close();
 
