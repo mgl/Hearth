@@ -40,6 +40,7 @@ jobs:
           tool: cargo-mutants@27.1.0
       - name: Mutants in the diff
         run: |
+          mkdir -p target
           git diff "origin/${{ github.base_ref }}...HEAD" -- crates > target/pr.diff
           if [ ! -s target/pr.diff ]; then echo "No Rust changes."; exit 0; fi
           cargo mutants --in-diff target/pr.diff --test-workspace=true \
