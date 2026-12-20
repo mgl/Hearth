@@ -54,3 +54,8 @@ Planned, roughly in this order:
     diagrams for the architecture, the protocols and the message flows, and
     GitHub Markdown features (alerts, tables, collapsible details, task
     lists) in the pages that stay in the repository.
+12. **Very bad networks**: keep calls usable on 16 kb/s links and under heavy
+    loss (a lifeline mode at 6 to 8 kb/s, connecting on slow links, better
+    recovery), reach the relay through HTTP proxies and from browsers without
+    UDP, and fall back to voice messages when no real-time call can work. See
+    the [study](https://mgl.github.io/hearth/reference/bad-networks/).

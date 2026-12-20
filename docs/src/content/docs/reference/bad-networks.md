@@ -1,0 +1,184 @@
+---
+title: Very bad networks (study)
+description: Where Hearth's calls and messages stop working, measured, and what a fallback for very bad networks should look like.
+---
+
+This page is a study, not a description of shipped behaviour. It measures
+where the current stack stops working and proposes what to build, in order.
+[Voice](../voice/) describes what exists today.
+
+## What "very bad" means
+
+Hearth already handles the usual weak networks: 15 % loss in bursts, a
+congested 32 kb/s uplink, a slow listener, a UDP-blocking firewall. "Very
+bad" here means the links where that is not enough:
+
+| Kind | Typical case | What it breaks |
+| --- | --- | --- |
+| Heavy loss | Wi-Fi at the edge of range, a crowded event, interference | Loss recovery |
+| Narrow link | 2G/EDGE, a cellular cell at its edge, rationed data | The bitrate floor, connection setup |
+| Long delay | Geostationary satellite, links routed far away | Interactivity |
+| Hostile middlebox | HTTP-only proxies, deep packet inspection, port 443 only | Reachability |
+
+## Measurements
+
+The weak network bench (`crates/client/tests/weak_network.rs`, see
+[Testing](../testing/)) runs a real relay and two clients through a userspace
+emulator. The scenarios below are in the bench behind `HEARTH_HARSH=1`; they
+impair the caller's uplink only:
+
+```bash
+HEARTH_HARSH=1 cargo test --release -p hearth-client --test weak_network -- --nocapture
+```
+
+One run on a Linux container, 12 s of synthetic speech per scenario.
+"Concealed" is the share of audio that FEC and DRED could not rebuild and
+that neural concealment had to invent; above roughly 10 % speech starts to
+sound broken, above 30 % it is hard to follow.
+
+| Scenario | Opus | On the wire | Delivered | Latency p50 / p95 | Concealed |
+| --- | --- | --- | --- | --- | --- |
+| 30 % loss, 80 + 60 ms jitter | 41 kb/s, 20 ms | 71 kb/s | 70.5 % | 116 / 140 ms | 10.9 % |
+| 50 % loss, 80 + 60 ms jitter | 41 kb/s, 20 ms | 70 kb/s | 52.1 % | 116 / 140 ms | 21.0 % |
+| 33 % loss in 200 ms bursts | 41 kb/s, 20 ms | 70 kb/s | 72.7 % | 119 / 140 ms | 13.9 % |
+| Uplink 24 kb/s, 300 ms | 12 kb/s, 60 ms | 21 kb/s | 100 % | 451 / 560 ms | 4.3 % |
+| Uplink 16 kb/s, 300 ms | 12 kb/s, 60 ms | 20 kb/s | 76.3 % | 2294 / 3400 ms | 35.9 % |
+| Uplink 10 kb/s, 300 ms | 12 kb/s, 60 ms | 20 kb/s | 47.4 % | 3390 / 3472 ms | 66.7 % |
+| Satellite, 600 ms RTT, 2 % loss | 39 kb/s, 20 ms | 69 kb/s | 96.0 % | 318 / 332 ms | 6.1 % |
+
+Connecting to the relay took 10 s at 10 kb/s and 23 s at 16 kb/s, where the
+first two attempts hit the 8 s connection timeout.
+
+What the numbers say:
+
+1. **The bitrate floor is too high for narrow links.** At its floor the
+   client sends 12 kb/s of Opus in 60 ms packets, 20 kb/s on the wire once
+   about 95 bytes of headers per packet are counted. On a 16 kb/s link the
+   queue fills up, latency reaches seconds and the link's buffer drops what
+   does not fit. The rate controller does its job, it simply has nowhere
+   lower to go.
+2. **Connecting is fragile on narrow links.** The connection attempt has a
+   fixed 8 s deadline. When the handshake is slower than that, the attempt
+   is abandoned, but its packets are still in the link's queue and slow the
+   next attempt down.
+3. **Heavy random loss is only partly recovered.** The sender does not react
+   to loss (rightly: loss without delay is not congestion), and DRED rebuilds
+   many lost frames, but 21 % of the audio is still concealed at 50 % loss.
+   With random loss, gaps longer than the redundancy each packet carries
+   (about 100 ms at full rate) are rare, so the limit is probably the playout delay (at most 120 ms plus
+   one packet), which is too short to wait for the packet that carries the
+   redundancy. This needs a measurement before any change.
+4. **Long delay alone is fine.** On a satellite path latency is the path's
+   own; there is nothing to recover, only physics.
+
+Not measured yet: loss on the caller's downlink (lost ACKs and control
+frames), loss during the handshake, and the TCP fallback under loss.
+
+## Options
+
+### Lower the floor: a lifeline mode
+
+Opus goes down to 6 kb/s (narrowband SILK) and packs up to 120 ms of audio in
+one packet. At 120 ms the 95 bytes of headers cost 6.3 kb/s instead of
+12.7 kb/s at 60 ms:
+
+| Opus | Packet | Headers | On the wire |
+| --- | --- | --- | --- |
+| 12 kb/s | 60 ms | 12.7 kb/s | 24.7 kb/s |
+| 8 kb/s | 120 ms | 6.3 kb/s | 14.3 kb/s |
+| 6 kb/s | 120 ms | 6.3 kb/s | 12.3 kb/s |
+
+A lifeline mode below today's floor would keep a call intelligible on a
+16 kb/s link, at the price of narrowband voice and 120 ms more latency.
+OSCE (LACE/NoLACE) on the receiver already improves low-bitrate SILK. The
+receiver already places packets of any length on its timeline and the rate
+controller already trades bitrate for packet length, so this is mostly a
+change to the rate tuning (`proto::rate`, `client::congestion`), the minimum
+cap the relay can set, and tests.
+
+Shrinking the media header (8-byte sender tag and counter) saves at most
+about 10 bytes per packet, under 1 kb/s at 120 ms: not worth a protocol
+change on its own.
+
+### Make connecting work on narrow links
+
+- Replace the fixed 8 s deadline by one that tolerates progress: keep the
+  attempt alive while handshake bytes keep arriving, and only time out after
+  a period with no progress.
+- Measure what a connection sends before the first message can flow
+  (handshake, certificate, authentication, prekeys, profile) and trim it. The
+  certificate is pinned, so raw public keys (RFC 7250) instead of an X.509
+  certificate would save most of the server's first flight; this depends on
+  support in rustls and in browsers, and the browser path cannot use it.
+
+### Recover more under heavy loss
+
+- First measure whether the playout delay or the DRED depth limits recovery
+  (log, per concealed frame, whether a later packet with redundancy arrived
+  and when).
+- If the playout delay is the limit: let it grow further when loss is heavy
+  and the conversation tolerates it, as it already does between sentences.
+- If the DRED depth is the limit: lift the 30 % cap on the loss announced to
+  the encoder, which makes libopus carry more redundancy.
+- Packet duplication (each packet sent twice, spaced apart) is the simplest
+  tool and costs double the bitrate. It only pays off in the lifeline mode,
+  where packets are small and rare, and on independent losses.
+
+### Get through hostile middleboxes
+
+- **Port 443.** The relay listens on 7443. Documenting a deployment on 443
+  (UDP and TCP) gets through most "web only" firewalls with no code change.
+- **HTTP proxies.** Corporate networks that only allow an HTTP proxy need the
+  TCP fallback to go through `CONNECT`. The desktop client can read the
+  system proxy settings and tunnel its TLS connection.
+- **Browsers.** The browser has no fallback at all when UDP is blocked.
+  WebTransport over HTTP/2 would be the natural one, but its specification
+  is still an IETF draft and no browser ships it that we could confirm. A
+  WebSocket transport carrying the same records as the desktop TCP fallback
+  works everywhere today.
+- **MASQUE.** `CONNECT-UDP` (RFC 9298) tunnels QUIC through an HTTP proxy
+  that supports it, keeping QUIC's loss behaviour. Few proxies do today, so
+  this comes after the TCP options.
+
+### Use several links at once
+
+QUIC multipath sends over Wi-Fi and cellular at the same time and could
+duplicate voice across both, which covers the moment one of them fails.
+quinn 0.11 does not implement it; noq, a quinn fork by the iroh team, does.
+Switching QUIC stacks is a large change for a gain limited to devices with
+two working links, so it waits until the options above are done.
+
+### Fall back to asynchronous voice
+
+Below about 12 kb/s, or when loss and delay make a conversation impossible,
+no real-time protocol helps. The honest fallback is the one messaging apps
+use: record a voice message and send it like a file. Messages already go
+through the relay's store-and-forward queue and survive disconnections, and
+Opus at 6 to 12 kb/s makes a minute of speech 45 to 90 KB. The call screen
+could offer it when the lifeline mode itself fails.
+
+### Not recommended
+
+- **Another codec** (Codec2, Lyra and other neural codecs). They reach lower
+  bitrates, but the gain over Opus at 6 kb/s with DRED and OSCE is small
+  for voice that must stay natural, and a second codec doubles the decoder
+  work on every platform, including the browser build.
+- **Forward error correction across packets** (Reed-Solomon, RaptorQ). DRED
+  already covers bursts up to 1 s inside the codec, where it costs a
+  fraction of the bitrate.
+
+## Recommended plan
+
+1. Measure: add the missing scenarios (downlink loss, loss during the
+   handshake, TCP under loss) and per-frame recovery logging.
+2. Lifeline mode: 6 to 8 kb/s in 120 ms packets, so a call fits in 16 kb/s.
+3. Progress-based connection timeout, then trim the bytes sent while
+   connecting.
+4. Heavy loss: fix whichever of playout delay or DRED depth the measurement
+   blames.
+5. Reachability: deployment on 443, desktop `CONNECT` through HTTP proxies,
+   a WebSocket fallback for the browser.
+6. Voice messages as the asynchronous fallback.
+7. Later: QUIC multipath.
+
+Each step is a pull request with the bench scenario that proves it.
