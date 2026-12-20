@@ -77,4 +77,34 @@ mod cross {
         assert!(rc::x25519(&rnd::<32>(), &[0u8; 32]).is_err());
         assert!(aws::x25519(&rnd::<32>(), &[0u8; 32]).is_err());
     }
+
+    #[test]
+    fn backends_agree_on_valid_public_keys() {
+        let mut invalid = 0;
+        for i in 0..=255u8 {
+            let k = [i; 32];
+            assert_eq!(
+                rc::ed25519_valid_public(&k),
+                aws::ed25519_valid_public(&k),
+                "{i}"
+            );
+            invalid += usize::from(!aws::ed25519_valid_public(&k));
+        }
+        // about half of all encodings are not curve points
+        assert!(invalid > 64, "{invalid}");
+    }
+
+    #[test]
+    fn random_bytes_are_random() {
+        let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
+        rc::fill_random(&mut a);
+        rc::fill_random(&mut b);
+        assert_ne!(a, [0; 32]);
+        assert_ne!(a, b);
+        aws::fill_random(&mut a);
+        aws::fill_random(&mut b);
+        assert_ne!(a, [0; 32]);
+        assert_ne!(a, b);
+        assert_ne!(rnd::<16>(), rnd::<16>());
+    }
 }

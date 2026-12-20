@@ -207,4 +207,48 @@ mod tests {
             "epoch 1 dropped after epoch 3"
         );
     }
+
+    #[test]
+    fn replay_window_edges() {
+        let mut w = ReplayWindow::default();
+        w.mark(200);
+        assert!(!w.check(200), "the newest counter again");
+        assert!(w.check(201));
+        assert!(w.check(73), "127 behind: inside the window");
+        assert!(!w.check(72), "128 behind: outside");
+        w.mark(202);
+        assert!(!w.check(202));
+        assert!(!w.check(200), "still marked after the window moved");
+        assert!(w.check(201));
+        w.mark(201);
+        assert!(!w.check(201));
+        w.mark(1000);
+        assert!(
+            !w.check(202),
+            "a jump past the window forgets everything older"
+        );
+        assert!(w.check(999));
+    }
+
+    #[test]
+    fn senders_are_removed_alone() {
+        let (alice, bob) = ([1u8; 32], [2u8; 32]);
+        let key = crate::prims::random::<32>();
+        let mut rx = MediaReceiver::default();
+        rx.add_key(alice, 1, &key);
+        rx.add_key(bob, 1, &key);
+        let mut out = Vec::new();
+        let (mut ta, mut tb) = (
+            MediaSender::new(&alice, 1, &key),
+            MediaSender::new(&bob, 1, &key),
+        );
+        rx.remove_sender(&alice);
+        ta.seal(b"a", &mut out);
+        assert!(rx.open(&out).is_err());
+        tb.seal(b"b", &mut out);
+        assert_eq!(rx.open(&out).unwrap().sender, bob);
+        rx.clear();
+        tb.seal(b"b", &mut out);
+        assert!(rx.open(&out).is_err());
+    }
 }

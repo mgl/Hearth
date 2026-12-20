@@ -269,4 +269,93 @@ mod tests {
         bob.add(alice, &d0);
         assert!(bob.decrypt(&m).is_err());
     }
+
+    #[test]
+    fn associated_data_binds_every_field() {
+        let base = aad(&[1; 16], &[2; 32], 3, 4);
+        assert_eq!(base.len(), 15 + 16 + 32 + 4 + 4);
+        assert!(base.starts_with(b"hearth-group-v1"));
+        for other in [
+            aad(&[9; 16], &[2; 32], 3, 4),
+            aad(&[1; 16], &[9; 32], 3, 4),
+            aad(&[1; 16], &[2; 32], 9, 4),
+            aad(&[1; 16], &[2; 32], 3, 9),
+        ] {
+            assert_ne!(base, other);
+        }
+    }
+
+    #[test]
+    fn forward_and_stored_key_limits() {
+        let g = [3u8; 16];
+        let alice = [1u8; 32];
+        for (ahead, ok) in [(MAX_FORWARD, true), (MAX_FORWARD + 1, false)] {
+            let mut own = OwnSenderKey::generate();
+            let mut bob = GroupKeyStore::default();
+            bob.add(alice, &own.distribution(g));
+            bob.decrypt(&own.encrypt(g, alice, b"0")).unwrap();
+            // the chain is at 1: a message `ahead` further skips that many keys
+            for _ in 0..ahead {
+                own.encrypt(g, alice, b"skipped");
+            }
+            let r = bob.decrypt(&own.encrypt(g, alice, b"far"));
+            assert_eq!(r.is_ok(), ok, "ahead {ahead}");
+        }
+        // exactly MAX_SKIPPED stored keys: the oldest still opens
+        let mut own = OwnSenderKey::generate();
+        let mut bob = GroupKeyStore::default();
+        bob.add(alice, &own.distribution(g));
+        let msgs: Vec<_> = (0..=MAX_SKIPPED)
+            .map(|_| own.encrypt(g, alice, b"m"))
+            .collect();
+        bob.decrypt(&msgs[MAX_SKIPPED]).unwrap();
+        assert_eq!(bob.decrypt(&msgs[0]).unwrap(), b"m");
+        // one more: the oldest is gone
+        let mut own = OwnSenderKey::generate();
+        let mut bob = GroupKeyStore::default();
+        bob.add(alice, &own.distribution(g));
+        let msgs: Vec<_> = (0..=MAX_SKIPPED + 1)
+            .map(|_| own.encrypt(g, alice, b"m"))
+            .collect();
+        bob.decrypt(&msgs[MAX_SKIPPED + 1]).unwrap();
+        assert!(bob.decrypt(&msgs[0]).is_err());
+        assert_eq!(bob.decrypt(&msgs[1]).unwrap(), b"m");
+    }
+
+    #[test]
+    fn newer_distribution_replaces_only_its_chain() {
+        let g = [3u8; 16];
+        let alice = [1u8; 32];
+        let (mut first, mut second) = (OwnSenderKey::generate(), OwnSenderKey::generate());
+        let mut bob = GroupKeyStore::default();
+        assert!(!bob.has(&g, &alice));
+        bob.add(alice, &first.distribution(g));
+        bob.add(alice, &second.distribution(g));
+        assert!(bob.has(&g, &alice));
+        second.encrypt(g, alice, b"advance");
+        bob.add(alice, &second.distribution(g));
+        assert_eq!(bob.decrypt(&first.encrypt(g, alice, b"1")).unwrap(), b"1");
+        assert_eq!(bob.decrypt(&second.encrypt(g, alice, b"2")).unwrap(), b"2");
+    }
+
+    #[test]
+    fn removed_members_and_groups_are_forgotten() {
+        let (g, h) = ([3u8; 16], [4u8; 16]);
+        let (alice, carol) = ([1u8; 32], [5u8; 32]);
+        let mut keys: Vec<OwnSenderKey> = (0..3).map(|_| OwnSenderKey::generate()).collect();
+        let mut bob = GroupKeyStore::default();
+        bob.add(alice, &keys[0].distribution(g));
+        bob.add(carol, &keys[1].distribution(g));
+        bob.add(alice, &keys[2].distribution(h));
+        bob.remove_member(&g, &alice);
+        assert!(!bob.has(&g, &alice));
+        assert_eq!(
+            bob.decrypt(&keys[0].encrypt(g, alice, b"x")),
+            Err(CryptoError::NoSession)
+        );
+        assert_eq!(bob.decrypt(&keys[1].encrypt(g, carol, b"c")).unwrap(), b"c");
+        bob.remove_group(&g);
+        assert!(!bob.has(&g, &carol));
+        assert_eq!(bob.decrypt(&keys[2].encrypt(h, alice, b"h")).unwrap(), b"h");
+    }
 }

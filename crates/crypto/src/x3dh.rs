@@ -204,3 +204,50 @@ impl PrekeyStore {
         self.one_time.remove(&id);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signed_prekeys_rotate_weekly_and_three_are_kept() {
+        assert_eq!(SPK_ROTATION_MS, 604_800_000);
+        let mut s = PrekeyStore::new(0);
+        assert!(!s.needs_rotation(SPK_ROTATION_MS));
+        assert!(s.needs_rotation(SPK_ROTATION_MS + 1));
+        let first = s.current_spk;
+        for t in 1..=3 {
+            s.rotate_signed(t);
+            assert_ne!(s.current_spk, first);
+        }
+        assert_eq!(s.signed.len(), 3);
+        assert!(!s.signed.contains_key(&first), "the oldest goes");
+        assert!(PrekeyStore::default().needs_rotation(0));
+    }
+
+    #[test]
+    fn one_time_prekeys_have_distinct_ids() {
+        let mut s = PrekeyStore::new(0);
+        let keys = s.generate_one_time(5);
+        let ids: std::collections::BTreeSet<u32> = keys.iter().map(|k| k.id).collect();
+        assert_eq!(ids.len(), 5);
+        assert!(!ids.contains(&s.current_spk));
+        assert_eq!(s.one_time_count(), 5);
+        s.clear_one_time();
+        assert_eq!(s.one_time_count(), 0);
+    }
+
+    #[test]
+    fn derivations_depend_on_every_input() {
+        let ad = associated_data(&[1; 32], &[2; 32]);
+        assert!(ad.starts_with(b"hearth-ad-v1"));
+        assert_eq!(ad.len(), 12 + 64);
+        assert_ne!(ad, associated_data(&[2; 32], &[1; 32]));
+        let sk = derive_sk(&[[1; 32], [2; 32], [3; 32]]);
+        assert_ne!(sk, [0; 32]);
+        assert_ne!(sk, [1; 32]);
+        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32]]));
+        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [4; 32]]));
+        assert_eq!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]]));
+    }
+}

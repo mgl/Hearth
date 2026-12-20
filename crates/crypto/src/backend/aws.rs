@@ -132,6 +132,10 @@ pub fn ed25519_verify(pk: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Result<()> {
         .map_err(|_| CryptoError::BadSignature)
 }
 
+/// Whether `pk` encodes a point of the curve, as the browser backend
+/// (ed25519-dalek) checks: aws-lc-rs parses any 32 bytes.
 pub fn ed25519_valid_public(pk: &[u8; 32]) -> bool {
-    signature::ParsedPublicKey::new(&signature::ED25519, pk).is_ok()
+    curve25519_dalek::edwards::CompressedEdwardsY(*pk)
+        .decompress()
+        .is_some()
 }

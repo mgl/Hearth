@@ -222,4 +222,33 @@ mod tests {
         bad.signed_prekey.key[0] ^= 1;
         assert!(a.sess.start(&a.id, &bad).is_err());
     }
+
+    #[test]
+    fn sessions_exist_until_forgotten() {
+        let mut a = Party::new();
+        let mut b = Party::new();
+        assert!(!a.sess.has_session(&b.id.public));
+        let bundle = b.bundle(true);
+        a.sess.start(&a.id, &bundle).unwrap();
+        assert!(a.sess.has_session(&b.id.public));
+        a.sess.forget(&b.id.public);
+        assert!(!a.sess.has_session(&b.id.public));
+        assert!(a.sess.encrypt(&b.id.public, b"x").is_err());
+    }
+
+    #[test]
+    fn identity_x_must_be_certified() {
+        let mut a = Party::new();
+        let mut b = Party::new();
+        // a bundle whose X25519 identity key the identity did not sign
+        let mut bad = b.bundle(true);
+        bad.identity_x = Identity::generate().x.public;
+        assert!(a.sess.start(&a.id, &bad).is_err());
+        // the same in the prekey header of a first message
+        let bundle = b.bundle(true);
+        a.sess.start(&a.id, &bundle).unwrap();
+        let mut m = a.sess.encrypt(&b.id.public, b"hello").unwrap();
+        m.prekey.as_mut().unwrap().identity_x = Identity::generate().x.public;
+        assert!(b.recv(&a.id.public, &m).is_err());
+    }
 }
