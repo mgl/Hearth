@@ -303,20 +303,19 @@ mod tests {
     fn queues_number_their_messages_and_count_them() {
         let mut s = Store::default();
         assert!(!s.take_dirty());
-        let m = s.enqueue(A, B, 7, b"one".to_vec()).unwrap();
+        let m = s.enqueue(A, 7, b"one".to_vec()).unwrap();
         assert_eq!(
             m,
             ServerMsg::Deliver {
                 id: 1,
-                from: B,
                 ts: 7,
                 payload: b"one".to_vec()
             }
         );
         assert!(s.take_dirty());
         assert!(!s.take_dirty());
-        s.enqueue(A, C, 8, b"two".to_vec()).unwrap();
-        s.enqueue(B, C, 9, b"three".to_vec()).unwrap();
+        s.enqueue(A, 8, b"two".to_vec()).unwrap();
+        s.enqueue(B, 9, b"three".to_vec()).unwrap();
         assert_eq!(ids(&s.pending(&A)), vec![1, 2]);
         assert_eq!(ids(&s.pending(&B)), vec![3]);
         assert!(s.pending(&C).is_empty());
@@ -329,31 +328,31 @@ mod tests {
     fn a_queue_holds_at_most_its_bytes() {
         let mut s = Store::default();
         // exactly the limit fits, one byte more does not
-        s.enqueue(A, B, 0, vec![0; MAX_QUEUE_BYTES - 1]).unwrap();
-        s.enqueue(A, B, 0, vec![0; 1]).unwrap();
-        assert_eq!(s.enqueue(A, B, 0, vec![0; 1]), Err(ErrorCode::QueueFull));
-        assert_eq!(s.enqueue(A, B, 0, vec![]).map(|_| ()), Ok(()));
+        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 1]).unwrap();
+        s.enqueue(A, 0, vec![0; 1]).unwrap();
+        assert_eq!(s.enqueue(A, 0, vec![0; 1]), Err(ErrorCode::QueueFull));
+        assert_eq!(s.enqueue(A, 0, vec![]).map(|_| ()), Ok(()));
         // other recipients are not affected
-        s.enqueue(B, A, 0, vec![0; 10]).unwrap();
+        s.enqueue(B, 0, vec![0; 10]).unwrap();
     }
 
     #[test]
     fn a_queue_holds_at_most_its_messages() {
         let mut s = Store::default();
         for _ in 0..MAX_QUEUE_MSGS {
-            s.enqueue(A, B, 0, vec![1]).unwrap();
+            s.enqueue(A, 0, vec![1]).unwrap();
         }
-        assert_eq!(s.enqueue(A, B, 0, vec![1]), Err(ErrorCode::QueueFull));
+        assert_eq!(s.enqueue(A, 0, vec![1]), Err(ErrorCode::QueueFull));
         assert_eq!(s.queued_total(), MAX_QUEUE_MSGS);
     }
 
     #[test]
     fn acks_remove_messages_and_free_their_bytes() {
         let mut s = Store::default();
-        s.enqueue(A, B, 0, vec![0; 10]).unwrap();
-        s.enqueue(A, B, 0, vec![0; 20]).unwrap();
-        s.enqueue(A, B, 0, vec![0; 40]).unwrap();
-        s.enqueue(B, A, 0, vec![0; 5]).unwrap();
+        s.enqueue(A, 0, vec![0; 10]).unwrap();
+        s.enqueue(A, 0, vec![0; 20]).unwrap();
+        s.enqueue(A, 0, vec![0; 40]).unwrap();
+        s.enqueue(B, 0, vec![0; 5]).unwrap();
         s.take_dirty();
         // unknown ids, or someone else's: nothing changes
         s.ack(&A, &[4, 99]);
@@ -365,7 +364,7 @@ mod tests {
         assert_eq!(ids(&s.pending(&A)), vec![1, 3]);
         assert_eq!(s.queue_bytes[&A], 50);
         // the freed bytes are usable again
-        s.enqueue(A, B, 0, vec![0; MAX_QUEUE_BYTES - 50]).unwrap();
+        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 50]).unwrap();
         s.ack(&A, &[1, 3, 5]);
         assert!(s.pending(&A).is_empty());
         assert!(!s.queues.contains_key(&A) && !s.queue_bytes.contains_key(&A));
@@ -414,9 +413,9 @@ mod tests {
     fn old_messages_and_silent_identities_expire() {
         let t = 1_000 * DAY;
         let mut s = Store::default();
-        s.enqueue(A, B, t, vec![0; 10]).unwrap();
-        s.enqueue(A, B, t + 1, vec![0; 20]).unwrap();
-        s.enqueue(B, A, t + 1, vec![0; 30]).unwrap();
+        s.enqueue(A, t, vec![0; 10]).unwrap();
+        s.enqueue(A, t + 1, vec![0; 20]).unwrap();
+        s.enqueue(B, t + 1, vec![0; 30]).unwrap();
         s.publish_bundle(A, bundle(1, t));
         s.publish_bundle(B, bundle(2, t));
         s.upload_one_time(B, vec![otk(1)]);
@@ -456,8 +455,8 @@ mod tests {
         // nothing saved yet: empty
         assert_eq!(load(&dir).await.unwrap().queued_total(), 0);
         let mut s = Store::default();
-        s.enqueue(A, B, 5, vec![7; MAX_QUEUE_BYTES - 10]).unwrap();
-        s.enqueue(A, C, 6, b"hello".to_vec()).unwrap();
+        s.enqueue(A, 5, vec![7; MAX_QUEUE_BYTES - 10]).unwrap();
+        s.enqueue(A, 6, b"hello".to_vec()).unwrap();
         s.publish_bundle(B, bundle(2, 9));
         s.upload_one_time(B, vec![otk(4), otk(5)]);
         save(&dir, &s.snapshot()).await.unwrap();
@@ -467,9 +466,9 @@ mod tests {
         assert_eq!(l.one_time_count(&B), 1);
         // the byte counts are rebuilt, not saved
         assert_eq!(l.queue_bytes[&A], MAX_QUEUE_BYTES - 5);
-        assert_eq!(l.enqueue(A, B, 0, vec![0; 6]), Err(ErrorCode::QueueFull));
+        assert_eq!(l.enqueue(A, 0, vec![0; 6]), Err(ErrorCode::QueueFull));
         // and numbering goes on
-        assert_eq!(ids(&[l.enqueue(B, A, 0, vec![]).unwrap()]), vec![3]);
+        assert_eq!(ids(&[l.enqueue(B, 0, vec![]).unwrap()]), vec![3]);
         // a corrupt file is an error, not an empty relay
         std::fs::write(dir.join("state.bin"), [0xff; 3]).unwrap();
         assert!(load(&dir).await.is_err());
