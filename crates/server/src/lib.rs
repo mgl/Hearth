@@ -9,6 +9,7 @@ mod blobs;
 mod conn;
 mod limits;
 mod rooms;
+mod socket;
 mod store;
 mod telemetry;
 mod tls;
@@ -72,6 +73,10 @@ pub(crate) struct Shared {
     pub config: Config,
     pub certs: Arc<tls::Certs>,
     pub blobs: blobs::Blobs,
+    /// Cancelled when the relay shuts down: connections close.
+    pub closing: tokio_util::sync::CancellationToken,
+    /// Every connection's task, waited for at shutdown.
+    pub conns: tokio_util::task::TaskTracker,
 }
 
 pub struct ServerHandle {
@@ -80,28 +85,65 @@ pub struct ServerHandle {
     endpoint: quinn::Endpoint,
     shared: Arc<Shared>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// Completes once the UDP socket is closed.
+    udp_closed: tokio::sync::oneshot::Receiver<()>,
 }
 
 impl ServerHandle {
+    /// Messages waiting in the relay's queues for their recipients to
+    /// acknowledge them.
+    pub fn queued_messages(&self) -> usize {
+        self.shared.store.lock().queued_total()
+    }
+
     /// SHA-256 hashes of the browser certificates to pin (current, next).
     /// Empty when a CA certificate is configured.
     pub fn web_hashes(&self) -> Vec<[u8; 32]> {
         self.shared.certs.web_hashes()
     }
 
-    /// Graceful shutdown: close connections, persist state.
+    /// Graceful shutdown: close connections, persist state, and give the
+    /// port back. Once this returns, the UDP and TCP sockets are closed and
+    /// a relay can start again on the same port.
     pub async fn shutdown(self) {
-        self.endpoint.close(0u32.into(), b"server shutdown");
-        for t in &self.tasks {
+        let ServerHandle {
+            endpoint,
+            shared,
+            tasks,
+            udp_closed,
+            ..
+        } = self;
+        shared.closing.cancel();
+        endpoint.close(0u32.into(), b"server shutdown");
+        // the accept loops own the TCP listener and handles to the endpoint:
+        // wait until they are gone, not only told to go
+        for t in &tasks {
             t.abort();
         }
-        if let Some(dir) = &self.shared.config.data_dir {
-            let snapshot = self.shared.store.lock().snapshot();
+        for t in tasks {
+            let _ = t.await;
+        }
+        shared.conns.close();
+        if tokio::time::timeout(Duration::from_secs(5), shared.conns.wait())
+            .await
+            .is_err()
+        {
+            tracing::warn!("connections still open 5 s after shutdown");
+        }
+        if let Some(dir) = &shared.config.data_dir {
+            let snapshot = shared.store.lock().snapshot();
             if let Err(e) = store::save(dir, &snapshot).await {
                 tracing::error!("final snapshot failed: {e:#}");
             }
         }
-        self.endpoint.wait_idle().await;
+        endpoint.wait_idle().await;
+        drop(endpoint);
+        if tokio::time::timeout(Duration::from_secs(5), udp_closed)
+            .await
+            .is_err()
+        {
+            tracing::warn!("UDP socket still open 5 s after shutdown");
+        }
     }
 }
 
@@ -110,7 +152,15 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     let certs = tls::Certs::new(config.data_dir.as_deref(), config.web.as_ref())?;
     let cert_der = certs.native_der.clone();
     let server_config = tls::server_config(certs.clone())?;
-    let endpoint = quinn::Endpoint::server(server_config, config.listen).context("bind")?;
+    let runtime: Arc<dyn quinn::Runtime> = Arc::new(quinn::TokioRuntime);
+    let (udp, udp_closed) = socket::bind(config.listen, &runtime).context("bind")?;
+    let endpoint = quinn::Endpoint::new_with_abstract_socket(
+        quinn::EndpointConfig::default(),
+        Some(server_config),
+        udp,
+        runtime,
+    )
+    .context("endpoint")?;
     let addr = endpoint.local_addr()?;
 
     let initial = match &config.data_dir {
@@ -134,6 +184,8 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         config: config.clone(),
         certs,
         blobs,
+        closing: Default::default(),
+        conns: Default::default(),
     });
     telemetry::register_gauges(&shared);
 
@@ -157,7 +209,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                     continue;
                 }
                 let shared = shared.clone();
-                tokio::spawn(async move {
+                shared.conns.clone().spawn(async move {
                     let _permit = permit;
                     match incoming.await {
                         Ok(c) => conn::handle(shared.clone(), c).await,
@@ -211,11 +263,15 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                     }
                     hearth_proto::tcp::tune(&stream);
                     let (shared, acceptor) = (shared.clone(), acceptor.clone());
-                    tokio::spawn(async move {
+                    shared.conns.clone().spawn(async move {
                         let _permit = permit;
-                        let tls =
-                            tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream))
-                                .await;
+                        let tls = tokio::select! {
+                            t = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)) => t,
+                            _ = shared.closing.cancelled() => {
+                                conn::ip_release(&shared, ip);
+                                return;
+                            }
+                        };
                         match tls {
                             Ok(Ok(tls)) => conn::handle_tcp(shared.clone(), tls, remote).await,
                             _ => {
@@ -271,5 +327,6 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         endpoint,
         shared,
         tasks,
+        udp_closed,
     })
 }

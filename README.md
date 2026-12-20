@@ -46,6 +46,12 @@ Linux on Wayland** (no X11), and **recent Chromium** for the browser build.
 
 ## Get started
 
+New here? [Why Hearth](https://mgl.github.io/hearth/why/) explains what it is
+for, and the [quick start](https://mgl.github.io/hearth/guides/quick-start/)
+runs a relay and two apps on one computer in five minutes. Then the
+[user guide](https://mgl.github.io/hearth/guides/user-guide/) and
+[deploying a relay](https://mgl.github.io/hearth/guides/deploy/).
+
 ### Desktop app
 
 Download the archive for your system from the
@@ -167,8 +173,8 @@ Contributing, tests and the release process: [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Status and limits
 
 Hearth is young. Read [known limits](https://mgl.github.io/hearth/reference/security/#known-limits) before
-relying on it: the relay sees metadata (who talks to whom), one identity is one
-device, and the cryptography has not been independently audited. Report
+relying on it: the relay sees metadata (which connection writes to whom, while
+it runs), one identity is one device, and the cryptography has not been independently audited. Report
 vulnerabilities privately: [SECURITY.md](SECURITY.md). Next on the
 [roadmap](ROADMAP.md): less metadata for the relay, several relays, then video
 calls and screen sharing.
