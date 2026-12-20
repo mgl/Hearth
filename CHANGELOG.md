@@ -74,6 +74,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   single loss, the first of three...) was concealed instead of rebuilt from
   Deep Redundancy, which is decoded in 40 ms chunks.
 
+### Changed
+
+- Dependencies updated to their latest versions, including new major versions
+  of argon2, dirs, jiff, parking_lot and rtrb.
+
 ## [0.1.0] - 2026-12-19
 
 First release.

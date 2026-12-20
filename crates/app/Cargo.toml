@@ -26,13 +26,13 @@ tracing.workspace = true
 hearth-client = { path = "../client" }
 # Linux: Wayland only (no X11 backend compiled in)
 gpui_platform = { version = "0.3", features = ["wayland"] }
-jiff = "0.2"
+jiff = "1"
 tracing-subscriber.workspace = true
 mimalloc.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui_platform = { version = "0.3", default-features = false }
-jiff = { version = "0.2", features = ["js"] }
+jiff = { version = "1", features = ["js"] }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"
 futures-channel = "0.3"
