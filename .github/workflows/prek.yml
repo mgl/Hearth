@@ -1,6 +1,6 @@
 name: prek
 
-# The checks of prek.toml, on every change (documentation included): file
+# The checks of .pre-commit-config.yaml, on every change (documentation included): file
 # hygiene on the whole tree, and Conventional Commits on the commit messages
 # of a pull request and on its title (the subject of a squash merge).
 on:

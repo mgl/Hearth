@@ -24,7 +24,7 @@ pass, and how releases are made.
   `pnpm exec playwright install --with-deps chromium`.
 - **Git hooks**: [prek](https://prek.j178.dev) (`uv tool install prek`,
   `brew install prek` or `cargo binstall prek`), then `prek install` once in
-  your clone. The hooks in [prek.toml](prek.toml) fix whitespace and line
+  your clone. The hooks in [.pre-commit-config.yaml](.pre-commit-config.yaml) fix whitespace and line
   endings, check TOML, YAML and JSON, run rustfmt, and reject a commit
   message that does not follow Conventional Commits.
   `prek run --all-files` runs the file checks on the whole tree.
