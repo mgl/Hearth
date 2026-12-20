@@ -155,6 +155,9 @@ adaptation picks, and the callee plays it through the real jitter buffer.
 - `HEARTH_SCENARIO=<part of a name>` runs only the matching scenarios.
 - `HEARTH_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms packets, which
   gives the column without adaptation.
+- `HEARTH_HARSH=1` adds very bad networks (heavy loss, 2G-class uplinks, a
+  satellite hop). They are not gated; [Very bad networks](../bad-networks/)
+  discusses the results.
 
 ### CPU
 

@@ -9,7 +9,8 @@
 //! `cargo test --release -p hearth-client --test weak_network -- --nocapture`
 //! prints one line per scenario; `HEARTH_SCENARIO=<part of a name>` runs only
 //! the matching ones, `HEARTH_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms
-//! packets (no adaptation) for comparison. `HEARTH_BENCH_DIR=<dir>` also
+//! packets (no adaptation) for comparison, `HEARTH_HARSH=1` adds very bad
+//! networks beyond what the client is built for. `HEARTH_BENCH_DIR=<dir>` also
 //! writes the results to `<dir>/network.json`, which `scripts/perf-report.cjs`
 //! checks against `perf/baseline.json` in CI.
 
@@ -510,7 +511,7 @@ async fn voice_over_weak_networks() {
         ..CLEAN
     };
     // (name, caller's uplink over time, callee's downlink)
-    let scenarios: Vec<Scenario> = vec![
+    let mut scenarios: Vec<Scenario> = vec![
         ("clean", vec![(0, CLEAN)], None),
         ("5% loss, 40+20 ms jitter", vec![(0, lossy(0.05))], None),
         (
@@ -545,6 +546,11 @@ async fn voice_over_weak_networks() {
             Some(bottleneck(32)),
         ),
     ];
+    // Beyond what the client is built for: measured for the study in
+    // docs/reference/bad-networks.md, not gated.
+    if std::env::var_os("HEARTH_HARSH").is_some() {
+        scenarios.extend(harsh());
+    }
     // one at a time: timings must not depend on the other scenarios' load
     let mut reports = Vec::new();
     let only = std::env::var("HEARTH_SCENARIO").ok();
@@ -592,4 +598,54 @@ async fn voice_over_weak_networks() {
             assert!(r.pct_from(8.0, 0.95) < 400.0, "{n}: {r:?}");
         }
     }
+}
+
+/// Very bad networks on the caller's uplink: heavy random loss, long bursts,
+/// a 2G-class uplink, a geostationary satellite hop.
+fn harsh() -> Vec<Scenario> {
+    let lossy = |loss| Path {
+        delay_ms: 80,
+        jitter_ms: 60,
+        loss,
+        ..CLEAN
+    };
+    let narrow = |kbps, delay_ms| Path {
+        delay_ms,
+        jitter_ms: 40,
+        rate_kbps: Some(kbps),
+        queue_ms: 3000,
+        ..CLEAN
+    };
+    let bursts = Path {
+        // bursts of 10 packets (200 ms) on average, a third of the time
+        burst: Some((0.05, 0.1)),
+        ..lossy(0.0)
+    };
+    let geo = Path {
+        delay_ms: 300,
+        jitter_ms: 30,
+        loss: 0.02,
+        ..CLEAN
+    };
+    vec![
+        ("30% loss, 80+60 ms jitter", vec![(0, lossy(0.3))], None),
+        ("50% loss, 80+60 ms jitter", vec![(0, lossy(0.5))], None),
+        ("33% loss in 200 ms bursts", vec![(0, bursts)], None),
+        (
+            "2G: uplink 24 kb/s, 300 ms",
+            vec![(0, narrow(24, 300))],
+            None,
+        ),
+        (
+            "2G: uplink 16 kb/s, 300 ms",
+            vec![(0, narrow(16, 300))],
+            None,
+        ),
+        (
+            "2G: uplink 10 kb/s, 300 ms",
+            vec![(0, narrow(10, 300))],
+            None,
+        ),
+        ("satellite: 600 ms RTT, 2% loss", vec![(0, geo)], None),
+    ]
 }
