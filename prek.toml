@@ -1,0 +1,48 @@
+# Git hooks, run by prek (https://prek.j178.dev), a fast pre-commit
+# replacement. Install once per clone:
+#
+#   prek install --install-hooks
+#
+# Then every commit is checked: formatting, whitespace, file sanity, and a
+# commit message that follows Conventional Commits. CI runs the same hooks
+# (.github/workflows/pr.yml).
+#:schema https://www.schemastore.org/prek.json
+
+default_install_hook_types = ["pre-commit", "commit-msg"]
+# file hooks run before the commit; only the message check runs after
+default_stages = ["pre-commit"]
+# generated or vendored files
+exclude = '''(?x)^(
+    crates/proto/tests/golden/.*|
+    web/pkg/.*|
+    crates/app/assets/fonts/.*|
+    .*\.(br|gz|png|ico|icns|svg)
+)$'''
+
+[[repos]]
+repo = "builtin"
+hooks = [
+    { id = "trailing-whitespace", args = ["--markdown-linebreak-ext", "md"] },
+    { id = "end-of-file-fixer" },
+    { id = "mixed-line-ending", args = ["--fix", "lf"] },
+    { id = "check-merge-conflict" },
+    { id = "check-case-conflict" },
+    { id = "check-illegal-windows-names" },
+    { id = "check-added-large-files", args = ["--maxkb", "1024"] },
+    { id = "check-executables-have-shebangs" },
+    { id = "check-shebang-scripts-are-executable" },
+    { id = "check-toml" },
+    { id = "check-json" },
+    # Helm templates are not YAML until rendered
+    { id = "check-yaml", args = ["--allow-multiple-documents"], exclude = '^deploy/helm/.*/templates/' },
+    { id = "detect-private-key" },
+    # features go through pull requests
+    { id = "no-commit-to-branch", args = ["--branch", "main"] },
+]
+
+[[repos]]
+repo = "local"
+hooks = [
+    { id = "cargo-fmt", name = "cargo fmt", language = "system", entry = "cargo fmt --all --check", types = ["rust"], pass_filenames = false },
+    { id = "conventional-commit", name = "Conventional Commits", language = "script", entry = "scripts/check-commit-msg.sh", stages = ["commit-msg"] },
+]

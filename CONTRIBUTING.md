@@ -22,6 +22,38 @@ pass, and how releases are made.
   `clang` and `llvm-ar` (see [docs/web.md](docs/web.md#building)).
 - **Browser tests**: Node.js 26 and pnpm. Run `pnpm install`, then
   `pnpm exec playwright install --with-deps chromium`.
+- **Git hooks**: [prek](https://prek.j178.dev) (`cargo install --locked prek`,
+  `pipx install prek` or `brew install prek`), then once per clone:
+
+  ```bash
+  prek install --install-hooks
+  ```
+
+  Every commit then runs the checks in [`prek.toml`](prek.toml): formatting,
+  whitespace and file sanity, no commit on `main`, and the commit message
+  format below.
+
+## Workflow
+
+Every change reaches `main` through a pull request; nothing is pushed to
+`main` directly.
+
+```mermaid
+flowchart LR
+    I[Issue] --> B["Branch<br/>feat/…, fix/…, docs/…"]
+    B --> C["Commits<br/>Conventional Commits"]
+    C --> P[Pull request]
+    P --> CI{"CI green?<br/>ci.yml + pr.yml"}
+    CI -- no --> C
+    CI -- yes --> R[Review] --> M["Squash merge<br/>title = commit subject"]
+```
+
+1. Start from an issue, or open one for anything bigger than a small fix.
+2. Branch from `main`, named after the change type: `feat/files-in-chat`,
+   `fix/upload-resume`, `docs/starlight`.
+3. Open a pull request early (a draft is fine). Its title becomes the commit
+   subject on `main` when it is squash-merged, so it follows the same format.
+4. CI must pass on Linux, Windows and macOS before merging.
 
 ## Before you open a pull request
 
@@ -65,9 +97,44 @@ Also run what matches your change:
 
 ## Commits and pull requests
 
-- Write one logical change per commit, with a subject in the imperative
-  ("Add …", "Fix …") and a body that says why.
-- Keep pull requests focused, and describe how you tested them.
+Commit messages and pull request titles follow
+[Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
+The `commit-msg` hook and CI (`pr.yml`) reject anything else.
+
+```text
+<type>[(scope)][!]: <description>
+
+[body: why, not what]
+
+[footers]
+```
+
+| Type | For |
+|---|---|
+| `feat` | A new feature |
+| `fix` | A bug fix |
+| `perf` | Faster or leaner, same behavior |
+| `refactor` | Code change that is neither a fix nor a feature |
+| `test` | Tests only |
+| `docs` | Documentation only |
+| `build` | Build system, dependencies, packaging |
+| `ci` | CI workflows |
+| `chore` | Anything else (tooling, repository settings) |
+| `style` | Formatting only |
+| `revert` | Reverts an earlier commit |
+
+- The scope is optional and lower case: a crate or an area, such as
+  `client`, `relay`, `crypto`, `voice`, `web`, `app`, `deploy`, `files`.
+- `!` after the type or scope, or a `BREAKING CHANGE:` footer, marks a
+  breaking change: the wire format, the stored state, or the relay's
+  options.
+- The description is in the imperative, lower case first word, no final
+  period, 100 characters at most for the whole subject.
+- Examples: `feat(files): share images in chat`,
+  `fix(relay): expire idle uploads`, `feat(proto)!: new frame header`.
+
+Keep pull requests focused, and describe how you tested them (the template
+asks).
 - Update [CHANGELOG.md](CHANGELOG.md) under **Unreleased** for any change a
   user or an operator would notice.
 
