@@ -31,6 +31,31 @@ const { chromium } = require('playwright');
     await cdp.detach();
   };
   const page = await ctx.newPage();
+  // GPUI handles input and draws in animation frames. The main thread can be
+  // busy for seconds (with CI's software GPU, shaders compile on first use),
+  // so no fixed delay is enough: before a click, wait until the page has drawn
+  // two frames, so the click lands on what is on screen and is handled at once.
+  const settle = async () => {
+    const drawn = await page.evaluate(
+      () =>
+        new Promise((r) => {
+          const late = setTimeout(() => r(false), 10000);
+          requestAnimationFrame(() => requestAnimationFrame(() => (clearTimeout(late), r(true))));
+        }),
+    );
+    if (!drawn) console.log('warning: the page drew no frame in 10 s');
+  };
+  const click = async (x, y) => {
+    await settle();
+    await page.mouse.click(x, y);
+  };
+  // wait (bounded) for a line in the voice log
+  const logged = async (re, ms = 15000) => {
+    for (let end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(100)) {
+      if (voiceLog.some((l) => re.test(l))) return true;
+    }
+    return false;
+  };
   // Playwright reports a file picker only if it turned on interception
   // (CDP Page.setInterceptFileChooserDialog) before the picker opened. It
   // does so when the first listener is added, asynchronously: a listener
@@ -44,7 +69,8 @@ const { chromium } = require('playwright');
   const pageLog = [];
   page.on('console', (m) => {
     const t = m.text();
-    pageLog.push(`${m.type()}: ${t}`);
+    // not the renderer's traces (whole shaders), which bury everything else
+    if (!/\] (naga|wgpu)/.test(t)) pageLog.push(`${m.type()}: ${t}`);
     if (/panicked|\[ERROR\]/.test(t)) errors.push(t);
     if (/voice: |audio: |voice worker/.test(t)) voiceLog.push(t);
   });
@@ -73,7 +99,7 @@ const { chromium } = require('playwright');
   for (const b of file) fnv = ((fnv ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;
   require('fs').writeFileSync(`${out}/file.expected`, `${file.length} bytes, fnv ${fnv.toString(16).padStart(16, '0')}\n`);
   // Paperclip, left of the composer.
-  await page.mouse.click(318, 716);
+  await click(318, 716);
   for (let end = Date.now() + 10000; !choosers.length; await page.waitForTimeout(100)) {
     if (Date.now() > end) {
       await shot(page, `${out}/web-file-picker.png`);
@@ -88,7 +114,7 @@ const { chromium } = require('playwright');
 
   await page.reload();
   await page.waitForTimeout(6000);
-  await page.mouse.click(100, 105); // first direct conversation
+  await click(100, 105); // first direct conversation
   await page.waitForTimeout(1000);
   await shot(page, `${out}/web-after-reload.png`);
 
@@ -100,7 +126,7 @@ const { chromium } = require('playwright');
 
   // Voice: call the native peer (it picks up, talks, and decodes us).
   await page.bringToFront();
-  await page.mouse.click(1125, 27); // call button in the conversation header
+  await click(1125, 27); // call button in the conversation header
   await page.waitForTimeout(4000);
   // Settings during the call: turn noise suppression off, pick the second
   // fake microphone and speakers, save. The page must reopen the microphone
@@ -108,20 +134,22 @@ const { chromium } = require('playwright');
   // without a gap in the call.
   await page.keyboard.press('Control+Comma');
   await page.waitForTimeout(1200);
-  await page.mouse.click(795, 527); // "Noise suppression" switch
+  await click(795, 527); // "Noise suppression" switch
   await page.waitForTimeout(300);
-  await page.mouse.click(708, 422); // "Speakers" list
+  await click(708, 422); // "Speakers" list
   await page.waitForTimeout(600);
-  await page.mouse.click(680, 506); // its third entry: "Fake Audio Output 2"
+  await click(680, 506); // its third entry: "Fake Audio Output 2"
   await page.waitForTimeout(300);
-  await page.mouse.click(490, 422); // "Microphone" list
+  await click(490, 422); // "Microphone" list
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-devices.png`);
-  await page.mouse.click(453, 506); // "Fake Audio Input 2"
+  await click(453, 506); // "Fake Audio Input 2"
   await page.waitForTimeout(300);
   await shot(page, `${out}/web-settings.png`);
-  await page.mouse.click(787, 667); // "Save"
-  await page.waitForTimeout(6000);
+  await click(787, 667); // "Save"
+  await logged(/speakers set to Fake Audio Output 2/);
+  await logged(/microphone reopened.*Fake Audio Input 2/);
+  await page.waitForTimeout(1000);
   // Unplug the chosen microphone (Chromium's fake devices cannot be
   // unplugged: hide it from enumerateDevices and signal the change), then
   // plug it back. The call must move to the default microphone and back.
@@ -134,7 +162,7 @@ const { chromium } = require('playwright');
   await page.waitForTimeout(3000);
   await page.keyboard.press('Control+Comma');
   await page.waitForTimeout(1200);
-  await page.mouse.click(490, 422); // "Microphone" list: the chosen one is "(absent)"
+  await click(490, 422); // "Microphone" list: the chosen one is "(absent)"
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-unplugged.png`);
   // plugged back while the list is open: it redraws itself

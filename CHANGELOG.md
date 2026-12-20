@@ -22,6 +22,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Browser: the attach button opened the file picker from a task run after
+  the click. On a busy page the browser could refuse it, as no longer in
+  response to the user. The picker now opens during the click.
 - Desktop: identity keys that are not valid Ed25519 points are rejected, as
   in the browser.
 - Voice: a lost frame an odd number of frames before the next packet (a
