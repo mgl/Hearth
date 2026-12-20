@@ -8,6 +8,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Documentation site at https://mgl.github.io/hearth/, built with Starlight
+  from `docs/` and published to GitHub Pages.
 - Files and images in direct messages and group channels, end-to-end
   encrypted: sealed in 64 KiB AES-256-GCM chunks under a per-file key and
   stored on the relay as opaque blobs. Up to 100 MB per file, resumable

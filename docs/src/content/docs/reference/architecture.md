@@ -1,10 +1,13 @@
-# Architecture
+---
+title: Architecture
+description: How the clients, the relay and the crates fit together.
+---
 
 Hearth has two parts: clients that hold every key, and a relay that routes
 ciphertext. There are no accounts. An identity is an Ed25519 key pair that
 the client generates. The relay is untrusted by design: it cannot read
 messages or call audio, and it learns only the routing metadata listed in
-[security.md](security.md#known-limits).
+[known limits](../security/#known-limits).
 
 ```
  ┌──────────── desktop app ────────────┐         ┌──────── browser tab ────────┐
@@ -122,7 +125,7 @@ clients, and at most 32 members.
   60 ms packets below a few tens of kb/s to save header overhead. Each
   member also measures its downlink from the relay's timestamps and reports
   it (`DownlinkBudget`). The relay then caps the senders (`RateCap`), so a
-  listener on a slow link is protected too. Details in [voice.md](voice.md).
+  listener on a slow link is protected too. Details in [Voice](../voice/).
 
 ## Relay
 
@@ -139,7 +142,7 @@ clients, and at most 32 members.
   bytes per second per connection, and a retention period.
 - Telemetry: OpenTelemetry metrics and traces over OTLP (`otel` feature),
   with aggregate counts only. No identity, room, address or per-user size is
-  ever a label. See [deploy/README.md](../deploy/README.md).
+  ever a label. See [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md).
 
 ## Client
 
@@ -193,7 +196,7 @@ datagram ─▶ open ─▶ mixer thread: jitter buffers, DRED/LBRR/PLC, mix, li
 
 The page holds only what a window can have: the GPUI canvas, the
 microphone, the `AudioContext` and the AudioWorklet. The client core runs in
-a Web Worker, and libopus in a second worker. See [web.md](web.md).
+a Web Worker, and libopus in a second worker. See [Browser client](../web/).
 
 ## Performance choices
 
@@ -205,4 +208,4 @@ a Web Worker, and libopus in a second worker. See [web.md](web.md).
 - **Lean UI:** GPU rendering, a virtualized message list, and icons and fonts
   embedded in the binary.
 - **Measured:** every one of these is benchmarked in CI. See
-  [testing.md](testing.md).
+  [Testing](../testing/).

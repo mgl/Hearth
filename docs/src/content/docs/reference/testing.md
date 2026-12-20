@@ -1,8 +1,11 @@
-# Testing
+---
+title: Testing
+description: Every test suite, the benchmarks and mutation testing.
+---
 
 Every push and pull request runs the whole suite on Linux, Windows and macOS
-([ci.yml](../.github/workflows/ci.yml)). Mutation testing runs on pull
-requests and weekly ([mutants.yml](../.github/workflows/mutants.yml)).
+([ci.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/ci.yml)). Mutation testing runs on pull
+requests and weekly ([mutants.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/mutants.yml)).
 
 | Kind | What | Where |
 |---|---|---|
@@ -87,7 +90,7 @@ HEARTH_BLESS=1 cargo test -p hearth-crypto --test known_answers
 
 The benchmarks write JSON results under `HEARTH_BENCH_DIR`.
 `scripts/perf-report.cjs` compares them with
-[perf/baseline.json](../perf/baseline.json) and fails when a hard limit is
+[perf/baseline.json](https://github.com/mgl/hearth/blob/main/perf/baseline.json) and fails when a hard limit is
 crossed. CI runs them on `ubuntu-latest` and adds the report to the job
 summary.
 
@@ -170,7 +173,7 @@ cargo mutants -p hearth-proto
 cargo mutants --in-diff <(git diff main)
 ```
 
-The exclusions in [.cargo/mutants.toml](../.cargo/mutants.toml) are:
+The exclusions in [.cargo/mutants.toml](https://github.com/mgl/hearth/blob/main/.cargo/mutants.toml) are:
 
 - the UI, covered by the end-to-end tests;
 - browser-only glue;
@@ -207,4 +210,4 @@ dashboard JSON.
   screenshots.
 
 Desktop audio has not been tested on real hardware on every platform; see
-[known limits](security.md#known-limits).
+[known limits](../security/#known-limits).

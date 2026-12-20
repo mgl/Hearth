@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/mgl/hearth/actions/workflows/ci.yml"><img src="https://github.com/mgl/hearth/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://mgl.github.io/hearth/"><img src="https://img.shields.io/badge/docs-mgl.github.io%2Fhearth-e8611c" alt="Documentation"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100-orange" alt="Rust 1.100">
   <img src="https://img.shields.io/badge/platforms-Windows%2011%20%7C%20macOS%2027%20%7C%20Linux%20(Wayland)%20%7C%20Chromium-informational" alt="Platforms">
@@ -16,7 +17,7 @@
 
 | Dark | Light |
 |---|---|
-| ![Dark theme](docs/screenshot-dark.png) | ![Light theme, profile](docs/screenshot-light.png) |
+| ![Dark theme](docs/src/assets/screenshot-dark.png) | ![Light theme, profile](docs/src/assets/screenshot-light.png) |
 
 ## Features
 
@@ -28,17 +29,17 @@
   shared as a base58 ID
 - **End-to-end encryption** for messages, group state and voice: X3DH and the
   Double Ratchet for 1:1, Sender Keys for groups, per-participant media keys for
-  calls. The relay only sees ciphertext ([security model](docs/security.md))
+  calls. The relay only sees ciphertext ([security model](https://mgl.github.io/hearth/reference/security/))
 - **Studio-grade voice**: Opus 1.6 with neural redundancy (DRED) and neural
   enhancement (OSCE), WebRTC's AEC3 echo canceller, DeepFilterNet3 neural noise
-  suppression, adaptive bitrate from 12 to 48 kb/s ([voice](docs/voice.md))
+  suppression, adaptive bitrate from 12 to 48 kb/s ([voice](https://mgl.github.io/hearth/reference/voice/))
 - **Built for bad networks**: loss recovery, congestion control that keeps
   latency low on saturated uplinks and downlinks, and a TLS/TCP fallback when
-  UDP is blocked ([resilience](docs/voice.md#resilience))
+  UDP is blocked ([resilience](https://mgl.github.io/hearth/reference/voice/#resilience))
 - **GPU-rendered interface** (GPUI and gpui-component: Vulkan, Metal, DX12,
   WebGPU), light and dark themes that follow the system
 - **Desktop and browser** from the same code: the browser build runs the same
-  interface, client core and voice pipeline in WebAssembly ([web](docs/web.md))
+  interface, client core and voice pipeline in WebAssembly ([web](https://mgl.github.io/hearth/reference/web/))
 
 Supported platforms: **Windows 11**, **macOS 27** (Apple Silicon), **current
 Linux on Wayland** (no X11), and **recent Chromium** for the browser build.
@@ -76,7 +77,7 @@ Prometheus and Grafana, and the relay's OpenTelemetry metrics, see
 helm install hearth oci://ghcr.io/mgl/charts/hearth --version 0.1.0
 ```
 
-<p align="center"><img src="docs/grafana-relay.png" width="720" alt="Grafana dashboard of the relay under load"></p>
+<p align="center"><img src="docs/src/assets/grafana-relay.png" width="720" alt="Grafana dashboard of the relay under load"></p>
 
 ### Browser client
 
@@ -88,7 +89,7 @@ docker run -d -p 8080:8080 -e HEARTH_WEB_RELAY=relay.example.org:7443 ghcr.io/mg
 ```
 
 Put HTTPS in front (browsers only allow the microphone in a secure context).
-Hosting, URL parameters and certificates: [docs/web.md](docs/web.md).
+Hosting, URL parameters and certificates: [docs/web.md](https://mgl.github.io/hearth/reference/web/).
 
 ## Architecture
 
@@ -117,7 +118,7 @@ deploy/        Helm chart, Docker Compose stack, Grafana dashboard, alert rules
 | Audio | libopus 1.6 built statically with DRED and OSCE, cpal, AEC3, DeepFilterNet3; the same libopus in WebAssembly (SIMD) in the browser | 10 ms hardware buffers, lock-free SPSC rings in real-time callbacks; in the browser the codec runs in a Web Worker, never on the UI thread |
 | UI | GPUI 0.3, gpui-component 1.0, embedded Lucide icons | GPU rendering, virtualized message list, no blocking work on the UI thread, accessibility (AccessKit) |
 
-More in [docs/architecture.md](docs/architecture.md).
+More in [docs/architecture.md](https://mgl.github.io/hearth/reference/architecture/).
 
 ## Performance
 
@@ -132,7 +133,7 @@ Measured on every CI run and checked against [perf/baseline.json](perf/baseline.
 | 15 % loss in bursts | 10.9 % concealed, 45 frames rebuilt by DRED |
 | Browser build, first draw on localhost / at 20 Mb/s | 0.5 s / 2.8 s |
 
-Details and the full network matrix: [docs/testing.md](docs/testing.md).
+Details and the full network matrix: [docs/testing.md](https://mgl.github.io/hearth/reference/testing/).
 
 ## Building from source
 
@@ -160,12 +161,12 @@ Keyboard shortcuts (Cmd on macOS, Ctrl elsewhere): Enter / Shift+Enter send /
 new line, Ctrl+N add a contact, Ctrl+Shift+N new group, Ctrl+I conversation
 details (safety number, members), Ctrl+, settings, Ctrl+Q quit.
 
-Browser build: `scripts/build-web.sh` (see [docs/web.md](docs/web.md)).
+Browser build: `scripts/build-web.sh` (see [docs/web.md](https://mgl.github.io/hearth/reference/web/)).
 Contributing, tests and the release process: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status and limits
 
-Hearth is young. Read [known limits](docs/security.md#known-limits) before
+Hearth is young. Read [known limits](https://mgl.github.io/hearth/reference/security/#known-limits) before
 relying on it: the relay sees metadata (who talks to whom), one identity is one
 device, and the cryptography has not been independently audited. Report
 vulnerabilities privately: [SECURITY.md](SECURITY.md). Next on the
