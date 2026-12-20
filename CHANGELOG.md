@@ -22,6 +22,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Connecting over a narrow link (16 kb/s): the deadline of a connection
+  attempt doubles after each attempt that runs out of time (8, 16, then
+  32 s), instead of giving up after 8 s every time while the abandoned
+  attempts' packets still fill the link.
 - Desktop: identity keys that are not valid Ed25519 points are rejected, as
   in the browser.
 - Voice: a lost frame an odd number of frames before the next packet (a
