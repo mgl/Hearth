@@ -208,6 +208,14 @@ const MIN_DELAY: usize = 2; // 40 ms
 const MAX_DELAY: usize = 6; // 120 ms under heavy loss
 const MAX_EXTRA: usize = 6; // trim when > target + 120 ms is queued
 const MAX_DRED_GAP: u64 = 50; // 1 s
+/// Deep Redundancy is decoded in 40 ms chunks, the newest ending 15 ms before
+/// its packet: asking for exactly the history a frame needs can stop one
+/// chunk short (20 ms back yields only 15 ms). Ask for one chunk more.
+const DRED_CHUNK: i32 = 1920; // 40 ms at 48 kHz
+
+fn dred_request(offset: i32) -> i32 {
+    offset + DRED_CHUNK
+}
 /// RMS under which a decoded frame counts as silence (about -50 dBFS).
 const QUIET: f32 = 0.003;
 
@@ -408,7 +416,7 @@ impl Stream {
                 _ => {
                     // first frame of this gap: decode all the history we need at once
                     let covered = dred_dec
-                        .parse(&mut self.dred, p, offset, RATE as i32)
+                        .parse(&mut self.dred, p, dred_request(offset), RATE as i32)
                         .unwrap_or(0);
                     self.dred_from = Some((t, covered));
                     covered
