@@ -8,6 +8,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Desktop: the relay is chosen in the app, on first launch and in the
+  settings, and saved in the profile; it can be changed without restarting.
+  An address on the command line or in `HEARTH_SERVER` replaces the saved
+  one. Without either, the app no longer assumes `127.0.0.1:7443`.
 - Sealed envelopes: every message the relay carries is sealed again, a
   direct message to the recipient's X25519 identity key and a group message
   under a key derived from the group secret. The relay no longer sees the

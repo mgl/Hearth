@@ -128,7 +128,7 @@ async fn voice(c: ClientHandle) {
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let c = start_in_runtime(ClientConfig {
-        server: args[1].clone(),
+        server: Some(args[1].clone()),
         data_dir: args[2].clone().into(),
         passphrase: None,
         audio: false,

@@ -18,9 +18,11 @@ pub enum ConvId {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClientConfig {
-    /// Server address, `host:port`, optionally followed by `#<sha256 cert fingerprint hex>`
-    /// to pin it explicitly (otherwise trust-on-first-use).
-    pub server: String,
+    /// Relay to use instead of the one saved in the profile (and saved in its
+    /// place): `host:port`, optionally followed by `#<sha256 cert fingerprint
+    /// hex>` to pin it (otherwise trust on first use). Without either, the
+    /// client stays offline until [`Command::SetRelay`].
+    pub server: Option<String>,
     pub data_dir: PathBuf,
     /// Optional passphrase for at-rest encryption (Argon2id). Without it a random
     /// key file stored next to the state is used.
@@ -41,6 +43,10 @@ impl ClientConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
     SetDisplayName(String),
+    /// Use another relay (same format as [`ClientConfig::server`]), saved in
+    /// the profile: answered by [`Event::Relay`], or [`Event::Error`] for an
+    /// address that does not parse.
+    SetRelay(String),
     AddContact {
         id: IdentityKey,
         name: String,
@@ -323,6 +329,8 @@ pub struct DeviceChoice {
 pub struct Snapshot {
     pub me: IdentityKey,
     pub display_name: String,
+    /// The relay's address, `None` until one is set.
+    pub relay: Option<String>,
     pub voice: VoiceSettings,
     pub devices: DeviceChoice,
     pub contacts: Vec<ContactView>,
@@ -334,6 +342,8 @@ pub struct Snapshot {
 pub enum Event {
     Ready(Box<Snapshot>),
     Connection(ConnState),
+    /// The relay now in use (its address).
+    Relay(String),
     Profile {
         display_name: String,
     },

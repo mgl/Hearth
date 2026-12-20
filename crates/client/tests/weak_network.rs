@@ -185,7 +185,7 @@ fn tmp() -> PathBuf {
 fn client(server: &str) -> (ClientHandle, PathBuf) {
     let dir = tmp();
     let h = start_in_runtime(ClientConfig {
-        server: server.into(),
+        server: Some(server.into()),
         data_dir: dir.clone(),
         passphrase: None,
         audio: false,
