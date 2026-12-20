@@ -1,0 +1,71 @@
+name: prek
+
+# The checks of .pre-commit-config.yaml, on every change (documentation included): file
+# hygiene on the whole tree, and Conventional Commits on the commit messages
+# of a pull request and on its title (the subject of a squash merge).
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+
+# a title edit must not cancel the run of a push (its file checks are skipped)
+concurrency:
+  group: prek-${{ github.ref }}-${{ github.event_name }}-${{ github.event.action == 'edited' && 'title' || 'code' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  files:
+    name: File checks
+    # an edited title or description changes no file
+    if: github.event.action != 'edited'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
+        with:
+          prek-version: 0.6.1
+          # rustfmt runs in the lint job of ci.yml, with the pinned toolchain
+          extra-args: --all-files --skip cargo-fmt
+
+  commits:
+    name: Conventional Commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: j178/prek-action@ffc18817213fd6a7359ef0c4a8f3bcbc1590bee2 # v3.1.2
+        with:
+          prek-version: 0.6.1
+          install-only: true
+      - name: Commit messages and pull request title
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          msg="$RUNNER_TEMP/commit-msg"
+          failed=0
+          check() {
+            if ! prek run --stage commit-msg --commit-msg-filename "$msg"; then
+              echo "::error::$1 does not follow Conventional Commits: $(head -n1 "$msg")"
+              failed=1
+            fi
+          }
+          # merge commits (main merged into the branch) are left out
+          for sha in $(git rev-list --no-merges --reverse "$BASE..$HEAD"); do
+            git log -1 --format=%B "$sha" > "$msg"
+            check "Commit ${sha:0:12}"
+          done
+          printf '%s\n' "$TITLE" > "$msg"
+          check "The pull request title"
+          exit "$failed"
