@@ -3216,6 +3216,7 @@ dependencies = [
  "aes-gcm",
  "aws-lc-rs",
  "bs58",
+ "curve25519-dalek",
  "ed25519-dalek",
  "getrandom 0.4.4",
  "hearth-proto",

@@ -271,4 +271,54 @@ mod tests {
         m.header.n = MAX_SKIP + 10;
         assert_eq!(b.decrypt(&m), Err(CryptoError::TooManySkipped));
     }
+
+    #[test]
+    fn responder_sends_only_after_the_first_message() {
+        let (mut a, mut b) = pair();
+        assert!(a.can_send());
+        assert!(!b.can_send());
+        assert_eq!(b.encrypt(b"x"), Err(CryptoError::NoSession));
+        b.decrypt(&a.encrypt(b"hi").unwrap()).unwrap();
+        assert!(b.can_send());
+    }
+
+    #[test]
+    fn header_is_authenticated() {
+        let (mut a, mut b) = pair();
+        b.decrypt(&a.encrypt(b"0").unwrap()).unwrap();
+        // pn is not used to pick the key on this chain: only the AAD catches it
+        let mut m = a.encrypt(b"1").unwrap();
+        m.header.pn ^= 1;
+        assert_eq!(b.decrypt(&m), Err(CryptoError::Decrypt));
+        m.header.pn ^= 1;
+        assert_eq!(b.decrypt(&m).unwrap(), b"1");
+        assert_eq!(b.decrypt(&m), Err(CryptoError::Duplicate));
+    }
+
+    #[test]
+    fn skip_limit_is_inclusive_and_counts_from_the_last_message() {
+        for (gap, ok) in [(MAX_SKIP, true), (MAX_SKIP + 1, false)] {
+            let (mut a, mut b) = pair();
+            let msgs: Vec<_> = (0..MAX_SKIP + 3)
+                .map(|_| a.encrypt(b"m").unwrap())
+                .collect();
+            b.decrypt(&msgs[0]).unwrap();
+            // nr is 1: message 1 + gap skips exactly `gap` keys
+            let r = b.decrypt(&msgs[1 + gap as usize]);
+            assert_eq!(r.is_ok(), ok, "gap {gap}");
+        }
+    }
+
+    #[test]
+    fn stored_skipped_keys_are_capped() {
+        let (mut a, mut b) = pair();
+        let msgs: Vec<_> = (0..2 * MAX_SKIP + 2)
+            .map(|_| a.encrypt(b"m").unwrap())
+            .collect();
+        let n = MAX_SKIP as usize;
+        b.decrypt(&msgs[n]).unwrap(); // keys 0..n stored
+        b.decrypt(&msgs[2 * n + 1]).unwrap(); // keys n+1..=2n stored: 2000 in all
+        assert_eq!(b.skipped.len(), MAX_SKIPPED_STORED);
+        assert_eq!(b.decrypt(&msgs[0]).unwrap(), b"m", "the oldest is kept");
+    }
 }

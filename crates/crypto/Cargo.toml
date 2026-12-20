@@ -17,6 +17,9 @@ bs58.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 aws-lc-rs.workspace = true
+# Ed25519 point validation, which aws-lc-rs does not expose (it accepts any
+# 32 bytes as a public key until a signature fails to verify)
+curve25519-dalek = { version = "5.1", default-features = false }
 
 # Browser build: pure-Rust primitives.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

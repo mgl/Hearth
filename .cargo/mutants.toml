@@ -27,6 +27,12 @@ exclude_re = [
     # calls the RTT probe forwards to the wrapped congestion controller and
     # that the controllers available to a test ignore
     "<impl Controller for Probed>::(on_sent|on_end_acks|on_mtu_update) with \\(\\)",
+    # zeroizing secrets on drop: not observable without reading freed memory
+    "replace <impl Drop for \\w+>::drop with \\(\\)",
+    # equivalent: the low byte of `a << 8` is zero, so `|` and `^` agree
+    "replace \\| with \\^ in half",
+    # equivalent: marking the newest counter again shifts by zero either way
+    "replace > with >= in ReplayWindow::mark",
     # the Windows send buffer size, compiled out elsewhere
     "replace \\* with . in tune",
 ]

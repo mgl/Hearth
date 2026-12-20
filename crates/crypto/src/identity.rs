@@ -120,4 +120,22 @@ mod tests {
         assert_eq!(parse_identity(&id.id_string()), Some(id.public));
         assert_eq!(parse_identity("not-a-key"), None);
     }
+
+    #[test]
+    fn identity_x_certificate_is_checked() {
+        let id = Identity::generate();
+        let other = Identity::generate();
+        assert!(verify_identity_x(&id.public, &other.x.public, &id.x_sig).is_err());
+        assert!(verify_identity_x(&other.public, &id.x.public, &id.x_sig).is_err());
+        let mut sig = id.x_sig;
+        sig[10] ^= 1;
+        assert!(verify_identity_x(&id.public, &id.x.public, &sig).is_err());
+    }
+
+    #[test]
+    fn ids_that_are_not_curve_points_are_refused() {
+        // 32 bytes of 2 do not encode a point (both backends agree)
+        assert_eq!(parse_identity(&bs58::encode([2u8; 32]).into_string()), None);
+        assert!(parse_identity(&bs58::encode([1u8; 32]).into_string()).is_some());
+    }
 }
