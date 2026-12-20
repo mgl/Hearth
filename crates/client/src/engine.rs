@@ -198,6 +198,15 @@ impl Engine {
         self.emit(Event::Error(s.into()));
     }
 
+    /// Connect to the profile's relay, which just changed.
+    fn relay_changed(&mut self) {
+        if let Some(r) = &self.st.relay {
+            self.net.set_target(r, self.id.clone());
+            self.emit(Event::Relay(r.clone()));
+            self.dirty = true;
+        }
+    }
+
     pub async fn run(
         mut self,
         mut cmds: mpsc::UnboundedReceiver<Command>,
@@ -275,7 +284,7 @@ impl Engine {
         Snapshot {
             me: self.me(),
             display_name: self.st.display_name.clone(),
-            relay: self.st.relay.as_ref().map(|r| r.addr.clone()),
+            relay: self.st.relay.clone(),
             voice: self.st.voice,
             devices: self.st.devices.clone(),
             contacts: self
@@ -447,7 +456,9 @@ impl Engine {
             NetEvent::Pins(pins) => {
                 if let Some(r) = self.st.relay.as_mut().filter(|r| r.pins != pins) {
                     r.pins = pins;
+                    let r = r.clone();
                     self.dirty = true;
+                    self.emit(Event::Relay(r));
                 }
             }
             NetEvent::Connected {
@@ -1009,14 +1020,26 @@ impl Engine {
         let me = self.me();
         match c {
             Command::SetRelay(addr) => match self.st.use_relay(&addr) {
-                Ok(r) => {
-                    let addr = r.addr.clone();
-                    self.net.set_target(r, self.id.clone());
-                    self.dirty = true;
-                    self.emit(Event::Relay(addr));
-                }
-                Err(e) => self.emit(Event::Error(format!("relay: {e:#}"))),
+                Ok(_) => self.relay_changed(),
+                Err(e) => self.error(format!("relay: {e:#}")),
             },
+            Command::AcceptInvite(Invite { id, name, relay }) => {
+                match (relay, &self.st.relay) {
+                    (Some(theirs), None) => {
+                        self.st.relay = Some(theirs);
+                        self.relay_changed();
+                    }
+                    (Some(theirs), Some(mine)) if theirs.addr != mine.addr => {
+                        self.error(format!(
+                            "This contact uses the relay {}, and you use {}: you cannot reach \
+                             each other until you use the same one (Settings).",
+                            theirs.addr, mine.addr
+                        ));
+                    }
+                    _ => {}
+                }
+                self.command(Command::AddContact { id, name });
+            }
             Command::SetDisplayName(n) => {
                 let n = clean(&n, 48, false);
                 self.st.display_name = n.clone();
