@@ -23,6 +23,17 @@ pub struct GroupState {
     pub version: u64,
 }
 
+impl GroupState {
+    /// The state as told to a member who was just removed: enough to learn
+    /// it, but not the group's new secret.
+    pub fn for_removed(&self) -> Self {
+        Self {
+            secret: [0; 32],
+            ..self.clone()
+        }
+    }
+}
+
 /// An attachment: where its ciphertext is on the relay, the key to open it,
 /// and what the recipient shows before downloading it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,4 +119,31 @@ pub fn is_ephemeral(c: &DirectContent) -> bool {
             | DirectContent::CallKey { .. }
             | DirectContent::VoicePresence { .. }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_removed_member_learns_the_state_but_not_the_secret() {
+        let state = GroupState {
+            id: [1; 16],
+            name: "team".into(),
+            admin: [2; 32],
+            members: vec![[2; 32]],
+            channels: vec!["general".into()],
+            secret: [3; 32],
+            version: 7,
+        };
+        let told = state.for_removed();
+        assert_eq!(told.secret, [0; 32]);
+        assert_eq!(
+            GroupState {
+                secret: state.secret,
+                ..told
+            },
+            state
+        );
+    }
 }

@@ -45,6 +45,50 @@ pub struct Contact {
 pub struct Group {
     pub state: GroupState,
     pub unread: u32,
+    /// The secrets the group had before its last changes, newest first: they
+    /// still open envelopes sealed by members who had not heard of a change.
+    pub old_secrets: Vec<[u8; 32]>,
+}
+
+/// Secrets of a group kept after it changes ([`Group::old_secrets`]).
+pub const OLD_SECRETS: usize = 2;
+
+impl Group {
+    pub fn new(state: GroupState) -> Self {
+        Self {
+            state,
+            unread: 0,
+            old_secrets: Vec::new(),
+        }
+    }
+
+    /// Whether `state`, sent by `from`, may replace this group's: only from
+    /// the administrator, and only newer (no rollback).
+    pub fn accepts(&self, from: &IdentityKey, state: &GroupState) -> bool {
+        self.state.admin == *from && state.version > self.state.version
+    }
+
+    /// Take `state`, keeping the secret it replaces, if any, to open late
+    /// envelopes.
+    pub fn update(&mut self, state: GroupState) {
+        if state.secret != self.state.secret {
+            self.old_secrets.insert(0, self.state.secret);
+            self.old_secrets.truncate(OLD_SECRETS);
+        }
+        self.state = state;
+    }
+
+    /// Draw a new secret (the admin, when a member leaves): the members who
+    /// remain get it, the one who left does not.
+    pub fn rotate_secret(&mut self) {
+        let mut state = self.state.clone();
+        state.secret = random();
+        self.update(state);
+    }
+
+    fn secrets(&self) -> impl Iterator<Item = &[u8; 32]> {
+        std::iter::once(&self.state.secret).chain(&self.old_secrets)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -315,10 +359,10 @@ impl State {
     /// (found by its hint) and it is a message of that group.
     pub fn open_group(&self, payload: &[u8]) -> Option<GroupMessage> {
         self.groups.iter().find_map(|(g, gr)| {
-            let seal = GroupSeal::new(&gr.state.secret);
-            if !seal.matches(payload) {
-                return None;
-            }
+            let seal = gr
+                .secrets()
+                .map(GroupSeal::new)
+                .find(|seal| seal.matches(payload))?;
             let inner = seal.open(payload).ok()?;
             postcard::from_bytes::<GroupMessage>(&inner)
                 .ok()
@@ -820,7 +864,7 @@ mod tests {
             secret,
             version: 1,
         };
-        st.groups.insert(id, Group { state, unread: 0 });
+        st.groups.insert(id, Group::new(state));
     }
 
     fn group_envelope(g: GroupId, secret: &[u8; 32], body: &[u8]) -> (GroupMessage, Vec<u8>) {
@@ -852,6 +896,56 @@ mod tests {
         let (_, mut sealed) = group_envelope(a, &a_secret, b"to a");
         *sealed.last_mut().unwrap() ^= 1;
         assert_eq!(st.open_group(&sealed), None);
+    }
+
+    #[test]
+    fn only_newer_states_from_the_admin_are_taken() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let (g, _) = group(&mut st, "g");
+        let gr = &st.groups[&g];
+        let admin = gr.state.admin;
+        let member = gr.state.members[1];
+        let next = |version, admin| GroupState {
+            version,
+            admin,
+            ..gr.state.clone()
+        };
+        assert!(gr.accepts(&admin, &next(2, admin)));
+        assert!(!gr.accepts(&admin, &next(1, admin)), "same version");
+        assert!(!gr.accepts(&admin, &next(0, admin)), "rollback");
+        assert!(
+            !gr.accepts(&member, &next(2, member)),
+            "a member naming itself admin"
+        );
+        assert!(!gr.accepts(&member, &next(1, member)));
+    }
+
+    #[test]
+    fn late_envelopes_open_with_the_secrets_a_group_had() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let (g, first) = group(&mut st, "g");
+        let late = |secret: &[u8; 32]| group_envelope(g, secret, b"late");
+        let gr = st.groups.get_mut(&g).unwrap();
+        // a change that keeps the secret keeps no old one
+        let mut renamed = gr.state.clone();
+        renamed.name = "renamed".into();
+        gr.update(renamed);
+        assert!(gr.old_secrets.is_empty());
+        gr.rotate_secret();
+        let second = gr.state.secret;
+        assert_ne!(second, first);
+        assert_eq!(gr.state.name, "renamed");
+        gr.rotate_secret();
+        let third = gr.state.secret;
+        assert_eq!(gr.old_secrets, [second, first]);
+        gr.rotate_secret();
+        assert_eq!(gr.old_secrets, [third, second]);
+        for secret in [third, second, st.groups[&g].state.secret] {
+            let (gm, sealed) = late(&secret);
+            assert_eq!(st.open_group(&sealed), Some(gm));
+        }
+        // older than the secrets kept
+        assert_eq!(st.open_group(&late(&first).1), None);
     }
 
     #[test]

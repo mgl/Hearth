@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
+/// Deadline of a first connection attempt (handshake, hello, welcome).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const PING_EVERY: Duration = Duration::from_secs(10);
 const MAX_BACKOFF_MS: u64 = 30_000;
@@ -261,6 +262,30 @@ pub(crate) struct Connected<S: Link> {
     pub has_bundle: bool,
 }
 
+/// How long a connection attempt may take: [`CONNECT_TIMEOUT`], doubled
+/// after each attempt that ran out of time, up to four times as long. On a
+/// narrow link (16 kb/s) the handshake alone can take longer than 8 s, and an
+/// abandoned attempt leaves its packets in the link's queue, ahead of the
+/// next one: giving up at the same deadline again would never connect.
+#[derive(Default)]
+struct Deadline {
+    timeouts: u32,
+}
+
+impl Deadline {
+    fn get(&self) -> Duration {
+        CONNECT_TIMEOUT * (1 << self.timeouts.min(2))
+    }
+
+    fn timed_out(&mut self) {
+        self.timeouts = self.timeouts.saturating_add(1);
+    }
+
+    fn connected(&mut self) {
+        self.timeouts = 0;
+    }
+}
+
 pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: DatagramSink) {
     rt::spawn(async move {
         #[cfg(not(target_arch = "wasm32"))]
@@ -269,6 +294,7 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
         type Connector = web::Connector;
         let mut connector: Option<(String, Connector)> = None;
         let mut attempt: u32 = 0;
+        let mut deadline = Deadline::default();
         loop {
             if net.is_stopped() {
                 return;
@@ -289,11 +315,16 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
             };
             let _ = events.send(NetEvent::Connecting { attempt });
             let started = rt::Instant::now();
-            let reason = match rt::timeout(CONNECT_TIMEOUT, connector.connect(&cfg, &events)).await
-            {
-                Ok(Ok(c)) => drive(&net, c, &events, &dgram).await,
+            let reason = match rt::timeout(deadline.get(), connector.connect(&cfg, &events)).await {
+                Ok(Ok(c)) => {
+                    deadline.connected();
+                    drive(&net, c, &events, &dgram).await
+                }
                 Ok(Err(e)) => format!("{e:#}"),
-                Err(_) => "connection timed out".into(),
+                Err(_) => {
+                    deadline.timed_out();
+                    "connection timed out".into()
+                }
             };
             *net.out.lock() = None;
             *net.live.write() = None;
@@ -476,4 +507,33 @@ pub(crate) async fn read_msg<R: ByteSource, T: serde::de::DeserializeOwned>(
         anyhow::bail!("stream ended inside a frame");
     }
     Ok(Some(postcard::from_bytes(scratch)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deadline_doubles_after_each_timeout_up_to_four_times() {
+        let mut d = Deadline::default();
+        let mut seen = vec![d.get()];
+        for _ in 0..4 {
+            d.timed_out();
+            seen.push(d.get());
+        }
+        let s = Duration::from_secs;
+        assert_eq!(seen, [s(8), s(16), s(32), s(32), s(32)]);
+        d.connected();
+        assert_eq!(d.get(), s(8));
+    }
+
+    #[test]
+    fn deadline_survives_any_number_of_timeouts() {
+        let mut d = Deadline {
+            timeouts: u32::MAX - 1,
+        };
+        d.timed_out();
+        d.timed_out();
+        assert_eq!(d.get(), Duration::from_secs(32));
+    }
 }
