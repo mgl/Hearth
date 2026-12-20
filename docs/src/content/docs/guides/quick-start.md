@@ -28,8 +28,7 @@ The relay listens on port 7443, UDP for QUIC and TCP for the fallback.
 ## 2. Start two apps
 
 [Install the desktop app](../install/#desktop-app), then start it twice, each
-time with its own profile folder. Without an address, the app connects to a
-relay on `127.0.0.1:7443`.
+time with its own profile folder.
 
 On Linux:
 
@@ -52,8 +51,10 @@ $env:HEARTH_DATA = "$env:TEMP\hearth-alice"; Start-Process .\hearth.exe
 $env:HEARTH_DATA = "$env:TEMP\hearth-bob"; Start-Process .\hearth.exe
 ```
 
-Each window asks for a name: type `Alice` in one and `Bob` in the other. The
-name is sent only to your contacts, encrypted.
+Each window asks for a name and a relay: type `Alice` in one and `Bob` in the
+other, and `127.0.0.1:7443` as the relay in both. The name is sent only to
+your contacts, encrypted. Both are saved, and can be changed later in the
+settings.
 
 ## 3. Add a contact
 

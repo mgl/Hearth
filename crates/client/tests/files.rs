@@ -25,7 +25,7 @@ fn tmp(what: &str) -> PathBuf {
 
 fn start(server: &str, dir: PathBuf) -> Peer {
     let h = start_in_runtime(ClientConfig {
-        server: server.into(),
+        server: Some(server.into()),
         data_dir: dir,
         passphrase: None,
         audio: false,

@@ -67,7 +67,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args: Vec<String> = std::env::args().collect();
     let h = start_in_runtime(ClientConfig {
-        server: args[1].clone(),
+        server: Some(args[1].clone()),
         data_dir: std::path::PathBuf::from(&args[2]),
         passphrase: None,
         audio: true,

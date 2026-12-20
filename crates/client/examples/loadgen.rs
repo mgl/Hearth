@@ -34,7 +34,7 @@ async fn main() -> anyhow::Result<()> {
     let mut peers = Vec::new();
     for i in 0..groups * members {
         peers.push(start_in_runtime(ClientConfig {
-            server: server.clone(),
+            server: Some(server.clone()),
             data_dir: scratch.join(i.to_string()),
             passphrase: None,
             audio: false,

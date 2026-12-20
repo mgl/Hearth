@@ -196,17 +196,13 @@ fn assemble(
     mut st: store::State,
 ) -> Result<(ClientHandle, impl std::future::Future<Output = ()> + use<>)> {
     let identity = Arc::new(hearth_crypto::Identity::from_secret(&st.identity)?);
-    let (server, explicit) = net::parse_server(&cfg.server)?;
-    let pins = if explicit.is_empty() {
-        st.pins(&server)
-    } else {
-        explicit.clone()
-    };
-    if !explicit.is_empty() {
-        st.set_pins(&server, &explicit);
+    if let Some(s) = &cfg.server {
+        st.use_relay(s)?;
     }
-
     let net = Arc::new(net::Net::default());
+    if let Some(r) = &st.relay {
+        net.set_target(r, identity.clone());
+    }
     let media = media::MediaShared::new(net.clone());
     let (events_tx, events_rx) = async_channel::unbounded();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -217,16 +213,7 @@ fn assemble(
         let media = media.clone();
         Arc::new(move |d| media.on_datagram(d))
     };
-    net::spawn(
-        net.clone(),
-        net::NetConfig {
-            server: server.clone(),
-            identity: identity.clone(),
-            pins,
-        },
-        net_tx,
-        sink,
-    );
+    net::spawn(net.clone(), net_tx, sink);
     rt::spawn(adapt_rate(net.clone(), media.clone(), events_tx.clone()));
     let me = identity.public;
     let engine = engine::Engine::new(
@@ -238,7 +225,6 @@ fn assemble(
         events_tx,
         int_tx,
         cfg.audio,
-        server,
     );
     let stopped = Arc::new(Stopped::default());
     let run = {

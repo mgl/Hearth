@@ -73,7 +73,7 @@ fn config() -> Result<ClientConfig, String> {
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "default".into());
     Ok(ClientConfig {
-        server,
+        server: Some(server),
         data_dir: profile.into(),
         passphrase: None,
         // `?audio=0`: calls without microphone or sound (text only)

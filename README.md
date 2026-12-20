@@ -157,7 +157,7 @@ cargo build --release
 
 | Variable | Meaning |
 |---|---|
-| `HEARTH_SERVER` | relay address (instead of the argument) |
+| `HEARTH_SERVER` | relay address (as the argument; replaces the saved one) |
 | `HEARTH_DATA` | profile folder |
 | `HEARTH_PASSPHRASE` | passphrase for the encrypted state (Argon2id) |
 | `HEARTH_NO_AUDIO` | no audio devices |
