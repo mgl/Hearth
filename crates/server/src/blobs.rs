@@ -527,6 +527,30 @@ mod tests {
         assert_eq!(b.st.lock().used, 0);
     }
 
+    #[tokio::test]
+    async fn idle_uploads_and_old_daily_counts_are_dropped() {
+        let b = Blobs::memory(BlobLimits::default());
+        let kept = upload(&b, BOB, &[1, 2, 3], T0).await;
+        let idle = b.create(ALICE, 700, T0).unwrap();
+        // ten minutes without a chunk: still there, then dropped
+        b.expire(T0 + 600_000).await;
+        assert!(b.st.lock().uploads.contains_key(&idle));
+        let fresh = b.create(ALICE, 100, T0 + 600_000).unwrap();
+        b.expire(T0 + 600_001).await;
+        {
+            let st = b.st.lock();
+            assert!(!st.uploads.contains_key(&idle));
+            assert!(st.uploads.contains_key(&fresh), "a recent upload stays");
+            assert_eq!(st.used, 3 + 100, "the idle upload's bytes are freed");
+            // today's count is kept: it is what the quota is checked against
+            assert_eq!(st.daily.get(&ALICE), Some(&(T0 / DAY_MS, 800)));
+        }
+        assert!(b.get(kept, 0).await.is_ok());
+        // the next day, yesterday's counts go
+        b.expire((T0 / DAY_MS + 1) * DAY_MS).await;
+        assert!(b.st.lock().daily.is_empty());
+    }
+
     #[test]
     fn ids_round_trip_through_file_names() {
         let id: BlobId = core::array::from_fn(|i| i as u8 * 17);
