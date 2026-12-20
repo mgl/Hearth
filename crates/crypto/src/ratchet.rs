@@ -182,15 +182,15 @@ impl Ratchet {
             return Err(CryptoError::TooManySkipped);
         }
         let dhr = self.dhr.ok_or(CryptoError::Internal)?;
-        while self.nr < until {
+        for n in self.nr..until {
             let (next, mk) = kdf_ck(&ck);
             ck = next;
-            self.skipped.push_back((dhr, self.nr, mk));
+            self.skipped.push_back((dhr, n, mk));
             if self.skipped.len() > MAX_SKIPPED_STORED {
                 self.skipped.pop_front();
             }
-            self.nr += 1;
         }
+        self.nr = until;
         self.ckr = Some(ck);
         Ok(())
     }
