@@ -16,6 +16,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   longer names the sender of a delivered message nor keeps it in its queues.
   Protocol version 2; profiles and relay state of earlier versions are not
   read.
+- A group's secret changes when a member leaves or is removed, so the
+  member who left can no longer open the group's envelopes or find its voice
+  room; members in the voice channel move to the new room.
 
 ### Added
 
@@ -33,6 +36,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Browser: the attach button opened the file picker from a task run after
+  the click. On a busy page the browser could refuse it, as no longer in
+  response to the user. The picker now opens during the click.
 - Clients acknowledge the last messages they receive before they close.
   Those acknowledgements were lost when the connection closed right after
   them, so the relay kept the messages and delivered them again at every

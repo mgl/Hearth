@@ -81,10 +81,38 @@ fn config() -> Result<ClientConfig, String> {
     })
 }
 
-/// Ask the user for files with the browser's picker. Resolves with the
-/// chosen files' names and contents (empty when cancelled). Call it from a
-/// click handler: browsers open pickers only in response to the user.
-pub async fn pick_files() -> Result<Vec<(String, Vec<u8>)>, String> {
+/// Ask the user for files with the browser's picker. The picker opens now,
+/// and the future resolves with the chosen files' names and contents (empty
+/// when cancelled). Call it in a click handler, not from a task it spawns:
+/// browsers open pickers only while the click is recent, and a task can run
+/// much later when the page is busy.
+pub fn pick_files() -> impl std::future::Future<Output = Result<Vec<(String, Vec<u8>)>, String>> {
+    let opened = open_picker();
+    async move {
+        let (input, closed) = opened?;
+        let _ = closed.await;
+        let mut out = Vec::new();
+        if let Some(files) = input.files() {
+            for i in 0..files.length() {
+                let Some(f) = files.get(i) else { continue };
+                let buf = wasm_bindgen_futures::JsFuture::from(f.array_buffer())
+                    .await
+                    .map_err(|e| format!("{e:?}"))?;
+                out.push((f.name(), js_sys::Uint8Array::new(&buf).to_vec()));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Open the picker; the receiver completes when it closes.
+fn open_picker() -> Result<
+    (
+        web_sys::HtmlInputElement,
+        futures_channel::oneshot::Receiver<()>,
+    ),
+    String,
+> {
     use wasm_bindgen::JsCast;
     let err = |e: JsValue| format!("{e:?}");
     let doc = web_sys::window()
@@ -117,18 +145,7 @@ pub async fn pick_files() -> Result<Vec<(String, Vec<u8>)>, String> {
             .map_err(err)?;
     }
     input.click();
-    let _ = rx.await;
-    let mut out = Vec::new();
-    if let Some(files) = input.files() {
-        for i in 0..files.length() {
-            let Some(f) = files.get(i) else { continue };
-            let buf = wasm_bindgen_futures::JsFuture::from(f.array_buffer())
-                .await
-                .map_err(err)?;
-            out.push((f.name(), js_sys::Uint8Array::new(&buf).to_vec()));
-        }
-    }
-    Ok(out)
+    Ok((input, rx))
 }
 
 /// Hand a file to the browser's downloads.
