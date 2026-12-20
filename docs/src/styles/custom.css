@@ -1,0 +1,11 @@
+/* Hearth's flame colors (crates/app/icons/hearth.svg) as the accent */
+:root {
+	--sl-color-accent-low: #3d1d0c;
+	--sl-color-accent: #e8611c;
+	--sl-color-accent-high: #fcd9b6;
+}
+:root[data-theme='light'] {
+	--sl-color-accent-low: #fde4cc;
+	--sl-color-accent: #c2410c;
+	--sl-color-accent-high: #5a1f06;
+}

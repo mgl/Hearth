@@ -19,19 +19,15 @@ pass, and how releases are made.
 - **Windows**: Visual Studio Build Tools with the C++ workload.
 - **macOS**: Xcode command line tools.
 - **Browser build**: the `wasm32-unknown-unknown` target, `wasm-bindgen-cli`,
-  `clang` and `llvm-ar` (see [docs/web.md](docs/web.md#building)).
+  `clang` and `llvm-ar` (see [docs/web.md](https://mgl.github.io/hearth/reference/web/#building)).
 - **Browser tests**: Node.js 26 and pnpm. Run `pnpm install`, then
   `pnpm exec playwright install --with-deps chromium`.
-- **Git hooks**: [prek](https://prek.j178.dev) (`cargo install --locked prek`,
-  `pipx install prek` or `brew install prek`), then once per clone:
-
-  ```bash
-  prek install --install-hooks
-  ```
-
-  Every commit then runs the checks in [`prek.toml`](prek.toml): formatting,
-  whitespace and file sanity, no commit on `main`, and the commit message
-  format below.
+- **Git hooks**: [prek](https://prek.j178.dev) (`uv tool install prek`,
+  `brew install prek` or `cargo binstall prek`), then `prek install` once in
+  your clone. The hooks in [.pre-commit-config.yaml](.pre-commit-config.yaml) fix whitespace and line
+  endings, check TOML, YAML and JSON, run rustfmt, and reject a commit
+  message that does not follow Conventional Commits.
+  `prek run --all-files` runs the file checks on the whole tree.
 
 ## Workflow
 
@@ -43,7 +39,7 @@ flowchart LR
     I[Issue] --> B["Branch<br/>feat/…, fix/…, docs/…"]
     B --> C["Commits<br/>Conventional Commits"]
     C --> P[Pull request]
-    P --> CI{"CI green?<br/>ci.yml + pr.yml"}
+    P --> CI{"CI green?<br/>ci.yml + prek.yml"}
     CI -- no --> C
     CI -- yes --> R[Review] --> M["Squash merge<br/>title = commit subject"]
 ```
@@ -71,14 +67,16 @@ Also run what matches your change:
   explain the diff in the pull request. A change to the wire format needs a
   new `PROTOCOL_VERSION`.
 - **Voice, DSP or networking**: run the benchmarks and `perf-report`. See
-  [docs/testing.md](docs/testing.md#performance).
+  [docs/testing.md](https://mgl.github.io/hearth/reference/testing/#performance).
 - **New logic**: run `cargo mutants --in-diff <(git diff main)`. No mutant of
   the new code should survive.
 - **Browser**: run `scripts/build-web.sh --dev && scripts/web-e2e.sh`.
+- **Documentation**: run `pnpm install && pnpm build` in `docs/` (see
+  [Build from source](https://mgl.github.io/hearth/guides/build/#this-documentation)).
 - **Deployment**: run `helm lint deploy/helm/hearth` and
   `scripts/image-smoke.sh`.
 
-[docs/testing.md](docs/testing.md) describes every suite.
+[docs/testing.md](https://mgl.github.io/hearth/reference/testing/) describes every suite.
 
 ## Guidelines
 
@@ -97,44 +95,18 @@ Also run what matches your change:
 
 ## Commits and pull requests
 
-Commit messages and pull request titles follow
-[Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
-The `commit-msg` hook and CI (`pr.yml`) reject anything else.
-
-```text
-<type>[(scope)][!]: <description>
-
-[body: why, not what]
-
-[footers]
-```
-
-| Type | For |
-|---|---|
-| `feat` | A new feature |
-| `fix` | A bug fix |
-| `perf` | Faster or leaner, same behavior |
-| `refactor` | Code change that is neither a fix nor a feature |
-| `test` | Tests only |
-| `docs` | Documentation only |
-| `build` | Build system, dependencies, packaging |
-| `ci` | CI workflows |
-| `chore` | Anything else (tooling, repository settings) |
-| `style` | Formatting only |
-| `revert` | Reverts an earlier commit |
-
-- The scope is optional and lower case: a crate or an area, such as
-  `client`, `relay`, `crypto`, `voice`, `web`, `app`, `deploy`, `files`.
-- `!` after the type or scope, or a `BREAKING CHANGE:` footer, marks a
-  breaking change: the wire format, the stored state, or the relay's
-  options.
-- The description is in the imperative, lower case first word, no final
-  period, 100 characters at most for the whole subject.
-- Examples: `feat(files): share images in chat`,
-  `fix(relay): expire idle uploads`, `feat(proto)!: new frame header`.
-
-Keep pull requests focused, and describe how you tested them (the template
-asks).
+- Write one logical change per commit, with a body that says why.
+- Commit messages follow
+  [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
+  `<type>(<optional scope>)!: <subject>`, with the subject in the imperative
+  and in lower case, e.g. `feat(relay): add the blob store` or
+  `fix(voice): drop late packets`. The types are `feat`, `fix`, `perf`,
+  `refactor`, `docs`, `test`, `build`, `ci`, `style`, `chore` and `revert`;
+  a `!` or a `BREAKING CHANGE:` footer marks a breaking change. The scope is
+  the crate or area (`relay`, `voice`, `web`, `helm`…).
+- The `prek` workflow checks every commit of a pull request and its title,
+  which becomes the commit subject when the pull request is squash merged.
+- Keep pull requests focused, and describe how you tested them.
 - Update [CHANGELOG.md](CHANGELOG.md) under **Unreleased** for any change a
   user or an operator would notice.
 
