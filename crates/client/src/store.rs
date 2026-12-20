@@ -15,6 +15,7 @@ use crate::content::{DirectContent, FileRef, GroupState};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::identity::IdentitySecret;
 use hearth_crypto::prims::{Aead, random};
+use hearth_crypto::seal::GroupSeal;
 use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey};
 use hearth_crypto::session::SessionStore;
 use hearth_crypto::x3dh::PrekeyStore;
@@ -23,9 +24,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use zeroize::Zeroizing;
 
-const MAGIC: &[u8; 5] = b"HRTH\x01";
+const MAGIC: &[u8; 5] = b"HRTH\x02";
 pub const HISTORY_PER_CONV: usize = 5000;
 const SEEN_IDS: usize = 20_000;
+/// Envelopes no group could open yet, kept until the invite arrives: at most
+/// this many, and this many bytes.
+pub const PENDING_SEALED_MAX: usize = 256;
+pub const PENDING_SEALED_BYTES: usize = 4 << 20;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Contact {
@@ -67,9 +72,15 @@ pub struct PendingPlain {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingGroup {
-    pub from: IdentityKey,
     pub msg: GroupMessage,
     pub ts: u64,
+}
+
+/// A sealed envelope that none of our groups could open when it arrived.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PendingSealed {
+    pub ts: u64,
+    pub payload: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -88,6 +99,7 @@ pub struct State {
     pub outbox: VecDeque<OutboxItem>,
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
     pub pending_group: VecDeque<PendingGroup>,
+    pub pending_sealed: VecDeque<PendingSealed>,
     pub server_pins: HashMap<String, [u8; 32]>,
     pub seen: VecDeque<MsgId>,
     #[serde(skip)]
@@ -268,6 +280,7 @@ impl State {
             outbox: VecDeque::new(),
             pending_plain: HashMap::new(),
             pending_group: VecDeque::new(),
+            pending_sealed: VecDeque::new(),
             server_pins: HashMap::new(),
             seen: VecDeque::new(),
             seen_set: HashSet::new(),
@@ -276,6 +289,46 @@ impl State {
             devices: DeviceChoice::default(),
             files: HashMap::new(),
         }
+    }
+
+    /// Keep an envelope that none of our groups opened, dropping the oldest
+    /// past [`PENDING_SEALED_MAX`] envelopes or [`PENDING_SEALED_BYTES`].
+    pub fn keep_sealed(&mut self, p: PendingSealed) {
+        let q = &mut self.pending_sealed;
+        q.push_back(p);
+        let mut bytes: usize = q.iter().map(|p| p.payload.len()).sum();
+        while q.len() > PENDING_SEALED_MAX || bytes > PENDING_SEALED_BYTES {
+            let Some(old) = q.pop_front() else { break };
+            bytes -= old.payload.len();
+        }
+    }
+
+    /// The message inside a group envelope, if one of our groups sealed it
+    /// (found by its hint) and it is a message of that group.
+    pub fn open_group(&self, payload: &[u8]) -> Option<GroupMessage> {
+        self.groups.iter().find_map(|(g, gr)| {
+            let seal = GroupSeal::new(&gr.state.secret);
+            if !seal.matches(payload) {
+                return None;
+            }
+            let inner = seal.open(payload).ok()?;
+            postcard::from_bytes::<GroupMessage>(&inner)
+                .ok()
+                .filter(|gm| gm.group == *g)
+        })
+    }
+
+    /// The kept envelopes that a group of ours now opens, in the order they
+    /// arrived, with their relay time. The others stay.
+    pub fn take_openable(&mut self) -> Vec<(u64, GroupMessage)> {
+        let mut opened = Vec::new();
+        for p in std::mem::take(&mut self.pending_sealed) {
+            match self.open_group(&p.payload) {
+                Some(gm) => opened.push((p.ts, gm)),
+                None => self.pending_sealed.push_back(p),
+            }
+        }
+        opened
     }
 
     /// Returns false if the message id was already seen (dedup).
@@ -755,6 +808,106 @@ mod idb_store {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    fn group(st: &mut State, name: &str) -> (GroupId, [u8; 32]) {
+        let (id, secret) = (random::<16>(), random::<32>());
+        join(st, name, id, secret);
+        (id, secret)
+    }
+
+    fn join(st: &mut State, name: &str, id: GroupId, secret: [u8; 32]) {
+        let state = GroupState {
+            id,
+            name: name.into(),
+            admin: [1; 32],
+            members: vec![[1; 32], [2; 32]],
+            channels: vec!["general".into()],
+            secret,
+            version: 1,
+        };
+        st.groups.insert(id, Group { state, unread: 0 });
+    }
+
+    fn group_envelope(g: GroupId, secret: &[u8; 32], body: &[u8]) -> (GroupMessage, Vec<u8>) {
+        let gm = OwnSenderKey::generate().encrypt(g, [2; 32], body);
+        let sealed = GroupSeal::new(secret).seal(&postcard::to_allocvec(&gm).unwrap());
+        (gm, sealed)
+    }
+
+    #[test]
+    fn group_envelopes_open_with_their_own_group_only() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        assert_eq!(st.open_group(&[0; 100]), None);
+        let (a, a_secret) = group(&mut st, "a");
+        let (b, b_secret) = group(&mut st, "b");
+        let (gm, sealed) = group_envelope(a, &a_secret, b"to a");
+        assert_eq!(st.open_group(&sealed), Some(gm));
+        let (gm, sealed) = group_envelope(b, &b_secret, b"to b");
+        assert_eq!(st.open_group(&sealed), Some(gm));
+        // a message of group b sealed under a's key is not a's
+        let (_, sealed) = group_envelope(b, &a_secret, b"mislabelled");
+        assert_eq!(st.open_group(&sealed), None);
+        // not a group message
+        let not_gm = GroupSeal::new(&a_secret).seal(b"x");
+        assert_eq!(st.open_group(&not_gm), None);
+        // a group we are not in
+        let (_, sealed) = group_envelope(random::<16>(), &random::<32>(), b"other");
+        assert_eq!(st.open_group(&sealed), None);
+        // the hint matches but the content was changed
+        let (_, mut sealed) = group_envelope(a, &a_secret, b"to a");
+        *sealed.last_mut().unwrap() ^= 1;
+        assert_eq!(st.open_group(&sealed), None);
+    }
+
+    #[test]
+    fn kept_envelopes_open_once_their_group_is_known() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let id = random::<16>();
+        let secret = random::<32>();
+        let (first, e1) = group_envelope(id, &secret, b"early");
+        let (second, e2) = group_envelope(id, &secret, b"early too");
+        st.keep_sealed(PendingSealed { ts: 1, payload: e1 });
+        st.keep_sealed(PendingSealed {
+            ts: 2,
+            payload: vec![7; 50],
+        });
+        st.keep_sealed(PendingSealed { ts: 3, payload: e2 });
+        assert!(st.take_openable().is_empty());
+        assert_eq!(st.pending_sealed.len(), 3);
+
+        // the invite arrives
+        join(&mut st, "late", id, secret);
+        assert_eq!(st.take_openable(), [(1, first), (3, second)]);
+        let left: Vec<u64> = st.pending_sealed.iter().map(|p| p.ts).collect();
+        assert_eq!(left, [2]);
+    }
+
+    #[test]
+    fn unopened_envelopes_are_bounded_oldest_first() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let sealed = |ts, len| PendingSealed {
+            ts,
+            payload: vec![0; len],
+        };
+        for ts in 0..PENDING_SEALED_MAX as u64 + 3 {
+            st.keep_sealed(sealed(ts, 10));
+        }
+        assert_eq!(st.pending_sealed.len(), PENDING_SEALED_MAX);
+        assert_eq!(st.pending_sealed.front().unwrap().ts, 3);
+
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let big = PENDING_SEALED_BYTES / 4;
+        for ts in 0..4 {
+            st.keep_sealed(sealed(ts, big));
+        }
+        assert_eq!(st.pending_sealed.len(), 4, "exactly the limit is kept");
+        st.keep_sealed(sealed(4, 1));
+        let left: Vec<u64> = st.pending_sealed.iter().map(|p| p.ts).collect();
+        assert_eq!(left, [1, 2, 3, 4]);
+        // one envelope over the limit on its own is not kept
+        st.keep_sealed(sealed(5, PENDING_SEALED_BYTES + 1));
+        assert!(st.pending_sealed.is_empty());
+    }
 
     #[test]
     fn persist_roundtrip_and_lock() {

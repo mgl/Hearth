@@ -1,17 +1,13 @@
 //! Plaintext application messages carried inside the E2E layers.
+//!
+//! What the relay carries is a sealed envelope ([`hearth_crypto::seal`]): a
+//! `DirectMessage` sealed to its recipient, or a `GroupMessage` sealed under
+//! its group's key. Nothing tells the relay which of the two it is.
 
 use crate::api::MsgId;
-use hearth_crypto::sender_key::{GroupId, GroupMessage, SenderKeyDistribution};
-use hearth_crypto::session::DirectMessage;
+use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
 use hearth_proto::{BlobId, IdentityKey, RoomId};
 use serde::{Deserialize, Serialize};
-
-/// What the relay transports (opaque to it except for routing).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum Envelope {
-    Direct(DirectMessage),
-    Group(GroupMessage),
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupState {
@@ -20,7 +16,8 @@ pub struct GroupState {
     pub admin: IdentityKey,
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
-    /// Shared secret used to derive the voice room id (unlinkable for the relay).
+    /// Shared secret of the members: the key of the group's envelopes and of
+    /// its voice room id, so the relay can link neither to the group.
     pub secret: [u8; 32],
     /// Monotonic version; updates with a lower or equal version are ignored.
     pub version: u64,

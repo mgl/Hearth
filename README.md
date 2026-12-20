@@ -167,8 +167,8 @@ Contributing, tests and the release process: [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Status and limits
 
 Hearth is young. Read [known limits](https://mgl.github.io/hearth/reference/security/#known-limits) before
-relying on it: the relay sees metadata (who talks to whom), one identity is one
-device, and the cryptography has not been independently audited. Report
+relying on it: the relay sees metadata (which connection writes to whom, while
+it runs), one identity is one device, and the cryptography has not been independently audited. Report
 vulnerabilities privately: [SECURITY.md](SECURITY.md). Next on the
 [roadmap](ROADMAP.md): less metadata for the relay, several relays, then video
 calls and screen sharing.

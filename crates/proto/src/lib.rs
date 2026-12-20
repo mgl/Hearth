@@ -1,9 +1,11 @@
 //! Wire protocol shared by the Hearth relay server and clients.
 //!
 //! The server is an *untrusted* relay: everything it routes is end-to-end
-//! encrypted by the clients. The only things it learns are routing metadata
-//! (which identity sends an opaque blob to which identities, and which
-//! connections share a call room).
+//! encrypted by the clients, then sealed again so that the relay sees
+//! neither the sender's identity nor the session or group headers. What it
+//! learns is routing metadata: which connection sends an opaque payload to
+//! which identities, and which connections share a call room. It does not
+//! keep the sender of a queued message.
 //!
 //! Transport: QUIC (TLS 1.3). One bidirectional stream carries length-prefixed
 //! postcard frames ([`ClientMsg`] / [`ServerMsg`]); call media travels as
@@ -29,7 +31,9 @@ pub type RoomId = [u8; 16];
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-pub const PROTOCOL_VERSION: u16 = 1;
+/// Version 2: [`ServerMsg::Deliver`] no longer names the sender, which
+/// clients read from the sealed payload instead.
+pub const PROTOCOL_VERSION: u16 = 2;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -223,9 +227,10 @@ pub enum ServerMsg {
         req: u32,
         bundle: Option<Box<PrekeyBundle>>,
     },
+    /// A payload sent to this identity. The relay does not say who sent it:
+    /// only the sealed payload does, to the recipient.
     Deliver {
         id: u64,
-        from: IdentityKey,
         ts: u64,
         payload: Vec<u8>,
     },

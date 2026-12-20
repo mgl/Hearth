@@ -507,7 +507,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                         if !seen.insert(*r) {
                             continue;
                         }
-                        match st.enqueue(*r, me, ts, payload.clone()) {
+                        match st.enqueue(*r, ts, payload.clone()) {
                             Ok(m) => deliveries.push((*r, m)),
                             Err(_) => failed = true,
                         }
