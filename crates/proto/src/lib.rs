@@ -61,6 +61,11 @@ pub const BLOB_CHUNK: usize = 64 * 1024;
 /// lower limit.
 pub const MAX_BLOB: u64 = 100 * 1024 * 1024 + 64 * 1024;
 
+/// Whether a payload of `len` bytes may be sent at all ([`MAX_PAYLOAD`]).
+pub fn payload_fits(len: usize) -> bool {
+    len <= MAX_PAYLOAD
+}
+
 /// Chunks of a blob of `size` bytes.
 pub fn blob_chunks(size: u64) -> u32 {
     size.div_ceil(BLOB_CHUNK as u64) as u32
@@ -334,6 +339,9 @@ mod tests {
         assert_eq!(MAX_ROOM_SIZE, 32);
         assert_eq!(BLOB_CHUNK, 65_536);
         assert_eq!(MAX_BLOB, 104_923_136);
+        assert!(payload_fits(0));
+        assert!(payload_fits(MAX_PAYLOAD));
+        assert!(!payload_fits(MAX_PAYLOAD + 1));
     }
 
     #[test]

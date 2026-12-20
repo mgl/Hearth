@@ -854,7 +854,7 @@ impl Engine {
         msg: Option<(ConvId, MsgId)>,
         ephemeral: bool,
     ) {
-        if payload.len() > MAX_PAYLOAD {
+        if !payload_fits(payload.len()) {
             self.error("Message too large.");
             return;
         }
