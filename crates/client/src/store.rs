@@ -837,7 +837,7 @@ mod tests {
     #[test]
     fn group_envelopes_open_with_their_own_group_only() {
         let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
-        assert_eq!(st.open_group(&[0; 100]), None);
+        assert_eq!(st.open_group(&random::<100>()), None);
         let (a, a_secret) = group(&mut st, "a");
         let (b, b_secret) = group(&mut st, "b");
         let (gm, sealed) = group_envelope(a, &a_secret, b"to a");
