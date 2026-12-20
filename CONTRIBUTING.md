@@ -29,6 +29,28 @@ pass, and how releases are made.
   message that does not follow Conventional Commits.
   `prek run --all-files` runs the file checks on the whole tree.
 
+## Workflow
+
+Every change reaches `main` through a pull request; nothing is pushed to
+`main` directly.
+
+```mermaid
+flowchart LR
+    I[Issue] --> B["Branch<br/>feat/…, fix/…, docs/…"]
+    B --> C["Commits<br/>Conventional Commits"]
+    C --> P[Pull request]
+    P --> CI{"CI green?<br/>ci.yml + prek.yml"}
+    CI -- no --> C
+    CI -- yes --> R[Review] --> M["Squash merge<br/>title = commit subject"]
+```
+
+1. Start from an issue, or open one for anything bigger than a small fix.
+2. Branch from `main`, named after the change type: `feat/files-in-chat`,
+   `fix/upload-resume`, `docs/starlight`.
+3. Open a pull request early (a draft is fine). Its title becomes the commit
+   subject on `main` when it is squash-merged, so it follows the same format.
+4. CI must pass on Linux, Windows and macOS before merging.
+
 ## Before you open a pull request
 
 ```bash
