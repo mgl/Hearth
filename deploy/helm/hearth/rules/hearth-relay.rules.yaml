@@ -26,6 +26,20 @@ groups:
             {{ $labels.instance }} reported metrics in the last hour but no
             longer does.
 
+      - alert: HearthRelayFileStorageNearLimit
+        expr: |
+          max by (job, instance) (hearth_relay_blob_stored_bytes)
+          / on (job, instance) max by (job, instance) (hearth_relay_blob_storage_limit_bytes)
+          > 0.9
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} has used 90% of its file storage"
+          description: >-
+            New files are refused once the limit is reached. Raise
+            --blob-storage-gb (and the volume), or shorten --blob-ttl-days.
+
       - alert: HearthRelayConnectionsNearLimit
         expr: |
           (

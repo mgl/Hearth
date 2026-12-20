@@ -3145,17 +3145,20 @@ name = "hearth-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "futures-channel",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
  "hearth-client",
  "jiff 0.2.46",
+ "js-sys",
  "log",
  "mimalloc",
  "tracing",
  "tracing-subscriber",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "winresource",
 ]
@@ -3178,6 +3181,7 @@ dependencies = [
  "hearth-proto",
  "hearth-server",
  "hearth-voice",
+ "imagesize",
  "js-sys",
  "log",
  "parking_lot",
