@@ -76,11 +76,14 @@ fn main() {
             })
             .detach();
             let c = client.clone();
-            cx.on_app_quit(move |cx| {
-                c.send(Command::Shutdown);
-
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(300))
+            // GPUI gives quit handlers 200 ms, too short to be sure of the
+            // final save: wait for the client here, which keeps the window up
+            // a moment at most
+            cx.on_app_quit(move |_| {
+                if !c.stop(std::time::Duration::from_secs(3)) {
+                    eprintln!("Hearth: the client did not stop within 3 s");
+                }
+                async {}
             })
             .detach();
             cx.activate(true);
