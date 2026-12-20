@@ -13,6 +13,7 @@
 //!   membership change), distributed E2E; frames are sealed with AES-256-GCM.
 
 mod backend;
+pub mod file;
 pub mod identity;
 pub mod media;
 pub mod prims;

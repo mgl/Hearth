@@ -25,6 +25,9 @@ use serde_big_array::BigArray;
 pub type IdentityKey = [u8; 32];
 /// Opaque, random call room identifier (unguessable, chosen by clients).
 pub type RoomId = [u8; 16];
+/// An attachment stored on the relay: random, chosen by the relay. Whoever
+/// knows it can download the blob, which is end-to-end ciphertext.
+pub type BlobId = [u8; 16];
 
 pub const PROTOCOL_VERSION: u16 = 1;
 pub const ALPN: &[u8] = b"hearth/1";
@@ -48,6 +51,22 @@ pub const MAX_RECIPIENTS: usize = 256;
 pub const MAX_ONE_TIME_PREKEYS: usize = 200;
 /// Max participants in a call room.
 pub const MAX_ROOM_SIZE: usize = 32;
+/// Bytes per blob chunk on the wire (the last chunk of a blob may be shorter).
+pub const BLOB_CHUNK: usize = 64 * 1024;
+/// Largest blob a relay accepts (a 100 MiB file, sealed). Relays may set a
+/// lower limit.
+pub const MAX_BLOB: u64 = 100 * 1024 * 1024 + 64 * 1024;
+
+/// Chunks of a blob of `size` bytes.
+pub fn blob_chunks(size: u64) -> u32 {
+    size.div_ceil(BLOB_CHUNK as u64) as u32
+}
+
+/// Length of chunk `index` of a blob of `size` bytes (0 past the end).
+pub fn blob_chunk_len(size: u64, index: u32) -> usize {
+    let start = u64::from(index) * BLOB_CHUNK as u64;
+    size.saturating_sub(start).min(BLOB_CHUNK as u64) as usize
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedPrekey {
@@ -135,6 +154,27 @@ pub enum ClientMsg {
     DownlinkBudget {
         bps: u32,
     },
+    /// Reserve a blob of `size` bytes (end-to-end ciphertext of an
+    /// attachment), answered by [`ServerMsg::BlobCreated`].
+    BlobCreate {
+        req: u32,
+        size: u64,
+    },
+    /// Chunk `index` of a blob this identity created, in order, each
+    /// [`BLOB_CHUNK`] bytes but the last ([`blob_chunk_len`]). Answered by
+    /// [`ServerMsg::BlobStored`]; a chunk sent again is acknowledged again.
+    BlobPut {
+        req: u32,
+        blob: BlobId,
+        index: u32,
+        data: Vec<u8>,
+    },
+    /// Chunk `index` of a complete blob, answered by [`ServerMsg::BlobData`].
+    BlobGet {
+        req: u32,
+        blob: BlobId,
+        index: u32,
+    },
 }
 
 /// What a browser knows about the relay it is talking to.
@@ -167,6 +207,10 @@ pub enum ErrorCode {
     RoomFull,
     NotInRoom,
     Internal,
+    /// No such blob, or it expired.
+    NotFound,
+    /// The relay's storage, or this identity's share of it, is full.
+    QuotaExceeded,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -222,6 +266,17 @@ pub enum ServerMsg {
         room: RoomId,
         bps: u32,
     },
+    BlobCreated {
+        req: u32,
+        blob: BlobId,
+    },
+    BlobStored {
+        req: u32,
+    },
+    BlobData {
+        req: u32,
+        data: Vec<u8>,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -262,6 +317,21 @@ mod tests {
         assert_eq!(MAX_PAYLOAD, 131_072);
         assert_eq!(MAX_RECIPIENTS, 256);
         assert_eq!(MAX_ROOM_SIZE, 32);
+        assert_eq!(BLOB_CHUNK, 65_536);
+        assert_eq!(MAX_BLOB, 104_923_136);
+    }
+
+    #[test]
+    fn blob_chunking() {
+        let c = BLOB_CHUNK as u64;
+        assert_eq!(blob_chunks(0), 0);
+        assert_eq!(blob_chunks(1), 1);
+        assert_eq!(blob_chunks(c), 1);
+        assert_eq!(blob_chunks(c + 1), 2);
+        assert_eq!(blob_chunk_len(c + 1, 0), BLOB_CHUNK);
+        assert_eq!(blob_chunk_len(c + 1, 1), 1);
+        assert_eq!(blob_chunk_len(c + 1, 2), 0);
+        assert_eq!(blob_chunk_len(5, 0), 5);
     }
 
     #[test]

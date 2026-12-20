@@ -36,6 +36,18 @@ struct Args {
         value_delimiter = ','
     )]
     web_name: Vec<String>,
+    /// Largest attachment, MiB (at most 100).
+    #[arg(long, default_value_t = 100, env = "HEARTH_BLOB_MAX_MB")]
+    blob_max_mb: u64,
+    /// Disk space for attachments, all together, GiB.
+    #[arg(long, default_value_t = 10, env = "HEARTH_BLOB_STORAGE_GB")]
+    blob_storage_gb: u64,
+    /// Days an attachment is kept for its recipients.
+    #[arg(long, default_value_t = 30, env = "HEARTH_BLOB_TTL_DAYS")]
+    blob_ttl_days: u64,
+    /// Attachment bytes one identity may upload per day, MiB.
+    #[arg(long, default_value_t = 1024, env = "HEARTH_BLOB_DAILY_MB")]
+    blob_daily_mb: u64,
     /// Log format: `text`, or `json` (one object per line, for log collectors).
     /// The level comes from RUST_LOG (default `info`).
     #[arg(long, default_value = "text", env = "HEARTH_LOG_FORMAT")]
@@ -89,6 +101,15 @@ async fn main() -> anyhow::Result<()> {
             key_pem: a.web_key.expect("clap requires it"),
             names: a.web_name,
         }),
+        blobs: hearth_server::BlobLimits {
+            // a whole file of that size, sealed
+            max_size: (a.blob_max_mb << 20)
+                .saturating_add(64 << 10)
+                .min(hearth_proto::MAX_BLOB),
+            max_total: a.blob_storage_gb << 30,
+            ttl: std::time::Duration::from_secs(a.blob_ttl_days * 24 * 3600),
+            daily_per_identity: a.blob_daily_mb << 20,
+        },
     })
     .await?;
     println!("hearth-server listening on {}", server.addr);

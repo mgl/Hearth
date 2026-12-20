@@ -506,7 +506,10 @@ impl Engine {
             | ServerMsg::Pong { .. }
             | ServerMsg::Replaced
             | ServerMsg::Challenge { .. }
-            | ServerMsg::WebCerts { .. } => {}
+            | ServerMsg::WebCerts { .. }
+            | ServerMsg::BlobCreated { .. }
+            | ServerMsg::BlobStored { .. }
+            | ServerMsg::BlobData { .. } => {}
         }
     }
 

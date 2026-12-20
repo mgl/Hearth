@@ -31,6 +31,8 @@ pub(crate) struct Metrics {
     pub datagrams_out: Counter<u64>,
     /// Media datagrams dropped, by reason (`rate_limit`, `oversize`, `pacing`).
     pub datagrams_dropped: Counter<u64>,
+    /// Attachment bytes, by direction (`upload`, `download`).
+    pub blob_bytes: Counter<u64>,
 }
 
 fn meter() -> Meter {
@@ -83,6 +85,11 @@ pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
             .u64_counter("hearth.relay.datagrams.dropped")
             .with_description("Media datagrams dropped, by reason")
             .build(),
+        blob_bytes: m
+            .u64_counter("hearth.relay.blob.bytes")
+            .with_description("Attachment bytes uploaded and downloaded, by direction")
+            .with_unit("By")
+            .build(),
     }
 });
 
@@ -120,6 +127,31 @@ pub(crate) fn register_gauges(shared: &Arc<crate::Shared>) {
                 o.observe(s.store.lock().queued_total() as u64, &[]);
             }
         })
+        .build();
+    let s: Weak<crate::Shared> = Arc::downgrade(shared);
+    m.u64_observable_gauge("hearth.relay.blobs")
+        .with_description("Attachments stored")
+        .with_callback(move |o| {
+            if let Some(s) = s.upgrade() {
+                o.observe(s.blobs.stored().0, &[]);
+            }
+        })
+        .build();
+    let s: Weak<crate::Shared> = Arc::downgrade(shared);
+    m.u64_observable_gauge("hearth.relay.blob.stored_bytes")
+        .with_description("Bytes of the attachments stored")
+        .with_unit("By")
+        .with_callback(move |o| {
+            if let Some(s) = s.upgrade() {
+                o.observe(s.blobs.stored().1, &[]);
+            }
+        })
+        .build();
+    let limit = shared.config.blobs.max_total;
+    m.u64_observable_gauge("hearth.relay.blob.storage_limit")
+        .with_description("Most bytes of attachments the relay stores")
+        .with_unit("By")
+        .with_callback(move |o| o.observe(limit, &[]))
         .build();
 }
 

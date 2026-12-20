@@ -251,10 +251,28 @@ where
 
     let conn_id = shared.next_conn_id.fetch_add(1, Ordering::Relaxed);
     let (tx, mut rx) = mpsc::channel::<ServerMsg>(OUTBOX);
+    // attachment chunks: a separate, short queue, written after any control
+    // frame waiting, so that a download never delays a message
+    let (bulk_tx, mut bulk_rx) = mpsc::channel::<ServerMsg>(BULK_OUTBOX);
 
     // writer task: serialises frames onto the stream
     let writer = tokio::spawn(async move {
-        while let Some(m) = rx.recv().await {
+        let mut bulk_open = true;
+        loop {
+            let m = tokio::select! {
+                biased;
+                m = rx.recv() => match m {
+                    Some(m) => m,
+                    None => break,
+                },
+                m = bulk_rx.recv(), if bulk_open => match m {
+                    Some(m) => m,
+                    None => {
+                        bulk_open = false;
+                        continue;
+                    }
+                },
+            };
             if write_frame(&mut send, &m).await.is_err() {
                 break;
             }
@@ -335,7 +353,10 @@ where
         })
     };
 
-    let result = control_loop(&shared, &conn, identity, conn_id, &tx, &mut recv, &room).await;
+    let result = control_loop(
+        &shared, &conn, identity, conn_id, &tx, &bulk_tx, &mut recv, &room,
+    )
+    .await;
 
     // cleanup
     dgram_task.abort();
@@ -350,27 +371,33 @@ where
     }
     metrics.connections.add(-1, &transport);
     drop(tx);
+    drop(bulk_tx);
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn control_loop<R: AsyncRead + Unpin>(
     shared: &Arc<Shared>,
     conn: &Wire,
     me: IdentityKey,
     conn_id: u64,
     tx: &mpsc::Sender<ServerMsg>,
+    bulk_tx: &mpsc::Sender<ServerMsg>,
     recv: &mut R,
     room: &Arc<Mutex<Option<Arc<Room>>>>,
 ) -> anyhow::Result<()> {
     let mut frames = TokenBucket::new(CONTROL_RATE.0, CONTROL_RATE.1);
     let mut bytes = TokenBucket::new(BYTES_RATE.0, BYTES_RATE.1);
+    let mut blob_bytes = TokenBucket::new(BLOB_RATE.0, BLOB_RATE.1);
     let mut scratch = Vec::with_capacity(4096);
     loop {
         let Some(msg) = read_frame::<_, ClientMsg>(recv, &mut scratch).await? else {
             return Ok(());
         };
-        if !frames.take(1.0) {
+        // attachment transfers are paced by their bytes instead
+        let transfer = matches!(msg, ClientMsg::BlobPut { .. } | ClientMsg::BlobGet { .. });
+        if !transfer && !frames.take(1.0) {
             reply(
                 tx,
                 ServerMsg::Error {
@@ -559,6 +586,46 @@ async fn control_loop<R: AsyncRead + Unpin>(
             ClientMsg::DownlinkBudget { bps } => {
                 if let Some(r) = room.lock().clone() {
                     r.set_downlink(conn_id, bps);
+                }
+            }
+            ClientMsg::BlobCreate { req, size } => {
+                let m = match shared.blobs.create(me, size, now_millis()) {
+                    Ok(blob) => ServerMsg::BlobCreated { req, blob },
+                    Err(code) => ServerMsg::Error { req, code },
+                };
+                reply(tx, m)?;
+            }
+            ClientMsg::BlobPut {
+                req,
+                blob,
+                index,
+                data,
+            } => {
+                let len = data.len().min(BLOB_CHUNK);
+                blob_bytes.take_when_ready(len.max(1024) as f64).await;
+                let m = match shared.blobs.put(me, blob, index, data, now_millis()).await {
+                    Ok(()) => {
+                        crate::telemetry::METRICS
+                            .blob_bytes
+                            .add(len as u64, &[KeyValue::new("direction", "upload")]);
+                        ServerMsg::BlobStored { req }
+                    }
+                    Err(code) => ServerMsg::Error { req, code },
+                };
+                reply(tx, m)?;
+            }
+            ClientMsg::BlobGet { req, blob, index } => {
+                blob_bytes.take_when_ready(BLOB_CHUNK as f64).await;
+                match shared.blobs.get(blob, index).await {
+                    Ok(data) => {
+                        crate::telemetry::METRICS
+                            .blob_bytes
+                            .add(data.len() as u64, &[KeyValue::new("direction", "download")]);
+                        // waits while the reader is slow: backpressure on
+                        // this connection only
+                        bulk_tx.send(ServerMsg::BlobData { req, data }).await?;
+                    }
+                    Err(code) => reply(tx, ServerMsg::Error { req, code })?,
                 }
             }
         }
