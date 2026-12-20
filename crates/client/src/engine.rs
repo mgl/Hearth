@@ -1176,7 +1176,7 @@ impl Engine {
                     version: 1,
                 };
                 let g = state.id;
-                self.st.groups.insert(g, Group { state, unread: 0 });
+                self.st.groups.insert(g, Group::new(state));
                 self.dirty = true;
                 self.broadcast_group_state(&g, &[]);
                 self.emit_group(&g);
@@ -1209,9 +1209,13 @@ impl Engine {
                 }
                 gr.state.members.retain(|m| *m != member);
                 gr.state.version += 1;
+                gr.rotate_secret();
+                let told = gr.state.for_removed();
                 self.st.group_keys.remove_member(&group, &member);
                 self.rotate_own_key(&group);
-                self.broadcast_group_state(&group, &[member]);
+                self.broadcast_group_state(&group, &[]);
+                self.send_direct(member, DirectContent::GroupState(told), None);
+                self.follow_voice_room(group);
                 self.emit_group(&group);
             }
             Command::AddChannel { group, name } => {
@@ -1339,6 +1343,18 @@ impl Engine {
                 self.emit(Event::DeviceChoice(d));
             }
             Command::Shutdown => {}
+        }
+    }
+
+    /// A group's voice room follows its secret: move to the new room if we
+    /// are in the old one.
+    fn follow_voice_room(&mut self, g: GroupId) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|c| c.conv == ConvId::Group(g))
+        {
+            self.command(Command::JoinVoice(g));
         }
     }
 
@@ -1671,6 +1687,7 @@ impl Engine {
                 let admin = gr.state.admin == me;
                 if admin {
                     gr.state.version += 1;
+                    gr.rotate_secret();
                 }
                 self.st.group_keys.remove_member(&group, &from);
                 self.rotate_own_key(&group);
@@ -1679,6 +1696,7 @@ impl Engine {
                 }
                 if admin {
                     self.broadcast_group_state(&group, &[]);
+                    self.follow_voice_room(group);
                 }
                 self.emit_group(&group);
             }
@@ -1804,10 +1822,7 @@ impl Engine {
         let g = state.id;
         match self.st.groups.get_mut(&g) {
             Some(gr) => {
-                if gr.state.admin != from
-                    || state.version <= gr.state.version
-                    || state.secret != gr.state.secret
-                {
+                if !gr.accepts(&from, &state) {
                     return;
                 }
                 if !state.members.contains(&me) {
@@ -1823,7 +1838,11 @@ impl Engine {
                     .filter(|m| !state.members.contains(m))
                     .copied()
                     .collect();
-                gr.state = state;
+                let rekeyed = state.secret != gr.state.secret;
+                gr.update(state);
+                if rekeyed {
+                    self.follow_voice_room(g);
+                }
                 for r in &removed {
                     self.st.group_keys.remove_member(&g, r);
                 }
@@ -1836,7 +1855,7 @@ impl Engine {
                     return;
                 }
                 self.ensure_contact(from, false);
-                self.st.groups.insert(g, Group { state, unread: 0 });
+                self.st.groups.insert(g, Group::new(state));
             }
         }
         self.dirty = true;

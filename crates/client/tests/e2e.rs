@@ -253,16 +253,20 @@ async fn full_scenario() {
     for p in [&a, &b, &c] {
         p.h.send(Command::JoinVoice(g));
     }
+    let mut voice_room = None;
     for (p, others) in [
         (&a, [b.h.me, c.h.me]),
         (&b, [a.h.me, c.h.me]),
         (&c, [a.h.me, b.h.me]),
     ] {
-        wait(p, "voice keys", |e| match e {
-            Event::Call(Some(cv)) if others.iter().all(|o| cv.participants.contains(o)) => Some(()),
+        let room = wait(p, "voice keys", |e| match e {
+            Event::Call(Some(cv)) if others.iter().all(|o| cv.participants.contains(o)) => {
+                Some(cv.room)
+            }
             _ => None,
         })
         .await;
+        assert_eq!(*voice_room.get_or_insert(room), room, "one room");
     }
     tokio::time::sleep(Duration::from_millis(400)).await;
     let before = (b.h.media_stats().received, c.h.media_stats().received);
@@ -273,15 +277,36 @@ async fn full_scenario() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(b.h.media_stats().received - before.0 >= 25);
     assert!(c.h.media_stats().received - before.1 >= 25);
-    for p in [&a, &b, &c] {
-        p.h.send(Command::LeaveCall);
-    }
+    c.h.send(Command::LeaveCall);
 
-    // ---- member removal: C must not read new messages
+    // ---- member removal: C must not read new messages, and the voice
+    // room, derived from the group secret, moves where C cannot follow
     a.h.send(Command::RemoveGroupMember {
         group: g,
         member: c.h.me,
     });
+    let mut new_room = None;
+    for (p, other) in [(&a, b.h.me), (&b, a.h.me)] {
+        let room = wait(p, "new voice room", |e| match e {
+            Event::Call(Some(cv)) if Some(cv.room) != voice_room && cv.participants == [other] => {
+                Some(cv.room)
+            }
+            _ => None,
+        })
+        .await;
+        assert_eq!(*new_room.get_or_insert(room), room, "A and B meet again");
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let before = b.h.media_stats().received;
+    for _ in 0..30 {
+        a.h.send_raw_media_frame(&[2; 60]);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(b.h.media_stats().received - before >= 25);
+    for p in [&a, &b] {
+        p.h.send(Command::LeaveCall);
+    }
     wait(&c, "removed", |e| {
         matches!(e, Event::GroupRemoved(x) if *x == g).then_some(())
     })
