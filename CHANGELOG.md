@@ -6,6 +6,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Sealed envelopes: every message the relay carries is sealed again, a
+  direct message to the recipient's X25519 identity key and a group message
+  under a key derived from the group secret. The relay no longer sees the
+  ratchet and X3DH headers, the group id, the group sender or the chain
+  counters, and cannot tell a direct message from a group message. It no
+  longer names the sender of a delivered message nor keeps it in its queues.
+  Protocol version 2; profiles and relay state of earlier versions are not
+  read.
+
 ### Added
 
 - Documentation site at https://mgl.github.io/hearth/, built with Starlight

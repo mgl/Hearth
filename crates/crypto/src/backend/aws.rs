@@ -3,8 +3,10 @@ use aws_lc_rs::encoding::AsBigEndian;
 use aws_lc_rs::signature::{self, Ed25519KeyPair, KeyPair};
 use aws_lc_rs::{aead, agreement, digest, hkdf, hmac, rand};
 
-pub fn fill_random(b: &mut [u8]) {
-    rand::fill(b).expect("system RNG failure");
+pub fn random<const N: usize>() -> [u8; N] {
+    rand::generate(&rand::SystemRandom::new())
+        .expect("system RNG failure")
+        .expose()
 }
 
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {

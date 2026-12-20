@@ -14,7 +14,9 @@ use hearth_crypto::Identity;
 use hearth_crypto::media::MediaSender;
 use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::safety::safety_number;
+use hearth_crypto::seal::{GroupSeal, Opened, open_direct, seal_direct};
 use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
+use hearth_crypto::session::DirectMessage;
 use hearth_crypto::{CryptoError, identity_to_string};
 use hearth_proto::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -510,15 +512,10 @@ impl Engine {
 
     fn server_msg(&mut self, m: ServerMsg) {
         match m {
-            ServerMsg::Deliver {
-                id,
-                from,
-                ts,
-                payload,
-            } => {
+            ServerMsg::Deliver { id, ts, payload } => {
                 self.to_ack.push(id);
                 self.dirty = true;
-                self.deliver(from, ts, &payload);
+                self.deliver(ts, payload);
             }
             ServerMsg::Sent { req } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
@@ -849,15 +846,15 @@ impl Engine {
 
     // --------------------------------------------------------------- sending
 
+    /// Send a sealed envelope, and keep it until the relay has it.
     fn enqueue(
         &mut self,
         to: Vec<IdentityKey>,
-        env: &Envelope,
+        payload: Vec<u8>,
         msg: Option<(ConvId, MsgId)>,
         ephemeral: bool,
     ) {
-        let Ok(payload) = encode(env) else { return };
-        if payload.len() > MAX_PAYLOAD {
+        if !payload_fits(payload.len()) {
             self.error("Message too large.");
             return;
         }
@@ -890,8 +887,8 @@ impl Engine {
         let ephemeral = is_ephemeral(&content);
         if self.st.sessions.has_session(&peer) {
             let Ok(plain) = encode(&content) else { return };
-            match self.st.sessions.encrypt(&peer, &plain) {
-                Ok(dm) => self.enqueue(vec![peer], &Envelope::Direct(dm), msg, ephemeral),
+            match self.seal_direct(&peer, &plain) {
+                Ok(sealed) => self.enqueue(vec![peer], sealed, msg, ephemeral),
                 Err(e) => self.error(format!("Could not encrypt: {e}")),
             }
         } else {
@@ -907,6 +904,18 @@ impl Engine {
             self.dirty = true;
             self.request_bundle(peer);
         }
+    }
+
+    /// Encrypt for the session with `peer`, then seal to `peer`.
+    fn seal_direct(&mut self, peer: &IdentityKey, plain: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        let dm = self.st.sessions.encrypt(peer, plain)?;
+        let x = self
+            .st
+            .sessions
+            .peer_x(peer)
+            .ok_or(CryptoError::NoSession)?;
+        let inner = encode(&dm).map_err(|_| CryptoError::Internal)?;
+        seal_direct(&self.id, &x, &inner)
     }
 
     fn ensure_contact(&mut self, id: IdentityKey, accepted: bool) {
@@ -943,7 +952,12 @@ impl Engine {
 
     fn group_send(&mut self, g: GroupId, content: GroupContent, msg: Option<(ConvId, MsgId)>) {
         let me = self.me();
-        let Some(members) = self.st.groups.get(&g).map(|gr| gr.state.members.clone()) else {
+        let Some((members, secret)) = self
+            .st
+            .groups
+            .get(&g)
+            .map(|gr| (gr.state.members.clone(), gr.state.secret))
+        else {
             return;
         };
         let others: Vec<IdentityKey> = members.into_iter().filter(|m| *m != me).collect();
@@ -970,7 +984,9 @@ impl Engine {
             }
             return;
         }
-        self.enqueue(others, &Envelope::Group(gm), msg, false);
+        let Ok(inner) = encode(&gm) else { return };
+        let sealed = GroupSeal::new(&secret).seal(&inner);
+        self.enqueue(others, sealed, msg, false);
     }
 
     fn broadcast_group_state(&mut self, g: &GroupId, extra: &[IdentityKey]) {
@@ -1484,34 +1500,44 @@ impl Engine {
 
     // -------------------------------------------------------------- receiving
 
-    fn deliver(&mut self, from: IdentityKey, ts: u64, payload: &[u8]) {
-        let Ok(env) = decode::<Envelope>(payload) else {
+    /// A sealed envelope from the relay, which does not say who sent it nor
+    /// whether it is a group message: a group of ours, by its hint, or else
+    /// a direct message to us.
+    fn deliver(&mut self, ts: u64, payload: Vec<u8>) {
+        if let Some(gm) = self.st.open_group(&payload) {
+            self.group_message(gm, ts, true);
+            return;
+        }
+        match open_direct(&self.id, &payload) {
+            Ok(opened) => self.open_session(ts, opened),
+            // or a group whose invite has not arrived yet
+            Err(_) => {
+                self.st.keep_sealed(PendingSealed { ts, payload });
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn open_session(&mut self, ts: u64, opened: Opened) {
+        let from = opened.sender;
+        if from == self.me() {
+            return;
+        }
+        let Ok(dm) = decode::<DirectMessage>(&opened.inner) else {
             return;
         };
-        match env {
-            Envelope::Direct(dm) => {
-                match self
-                    .st
-                    .sessions
-                    .decrypt(&self.id, &mut self.st.prekeys, &from, &dm)
-                {
-                    Ok(plain) => {
-                        if let Ok(c) = decode::<DirectContent>(&plain) {
-                            self.direct(from, ts, c);
-                        }
-                    }
-                    Err(CryptoError::Duplicate) => {}
-                    Err(e) => {
-                        tracing::debug!("undecryptable direct message from {}: {e}", short(&from))
-                    }
+        match self
+            .st
+            .sessions
+            .decrypt(&self.id, &mut self.st.prekeys, &from, &dm)
+        {
+            Ok(plain) => {
+                if let Ok(c) = decode::<DirectContent>(&plain) {
+                    self.direct(from, ts, c);
                 }
             }
-            Envelope::Group(gm) => {
-                if gm.sender != from {
-                    return;
-                }
-                self.group_message(gm, ts, true);
-            }
+            Err(CryptoError::Duplicate) => {}
+            Err(e) => tracing::debug!("undecryptable direct message from {}: {e}", short(&from)),
         }
     }
 
@@ -1580,11 +1606,9 @@ impl Engine {
             }
             Err(CryptoError::NoSession) if queue_if_unknown => {
                 // the sender key (or group invite) has not arrived yet
-                self.st.pending_group.push_back(PendingGroup {
-                    from: gm.sender,
-                    msg: gm,
-                    ts,
-                });
+                self.st
+                    .pending_group
+                    .push_back(PendingGroup { msg: gm, ts });
                 while self.st.pending_group.len() > PENDING_GROUP_MAX {
                     self.st.pending_group.pop_front();
                 }
@@ -1594,6 +1618,9 @@ impl Engine {
     }
 
     fn retry_pending_group(&mut self) {
+        for (ts, gm) in self.st.take_openable() {
+            self.group_message(gm, ts, true);
+        }
         let pending: Vec<PendingGroup> = self.st.pending_group.drain(..).collect();
         for p in pending {
             self.group_message(p.msg, p.ts, true);

@@ -173,7 +173,6 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             "server.deliver",
             ServerMsg::Deliver {
                 id: 12345,
-                from: key(15),
                 ts: 1_766_000_000_000,
                 payload: vec![0, 1, 2, 255],
             },

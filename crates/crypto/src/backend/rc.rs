@@ -4,8 +4,10 @@ use aes_gcm::{Aes256Gcm, KeyInit};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
-pub fn fill_random(b: &mut [u8]) {
-    getrandom::fill(b).expect("system RNG failure");
+pub fn random<const N: usize>() -> [u8; N] {
+    let mut b = [core::mem::MaybeUninit::uninit(); N];
+    let filled = getrandom::fill_uninit(&mut b).expect("system RNG failure");
+    (&*filled).try_into().unwrap()
 }
 
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {

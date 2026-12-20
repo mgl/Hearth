@@ -33,6 +33,40 @@ impersonate users.
   directories and their control and bidirectional characters. The desktop
   caches files sealed with their own key, next to the encrypted state.
 
+## Sealed envelopes
+
+Every message the relay carries is sealed a second time, around the layers
+above, so the relay never sees their headers:
+
+- **Direct messages** are sealed to the recipient's X25519 identity key. An
+  ephemeral key hides the sender; a second exchange with the sender's own
+  X25519 identity key, signed by its Ed25519 identity, authenticates it to the
+  recipient. The Double Ratchet header (ratchet key and counters) and, on a
+  first message, the X3DH header with the sender's identity are inside.
+- **Group messages** are sealed under a key derived from the group's secret,
+  which only members hold. The group id, the sender and the chain counters
+  are inside. An 8-byte keyed hint, different for every envelope, lets a
+  member find the group without trying each key; the relay cannot link two
+  envelopes of the same group by it.
+- Both look like random bytes: the relay cannot tell a direct message from a
+  group message, except by the number of recipients.
+- The relay does not tell a recipient who sent a message, and does not keep
+  the sender of a queued message: what it stores on disk is recipients,
+  sizes, times and ciphertext.
+
+What the relay can still see:
+
+| What | Visible to the relay? |
+| --- | --- |
+| Message content, file content, call audio | No |
+| Ratchet and X3DH headers, group id, group sender and counters | No (sealed) |
+| Sender of a queued message, on disk | No |
+| Which connection sends to which identities, while it runs | **Yes**: connections are authenticated |
+| Recipients, sizes (padded) and times of messages | **Yes** |
+| Who shares a voice room | **Yes**, but not which group or contact it belongs to |
+| Who uploads and downloads a blob, its size | **Yes** |
+| IP addresses | **Yes**, like any server |
+
 ## Authentication to the relay
 
 - **Desktop**: an Ed25519 signature over a TLS exporter (channel binding), so
@@ -65,9 +99,14 @@ address or per-user message size is ever an attribute.
 
 ## Known limits
 
-- The relay sees **metadata**: who writes to whom, group identifiers, and who
-  shares a voice room (without being able to tie it to a group). There is no
-  sealed sender and no encryption of the ratchet headers.
+- The relay sees **metadata** while it runs: the authenticated identity of
+  the connection that sends a message, its recipients, sizes and times, and
+  who shares a voice room (without being able to tie it to a group). Sending
+  over an anonymous connection with delivery tokens, so the relay no longer
+  learns the sender, is the next step. See [sealed envelopes](#sealed-envelopes).
+- A removed group member still holds the group secret, so with the relay's
+  help it could open the envelopes of the group (not the messages, whose
+  keys rotate): it would see who sends and the chain counters.
 - For files, the relay also sees each blob's **size** (rounded up to 16 bytes
   per 64 KiB chunk), who uploaded it, who downloads it and when. Anyone who
   learns a blob id can download the ciphertext, but not open it without the

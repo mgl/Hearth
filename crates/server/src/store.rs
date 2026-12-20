@@ -29,7 +29,6 @@ pub struct StoredBundle {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Queued {
     pub id: u64,
-    pub from: IdentityKey,
     pub ts: u64,
     pub payload: Vec<u8>,
 }
@@ -72,7 +71,6 @@ impl Store {
     pub fn enqueue(
         &mut self,
         to: IdentityKey,
-        from: IdentityKey,
         ts: u64,
         payload: Vec<u8>,
     ) -> Result<ServerMsg, ErrorCode> {
@@ -86,16 +84,10 @@ impl Store {
         *bytes += payload.len();
         let msg = ServerMsg::Deliver {
             id,
-            from,
             ts,
             payload: payload.clone(),
         };
-        q.push_back(Queued {
-            id,
-            from,
-            ts,
-            payload,
-        });
+        q.push_back(Queued { id, ts, payload });
         self.dirty = true;
         Ok(msg)
     }
@@ -112,7 +104,6 @@ impl Store {
                 q.iter()
                     .map(|m| ServerMsg::Deliver {
                         id: m.id,
-                        from: m.from,
                         ts: m.ts,
                         payload: m.payload.clone(),
                     })

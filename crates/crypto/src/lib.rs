@@ -9,6 +9,8 @@
 //! * 1:1 sessions: X3DH (signed + one-time prekeys) followed by the Double Ratchet.
 //! * Groups: Sender Keys (symmetric hash ratchet per member, signed by Ed25519),
 //!   distributed over the pairwise Double Ratchet sessions.
+//! * Everything the relay carries is sealed again (`seal`), hiding the sender
+//!   and the session and group headers from the relay.
 //! * Calls: each participant has its own media key per epoch (rotated on every
 //!   membership change), distributed E2E; frames are sealed with AES-256-GCM.
 
@@ -19,6 +21,7 @@ pub mod media;
 pub mod prims;
 pub mod ratchet;
 pub mod safety;
+pub mod seal;
 pub mod sender_key;
 pub mod session;
 pub mod x3dh;

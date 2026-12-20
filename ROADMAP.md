@@ -7,8 +7,10 @@ Planned, roughly in this order:
    stores only encrypted blobs; the keys travel inside the encrypted
    message), with image previews, on desktop and in the browser.
 2. **Fewer documented limits**, metadata first: the relay should learn as
-   little as possible about who talks to whom (sealed sender, encrypted
-   ratchet headers, unlinkable voice rooms); then multiple devices per
+   little as possible about who talks to whom. Sealed envelopes (no
+   headers, no stored sender) are done; next, sending over anonymous
+   connections with delivery tokens, anonymous blob transfers and room
+   joins, and rotating a group's secret when a member leaves; then multiple devices per
    identity, a transferable group administrator role and a passphrase in the
    browser. See [known limits](https://mgl.github.io/hearth/reference/security/#known-limits).
 3. **Several relays**: run more than one relay for capacity and availability,
