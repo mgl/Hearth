@@ -28,6 +28,7 @@ tracing.workspace = true
 async-channel.workspace = true
 zeroize.workspace = true
 argon2 = "0.6"
+imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 web-time = "1.1"
 

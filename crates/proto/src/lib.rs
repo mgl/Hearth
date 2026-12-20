@@ -1,9 +1,11 @@
 //! Wire protocol shared by the Hearth relay server and clients.
 //!
 //! The server is an *untrusted* relay: everything it routes is end-to-end
-//! encrypted by the clients. The only things it learns are routing metadata
-//! (which identity sends an opaque blob to which identities, and which
-//! connections share a call room).
+//! encrypted by the clients, then sealed again so that the relay sees
+//! neither the sender's identity nor the session or group headers. What it
+//! learns is routing metadata: which connection sends an opaque payload to
+//! which identities, and which connections share a call room. It does not
+//! keep the sender of a queued message.
 //!
 //! Transport: QUIC (TLS 1.3). One bidirectional stream carries length-prefixed
 //! postcard frames ([`ClientMsg`] / [`ServerMsg`]); call media travels as
@@ -29,7 +31,9 @@ pub type RoomId = [u8; 16];
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-pub const PROTOCOL_VERSION: u16 = 1;
+/// Version 2: [`ServerMsg::Deliver`] no longer names the sender, which
+/// clients read from the sealed payload instead.
+pub const PROTOCOL_VERSION: u16 = 2;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -56,6 +60,11 @@ pub const BLOB_CHUNK: usize = 64 * 1024;
 /// Largest blob a relay accepts (a 100 MiB file, sealed). Relays may set a
 /// lower limit.
 pub const MAX_BLOB: u64 = 100 * 1024 * 1024 + 64 * 1024;
+
+/// Whether a payload of `len` bytes may be sent at all ([`MAX_PAYLOAD`]).
+pub fn payload_fits(len: usize) -> bool {
+    len <= MAX_PAYLOAD
+}
 
 /// Chunks of a blob of `size` bytes.
 pub fn blob_chunks(size: u64) -> u32 {
@@ -223,9 +232,10 @@ pub enum ServerMsg {
         req: u32,
         bundle: Option<Box<PrekeyBundle>>,
     },
+    /// A payload sent to this identity. The relay does not say who sent it:
+    /// only the sealed payload does, to the recipient.
     Deliver {
         id: u64,
-        from: IdentityKey,
         ts: u64,
         payload: Vec<u8>,
     },
@@ -306,6 +316,16 @@ pub fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
+/// Runs an async test, failing it after 10 s instead of letting it hang: a
+/// broken read or write path then fails fast, which mutation testing counts
+/// as caught rather than as a timeout.
+#[cfg(test)]
+pub(crate) async fn within<F: std::future::Future>(test: F) -> F::Output {
+    tokio::time::timeout(std::time::Duration::from_secs(10), test)
+        .await
+        .expect("test hung for 10 s")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +339,9 @@ mod tests {
         assert_eq!(MAX_ROOM_SIZE, 32);
         assert_eq!(BLOB_CHUNK, 65_536);
         assert_eq!(MAX_BLOB, 104_923_136);
+        assert!(payload_fits(0));
+        assert!(payload_fits(MAX_PAYLOAD));
+        assert!(!payload_fits(MAX_PAYLOAD + 1));
     }
 
     #[test]

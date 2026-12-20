@@ -5,11 +5,11 @@
 //! not drop packets at first: it queues them, and seconds of delay build up
 //! before any loss. The signal to act on is the round-trip time rising above
 //! the path's minimum. On that signal the send budget backs off
-//! multiplicatively, or straight to the floor when the queue is already
+//! multiplicatively, or straight to a low rate when the queue is already
 //! large. Once the path is quiet again, it climbs back additively. The
 //! budget counts what goes on the wire, headers included: each datagram
 //! carries about 95 bytes besides the Opus payload. Below a few tens of kb/s
-//! the packets get longer (40, then 60 ms), which divides that overhead.
+//! the packets get longer (40, 60, then 120 ms), which divides that overhead.
 //!
 //! Inputs are polled every [`TICK`] during a call:
 //! - the transport's RTT (QUIC's on the desktop and the relay, a ping over
@@ -21,12 +21,14 @@ use std::collections::VecDeque;
 use std::time::Duration;
 use web_time::Instant;
 
-/// Opus bitrate range. 48 kb/s is transparent for voice; 12 kb/s, the floor
-/// on a congested path, is still clear wideband speech.
+/// Opus bitrate range. 48 kb/s is transparent for voice; 12 kb/s is still
+/// clear wideband speech. Below that, down to 6 kb/s in 120 ms packets, is a
+/// lifeline for narrow links (2G, a cell at its edge): narrowband speech that
+/// fits in about 12 kb/s on the wire.
 pub const MAX_BITRATE: u32 = 48_000;
-pub const MIN_BITRATE: u32 = 12_000;
-/// Longest packet: 60 ms (three 20 ms frames).
-pub const MAX_PACKET_FRAMES: usize = 3;
+pub const MIN_BITRATE: u32 = 6_000;
+/// Longest packet: 120 ms (six 20 ms frames).
+pub const MAX_PACKET_FRAMES: usize = 6;
 
 pub const TICK: Duration = Duration::from_millis(250);
 
@@ -52,9 +54,14 @@ pub const MIN_WIRE: u32 = MIN_BITRATE + overhead_bps(MAX_PACKET_FRAMES as u32);
 /// already very good wideband speech, reaching full quality within about
 /// 8 s on a path that has the room, without first flooding one that has not.
 pub const START_WIRE: u32 = 24_000 + overhead_bps(1);
+/// Where a long queue drops the budget at once: 12 kb/s in 60 ms packets,
+/// still clear wideband speech. The lifeline below is only reached step by
+/// step, on a link that stays congested, so a passing queue on an ordinary
+/// link does not cost seconds of narrowband voice.
+pub const SEVERE_WIRE: u32 = 12_000 + overhead_bps(3);
 
 /// Queuing delay (RTT above the minimum) that means congestion, that means
-/// the queue is already long (drop to the floor), and under which the rate
+/// the queue is already long (drop to [`SEVERE_WIRE`]), and under which the rate
 /// may grow again.
 const QUEUE_HIGH_MS: u32 = 100;
 const QUEUE_SEVERE_MS: u32 = 400;
@@ -211,14 +218,30 @@ impl RateControl {
                 now.duration_since(t) >= DOWN_EVERY || rtt > at + QUEUE_HIGH_MS / 2
             });
             if due {
-                self.budget = if queue_ms > QUEUE_SEVERE_MS {
-                    MIN_WIRE
-                } else {
-                    // below what the bottleneck delivers, so the queue
-                    // drains, in one step when that rate is known
-                    let delivered = s.delivered_bps.map_or(u32::MAX, |d| d / 20 * 17);
-                    (self.budget / 4 * 3).min(delivered)
+                // below what the bottleneck delivers, so the queue drains,
+                // in one step when that rate is known
+                let delivered = s.delivered_bps.map_or(u32::MAX, |d| d / 20 * 17);
+                let mut lower = (self.budget / 4 * 3).min(delivered);
+                if queue_ms > QUEUE_SEVERE_MS {
+                    lower = lower.min(SEVERE_WIRE);
+                }
+                // below SEVERE_WIRE only on evidence of a narrow link. With a
+                // measured bottleneck (a downlink), down to its rate: the
+                // queue keeps growing for a while after a decrease, until
+                // the sender applies it, which is no evidence. Otherwise,
+                // while the queue still grows a second after the last
+                // decrease: a long path whose RTT merely looks like a queue
+                // (a satellite hop while the prior holds) stays at clear
+                // speech.
+                let growing = self
+                    .last_down
+                    .is_some_and(|(_, at)| rtt > at + QUEUE_HIGH_MS / 2);
+                let floor = match s.delivered_bps {
+                    Some(_) => delivered.min(SEVERE_WIRE),
+                    None if growing => 0,
+                    None => SEVERE_WIRE.min(self.budget),
                 };
+                self.budget = lower.max(floor);
                 self.last_down = Some((now, rtt));
             }
         } else if queue_ms < QUEUE_LOW_MS
@@ -298,12 +321,12 @@ mod tests {
         assert_eq!(sim.rc.budget(), MAX_WIRE / 4 * 3 / 4 * 3);
         sim.tick(300); // growing: no wait
         assert!(sim.rc.budget() < MAX_WIRE / 2);
-        // a long queue: straight to the floor
+        // a long queue: straight down to clear speech in long packets
         sim.tick(40 + QUEUE_SEVERE_MS + 50);
-        assert_eq!(sim.rc.budget(), MIN_WIRE);
+        assert_eq!(sim.rc.budget(), SEVERE_WIRE);
         // quiet again: held for 2 s, then back to full rate within 30 s
         sim.run(1.75, 40);
-        assert_eq!(sim.rc.budget(), MIN_WIRE);
+        assert_eq!(sim.rc.budget(), SEVERE_WIRE);
         sim.run(30.0, 40);
         assert_eq!(sim.rc.budget(), MAX_WIRE);
     }
@@ -372,7 +395,7 @@ mod tests {
     fn satellite_path_is_only_held_for_the_prior_period() {
         let mut sim = Sim::new();
         sim.run(10.0, 600);
-        assert_eq!(sim.rc.budget(), MIN_WIRE);
+        assert_eq!(sim.rc.budget(), SEVERE_WIRE);
         sim.run(30.0, 600);
         assert_eq!(sim.rc.budget(), MAX_WIRE);
     }
@@ -398,6 +421,84 @@ mod tests {
     }
 
     #[test]
+    fn a_growing_queue_leads_down_to_the_lifeline() {
+        // a 2G-class uplink: the queue keeps growing at clear-speech rates
+        let mut sim = Sim::new();
+        sim.run(10.0, 300);
+        let mut rtt = 300;
+        for _ in 0..12 {
+            rtt += 100;
+            sim.run(1.0, rtt);
+        }
+        assert_eq!(sim.rc.budget(), MIN_WIRE);
+    }
+
+    #[test]
+    fn a_standing_queue_stays_at_clear_speech() {
+        let mut sim = Sim::new();
+        sim.run(10.0, 40);
+        sim.tick(40 + QUEUE_SEVERE_MS + 1);
+        assert_eq!(sim.rc.budget(), SEVERE_WIRE);
+        // still there a second later, but no longer growing
+        sim.run(1.0, 40 + QUEUE_SEVERE_MS + 1 + QUEUE_HIGH_MS / 2);
+        assert_eq!(sim.rc.budget(), SEVERE_WIRE);
+        // one ms more growth is a narrow link
+        sim.run(1.0, 40 + QUEUE_SEVERE_MS + 2 + QUEUE_HIGH_MS);
+        assert_eq!(sim.rc.budget(), SEVERE_WIRE / 4 * 3);
+    }
+
+    #[test]
+    fn a_standing_queue_holds_a_budget_below_clear_speech() {
+        let mut sim = Sim::new();
+        sim.run(10.0, 40);
+        sim.tick(600);
+        sim.run(1.0, 700);
+        let low = SEVERE_WIRE / 4 * 3;
+        assert_eq!(sim.rc.budget(), low);
+        sim.run(1.0, 700);
+        assert_eq!(sim.rc.budget(), low);
+    }
+
+    #[test]
+    fn a_downlink_queue_slow_to_drain_stays_above_its_bottleneck() {
+        let mut rc = RateControl::one_way(MAX_WIRE);
+        let mut now = Instant::now();
+        let mut s = Sample {
+            delivered_bps: Some(32_000),
+            ..Sample::default()
+        };
+        // the queue keeps growing for seconds before the sender slows down
+        for d in [
+            10_000, 10_000, 10_200, 10_400, 10_600, 10_800, 11_000, 11_200,
+        ] {
+            for _ in 0..4 {
+                now += TICK;
+                s.rtt_ms = Some(d);
+                s.media_sent += 10;
+                rc.update(now, s);
+            }
+        }
+        assert_eq!(rc.budget(), SEVERE_WIRE);
+    }
+
+    #[test]
+    fn a_narrow_downlink_leads_below_clear_speech_at_once() {
+        let mut rc = RateControl::one_way(START_WIRE);
+        let mut now = Instant::now();
+        let mut s = Sample {
+            delivered_bps: Some(16_000),
+            ..Sample::default()
+        };
+        for d in [10_000, 10_000, 10_150] {
+            now += TICK;
+            s.rtt_ms = Some(d);
+            s.media_sent += 10;
+            rc.update(now, s);
+        }
+        assert_eq!(rc.budget(), 16_000 / 20 * 17);
+    }
+
+    #[test]
     fn backs_off_to_the_delivered_rate_at_once() {
         let mut rc = RateControl::one_way(MAX_WIRE);
         let mut now = Instant::now();
@@ -419,7 +520,7 @@ mod tests {
         // moved to a path with 200 ms more RTT: congested at first, then
         // that RTT becomes the new minimum
         sim.run(30.0, 220);
-        assert_eq!(sim.rc.budget(), MIN_WIRE);
+        assert_eq!(sim.rc.budget(), SEVERE_WIRE);
         sim.run(30.0, 220);
         assert_eq!(sim.rc.budget(), MAX_WIRE);
     }
@@ -446,18 +547,18 @@ mod tests {
         sim.tick(at + QUEUE_HIGH_MS / 2 + 1);
         assert_eq!(sim.rc.budget(), once / 4 * 3);
 
-        // a queue of exactly QUEUE_SEVERE_MS steps down, one ms more floors
+        // a queue of exactly QUEUE_SEVERE_MS steps down, one ms more drops
         let mut sim = fresh();
         sim.tick(40 + QUEUE_SEVERE_MS);
         assert_eq!(sim.rc.budget(), MAX_WIRE / 4 * 3);
         let mut sim = fresh();
         sim.tick(40 + QUEUE_SEVERE_MS + 1);
-        assert_eq!(sim.rc.budget(), MIN_WIRE);
+        assert_eq!(sim.rc.budget(), SEVERE_WIRE);
 
         // rises only below QUEUE_LOW_MS, and only while sending
         sim.run(2.5, 40);
         let b = sim.rc.budget();
-        assert!(b > MIN_WIRE);
+        assert!(b > SEVERE_WIRE);
         sim.tick(40 + QUEUE_LOW_MS);
         assert_eq!(sim.rc.budget(), b);
         sim.tick(40 + QUEUE_LOW_MS - 1);

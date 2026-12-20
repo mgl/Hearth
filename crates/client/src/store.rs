@@ -10,11 +10,12 @@
 //! atomic rename), OS file lock. Browser: IndexedDB (one transaction per
 //! save), Web Locks API against a second tab.
 
-use crate::api::{ConvId, DeviceChoice, MessageView, MsgId, VoiceSettings};
-use crate::content::{DirectContent, GroupState};
+use crate::api::{AttachmentView, ConvId, DeviceChoice, MessageView, MsgId, VoiceSettings};
+use crate::content::{DirectContent, FileRef, GroupState};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::identity::IdentitySecret;
 use hearth_crypto::prims::{Aead, random};
+use hearth_crypto::seal::GroupSeal;
 use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey};
 use hearth_crypto::session::SessionStore;
 use hearth_crypto::x3dh::PrekeyStore;
@@ -23,9 +24,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use zeroize::Zeroizing;
 
-const MAGIC: &[u8; 5] = b"HRTH\x01";
+const MAGIC: &[u8; 5] = b"HRTH\x02";
 pub const HISTORY_PER_CONV: usize = 5000;
 const SEEN_IDS: usize = 20_000;
+/// Envelopes no group could open yet, kept until the invite arrives: at most
+/// this many, and this many bytes.
+pub const PENDING_SEALED_MAX: usize = 256;
+pub const PENDING_SEALED_BYTES: usize = 4 << 20;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Contact {
@@ -40,6 +45,50 @@ pub struct Contact {
 pub struct Group {
     pub state: GroupState,
     pub unread: u32,
+    /// The secrets the group had before its last changes, newest first: they
+    /// still open envelopes sealed by members who had not heard of a change.
+    pub old_secrets: Vec<[u8; 32]>,
+}
+
+/// Secrets of a group kept after it changes ([`Group::old_secrets`]).
+pub const OLD_SECRETS: usize = 2;
+
+impl Group {
+    pub fn new(state: GroupState) -> Self {
+        Self {
+            state,
+            unread: 0,
+            old_secrets: Vec::new(),
+        }
+    }
+
+    /// Whether `state`, sent by `from`, may replace this group's: only from
+    /// the administrator, and only newer (no rollback).
+    pub fn accepts(&self, from: &IdentityKey, state: &GroupState) -> bool {
+        self.state.admin == *from && state.version > self.state.version
+    }
+
+    /// Take `state`, keeping the secret it replaces, if any, to open late
+    /// envelopes.
+    pub fn update(&mut self, state: GroupState) {
+        if state.secret != self.state.secret {
+            self.old_secrets.insert(0, self.state.secret);
+            self.old_secrets.truncate(OLD_SECRETS);
+        }
+        self.state = state;
+    }
+
+    /// Draw a new secret (the admin, when a member leaves): the members who
+    /// remain get it, the one who left does not.
+    pub fn rotate_secret(&mut self) {
+        let mut state = self.state.clone();
+        state.secret = random();
+        self.update(state);
+    }
+
+    fn secrets(&self) -> impl Iterator<Item = &[u8; 32]> {
+        std::iter::once(&self.state.secret).chain(&self.old_secrets)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -67,9 +116,15 @@ pub struct PendingPlain {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingGroup {
-    pub from: IdentityKey,
     pub msg: GroupMessage,
     pub ts: u64,
+}
+
+/// A sealed envelope that none of our groups could open when it arrived.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PendingSealed {
+    pub ts: u64,
+    pub payload: Vec<u8>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -82,10 +137,13 @@ pub struct State {
     pub own_keys: HashMap<GroupId, OwnGroupKey>,
     pub contacts: HashMap<IdentityKey, Contact>,
     pub groups: HashMap<GroupId, Group>,
+    /// Attachments are stored apart, in an extension record.
+    #[serde(with = "history_format")]
     pub history: HashMap<ConvId, VecDeque<MessageView>>,
     pub outbox: VecDeque<OutboxItem>,
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
     pub pending_group: VecDeque<PendingGroup>,
+    pub pending_sealed: VecDeque<PendingSealed>,
     pub server_pins: HashMap<String, [u8; 32]>,
     pub seen: VecDeque<MsgId>,
     #[serde(skip)]
@@ -97,6 +155,92 @@ pub struct State {
     /// Extension record too.
     #[serde(skip)]
     pub devices: DeviceChoice,
+    /// How to fetch the file of a message (extension record, with the
+    /// attachments of the history).
+    #[serde(skip)]
+    pub files: HashMap<MsgId, FileRef>,
+}
+
+/// The history as it was stored before attachments: a message without its
+/// `attachment`, which goes to the [`EXT_ATTACHMENTS`] record.
+mod history_format {
+    use super::*;
+    use crate::api::MessageStatus;
+    use hearth_proto::IdentityKey;
+    use serde::{Deserializer, Serializer};
+
+    #[derive(Serialize)]
+    struct Ref<'a> {
+        id: &'a MsgId,
+        conv: &'a ConvId,
+        channel: &'a Option<String>,
+        from: &'a IdentityKey,
+        body: &'a str,
+        ts: u64,
+        outgoing: bool,
+        status: MessageStatus,
+    }
+
+    #[derive(Deserialize)]
+    struct Owned {
+        id: MsgId,
+        conv: ConvId,
+        channel: Option<String>,
+        from: IdentityKey,
+        body: String,
+        ts: u64,
+        outgoing: bool,
+        status: MessageStatus,
+    }
+
+    struct Conv<'a>(&'a VecDeque<MessageView>);
+
+    impl Serialize for Conv<'_> {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.collect_seq(self.0.iter().map(|m| Ref {
+                id: &m.id,
+                conv: &m.conv,
+                channel: &m.channel,
+                from: &m.from,
+                body: &m.body,
+                ts: m.ts,
+                outgoing: m.outgoing,
+                status: m.status,
+            }))
+        }
+    }
+
+    pub fn serialize<S: Serializer>(
+        h: &HashMap<ConvId, VecDeque<MessageView>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        s.collect_map(h.iter().map(|(c, v)| (c, Conv(v))))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<HashMap<ConvId, VecDeque<MessageView>>, D::Error> {
+        let h = HashMap::<ConvId, VecDeque<Owned>>::deserialize(d)?;
+        Ok(h.into_iter()
+            .map(|(c, v)| {
+                let v = v
+                    .into_iter()
+                    .map(|m| MessageView {
+                        id: m.id,
+                        conv: m.conv,
+                        channel: m.channel,
+                        from: m.from,
+                        body: m.body,
+                        ts: m.ts,
+                        outgoing: m.outgoing,
+                        status: m.status,
+                        attachment: None,
+                    })
+                    .collect();
+                (c, v)
+            })
+            .collect())
+    }
 }
 
 /// Settings added after the state format was fixed. postcard is not
@@ -109,12 +253,26 @@ struct Extensions(Vec<(u16, Vec<u8>)>);
 
 const EXT_VOICE: u16 = 1;
 const EXT_DEVICES: u16 = 2;
+/// The attachments of the history, with their file keys once uploaded.
+const EXT_ATTACHMENTS: u16 = 3;
+
+type Attachments = Vec<(MsgId, AttachmentView, Option<FileRef>)>;
 
 impl Extensions {
     fn of(st: &State) -> Result<Self> {
+        let attachments: Attachments = st
+            .history
+            .values()
+            .flatten()
+            .filter_map(|m| {
+                let a = m.attachment.clone()?;
+                Some((m.id, a, st.files.get(&m.id).cloned()))
+            })
+            .collect();
         Ok(Self(vec![
             (EXT_VOICE, postcard::to_allocvec(&st.voice)?),
             (EXT_DEVICES, postcard::to_allocvec(&st.devices)?),
+            (EXT_ATTACHMENTS, postcard::to_allocvec(&attachments)?),
         ]))
     }
     fn apply(self, st: &mut State) {
@@ -129,6 +287,20 @@ impl Extensions {
                 EXT_DEVICES => {
                     if let Ok(d) = postcard::from_bytes(&data) {
                         st.devices = d;
+                    }
+                }
+                EXT_ATTACHMENTS => {
+                    if let Ok(a) = postcard::from_bytes::<Attachments>(&data) {
+                        let mut a: HashMap<MsgId, (AttachmentView, Option<FileRef>)> =
+                            a.into_iter().map(|(id, v, f)| (id, (v, f))).collect();
+                        for m in st.history.values_mut().flatten() {
+                            if let Some((v, f)) = a.remove(&m.id) {
+                                m.attachment = Some(v);
+                                if let Some(f) = f {
+                                    st.files.insert(m.id, f);
+                                }
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -152,13 +324,55 @@ impl State {
             outbox: VecDeque::new(),
             pending_plain: HashMap::new(),
             pending_group: VecDeque::new(),
+            pending_sealed: VecDeque::new(),
             server_pins: HashMap::new(),
             seen: VecDeque::new(),
             seen_set: HashSet::new(),
             next_req: 1,
             voice: VoiceSettings::default(),
             devices: DeviceChoice::default(),
+            files: HashMap::new(),
         }
+    }
+
+    /// Keep an envelope that none of our groups opened, dropping the oldest
+    /// past [`PENDING_SEALED_MAX`] envelopes or [`PENDING_SEALED_BYTES`].
+    pub fn keep_sealed(&mut self, p: PendingSealed) {
+        let q = &mut self.pending_sealed;
+        q.push_back(p);
+        let mut bytes: usize = q.iter().map(|p| p.payload.len()).sum();
+        while q.len() > PENDING_SEALED_MAX || bytes > PENDING_SEALED_BYTES {
+            let Some(old) = q.pop_front() else { break };
+            bytes -= old.payload.len();
+        }
+    }
+
+    /// The message inside a group envelope, if one of our groups sealed it
+    /// (found by its hint) and it is a message of that group.
+    pub fn open_group(&self, payload: &[u8]) -> Option<GroupMessage> {
+        self.groups.iter().find_map(|(g, gr)| {
+            let seal = gr
+                .secrets()
+                .map(GroupSeal::new)
+                .find(|seal| seal.matches(payload))?;
+            let inner = seal.open(payload).ok()?;
+            postcard::from_bytes::<GroupMessage>(&inner)
+                .ok()
+                .filter(|gm| gm.group == *g)
+        })
+    }
+
+    /// The kept envelopes that a group of ours now opens, in the order they
+    /// arrived, with their relay time. The others stay.
+    pub fn take_openable(&mut self) -> Vec<(u64, GroupMessage)> {
+        let mut opened = Vec::new();
+        for p in std::mem::take(&mut self.pending_sealed) {
+            match self.open_group(&p.payload) {
+                Some(gm) => opened.push((p.ts, gm)),
+                None => self.pending_sealed.push_back(p),
+            }
+        }
+        opened
     }
 
     /// Returns false if the message id was already seen (dedup).
@@ -208,9 +422,10 @@ impl State {
         }
     }
 
+    /// A request id. They stay below 2^31: transfers use the upper half.
     pub fn alloc_req(&mut self) -> u32 {
-        let r = self.next_req;
-        self.next_req = self.next_req.wrapping_add(1).max(1);
+        let r = self.next_req.clamp(1, 0x7fff_ffff);
+        self.next_req = if r == 0x7fff_ffff { 1 } else { r + 1 };
         r
     }
 }
@@ -397,6 +612,11 @@ mod fs {
                 s.save_blocking(&s.sealer.encrypt(&st)?)?;
                 Ok((s, st))
             }
+        }
+
+        /// Where files sent and received are cached (sealed).
+        pub fn files_dir(&self) -> Option<PathBuf> {
+            Some(self.dir.join("files"))
         }
 
         pub fn save_blocking(&self, data: &[u8]) -> Result<()> {
@@ -602,6 +822,11 @@ mod idb_store {
             }
         }
 
+        /// No file cache in the browser.
+        pub fn files_dir(&self) -> Option<std::path::PathBuf> {
+            None
+        }
+
         /// Start an asynchronous write; completion is reported as `Internal::Saved`.
         pub fn persist(
             &self,
@@ -627,6 +852,156 @@ mod idb_store {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    fn group(st: &mut State, name: &str) -> (GroupId, [u8; 32]) {
+        let (id, secret) = (random::<16>(), random::<32>());
+        join(st, name, id, secret);
+        (id, secret)
+    }
+
+    fn join(st: &mut State, name: &str, id: GroupId, secret: [u8; 32]) {
+        let state = GroupState {
+            id,
+            name: name.into(),
+            admin: [1; 32],
+            members: vec![[1; 32], [2; 32]],
+            channels: vec!["general".into()],
+            secret,
+            version: 1,
+        };
+        st.groups.insert(id, Group::new(state));
+    }
+
+    fn group_envelope(g: GroupId, secret: &[u8; 32], body: &[u8]) -> (GroupMessage, Vec<u8>) {
+        let gm = OwnSenderKey::generate().encrypt(g, [2; 32], body);
+        let sealed = GroupSeal::new(secret).seal(&postcard::to_allocvec(&gm).unwrap());
+        (gm, sealed)
+    }
+
+    #[test]
+    fn group_envelopes_open_with_their_own_group_only() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        assert_eq!(st.open_group(&random::<100>()), None);
+        let (a, a_secret) = group(&mut st, "a");
+        let (b, b_secret) = group(&mut st, "b");
+        let (gm, sealed) = group_envelope(a, &a_secret, b"to a");
+        assert_eq!(st.open_group(&sealed), Some(gm));
+        let (gm, sealed) = group_envelope(b, &b_secret, b"to b");
+        assert_eq!(st.open_group(&sealed), Some(gm));
+        // a message of group b sealed under a's key is not a's
+        let (_, sealed) = group_envelope(b, &a_secret, b"mislabelled");
+        assert_eq!(st.open_group(&sealed), None);
+        // not a group message
+        let not_gm = GroupSeal::new(&a_secret).seal(b"x");
+        assert_eq!(st.open_group(&not_gm), None);
+        // a group we are not in
+        let (_, sealed) = group_envelope(random::<16>(), &random::<32>(), b"other");
+        assert_eq!(st.open_group(&sealed), None);
+        // the hint matches but the content was changed
+        let (_, mut sealed) = group_envelope(a, &a_secret, b"to a");
+        *sealed.last_mut().unwrap() ^= 1;
+        assert_eq!(st.open_group(&sealed), None);
+    }
+
+    #[test]
+    fn only_newer_states_from_the_admin_are_taken() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let (g, _) = group(&mut st, "g");
+        let gr = &st.groups[&g];
+        let admin = gr.state.admin;
+        let member = gr.state.members[1];
+        let next = |version, admin| GroupState {
+            version,
+            admin,
+            ..gr.state.clone()
+        };
+        assert!(gr.accepts(&admin, &next(2, admin)));
+        assert!(!gr.accepts(&admin, &next(1, admin)), "same version");
+        assert!(!gr.accepts(&admin, &next(0, admin)), "rollback");
+        assert!(
+            !gr.accepts(&member, &next(2, member)),
+            "a member naming itself admin"
+        );
+        assert!(!gr.accepts(&member, &next(1, member)));
+    }
+
+    #[test]
+    fn late_envelopes_open_with_the_secrets_a_group_had() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let (g, first) = group(&mut st, "g");
+        let late = |secret: &[u8; 32]| group_envelope(g, secret, b"late");
+        let gr = st.groups.get_mut(&g).unwrap();
+        // a change that keeps the secret keeps no old one
+        let mut renamed = gr.state.clone();
+        renamed.name = "renamed".into();
+        gr.update(renamed);
+        assert!(gr.old_secrets.is_empty());
+        gr.rotate_secret();
+        let second = gr.state.secret;
+        assert_ne!(second, first);
+        assert_eq!(gr.state.name, "renamed");
+        gr.rotate_secret();
+        let third = gr.state.secret;
+        assert_eq!(gr.old_secrets, [second, first]);
+        gr.rotate_secret();
+        assert_eq!(gr.old_secrets, [third, second]);
+        for secret in [third, second, st.groups[&g].state.secret] {
+            let (gm, sealed) = late(&secret);
+            assert_eq!(st.open_group(&sealed), Some(gm));
+        }
+        // older than the secrets kept
+        assert_eq!(st.open_group(&late(&first).1), None);
+    }
+
+    #[test]
+    fn kept_envelopes_open_once_their_group_is_known() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let id = random::<16>();
+        let secret = random::<32>();
+        let (first, e1) = group_envelope(id, &secret, b"early");
+        let (second, e2) = group_envelope(id, &secret, b"early too");
+        st.keep_sealed(PendingSealed { ts: 1, payload: e1 });
+        st.keep_sealed(PendingSealed {
+            ts: 2,
+            payload: vec![7; 50],
+        });
+        st.keep_sealed(PendingSealed { ts: 3, payload: e2 });
+        assert!(st.take_openable().is_empty());
+        assert_eq!(st.pending_sealed.len(), 3);
+
+        // the invite arrives
+        join(&mut st, "late", id, secret);
+        assert_eq!(st.take_openable(), [(1, first), (3, second)]);
+        let left: Vec<u64> = st.pending_sealed.iter().map(|p| p.ts).collect();
+        assert_eq!(left, [2]);
+    }
+
+    #[test]
+    fn unopened_envelopes_are_bounded_oldest_first() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let sealed = |ts, len| PendingSealed {
+            ts,
+            payload: vec![0; len],
+        };
+        for ts in 0..PENDING_SEALED_MAX as u64 + 3 {
+            st.keep_sealed(sealed(ts, 10));
+        }
+        assert_eq!(st.pending_sealed.len(), PENDING_SEALED_MAX);
+        assert_eq!(st.pending_sealed.front().unwrap().ts, 3);
+
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let big = PENDING_SEALED_BYTES / 4;
+        for ts in 0..4 {
+            st.keep_sealed(sealed(ts, big));
+        }
+        assert_eq!(st.pending_sealed.len(), 4, "exactly the limit is kept");
+        st.keep_sealed(sealed(4, 1));
+        let left: Vec<u64> = st.pending_sealed.iter().map(|p| p.ts).collect();
+        assert_eq!(left, [1, 2, 3, 4]);
+        // one envelope over the limit on its own is not kept
+        st.keep_sealed(sealed(5, PENDING_SEALED_BYTES + 1));
+        assert!(st.pending_sealed.is_empty());
+    }
 
     #[test]
     fn persist_roundtrip_and_lock() {
@@ -714,5 +1089,122 @@ mod tests {
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    fn message(id: u8, attachment: Option<AttachmentView>) -> MessageView {
+        MessageView {
+            id: [id; 16],
+            conv: ConvId::Direct([9; 32]),
+            channel: None,
+            from: [9; 32],
+            body: format!("m{id}"),
+            ts: 1000 + u64::from(id),
+            outgoing: id.is_multiple_of(2),
+            status: crate::api::MessageStatus::Sent,
+            attachment,
+        }
+    }
+
+    #[test]
+    fn history_keeps_the_format_of_older_versions() {
+        // MessageView as it was before attachments
+        #[derive(Serialize)]
+        struct Old {
+            id: MsgId,
+            conv: ConvId,
+            channel: Option<String>,
+            from: IdentityKey,
+            body: String,
+            ts: u64,
+            outgoing: bool,
+            status: crate::api::MessageStatus,
+        }
+        #[derive(Serialize)]
+        struct H<'a>(#[serde(with = "history_format")] &'a HashMap<ConvId, VecDeque<MessageView>>);
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        st.push_history(message(1, None));
+        st.push_history(message(2, None));
+        let old: HashMap<ConvId, VecDeque<Old>> = st
+            .history
+            .iter()
+            .map(|(c, v)| {
+                let v = v
+                    .iter()
+                    .map(|m| Old {
+                        id: m.id,
+                        conv: m.conv,
+                        channel: m.channel.clone(),
+                        from: m.from,
+                        body: m.body.clone(),
+                        ts: m.ts,
+                        outgoing: m.outgoing,
+                        status: m.status,
+                    })
+                    .collect();
+                (*c, v)
+            })
+            .collect();
+        assert_eq!(
+            postcard::to_allocvec(&H(&st.history)).unwrap(),
+            postcard::to_allocvec(&old).unwrap()
+        );
+    }
+
+    #[test]
+    fn attachments_survive_a_save() {
+        let (sealer, key) = Sealer::create(None).unwrap();
+        let key = key.unwrap().to_vec();
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let a = AttachmentView {
+            name: "cat.png".into(),
+            mime: "image/png".into(),
+            size: 1234,
+            dims: Some((640, 480)),
+        };
+        let f = FileRef {
+            blob: [3; 16],
+            key: [4; 32],
+            size: 1234,
+            name: a.name.clone(),
+            mime: a.mime.clone(),
+            dims: a.dims,
+        };
+        st.push_history(message(1, Some(a.clone()))); // uploaded
+        st.push_history(message(2, Some(a.clone()))); // upload never finished
+        st.push_history(message(3, None));
+        st.files.insert([1; 16], f.clone());
+        st.files.insert([7; 16], f.clone()); // no longer in the history
+        let (_, loaded) =
+            Sealer::open(&sealer.encrypt(&st).unwrap(), None, Some(key.clone())).unwrap();
+        let h = &loaded.history[&ConvId::Direct([9; 32])];
+        assert_eq!(h[0].attachment.as_ref(), Some(&a));
+        assert_eq!(h[1].attachment.as_ref(), Some(&a));
+        assert_eq!(h[2].attachment, None);
+        assert_eq!(loaded.files.len(), 1);
+        assert_eq!(loaded.files[&[1; 16]], f);
+
+        // a version without attachments reads the same profile, minus files
+        let mut pt = postcard::to_allocvec(&st).unwrap();
+        let mut ext = Extensions::of(&st).unwrap();
+        ext.0.retain(|(t, _)| *t != EXT_ATTACHMENTS);
+        pt.extend_from_slice(&postcard::to_allocvec(&ext).unwrap());
+        let (_, loaded) = Sealer::open(&sealer.seal(&pt), None, Some(key)).unwrap();
+        assert_eq!(loaded.history[&ConvId::Direct([9; 32])].len(), 3);
+        assert!(loaded.files.is_empty());
+    }
+
+    #[test]
+    fn request_ids_stay_in_the_lower_half() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        st.next_req = 0x7fff_fffe;
+        assert_eq!(st.alloc_req(), 0x7fff_fffe);
+        assert_eq!(st.alloc_req(), 0x7fff_ffff);
+        assert_eq!(st.alloc_req(), 1);
+        assert_eq!(st.alloc_req(), 2);
+        st.next_req = 0;
+        assert_eq!(st.alloc_req(), 1);
+        st.next_req = u32::MAX;
+        assert_eq!(st.alloc_req(), 0x7fff_ffff);
+        assert_eq!(st.alloc_req(), 1);
     }
 }

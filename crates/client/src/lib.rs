@@ -13,6 +13,7 @@ mod media;
 mod net;
 mod rt;
 mod store;
+mod transfer;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -45,10 +46,37 @@ enum Backend {
     Local {
         media: Arc<media::MediaShared>,
         net: Arc<net::Net>,
+        // waited for by `stop`, which browsers cannot do: they never block
+        #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+        stopped: Arc<Stopped>,
     },
     /// In a Web Worker, behind a message bridge (the browser's page).
     #[cfg(target_arch = "wasm32")]
     Remote(std::rc::Rc<web::remote::Bridge>),
+}
+
+/// Set once the engine has saved its state and closed its connection.
+#[derive(Default)]
+struct Stopped {
+    done: std::sync::Mutex<bool>,
+    changed: std::sync::Condvar,
+}
+
+impl Stopped {
+    fn set(&self) {
+        *self.done.lock().unwrap() = true;
+        self.changed.notify_all();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn wait(&self, limit: std::time::Duration) -> bool {
+        let done = self.done.lock().unwrap();
+        let (done, _) = self
+            .changed
+            .wait_timeout_while(done, limit, |d| !*d)
+            .unwrap();
+        *done
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -67,6 +95,18 @@ pub struct MediaStats {
 impl ClientHandle {
     pub fn send(&self, c: Command) {
         let _ = self.cmd.send(c);
+    }
+
+    /// Shut the client down and wait, at most `limit`, until it has saved its
+    /// state and told the relay which messages it received. Returns whether
+    /// it finished in time. This blocks the calling thread, which must not be
+    /// one of the client's runtime: it is meant for an application that
+    /// quits, whose own wait for quit handlers is shorter than a final save.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn stop(&self, limit: std::time::Duration) -> bool {
+        self.send(Command::Shutdown);
+        let Backend::Local { stopped, .. } = &self.backend;
+        stopped.wait(limit)
     }
 
     pub fn reconnect_now(&self) {
@@ -200,13 +240,25 @@ fn assemble(
         cfg.audio,
         server,
     );
-    let run = engine.run(cmd_rx, net_rx, int_rx);
+    let stopped = Arc::new(Stopped::default());
+    let run = {
+        let stopped = stopped.clone();
+        let run = engine.run(cmd_rx, net_rx, int_rx);
+        async move {
+            run.await;
+            stopped.set();
+        }
+    };
     Ok((
         ClientHandle {
             cmd: cmd_tx,
             events: events_rx,
             me,
-            backend: Backend::Local { media, net },
+            backend: Backend::Local {
+                media,
+                net,
+                stopped,
+            },
         },
         run,
     ))
@@ -354,6 +406,52 @@ async fn adapt_rate(
 /// Start the client on the current Tokio runtime (multi-threaded runtime required).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
+    let (handle, run) = prepare(&cfg)?;
+    tokio::spawn(run);
+    Ok(handle)
+}
+
+/// Start the client on its own background Tokio runtime (for UI
+/// applications). The runtime runs until the client shuts down, then stops
+/// with its threads.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn start(cfg: ClientConfig) -> Result<ClientHandle> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("hearth-net")
+        .enable_all()
+        .build()?;
+    let prepared = {
+        let _g = rt.enter();
+        prepare(&cfg)
+    };
+    let (handle, run) = match prepared {
+        Ok(p) => p,
+        Err(e) => {
+            // dropping a runtime blocks, which panics in an async context
+            rt.shutdown_background();
+            return Err(e);
+        }
+    };
+    std::thread::Builder::new()
+        .name("hearth-runtime".into())
+        .spawn(move || {
+            rt.block_on(run);
+            // the connection and the transfers end with the engine; give
+            // them a moment rather than cut them mid-write
+            rt.shutdown_timeout(std::time::Duration::from_secs(2));
+        })?;
+    Ok(handle)
+}
+
+/// Open the profile and build the client, ready to run.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare(
+    cfg: &ClientConfig,
+) -> Result<(
+    ClientHandle,
+    impl std::future::Future<Output = ()> + Send + 'static,
+)> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // prepare the noise suppression networks now, so answering a call does
     // not wait for them
@@ -370,29 +468,7 @@ pub fn start_in_runtime(cfg: ClientConfig) -> Result<ClientHandle> {
         cfg.passphrase.as_deref(),
         hearth_proto::now_millis(),
     )?;
-    let (handle, run) = assemble(&cfg, storage, st)?;
-    tokio::spawn(run);
-    Ok(handle)
-}
-
-/// Start the client on its own background Tokio runtime (for UI applications).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn start(cfg: ClientConfig) -> Result<ClientHandle> {
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("hearth-net")
-        .enable_all()
-        .build()?;
-    let handle = {
-        let _g = rt.enter();
-        start_in_runtime(cfg)?
-    };
-    std::thread::Builder::new()
-        .name("hearth-runtime".into())
-        .spawn(move || {
-            rt.block_on(std::future::pending::<()>());
-        })?;
-    Ok(handle)
+    assemble(cfg, storage, st)
 }
 
 /// Start the client core on the current event loop of a browser context (the

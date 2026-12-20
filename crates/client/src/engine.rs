@@ -9,11 +9,14 @@ use crate::media::MediaShared;
 use crate::net::{Net, NetEvent};
 use crate::rt::{self, Instant};
 use crate::store::*;
+use crate::transfer::{self, MemoryCache};
 use hearth_crypto::Identity;
 use hearth_crypto::media::MediaSender;
 use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::safety::safety_number;
+use hearth_crypto::seal::{GroupSeal, Opened, open_direct, seal_direct};
 use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
+use hearth_crypto::session::DirectMessage;
 use hearth_crypto::{CryptoError, identity_to_string};
 use hearth_proto::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -43,6 +46,31 @@ pub enum Internal {
     /// reopen them (desktop).
     #[cfg_attr(not(native_audio), allow(dead_code))]
     AudioDevicesChanged,
+    /// An upload ended.
+    Uploaded {
+        id: MsgId,
+        result: Result<BlobId, String>,
+    },
+    /// A file was read from the cache or downloaded.
+    Fetched {
+        conv: ConvId,
+        id: MsgId,
+        blob: BlobId,
+        result: Result<Vec<u8>, String>,
+        from_disk: bool,
+    },
+}
+
+/// A file being uploaded; announced once the relay holds all of it.
+struct Upload {
+    conv: ConvId,
+    channel: Option<String>,
+    caption: String,
+    ts: u64,
+    key: [u8; 32],
+    data: Arc<Vec<u8>>,
+    view: AttachmentView,
+    _task: rt::Task,
 }
 
 struct Call {
@@ -83,6 +111,10 @@ pub struct Engine {
     connected: bool,
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
+    uploads: HashMap<MsgId, Upload>,
+    downloads: HashMap<MsgId, rt::Task>,
+    files: MemoryCache,
+    files_dir: Option<std::path::PathBuf>,
 }
 
 fn clean(s: &str, max: usize, multiline: bool) -> String {
@@ -118,6 +150,18 @@ impl Engine {
         server_key: String,
     ) -> Self {
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
+        let files_dir = storage.files_dir();
+        let mut st = st;
+        // uploads do not survive a restart: the file is no longer in memory
+        for m in st.history.values_mut().flatten() {
+            if m.outgoing
+                && m.status == MessageStatus::Pending
+                && m.attachment.is_some()
+                && !st.files.contains_key(&m.id)
+            {
+                m.status = MessageStatus::Failed;
+            }
+        }
         Self {
             st,
             storage,
@@ -138,6 +182,10 @@ impl Engine {
             voice: HashMap::new(),
             connected: false,
             over_tcp: false,
+            uploads: HashMap::new(),
+            downloads: HashMap::new(),
+            files: MemoryCache::default(),
+            files_dir,
         }
     }
 
@@ -160,6 +208,10 @@ impl Engine {
         mut internal_rx: mpsc::UnboundedReceiver<Internal>,
     ) {
         self.emit(Event::Ready(Box::new(self.snapshot())));
+        transfer::disk::prune(
+            self.files_dir.clone(),
+            self.st.files.values().map(|f| f.blob).collect(),
+        );
         let mut flush = rt::Interval::new(Duration::from_millis(150));
         let mut maint = rt::Interval::new(Duration::from_secs(15));
         loop {
@@ -188,7 +240,7 @@ impl Engine {
                 _ => break,
             }
         }
-        self.net.shutdown();
+        self.net.shutdown().await;
     }
 
     // ---------------------------------------------------------------- views
@@ -460,15 +512,10 @@ impl Engine {
 
     fn server_msg(&mut self, m: ServerMsg) {
         match m {
-            ServerMsg::Deliver {
-                id,
-                from,
-                ts,
-                payload,
-            } => {
+            ServerMsg::Deliver { id, ts, payload } => {
                 self.to_ack.push(id);
                 self.dirty = true;
-                self.deliver(from, ts, &payload);
+                self.deliver(ts, payload);
             }
             ServerMsg::Sent { req } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
@@ -545,6 +592,31 @@ impl Engine {
                 acks.append(&mut self.to_ack);
                 self.to_ack = acks;
             }
+            Internal::Uploaded { id, result } => self.uploaded(id, result),
+            Internal::Fetched {
+                conv,
+                id,
+                blob,
+                result,
+                from_disk,
+            } => {
+                self.downloads.remove(&id);
+                match result {
+                    Ok(data) => {
+                        let data = Arc::new(data);
+                        if !from_disk && let Some(f) = self.st.files.get(&id) {
+                            transfer::disk::write(self.files_dir.clone(), f.clone(), data.clone());
+                        }
+                        self.files.put(blob, data.clone());
+                        self.emit(Event::File {
+                            conv,
+                            id,
+                            data: data.to_vec(),
+                        });
+                    }
+                    Err(reason) => self.emit(Event::FileFailed { conv, id, reason }),
+                }
+            }
             Internal::Bundle(peer, bundle) => {
                 self.inflight.remove(&peer);
                 match bundle {
@@ -562,6 +634,189 @@ impl Engine {
                 }
             }
         }
+    }
+
+    // ----------------------------------------------------------------- files
+
+    fn send_file(
+        &mut self,
+        conv: ConvId,
+        channel: Option<String>,
+        name: String,
+        data: Vec<u8>,
+        caption: String,
+    ) {
+        if data.len() as u64 > MAX_FILE {
+            self.error(format!("Files are limited to {} MB.", MAX_FILE >> 20));
+            return;
+        }
+        let channel = match conv {
+            ConvId::Direct(peer) => {
+                if peer == self.me() {
+                    return;
+                }
+                self.ensure_contact(peer, true);
+                self.send_profile_if_needed(peer);
+                None
+            }
+            ConvId::Group(g) => {
+                let Some(gr) = self.st.groups.get(&g) else {
+                    return;
+                };
+                Some(
+                    channel
+                        .filter(|c| gr.state.channels.contains(c))
+                        .unwrap_or_else(|| gr.state.channels[0].clone()),
+                )
+            }
+        };
+        let name = transfer::clean_name(&name);
+        let (mime, dims) = transfer::sniff(&name, &data);
+        let view = AttachmentView {
+            name,
+            mime,
+            size: data.len() as u64,
+            dims,
+        };
+        let (id, ts, key): (MsgId, u64, [u8; 32]) = (random(), now_millis(), random());
+        let caption = clean(&caption, MAX_BODY, true);
+        let m = MessageView {
+            id,
+            conv,
+            channel: channel.clone(),
+            from: self.me(),
+            body: caption.clone(),
+            ts,
+            outgoing: true,
+            status: MessageStatus::Pending,
+            attachment: Some(view.clone()),
+        };
+        self.st.mark_seen(id);
+        self.st.push_history(m.clone());
+        self.dirty = true;
+        self.emit(Event::Message(m));
+        let data = Arc::new(data);
+        let task = transfer::spawn_upload(
+            self.net.clone(),
+            self.events.clone(),
+            self.internal_tx.clone(),
+            conv,
+            id,
+            key,
+            data.clone(),
+        );
+        self.uploads.insert(
+            id,
+            Upload {
+                conv,
+                channel,
+                caption,
+                ts,
+                key,
+                data,
+                view,
+                _task: task,
+            },
+        );
+    }
+
+    fn uploaded(&mut self, id: MsgId, result: Result<BlobId, String>) {
+        let Some(u) = self.uploads.remove(&id) else {
+            return;
+        };
+        let still_there = self
+            .st
+            .history
+            .get(&u.conv)
+            .is_some_and(|h| h.iter().rev().any(|m| m.id == id));
+        if !still_there {
+            return; // the conversation was removed meanwhile
+        }
+        let blob = match result {
+            Ok(b) => b,
+            Err(reason) => {
+                self.dirty = true;
+                self.set_status(u.conv, id, MessageStatus::Failed);
+                self.emit(Event::FileFailed {
+                    conv: u.conv,
+                    id,
+                    reason,
+                });
+                return;
+            }
+        };
+        let file = FileRef {
+            blob,
+            key: u.key,
+            size: u.view.size,
+            name: u.view.name,
+            mime: u.view.mime,
+            dims: u.view.dims,
+        };
+        self.st.files.insert(id, file.clone());
+        self.dirty = true;
+        self.files.put(blob, u.data.clone());
+        transfer::disk::write(self.files_dir.clone(), file.clone(), u.data);
+        let msg = Some((u.conv, id));
+        match (u.conv, u.channel) {
+            (ConvId::Group(g), Some(channel)) if self.st.groups.contains_key(&g) => self
+                .group_send(
+                    g,
+                    GroupContent::File {
+                        id,
+                        channel,
+                        caption: u.caption,
+                        ts: u.ts,
+                        file,
+                    },
+                    msg,
+                ),
+            (ConvId::Direct(peer), _) => self.send_direct(
+                peer,
+                DirectContent::File {
+                    id,
+                    caption: u.caption,
+                    ts: u.ts,
+                    file,
+                },
+                msg,
+            ),
+            _ => {}
+        }
+    }
+
+    fn fetch_file(&mut self, conv: ConvId, id: MsgId) {
+        if let Some(u) = self.uploads.get(&id) {
+            let data = u.data.to_vec();
+            self.emit(Event::File { conv, id, data });
+            return;
+        }
+        let Some(file) = self.st.files.get(&id).cloned() else {
+            self.emit(Event::FileFailed {
+                conv,
+                id,
+                reason: "This file is not available.".into(),
+            });
+            return;
+        };
+        if let Some(data) = self.files.get(&file.blob) {
+            let data = data.to_vec();
+            self.emit(Event::File { conv, id, data });
+            return;
+        }
+        if self.downloads.contains_key(&id) {
+            return;
+        }
+        let task = transfer::spawn_download(
+            self.net.clone(),
+            self.events.clone(),
+            self.internal_tx.clone(),
+            self.files_dir.clone(),
+            conv,
+            id,
+            file,
+        );
+        self.downloads.insert(id, task);
     }
 
     fn request_bundle(&mut self, peer: IdentityKey) {
@@ -591,15 +846,15 @@ impl Engine {
 
     // --------------------------------------------------------------- sending
 
+    /// Send a sealed envelope, and keep it until the relay has it.
     fn enqueue(
         &mut self,
         to: Vec<IdentityKey>,
-        env: &Envelope,
+        payload: Vec<u8>,
         msg: Option<(ConvId, MsgId)>,
         ephemeral: bool,
     ) {
-        let Ok(payload) = encode(env) else { return };
-        if payload.len() > MAX_PAYLOAD {
+        if !payload_fits(payload.len()) {
             self.error("Message too large.");
             return;
         }
@@ -632,8 +887,8 @@ impl Engine {
         let ephemeral = is_ephemeral(&content);
         if self.st.sessions.has_session(&peer) {
             let Ok(plain) = encode(&content) else { return };
-            match self.st.sessions.encrypt(&peer, &plain) {
-                Ok(dm) => self.enqueue(vec![peer], &Envelope::Direct(dm), msg, ephemeral),
+            match self.seal_direct(&peer, &plain) {
+                Ok(sealed) => self.enqueue(vec![peer], sealed, msg, ephemeral),
                 Err(e) => self.error(format!("Could not encrypt: {e}")),
             }
         } else {
@@ -649,6 +904,18 @@ impl Engine {
             self.dirty = true;
             self.request_bundle(peer);
         }
+    }
+
+    /// Encrypt for the session with `peer`, then seal to `peer`.
+    fn seal_direct(&mut self, peer: &IdentityKey, plain: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        let dm = self.st.sessions.encrypt(peer, plain)?;
+        let x = self
+            .st
+            .sessions
+            .peer_x(peer)
+            .ok_or(CryptoError::NoSession)?;
+        let inner = encode(&dm).map_err(|_| CryptoError::Internal)?;
+        seal_direct(&self.id, &x, &inner)
     }
 
     fn ensure_contact(&mut self, id: IdentityKey, accepted: bool) {
@@ -685,7 +952,12 @@ impl Engine {
 
     fn group_send(&mut self, g: GroupId, content: GroupContent, msg: Option<(ConvId, MsgId)>) {
         let me = self.me();
-        let Some(members) = self.st.groups.get(&g).map(|gr| gr.state.members.clone()) else {
+        let Some((members, secret)) = self
+            .st
+            .groups
+            .get(&g)
+            .map(|gr| (gr.state.members.clone(), gr.state.secret))
+        else {
             return;
         };
         let others: Vec<IdentityKey> = members.into_iter().filter(|m| *m != me).collect();
@@ -712,7 +984,9 @@ impl Engine {
             }
             return;
         }
-        self.enqueue(others, &Envelope::Group(gm), msg, false);
+        let Ok(inner) = encode(&gm) else { return };
+        let sealed = GroupSeal::new(&secret).seal(&inner);
+        self.enqueue(others, sealed, msg, false);
     }
 
     fn broadcast_group_state(&mut self, g: &GroupId, extra: &[IdentityKey]) {
@@ -827,6 +1101,7 @@ impl Engine {
                             ts,
                             outgoing: true,
                             status: MessageStatus::Pending,
+                            attachment: None,
                         };
                         self.st.mark_seen(id);
                         self.st.push_history(view.clone());
@@ -853,6 +1128,7 @@ impl Engine {
                             ts,
                             outgoing: true,
                             status: MessageStatus::Pending,
+                            attachment: None,
                         };
                         self.st.mark_seen(id);
                         self.st.push_history(view.clone());
@@ -870,6 +1146,14 @@ impl Engine {
                     }
                 }
             }
+            Command::SendFile {
+                conv,
+                channel,
+                name,
+                data,
+                caption,
+            } => self.send_file(conv, channel, name, data, caption),
+            Command::FetchFile { conv, id } => self.fetch_file(conv, id),
             Command::CreateGroup { name, members } => {
                 let name = clean(&name, 64, false);
                 let mut ms: Vec<IdentityKey> = vec![me];
@@ -892,7 +1176,7 @@ impl Engine {
                     version: 1,
                 };
                 let g = state.id;
-                self.st.groups.insert(g, Group { state, unread: 0 });
+                self.st.groups.insert(g, Group::new(state));
                 self.dirty = true;
                 self.broadcast_group_state(&g, &[]);
                 self.emit_group(&g);
@@ -925,9 +1209,13 @@ impl Engine {
                 }
                 gr.state.members.retain(|m| *m != member);
                 gr.state.version += 1;
+                gr.rotate_secret();
+                let told = gr.state.for_removed();
                 self.st.group_keys.remove_member(&group, &member);
                 self.rotate_own_key(&group);
-                self.broadcast_group_state(&group, &[member]);
+                self.broadcast_group_state(&group, &[]);
+                self.send_direct(member, DirectContent::GroupState(told), None);
+                self.follow_voice_room(group);
                 self.emit_group(&group);
             }
             Command::AddChannel { group, name } => {
@@ -1055,6 +1343,18 @@ impl Engine {
                 self.emit(Event::DeviceChoice(d));
             }
             Command::Shutdown => {}
+        }
+    }
+
+    /// A group's voice room follows its secret: move to the new room if we
+    /// are in the old one.
+    fn follow_voice_room(&mut self, g: GroupId) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|c| c.conv == ConvId::Group(g))
+        {
+            self.command(Command::JoinVoice(g));
         }
     }
 
@@ -1216,34 +1516,44 @@ impl Engine {
 
     // -------------------------------------------------------------- receiving
 
-    fn deliver(&mut self, from: IdentityKey, ts: u64, payload: &[u8]) {
-        let Ok(env) = decode::<Envelope>(payload) else {
+    /// A sealed envelope from the relay, which does not say who sent it nor
+    /// whether it is a group message: a group of ours, by its hint, or else
+    /// a direct message to us.
+    fn deliver(&mut self, ts: u64, payload: Vec<u8>) {
+        if let Some(gm) = self.st.open_group(&payload) {
+            self.group_message(gm, ts, true);
+            return;
+        }
+        match open_direct(&self.id, &payload) {
+            Ok(opened) => self.open_session(ts, opened),
+            // or a group whose invite has not arrived yet
+            Err(_) => {
+                self.st.keep_sealed(PendingSealed { ts, payload });
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn open_session(&mut self, ts: u64, opened: Opened) {
+        let from = opened.sender;
+        if from == self.me() {
+            return;
+        }
+        let Ok(dm) = decode::<DirectMessage>(&opened.inner) else {
             return;
         };
-        match env {
-            Envelope::Direct(dm) => {
-                match self
-                    .st
-                    .sessions
-                    .decrypt(&self.id, &mut self.st.prekeys, &from, &dm)
-                {
-                    Ok(plain) => {
-                        if let Ok(c) = decode::<DirectContent>(&plain) {
-                            self.direct(from, ts, c);
-                        }
-                    }
-                    Err(CryptoError::Duplicate) => {}
-                    Err(e) => {
-                        tracing::debug!("undecryptable direct message from {}: {e}", short(&from))
-                    }
+        match self
+            .st
+            .sessions
+            .decrypt(&self.id, &mut self.st.prekeys, &from, &dm)
+        {
+            Ok(plain) => {
+                if let Ok(c) = decode::<DirectContent>(&plain) {
+                    self.direct(from, ts, c);
                 }
             }
-            Envelope::Group(gm) => {
-                if gm.sender != from {
-                    return;
-                }
-                self.group_message(gm, ts, true);
-            }
+            Err(CryptoError::Duplicate) => {}
+            Err(e) => tracing::debug!("undecryptable direct message from {}: {e}", short(&from)),
         }
     }
 
@@ -1260,14 +1570,29 @@ impl Engine {
         };
         match result {
             Ok(plain) => {
-                let Ok(GroupContent::Text {
-                    id,
-                    channel,
-                    body,
-                    ts: sent,
-                }) = decode::<GroupContent>(&plain)
-                else {
-                    return;
+                let (id, channel, body, sent, attachment) = match decode::<GroupContent>(&plain) {
+                    Ok(GroupContent::Text {
+                        id,
+                        channel,
+                        body,
+                        ts,
+                    }) => (id, channel, body, ts, None),
+                    Ok(GroupContent::File {
+                        id,
+                        channel,
+                        caption,
+                        ts,
+                        file,
+                    }) => {
+                        let Some((file, view)) = transfer::accept(file) else {
+                            return;
+                        };
+                        if !self.st.seen_set.contains(&id) {
+                            self.st.files.insert(id, file);
+                        }
+                        (id, channel, caption, ts, Some(view))
+                    }
+                    Err(_) => return,
                 };
                 if !self.st.mark_seen(id) {
                     return;
@@ -1289,6 +1614,7 @@ impl Engine {
                     ts: sent.min(ts.max(sent)),
                     outgoing: false,
                     status: MessageStatus::Received,
+                    attachment,
                 };
                 self.st.push_history(view.clone());
                 self.emit(Event::Message(view));
@@ -1296,11 +1622,9 @@ impl Engine {
             }
             Err(CryptoError::NoSession) if queue_if_unknown => {
                 // the sender key (or group invite) has not arrived yet
-                self.st.pending_group.push_back(PendingGroup {
-                    from: gm.sender,
-                    msg: gm,
-                    ts,
-                });
+                self.st
+                    .pending_group
+                    .push_back(PendingGroup { msg: gm, ts });
                 while self.st.pending_group.len() > PENDING_GROUP_MAX {
                     self.st.pending_group.pop_front();
                 }
@@ -1310,6 +1634,9 @@ impl Engine {
     }
 
     fn retry_pending_group(&mut self) {
+        for (ts, gm) in self.st.take_openable() {
+            self.group_message(gm, ts, true);
+        }
         let pending: Vec<PendingGroup> = self.st.pending_group.drain(..).collect();
         for p in pending {
             self.group_message(p.msg, p.ts, true);
@@ -1320,27 +1647,21 @@ impl Engine {
         let me = self.me();
         match c {
             DirectContent::Text { id, body, ts: sent } => {
-                if !self.st.mark_seen(id) {
+                self.incoming_direct(from, ts, id, sent, body, None)
+            }
+            DirectContent::File {
+                id,
+                caption,
+                ts: sent,
+                file,
+            } => {
+                let Some((file, view)) = transfer::accept(file) else {
                     return;
-                }
-                self.ensure_contact(from, false);
-                self.send_profile_if_needed(from);
-                if let Some(c) = self.st.contacts.get_mut(&from) {
-                    c.unread += 1;
-                }
-                let view = MessageView {
-                    id,
-                    conv: ConvId::Direct(from),
-                    channel: None,
-                    from,
-                    body: clean(&body, MAX_BODY, true),
-                    ts: sent.min(ts.max(sent)),
-                    outgoing: false,
-                    status: MessageStatus::Received,
                 };
-                self.st.push_history(view.clone());
-                self.emit(Event::Message(view));
-                self.emit_contact(&from);
+                if !self.st.seen_set.contains(&id) {
+                    self.st.files.insert(id, file);
+                }
+                self.incoming_direct(from, ts, id, sent, caption, Some(view));
             }
             DirectContent::Profile { name } => {
                 self.ensure_contact(from, false);
@@ -1366,6 +1687,7 @@ impl Engine {
                 let admin = gr.state.admin == me;
                 if admin {
                     gr.state.version += 1;
+                    gr.rotate_secret();
                 }
                 self.st.group_keys.remove_member(&group, &from);
                 self.rotate_own_key(&group);
@@ -1374,6 +1696,7 @@ impl Engine {
                 }
                 if admin {
                     self.broadcast_group_state(&group, &[]);
+                    self.follow_voice_room(group);
                 }
                 self.emit_group(&group);
             }
@@ -1444,6 +1767,39 @@ impl Engine {
         }
     }
 
+    fn incoming_direct(
+        &mut self,
+        from: IdentityKey,
+        ts: u64,
+        id: MsgId,
+        sent: u64,
+        body: String,
+        attachment: Option<AttachmentView>,
+    ) {
+        if !self.st.mark_seen(id) {
+            return;
+        }
+        self.ensure_contact(from, false);
+        self.send_profile_if_needed(from);
+        if let Some(c) = self.st.contacts.get_mut(&from) {
+            c.unread += 1;
+        }
+        let view = MessageView {
+            id,
+            conv: ConvId::Direct(from),
+            channel: None,
+            from,
+            body: clean(&body, MAX_BODY, true),
+            ts: sent.min(ts.max(sent)),
+            outgoing: false,
+            status: MessageStatus::Received,
+            attachment,
+        };
+        self.st.push_history(view.clone());
+        self.emit(Event::Message(view));
+        self.emit_contact(&from);
+    }
+
     fn group_state(&mut self, from: IdentityKey, state: GroupState) {
         let me = self.me();
         if state.admin != from || !state.members.contains(&state.admin) || state.channels.is_empty()
@@ -1466,10 +1822,7 @@ impl Engine {
         let g = state.id;
         match self.st.groups.get_mut(&g) {
             Some(gr) => {
-                if gr.state.admin != from
-                    || state.version <= gr.state.version
-                    || state.secret != gr.state.secret
-                {
+                if !gr.accepts(&from, &state) {
                     return;
                 }
                 if !state.members.contains(&me) {
@@ -1485,7 +1838,11 @@ impl Engine {
                     .filter(|m| !state.members.contains(m))
                     .copied()
                     .collect();
-                gr.state = state;
+                let rekeyed = state.secret != gr.state.secret;
+                gr.update(state);
+                if rekeyed {
+                    self.follow_voice_room(g);
+                }
                 for r in &removed {
                     self.st.group_keys.remove_member(&g, r);
                 }
@@ -1498,7 +1855,7 @@ impl Engine {
                     return;
                 }
                 self.ensure_contact(from, false);
-                self.st.groups.insert(g, Group { state, unread: 0 });
+                self.st.groups.insert(g, Group::new(state));
             }
         }
         self.dirty = true;

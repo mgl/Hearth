@@ -1,17 +1,13 @@
 //! Plaintext application messages carried inside the E2E layers.
+//!
+//! What the relay carries is a sealed envelope ([`hearth_crypto::seal`]): a
+//! `DirectMessage` sealed to its recipient, or a `GroupMessage` sealed under
+//! its group's key. Nothing tells the relay which of the two it is.
 
 use crate::api::MsgId;
-use hearth_crypto::sender_key::{GroupId, GroupMessage, SenderKeyDistribution};
-use hearth_crypto::session::DirectMessage;
-use hearth_proto::{IdentityKey, RoomId};
+use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
+use hearth_proto::{BlobId, IdentityKey, RoomId};
 use serde::{Deserialize, Serialize};
-
-/// What the relay transports (opaque to it except for routing).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum Envelope {
-    Direct(DirectMessage),
-    Group(GroupMessage),
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupState {
@@ -20,10 +16,36 @@ pub struct GroupState {
     pub admin: IdentityKey,
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
-    /// Shared secret used to derive the voice room id (unlinkable for the relay).
+    /// Shared secret of the members: the key of the group's envelopes and of
+    /// its voice room id, so the relay can link neither to the group.
     pub secret: [u8; 32],
     /// Monotonic version; updates with a lower or equal version are ignored.
     pub version: u64,
+}
+
+impl GroupState {
+    /// The state as told to a member who was just removed: enough to learn
+    /// it, but not the group's new secret.
+    pub fn for_removed(&self) -> Self {
+        Self {
+            secret: [0; 32],
+            ..self.clone()
+        }
+    }
+}
+
+/// An attachment: where its ciphertext is on the relay, the key to open it,
+/// and what the recipient shows before downloading it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    pub blob: BlobId,
+    pub key: [u8; 32],
+    /// Bytes before encryption.
+    pub size: u64,
+    pub name: String,
+    pub mime: String,
+    /// Pixels, for images.
+    pub dims: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +83,13 @@ pub enum DirectContent {
         group: GroupId,
         joined: bool,
     },
+    /// A file, with an optional caption.
+    File {
+        id: MsgId,
+        caption: String,
+        ts: u64,
+        file: FileRef,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +99,13 @@ pub enum GroupContent {
         channel: String,
         body: String,
         ts: u64,
+    },
+    File {
+        id: MsgId,
+        channel: String,
+        caption: String,
+        ts: u64,
+        file: FileRef,
     },
 }
 
@@ -83,4 +119,31 @@ pub fn is_ephemeral(c: &DirectContent) -> bool {
             | DirectContent::CallKey { .. }
             | DirectContent::VoicePresence { .. }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_removed_member_learns_the_state_but_not_the_secret() {
+        let state = GroupState {
+            id: [1; 16],
+            name: "team".into(),
+            admin: [2; 32],
+            members: vec![[2; 32]],
+            channels: vec!["general".into()],
+            secret: [3; 32],
+            version: 7,
+        };
+        let told = state.for_removed();
+        assert_eq!(told.secret, [0; 32]);
+        assert_eq!(
+            GroupState {
+                secret: state.secret,
+                ..told
+            },
+            state
+        );
+    }
 }

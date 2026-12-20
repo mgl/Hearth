@@ -24,6 +24,52 @@ impersonate users.
   members). A malicious relay therefore cannot slip in a listener. Keys rotate
   whenever someone joins or leaves. Every frame is encrypted with AES-256-GCM,
   with a counter-based nonce and a 128-packet anti-replay window.
+- **Files and images**: each file gets a random 256-bit key and is sealed in
+  64 KiB AES-256-GCM chunks. The nonce holds the chunk index and the
+  associated data the chunk count, so the relay cannot reorder, swap, drop
+  or append chunks. The relay stores only the sealed blob; the key, the blob
+  id, the name, the type and the image dimensions travel inside the end-to-end
+  encrypted message that announces the file. Received names lose their
+  directories and their control and bidirectional characters. The desktop
+  caches files sealed with their own key, next to the encrypted state.
+
+## Sealed envelopes
+
+Every message the relay carries is sealed a second time, around the layers
+above, so the relay never sees their headers:
+
+- **Direct messages** are sealed to the recipient's X25519 identity key. An
+  ephemeral key hides the sender; a second exchange with the sender's own
+  X25519 identity key, signed by its Ed25519 identity, authenticates it to the
+  recipient. The Double Ratchet header (ratchet key and counters) and, on a
+  first message, the X3DH header with the sender's identity are inside.
+- **Group messages** are sealed under a key derived from the group's secret,
+  which only members hold. The group id, the sender and the chain counters
+  are inside. An 8-byte keyed hint, different for every envelope, lets a
+  member find the group without trying each key; the relay cannot link two
+  envelopes of the same group by it.
+  When a member leaves or is removed, the administrator draws a new group
+  secret, which the member who left does not get: it can open neither the
+  group's later envelopes nor find its new voice room. Members keep the last
+  two secrets to open envelopes sent before they heard of the change.
+- Both look like random bytes: the relay cannot tell a direct message from a
+  group message, except by the number of recipients.
+- The relay does not tell a recipient who sent a message, and does not keep
+  the sender of a queued message: what it stores on disk is recipients,
+  sizes, times and ciphertext.
+
+What the relay can still see:
+
+| What | Visible to the relay? |
+| --- | --- |
+| Message content, file content, call audio | No |
+| Ratchet and X3DH headers, group id, group sender and counters | No (sealed) |
+| Sender of a queued message, on disk | No |
+| Which connection sends to which identities, while it runs | **Yes**: connections are authenticated |
+| Recipients, sizes (padded) and times of messages | **Yes** |
+| Who shares a voice room | **Yes**, but not which group or contact it belongs to |
+| Who uploads and downloads a blob, its size | **Yes** |
+| IP addresses | **Yes**, like any server |
 
 ## Authentication to the relay
 
@@ -57,9 +103,15 @@ address or per-user message size is ever an attribute.
 
 ## Known limits
 
-- The relay sees **metadata**: who writes to whom, group identifiers, and who
-  shares a voice room (without being able to tie it to a group). There is no
-  sealed sender and no encryption of the ratchet headers.
+- The relay sees **metadata** while it runs: the authenticated identity of
+  the connection that sends a message, its recipients, sizes and times, and
+  who shares a voice room (without being able to tie it to a group). Sending
+  over an anonymous connection with delivery tokens, so the relay no longer
+  learns the sender, is the next step. See [sealed envelopes](#sealed-envelopes).
+- For files, the relay also sees each blob's **size** (rounded up to 16 bytes
+  per 64 KiB chunk), who uploaded it, who downloads it and when. Anyone who
+  learns a blob id can download the ciphertext, but not open it without the
+  key. Blobs expire after the relay's retention period (30 days by default).
 - One identity is one device (no multi-device).
 - A group's administrator role cannot be transferred.
 - The cryptography has not been independently audited.

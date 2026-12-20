@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
+/// Deadline of a first connection attempt (handshake, hello, welcome).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const PING_EVERY: Duration = Duration::from_secs(10);
 const MAX_BACKOFF_MS: u64 = 30_000;
@@ -76,6 +77,11 @@ impl<S: Link> LiveSession for S {
     }
 }
 
+/// The time of the last ping, which says the client is leaving.
+const BYE: u64 = u64::MAX;
+/// How long a shutdown waits for the relay's answer to it.
+const BYE_TIMEOUT: Duration = Duration::from_secs(1);
+
 #[derive(Default)]
 pub struct Net {
     out: Mutex<Option<mpsc::UnboundedSender<ClientMsg>>>,
@@ -83,6 +89,8 @@ pub struct Net {
     pending: Mutex<HashMap<u32, oneshot::Sender<ServerMsg>>>,
     wake: tokio::sync::Notify,
     stopped: std::sync::atomic::AtomicBool,
+    /// The relay answered the last ping of a shutdown ([`BYE`]).
+    bye: tokio::sync::Notify,
     /// Latest browser certificate hashes pushed by the relay.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     web_pins: Mutex<Vec<[u8; 32]>>,
@@ -143,9 +151,17 @@ impl Net {
     }
 
     /// Stop the supervisor for good and close the live connection.
-    pub fn shutdown(&self) {
+    /// Close the connection once the relay has handled what we sent (the
+    /// last acknowledgements above all, or the messages would come again):
+    /// it handles a connection's frames in order, so its answer to a last
+    /// ping means everything before it was handled. Waits at most
+    /// [`BYE_TIMEOUT`].
+    pub async fn shutdown(&self) {
         self.stopped
             .store(true, std::sync::atomic::Ordering::Release);
+        if self.send(ClientMsg::Ping { t: BYE }) {
+            let _ = rt::timeout(BYE_TIMEOUT, self.bye.notified()).await;
+        }
         if let Some(c) = self.live.read().as_ref() {
             c.close(0, "shutdown");
         }
@@ -158,15 +174,27 @@ impl Net {
 
     /// Send a request and wait for the correlated response.
     pub async fn request(&self, req: u32, m: ClientMsg, timeout: Duration) -> Option<ServerMsg> {
+        let rx = self.begin(req, m)?;
+        let r = rt::timeout(timeout, rx).await.ok().and_then(|r| r.ok());
+        self.forget(req);
+        r
+    }
+
+    /// Send a request now and return where its response will arrive, so
+    /// several can be in flight in a known order. The receiver fails when the
+    /// connection drops; call [`Net::forget`] for one given up on.
+    pub fn begin(&self, req: u32, m: ClientMsg) -> Option<oneshot::Receiver<ServerMsg>> {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().insert(req, tx);
         if !self.send(m) {
             self.pending.lock().remove(&req);
             return None;
         }
-        let r = rt::timeout(timeout, rx).await.ok().and_then(|r| r.ok());
+        Some(rx)
+    }
+
+    pub fn forget(&self, req: u32) {
         self.pending.lock().remove(&req);
-        r
     }
 
     /// Skip the current backoff (e.g. user pressed "reconnect" / network came back).
@@ -218,6 +246,30 @@ pub(crate) struct Connected<S: Link> {
     pub has_bundle: bool,
 }
 
+/// How long a connection attempt may take: [`CONNECT_TIMEOUT`], doubled
+/// after each attempt that ran out of time, up to four times as long. On a
+/// narrow link (16 kb/s) the handshake alone can take longer than 8 s, and an
+/// abandoned attempt leaves its packets in the link's queue, ahead of the
+/// next one: giving up at the same deadline again would never connect.
+#[derive(Default)]
+struct Deadline {
+    timeouts: u32,
+}
+
+impl Deadline {
+    fn get(&self) -> Duration {
+        CONNECT_TIMEOUT * (1 << self.timeouts.min(2))
+    }
+
+    fn timed_out(&mut self) {
+        self.timeouts = self.timeouts.saturating_add(1);
+    }
+
+    fn connected(&mut self) {
+        self.timeouts = 0;
+    }
+}
+
 pub fn spawn(
     net: Arc<Net>,
     cfg: NetConfig,
@@ -230,17 +282,23 @@ pub fn spawn(
         #[cfg(target_arch = "wasm32")]
         let mut connector = web::Connector::new(net.clone());
         let mut attempt: u32 = 0;
+        let mut deadline = Deadline::default();
         loop {
             if net.is_stopped() {
                 return;
             }
             let _ = events.send(NetEvent::Connecting { attempt });
             let started = rt::Instant::now();
-            let reason = match rt::timeout(CONNECT_TIMEOUT, connector.connect(&cfg, &events)).await
-            {
-                Ok(Ok(c)) => drive(&net, c, &events, &dgram).await,
+            let reason = match rt::timeout(deadline.get(), connector.connect(&cfg, &events)).await {
+                Ok(Ok(c)) => {
+                    deadline.connected();
+                    drive(&net, c, &events, &dgram).await
+                }
                 Ok(Err(e)) => format!("{e:#}"),
-                Err(_) => "connection timed out".into(),
+                Err(_) => {
+                    deadline.timed_out();
+                    "connection timed out".into()
+                }
             };
             *net.out.lock() = None;
             *net.live.write() = None;
@@ -331,13 +389,18 @@ async fn drive<S: Link>(
     let reason = loop {
         match read_msg::<_, ServerMsg>(&mut recv, &mut scratch).await {
             Ok(Some(m)) => match m {
+                ServerMsg::Pong { t: BYE } => net.bye.notify_one(),
                 ServerMsg::Pong { t } => {
                     let rtt = now_millis().saturating_sub(t).max(1) as u32;
                     net.ping_rtt_ms
                         .store(rtt, std::sync::atomic::Ordering::Relaxed);
                     let _ = events.send(NetEvent::Rtt(rtt));
                 }
-                ServerMsg::Bundle { req, .. } | ServerMsg::Error { req, .. }
+                ServerMsg::Bundle { req, .. }
+                | ServerMsg::Error { req, .. }
+                | ServerMsg::BlobCreated { req, .. }
+                | ServerMsg::BlobStored { req }
+                | ServerMsg::BlobData { req, .. }
                     if net.pending.lock().contains_key(&req) =>
                 {
                     if let Some(tx) = net.pending.lock().remove(&req) {
@@ -418,4 +481,33 @@ pub(crate) async fn read_msg<R: ByteSource, T: serde::de::DeserializeOwned>(
         anyhow::bail!("stream ended inside a frame");
     }
     Ok(Some(postcard::from_bytes(scratch)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deadline_doubles_after_each_timeout_up_to_four_times() {
+        let mut d = Deadline::default();
+        let mut seen = vec![d.get()];
+        for _ in 0..4 {
+            d.timed_out();
+            seen.push(d.get());
+        }
+        let s = Duration::from_secs;
+        assert_eq!(seen, [s(8), s(16), s(32), s(32), s(32)]);
+        d.connected();
+        assert_eq!(d.get(), s(8));
+    }
+
+    #[test]
+    fn deadline_survives_any_number_of_timeouts() {
+        let mut d = Deadline {
+            timeouts: u32::MAX - 1,
+        };
+        d.timed_out();
+        d.timed_out();
+        assert_eq!(d.get(), Duration::from_secs(32));
+    }
 }

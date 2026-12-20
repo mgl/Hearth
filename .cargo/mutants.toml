@@ -18,6 +18,7 @@ exclude_globs = [
     "crates/client/src/web/**",
     "crates/voice/src/web.rs",
     "crates/voice/src/wasm_libc.rs",
+    "crates/voice/src/ffi_wasm.rs",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
 ]
@@ -35,4 +36,19 @@ exclude_re = [
     "replace > with >= in ReplayWindow::mark",
     # the Windows send buffer size, compiled out elsewhere
     "replace \\* with . in tune",
+    # equivalent: libopus says packets of 2 bytes or less need not be sent,
+    # and its DTX packets are 1 byte
+    "replace > with >= in VoiceEncoder::process",
+    # equivalent: no frame has an RMS (voice) or a mean power (dsp) of
+    # exactly the threshold
+    "replace < with <= in quiet",
+    # equivalent: parsing the same packet's redundancy again gives the same
+    # frames, only slower
+    "replace match guard from == t with false in Stream::recover",
+    # equivalent: more history than needed is decoded, the same frames played
+    "replace \\+ with \\* in dred_request",
+    # equivalent: alpha rounded to 3 decimals is 0.99, never exactly 1
+    "replace < with <= in norm_alpha",
+    # equivalent: a band of exactly the minimum width needs no carry-over
+    "replace < with <= in erb_bands",
 ]

@@ -81,6 +81,103 @@ fn config() -> Result<ClientConfig, String> {
     })
 }
 
+/// Ask the user for files with the browser's picker. The picker opens now,
+/// and the future resolves with the chosen files' names and contents (empty
+/// when cancelled). Call it in a click handler, not from a task it spawns:
+/// browsers open pickers only while the click is recent, and a task can run
+/// much later when the page is busy.
+pub fn pick_files() -> impl std::future::Future<Output = Result<Vec<(String, Vec<u8>)>, String>> {
+    let opened = open_picker();
+    async move {
+        let (input, closed) = opened?;
+        let _ = closed.await;
+        let mut out = Vec::new();
+        if let Some(files) = input.files() {
+            for i in 0..files.length() {
+                let Some(f) = files.get(i) else { continue };
+                let buf = wasm_bindgen_futures::JsFuture::from(f.array_buffer())
+                    .await
+                    .map_err(|e| format!("{e:?}"))?;
+                out.push((f.name(), js_sys::Uint8Array::new(&buf).to_vec()));
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Open the picker; the receiver completes when it closes.
+fn open_picker() -> Result<
+    (
+        web_sys::HtmlInputElement,
+        futures_channel::oneshot::Receiver<()>,
+    ),
+    String,
+> {
+    use wasm_bindgen::JsCast;
+    let err = |e: JsValue| format!("{e:?}");
+    let doc = web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or("no document")?;
+    let input: web_sys::HtmlInputElement = doc
+        .create_element("input")
+        .map_err(err)?
+        .dyn_into()
+        .map_err(|_| "not an input")?;
+    input.set_type("file");
+    input.set_multiple(true);
+    let (tx, rx) = futures_channel::oneshot::channel::<()>();
+    let tx = std::rc::Rc::new(std::cell::RefCell::new(Some(tx)));
+    for ev in ["change", "cancel"] {
+        let tx = tx.clone();
+        let cb = Closure::once_into_js(move |_: web_sys::Event| {
+            if let Some(tx) = tx.borrow_mut().take() {
+                let _ = tx.send(());
+            }
+        });
+        let opts = web_sys::AddEventListenerOptions::new();
+        opts.set_once(true);
+        input
+            .add_event_listener_with_callback_and_add_event_listener_options(
+                ev,
+                cb.unchecked_ref(),
+                &opts,
+            )
+            .map_err(err)?;
+    }
+    input.click();
+    Ok((input, rx))
+}
+
+/// Hand a file to the browser's downloads.
+pub fn download(name: &str, data: &[u8], mime: &str) -> Result<(), String> {
+    use wasm_bindgen::JsCast;
+    let err = |e: JsValue| format!("{e:?}");
+    let doc = web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or("no document")?;
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(data));
+    let opts = web_sys::BlobPropertyBag::new();
+    opts.set_type(mime);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &opts).map_err(err)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(err)?;
+    let a: web_sys::HtmlAnchorElement = doc
+        .create_element("a")
+        .map_err(err)?
+        .dyn_into()
+        .map_err(|_| "not an anchor")?;
+    a.set_href(&url);
+    a.set_download(name);
+    a.click();
+    // the download has started from the URL; release it once it is read
+    let cb = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    if let Some(w) = web_sys::window() {
+        let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(cb.unchecked_ref(), 60_000);
+    }
+    Ok(())
+}
+
 #[wasm_bindgen(start)]
 pub fn start() {
     gpui_platform::web_init();

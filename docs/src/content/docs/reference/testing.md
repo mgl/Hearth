@@ -12,6 +12,7 @@ requests and weekly ([mutants.yml](https://github.com/mgl/hearth/blob/main/.gith
 | Unit | Every crate, next to the code | `cargo test --workspace` |
 | End to end, native | A real relay and real clients over local QUIC and TLS/TCP | `crates/client/tests/` |
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
+| Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
 | Regression | Wire format goldens, cryptographic known answers | `crates/proto/tests/`, `crates/crypto/tests/` |
 | Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates |
 | Mutation | Every surviving mutant is a missing test | `cargo mutants` |
@@ -36,6 +37,11 @@ QUIC, and covers:
 - a 1:1 call with end-to-end encrypted media, and a three-way group call;
 - that a member removed from a group can no longer decrypt.
 
+`crates/client/tests/files.rs` covers files: a multi-chunk file and an image
+in a 1:1 conversation, a 1 MB file in a group, a relay restart (stored blobs
+survive), a client restart (the file opens from the local cache with the
+relay down), and the size limit.
+
 `crates/client/tests/tcp_fallback.rs` puts the clients behind a forwarder
 that passes only TCP. They must switch to TLS/TCP within 5 s (about 1.5 s in
 practice), then exchange a message and hold a call with media both ways.
@@ -45,6 +51,8 @@ practice), then exchange a message and hold a call with media both ways.
 Chromium through Playwright (`scripts/web-e2e.cjs`):
 
 - profile creation, adding a contact, messages both ways, reload;
+- an image from the native peer shown inline, and a file sent with the
+  attach button, downloaded and checked by the peer;
 - a second tab on the same profile is refused;
 - a voice call with the native peer;
 - the settings dialog, device switching, and a simulated unplug and replug
@@ -59,6 +67,29 @@ pnpm exec playwright install --with-deps chromium
 scripts/build-web.sh --dev
 scripts/web-e2e.sh
 ```
+
+## Leaks
+
+A client that starts and stops must give back everything it took.
+
+- `crates/client/tests/lifecycle.rs` (Linux) starts and stops a client 25
+  times against a real relay, exchanging a message in each life, and counts
+  open file descriptors (`/proc/self/fd`), threads (`/proc/self/task`) and
+  tokio tasks. Twenty lives run on a shared runtime, as in the browser
+  worker; five use `start()`, the desktop's runtime per client. None of the
+  counts may grow.
+- `crates/client/tests/heap.rs` counts live heap bytes with a global
+  allocator. Ten more sessions, or 300 more messages, may not grow the heap
+  by more than 64 KiB, and after each session the relay must hold no
+  message: every delivered message has been acknowledged before the client
+  closed.
+- `crates/client/tests/lifecycle.rs` also checks that `ClientHandle::stop`,
+  which the desktop app calls when it quits, returns only once the last
+  change is saved.
+- `crates/server/tests/shutdown.rs` restarts a relay 20 times on the same
+  port: once `shutdown` returns, its UDP and TCP sockets are closed and so
+  are its connections. `tcp_fallback.rs` checks that clients over TLS/TCP
+  learn of the shutdown at once.
 
 ## Regression
 

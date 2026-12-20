@@ -43,10 +43,17 @@ relay:
     # Host names browsers use to reach the relay.
     hostNames: []
 
+  # End-to-end encrypted files, stored as opaque blobs in the data volume.
+  blobs:
+    maxFileMb: 100        # largest file
+    storageGb: 10         # all files together; keep it below persistence.size
+    dailyMbPerIdentity: 1024
+    retentionDays: 30
+
   persistence:
-    # TLS identity (desktop clients pin it) and offline message queues.
+    # TLS identity (desktop clients pin it), offline message queues and files.
     enabled: true
-    size: 1Gi
+    size: 12Gi
     storageClassName: ""
     accessModes: [ReadWriteOnce]
 

@@ -22,6 +22,8 @@
 ## Features
 
 - **Direct messages and group channels**, several text channels per group
+- **Files and images** up to 100 MB, end-to-end encrypted, with inline image
+  previews, drag and drop, and resumable transfers
 - **Voice calls**: 1:1 (ring, accept, decline) and persistent group voice rooms
 - **No sign-up**: your identity is an Ed25519 key pair generated on your device,
   shared as a base58 ID
@@ -30,7 +32,7 @@
   calls. The relay only sees ciphertext ([security model](https://mgl.github.io/hearth/reference/security/))
 - **Studio-grade voice**: Opus 1.6 with neural redundancy (DRED) and neural
   enhancement (OSCE), WebRTC's AEC3 echo canceller, DeepFilterNet3 neural noise
-  suppression, adaptive bitrate from 12 to 48 kb/s ([voice](https://mgl.github.io/hearth/reference/voice/))
+  suppression, adaptive bitrate from 6 to 48 kb/s ([voice](https://mgl.github.io/hearth/reference/voice/))
 - **Built for bad networks**: loss recovery, congestion control that keeps
   latency low on saturated uplinks and downlinks, and a TLS/TCP fallback when
   UDP is blocked ([resilience](https://mgl.github.io/hearth/reference/voice/#resilience))
@@ -43,6 +45,12 @@ Supported platforms: **Windows 11**, **macOS 27** (Apple Silicon), **current
 Linux on Wayland** (no X11), and **recent Chromium** for the browser build.
 
 ## Get started
+
+New here? [Why Hearth](https://mgl.github.io/hearth/why/) explains what it is
+for, and the [quick start](https://mgl.github.io/hearth/guides/quick-start/)
+runs a relay and two apps on one computer in five minutes. Then the
+[user guide](https://mgl.github.io/hearth/guides/user-guide/) and
+[deploying a relay](https://mgl.github.io/hearth/guides/deploy/).
 
 ### Desktop app
 
@@ -165,11 +173,11 @@ Contributing, tests and the release process: [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Status and limits
 
 Hearth is young. Read [known limits](https://mgl.github.io/hearth/reference/security/#known-limits) before
-relying on it: the relay sees metadata (who talks to whom), one identity is one
-device, and the cryptography has not been independently audited. Report
+relying on it: the relay sees metadata (which connection writes to whom, while
+it runs), one identity is one device, and the cryptography has not been independently audited. Report
 vulnerabilities privately: [SECURITY.md](SECURITY.md). Next on the
-[roadmap](ROADMAP.md): files and images in chat, less metadata for the relay,
-several relays, then video calls and screen sharing.
+[roadmap](ROADMAP.md): less metadata for the relay, several relays, then video
+calls and screen sharing.
 
 ## License
 

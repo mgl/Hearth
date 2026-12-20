@@ -6,10 +6,68 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Sealed envelopes: every message the relay carries is sealed again, a
+  direct message to the recipient's X25519 identity key and a group message
+  under a key derived from the group secret. The relay no longer sees the
+  ratchet and X3DH headers, the group id, the group sender or the chain
+  counters, and cannot tell a direct message from a group message. It no
+  longer names the sender of a delivered message nor keeps it in its queues.
+  Protocol version 2; profiles and relay state of earlier versions are not
+  read.
+- A group's secret changes when a member leaves or is removed, so the
+  member who left can no longer open the group's envelopes or find its voice
+  room; members in the voice channel move to the new room.
+
 ### Added
 
+- Voice: a lifeline below 12 kb/s, down to 6 kb/s of narrowband speech in
+  120 ms packets (12.3 kb/s on the wire), so a call holds on a 16 kb/s
+  uplink. A long queue still drops to 12 kb/s in 60 ms packets at once; the
+  lifeline is only reached when the queue keeps growing there or the
+  bottleneck is measured that narrow.
 - Documentation site at https://mgl.github.io/hearth/, built with Starlight
   from `docs/` and published to GitHub Pages.
+- Files and images in direct messages and group channels, end-to-end
+  encrypted: sealed in 64 KiB AES-256-GCM chunks under a per-file key and
+  stored on the relay as opaque blobs. Up to 100 MB per file, resumable
+  uploads and downloads, inline previews for images, drag and drop on the
+  desktop, and a sealed local cache.
+- Relay: blob storage on disk with limits on file size, total storage, daily
+  uploads per identity and bytes per second, and a retention period
+  (`--blob-max-mb`, `--blob-storage-gb`, `--blob-daily-mb`,
+  `--blob-ttl-days`). New metrics for blob traffic and storage.
+
+### Fixed
+
+- Connecting over a narrow link (16 kb/s): the deadline of a connection
+  attempt doubles after each attempt that runs out of time (8, 16, then
+  32 s), instead of giving up after 8 s every time while the abandoned
+  attempts' packets still fill the link.
+- Browser: the attach button opened the file picker from a task run after
+  the click. On a busy page the browser could refuse it, as no longer in
+  response to the user. The picker now opens during the click.
+- Clients acknowledge the last messages they receive before they close.
+  Those acknowledgements were lost when the connection closed right after
+  them, so the relay kept the messages and delivered them again at every
+  start.
+- Desktop: a client stopped with `start()` kept its runtime, four threads
+  and its sockets until the app quit.
+- Relay: shutting down returned before the UDP and TCP sockets were closed,
+  so a relay restarted in place could fail to bind its port or start
+  without its TLS/TCP fallback, and TLS/TCP connections stayed open after
+  the shutdown. They are now closed, and the port is free once `shutdown`
+  returns.
+- Desktop: quitting waited 200 ms at most for the final save (GPUI's limit
+  for quit handlers), so the last changes could be lost, and an app opened
+  again at once found its profile still in use. Quitting now waits until
+  the client has saved and closed, 3 s at most.
+- Desktop: identity keys that are not valid Ed25519 points are rejected, as
+  in the browser.
+- Voice: a lost frame an odd number of frames before the next packet (a
+  single loss, the first of three...) was concealed instead of rebuilt from
+  Deep Redundancy, which is decoded in 40 ms chunks.
 
 ### Changed
 

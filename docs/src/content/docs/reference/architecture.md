@@ -81,11 +81,33 @@ one receives `Replaced`.
    Ed25519 signing key per group, sent to the other members over the pairwise
    sessions. The keys rotate whenever membership changes, so a removed member
    cannot read later messages.
-4. A `Send` carries one opaque payload to up to 256 recipients. The relay
+4. The client seals the result ([sealed envelopes](../security/#sealed-envelopes)):
+   a direct message to the recipient's X25519 identity key, a group message
+   under a key derived from the group secret. The relay sees neither the
+   headers nor, in what it stores or delivers, the sender.
+5. A `Send` carries one opaque payload to up to 256 recipients. The relay
    delivers it at once to connected recipients, or queues it for offline
    ones. A recipient acknowledges with `Ack`, and only then does the relay
    drop it. The relay snapshots its queues and prekeys to disk and restores
    them when it restarts.
+
+### Files
+
+1. The sender draws a random key and seals the file in 64 KiB chunks
+   (`crypto::file`).
+2. `BlobCreate` reserves a blob of the sealed size and returns its random id.
+   `BlobPut` uploads chunks strictly in order, up to 8 in flight; an upload
+   resumes after a reconnection at the first chunk the relay has not
+   acknowledged, and starts over if the relay forgot it.
+3. Once the relay holds every chunk, the sender sends a `File` message
+   (direct or group) with the blob id, the key and what the UI shows.
+4. A recipient fetches it on demand with `BlobGet`, also 8 chunks in flight,
+   and opens each chunk as it arrives. The relay sends file data on a
+   separate bulk queue, so messages and call signalling never wait behind it.
+
+Images up to 16 MiB are fetched automatically and shown inline. The desktop
+keeps sent and opened files, sealed, in `files/` next to the state (2 GiB at
+most); both platforms keep recent ones in memory.
 
 ### Calls
 
@@ -103,8 +125,8 @@ clients, and at most 32 members.
   receivers use to measure jitter.
 - **Rate control.** Congestion shows up as rising delay before any loss, so
   clients and relay watch the round-trip time against the path's minimum.
-  Each sender adapts its uplink from 12 to 48 kb/s, and moves to 40 and
-  60 ms packets below a few tens of kb/s to save header overhead. Each
+  Each sender adapts its uplink from 6 to 48 kb/s, and moves to 40, 60 and
+  120 ms packets below a few tens of kb/s to save header overhead. Each
   member also measures its downlink from the relay's timestamps and reports
   it (`DownlinkBudget`). The relay then caps the senders (`RateCap`), so a
   listener on a slow link is protected too. Details in [Voice](../voice/).
@@ -119,6 +141,9 @@ clients, and at most 32 members.
   queue depth, room size. Every rejection is counted in a metric.
 - State: prekeys and offline queues are snapshotted to the data directory.
   Everything stored is public key material or end-to-end ciphertext.
+- Blobs (files) live in `blobs/` in the data directory, or in memory without
+  one. Limits: size per file, total storage, uploads per identity per day,
+  bytes per second per connection, and a retention period.
 - Telemetry: OpenTelemetry metrics and traces over OTLP (`otel` feature),
   with aggregate counts only. No identity, room, address or per-user size is
   ever a label. See [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md).
