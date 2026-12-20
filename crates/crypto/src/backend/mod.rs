@@ -21,9 +21,7 @@ mod cross {
     use super::{aws, rc};
 
     fn rnd<const N: usize>() -> [u8; N] {
-        let mut b = [0u8; N];
-        rc::fill_random(&mut b);
-        b
+        rc::random()
     }
 
     #[test]
@@ -96,13 +94,10 @@ mod cross {
 
     #[test]
     fn random_bytes_are_random() {
-        let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
-        rc::fill_random(&mut a);
-        rc::fill_random(&mut b);
+        let (a, b) = (rc::random::<32>(), rc::random::<32>());
         assert_ne!(a, [0; 32]);
         assert_ne!(a, b);
-        aws::fill_random(&mut a);
-        aws::fill_random(&mut b);
+        let (a, b) = (aws::random::<32>(), aws::random::<32>());
         assert_ne!(a, [0; 32]);
         assert_ne!(a, b);
         assert_ne!(rnd::<16>(), rnd::<16>());

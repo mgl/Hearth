@@ -58,7 +58,9 @@ docker run -d --name hearth-relay -p 7443:7443/udp -p 7443:7443/tcp \
 ```
 
 The relay speaks QUIC and WebTransport on UDP 7443, with a TLS/TCP fallback on
-TCP 7443. The image is distroless and runs as non-root.
+TCP 7443. The image is distroless and runs as non-root. Ports, storage,
+certificates, limits and upgrades are covered in
+[Deploy a relay](../deploy/).
 
 For Kubernetes, use the Helm chart:
 

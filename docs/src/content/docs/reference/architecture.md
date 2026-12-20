@@ -81,7 +81,11 @@ one receives `Replaced`.
    Ed25519 signing key per group, sent to the other members over the pairwise
    sessions. The keys rotate whenever membership changes, so a removed member
    cannot read later messages.
-4. A `Send` carries one opaque payload to up to 256 recipients. The relay
+4. The client seals the result ([sealed envelopes](../security/#sealed-envelopes)):
+   a direct message to the recipient's X25519 identity key, a group message
+   under a key derived from the group secret. The relay sees neither the
+   headers nor, in what it stores or delivers, the sender.
+5. A `Send` carries one opaque payload to up to 256 recipients. The relay
    delivers it at once to connected recipients, or queues it for offline
    ones. A recipient acknowledges with `Ack`, and only then does the relay
    drop it. The relay snapshots its queues and prekeys to disk and restores
