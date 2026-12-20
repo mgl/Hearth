@@ -10,6 +10,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Documentation site at https://mgl.github.io/hearth/, built with Starlight
   from `docs/` and published to GitHub Pages.
+- Test coverage in CI: lines, functions and regions per crate in the job
+  summary, an `lcov.info` artifact, and a floor per crate
+  (`perf/coverage.json`) that fails the job when coverage drops.
+- The performance report compares every metric with the latest successful
+  run on `main`, and flags one more than 25 % worse.
 
 ### Fixed
 
