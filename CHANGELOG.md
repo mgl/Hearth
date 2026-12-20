@@ -22,6 +22,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Voice: a lifeline below 12 kb/s, down to 6 kb/s of narrowband speech in
+  120 ms packets (12.3 kb/s on the wire), so a call holds on a 16 kb/s
+  uplink. A long queue still drops to 12 kb/s in 60 ms packets at once; the
+  lifeline is only reached when the queue keeps growing there or the
+  bottleneck is measured that narrow.
 - Documentation site at https://mgl.github.io/hearth/, built with Starlight
   from `docs/` and published to GitHub Pages.
 - Files and images in direct messages and group channels, end-to-end
