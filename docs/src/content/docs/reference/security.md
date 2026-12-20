@@ -48,6 +48,10 @@ above, so the relay never sees their headers:
   are inside. An 8-byte keyed hint, different for every envelope, lets a
   member find the group without trying each key; the relay cannot link two
   envelopes of the same group by it.
+  When a member leaves or is removed, the administrator draws a new group
+  secret, which the member who left does not get: it can open neither the
+  group's later envelopes nor find its new voice room. Members keep the last
+  two secrets to open envelopes sent before they heard of the change.
 - Both look like random bytes: the relay cannot tell a direct message from a
   group message, except by the number of recipients.
 - The relay does not tell a recipient who sent a message, and does not keep
@@ -104,9 +108,6 @@ address or per-user message size is ever an attribute.
   who shares a voice room (without being able to tie it to a group). Sending
   over an anonymous connection with delivery tokens, so the relay no longer
   learns the sender, is the next step. See [sealed envelopes](#sealed-envelopes).
-- A removed group member still holds the group secret, so with the relay's
-  help it could open the envelopes of the group (not the messages, whose
-  keys rotate): it would see who sends and the chain counters.
 - For files, the relay also sees each blob's **size** (rounded up to 16 bytes
   per 64 KiB chunk), who uploaded it, who downloads it and when. Anyone who
   learns a blob id can download the ciphertext, but not open it without the

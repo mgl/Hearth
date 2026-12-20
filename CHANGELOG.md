@@ -16,6 +16,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   longer names the sender of a delivered message nor keeps it in its queues.
   Protocol version 2; profiles and relay state of earlier versions are not
   read.
+- A group's secret changes when a member leaves or is removed, so the
+  member who left can no longer open the group's envelopes or find its voice
+  room; members in the voice channel move to the new room.
 
 ### Added
 
