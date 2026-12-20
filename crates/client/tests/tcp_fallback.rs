@@ -137,4 +137,24 @@ async fn falls_back_to_tcp_when_udp_is_blocked() {
         matches!(e, Event::Call(None)).then_some(())
     })
     .await;
+
+    // the relay shuts down: it closes the TCP connections as it does QUIC
+    // ones, and the clients know at once
+    let t = std::time::Instant::now();
+    server.shutdown().await;
+    for h in [&a, &b] {
+        wait(h, "disconnection", |e| {
+            matches!(
+                e,
+                Event::Connection(ConnState::Connecting { .. } | ConnState::Offline { .. })
+            )
+            .then_some(())
+        })
+        .await;
+    }
+    assert!(
+        t.elapsed() < Duration::from_secs(3),
+        "the clients learned of the shutdown after {:?}",
+        t.elapsed()
+    );
 }

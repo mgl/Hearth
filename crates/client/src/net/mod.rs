@@ -76,6 +76,11 @@ impl<S: Link> LiveSession for S {
     }
 }
 
+/// The time of the last ping, which says the client is leaving.
+const BYE: u64 = u64::MAX;
+/// How long a shutdown waits for the relay's answer to it.
+const BYE_TIMEOUT: Duration = Duration::from_secs(1);
+
 #[derive(Default)]
 pub struct Net {
     out: Mutex<Option<mpsc::UnboundedSender<ClientMsg>>>,
@@ -83,6 +88,8 @@ pub struct Net {
     pending: Mutex<HashMap<u32, oneshot::Sender<ServerMsg>>>,
     wake: tokio::sync::Notify,
     stopped: std::sync::atomic::AtomicBool,
+    /// The relay answered the last ping of a shutdown ([`BYE`]).
+    bye: tokio::sync::Notify,
     /// Latest browser certificate hashes pushed by the relay.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     web_pins: Mutex<Vec<[u8; 32]>>,
@@ -143,9 +150,17 @@ impl Net {
     }
 
     /// Stop the supervisor for good and close the live connection.
-    pub fn shutdown(&self) {
+    /// Close the connection once the relay has handled what we sent (the
+    /// last acknowledgements above all, or the messages would come again):
+    /// it handles a connection's frames in order, so its answer to a last
+    /// ping means everything before it was handled. Waits at most
+    /// [`BYE_TIMEOUT`].
+    pub async fn shutdown(&self) {
         self.stopped
             .store(true, std::sync::atomic::Ordering::Release);
+        if self.send(ClientMsg::Ping { t: BYE }) {
+            let _ = rt::timeout(BYE_TIMEOUT, self.bye.notified()).await;
+        }
         if let Some(c) = self.live.read().as_ref() {
             c.close(0, "shutdown");
         }
@@ -343,6 +358,7 @@ async fn drive<S: Link>(
     let reason = loop {
         match read_msg::<_, ServerMsg>(&mut recv, &mut scratch).await {
             Ok(Some(m)) => match m {
+                ServerMsg::Pong { t: BYE } => net.bye.notify_one(),
                 ServerMsg::Pong { t } => {
                     let rtt = now_millis().saturating_sub(t).max(1) as u32;
                     net.ping_rtt_ms
