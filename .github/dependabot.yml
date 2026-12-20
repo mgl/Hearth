@@ -40,6 +40,15 @@ updates:
     cooldown:
       default-days: 3
 
+  # hooks of .pre-commit-config.yaml (run by prek), pinned by commit SHA;
+  # Dependabot updates the SHA and the `# frozen:` version comment
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+
   # base images of the relay and web images (distroless, pinned by digest)
   - package-ecosystem: docker
     directory: /
