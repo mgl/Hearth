@@ -135,7 +135,12 @@ The choice is saved with the profile, in a second extension block.
   minimum; in the browser, a ping per second on the control stream does.
   When the RTT exceeds its 30 s minimum by more than 100 ms, the send budget
   drops by 25 % (at most once per second, unless the queue still grows).
-  Beyond 400 ms it drops straight to the floor. After 2 calm seconds it rises
+  Beyond 400 ms it drops at once to 12 kb/s in 60 ms packets, still clear
+  wideband speech. It only goes lower (the lifeline, below) on evidence of a
+  narrow link: the queue still growing a second after the last decrease, or
+  a measured bottleneck rate that low. A long path whose RTT merely looks
+  like a queue, or a queue still draining, does not push it there. After 2
+  calm seconds it rises
   by 5 % per second, only while talking. A call starts at 24 kb/s and reaches
   48 kb/s in about 8 s if the path allows. The RTT minimum is also learned
   outside calls, so a call started on an already congested link sees the
@@ -145,10 +150,11 @@ The choice is saved with the profile, in a second extension block.
   separately (below) and subtracted. The budget counts everything that goes
   on the link: each datagram carries about 95 bytes of headers (media header
   and tag, QUIC, UDP/IP), 38 kb/s at one packet every 20 ms. Below 62 kb/s
-  packets therefore become 40 ms long, then 60 ms below 35 kb/s. The media
-  counter counts 20 ms frames, and the receiver places each packet on the
-  timeline whatever its length. The floor, 12 kb/s in 60 ms packets, fits in
-  25 kb/s on the link. Send queues are bounded in time: about 100 ms of audio
+  packets therefore become 40 ms long, 60 ms below 35 kb/s, and 120 ms below
+  23 kb/s. The media counter counts 20 ms frames, and the receiver places
+  each packet on the timeline whatever its length. The lifeline floor,
+  6 kb/s of narrowband speech in 120 ms packets, fits in 12.3 kb/s on the
+  link: a call holds on a 16 kb/s uplink (2G, a cell at its edge). Send queues are bounded in time: about 100 ms of audio
   in the client's QUIC queue, 150 ms per member on the relay, 100 ms in the
   browser's (`outgoingMaxAge` of WebTransport). Beyond that a packet is
   dropped (and rebuilt by the receiver) instead of waiting.

@@ -29,7 +29,7 @@ it never holds a key that would let it read anything.
 
 **Voice that holds up.** Calls use Opus with neural redundancy and
 enhancement, echo cancellation and neural noise suppression. The bitrate
-adapts from 12 to 48 kb/s to the network, and when a network blocks UDP,
+adapts from 6 to 48 kb/s to the network, and when a network blocks UDP,
 Hearth falls back to TLS over TCP on its own. See [voice](../reference/voice/).
 
 **Fast on every platform.** The interface is drawn on the GPU (Vulkan, Metal,

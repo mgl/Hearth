@@ -125,8 +125,8 @@ clients, and at most 32 members.
   receivers use to measure jitter.
 - **Rate control.** Congestion shows up as rising delay before any loss, so
   clients and relay watch the round-trip time against the path's minimum.
-  Each sender adapts its uplink from 12 to 48 kb/s, and moves to 40 and
-  60 ms packets below a few tens of kb/s to save header overhead. Each
+  Each sender adapts its uplink from 6 to 48 kb/s, and moves to 40, 60 and
+  120 ms packets below a few tens of kb/s to save header overhead. Each
   member also measures its downlink from the relay's timestamps and reports
   it (`DownlinkBudget`). The relay then caps the senders (`RateCap`), so a
   listener on a slow link is protected too. Details in [Voice](../voice/).

@@ -697,37 +697,39 @@ mod tests {
         assert!(covered >= 2 * FRAME as i32, "DRED covers {covered} samples");
     }
 
-    /// 60 ms packets at the floor bitrate, one of them lost: the counter
-    /// advances by three frames per packet, the receiver plays 20 ms at a
-    /// time and rebuilds the three missing frames.
+    /// Long packets, one of them lost: 60 ms at clear-speech rates and 120 ms
+    /// at the lifeline floor. The counter advances by the packet's frames,
+    /// the receiver plays 20 ms at a time and rebuilds the missing frames.
     #[test]
     fn long_packets_round_trip_with_loss() {
-        let (mut enc, _) = VoiceEncoder::new().unwrap();
-        enc.set_bitrate(MIN_BITRATE);
-        enc.set_packet_frames(3);
-        let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
-        let mut out = [0f32; FRAME];
-        let (mut counter, mut packets, mut heard) = (0u64, 0, 0f32);
-        for i in 0..150usize {
-            if let Some((p, n)) = enc.process(&tone(i * FRAME), true, 20).unwrap() {
-                assert_eq!(n, 3);
-                assert_eq!(codec::packet_frames(p), 3);
-                if packets != 20 {
-                    mixer.push(1, counter, p.to_vec());
+        for (frames, bitrate) in [(3, 12_000), (MAX_PACKET_FRAMES, MIN_BITRATE)] {
+            let (mut enc, _) = VoiceEncoder::new().unwrap();
+            enc.set_bitrate(bitrate);
+            enc.set_packet_frames(frames);
+            let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+            let mut out = [0f32; FRAME];
+            let (mut counter, mut packets, mut heard) = (0u64, 0, 0f32);
+            for i in 0..150usize {
+                if let Some((p, n)) = enc.process(&tone(i * FRAME), true, 20).unwrap() {
+                    assert_eq!(n, frames);
+                    assert_eq!(codec::packet_frames(p), frames);
+                    if packets != 10 {
+                        mixer.push(1, counter, p.to_vec());
+                    }
+                    packets += 1;
+                    counter += n as u64;
                 }
-                packets += 1;
-                counter += n as u64;
+                mixer.mix(&mut out, false);
+                if i > 20 {
+                    heard += rms(&out);
+                }
             }
-            mixer.mix(&mut out, false);
-            if i > 20 {
-                heard += rms(&out);
-            }
+            assert_eq!(packets, 150 / frames, "{frames} frames");
+            let r = mixer.recovered;
+            assert!(heard > 20.0, "{frames} frames: output too quiet: {heard}");
+            assert_eq!(r.fec + r.dred + r.concealed, frames as u64, "{r:?}");
+            assert_eq!(r.late, 0, "{r:?}");
         }
-        assert_eq!(packets, 50);
-        let r = mixer.recovered;
-        assert!(heard > 20.0, "mixed output too quiet: {heard}");
-        assert_eq!(r.fec + r.dred + r.concealed, 3, "{r:?}");
-        assert_eq!(r.late, 0, "{r:?}");
     }
 
     // ---- deterministic tests: the clock is injected ----

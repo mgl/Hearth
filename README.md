@@ -32,7 +32,7 @@
   calls. The relay only sees ciphertext ([security model](https://mgl.github.io/hearth/reference/security/))
 - **Studio-grade voice**: Opus 1.6 with neural redundancy (DRED) and neural
   enhancement (OSCE), WebRTC's AEC3 echo canceller, DeepFilterNet3 neural noise
-  suppression, adaptive bitrate from 12 to 48 kb/s ([voice](https://mgl.github.io/hearth/reference/voice/))
+  suppression, adaptive bitrate from 6 to 48 kb/s ([voice](https://mgl.github.io/hearth/reference/voice/))
 - **Built for bad networks**: loss recovery, congestion control that keeps
   latency low on saturated uplinks and downlinks, and a TLS/TCP fallback when
   UDP is blocked ([resilience](https://mgl.github.io/hearth/reference/voice/#resilience))
