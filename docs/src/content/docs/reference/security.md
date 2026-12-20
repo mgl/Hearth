@@ -1,4 +1,7 @@
-# Security model
+---
+title: Security model
+description: Protocol, threat model and known limits.
+---
 
 The relay is untrusted by design: it stores and forwards ciphertext, and a
 malicious relay can deny service but cannot read messages, listen to calls or
@@ -50,7 +53,7 @@ trusted channel.
 
 The relay's OpenTelemetry metrics are aggregate counts only: no identity, room,
 address or per-user message size is ever an attribute.
-[deploy/README.md](../deploy/README.md#observability) lists every metric.
+[deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md#observability) lists every metric.
 
 ## Known limits
 
@@ -70,4 +73,4 @@ address or per-user message size is ever an attribute.
   signals and a simulated room. In the browser, voice is tested end to end
   with Chromium's fake microphone and audio output.
 
-Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
+Report vulnerabilities as described in [SECURITY.md](https://github.com/mgl/hearth/blob/main/SECURITY.md).

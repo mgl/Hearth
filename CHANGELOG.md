@@ -6,6 +6,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Documentation site at https://mgl.github.io/hearth/, built with Starlight
+  from `docs/` and published to GitHub Pages.
+
 ### Changed
 
 - Dependencies updated to their latest versions, including new major versions
