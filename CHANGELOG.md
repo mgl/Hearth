@@ -36,6 +36,21 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Clients acknowledge the last messages they receive before they close.
+  Those acknowledgements were lost when the connection closed right after
+  them, so the relay kept the messages and delivered them again at every
+  start.
+- Desktop: a client stopped with `start()` kept its runtime, four threads
+  and its sockets until the app quit.
+- Relay: shutting down returned before the UDP and TCP sockets were closed,
+  so a relay restarted in place could fail to bind its port or start
+  without its TLS/TCP fallback, and TLS/TCP connections stayed open after
+  the shutdown. They are now closed, and the port is free once `shutdown`
+  returns.
+- Desktop: quitting waited 200 ms at most for the final save (GPUI's limit
+  for quit handlers), so the last changes could be lost, and an app opened
+  again at once found its profile still in use. Quitting now waits until
+  the client has saved and closed, 3 s at most.
 - Desktop: identity keys that are not valid Ed25519 points are rejected, as
   in the browser.
 - Voice: a lost frame an odd number of frames before the next packet (a

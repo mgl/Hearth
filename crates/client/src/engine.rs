@@ -240,7 +240,7 @@ impl Engine {
                 _ => break,
             }
         }
-        self.net.shutdown();
+        self.net.shutdown().await;
     }
 
     // ---------------------------------------------------------------- views

@@ -46,6 +46,12 @@ Linux on Wayland** (no X11), and **recent Chromium** for the browser build.
 
 ## Get started
 
+New here? [Why Hearth](https://mgl.github.io/hearth/why/) explains what it is
+for, and the [quick start](https://mgl.github.io/hearth/guides/quick-start/)
+runs a relay and two apps on one computer in five minutes. Then the
+[user guide](https://mgl.github.io/hearth/guides/user-guide/) and
+[deploying a relay](https://mgl.github.io/hearth/guides/deploy/).
+
 ### Desktop app
 
 Download the archive for your system from the
