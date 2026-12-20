@@ -31,7 +31,7 @@ fn rand_u64() -> u64 {
 
 fn start(server: &str, dir: PathBuf) -> Peer {
     let h = start_in_runtime(ClientConfig {
-        server: server.into(),
+        server: Some(server.into()),
         data_dir: dir.clone(),
         passphrase: None,
         audio: false,

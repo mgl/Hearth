@@ -84,6 +84,8 @@ const BYE_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub struct Net {
+    /// The relay to connect to; none until one is set.
+    target: Mutex<Option<NetConfig>>,
     out: Mutex<Option<mpsc::UnboundedSender<ClientMsg>>>,
     live: RwLock<Option<Box<dyn LiveSession>>>,
     pending: Mutex<HashMap<u32, oneshot::Sender<ServerMsg>>>,
@@ -197,12 +199,26 @@ impl Net {
         self.pending.lock().remove(&req);
     }
 
+    /// Connect to `relay` from now on, leaving the current one.
+    pub fn set_target(&self, relay: &crate::store::Relay, identity: Arc<Identity>) {
+        *self.target.lock() = Some(NetConfig {
+            server: relay.addr.clone(),
+            identity,
+            pins: relay.pins.clone(),
+        });
+        if let Some(c) = self.live.read().as_ref() {
+            c.close(0, "relay changed");
+        }
+        self.wake.notify_one();
+    }
+
     /// Skip the current backoff (e.g. user pressed "reconnect" / network came back).
     pub fn reconnect_now(&self) {
         self.wake.notify_one();
     }
 }
 
+#[derive(Clone)]
 pub struct NetConfig {
     pub server: String,
     pub identity: Arc<Identity>,
@@ -270,23 +286,33 @@ impl Deadline {
     }
 }
 
-pub fn spawn(
-    net: Arc<Net>,
-    cfg: NetConfig,
-    events: mpsc::UnboundedSender<NetEvent>,
-    dgram: DatagramSink,
-) {
+pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: DatagramSink) {
     rt::spawn(async move {
         #[cfg(not(target_arch = "wasm32"))]
-        let mut connector = native::Connector::new(&cfg);
+        type Connector = native::Connector;
         #[cfg(target_arch = "wasm32")]
-        let mut connector = web::Connector::new(net.clone());
+        type Connector = web::Connector;
+        let mut connector: Option<(String, Connector)> = None;
         let mut attempt: u32 = 0;
         let mut deadline = Deadline::default();
         loop {
             if net.is_stopped() {
                 return;
             }
+            let Some(cfg) = net.target.lock().clone() else {
+                net.wake.notified().await;
+                continue;
+            };
+            let connector = match &mut connector {
+                Some((server, c)) if *server == cfg.server => c,
+                slot => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let c = Connector::new(&cfg);
+                    #[cfg(target_arch = "wasm32")]
+                    let c = Connector::new(net.clone());
+                    &mut slot.insert((cfg.server.clone(), c)).1
+                }
+            };
             let _ = events.send(NetEvent::Connecting { attempt });
             let started = rt::Instant::now();
             let reason = match rt::timeout(deadline.get(), connector.connect(&cfg, &events)).await {

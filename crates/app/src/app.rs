@@ -174,6 +174,7 @@ enum Modal {
     },
     Settings {
         name: Entity<InputState>,
+        relay: Entity<InputState>,
         /// Edited copy, applied on save.
         voice: VoiceSettings,
         mic: Entity<DeviceSelect>,
@@ -239,6 +240,8 @@ pub struct HearthApp {
     me: IdentityKey,
     me_str: SharedString,
     display_name: String,
+    /// The relay's address, `None` until one is set.
+    relay: Option<String>,
     voice: VoiceSettings,
     devices: DeviceChoice,
     /// Devices last shown in the open settings dialog, to redraw its lists
@@ -462,6 +465,7 @@ impl HearthApp {
             me,
             client,
             display_name: String::new(),
+            relay: None,
             voice: VoiceSettings::default(),
             devices: DeviceChoice::default(),
             device_lists: None,
@@ -750,12 +754,14 @@ impl HearthApp {
                 }
                 self.voice = s.voice;
                 self.devices = s.devices;
-                if self.display_name.is_empty() {
+                self.relay = s.relay;
+                if self.display_name.is_empty() || self.relay.is_none() {
                     self.open_modal(ModalKind::Settings, window, cx);
                 }
             }
             Event::Connection(c) => self.conn = c,
             Event::Profile { display_name } => self.display_name = display_name,
+            Event::Relay(r) => self.relay = Some(r),
             Event::Contact(c) => {
                 let current = self.current == Some(ConvId::Direct(c.id));
                 let renamed = self
@@ -1067,6 +1073,8 @@ impl HearthApp {
             ModalKind::Settings => {
                 let name =
                     Self::text_input("Your name", Some(self.display_name.clone()), window, cx);
+                let relay =
+                    Self::text_input("relay.example.org:7443", self.relay.clone(), window, cx);
                 // the saved choice until the device list arrives
                 let select = |chosen: &Option<AudioDevice>, window: &mut Window, cx: &mut App| {
                     let chosen = chosen.clone();
@@ -1112,6 +1120,7 @@ impl HearthApp {
                 (
                     Modal::Settings {
                         name: name.clone(),
+                        relay,
                         voice: self.voice,
                         mic,
                         speakers,
@@ -1211,16 +1220,21 @@ impl HearthApp {
             }
             Modal::Settings {
                 name,
+                relay,
                 voice,
                 mic,
                 speakers,
             } => {
                 let n = name.read(cx).value().trim().to_string();
-                if n.is_empty() {
+                let r = relay.read(cx).value().trim().to_string();
+                if n.is_empty() || (r.is_empty() && self.relay.is_none()) {
                     false
                 } else {
                     if n != self.display_name {
                         self.client.send(Command::SetDisplayName(n));
+                    }
+                    if !r.is_empty() && self.relay.as_ref() != Some(&r) {
+                        self.client.send(Command::SetRelay(r));
                     }
                     if *voice != self.voice {
                         self.client.send(Command::SetVoiceSettings(*voice));
@@ -1388,12 +1402,18 @@ impl HearthApp {
             }
             Modal::Settings {
                 name,
+                relay,
                 voice,
                 mic,
                 speakers,
             } => {
-                let (name, voice, mic, speakers) =
-                    (name.clone(), *voice, mic.clone(), speakers.clone());
+                let (name, relay, voice, mic, speakers) = (
+                    name.clone(),
+                    relay.clone(),
+                    *voice,
+                    mic.clone(),
+                    speakers.clone(),
+                );
                 dialog
                     .title("Settings")
                     .child(
@@ -1404,6 +1424,20 @@ impl HearthApp {
                                     .gap_4()
                                     .child(section_title("Profile", p))
                                     .child(field("Display name", Input::new(&name), p))
+                                    // the browser uses the relay of the page it was served from
+                                    .when(cfg!(not(target_arch = "wasm32")), |d| {
+                                        d.child(field(
+                                            "Relay",
+                                            v_flex().gap_1().child(Input::new(&relay)).child(
+                                                div().text_xs().text_color(p.muted_fg).child(
+                                                    "The server that carries your encrypted messages and calls. \
+                                                     Use the same one as your contacts: ask the friend who invited \
+                                                     you, or run your own.",
+                                                ),
+                                            ),
+                                            p,
+                                        ))
+                                    })
                                     .child(field(
                                         "Your ID",
                                         h_flex().gap_2().child(mono_box(self.me_str.clone(), p).flex_1().min_w_0()).child(
@@ -2098,6 +2132,9 @@ impl HearthApp {
             // UDP blocked: it works, but say why calls may lag
             ConnState::Connected { rtt_ms, tcp: true } => {
                 (p.success, format!("Online · {rtt_ms} ms · TCP"))
+            }
+            ConnState::Connecting { .. } if self.relay.is_none() => {
+                (p.warning, "No relay set".to_string())
             }
             ConnState::Connecting { .. } => (p.warning, "Connecting…".to_string()),
             ConnState::Offline { retry_in_ms, .. } => (

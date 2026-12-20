@@ -127,6 +127,14 @@ pub struct PendingSealed {
     pub payload: Vec<u8>,
 }
 
+/// The relay a profile uses, and the certificate hashes it accepts from it:
+/// given with the address, or else learned on first use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relay {
+    pub addr: String,
+    pub pins: Vec<[u8; 32]>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct State {
     pub identity: IdentitySecret,
@@ -144,7 +152,7 @@ pub struct State {
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
     pub pending_group: VecDeque<PendingGroup>,
     pub pending_sealed: VecDeque<PendingSealed>,
-    pub server_pins: HashMap<String, [u8; 32]>,
+    pub relay: Option<Relay>,
     pub seen: VecDeque<MsgId>,
     #[serde(skip)]
     pub seen_set: HashSet<MsgId>,
@@ -325,7 +333,7 @@ impl State {
             pending_plain: HashMap::new(),
             pending_group: VecDeque::new(),
             pending_sealed: VecDeque::new(),
-            server_pins: HashMap::new(),
+            relay: None,
             seen: VecDeque::new(),
             seen_set: HashSet::new(),
             next_req: 1,
@@ -397,29 +405,16 @@ impl State {
         }
     }
 
-    /// Certificate pins remembered for a relay. Stored as `server`,
-    /// `server#1`, `server#2`... entries so the state format stays unchanged.
-    pub fn pins(&self, server: &str) -> Vec<[u8; 32]> {
-        let mut v: Vec<[u8; 32]> = self.server_pins.get(server).copied().into_iter().collect();
-        if !v.is_empty() {
-            v.extend((1..8).map_while(|i| self.server_pins.get(&format!("{server}#{i}")).copied()));
+    /// Use the relay at `addr`: `host:port`, optionally followed by
+    /// `#<sha256 hex>[,<sha256 hex>...]` to pin its certificate. The same
+    /// relay keeps the pins learned on first use unless new ones are given.
+    pub fn use_relay(&mut self, addr: &str) -> anyhow::Result<&Relay> {
+        let (addr, pins) = crate::net::parse_server(addr)?;
+        match &mut self.relay {
+            Some(r) if r.addr == addr && pins.is_empty() => {}
+            r => *r = Some(Relay { addr, pins }),
         }
-        v
-    }
-
-    pub fn set_pins(&mut self, server: &str, pins: &[[u8; 32]]) {
-        self.server_pins.remove(server);
-        for i in 1..8 {
-            self.server_pins.remove(&format!("{server}#{i}"));
-        }
-        for (i, p) in pins.iter().take(8).enumerate() {
-            let k = if i == 0 {
-                server.to_string()
-            } else {
-                format!("{server}#{i}")
-            };
-            self.server_pins.insert(k, *p);
-        }
+        Ok(self.relay.as_ref().expect("just set"))
     }
 
     /// A request id. They stay below 2^31: transfers use the upper half.
@@ -1031,13 +1026,16 @@ mod tests {
     }
 
     #[test]
-    fn pins_roundtrip() {
+    fn a_relay_keeps_its_pins_unless_given_new_ones() {
         let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
-        assert!(st.pins("a:1").is_empty());
-        st.set_pins("a:1", &[[1; 32], [2; 32]]);
-        assert_eq!(st.pins("a:1"), vec![[1; 32], [2; 32]]);
-        st.set_pins("a:1", &[[3; 32]]);
-        assert_eq!(st.pins("a:1"), vec![[3; 32]]);
+        assert!(st.use_relay("").is_err());
+        let pin = "01".repeat(32);
+        assert_eq!(st.use_relay(&format!("a:1#{pin}")).unwrap().pins, [[1; 32]]);
+        assert_eq!(st.use_relay(" a:1 ").unwrap().pins, [[1; 32]]);
+        let r = st.use_relay(&format!("a:1#{}", "02".repeat(32))).unwrap();
+        assert_eq!(r.pins, [[2; 32]]);
+        let r = st.use_relay("b:2").unwrap();
+        assert_eq!((r.addr.as_str(), r.pins.len()), ("b:2", 0));
     }
 
     #[test]

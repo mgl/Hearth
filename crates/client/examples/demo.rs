@@ -7,7 +7,7 @@ use std::time::Duration;
 
 fn cfg(server: &str, dir: std::path::PathBuf) -> ClientConfig {
     ClientConfig {
-        server: server.into(),
+        server: Some(server.into()),
         data_dir: dir,
         passphrase: None,
         audio: false,

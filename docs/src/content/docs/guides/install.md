@@ -18,7 +18,9 @@ Download the archive for your system from the
   `PREFIX` for another place). Needs Wayland, PipeWire or ALSA, and Vulkan.
 - **Windows**: unzip and run `hearth.exe`.
 
-Start it with the address of a relay:
+The first time it starts, it asks for your name and the address of a relay
+(the same one as your contacts), and saves them. An address given on the
+command line replaces the saved one:
 
 ```bash
 hearth relay.example.org:7443
@@ -31,7 +33,7 @@ SHA-256 hash: `host:port#<sha256>`.
 
 | Variable | Meaning |
 |---|---|
-| `HEARTH_SERVER` | relay address (instead of the argument) |
+| `HEARTH_SERVER` | relay address (as the argument; replaces the saved one) |
 | `HEARTH_DATA` | profile folder |
 | `HEARTH_PASSPHRASE` | passphrase for the encrypted state (Argon2id) |
 | `HEARTH_NO_AUDIO` | no audio devices |

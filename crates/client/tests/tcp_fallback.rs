@@ -16,7 +16,7 @@ fn tmp() -> PathBuf {
 
 fn start(server: &str) -> ClientHandle {
     start_in_runtime(ClientConfig {
-        server: server.into(),
+        server: Some(server.into()),
         data_dir: tmp(),
         passphrase: None,
         audio: false,

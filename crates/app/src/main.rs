@@ -14,10 +14,11 @@ fn main() {
                 .unwrap_or_else(|_| "warn,hearth=info".into()),
         )
         .init();
+    // a relay given here replaces the one saved in the profile; without
+    // either, the app asks for one
     let server = std::env::args()
         .nth(1)
-        .or_else(|| std::env::var("HEARTH_SERVER").ok())
-        .unwrap_or_else(|| "127.0.0.1:7443".into());
+        .or_else(|| std::env::var("HEARTH_SERVER").ok());
     let cfg = ClientConfig {
         server,
         data_dir: std::env::var_os("HEARTH_DATA")

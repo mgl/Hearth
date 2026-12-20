@@ -8,8 +8,14 @@ Shortcuts below use <kbd>Ctrl</kbd>; on macOS, use <kbd>Cmd</kbd> instead.
 ## Your profile
 
 The first time Hearth starts, it creates your identity on this device and
-asks for your name. Your name is only sent to your contacts, encrypted, and
-you can change it in the settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
+asks for your name and a relay. Your name is only sent to your contacts,
+encrypted, and you can change it in the settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
+
+The **relay** is the server that carries your encrypted messages and calls:
+`host:port`, for example `relay.example.org:7443`. You and your contacts must
+use the same one, so ask the friend who invited you, or
+[run your own](../deploy/). Change it in the settings; the browser version
+uses the relay of the page it was opened from.
 
 Your **ID** is how people reach you: a base58 string derived from your public
 key. Click **Copy my ID**, next to your name at the bottom left, and send it

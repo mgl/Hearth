@@ -98,7 +98,6 @@ pub struct Engine {
     pub events: async_channel::Sender<Event>,
     pub internal_tx: mpsc::UnboundedSender<Internal>,
     pub audio_enabled: bool,
-    pub server_key: String,
     dirty: bool,
     /// An asynchronous save is in flight; `acks_after_save` waits for it.
     saving: bool,
@@ -147,7 +146,6 @@ impl Engine {
         events: async_channel::Sender<Event>,
         internal_tx: mpsc::UnboundedSender<Internal>,
         audio_enabled: bool,
-        server_key: String,
     ) -> Self {
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
         let files_dir = storage.files_dir();
@@ -171,7 +169,6 @@ impl Engine {
             events,
             internal_tx,
             audio_enabled,
-            server_key,
             dirty: false,
             saving: false,
             acks_after_save: Vec::new(),
@@ -278,6 +275,7 @@ impl Engine {
         Snapshot {
             me: self.me(),
             display_name: self.st.display_name.clone(),
+            relay: self.st.relay.as_ref().map(|r| r.addr.clone()),
             voice: self.st.voice,
             devices: self.st.devices.clone(),
             contacts: self
@@ -447,8 +445,8 @@ impl Engine {
                 tcp: self.over_tcp,
             })),
             NetEvent::Pins(pins) => {
-                if self.st.pins(&self.server_key) != pins {
-                    self.st.set_pins(&self.server_key, &pins);
+                if let Some(r) = self.st.relay.as_mut().filter(|r| r.pins != pins) {
+                    r.pins = pins;
                     self.dirty = true;
                 }
             }
@@ -1010,6 +1008,15 @@ impl Engine {
     fn command(&mut self, c: Command) {
         let me = self.me();
         match c {
+            Command::SetRelay(addr) => match self.st.use_relay(&addr) {
+                Ok(r) => {
+                    let addr = r.addr.clone();
+                    self.net.set_target(r, self.id.clone());
+                    self.dirty = true;
+                    self.emit(Event::Relay(addr));
+                }
+                Err(e) => self.emit(Event::Error(format!("relay: {e:#}"))),
+            },
             Command::SetDisplayName(n) => {
                 let n = clean(&n, 48, false);
                 self.st.display_name = n.clone();

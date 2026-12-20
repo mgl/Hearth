@@ -68,7 +68,7 @@ async fn connected(h: &ClientHandle) {
 #[cfg(target_os = "linux")]
 async fn life(addr: &str, dir: &Path, peer: &ClientHandle, i: usize) {
     let h = start_in_runtime(ClientConfig {
-        server: addr.into(),
+        server: Some(addr.into()),
         data_dir: dir.to_path_buf(),
         passphrase: None,
         audio: false,
@@ -124,7 +124,7 @@ async fn give_back() {
     let addr = server.addr.to_string();
     let peer_dir = tmp("peer");
     let peer = start_in_runtime(ClientConfig {
-        server: addr.clone(),
+        server: Some(addr.clone()),
         data_dir: peer_dir.clone(),
         passphrase: None,
         audio: false,
@@ -156,7 +156,7 @@ async fn give_back() {
     let before = (fds(), threads());
     for i in 23..28 {
         let h = start(ClientConfig {
-            server: addr.clone(),
+            server: Some(addr.clone()),
             data_dir: dir.clone(),
             passphrase: None,
             audio: false,
@@ -208,7 +208,7 @@ async fn stop_returns_once_the_state_is_saved() {
     .await
     .unwrap();
     let cfg = ClientConfig {
-        server: server.addr.to_string(),
+        server: Some(server.addr.to_string()),
         data_dir: tmp("stop"),
         passphrase: None,
         audio: false,

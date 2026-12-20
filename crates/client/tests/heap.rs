@@ -65,7 +65,7 @@ fn tmp(what: &str) -> PathBuf {
 
 fn client(addr: &str, dir: &Path) -> ClientHandle {
     start_in_runtime(ClientConfig {
-        server: addr.into(),
+        server: Some(addr.into()),
         data_dir: dir.to_path_buf(),
         passphrase: None,
         audio: false,
