@@ -34,8 +34,10 @@ const { chromium } = require('playwright');
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const voiceLog = [];
+  const pageLog = [];
   page.on('console', (m) => {
     const t = m.text();
+    pageLog.push(`${m.type()}: ${t}`);
     if (/panicked|\[ERROR\]/.test(t)) errors.push(t);
     if (/voice: |audio: |voice worker/.test(t)) voiceLog.push(t);
   });
@@ -63,10 +65,29 @@ const { chromium } = require('playwright');
   let fnv = 0xcbf29ce484222325n;
   for (const b of file) fnv = ((fnv ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;
   require('fs').writeFileSync(`${out}/file.expected`, `${file.length} bytes, fnv ${fnv.toString(16).padStart(16, '0')}\n`);
-  const [chooser] = await Promise.all([
-    page.waitForEvent('filechooser', { timeout: 10000 }),
-    page.mouse.click(318, 716), // paperclip, left of the composer
-  ]);
+  // Paperclip, left of the composer. Hover it first, as a person would, so
+  // that GPUI has painted a frame with the pointer over it. A click can still
+  // be lost on a loaded runner (the peer's picture lands and the chat is laid
+  // out again between press and release): try again, then report what the
+  // page logged.
+  let chooser;
+  for (let attempt = 1; !chooser; attempt++) {
+    await page.mouse.move(318, 716);
+    await page.waitForTimeout(500);
+    try {
+      [chooser] = await Promise.all([
+        page.waitForEvent('filechooser', { timeout: 8000 }),
+        page.mouse.click(318, 716),
+      ]);
+    } catch (e) {
+      console.error(`file picker not opened (attempt ${attempt}): ${e.message.split('\n')[0]}`);
+      if (attempt === 3) {
+        await shot(page, `${out}/web-file-picker.png`);
+        console.error('page log:\n' + pageLog.slice(-30).join('\n'));
+        throw e;
+      }
+    }
+  }
   await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: file });
   await page.waitForTimeout(3000);
   await shot(page, `${out}/web-file.png`);
