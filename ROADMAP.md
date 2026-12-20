@@ -30,3 +30,8 @@ Planned, roughly in this order:
    new sessions and a hybrid ratchet, on desktop and in the browser.
 8. **Installers and updates**: a Windows installer, Linux packages, and an
    in-app updater that installs signed releases.
+9. **Very bad networks**: keep calls usable on 16 kb/s links and under heavy
+   loss (a lifeline mode at 6 to 8 kb/s, connecting on slow links, better
+   recovery), reach the relay through HTTP proxies and from browsers without
+   UDP, and fall back to voice messages when no real-time call can work. See
+   the [study](https://mgl.github.io/hearth/reference/bad-networks/).
