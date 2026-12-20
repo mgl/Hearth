@@ -77,13 +77,16 @@ async fn refusals_and_gauges_are_exported() {
         };
         let mut rejected = points(&metrics, "hearth.relay.connections.rejected");
         rejected.sort();
+        let [(quic, quic_n), (tcp, tcp_n)] = &rejected[..] else {
+            panic!("{rejected:?}")
+        };
         assert_eq!(
-            rejected,
-            vec![
-                (attrs("quic", "ip_limit"), 1),
-                (attrs("tcp", "ip_limit"), 1)
-            ]
+            (quic, tcp, *tcp_n),
+            (&attrs("quic", "ip_limit"), &attrs("tcp", "ip_limit"), 1)
         );
+        // a QUIC client may send its first packet again before the refusal
+        // reaches it, and be refused again: at least once
+        assert!(*quic_n >= 1, "{rejected:?}");
         assert_eq!(
             points(&metrics, "hearth.relay.connection_limit"),
             vec![(vec![], 77)]
