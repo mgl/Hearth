@@ -26,7 +26,7 @@ tracing.workspace = true
 hearth-client = { path = "../client" }
 # Linux: Wayland only (no X11 backend compiled in)
 gpui_platform = { version = "0.3", features = ["wayland"] }
-jiff = "0.2"
+jiff = "1.1"
 tracing-subscriber.workspace = true
 mimalloc.workspace = true
 
