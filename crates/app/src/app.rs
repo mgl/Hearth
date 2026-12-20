@@ -639,6 +639,7 @@ impl HearthApp {
         {
             // opened here, during the click: the task below may run too late
             // for the browser to still count it as the user's
+            tracing::debug!("ui: file picker");
             let picked = crate::web::pick_files();
             cx.spawn_in(window, async move |this, cx| {
                 let picked = picked.await;
@@ -753,6 +754,7 @@ impl HearthApp {
                 if self.display_name.is_empty() {
                     self.open_modal(ModalKind::Settings, window, cx);
                 }
+                tracing::debug!("ui: ready");
             }
             Event::Connection(c) => self.conn = c,
             Event::Profile { display_name } => self.display_name = display_name,
@@ -860,6 +862,11 @@ impl HearthApp {
                 if let Some(Modal::Settings { mic, speakers, .. }) = &self.modal
                     && lists != self.device_lists
                 {
+                    tracing::debug!(
+                        "ui: device lists ({} inputs, {} outputs)",
+                        inputs.len(),
+                        outputs.len()
+                    );
                     self.device_lists = lists;
                     for (state, list) in [(mic.clone(), inputs), (speakers.clone(), outputs)] {
                         state.update(cx, |s, cx| {
@@ -994,6 +1001,7 @@ impl HearthApp {
             window.focus(&self.focus, cx);
         }
         if let Some(c) = conv {
+            tracing::debug!("ui: conversation open");
             self.client.send(Command::MarkRead(c));
         }
         cx.notify();
@@ -1122,6 +1130,8 @@ impl HearthApp {
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
         };
+        // the browser end-to-end test waits for these `ui:` lines
+        tracing::debug!("ui: dialog open");
         self.modal = Some(modal);
         let view = cx.entity().downgrade();
         let first_focus = Cell::new(focus);
@@ -1244,7 +1254,13 @@ impl HearthApp {
             Modal::ContactInfo(_) | Modal::GroupInfo(_) => true,
         };
         if close {
+            tracing::debug!("ui: dialog done");
             self.modal = None;
+            // The dialog gives the focus back only once it has faded out:
+            // until then, nothing would take the shortcuts.
+            if !self.focus.contains_focused(window, cx) {
+                window.focus(&self.focus, cx);
+            }
         }
         cx.notify();
         close
