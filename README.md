@@ -22,6 +22,8 @@
 ## Features
 
 - **Direct messages and group channels**, several text channels per group
+- **Files and images** up to 100 MB, end-to-end encrypted, with inline image
+  previews, drag and drop, and resumable transfers
 - **Voice calls**: 1:1 (ring, accept, decline) and persistent group voice rooms
 - **No sign-up**: your identity is an Ed25519 key pair generated on your device,
   shared as a base58 ID
@@ -168,8 +170,8 @@ Hearth is young. Read [known limits](https://mgl.github.io/hearth/reference/secu
 relying on it: the relay sees metadata (who talks to whom), one identity is one
 device, and the cryptography has not been independently audited. Report
 vulnerabilities privately: [SECURITY.md](SECURITY.md). Next on the
-[roadmap](ROADMAP.md): files and images in chat, less metadata for the relay,
-several relays, then video calls and screen sharing.
+[roadmap](ROADMAP.md): less metadata for the relay, several relays, then video
+calls and screen sharing.
 
 ## License
 

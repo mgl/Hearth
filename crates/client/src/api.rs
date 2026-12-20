@@ -7,6 +7,9 @@ use std::path::PathBuf;
 
 pub type MsgId = [u8; 16];
 
+/// Largest file that can be sent.
+pub const MAX_FILE: u64 = hearth_crypto::file::MAX_FILE;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ConvId {
     Direct(IdentityKey),
@@ -52,6 +55,21 @@ pub enum Command {
         conv: ConvId,
         channel: Option<String>,
         body: String,
+    },
+    /// Send a file (at most [`MAX_FILE`] bytes) with an optional caption.
+    /// Progress comes as [`Event::Transfer`].
+    SendFile {
+        conv: ConvId,
+        channel: Option<String>,
+        name: String,
+        data: Vec<u8>,
+        caption: String,
+    },
+    /// The content of a message's file: answered by [`Event::File`], or
+    /// [`Event::FileFailed`]; [`Event::Transfer`] while it downloads.
+    FetchFile {
+        conv: ConvId,
+        id: MsgId,
     },
     CreateGroup {
         name: String,
@@ -138,19 +156,47 @@ pub struct MessageView {
     pub conv: ConvId,
     pub channel: Option<String>,
     pub from: IdentityKey,
+    /// The text, or a file's caption.
     pub body: String,
     pub ts: u64,
     pub outgoing: bool,
     pub status: MessageStatus,
+    pub attachment: Option<AttachmentView>,
+}
+
+/// A file sent with a message. Its content comes with [`Event::File`], after
+/// [`Command::FetchFile`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachmentView {
+    pub name: String,
+    /// Media type, e.g. `image/png`; `application/octet-stream` when unknown.
+    pub mime: String,
+    /// Bytes.
+    pub size: u64,
+    /// Width and height in pixels, for images.
+    pub dims: Option<(u32, u32)>,
+}
+
+impl AttachmentView {
+    /// An image the UI can show inline.
+    pub fn is_image(&self) -> bool {
+        matches!(
+            self.mime.as_str(),
+            "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp"
+        ) && self.dims.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MessageStatus {
-    /// Encrypted locally, waiting for the network / the peer's keys.
+    /// Encrypted locally, waiting for the network / the peer's keys (or,
+    /// for a file, still uploading).
     Pending,
     /// Accepted by the relay.
     Sent,
     Received,
+    /// Could not be sent (a file whose upload failed).
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -321,6 +367,25 @@ pub enum Event {
         outputs: Vec<AudioDevice>,
     },
     DeviceChoice(DeviceChoice),
+    /// Bytes of a file transferred so far (upload or download).
+    Transfer {
+        conv: ConvId,
+        id: MsgId,
+        done: u64,
+        total: u64,
+    },
+    /// The content of a message's file.
+    File {
+        conv: ConvId,
+        id: MsgId,
+        data: Vec<u8>,
+    },
+    /// A file could not be uploaded or downloaded.
+    FileFailed {
+        conv: ConvId,
+        id: MsgId,
+        reason: String,
+    },
     Notice(String),
     Error(String),
 }

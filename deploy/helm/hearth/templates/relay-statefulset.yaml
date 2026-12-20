@@ -67,6 +67,14 @@ spec:
               value: {{ $r.maxConnections | quote }}
             - name: HEARTH_MAX_CONNECTIONS_PER_IP
               value: {{ $r.maxConnectionsPerIp | quote }}
+            - name: HEARTH_BLOB_MAX_MB
+              value: {{ $r.blobs.maxFileMb | quote }}
+            - name: HEARTH_BLOB_STORAGE_GB
+              value: {{ $r.blobs.storageGb | quote }}
+            - name: HEARTH_BLOB_DAILY_MB
+              value: {{ $r.blobs.dailyMbPerIdentity | quote }}
+            - name: HEARTH_BLOB_TTL_DAYS
+              value: {{ $r.blobs.retentionDays | quote }}
             - name: HEARTH_LOG_FORMAT
               value: {{ $r.logFormat | quote }}
             - name: RUST_LOG

@@ -3,7 +3,7 @@
 use crate::api::MsgId;
 use hearth_crypto::sender_key::{GroupId, GroupMessage, SenderKeyDistribution};
 use hearth_crypto::session::DirectMessage;
-use hearth_proto::{IdentityKey, RoomId};
+use hearth_proto::{BlobId, IdentityKey, RoomId};
 use serde::{Deserialize, Serialize};
 
 /// What the relay transports (opaque to it except for routing).
@@ -24,6 +24,20 @@ pub struct GroupState {
     pub secret: [u8; 32],
     /// Monotonic version; updates with a lower or equal version are ignored.
     pub version: u64,
+}
+
+/// An attachment: where its ciphertext is on the relay, the key to open it,
+/// and what the recipient shows before downloading it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    pub blob: BlobId,
+    pub key: [u8; 32],
+    /// Bytes before encryption.
+    pub size: u64,
+    pub name: String,
+    pub mime: String,
+    /// Pixels, for images.
+    pub dims: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +75,13 @@ pub enum DirectContent {
         group: GroupId,
         joined: bool,
     },
+    /// A file, with an optional caption.
+    File {
+        id: MsgId,
+        caption: String,
+        ts: u64,
+        file: FileRef,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -70,6 +91,13 @@ pub enum GroupContent {
         channel: String,
         body: String,
         ts: u64,
+    },
+    File {
+        id: MsgId,
+        channel: String,
+        caption: String,
+        ts: u64,
+        file: FileRef,
     },
 }
 

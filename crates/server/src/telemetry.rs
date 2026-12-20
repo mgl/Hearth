@@ -148,7 +148,7 @@ pub(crate) fn register_gauges(shared: &Arc<crate::Shared>) {
         })
         .build();
     let limit = shared.config.blobs.max_total;
-    m.u64_observable_gauge("hearth.relay.blob.storage_limit")
+    m.u64_observable_gauge("hearth.relay.blob.storage_limit_bytes")
         .with_description("Most bytes of attachments the relay stores")
         .with_unit("By")
         .with_callback(move |o| o.observe(limit, &[]))

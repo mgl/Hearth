@@ -10,9 +10,20 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Documentation site at https://mgl.github.io/hearth/, built with Starlight
   from `docs/` and published to GitHub Pages.
+- Files and images in direct messages and group channels, end-to-end
+  encrypted: sealed in 64 KiB AES-256-GCM chunks under a per-file key and
+  stored on the relay as opaque blobs. Up to 100 MB per file, resumable
+  uploads and downloads, inline previews for images, drag and drop on the
+  desktop, and a sealed local cache.
+- Relay: blob storage on disk with limits on file size, total storage, daily
+  uploads per identity and bytes per second, and a retention period
+  (`--blob-max-mb`, `--blob-storage-gb`, `--blob-daily-mb`,
+  `--blob-ttl-days`). New metrics for blob traffic and storage.
 
 ### Fixed
 
+- Desktop: identity keys that are not valid Ed25519 points are rejected, as
+  in the browser.
 - Voice: a lost frame an odd number of frames before the next packet (a
   single loss, the first of three...) was concealed instead of rebuilt from
   Deep Redundancy, which is decoded in 40 ms chunks.

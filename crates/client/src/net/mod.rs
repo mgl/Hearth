@@ -158,15 +158,27 @@ impl Net {
 
     /// Send a request and wait for the correlated response.
     pub async fn request(&self, req: u32, m: ClientMsg, timeout: Duration) -> Option<ServerMsg> {
+        let rx = self.begin(req, m)?;
+        let r = rt::timeout(timeout, rx).await.ok().and_then(|r| r.ok());
+        self.forget(req);
+        r
+    }
+
+    /// Send a request now and return where its response will arrive, so
+    /// several can be in flight in a known order. The receiver fails when the
+    /// connection drops; call [`Net::forget`] for one given up on.
+    pub fn begin(&self, req: u32, m: ClientMsg) -> Option<oneshot::Receiver<ServerMsg>> {
         let (tx, rx) = oneshot::channel();
         self.pending.lock().insert(req, tx);
         if !self.send(m) {
             self.pending.lock().remove(&req);
             return None;
         }
-        let r = rt::timeout(timeout, rx).await.ok().and_then(|r| r.ok());
+        Some(rx)
+    }
+
+    pub fn forget(&self, req: u32) {
         self.pending.lock().remove(&req);
-        r
     }
 
     /// Skip the current backoff (e.g. user pressed "reconnect" / network came back).
@@ -337,7 +349,11 @@ async fn drive<S: Link>(
                         .store(rtt, std::sync::atomic::Ordering::Relaxed);
                     let _ = events.send(NetEvent::Rtt(rtt));
                 }
-                ServerMsg::Bundle { req, .. } | ServerMsg::Error { req, .. }
+                ServerMsg::Bundle { req, .. }
+                | ServerMsg::Error { req, .. }
+                | ServerMsg::BlobCreated { req, .. }
+                | ServerMsg::BlobStored { req }
+                | ServerMsg::BlobData { req, .. }
                     if net.pending.lock().contains_key(&req) =>
                 {
                     if let Some(tx) = net.pending.lock().remove(&req) {

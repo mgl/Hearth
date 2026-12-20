@@ -26,7 +26,8 @@ use gpui_component::{
 use gpui_kit_assets::IconName as I;
 use hearth_client::*;
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 actions!(
     hearth,
@@ -37,6 +38,54 @@ actions!(
 const MAX_MESSAGE_CHARS: usize = 8000;
 const SIDEBAR_W: f32 = 272.;
 const SPEAKING: f32 = 0.08;
+/// Images up to this size are fetched and shown in the conversation.
+const INLINE_IMAGE: u64 = 16 << 20;
+/// Largest preview of an image, in pixels.
+const PREVIEW_W: f32 = 360.;
+const PREVIEW_H: f32 = 280.;
+
+/// What the view knows of a message's file.
+enum FileSlot {
+    /// Uploading or downloading.
+    Transfer {
+        done: u64,
+        total: u64,
+    },
+    Ready {
+        data: Arc<Vec<u8>>,
+        image: Option<Arc<gpui::Image>>,
+    },
+    Failed(String),
+}
+
+fn image_format(mime: &str) -> Option<gpui::ImageFormat> {
+    use gpui::ImageFormat as F;
+    Some(match mime {
+        "image/png" => F::Png,
+        "image/jpeg" => F::Jpeg,
+        "image/gif" => F::Gif,
+        "image/webp" => F::Webp,
+        "image/bmp" => F::Bmp,
+        _ => return None,
+    })
+}
+
+fn fmt_size(n: u64) -> String {
+    match n {
+        0..1_000 => format!("{n} B"),
+        1_000..1_000_000 => format!("{:.1} KB", n as f64 / 1e3),
+        1_000_000..1_000_000_000 => format!("{:.1} MB", n as f64 / 1e6),
+        _ => format!("{:.2} GB", n as f64 / 1e9),
+    }
+}
+
+/// The size of an image's preview: at most [`PREVIEW_W`] x [`PREVIEW_H`],
+/// never enlarged.
+fn preview_size((w, h): (u32, u32)) -> (f32, f32) {
+    let (w, h) = (w.max(1) as f32, h.max(1) as f32);
+    let k = (PREVIEW_W / w).min(PREVIEW_H / h).min(1.);
+    ((w * k).max(24.), (h * k).max(24.))
+}
 
 pub fn bind_keys(cx: &mut App) {
     // Cmd on macOS, Ctrl elsewhere.
@@ -214,6 +263,9 @@ pub struct HearthApp {
     quality: Option<CallQuality>,
     incoming: Vec<(RoomId, IdentityKey)>,
     levels: HashMap<Option<IdentityKey>, f32>,
+    files: HashMap<MsgId, FileSlot>,
+    /// Files to save as soon as they arrive.
+    save_when_ready: HashSet<MsgId>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -429,6 +481,8 @@ impl HearthApp {
             quality: None,
             incoming: Vec::new(),
             levels: HashMap::new(),
+            files: HashMap::new(),
+            save_when_ready: HashSet::new(),
             focus,
             _subs: vec![sub],
         }
@@ -461,6 +515,211 @@ impl HearthApp {
         });
         self.composer
             .update(cx, |s, cx| s.set_value("", window, cx));
+    }
+
+    // -------------------------------------------------------------- files
+
+    fn remeasure(&mut self, id: MsgId) {
+        if let Some(ix) = self.visible.iter().rposition(|m| m.id == id) {
+            self.list.remeasure_items(ix..ix + 1);
+        }
+    }
+
+    /// Send files to the open conversation; the composer's text becomes the
+    /// caption of the first one.
+    fn send_files(
+        &mut self,
+        files: Vec<(String, Vec<u8>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conv) = self.current else { return };
+        let mut caption = self.composer.read(cx).value().trim().to_string();
+        if !files.is_empty() && !caption.is_empty() {
+            self.composer
+                .update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        for (name, data) in files {
+            if data.len() as u64 > MAX_FILE {
+                window.push_notification(
+                    Notification::warning(format!(
+                        "{name} is too large (at most {}).",
+                        fmt_size(MAX_FILE)
+                    )),
+                    cx,
+                );
+                continue;
+            }
+            self.client.send(Command::SendFile {
+                conv,
+                channel: self.channel.clone(),
+                name,
+                data,
+                caption: std::mem::take(&mut caption),
+            });
+        }
+    }
+
+    /// Read files from disk off the UI thread, then send them.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send_paths(
+        &mut self,
+        paths: Vec<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let read = cx.background_spawn(async move {
+            paths
+                .into_iter()
+                .filter(|p| p.is_file())
+                .map(|p| {
+                    let name = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "file".into());
+                    let too_big = std::fs::metadata(&p).is_ok_and(|m| m.len() > MAX_FILE);
+                    let data = if too_big {
+                        Ok(Vec::new())
+                    } else {
+                        std::fs::read(&p)
+                    };
+                    (name, too_big, data)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let files = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let mut ok = Vec::new();
+                for (name, too_big, data) in files {
+                    match data {
+                        _ if too_big => window.push_notification(
+                            Notification::warning(format!(
+                                "{name} is too large (at most {}).",
+                                fmt_size(MAX_FILE)
+                            )),
+                            cx,
+                        ),
+                        Ok(d) => ok.push((name, d)),
+                        Err(e) => window.push_notification(
+                            Notification::error(format!("Could not read {name}: {e}")),
+                            cx,
+                        ),
+                    }
+                }
+                if !ok.is_empty() {
+                    this.send_files(ok, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current.is_none() {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some("Send".into()),
+            });
+            cx.spawn_in(window, async move |this, cx| {
+                if let Ok(Ok(Some(paths))) = rx.await {
+                    let _ =
+                        this.update_in(cx, |this, window, cx| this.send_paths(paths, window, cx));
+                }
+            })
+            .detach();
+        }
+        #[cfg(target_arch = "wasm32")]
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = crate::web::pick_files().await;
+            let _ = this.update_in(cx, |this, window, cx| match picked {
+                Ok(files) => this.send_files(files, window, cx),
+                Err(e) => window.push_notification(
+                    Notification::error(format!("Could not open the files: {e}")),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    /// Save a message's file where the user chooses (desktop) or to the
+    /// browser's downloads; fetches it first when needed.
+    fn save(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(a) = m.attachment.clone() else {
+            return;
+        };
+        match self.files.get(&m.id) {
+            Some(FileSlot::Ready { data, .. }) => {
+                let data = data.clone();
+                self.write_file(&a, data, window, cx);
+            }
+            Some(FileSlot::Transfer { .. }) => {
+                self.save_when_ready.insert(m.id);
+            }
+            _ => {
+                self.save_when_ready.insert(m.id);
+                self.fetch(m);
+            }
+        }
+    }
+
+    fn fetch(&mut self, m: &MessageView) {
+        let total = m.attachment.as_ref().map_or(0, |a| a.size);
+        self.files
+            .insert(m.id, FileSlot::Transfer { done: 0, total });
+        self.client.send(Command::FetchFile {
+            conv: m.conv,
+            id: m.id,
+        });
+    }
+
+    fn write_file(
+        &mut self,
+        a: &AttachmentView,
+        data: Arc<Vec<u8>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let home = std::env::home_dir().unwrap_or_default();
+            let dir = [home.join("Downloads"), home]
+                .into_iter()
+                .find(|d| d.is_dir())
+                .unwrap_or_default();
+            let rx = cx.prompt_for_new_path(&dir, Some(&a.name));
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(Ok(Some(path))) = rx.await else {
+                    return;
+                };
+                let written = cx
+                    .background_spawn(async move { std::fs::write(&path, &*data) })
+                    .await;
+                if let Err(e) = written {
+                    let _ = this.update_in(cx, |_, window, cx| {
+                        window.push_notification(
+                            Notification::error(format!("Could not save the file: {e}")),
+                            cx,
+                        )
+                    });
+                }
+            })
+            .detach();
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Err(e) = crate::web::download(&a.name, &data, &a.mime) {
+            window.push_notification(
+                Notification::error(format!("Could not save the file: {e}")),
+                cx,
+            );
+        }
     }
 
     // ------------------------------------------------------------- events
@@ -606,6 +865,41 @@ impl HearthApp {
                         });
                     }
                 }
+            }
+            Event::Transfer {
+                id, done, total, ..
+            } => {
+                if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
+                    self.files.insert(id, FileSlot::Transfer { done, total });
+                    self.remeasure(id);
+                }
+            }
+            Event::File { conv, id, data } => {
+                let att = self
+                    .history
+                    .get(&conv)
+                    .and_then(|h| h.iter().rev().find(|m| m.id == id))
+                    .and_then(|m| m.attachment.clone());
+                let image = att
+                    .as_ref()
+                    .filter(|a| a.is_image())
+                    .and_then(|a| image_format(&a.mime))
+                    .map(|f| Arc::new(gpui::Image::from_bytes(f, data.clone())));
+                let data = Arc::new(data);
+                if self.save_when_ready.remove(&id)
+                    && let Some(a) = &att
+                {
+                    self.write_file(a, data.clone(), window, cx);
+                }
+                self.files.insert(id, FileSlot::Ready { data, image });
+                self.remeasure(id);
+            }
+            Event::FileFailed { id, reason, .. } => {
+                if self.save_when_ready.remove(&id) {
+                    window.push_notification(Notification::error(reason.clone()), cx);
+                }
+                self.files.insert(id, FileSlot::Failed(reason));
+                self.remeasure(id);
             }
             Event::Notice(s) => window.push_notification(Notification::info(s), cx),
             Event::Error(s) => window.push_notification(Notification::error(s), cx),
@@ -1880,23 +2174,45 @@ impl HearthApp {
 
     fn render_message(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = Pal::of(cx);
-        let Some(m) = self.visible.get(ix) else {
+        let Some(m) = self.visible.get(ix).cloned() else {
             return div().into_any_element();
         };
         let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
         let grouped =
             prev.is_some_and(|q| q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000);
         let pending = m.status == MessageStatus::Pending;
+        let failed = m.status == MessageStatus::Failed;
         let hover = p.muted.opacity(0.45);
+        let attachment = m
+            .attachment
+            .clone()
+            .map(|a| self.render_attachment(&m, &a, p, cx));
         let body = h_flex()
             .items_start()
             .gap_2()
             .child(
-                div()
+                v_flex()
                     .flex_1()
                     .min_w_0()
-                    .text_color(if pending { p.muted_fg } else { p.fg })
-                    .child(m.body.clone()),
+                    .gap_1()
+                    .when(!m.body.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_color(if pending { p.muted_fg } else { p.fg })
+                                .child(m.body.clone()),
+                        )
+                    })
+                    .children(attachment)
+                    .when(failed, |d| {
+                        d.child(
+                            h_flex()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(p.danger)
+                                .child(icon(I::CircleAlert, 12., p.danger))
+                                .child("Not sent"),
+                        )
+                    }),
             )
             .when(pending, |d| {
                 d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg)))
@@ -1940,6 +2256,140 @@ impl HearthApp {
                 )
                 .into_any_element()
         }
+    }
+
+    fn render_attachment(
+        &mut self,
+        m: &MessageView,
+        a: &AttachmentView,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = hex(&m.id);
+        let inline = a.is_image() && a.size <= INLINE_IMAGE && image_format(&a.mime).is_some();
+        if inline && !self.files.contains_key(&m.id) && m.status != MessageStatus::Failed {
+            self.fetch(m);
+        }
+        let slot = self.files.get(&m.id);
+        if inline && let Some((w, h)) = a.dims.map(preview_size) {
+            let frame = div()
+                .w(px(w))
+                .h(px(h))
+                .rounded(px(8.))
+                .overflow_hidden()
+                .bg(p.muted.opacity(0.5));
+            match slot {
+                Some(FileSlot::Ready {
+                    image: Some(image), ..
+                }) => {
+                    let msg = m.clone();
+                    let muted = p.muted_fg;
+                    return div()
+                        .id(SharedString::from(format!("img-{key}")))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.save(&msg, window, cx)
+                        }))
+                        .tooltip({
+                            let tip = format!("{} · {} · click to save", a.name, fmt_size(a.size));
+                            move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
+                        })
+                        .child(
+                            frame.child(gpui::img(image.clone()).size_full().with_fallback(
+                                move || {
+                                    div()
+                                        .size_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon(I::ImageOff, 24., muted))
+                                        .into_any_element()
+                                },
+                            )),
+                        )
+                        .into_any_element();
+                }
+                Some(FileSlot::Transfer { done, total }) => {
+                    let pct = (done * 100).checked_div(*total).unwrap_or(0);
+                    return frame
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .text_color(p.muted_fg)
+                        .child(format!("{pct}%"))
+                        .into_any_element();
+                }
+                // failed, or not displayable: the file card below
+                _ => {}
+            }
+        }
+        let (status, status_color) = match slot {
+            Some(FileSlot::Transfer { done, total }) if done < total => {
+                let pct = (done * 100).checked_div(*total).unwrap_or(0);
+                // the sender's own file never downloads: it is kept locally
+                let verb = if m.outgoing {
+                    "Uploading"
+                } else {
+                    "Downloading"
+                };
+                (format!("{} · {verb} {pct}%", fmt_size(a.size)), p.muted_fg)
+            }
+            Some(FileSlot::Failed(r)) => (r.clone(), p.danger),
+            _ => (fmt_size(a.size), p.muted_fg),
+        };
+        let msg = m.clone();
+        h_flex()
+            .w(px(340.))
+            .max_w_full()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.muted.opacity(0.3))
+            .child(icon(
+                if a.mime.starts_with("image/") {
+                    I::FileImage
+                } else {
+                    I::FileText
+                },
+                26.,
+                p.muted_fg,
+            ))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.fg)
+                            .truncate()
+                            .child(a.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(status_color)
+                            .truncate()
+                            .child(status),
+                    ),
+            )
+            .child(
+                Button::new(SharedString::from(format!("save-{key}")))
+                    .icon(I::Download)
+                    .ghost()
+                    .small()
+                    .tooltip("Save")
+                    .disabled(m.status == MessageStatus::Failed)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.save(&msg, window, cx)
+                    })),
+            )
+            .into_any_element()
     }
 
     fn render_main(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2059,11 +2509,22 @@ impl HearthApp {
             }
         };
         let _ = window;
+        let drop_bg = p.primary.opacity(0.06);
         v_flex()
+            .id("conversation")
             .flex_1()
             .min_w_0()
             .h_full()
             .bg(p.bg)
+            .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| s.bg(drop_bg))
+            .on_drop(
+                cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    this.send_paths(paths.paths().to_vec(), window, cx);
+                    #[cfg(target_arch = "wasm32")]
+                    let _ = (this, paths, window, cx);
+                }),
+            )
             .child(
                 h_flex()
                     .h(px(56.))
@@ -2111,6 +2572,16 @@ impl HearthApp {
                         .border_color(p.border)
                         .bg(p.bg)
                         .shadow_sm()
+                        .child(
+                            Button::new("attach")
+                                .icon(I::Paperclip)
+                                .ghost()
+                                .small()
+                                .tooltip("Send files")
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.attach(window, cx)
+                                })),
+                        )
                         .child(
                             div()
                                 .flex_1()

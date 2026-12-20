@@ -1,7 +1,9 @@
 //! Headless test peer for the browser build:
 //! `cargo run -p hearth-client --example webpeer -- <server> <data-dir>`.
 //! Prints its identity, answers every direct message with an echo (and
-//! accepts whoever writes to it), and picks up every call: it then sends a
+//! accepts whoever writes to it), answers the first one with an image too,
+//! downloads every file it receives and prints its size and checksum, and
+//! picks up every call: it then sends a
 //! voice-like test signal encoded with the same Opus pipeline as the apps, and
 //! decodes what it receives, so a browser client can be checked end to end,
 //! voice included.
@@ -20,6 +22,74 @@ fn test_signal(k: usize) -> [f32; FRAME] {
             .map(|h| (2.0 * std::f32::consts::PI * 160.0 * h as f32 * t).sin() / h as f32)
             .sum::<f32>()
             * 0.2
+    })
+}
+
+/// A `w` x `h` RGB gradient as a PNG (uncompressed deflate blocks).
+fn gradient_png(w: u32, h: u32) -> Vec<u8> {
+    fn crc32(d: &[u8]) -> u32 {
+        let mut c = !0u32;
+        for &b in d {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 {
+                    0xedb8_8320 ^ (c >> 1)
+                } else {
+                    c >> 1
+                };
+            }
+        }
+        !c
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for y in 0..h {
+        raw.push(0); // no filter
+        for x in 0..w {
+            raw.extend_from_slice(&[
+                (x * 255 / w) as u8,
+                (y * 255 / h) as u8,
+                200 - (x * 120 / w) as u8,
+            ]);
+        }
+    }
+    let mut z = vec![0x78, 0x01];
+    let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+    for (i, b) in blocks.iter().enumerate() {
+        z.push(u8::from(i + 1 == blocks.len()));
+        let n = b.len() as u16;
+        z.extend_from_slice(&n.to_le_bytes());
+        z.extend_from_slice(&(!n).to_le_bytes());
+        z.extend_from_slice(b);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &x in &raw {
+        a = (a + u32::from(x)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// FNV-1a, to compare file contents in logs.
+fn fnv(data: &[u8]) -> u64 {
+    data.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
     })
 }
 
@@ -66,9 +136,29 @@ async fn main() -> anyhow::Result<()> {
     c.send(Command::SetDisplayName("Bob".into()));
     println!("webpeer id {}", identity_to_string(&c.me));
     let mut talking: Option<tokio::task::JoinHandle<()>> = None;
+    let mut sent_image = false;
     loop {
         match c.events.recv().await? {
             Event::Connection(ConnState::Connected { .. }) => println!("webpeer connected"),
+            Event::Message(m) if !m.outgoing && m.attachment.is_some() => {
+                let a = m.attachment.as_ref().unwrap();
+                println!(
+                    "webpeer got file: {} ({}, {} bytes)",
+                    a.name, a.mime, a.size
+                );
+                c.send(Command::FetchFile {
+                    conv: m.conv,
+                    id: m.id,
+                });
+            }
+            Event::File { data, .. } => {
+                println!(
+                    "webpeer file: {} bytes, fnv {:016x}",
+                    data.len(),
+                    fnv(&data)
+                );
+            }
+            Event::FileFailed { reason, .. } => println!("webpeer file failed: {reason}"),
             Event::Message(m) if !m.outgoing => {
                 println!("webpeer got: {}", m.body);
                 if let ConvId::Direct(from) = m.conv {
@@ -81,6 +171,15 @@ async fn main() -> anyhow::Result<()> {
                         channel: None,
                         body: format!("echo: {}", m.body),
                     });
+                    if !std::mem::replace(&mut sent_image, true) {
+                        c.send(Command::SendFile {
+                            conv: m.conv,
+                            channel: None,
+                            name: "gradient.png".into(),
+                            data: gradient_png(480, 270),
+                            caption: "a picture for you".into(),
+                        });
+                    }
                 }
             }
             Event::IncomingCall { room, .. } => {
