@@ -144,15 +144,15 @@ impl RecvChain {
             if m.iteration - self.iteration > MAX_FORWARD {
                 return Err(CryptoError::TooManySkipped);
             }
-            while self.iteration < m.iteration {
+            for i in self.iteration..m.iteration {
                 let (next, mk) = kdf_ck(&self.chain_key);
-                self.skipped.push_back((self.iteration, mk));
+                self.skipped.push_back((i, mk));
                 if self.skipped.len() > MAX_SKIPPED {
                     self.skipped.pop_front();
                 }
                 self.chain_key = next;
-                self.iteration += 1;
             }
+            self.iteration = m.iteration;
             let (next, mk) = kdf_ck(&self.chain_key);
             self.chain_key = next;
             self.iteration += 1;

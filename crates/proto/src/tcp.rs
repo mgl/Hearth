@@ -264,111 +264,132 @@ mod tests {
 
     #[tokio::test]
     async fn control_and_datagrams_both_ways() {
-        let (a, b) = tokio::io::duplex(4096);
-        let (sa, mut a_out, mut a_in) = start(a, 8192, IDLE);
-        let (sb, mut b_out, mut b_in) = start(b, 8192, IDLE);
-        a_out.write_all(b"hello over tcp").await.unwrap();
-        let mut got = [0u8; 14];
-        b_in.read_exact(&mut got).await.unwrap();
-        assert_eq!(&got, b"hello over tcp");
-        b_out.write_all(b"back").await.unwrap();
-        let mut got = [0u8; 4];
-        a_in.read_exact(&mut got).await.unwrap();
-        assert_eq!(&got, b"back");
-        for i in 0..10u8 {
-            assert!(sa.send_datagram(Bytes::from(vec![i; 100])));
-        }
-        for i in 0..10u8 {
-            assert_eq!(sb.recv_datagram().await.unwrap(), Bytes::from(vec![i; 100]));
-        }
-        assert!(sb.send_datagram(Bytes::from_static(b"pong")));
-        assert_eq!(
-            sa.recv_datagram().await.unwrap(),
-            Bytes::from_static(b"pong")
-        );
+        crate::within(async {
+            let (a, b) = tokio::io::duplex(4096);
+            let (sa, mut a_out, mut a_in) = start(a, 8192, IDLE);
+            let (sb, mut b_out, mut b_in) = start(b, 8192, IDLE);
+            a_out.write_all(b"hello over tcp").await.unwrap();
+            let mut got = [0u8; 14];
+            b_in.read_exact(&mut got).await.unwrap();
+            assert_eq!(&got, b"hello over tcp");
+            b_out.write_all(b"back").await.unwrap();
+            let mut got = [0u8; 4];
+            a_in.read_exact(&mut got).await.unwrap();
+            assert_eq!(&got, b"back");
+            for i in 0..10u8 {
+                assert!(sa.send_datagram(Bytes::from(vec![i; 100])));
+            }
+            for i in 0..10u8 {
+                assert_eq!(sb.recv_datagram().await.unwrap(), Bytes::from(vec![i; 100]));
+            }
+            assert!(sb.send_datagram(Bytes::from_static(b"pong")));
+            assert_eq!(
+                sa.recv_datagram().await.unwrap(),
+                Bytes::from_static(b"pong")
+            );
+        })
+        .await
     }
 
     #[tokio::test]
     async fn full_queue_drops_datagrams_not_control() {
-        // the peer never reads: the stream fills, then the datagram queue
-        let (a, _b) = tokio::io::duplex(1024);
-        let (sa, mut a_out, _a_in) = start(a, 2000, IDLE);
-        let mut refused = 0;
-        for _ in 0..200 {
-            if !sa.send_datagram(Bytes::from(vec![0; 100])) {
-                refused += 1;
+        crate::within(async {
+            // the peer never reads: the stream fills, then the datagram queue
+            let (a, _b) = tokio::io::duplex(1024);
+            let (sa, mut a_out, _a_in) = start(a, 2000, IDLE);
+            let mut refused = 0;
+            for _ in 0..200 {
+                if !sa.send_datagram(Bytes::from(vec![0; 100])) {
+                    refused += 1;
+                }
+                tokio::task::yield_now().await;
             }
-            tokio::task::yield_now().await;
-        }
-        assert!(refused > 100, "refused {refused}");
-        assert!(sa.queued() <= 2000);
-        // control still accepted (buffered in the pipe), never dropped
-        a_out.write_all(&[1; 1000]).await.unwrap();
+            assert!(refused > 100, "refused {refused}");
+            assert!(sa.queued() <= 2000);
+            // control still accepted (buffered in the pipe), never dropped
+            a_out.write_all(&[1; 1000]).await.unwrap();
+        })
+        .await
     }
 
     #[tokio::test]
     async fn close_ends_both_sides() {
-        let (a, b) = tokio::io::duplex(4096);
-        let (sa, _a_out, _a_in) = start(a, 8192, IDLE);
-        let (sb, _b_out, mut b_in) = start(b, 8192, IDLE);
-        sa.close(0, b"bye");
-        assert!(sb.recv_datagram().await.is_none());
-        let mut rest = Vec::new();
-        b_in.read_to_end(&mut rest).await.unwrap();
-        assert!(sb.is_ended());
-        assert!(!sa.send_datagram(Bytes::from_static(b"late")));
+        crate::within(async {
+            let (a, b) = tokio::io::duplex(4096);
+            let (sa, _a_out, _a_in) = start(a, 8192, IDLE);
+            let (sb, _b_out, mut b_in) = start(b, 8192, IDLE);
+            sa.close(0, b"bye");
+            assert!(sb.recv_datagram().await.is_none());
+            let mut rest = Vec::new();
+            b_in.read_to_end(&mut rest).await.unwrap();
+            assert!(sb.is_ended());
+            assert!(!sa.send_datagram(Bytes::from_static(b"late")));
+        })
+        .await
     }
 
     #[tokio::test]
     async fn record_and_queue_limits_are_inclusive() {
-        let (a, b) = tokio::io::duplex(1 << 20);
-        let (sa, _a_out, _a_in) = start(a, MAX_RECORD + 300, IDLE);
-        let (sb, _b_out, _b_in) = start(b, 8192, IDLE);
-        assert!(!sa.is_ended());
-        assert!(!sa.send_datagram(Bytes::from(vec![1; MAX_RECORD + 1])));
-        // nothing has been written yet (the writer has not run): the queue
-        // takes exactly its limit
-        assert!(sa.send_datagram(Bytes::from(vec![2; MAX_RECORD])));
-        for _ in 0..3 {
-            assert!(sa.send_datagram(Bytes::from(vec![3; 100])));
-        }
-        assert_eq!(sa.queued(), MAX_RECORD + 300);
-        assert!(!sa.send_datagram(Bytes::from(vec![4; 1])));
-        // the largest record crosses intact (its length uses both bytes)
-        assert_eq!(sb.recv_datagram().await.unwrap().len(), MAX_RECORD);
-        for _ in 0..3 {
-            assert_eq!(sb.recv_datagram().await.unwrap().len(), 100);
-        }
-        assert_eq!(sa.queued(), 0);
+        crate::within(async {
+            let (a, b) = tokio::io::duplex(1 << 20);
+            let (sa, _a_out, _a_in) = start(a, MAX_RECORD + 300, IDLE);
+            let (sb, _b_out, _b_in) = start(b, 8192, IDLE);
+            assert!(!sa.is_ended());
+            assert!(!sa.send_datagram(Bytes::from(vec![1; MAX_RECORD + 1])));
+            // nothing has been written yet (the writer has not run): the queue
+            // takes exactly its limit
+            assert!(sa.send_datagram(Bytes::from(vec![2; MAX_RECORD])));
+            for _ in 0..3 {
+                assert!(sa.send_datagram(Bytes::from(vec![3; 100])));
+            }
+            assert_eq!(sa.queued(), MAX_RECORD + 300);
+            assert!(!sa.send_datagram(Bytes::from(vec![4; 1])));
+            // the largest record crosses intact (its length uses both bytes)
+            assert_eq!(sb.recv_datagram().await.unwrap().len(), MAX_RECORD);
+            for _ in 0..3 {
+                assert_eq!(sb.recv_datagram().await.unwrap().len(), 100);
+            }
+            assert_eq!(sa.queued(), 0);
+        })
+        .await
     }
 
     #[tokio::test]
     async fn control_is_buffered_while_the_network_stalls() {
-        // the peer never reads: the control pipe still takes 32 KiB
-        let (a, _b) = tokio::io::duplex(1024);
-        let (_sa, mut a_out, _a_in) = start(a, 2000, IDLE);
-        tokio::time::timeout(Duration::from_secs(5), a_out.write_all(&[5; 32 * 1024]))
-            .await
-            .expect("control pipe too small")
-            .unwrap();
+        crate::within(async {
+            // the peer never reads: the control pipe still takes 32 KiB
+            let (a, _b) = tokio::io::duplex(1024);
+            let (_sa, mut a_out, _a_in) = start(a, 2000, IDLE);
+            tokio::time::timeout(Duration::from_secs(5), a_out.write_all(&[5; 32 * 1024]))
+                .await
+                .expect("control pipe too small")
+                .unwrap();
+        })
+        .await
     }
 
     #[tokio::test]
     async fn tuned_socket_sends_without_delay() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let connect = tokio::net::TcpStream::connect(listener.local_addr().unwrap());
-        let (stream, _) = tokio::join!(connect, listener.accept());
-        let stream = stream.unwrap();
-        tune(&stream);
-        assert!(stream.nodelay().unwrap());
-        assert!(socket2::SockRef::from(&stream).keepalive().unwrap());
+        crate::within(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let connect = tokio::net::TcpStream::connect(listener.local_addr().unwrap());
+            let (stream, _) = tokio::join!(connect, listener.accept());
+            let stream = stream.unwrap();
+            tune(&stream);
+            assert!(stream.nodelay().unwrap());
+            assert!(socket2::SockRef::from(&stream).keepalive().unwrap());
+        })
+        .await
     }
 
     #[tokio::test]
     async fn silent_peer_times_out() {
-        let (a, _b) = tokio::io::duplex(4096);
-        let (sa, _a_out, _a_in) = start(a, 8192, Duration::from_millis(100));
-        assert!(sa.recv_datagram().await.is_none());
-        assert!(sa.is_ended());
+        crate::within(async {
+            let (a, _b) = tokio::io::duplex(4096);
+            let (sa, _a_out, _a_in) = start(a, 8192, Duration::from_millis(100));
+            assert!(sa.recv_datagram().await.is_none());
+            assert!(sa.is_ended());
+        })
+        .await
     }
 }

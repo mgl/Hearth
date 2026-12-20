@@ -196,4 +196,34 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn limits_and_counts() {
+        assert_eq!(MAX_FILE, 100 << 20, "100 MiB, as documented");
+        let c = FileCipher::new(&[7; 32], 2 * CHUNK as u64 + 1);
+        assert_eq!(c.chunks(), 3);
+        // out of range, or too long for a chunk: refused before decrypting
+        let sealed = c.seal(2, b"x");
+        assert_eq!(c.open(3, &sealed), Err(CryptoError::Malformed));
+        assert_eq!(
+            c.open(0, &[0u8; SEALED_CHUNK + 1]),
+            Err(CryptoError::Malformed)
+        );
+        assert_eq!(c.open(0, &sealed), Err(CryptoError::Decrypt));
+    }
+
+    #[test]
+    fn known_answer_past_the_first_chunk() {
+        // the chunk index is the nonce: chunk 1 has its own keystream.
+        // Checked against an independent AES-256-GCM and HKDF-SHA256.
+        let c = FileCipher::new(&[7; 32], CHUNK as u64 + 3);
+        let sealed = c.seal(1, b"abc");
+        assert_eq!(
+            sealed,
+            [
+                0x94, 0x7a, 0x43, 0x65, 0xd4, 0x9f, 0x88, 0xf9, 0x79, 0x1e, 0x5b, 0xd4, 0xad, 0x74,
+                0x24, 0x67, 0xba, 0x3f, 0xdf
+            ]
+        );
+    }
 }

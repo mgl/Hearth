@@ -306,6 +306,16 @@ pub fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
+/// Runs an async test, failing it after 10 s instead of letting it hang: a
+/// broken read or write path then fails fast, which mutation testing counts
+/// as caught rather than as a timeout.
+#[cfg(test)]
+pub(crate) async fn within<F: std::future::Future>(test: F) -> F::Output {
+    tokio::time::timeout(std::time::Duration::from_secs(10), test)
+        .await
+        .expect("test hung for 10 s")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
