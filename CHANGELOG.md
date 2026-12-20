@@ -22,6 +22,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Relay: `ServerHandle::shutdown` returns once its sockets are closed, so a
+  relay restarted at once on the same address no longer fails to bind it.
 - Desktop: identity keys that are not valid Ed25519 points are rejected, as
   in the browser.
 - Voice: a lost frame an odd number of frames before the next packet (a

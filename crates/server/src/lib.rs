@@ -89,19 +89,43 @@ impl ServerHandle {
         self.shared.certs.web_hashes()
     }
 
-    /// Graceful shutdown: close connections, persist state.
+    /// Graceful shutdown: close connections, persist state. Returns once
+    /// the sockets are closed, so a relay started next on the same address
+    /// can bind it.
     pub async fn shutdown(self) {
-        self.endpoint.close(0u32.into(), b"server shutdown");
-        for t in &self.tasks {
+        let ServerHandle {
+            addr,
+            endpoint,
+            shared,
+            tasks,
+            ..
+        } = self;
+        endpoint.close(0u32.into(), b"server shutdown");
+        // the accept loops own the TCP listener and an endpoint handle:
+        // wait until they are gone, not just told to stop
+        for t in &tasks {
             t.abort();
         }
-        if let Some(dir) = &self.shared.config.data_dir {
-            let snapshot = self.shared.store.lock().snapshot();
+        for t in tasks {
+            let _ = t.await;
+        }
+        if let Some(dir) = &shared.config.data_dir {
+            let snapshot = shared.store.lock().snapshot();
             if let Err(e) = store::save(dir, &snapshot).await {
                 tracing::error!("final snapshot failed: {e:#}");
             }
         }
-        self.endpoint.wait_idle().await;
+        endpoint.wait_idle().await;
+        drop(endpoint);
+        // quinn's driver task closes the UDP socket once the last handle is
+        // dropped, on its next run: wait for that (briefly, in case another
+        // program took the port meanwhile)
+        for _ in 0..200 {
+            if std::net::UdpSocket::bind(addr).is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
 }
 
