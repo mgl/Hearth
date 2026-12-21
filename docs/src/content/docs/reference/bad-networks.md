@@ -113,6 +113,41 @@ the downlink: 9.4 s, and 8.8 s in an earlier run, as a burst that swallows
 handshake packets costs retransmission timeouts. Connection times on narrow
 links vary from run to run (9 s and 18 s on the 16 kb/s uplink).
 
+### Where the concealed audio comes from
+
+The bench now counts, among the concealed frames, the underruns: frames
+played while waiting for a packet, nothing newer having arrived. A one-off
+run that also logged each lost frame the jitter buffer could not rebuild
+(when it was sent, its level, and what redundancy the next packet held)
+shows three sources (12 s of speech, 600 frames, per scenario):
+
+| Scenario | Concealed | Underruns | Lost frames not rebuilt |
+| --- | --- | --- | --- |
+| Clean | 5.4 % | 31 | 0 |
+| 30 % loss | 10.8 % | 32 | 30; in a second run, all in the first 3.2 s |
+| 50 % loss | 18.6 % | 67 | 40; in a second run, all but 6 in the first 3.2 s |
+| 33 % in 200 ms bursts | 13.2 % | 63 | 13; in a second run, all in the first 3.2 s |
+
+1. **The end of each sentence.** The synthetic speech pauses every 2 s.
+   The sender sends nothing during silence (DTX), so the receiver cannot
+   tell a pause from a loss: it conceals for 250 ms before it stops the
+   stream. That is the 31 frames, 5 % of the audio, of every scenario, the
+   clean one included. They are not lost audio, but they are counted as
+   loss: the measured loss rises to 5 % after each sentence on a
+   clean link, which the call quality indicator shows and the encoder
+   answers with redundancy.
+2. **The start of a call.** A call starts at 24 kb/s and ramps up, and
+   libopus adds no DRED below about 32 kb/s; once it does, its depth grows
+   over the next second. Every frame lost at random that nothing rebuilt
+   was lost in the first 3 to 5 s. After that, FEC and DRED rebuilt all of
+   them, at 50 % loss too. The DRED depth is not the limit.
+3. **Bursts longer than the playout delay.** A 200 ms burst outlasts the
+   delay (at most 120 ms), so the buffer runs dry and conceals while it
+   waits; the frames themselves are rebuilt from the DRED of the first
+   packet after the burst, and the extra delay is trimmed later. In bursts,
+   the underruns beyond the sentence ends (about 30 frames) are the
+   concealment: the playout delay is the limit there.
+
 Not measured yet: loss during the handshake on its own, and the TCP
 fallback under loss.
 
@@ -155,13 +190,15 @@ change on its own.
 
 ### Recover more under heavy loss
 
-- First measure whether the playout delay or the DRED depth limits recovery
-  (log, per concealed frame, whether a later packet with redundancy arrived
-  and when).
-- If the playout delay is the limit: let it grow further when loss is heavy
-  and the conversation tolerates it, as it already does between sentences.
-- If the DRED depth is the limit: lift the 30 % cap on the loss announced to
-  the encoder, which makes libopus carry more redundancy.
+- Measured (see above): random loss is fully recovered once a call has
+  ramped up; what remains is the sentence ends, the call start and bursts.
+- Sentence ends: do not count the wait after the last packet as loss, and
+  send the first DTX packet of a silence so the receiver stops at once
+  instead of concealing for 250 ms.
+- Call start: carry redundancy from the first packet, for instance by
+  starting a call at the bitrate the path sustained in the previous one.
+- Bursts: let the playout delay grow past 120 ms when losses come in
+  bursts, as it already does between sentences.
 - Packet duplication (each packet sent twice, spaced apart) is the simplest
   tool and costs double the bitrate. It only pays off in the lifeline mode,
   where packets are small and rare, and on independent losses.
@@ -217,8 +254,8 @@ could offer it when the lifeline mode itself fails.
 2. Lifeline mode: 6 to 8 kb/s in 120 ms packets, so a call fits in 16 kb/s.
 3. Progress-based connection timeout, then trim the bytes sent while
    connecting.
-4. Heavy loss: fix whichever of playout delay or DRED depth the measurement
-   blames.
+4. Heavy loss: measured. Stop counting sentence ends as loss, then
+   redundancy from the start of a call, then a longer delay for bursts.
 5. Reachability: deployment on 443, desktop `CONNECT` through HTTP proxies,
    a WebSocket fallback for the browser.
 6. Voice messages as the asynchronous fallback.
