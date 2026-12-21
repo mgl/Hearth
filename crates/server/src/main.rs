@@ -75,7 +75,7 @@ async fn main() -> anyhow::Result<()> {
     };
     // traces and metrics over OTLP, when an endpoint is configured
     #[cfg(feature = "otel")]
-    let otel = hearth_server::otel::Otel::init()?;
+    let otel = hearth_server::otel::Otel::init(|k| std::env::var(k).ok())?;
     #[cfg(feature = "otel")]
     let otel_layer = otel
         .as_ref()
@@ -101,15 +101,12 @@ async fn main() -> anyhow::Result<()> {
             key_pem: a.web_key.expect("clap requires it"),
             names: a.web_name,
         }),
-        blobs: hearth_server::BlobLimits {
-            // a whole file of that size, sealed
-            max_size: (a.blob_max_mb << 20)
-                .saturating_add(64 << 10)
-                .min(hearth_proto::MAX_BLOB),
-            max_total: a.blob_storage_gb << 30,
-            ttl: std::time::Duration::from_secs(a.blob_ttl_days * 24 * 3600),
-            daily_per_identity: a.blob_daily_mb << 20,
-        },
+        blobs: hearth_server::BlobLimits::new(
+            a.blob_max_mb,
+            a.blob_storage_gb,
+            a.blob_ttl_days,
+            a.blob_daily_mb,
+        ),
     })
     .await?;
     println!("hearth-server listening on {}", server.addr);
