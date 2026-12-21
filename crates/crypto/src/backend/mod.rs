@@ -5,18 +5,21 @@
 //! implementations. Both expose the same functions and produce bit-identical
 //! results (checked by the tests below), so a browser and a desktop client
 //! interoperate and can even share persisted state.
+//!
+//! Under Miri, which cannot run aws-lc's C and assembly, the tests use the
+//! pure-Rust backend.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", miri)))]
 mod aws;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", miri)))]
 pub use aws::*;
 
 #[cfg(any(target_arch = "wasm32", test))]
 mod rc;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", miri))]
 pub use rc::*;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(any(target_arch = "wasm32", miri))))]
 mod cross {
     use super::{aws, rc};
 

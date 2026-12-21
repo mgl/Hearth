@@ -209,7 +209,7 @@ mod tests {
     }
 
     /// The RustCrypto implementation against aws-lc-rs's, both ways.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", miri)))]
     #[test]
     fn kem_matches_aws_lc() {
         use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};

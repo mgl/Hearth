@@ -25,6 +25,7 @@ pub fn safety_number(a: &IdentityKey, b: &IdentityKey) -> String {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "minutes under Miri")]
 fn symmetric() {
     let a = [1u8; 32];
     let b = [2u8; 32];

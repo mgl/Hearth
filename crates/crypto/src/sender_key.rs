@@ -286,6 +286,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn forward_and_stored_key_limits() {
         let g = [3u8; 16];
         let alice = [1u8; 32];

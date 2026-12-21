@@ -258,6 +258,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn any_change_to_a_direct_envelope_is_detected() {
         let alice = Identity::generate();
         let bob = Identity::generate();

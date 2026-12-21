@@ -224,6 +224,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn ping_pong() {
         let (mut a, mut b) = pair();
         for i in 0..20u32 {
@@ -296,6 +297,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn skip_limit_is_inclusive_and_counts_from_the_last_message() {
         for (gap, ok) in [(MAX_SKIP, true), (MAX_SKIP + 1, false)] {
             let (mut a, mut b) = pair();
@@ -310,6 +312,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn stored_skipped_keys_are_capped() {
         let (mut a, mut b) = pair();
         let msgs: Vec<_> = (0..2 * MAX_SKIP + 2)
