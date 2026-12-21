@@ -46,15 +46,18 @@ pub fn packet_has_lbrr(packet: &[u8]) -> bool {
     unsafe { ffi::opus_packet_has_lbrr(packet.as_ptr(), len) > 0 }
 }
 
+/// Samples at 48 kHz in a packet (`None` if it is malformed).
+pub fn packet_samples(packet: &[u8]) -> Option<usize> {
+    let len = i32::try_from(packet.len()).ok()?;
+    // SAFETY: pointer/length describe a live slice; libopus only reads it.
+    let n = unsafe { ffi::opus_packet_get_nb_samples(packet.as_ptr(), len, crate::RATE as i32) };
+    usize::try_from(n).ok()
+}
+
 /// Number of 20 ms frames in a packet (0 if it is malformed or not a whole
 /// number of 20 ms frames).
 pub fn packet_frames(packet: &[u8]) -> usize {
-    let Ok(len) = i32::try_from(packet.len()) else {
-        return 0;
-    };
-    // SAFETY: pointer/length describe a live slice; libopus only reads it.
-    let n = unsafe { ffi::opus_packet_get_nb_samples(packet.as_ptr(), len, crate::RATE as i32) };
-    let n = usize::try_from(n).unwrap_or(0);
+    let n = packet_samples(packet).unwrap_or(0);
     if n.is_multiple_of(crate::FRAME) {
         n / crate::FRAME
     } else {

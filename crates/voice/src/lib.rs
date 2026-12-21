@@ -4,6 +4,7 @@
 
 pub mod codec;
 mod ffi;
+pub mod note;
 pub mod pipeline;
 #[cfg(target_arch = "wasm32")]
 mod wasm_libc;
