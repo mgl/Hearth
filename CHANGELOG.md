@@ -26,6 +26,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Desktop: `hearth://` invite links open in Hearth. The macOS app declares
+  the scheme, the Windows app registers it for the user at each start and
+  the Linux `install.sh` makes the app its handler. A launch on a profile
+  that is already open hands its link to the running app, which shows its
+  window, instead of failing on the profile lock.
 - Invite links: **Copy my invite link** gives
   `hearth://add/<ID>?relay=…&pin=…&name=…`, with the relay's certificate
   fingerprint. Pasted on first launch (in the relay field) or in **Add
