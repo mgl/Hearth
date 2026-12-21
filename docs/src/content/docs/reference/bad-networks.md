@@ -148,6 +148,15 @@ clean link (5.4 % before), 1.7 % at 5 % loss (6.2 %), 6.2 % at 30 % loss
 (6.1 %). Bursts are unchanged (13.4 %): the playout delay is next.
 :::
 
+:::note[Since this study]
+When losses are frequent and come in bursts, the playout delay now grows up
+to 240 ms, to wait for the packet after the longest recent burst, and the
+loss rate is learnt from the first frames of a call. In 200 ms bursts,
+8.8 % of the audio is concealed instead of 13.4 % (44 underruns instead of
+72); 6.4 % instead of 7.9 % in the 15 % bursts. The cost is latency: up to
+120 ms more on such networks.
+:::
+
 Not measured yet: loss during the handshake on its own, and the TCP
 fallback under loss.
 
@@ -259,8 +268,8 @@ could offer it when the lifeline mode itself fails.
 2. Lifeline mode: 6 to 8 kb/s in 120 ms packets, so a call fits in 16 kb/s.
 3. Progress-based connection timeout, then trim the bytes sent while
    connecting.
-4. Heavy loss: measured. Sentence ends are fixed; next, redundancy from the
-   start of a call, then a longer delay for bursts.
+4. Heavy loss: measured. Sentence ends and bursts are fixed; next,
+   redundancy from the start of a call.
 5. Reachability: deployment on 443, desktop `CONNECT` through HTTP
    proxies and a WebSocket fallback for the browser are done; left: PAC
    files.
