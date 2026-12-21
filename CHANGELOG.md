@@ -38,6 +38,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A passphrase for the profile, set, changed or removed in the settings
+  (Settings → Set a passphrase…), on the desktop and in the browser. Hearth
+  then asks for it at each start, and the key of the state is derived from
+  it instead of stored beside it. `HEARTH_PASSPHRASE` still gives it on the
+  desktop.
 - Groups: the admin can hand the role to another member (**Make admin** in
   the member list), and an admin who leaves hands it to the next member,
   with a new group secret, instead of leaving a group nobody can change.

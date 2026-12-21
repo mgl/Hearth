@@ -10,8 +10,9 @@ Planned, roughly in this order:
    little as possible about who talks to whom. Sealed envelopes (no
    headers, no stored sender) are done; next, sending over anonymous
    connections with delivery tokens, and anonymous blob transfers and room
-   joins; then multiple devices per identity, a transferable group
-   administrator role and a passphrase in the browser. See [known limits](https://mgl.github.io/hearth/reference/security/#known-limits).
+   joins; then multiple devices per identity and a transferable group
+   administrator role. A passphrase asked for at start, on the desktop and
+   in the browser, is done. See [known limits](https://mgl.github.io/hearth/reference/security/#known-limits).
 3. **Several relays**: run more than one relay for capacity and availability,
    with messages, prekeys, offline queues and voice rooms routed or shared
    across them, and a Helm chart that scales out.

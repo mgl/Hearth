@@ -386,10 +386,17 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
         &msg("start", &[("cfg", cfg.into()), ("debug", debug.into())]),
         &[],
     );
-    let me = started_rx
-        .await
-        .map_err(|_| anyhow!("client worker stopped"))?
-        .map_err(|e| anyhow!(e))?;
+    // a worker that could not start ends here: it holds the profile's lock
+    let me = match started_rx.await {
+        Ok(Ok(me)) => me,
+        failed => {
+            worker.terminate();
+            return Err(match failed {
+                Ok(Err(e)) => anyhow!(e),
+                _ => anyhow!("client worker stopped"),
+            });
+        }
+    };
 
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<Command>();
     let fwd = bridge.clone();

@@ -85,12 +85,17 @@ What the relay can still see:
 
 ## At rest
 
-- **Desktop**: the client state is encrypted with AES-256-GCM, under a key
-  derived from a passphrase with Argon2id (`HEARTH_PASSPHRASE`) or, without
-  one, from a local key file. Writes are atomic (fsync then rename). An
-  exclusive lock stops two instances from making the ratchets diverge.
-- **Browser**: IndexedDB (one transaction per save) and a Web Locks lock that
-  refuses a second tab on the same profile.
+- The client state is encrypted with AES-256-GCM, under a key derived with
+  Argon2id (64 MiB, 3 passes) from a passphrase the app asks for at start,
+  or, without one, under a random key stored beside the state. A
+  passphrase can be set, changed or removed in the settings: the state is
+  sealed again under the new key, and the stored key is written before the
+  state it opens and deleted after a passphrase replaces it, so the state
+  always opens whenever the save stops.
+- **Desktop**: writes are atomic (fsync then rename). An exclusive lock
+  stops two instances from making the ratchets diverge.
+- **Browser**: IndexedDB (state and key in one transaction per save) and a
+  Web Locks lock that refuses a second tab on the same profile.
 
 ## Verification
 
@@ -116,8 +121,8 @@ address or per-user message size is ever an attribute.
   key. Blobs expire after the relay's retention period (30 days by default).
 - One identity is one device (no multi-device).
 - The cryptography has not been independently audited.
-- Browser: there is no passphrase prompt; the key of the state is stored in the
-  same origin as the state.
+- Without a passphrase, the key of the state is stored beside it: whoever
+  can read the profile folder or the browser's storage can open it.
 - The desktop audio path (microphone and speakers through cpal) has not been
   exercised with real hardware in development, which has no sound card.
   Device selection was checked against PipeWire with virtual nodes. The

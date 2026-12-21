@@ -4,7 +4,8 @@
 // that a second tab on the same profile is refused. Then a call: voice both
 // ways, and a voice setting and the devices changed mid-call (microphone
 // reopened on the chosen device, output moved, the chosen microphone
-// unplugged and plugged back, all kept across a reload). Screenshots go to OUT.
+// unplugged and plugged back, all kept across a reload). Last, a passphrase
+// set in the settings, asked for after a reload. Screenshots go to OUT.
 const { chromium } = require('playwright');
 
 (async () => {
@@ -222,6 +223,36 @@ const { chromium } = require('playwright');
   at = mark();
   await page.reload();
   await waitLog(/ui: ready/, 'the page to reload', at, 60000);
+
+  // Passphrase: set one in the settings, then reload: the profile asks for
+  // it, refuses a wrong one and opens with the right one.
+  at = mark();
+  await press('Control+Comma');
+  await waitLog(/ui: dialog open/, 'the settings', at);
+  await shot(page, `${out}/web-settings-profile.png`);
+  at = mark();
+  await click(760, 309); // "Set a passphrase…", under "Your ID"
+  await waitLog(/ui: dialog open/, 'the passphrase dialog', at);
+  await type('correct horse');
+  await press('Tab'); // "Repeat it" (the eye buttons take no focus)
+  await type('correct horse');
+  await shot(page, `${out}/web-passphrase.png`);
+  at = mark();
+  await press('Enter');
+  await waitLog(/ui: passphrase set/, 'the passphrase to be set', at);
+  await page.waitForTimeout(1000); // the state is sealed again within 150 ms
+  at = mark();
+  await page.reload();
+  await waitLog(/ui: locked/, 'the profile to ask for its passphrase', at, 60000);
+  await type('wrong horse');
+  at = mark();
+  await press('Enter');
+  await waitLog(/ui: locked/, 'a wrong passphrase to be refused', at, 60000);
+  await shot(page, `${out}/web-locked.png`);
+  await type('correct horse');
+  at = mark();
+  await press('Enter');
+  await waitLog(/ui: ready/, 'the right passphrase to open the profile', at, 60000);
   require('fs').writeFileSync(`${out}/voice.log`, voiceLog.join('\n') + '\n');
   await browser.close();
 

@@ -159,7 +159,7 @@ cargo build --release
 |---|---|
 | `HEARTH_SERVER` | relay address (as the argument; replaces the saved one) |
 | `HEARTH_DATA` | profile folder |
-| `HEARTH_PASSPHRASE` | passphrase for the encrypted state (Argon2id) |
+| `HEARTH_PASSPHRASE` | passphrase of the profile, instead of typing it at start |
 | `HEARTH_NO_AUDIO` | no audio devices |
 | `HEARTH_THEME` | `light` or `dark` (default: follow the system) |
 

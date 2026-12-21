@@ -57,8 +57,15 @@ in your profile folder, and it never leaves the device.
 | Browser | the site's storage (IndexedDB) |
 
 Losing the folder loses the identity: your contacts would have to add your
-new ID. To encrypt the profile with a passphrase on the desktop, set
-`HEARTH_PASSPHRASE` before starting Hearth.
+new ID.
+
+**Passphrase**: by default the profile's key sits beside it, so anyone who
+can read the folder (or the browser's storage) can open it. In
+**Settings → Set a passphrase…**, type one twice: from then on Hearth asks
+for it at each start, on the desktop and in the browser, and the key is
+derived from it. The same dialog changes or removes it. Nobody can recover
+a forgotten passphrase, so keep it somewhere safe. On the desktop,
+`HEARTH_PASSPHRASE` gives it at start without the prompt.
 
 ## Contacts
 

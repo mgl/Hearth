@@ -287,6 +287,7 @@ impl Engine {
             relay: self.st.relay.clone(),
             voice: self.st.voice,
             devices: self.st.devices.clone(),
+            passphrase: self.storage.sealer.has_passphrase(),
             contacts: self
                 .st
                 .contacts
@@ -1043,6 +1044,18 @@ impl Engine {
                     _ => {}
                 }
                 self.command(Command::AddContact { id, name });
+            }
+            Command::SetPassphrase(p) => {
+                match self
+                    .storage
+                    .set_passphrase(p.as_ref().map(|p| p.0.as_str()))
+                {
+                    Ok(()) => {
+                        self.dirty = true;
+                        self.emit(Event::Passphrase(self.storage.sealer.has_passphrase()));
+                    }
+                    Err(e) => self.error(format!("Could not change the passphrase: {e:#}")),
+                }
             }
             Command::SetDisplayName(n) => {
                 let n = clean(&n, 48, false);

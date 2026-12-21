@@ -2,37 +2,9 @@
 //! `?relay=host:port&pins=<sha256 hex>,<sha256 hex>&profile=<name>[&audio=0][&debug=1]`.
 //! Without `pins`, the relay must present a Web PKI certificate for `host`.
 
-use gpui::{
-    AnyView, App, AppContext, Context, IntoElement, ParentElement, Render, Styled, Window,
-    WindowOptions, div,
-};
-use gpui_component::ActiveTheme;
+use gpui::{App, Task, WindowOptions};
 use hearth_client::{ClientConfig, Command};
 use wasm_bindgen::prelude::*;
-
-/// Window content while the client starts: a status line, then the app.
-struct Boot {
-    status: String,
-    app: Option<AnyView>,
-}
-
-impl Render for Boot {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(app) = &self.app {
-            return div().size_full().child(app.clone());
-        }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().muted_foreground)
-            .child(self.status.clone())
-    }
-}
 
 fn query(name: &str) -> Option<String> {
     let search = web_sys::window()?.location().search().ok()?;
@@ -192,52 +164,33 @@ pub fn start() {
         .with_assets(crate::Assets)
         .run(move |cx: &mut App| {
             crate::init(cx);
-            let boot = cx.new(|_| Boot {
-                status: "Opening profile…".into(),
-                app: None,
+            // the core runs in a Web Worker: this thread only draws
+            let start: crate::Starter = std::rc::Rc::new(move |passphrase, cx| {
+                let cfg = cfg.clone().map(|cfg| ClientConfig { passphrase, ..cfg });
+                match cfg {
+                    Ok(cfg) => cx.spawn(async move |_| {
+                        hearth_client::start_remote(cfg, debug)
+                            .await
+                            .map_err(|e| format!("{e:#}"))
+                    }),
+                    Err(e) => Task::ready(Err(e)),
+                }
             });
-            let b = boot.clone();
-            let window = cx.open_window(WindowOptions::default(), move |window, cx| {
-                crate::theme::follow_system(window, cx);
-                cx.new(|cx| gpui_component::Root::new(b, window, cx))
+            let on_start: crate::OnStart = Box::new(|client, _, cx| {
+                let client = client.clone();
+                cx.on_app_quit(move |_| {
+                    client.send(Command::Shutdown);
+                    async {}
+                })
+                .detach();
             });
-            cx.spawn(async move |cx| {
-                let window = match window.await {
-                    Ok(w) => w,
-                    Err(e) => {
-                        tracing::error!("hearth: cannot open the window: {e:#}");
-                        return;
-                    }
-                };
-                let started = match cfg {
-                    // the core runs in a Web Worker: this thread only draws
-                    Ok(cfg) => hearth_client::start_remote(cfg, debug)
-                        .await
-                        .map_err(|e| format!("{e:#}")),
-                    Err(e) => Err(e),
-                };
-                let _ = window.update(cx, move |_, window, cx| match started {
-                    Ok(client) => {
-                        let c = client.clone();
-                        let app = cx.new(|cx| crate::app::HearthApp::new(c, window, cx));
-                        boot.update(cx, |b, cx| {
-                            b.app = Some(app.into());
-                            cx.notify();
-                        });
-                        cx.on_app_quit(move |_, _| {
-                            client.send(Command::Shutdown);
-                            async {}
-                        })
-                        .detach();
-                    }
-                    Err(e) => {
-                        tracing::error!("hearth: {e}");
-                        boot.update(cx, |b, cx| {
-                            b.status = format!("Hearth could not start: {e}");
-                            cx.notify();
-                        });
-                    }
-                });
+            let opened = cx.open_window(WindowOptions::default(), move |window, cx| {
+                crate::main_view(start, on_start, None, None, window, cx)
+            });
+            cx.spawn(async move |_| {
+                if let Err(e) = opened.await {
+                    tracing::error!("hearth: cannot open the window: {e:#}");
+                }
             })
             .detach();
         });
