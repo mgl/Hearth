@@ -19,7 +19,7 @@ thiserror = "2"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal", "fs"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal", "fs"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs", "log", "bloom"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "logging", "prefer-post-quantum"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
