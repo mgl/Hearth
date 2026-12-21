@@ -287,8 +287,7 @@ async fn adapt_rate(
     // budget goes to the relay, which caps the senders)
     let mut down = RateControl::one_way(MAX_WIRE);
     let (mut owd_base, mut reported) = (None::<u32>, MAX_WIRE);
-    // (bytes, datagrams) received over the last ticks, for the delivered rate
-    let mut received: std::collections::VecDeque<(u64, u64)> = Default::default();
+    let mut received = congestion::Delivered::default();
     let mut tick = rt::Interval::new(congestion::TICK);
     let mut in_call = false;
     let mut last = congestion::Tuning::default();
@@ -313,37 +312,18 @@ async fn adapt_rate(
         }
         in_call = true;
 
-        // one-way delays relative to the first one of the call, kept positive
-        // (the relay's clock and ours have an arbitrary offset); a jump of a
-        // minute is a new relay clock (reconnection): start over
         let owd = media.one_way_delay().and_then(|d| {
-            let base = *owd_base.get_or_insert(d);
-            let rel = d.wrapping_sub(base) as i32;
-            if rel.unsigned_abs() > 60_000 {
-                owd_base = Some(d);
+            let owd = congestion::relative_owd(&mut owd_base, d);
+            if owd.is_none() {
+                // a new relay clock: start over
                 down = RateControl::one_way(MAX_WIRE);
-                return None;
             }
-            Some((rel + 10_000).max(0) as u32)
+            owd
         });
-        // delivered rate over the last 500 ms, as it went on the wire: each
-        // datagram also carried QUIC and UDP/IP headers
-        received.push_back((
+        let delivered_bps = received.push(
             media.bytes_received.load(Ordering::Relaxed),
             media.frames_received.load(Ordering::Relaxed),
-        ));
-        if received.len() > 3 {
-            received.pop_front();
-        }
-        let delivered_bps = match (received.front(), received.back()) {
-            (Some(a), Some(b)) if received.len() == 3 => {
-                let bytes = b.0.saturating_sub(a.0)
-                    + b.1.saturating_sub(a.1) * congestion::TRANSPORT_OVERHEAD_BYTES as u64;
-                let secs = 2.0 * congestion::TICK.as_secs_f64();
-                Some((bytes as f64 * 8.0 / secs) as u32)
-            }
-            _ => None,
-        };
+        );
         let down_budget = down.update(
             now,
             Sample {
@@ -353,8 +333,7 @@ async fn adapt_rate(
                 ..Sample::default()
             },
         );
-        if (down_budget.abs_diff(reported) >= 2_000
-            || (down_budget == MAX_WIRE) != (reported == MAX_WIRE))
+        if congestion::worth_reporting(down_budget, reported)
             && net.send(hearth_proto::ClientMsg::DownlinkBudget { bps: down_budget })
         {
             reported = down_budget;
@@ -381,21 +360,19 @@ async fn adapt_rate(
         ticks += 1;
         if ticks.is_multiple_of(4) {
             let now_concealed = media.frames_concealed.load(Ordering::Relaxed);
-            // 20 ms frames over the last second
-            let lost_ms = now_concealed.saturating_sub(concealed) * 20;
+            let concealed_pct = congestion::concealed_pct(now_concealed.saturating_sub(concealed));
             concealed = now_concealed;
             let _ = events.try_send(Event::CallQuality(api::CallQuality {
                 bitrate: t.bitrate,
                 packet_ms: t.frames * 20,
                 rtt_ms: p.rtt_ms,
                 loss_pct: media.rx_loss_pct.load(Ordering::Relaxed),
-                concealed_pct: (lost_ms / 10).min(100) as u32,
+                concealed_pct,
                 downlink_queue_ms: down_queue,
                 capped: cap.is_some_and(|c| c < own),
             }));
         }
-        // log steps of 4 kb/s or more, not every tick of a ramp
-        if t.frames != last.frames || t.bitrate.abs_diff(last.bitrate) >= 4_000 {
+        if t.notable_change(&last) {
             tracing::debug!(
                 "voice: sending {} kb/s in {} ms packets (rtt {} ms, loss {} %, relay cap {}, downlink {} kb/s)",
                 t.bitrate / 1000,

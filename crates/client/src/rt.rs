@@ -112,3 +112,27 @@ impl Interval {
         }
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_interval_ticks_at_once_then_every_period_and_skips_missed_ticks() {
+        let period = Duration::from_millis(50);
+        let mut i = Interval::new(period);
+        let t0 = Instant::now();
+        i.tick().await;
+        assert!(t0.elapsed() < period, "the first tick waited");
+        i.tick().await;
+        let second = t0.elapsed();
+        assert!(second >= period, "{second:?}");
+        // late by three periods: one tick at once, not three
+        std::thread::sleep(period * 3);
+        let late = Instant::now();
+        i.tick().await;
+        assert!(late.elapsed() < period / 2, "{:?}", late.elapsed());
+        i.tick().await;
+        assert!(late.elapsed() >= period, "{:?}", late.elapsed());
+    }
+}
