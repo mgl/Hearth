@@ -5,7 +5,9 @@ description: Every test suite, the benchmarks and mutation testing.
 
 Every push and pull request runs the whole suite on Linux, Windows and macOS
 ([ci.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/ci.yml)). Mutation testing runs on pull
-requests and weekly ([mutants.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/mutants.yml)).
+requests and weekly ([mutants.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/mutants.yml)), and
+Valgrind and Miri on changes to the crates
+([memory.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/memory.yml)).
 
 | Kind | What | Where |
 |---|---|---|
@@ -13,6 +15,7 @@ requests and weekly ([mutants.yml](https://github.com/mgl/hearth/blob/main/.gith
 | End to end, native | A real relay and real clients over local QUIC and TLS/TCP | `crates/client/tests/` |
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
 | Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
+| Memory | Invalid accesses, uninitialised reads, leaks across C (Valgrind); undefined behaviour (Miri) | `memory.yml` |
 | Regression | Wire format goldens, cryptographic known answers | `crates/proto/tests/`, `crates/crypto/tests/` |
 | Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates, compared with `main` |
 | Coverage | Lines, functions and regions per crate | `perf/coverage.json` floors |
@@ -93,7 +96,9 @@ A client that starts and stops must give back everything it took.
   allocator. Ten more sessions, or 300 more messages, may not grow the heap
   by more than 64 KiB, and after each session the relay must hold no
   message: every delivered message has been acknowledged before the client
-  closed.
+  closed. Until it holds 256 sessions, the relay's TLS session cache (for
+  resumption) grows by about 750 bytes per session of two clients: it is
+  the only growth heaptrack finds, and it stops once the cache is full.
 - `crates/client/tests/lifecycle.rs` also checks that `ClientHandle::stop`,
   which the desktop app calls when it quits, returns only once the last
   change is saved.
@@ -103,6 +108,28 @@ A client that starts and stops must give back everything it took.
   learn of the shutdown at once.
 - `crates/client/tests/weak_network.rs` also checks, in a normal test, that
   a caller learns from the relay what the callee loses on its downlink.
+
+## Memory
+
+Two tools check what the compiler cannot ([memory.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/memory.yml)):
+
+- **Valgrind** runs the unit tests of `hearth-voice` (libopus), `hearth-dsp`,
+  `hearth-crypto` (aws-lc) and `hearth-proto` (the TCP fallback's socket
+  options). Any invalid read or write, use of uninitialised memory or definite
+  leak fails the run. Tests that depend on time use an injected clock, so the
+  slowdown does not change their result.
+- **Miri** interprets the protocol and cryptography tests and reports
+  undefined behaviour, in our code and in the dependencies it reaches. It
+  cannot run C or assembly, so `hearth-crypto` uses its pure-Rust backend
+  there (the one the browser uses). The tests that take minutes interpreted
+  are marked `cfg_attr(miri, ignore)`; they run under Valgrind.
+
+```bash
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="valgrind -q --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite" \
+  cargo test --lib -p hearth-voice -p hearth-dsp -p hearth-crypto -p hearth-proto --features hearth-proto/tcp
+rustup toolchain install nightly-2026-12-21 --component miri,rust-src
+MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-12-21 miri test -p hearth-proto -p hearth-crypto --lib
+```
 
 ## Regression
 
