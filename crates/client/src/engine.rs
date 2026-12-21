@@ -1252,7 +1252,7 @@ impl Engine {
                 let Some(gr) = self.st.groups.get_mut(&group) else {
                     return;
                 };
-                if gr.state.admin != me || member == me || !gr.state.members.contains(&member) {
+                if !gr.can_hand_admin(&me, &member) {
                     self.error("Only the admin can do that.");
                     return;
                 }
@@ -1293,21 +1293,11 @@ impl Engine {
                 }
                 // the admin leaves by handing the group, without them and
                 // with a new secret, to the next member
-                let handed = match self.st.groups.get_mut(&g) {
-                    Some(gr) if gr.state.admin == me => {
-                        gr.state.members.retain(|m| *m != me);
-                        match gr.state.members.first() {
-                            Some(&next) => {
-                                gr.state.admin = next;
-                                gr.state.version += 1;
-                                gr.rotate_secret();
-                                true
-                            }
-                            None => false,
-                        }
-                    }
-                    _ => false,
-                };
+                let handed = self
+                    .st
+                    .groups
+                    .get_mut(&g)
+                    .is_some_and(|gr| gr.hand_over(&me));
                 if handed {
                     self.broadcast_group_state(&g, &[]);
                 } else if let Some(gr) = self.st.groups.get(&g) {
@@ -1868,7 +1858,7 @@ impl Engine {
         // the admin may hand the role to another member, so `from` is checked
         // against the admin we know ([`Group::accepts`]), or for a group new
         // to us, against the one it names
-        if !state.members.contains(&state.admin) || state.channels.is_empty() {
+        if !state.members.contains(&state.admin) {
             return;
         }
         let mut state = state;
@@ -1916,7 +1906,7 @@ impl Engine {
                 }
             }
             None => {
-                if state.admin != from || !state.members.contains(&me) {
+                if !state.invites(&from, &me) {
                     return;
                 }
                 self.ensure_contact(from, false);

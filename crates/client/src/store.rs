@@ -68,6 +68,29 @@ impl Group {
         self.state.admin == *from && state.version > self.state.version
     }
 
+    /// Whether `me` may hand the admin role to `member`: only the admin, to
+    /// another member.
+    pub fn can_hand_admin(&self, me: &IdentityKey, member: &IdentityKey) -> bool {
+        self.state.admin == *me && member != me && self.state.members.contains(member)
+    }
+
+    /// Leave as its admin: hand the group, without `me` and with a new
+    /// secret, to the next member. Whether there was one to take it (the
+    /// state to tell the others); a member who is not the admin just goes.
+    pub fn hand_over(&mut self, me: &IdentityKey) -> bool {
+        if self.state.admin != *me {
+            return false;
+        }
+        self.state.members.retain(|m| m != me);
+        let Some(&next) = self.state.members.first() else {
+            return false;
+        };
+        self.state.admin = next;
+        self.state.version += 1;
+        self.rotate_secret();
+        true
+    }
+
     /// Take `state`, keeping the secret it replaces, if any, to open late
     /// envelopes.
     pub fn update(&mut self, state: GroupState) {
@@ -764,6 +787,39 @@ mod tests {
             gr.accepts(&admin, &next(2, member)),
             "the admin hands the role over"
         );
+    }
+
+    #[test]
+    fn only_the_admin_hands_the_role_to_another_member() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let (g, _) = group(&mut st, "g");
+        let gr = &st.groups[&g];
+        let (admin, member, stranger) = ([1; 32], [2; 32], [3; 32]);
+        assert!(gr.can_hand_admin(&admin, &member));
+        assert!(!gr.can_hand_admin(&admin, &admin), "to themselves");
+        assert!(!gr.can_hand_admin(&admin, &stranger), "to a non-member");
+        assert!(!gr.can_hand_admin(&member, &admin), "a member");
+        assert!(!gr.can_hand_admin(&member, &member));
+    }
+
+    #[test]
+    fn an_admin_who_leaves_hands_the_group_over() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let (g, first) = group(&mut st, "g");
+        let gr = st.groups.get_mut(&g).unwrap();
+        let before = gr.state.clone();
+        assert!(!gr.hand_over(&[2; 32]), "a member just goes");
+        assert_eq!(gr.state, before);
+        assert!(gr.hand_over(&[1; 32]));
+        assert_eq!(
+            (gr.state.admin, &gr.state.members[..]),
+            ([2; 32], &[[2; 32]][..])
+        );
+        assert_eq!(gr.state.version, 2);
+        assert_ne!(gr.state.secret, first, "the one who left cannot read on");
+        // the last member leaves nobody to hand it to
+        assert!(!gr.hand_over(&[2; 32]));
+        assert!(gr.state.members.is_empty());
     }
 
     #[test]
