@@ -54,6 +54,9 @@ pub struct MediaShared {
     /// Most the other members can receive from us (wire b/s, from the
     /// relay); 0: no cap.
     rate_cap: AtomicU32,
+    /// Worst loss the relay measures on the other members' downlinks,
+    /// percent.
+    peer_loss_pct: AtomicU32,
     /// Bytes of media datagrams received (as forwarded, stamp included).
     pub bytes_received: AtomicU64,
     /// Our own uplink's budget, from the rate control loop.
@@ -87,14 +90,17 @@ impl MediaShared {
         self.tuning.store(packed, Ordering::Relaxed);
     }
 
-    /// Current encoder settings. `loss_pct` is the worse of our path's loss
-    /// and what we receive (the transport measures no loss in the browser).
+    /// Current encoder settings. `loss_pct` is the worst of our path's loss,
+    /// what we receive (the transport measures no loss in the browser) and
+    /// what the others lose on their downlinks.
     pub fn tuning(&self) -> Tuning {
         let p = self.tuning.load(Ordering::Relaxed);
         Tuning {
             bitrate: (p & 0xFFFF) as u32 * 100,
             frames: ((p >> 16) & 0xF) as u32,
-            loss_pct: (((p >> 20) & 0xFF) as u32).max(self.rx_loss_pct.load(Ordering::Relaxed)),
+            loss_pct: (((p >> 20) & 0xFF) as u32)
+                .max(self.rx_loss_pct.load(Ordering::Relaxed))
+                .max(self.peer_loss_pct.load(Ordering::Relaxed)),
             max_queued: (p >> 32) as u32,
         }
     }
@@ -120,15 +126,17 @@ impl MediaShared {
         self.frames_concealed.store(concealed, Ordering::Relaxed);
     }
 
-    /// Cap from the relay ([`hearth_proto::ServerMsg::RateCap`]), applied
-    /// at once: the encoder takes it with its next packet.
-    pub fn set_rate_cap(&self, bps: u32) {
+    /// Cap and the others' downlink loss from the relay
+    /// ([`hearth_proto::ServerMsg::RateCap`]), applied at once: the encoder
+    /// takes them with its next packet.
+    pub fn set_rate_cap(&self, bps: u32, loss_pct: u32) {
         let bps = if bps >= crate::congestion::MAX_WIRE {
             0
         } else {
             bps
         };
         self.rate_cap.store(bps, Ordering::Relaxed);
+        self.peer_loss_pct.store(loss_pct, Ordering::Relaxed);
         let loss = self.tuning.load(Ordering::Relaxed) >> 20 & 0xFF;
         self.apply_budgets(self.own_budget.load(Ordering::Relaxed), loss);
     }
@@ -158,6 +166,7 @@ impl MediaShared {
     pub fn reset(&self) {
         self.active.store(false, Ordering::Release);
         self.rate_cap.store(0, Ordering::Relaxed);
+        self.peer_loss_pct.store(0, Ordering::Relaxed);
         self.owd.store(0, Ordering::Relaxed);
         *self.sender.lock() = None;
         *self.next_sender.lock() = None;
@@ -237,5 +246,37 @@ impl MediaShared {
                 self.frames_rejected.fetch_add(1, Ordering::Relaxed);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_encoder_covers_the_worst_known_loss() {
+        let m = MediaShared::default();
+        let loss = |m: &MediaShared| m.tuning().loss_pct;
+        // our own path's loss, with the settings for our uplink's budget
+        m.apply_budgets(20_000, 5);
+        let t = crate::congestion::Tuning::for_budget(20_000, 5);
+        assert!(t.frames > 1);
+        // (the bitrate is kept in steps of 100 b/s)
+        let bitrate = t.bitrate / 100 * 100;
+        assert_eq!(m.tuning(), crate::congestion::Tuning { bitrate, ..t });
+        // the others lose more on their downlinks: that counts, with the cap
+        m.set_rate_cap(40_000, 12);
+        assert_eq!((m.rate_cap(), loss(&m)), (Some(40_000), 12));
+        // what we receive, when worse
+        m.rx_loss_pct.store(20, Ordering::Relaxed);
+        assert_eq!(loss(&m), 20);
+        m.rx_loss_pct.store(0, Ordering::Relaxed);
+        // the cap lifted, a smaller loss than ours
+        m.set_rate_cap(crate::congestion::MAX_WIRE, 3);
+        assert_eq!((m.rate_cap(), loss(&m)), (None, 5));
+        // a call ends: nothing from the relay holds any more
+        m.set_rate_cap(40_000, 12);
+        m.reset();
+        assert_eq!((m.rate_cap(), loss(&m)), (None, 5));
     }
 }

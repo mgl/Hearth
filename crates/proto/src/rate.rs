@@ -113,10 +113,34 @@ pub struct RateControl {
     last_down: Option<(Instant, u32)>,
     last_tick: Option<Instant>,
     prev: Option<Sample>,
-    /// Packets sent and lost since the loss average was last updated.
+    loss: LossMeter,
+}
+
+/// Packet loss on a path: a moving average over windows of at least 20
+/// packets sent.
+#[derive(Default)]
+pub struct LossMeter {
+    /// Packets sent and lost since the average was last updated.
     window: (u64, u64),
-    /// Moving average of the path's loss, fraction.
+    /// Moving average, fraction.
     loss: f32,
+}
+
+impl LossMeter {
+    /// Count `sent` more packets, `lost` of which were lost.
+    pub fn add(&mut self, sent: u64, lost: u64) {
+        self.window.0 += sent;
+        self.window.1 += lost;
+        if self.window.0 >= 20 {
+            let (sent, lost) = std::mem::take(&mut self.window);
+            self.loss = self.loss * 0.7 + 0.3 * (lost as f32 / sent as f32).min(1.0);
+        }
+    }
+
+    /// The average, percent.
+    pub fn pct(&self) -> u32 {
+        (self.loss * 100.0).round() as u32
+    }
 }
 
 impl RateControl {
@@ -131,8 +155,7 @@ impl RateControl {
             last_down: None,
             last_tick: None,
             prev: None,
-            window: (0, 0),
-            loss: 0.0,
+            loss: LossMeter::default(),
         }
     }
 
@@ -163,7 +186,7 @@ impl RateControl {
 
     /// Packet loss measured on the path, percent (moving average).
     pub fn loss_pct(&self) -> u32 {
-        (self.loss * 100.0).round() as u32
+        self.loss.pct()
     }
 
     /// Outside calls: learn the path's minimum RTT, so that a call starting
@@ -199,12 +222,10 @@ impl RateControl {
             .last_tick
             .replace(now)
             .map_or(Duration::ZERO, |t| now.duration_since(t).min(2 * TICK));
-        self.window.0 += s.sent_packets.saturating_sub(prev.sent_packets);
-        self.window.1 += s.lost_packets.saturating_sub(prev.lost_packets);
-        if self.window.0 >= 20 {
-            let (sent, lost) = std::mem::take(&mut self.window);
-            self.loss = self.loss * 0.7 + 0.3 * (lost as f32 / sent as f32).min(1.0);
-        }
+        self.loss.add(
+            s.sent_packets.saturating_sub(prev.sent_packets),
+            s.lost_packets.saturating_sub(prev.lost_packets),
+        );
         let queue_ms = s
             .rtt_ms
             .map_or(0, |rtt| self.push_rtt(now, rtt, s.min_rtt_ms));
