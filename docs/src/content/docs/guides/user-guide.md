@@ -37,8 +37,14 @@ name. Your friend pastes it:
 With the fingerprint, their app accepts your relay only with that
 certificate, from the first connection. If they already use another relay,
 Hearth adds you and warns them: you cannot reach each other until you use
-the same relay. On the desktop, the link can also be given as the app's
-argument: `hearth 'hearth://add/…'`.
+the same relay.
+
+On the desktop, clicking the link opens it in Hearth, which starts if it is
+not running. The packages register `hearth://` links: the macOS app on its
+first launch, the Windows app at each start, and `install.sh` on Linux
+(through `xdg-mime`). The link can also be given as the app's argument:
+`hearth 'hearth://add/…'`. Each profile runs in one app at a time: a second
+launch hands its link to the open app and exits.
 
 There is no account and no password reset: your identity is the private key
 in your profile folder, and it never leaves the device.

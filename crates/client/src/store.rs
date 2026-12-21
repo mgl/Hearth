@@ -379,6 +379,8 @@ pub enum Persist {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use fs::Storage;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use fs::write_private;
 #[cfg(target_arch = "wasm32")]
 pub use idb_store::Storage;
 
@@ -394,7 +396,7 @@ mod fs {
         _lock: File,
     }
 
-    fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
         use std::io::Write;
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create(true).truncate(true);

@@ -2,3 +2,14 @@
 <string>Hearth uses the microphone for end-to-end encrypted voice calls.</string>
 <key>LSApplicationCategoryType</key>
 <string>public.app-category.social-networking</string>
+<key>CFBundleURLTypes</key>
+<array>
+<dict>
+<key>CFBundleURLName</key>
+<string>Hearth invite link</string>
+<key>CFBundleURLSchemes</key>
+<array>
+<string>hearth</string>
+</array>
+</dict>
+</array>

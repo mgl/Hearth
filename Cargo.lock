@@ -3105,6 +3105,7 @@ name = "hearth-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "futures-channel",
  "gpui",
  "gpui-component",
@@ -3120,6 +3121,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "windows-registry 0.6.1",
  "winresource",
 ]
 

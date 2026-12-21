@@ -29,6 +29,11 @@ gpui_platform = { version = "0.3", features = ["wayland"] }
 jiff = "1"
 tracing-subscriber.workspace = true
 mimalloc.workspace = true
+async-channel.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# registers the hearth:// links for the user
+windows-registry = "0.6"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui_platform = { version = "0.3", default-features = false }
