@@ -55,6 +55,11 @@ impl Drop for Live {
 }
 
 impl Live {
+    /// Opened with a microphone (not listen-only, not only to play).
+    pub(super) fn has_mic(&self) -> bool {
+        self.stream.is_some()
+    }
+
     /// Swaps the microphone for `s` (opened with new settings) without
     /// interrupting the call: the new source feeds the worklet, then the old
     /// one is disconnected and its device released. A listen-only call (no
@@ -232,22 +237,26 @@ pub(super) async fn start(
     client: &Worker,
     id: u32,
     voice: VoiceSettings,
-    input: Option<String>,
+    input: Option<Option<String>>,
     output: Option<String>,
 ) -> Result<(Live, MessagePort, Option<String>)> {
     let window = web_sys::window().ok_or_else(|| anyhow!("no window"))?;
 
-    // Microphone first: the permission prompt, if any, comes up right away.
-    // Without one the call still works, listen-only.
-    let (stream, warning) = match open_mic(voice, input.as_deref()).await {
-        Ok(s) => {
-            tracing::info!("audio: microphone {}", mic_label(&s));
-            (Some(s), None)
-        }
-        Err(e) => (
-            None,
-            Some(format!("microphone unavailable ({e}): listening only")),
-        ),
+    // Microphone first (`input`: its device, `None` to only play): the
+    // permission prompt, if any, comes up right away. Without one the call
+    // still works, listen-only.
+    let (stream, warning) = match input {
+        None => (None, None),
+        Some(input) => match open_mic(voice, input.as_deref()).await {
+            Ok(s) => {
+                tracing::info!("audio: microphone {}", mic_label(&s));
+                (Some(s), None)
+            }
+            Err(e) => (
+                None,
+                Some(format!("microphone unavailable ({e}): listening only")),
+            ),
+        },
     };
 
     let opts = AudioContextOptions::new();

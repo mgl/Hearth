@@ -214,11 +214,13 @@ async fn full_scenario() {
     })
     .await;
     b.h.send(Command::AcceptCall(room));
-    wait(&a, "call active", |e| match e {
-        Event::Call(Some(cv)) if cv.participants.contains(&b.h.me) => Some(()),
+    let call = wait(&a, "call active", |e| match e {
+        Event::Call(Some(cv)) if cv.participants.contains(&b.h.me) => Some(cv.clone()),
         _ => None,
     })
     .await;
+    // these clients have no sound: the call says so
+    assert_eq!(call.audio_error.as_deref(), Some("audio disabled"));
     wait(&b, "call active", |e| match e {
         Event::Call(Some(cv)) if cv.participants.contains(&a.h.me) => Some(()),
         _ => None,
@@ -243,6 +245,28 @@ async fn full_scenario() {
     .await;
     assert!(q.bitrate >= 12_000 && q.packet_ms >= 20, "{q:?}");
     assert_eq!(q.grade(), QualityGrade::Good, "{q:?}");
+    // a new device choice reopens the call's sound devices (none here, audio
+    // is off) and reports the call again, just before the choice itself
+    let choice = DeviceChoice {
+        input: Some(AudioDevice {
+            id: "mic-2".into(),
+            name: "Second microphone".into(),
+        }),
+        output: None,
+    };
+    b.h.send(Command::SetAudioDevices(choice.clone()));
+    let mut last = None;
+    wait(&b, "device choice", |e| match e {
+        Event::DeviceChoice(d) if *d == choice => Some(()),
+        e => {
+            last = Some(e.clone());
+            None
+        }
+    })
+    .await;
+    if cfg!(feature = "audio") {
+        assert!(matches!(last, Some(Event::Call(Some(_)))), "{last:?}");
+    }
     b.h.send(Command::LeaveCall);
     wait(&a, "call ended", |e| {
         matches!(e, Event::Call(None)).then_some(())

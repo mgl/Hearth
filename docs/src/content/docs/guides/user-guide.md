@@ -104,11 +104,10 @@ it in your downloads.
 ## Voice messages
 
 When typing is slow or a call will not hold, record a message: click the
-microphone right of the composer (desktop, outside a call), speak, then
-click **Send**, or the bin to drop it. A message lasts up to 10 minutes and
-is sent like a file, end-to-end encrypted, so it reaches a friend who is
-offline. Click **Play** on a voice message to hear it; the browser shows
-voice messages but does not play or record them yet.
+microphone right of the composer (outside a call), speak, then click
+**Send**, or the bin to drop it. A message lasts up to 10 minutes and is
+sent like a file, end-to-end encrypted, so it reaches a friend who is
+offline. Click **Play** on a voice message to hear it.
 
 ## Groups and channels
 
