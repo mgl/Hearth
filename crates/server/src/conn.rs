@@ -177,6 +177,7 @@ fn verify_hello(binding: Option<[u8; 32]>, identity: &IdentityKey, sig: &[u8; 64
 
 /// Authenticate the connection: TLS-exporter-bound signature for native clients,
 /// nonce challenge bound to the relay's certificate or name for browsers.
+/// `None`: an anonymous connection ([`ClientMsg::Anonymous`]).
 async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
     shared: &Shared,
     binding: Option<[u8; 32]>,
@@ -184,7 +185,7 @@ async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
     send: &mut W,
     recv: &mut R,
     scratch: &mut Vec<u8>,
-) -> anyhow::Result<IdentityKey> {
+) -> anyhow::Result<Option<IdentityKey>> {
     let mut first: Option<ClientMsg> = read_frame(recv, scratch).await?;
     let mut nonce = None;
     if web && matches!(first, Some(ClientMsg::Challenge)) {
@@ -195,6 +196,7 @@ async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
         first = read_frame(recv, scratch).await?;
     }
     let (version, identity, ok) = match (first, web, nonce) {
+        (Some(ClientMsg::Anonymous { version }), _, None) => (version, None, true),
         (
             Some(ClientMsg::Hello {
                 version,
@@ -203,7 +205,11 @@ async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
             }),
             false,
             _,
-        ) => (version, identity, verify_hello(binding, &identity, &sig)),
+        ) => (
+            version,
+            Some(identity),
+            verify_hello(binding, &identity, &sig),
+        ),
         (
             Some(ClientMsg::WebHello {
                 version,
@@ -216,7 +222,7 @@ async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
         ) => {
             let ok = shared.certs.binding_ok(&binding)
                 && verify(&identity, &web_auth_message(&n, &binding), &sig).is_ok();
-            (version, identity, ok)
+            (version, Some(identity), ok)
         }
         _ => anyhow::bail!("expected hello"),
     };
@@ -307,14 +313,16 @@ where
     });
 
     // register (replacing any previous connection of the same identity)
-    let previous = shared.online.lock().insert(
-        identity,
-        Online {
-            conn_id,
-            tx: tx.clone(),
-            conn: conn.clone(),
-        },
-    );
+    let previous = identity.and_then(|identity| {
+        shared.online.lock().insert(
+            identity,
+            Online {
+                conn_id,
+                tx: tx.clone(),
+                conn: conn.clone(),
+            },
+        )
+    });
     if let Some(prev) = previous {
         let _ = prev.tx.try_send(ServerMsg::Replaced);
         let c = prev.conn.clone();
@@ -324,14 +332,17 @@ where
         });
     }
 
-    let (pending, otk, has_bundle) = {
-        let mut st = shared.store.lock();
-        st.touch(&identity, now_millis());
-        (
-            st.pending(&identity),
-            st.one_time_count(&identity) as u32,
-            st.has_bundle(&identity),
-        )
+    let (pending, otk, has_bundle) = match identity {
+        Some(identity) => {
+            let mut st = shared.store.lock();
+            st.touch(&identity, now_millis());
+            (
+                st.pending(&identity),
+                st.one_time_count(&identity) as u32,
+                st.has_bundle(&identity),
+            )
+        }
+        None => (Vec::new(), 0, false),
     };
     tx.send(ServerMsg::Welcome {
         one_time_remaining: otk,
@@ -389,7 +400,7 @@ where
     if let Some(r) = room.lock().take() {
         shared.rooms.leave(&r, conn_id);
     }
-    {
+    if let Some(identity) = identity {
         let mut online = shared.online.lock();
         if online.get(&identity).is_some_and(|o| o.conn_id == conn_id) {
             online.remove(&identity);
@@ -406,7 +417,7 @@ where
 async fn control_loop<R: AsyncRead + Unpin>(
     shared: &Arc<Shared>,
     conn: &Wire,
-    me: IdentityKey,
+    me: Option<IdentityKey>,
     conn_id: u64,
     tx: &mpsc::Sender<ServerMsg>,
     bulk_tx: &mpsc::Sender<ServerMsg>,
@@ -433,50 +444,22 @@ async fn control_loop<R: AsyncRead + Unpin>(
             )?;
             continue;
         }
-        match msg {
-            ClientMsg::Hello { .. } | ClientMsg::WebHello { .. } | ClientMsg::Challenge => {
+        // `me`: the identity of a signed-in connection, None on an anonymous
+        // one. Sending, fetching bundles and downloading are for anonymous
+        // connections only, so that clients never tell the relay who does
+        // them; the rest acts as the connection's identity.
+        match (msg, me) {
+            (
+                ClientMsg::Hello { .. }
+                | ClientMsg::WebHello { .. }
+                | ClientMsg::Challenge
+                | ClientMsg::Anonymous { .. },
+                _,
+            ) => {
                 anyhow::bail!("duplicate hello")
             }
-            ClientMsg::Ping { t } => reply(tx, ServerMsg::Pong { t })?,
-            ClientMsg::PublishBundle {
-                identity_x,
-                identity_x_sig,
-                signed_prekey,
-            } => {
-                if !signed_by(&me, &identity_x, &identity_x_sig, &signed_prekey) {
-                    reply(
-                        tx,
-                        ServerMsg::Error {
-                            req: 0,
-                            code: ErrorCode::BadRequest,
-                        },
-                    )?;
-                    continue;
-                }
-                shared.store.lock().publish_bundle(
-                    me,
-                    StoredBundle {
-                        identity_x,
-                        identity_x_sig,
-                        spk: *signed_prekey,
-                        last_seen: now_millis(),
-                    },
-                );
-            }
-            ClientMsg::UploadOneTime { keys } => {
-                if keys.len() > MAX_ONE_TIME_PREKEYS {
-                    reply(
-                        tx,
-                        ServerMsg::Error {
-                            req: 0,
-                            code: ErrorCode::TooLarge,
-                        },
-                    )?;
-                    continue;
-                }
-                shared.store.lock().upload_one_time(me, keys);
-            }
-            ClientMsg::FetchBundle { req, identity } => {
+            (ClientMsg::Ping { t }, _) => reply(tx, ServerMsg::Pong { t })?,
+            (ClientMsg::FetchBundle { req, identity }, None) => {
                 let (bundle, remaining) = shared.store.lock().fetch_bundle(&identity);
                 if bundle.is_some()
                     && remaining < OTK_LOW_WATERMARK
@@ -494,7 +477,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     },
                 )?;
             }
-            ClientMsg::Send { req, to, payload } => {
+            (ClientMsg::Send { req, to, payload }, None) => {
                 if payload.len() > MAX_PAYLOAD || to.len() > MAX_RECIPIENTS || to.is_empty() {
                     reply(
                         tx,
@@ -568,12 +551,67 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     },
                 )?;
             }
-            ClientMsg::Ack { ids } => {
+            (ClientMsg::BlobGet { req, blob, index }, None) => {
+                blob_bytes.take_when_ready(BLOB_CHUNK as f64).await;
+                match shared.blobs.get(blob, index).await {
+                    Ok(data) => {
+                        crate::telemetry::METRICS
+                            .blob_bytes
+                            .add(data.len() as u64, &[KeyValue::new("direction", "download")]);
+                        // waits while the reader is slow: backpressure on
+                        // this connection only
+                        bulk_tx.send(ServerMsg::BlobData { req, data }).await?;
+                    }
+                    Err(code) => reply(tx, ServerMsg::Error { req, code })?,
+                }
+            }
+            (
+                ClientMsg::PublishBundle {
+                    identity_x,
+                    identity_x_sig,
+                    signed_prekey,
+                },
+                Some(me),
+            ) => {
+                if !signed_by(&me, &identity_x, &identity_x_sig, &signed_prekey) {
+                    reply(
+                        tx,
+                        ServerMsg::Error {
+                            req: 0,
+                            code: ErrorCode::BadRequest,
+                        },
+                    )?;
+                    continue;
+                }
+                shared.store.lock().publish_bundle(
+                    me,
+                    StoredBundle {
+                        identity_x,
+                        identity_x_sig,
+                        spk: *signed_prekey,
+                        last_seen: now_millis(),
+                    },
+                );
+            }
+            (ClientMsg::UploadOneTime { keys }, Some(me)) => {
+                if keys.len() > MAX_ONE_TIME_PREKEYS {
+                    reply(
+                        tx,
+                        ServerMsg::Error {
+                            req: 0,
+                            code: ErrorCode::TooLarge,
+                        },
+                    )?;
+                    continue;
+                }
+                shared.store.lock().upload_one_time(me, keys);
+            }
+            (ClientMsg::Ack { ids }, Some(me)) => {
                 if ids.len() <= 10_000 {
                     shared.store.lock().ack(&me, &ids);
                 }
             }
-            ClientMsg::JoinRoom { room: id } => {
+            (ClientMsg::JoinRoom { room: id }, Some(me)) => {
                 if let Some(old) = room.lock().take() {
                     shared.rooms.leave(&old, conn_id);
                 }
@@ -596,29 +634,32 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     )?,
                 }
             }
-            ClientMsg::LeaveRoom => {
+            (ClientMsg::LeaveRoom, Some(_)) => {
                 if let Some(old) = room.lock().take() {
                     shared.rooms.leave(&old, conn_id);
                 }
             }
-            ClientMsg::DownlinkBudget { bps } => {
+            (ClientMsg::DownlinkBudget { bps }, Some(_)) => {
                 if let Some(r) = room.lock().clone() {
                     r.set_downlink(conn_id, bps);
                 }
             }
-            ClientMsg::BlobCreate { req, size } => {
+            (ClientMsg::BlobCreate { req, size }, Some(me)) => {
                 let m = match shared.blobs.create(me, size, now_millis()) {
                     Ok(blob) => ServerMsg::BlobCreated { req, blob },
                     Err(code) => ServerMsg::Error { req, code },
                 };
                 reply(tx, m)?;
             }
-            ClientMsg::BlobPut {
-                req,
-                blob,
-                index,
-                data,
-            } => {
+            (
+                ClientMsg::BlobPut {
+                    req,
+                    blob,
+                    index,
+                    data,
+                },
+                Some(me),
+            ) => {
                 let len = data.len().min(BLOB_CHUNK);
                 blob_bytes.take_when_ready(len.max(1024) as f64).await;
                 let m = match shared.blobs.put(me, blob, index, data, now_millis()).await {
@@ -632,20 +673,14 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 };
                 reply(tx, m)?;
             }
-            ClientMsg::BlobGet { req, blob, index } => {
-                blob_bytes.take_when_ready(BLOB_CHUNK as f64).await;
-                match shared.blobs.get(blob, index).await {
-                    Ok(data) => {
-                        crate::telemetry::METRICS
-                            .blob_bytes
-                            .add(data.len() as u64, &[KeyValue::new("direction", "download")]);
-                        // waits while the reader is slow: backpressure on
-                        // this connection only
-                        bulk_tx.send(ServerMsg::BlobData { req, data }).await?;
-                    }
-                    Err(code) => reply(tx, ServerMsg::Error { req, code })?,
-                }
-            }
+            // on the wrong kind of connection
+            (_, _) => reply(
+                tx,
+                ServerMsg::Error {
+                    req: 0,
+                    code: ErrorCode::BadRequest,
+                },
+            )?,
         }
     }
 }

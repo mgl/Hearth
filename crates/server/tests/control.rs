@@ -65,7 +65,7 @@ async fn fetch(p: &mut Peer, of: [u8; 32]) -> bool {
 async fn bundles_need_both_signatures() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
-    let mut b = Peer::new(server.addr).await;
+    let mut b = Peer::anonymous(server.addr).await;
     for (spoil_x, spoil_spk) in [(true, false), (false, true)] {
         publish(&mut a, spoil_x, spoil_spk).await;
         let before = a.sync().await;
@@ -88,7 +88,7 @@ async fn bundles_need_both_signatures() {
 async fn one_time_prekeys_are_capped_and_their_owner_told_when_low() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
-    let mut b = Peer::new(server.addr).await;
+    let mut b = Peer::anonymous(server.addr).await;
     publish(&mut a, false, false).await;
     upload(&mut a, MAX_ONE_TIME_PREKEYS + 1).await;
     let before = a.sync().await;
@@ -114,7 +114,7 @@ async fn one_time_prekeys_are_capped_and_their_owner_told_when_low() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn messages_are_checked_before_they_fan_out() {
     let server = relay().await;
-    let mut a = Peer::new(server.addr).await;
+    let mut a = Peer::anonymous(server.addr).await;
     let b = Peer::new(server.addr).await.id.public;
     let someone = |i: usize| {
         let mut k = [7u8; 32];
@@ -158,7 +158,7 @@ async fn messages_are_checked_before_they_fan_out() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn acknowledged_messages_are_not_delivered_again() {
     let server = relay().await;
-    let mut a = Peer::new(server.addr).await;
+    let mut a = Peer::anonymous(server.addr).await;
     let mut b = Peer::new(server.addr).await;
     for (req, text) in [(1, b"first".to_vec()), (2, b"second".to_vec())] {
         a.send(&ClientMsg::Send {

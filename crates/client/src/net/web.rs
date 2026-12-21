@@ -59,18 +59,24 @@ impl Connector {
             WebBinding::CertHashes(pins)
         };
         let mut buf = Vec::new();
-        write_msg(&mut send, &ClientMsg::Challenge, &mut buf).await?;
-        let nonce = match read_msg::<_, ServerMsg>(&mut recv, &mut buf).await? {
-            Some(ServerMsg::Challenge { nonce }) => nonce,
-            Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),
-            other => bail!("unexpected challenge {other:?}"),
-        };
-        let sig = cfg.identity.sign(&web_auth_message(&nonce, &binding));
-        let hello = ClientMsg::WebHello {
-            version: PROTOCOL_VERSION,
-            identity: cfg.identity.public,
-            binding,
-            sig,
+        let hello = match &cfg.identity {
+            Some(id) => {
+                write_msg(&mut send, &ClientMsg::Challenge, &mut buf).await?;
+                let nonce = match read_msg::<_, ServerMsg>(&mut recv, &mut buf).await? {
+                    Some(ServerMsg::Challenge { nonce }) => nonce,
+                    Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),
+                    other => bail!("unexpected challenge {other:?}"),
+                };
+                ClientMsg::WebHello {
+                    version: PROTOCOL_VERSION,
+                    identity: id.public,
+                    sig: id.sign(&web_auth_message(&nonce, &binding)),
+                    binding,
+                }
+            }
+            None => ClientMsg::Anonymous {
+                version: PROTOCOL_VERSION,
+            },
         };
         write_msg(&mut send, &hello, &mut buf).await?;
         match read_msg::<_, ServerMsg>(&mut recv, &mut buf).await? {

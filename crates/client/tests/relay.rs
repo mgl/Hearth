@@ -212,3 +212,27 @@ async fn an_invite_joins_its_relay_and_adds_the_contact() {
         let _ = std::fs::remove_dir_all(&c.data_dir);
     }
 }
+
+#[tokio::test]
+async fn reconnecting_now_does_not_wait_for_the_next_retry() {
+    // nothing can listen on port 0: attempts fail at once, each followed by
+    // a longer wait
+    let cfg = profile("retry", Some("127.0.0.1:0".into()));
+    let h = start(cfg.clone()).unwrap();
+    wait(&h, "a wait of 2 s or more", |e| match e {
+        Event::Connection(ConnState::Offline { retry_in_ms, .. }) if *retry_in_ms >= 2000 => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    h.reconnect_now();
+    let retried = std::time::Instant::now();
+    wait(&h, "an attempt", |e| {
+        matches!(e, Event::Connection(ConnState::Connecting { attempt: 0 })).then_some(())
+    })
+    .await;
+    assert!(retried.elapsed() < Duration::from_millis(1500));
+    stop(h).await;
+    let _ = std::fs::remove_dir_all(&cfg.data_dir);
+}

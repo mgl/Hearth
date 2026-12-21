@@ -1,6 +1,11 @@
-//! Connection supervisor: one session to the relay, authenticated with the
-//! identity key, automatic reconnection with exponential backoff and jitter,
-//! request/response correlation and media datagram I/O.
+//! Connection supervisor: one session to the relay, automatic reconnection
+//! with exponential backoff and jitter, request/response correlation and
+//! media datagram I/O.
+//!
+//! A client runs two: one authenticated with the identity key, which
+//! receives messages, publishes prekeys, uploads files and carries calls; and
+//! an anonymous one, which sends messages, fetches prekey bundles and
+//! downloads files, so the relay does not learn who sends what.
 //!
 //! The session is anything implementing [`link::Link`]: raw QUIC (quinn) on
 //! the desktop, the browser's WebTransport on the web. Only connecting and
@@ -203,8 +208,9 @@ impl Net {
         self.pending.lock().remove(&req);
     }
 
-    /// Connect to `relay` from now on, leaving the current one.
-    pub fn set_target(&self, relay: &crate::api::Relay, identity: Arc<Identity>) {
+    /// Connect to `relay` from now on, leaving the current one: signed in
+    /// with `identity`, or anonymous without one.
+    pub fn set_target(&self, relay: &crate::api::Relay, identity: Option<Arc<Identity>>) {
         *self.target.lock() = Some(NetConfig {
             server: relay.addr.clone(),
             identity,
@@ -225,7 +231,8 @@ impl Net {
 #[derive(Clone)]
 pub struct NetConfig {
     pub server: String,
-    pub identity: Arc<Identity>,
+    /// None: an anonymous session ([`ClientMsg::Anonymous`]).
+    pub identity: Option<Arc<Identity>>,
     /// Accepted certificate hashes. Desktop: the relay's long-lived certificate
     /// (empty = trust on first use). Browser: short-lived certificate hashes
     /// (empty = Web PKI).
@@ -257,7 +264,7 @@ pub fn parse_server(s: &str) -> Result<(String, Vec<[u8; 32]>)> {
     Ok((addr.to_string(), pins))
 }
 
-/// An authenticated session, ready to be driven.
+/// A session past its greeting, ready to be driven.
 pub(crate) struct Connected<S: Link> {
     pub session: S,
     pub send: S::Send,
@@ -356,7 +363,7 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
     });
 }
 
-/// Run an authenticated session until it ends; returns why it ended.
+/// Run a session until it ends; returns why it ended.
 async fn drive<S: Link>(
     net: &Arc<Net>,
     c: Connected<S>,

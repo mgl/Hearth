@@ -40,6 +40,13 @@ fn start(server: &str, dir: PathBuf) -> Peer {
     Peer { h, dir }
 }
 
+/// Shut a client down and wait until it has saved its state and released its
+/// data directory, so that it can start again from it.
+async fn stop(p: Peer) {
+    let stopped = tokio::task::spawn_blocking(move || p.h.stop(Duration::from_secs(10)));
+    assert!(stopped.await.unwrap(), "client stopped in time");
+}
+
 async fn wait<T>(p: &Peer, what: &str, mut f: impl FnMut(&Event) -> Option<T>) -> T {
     let fut = async {
         loop {
@@ -173,9 +180,7 @@ async fn full_scenario() {
     let d = start(&addr, d_dir.clone());
     connected(&d).await;
     let d_id = d.h.me;
-    d.h.send(Command::Shutdown);
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    drop(d);
+    stop(d).await;
     a.h.send(Command::SendText {
         conv: ConvId::Direct(d_id),
         channel: None,
@@ -183,7 +188,7 @@ async fn full_scenario() {
     });
     wait(&a, "queued on server", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, conv: ConvId::Direct(x), .. } if *x == d_id).then_some(())).await;
     // the message, and the profile a sends to a new contact before it
-    assert_eq!(server.queued_messages(), 2, "messages held by the relay");
+    assert_eq!(server.queued_for(&d_id), 2, "messages held by the relay");
     let d = start(&addr, d_dir.clone());
     assert_eq!(d.h.me, d_id, "identity persisted");
     text(&d, "you were offline").await;
@@ -194,9 +199,7 @@ async fn full_scenario() {
     });
     text(&a, "got it").await;
     // restart again: ratchet state must survive
-    d.h.send(Command::Shutdown);
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    drop(d);
+    stop(d).await;
     let d = start(&addr, d_dir.clone());
     connected(&d).await;
     a.h.send(Command::SendText {

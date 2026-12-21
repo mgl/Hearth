@@ -149,6 +149,12 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                 index: 3,
             },
         ),
+        (
+            "client.anonymous",
+            ClientMsg::Anonymous {
+                version: PROTOCOL_VERSION,
+            },
+        ),
     ]
 }
 
@@ -304,7 +310,7 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 15);
+    assert_eq!(c.len(), 16);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
     assert_eq!(s.len(), 15);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());

@@ -61,18 +61,18 @@ impl Connector {
             let _ = events.send(NetEvent::Pins(pins));
         }
 
-        let sig = cfg.identity.sign(&[AUTH_SIGN_CONTEXT, &binding].concat());
-        let mut buf = Vec::new();
-        write_msg(
-            &mut send,
-            &ClientMsg::Hello {
+        let hello = match &cfg.identity {
+            Some(id) => ClientMsg::Hello {
                 version: PROTOCOL_VERSION,
-                identity: cfg.identity.public,
-                sig,
+                identity: id.public,
+                sig: id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat()),
             },
-            &mut buf,
-        )
-        .await?;
+            None => ClientMsg::Anonymous {
+                version: PROTOCOL_VERSION,
+            },
+        };
+        let mut buf = Vec::new();
+        write_msg(&mut send, &hello, &mut buf).await?;
         match read_msg::<_, ServerMsg>(&mut recv, &mut buf).await? {
             Some(ServerMsg::Welcome {
                 one_time_remaining,

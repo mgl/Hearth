@@ -97,6 +97,10 @@ impl Store {
         self.queues.values().map(VecDeque::len).sum()
     }
 
+    pub fn queued_for(&self, who: &IdentityKey) -> usize {
+        self.queues.get(who).map_or(0, VecDeque::len)
+    }
+
     pub fn pending(&self, who: &IdentityKey) -> Vec<ServerMsg> {
         self.queues
             .get(who)
@@ -322,6 +326,10 @@ mod tests {
         assert_eq!(ids(&s.pending(&B)), vec![3]);
         assert!(s.pending(&C).is_empty());
         assert_eq!(s.queued_total(), 3);
+        assert_eq!(
+            (s.queued_for(&A), s.queued_for(&B), s.queued_for(&C)),
+            (2, 1, 0)
+        );
         assert_eq!(s.queue_bytes[&A], 6);
         assert_eq!(s.queue_bytes[&B], 5);
     }

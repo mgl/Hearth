@@ -10,7 +10,8 @@ use opentelemetry::metrics::{Counter, Meter, UpDownCounter};
 use std::sync::{Arc, LazyLock, Weak};
 
 pub(crate) struct Metrics {
-    /// Authenticated connections open now, by transport.
+    /// Connections open now (past the Hearth handshake, signed in or
+    /// anonymous: a client holds one of each), by transport.
     pub connections: UpDownCounter<i64>,
     /// Handshakes, by transport and result (`ok`, `failed`).
     pub handshakes: Counter<u64>,
@@ -50,7 +51,7 @@ pub(crate) static METRICS: LazyLock<Metrics> = LazyLock::new(|| {
     Metrics {
         connections: m
             .i64_up_down_counter("hearth.relay.connections")
-            .with_description("Authenticated connections open")
+            .with_description("Connections open, signed in or anonymous")
             .build(),
         handshakes: m
             .u64_counter("hearth.relay.handshakes")
