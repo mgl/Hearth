@@ -100,6 +100,14 @@ little Deep Redundancy: in bursts, a fifth of the DRED recoveries of the
 uplink case. Each receiver already measures its loss (it shows in the call
 quality indicator); it only needs to reach the senders.
 
+:::note[Since this study]
+The relay now measures the loss on each member's downlink from its own QUIC
+statistics and sends the worst one to the senders with the rate cap. With
+it, the callee's downlink at 30 % loss conceals 10.4 % of the audio (FEC 99,
+DRED 51 frames), as on the caller's uplink, and 16.1 % in bursts (FEC 8, DRED
+31 frames).
+:::
+
 Connecting took under 2 s in these scenarios, except with loss in bursts on
 the downlink: 9.4 s, and 8.8 s in an earlier run, as a burst that swallows
 handshake packets costs retransmission timeouts. Connection times on narrow
@@ -263,7 +271,7 @@ could offer it when the lifeline mode itself fails.
 
 1. Measure: add the missing scenarios (downlink loss, loss during the
    handshake, TCP under loss) and per-frame recovery logging. Downlink loss
-   is measured; the receivers' loss should be reported to the senders.
+   is measured, and the relay now reports it to the senders.
 2. Lifeline mode: 6 to 8 kb/s in 120 ms packets, so a call fits in 16 kb/s.
 3. Progress-based connection timeout, then trim the bytes sent while
    connecting.
