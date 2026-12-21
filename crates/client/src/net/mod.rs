@@ -200,7 +200,7 @@ impl Net {
     }
 
     /// Connect to `relay` from now on, leaving the current one.
-    pub fn set_target(&self, relay: &crate::store::Relay, identity: Arc<Identity>) {
+    pub fn set_target(&self, relay: &crate::api::Relay, identity: Arc<Identity>) {
         *self.target.lock() = Some(NetConfig {
             server: relay.addr.clone(),
             identity,
