@@ -234,6 +234,30 @@ mod tests {
         assert!(a.sess.start(&a.id, &bad).is_err());
     }
 
+    /// The ML-KEM half of the key agreement is signed and counts: neither the
+    /// key in the bundle nor the ciphertext in the header can be swapped.
+    #[test]
+    fn kem_is_bound_to_the_session() {
+        let mut a = Party::new();
+        let mut b = Party::new();
+        let mut bad = b.bundle(false);
+        bad.signed_prekey.kem = crate::prims::KemSecret::generate().public();
+        assert_eq!(
+            a.sess.start(&a.id, &bad).err(),
+            Some(CryptoError::BadSignature)
+        );
+        let bundle = b.bundle(false);
+        a.sess.start(&a.id, &bundle).unwrap();
+        let m = a.sess.encrypt(&b.id.public, b"hello").unwrap();
+        let mut forged = m.clone();
+        let header = forged.prekey.as_mut().unwrap();
+        header.kem_ct = crate::prims::encapsulate(&bundle.signed_prekey.kem)
+            .unwrap()
+            .0;
+        assert!(b.recv(&a.id.public, &forged).is_err());
+        assert_eq!(b.recv(&a.id.public, &m).unwrap(), b"hello");
+    }
+
     #[test]
     fn sessions_exist_until_forgotten() {
         let mut a = Party::new();

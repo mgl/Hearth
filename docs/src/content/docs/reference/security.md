@@ -9,8 +9,10 @@ impersonate users.
 
 ## Encryption
 
-- **1:1 messages**: X3DH (signed prekey and one-time prekeys), then the Double
-  Ratchet (AES-256-GCM, padding to 64 bytes). Decryption is transactional: a
+- **1:1 messages**: PQXDH, then the Double Ratchet. PQXDH is X3DH (signed
+  prekey and one-time prekeys) with an ML-KEM-768 key next to the signed
+  prekey, under the same signature (see [post-quantum](#post-quantum)). The
+  Double Ratchet uses (AES-256-GCM, padding to 64 bytes). Decryption is transactional: a
   forged or corrupted message never changes the state. Skipped keys are capped
   (against denial of service), replays are detected and simultaneous
   initiation is handled.
@@ -34,6 +36,32 @@ impersonate users.
   encrypted message that announces the file. Received names lose their
   directories and their control and bidirectional characters. The desktop
   caches files sealed with their own key, next to the encrypted state.
+
+## Post-quantum
+
+A quantum computer able to break X25519 does not exist yet, but traffic
+recorded today could be decrypted once one does. Hearth's answer:
+
+- **Every session starts with a hybrid key agreement** (PQXDH, as in Signal).
+  The signed prekey carries an ML-KEM-768 (FIPS 203) key; the first message
+  carries a ciphertext to it; the session's root key is derived from the
+  X25519 exchanges *and* the ML-KEM secret, salted with a hash of the
+  handshake (both identities, the ephemeral key and the ciphertext). Breaking X25519 alone reveals
+  nothing. Every later key of the Double Ratchet descends from that root
+  key, and group keys, call keys and file keys travel inside these sessions,
+  so message contents, files and voice are protected against "record now,
+  decrypt later".
+- **The connection to the relay** is TLS 1.3 or QUIC with the hybrid
+  X25519MLKEM768 key exchange preferred (rustls on the desktop and the
+  relay; Chromium negotiates it too).
+- **ML-KEM comes from RustCrypto's `ml-kem` on every target**: aws-lc-rs
+  cannot derive a key from its 64-byte seed, which is what the profile keeps.
+  Tests check it against aws-lc-rs in both directions.
+
+Not post-quantum yet (see [known limits](#known-limits)): signatures
+(Ed25519), the envelope sealing (X25519, so a relay that records envelopes
+could later learn who sent them, but not what they say), and the ratchet's
+recovery after a compromise, which uses X25519 steps only.
 
 ## Sealed envelopes
 
@@ -119,6 +147,12 @@ address or per-user message size is ever an attribute.
   per 64 KiB chunk), who uploaded it, who downloads it and when. Anyone who
   learns a blob id can download the ciphertext, but not open it without the
   key. Blobs expire after the relay's retention period (30 days by default).
+- **Post-quantum** protection covers the confidentiality of contents only.
+  A future quantum computer could forge Ed25519 signatures (an active attack
+  then, not a decryption of the past), open recorded envelopes (metadata),
+  and a session whose keys leaked would heal only against classical
+  attackers. ML-DSA signatures, hybrid sealing and a post-quantum ratchet
+  (Signal's SPQR) would close these.
 - One identity is one device (no multi-device).
 - The cryptography has not been independently audited.
 - Without a passphrase, the key of the state is stored beside it: whoever

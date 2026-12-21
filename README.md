@@ -27,8 +27,8 @@
 - **Voice calls**: 1:1 (ring, accept, decline) and persistent group voice rooms
 - **No sign-up**: your identity is an Ed25519 key pair generated on your device,
   shared as a base58 ID
-- **End-to-end encryption** for messages, group state and voice: X3DH and the
-  Double Ratchet for 1:1, Sender Keys for groups, per-participant media keys for
+- **End-to-end encryption** for messages, group state and voice: PQXDH
+  (post-quantum hybrid) and the Double Ratchet for 1:1, Sender Keys for groups, per-participant media keys for
   calls. The relay only sees ciphertext ([security model](https://mgl.github.io/hearth/reference/security/))
 - **Studio-grade voice**: Opus 1.6 with neural redundancy (DRED) and neural
   enhancement (OSCE), WebRTC's AEC3 echo canceller, DeepFilterNet3 neural noise
@@ -102,7 +102,7 @@ Hosting, URL parameters and certificates: [docs/web.md](https://mgl.github.io/he
 ```
 crates/
   proto/       wire protocol: length-prefixed postcard frames, media datagram format
-  crypto/      X3DH, Double Ratchet, Sender Keys, media encryption, safety numbers
+  crypto/      PQXDH, Double Ratchet, Sender Keys, media encryption, safety numbers
                (aws-lc-rs on desktop, RustCrypto and dalek in the browser)
   server/      the relay: QUIC + WebTransport + TLS/TCP, untrusted by design;
                offline queues, prekeys, audio SFU, OpenTelemetry
