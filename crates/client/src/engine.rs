@@ -454,18 +454,11 @@ impl Engine {
             self.emit(Event::Notice("No answer.".into()));
             self.leave_call();
         }
-        if self.connected {
-            // retry sessions that are still waiting for a prekey bundle
-            let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
-            for p in waiting {
-                self.request_bundle(p);
-            }
-            if self.st.prekeys.needs_rotation(now) {
-                self.st.prekeys.rotate_signed(now);
-                self.publish_bundle();
-            }
-            self.resend_outbox();
+        if self.connected && self.st.prekeys.needs_rotation(now) {
+            self.st.prekeys.rotate_signed(now);
+            self.publish_bundle();
         }
+        self.send_waiting();
     }
 
     // -------------------------------------------------------------- network
@@ -528,11 +521,7 @@ impl Engine {
         match e {
             NetEvent::Connected { .. } => {
                 self.anon_connected = true;
-                self.resend_outbox();
-                let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
-                for p in waiting {
-                    self.request_bundle(p);
-                }
+                self.send_waiting();
             }
             NetEvent::Offline { .. } => {
                 self.anon_connected = false;
@@ -561,7 +550,16 @@ impl Engine {
         self.net.send(ClientMsg::UploadOneTime { keys });
     }
 
-    fn resend_outbox(&mut self) {
+    /// Send again what the relay did not confirm, and ask again for the prekey
+    /// bundles that messages wait for.
+    fn send_waiting(&mut self) {
+        if !self.anon_connected {
+            return;
+        }
+        let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
+        for p in waiting {
+            self.request_bundle(p);
+        }
         for o in &self.st.outbox {
             if !self.anon.send(ClientMsg::Send {
                 req: o.req,
@@ -2291,6 +2289,25 @@ mod tests {
             })
             .collect();
         assert_eq!(again, [[0], [1], [2]], "all of them, in order");
+    }
+
+    #[tokio::test]
+    async fn unconfirmed_messages_are_sent_again_while_anonymously_connected() {
+        let mut b = Bench::new("retry");
+        // the signed-in session has no part in it
+        for signed_in in [false, true] {
+            b.e.connected = signed_in;
+            b.e.st.outbox.clear();
+            b.e.enqueue(vec![PEER], vec![1], None, false);
+            b.sent().await;
+            b.e.maintenance();
+            assert_eq!(b.sent().await.len(), 0, "offline");
+            b.e.anon_event(connected());
+            b.sent().await;
+            b.e.maintenance();
+            assert_eq!(b.sent().await.len(), 1, "signed in: {signed_in}");
+            b.e.anon_event(offline());
+        }
     }
 
     #[tokio::test]
