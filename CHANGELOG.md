@@ -8,6 +8,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Calls: the first DTX packet of each pause is sent, and receivers stop on
+  it instead of concealing for 250 ms after every sentence. A frame played
+  while waiting for a late packet no longer counts as lost.
 - Desktop: the relay is chosen in the app, on first launch and in the
   settings, and saved in the profile; it can be changed without restarting.
   An address on the command line or in `HEARTH_SERVER` replaces the saved
@@ -56,6 +59,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On a clean link, the loss shown by the call quality indicator rose to 5 %
+  after every sentence, and the encoder added redundancy for it: the pause
+  was counted as lost audio.
 - A keyboard shortcut pressed right after confirming a dialog (Ctrl+N after
   the first-run dialog) did nothing: the dialog gave the focus back only once
   it had faded out.
