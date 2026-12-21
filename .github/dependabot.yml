@@ -31,10 +31,10 @@ updates:
       actions:
         update-types: [minor, patch]
 
-  # Playwright, for the browser tests and benchmarks (pnpm-lock.yaml: the
-  # npm ecosystem covers pnpm)
+  # Playwright, for the browser tests and benchmarks, and the documentation
+  # site (pnpm-lock.yaml: the npm ecosystem covers pnpm)
   - package-ecosystem: npm
-    directory: /
+    directories: [/, /docs]
     schedule:
       interval: weekly
     cooldown:
