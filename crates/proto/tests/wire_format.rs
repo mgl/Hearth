@@ -221,6 +221,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             ServerMsg::RateCap {
                 room: [0xEF; 16],
                 bps: rate::MAX_WIRE,
+                loss_pct: 21,
             },
         ),
         (

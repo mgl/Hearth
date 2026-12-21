@@ -100,6 +100,14 @@ little Deep Redundancy: in bursts, a fifth of the DRED recoveries of the
 uplink case. Each receiver already measures its loss (it shows in the call
 quality indicator); it only needs to reach the senders.
 
+:::note[Since this study]
+The relay now measures the loss on each member's downlink from its own QUIC
+statistics and sends the worst one to the senders with the rate cap. With
+it, the callee's downlink at 30 % loss conceals 10.4 % of the audio (FEC 99,
+DRED 51 frames), as on the caller's uplink, and 16.1 % in bursts (FEC 8, DRED
+31 frames).
+:::
+
 Connecting took under 2 s in these scenarios, except with loss in bursts on
 the downlink: 9.4 s, and 8.8 s in an earlier run, as a burst that swallows
 handshake packets costs retransmission timeouts. Connection times on narrow
@@ -146,6 +154,15 @@ it; an underrun no longer counts as a loss. Concealed audio: 0.0 % on a
 clean link (5.4 % before), 1.7 % at 5 % loss (6.2 %), 6.2 % at 30 % loss
 (10.8 %), 14.1 % at 50 % loss (18.6 %), 1.0 % over the satellite hop
 (6.1 %). Bursts are unchanged (13.4 %): the playout delay is next.
+:::
+
+:::note[Since this study]
+When losses are frequent and come in bursts, the playout delay now grows up
+to 240 ms, to wait for the packet after the longest recent burst, and the
+loss rate is learnt from the first frames of a call. In 200 ms bursts,
+8.8 % of the audio is concealed instead of 13.4 % (44 underruns instead of
+72); 6.4 % instead of 7.9 % in the 15 % bursts. The cost is latency: up to
+120 ms more on such networks.
 :::
 
 Not measured yet: loss during the handshake on its own, and the TCP
@@ -254,12 +271,12 @@ could offer it when the lifeline mode itself fails.
 
 1. Measure: add the missing scenarios (downlink loss, loss during the
    handshake, TCP under loss) and per-frame recovery logging. Downlink loss
-   is measured; the receivers' loss should be reported to the senders.
+   is measured, and the relay now reports it to the senders.
 2. Lifeline mode: 6 to 8 kb/s in 120 ms packets, so a call fits in 16 kb/s.
 3. Progress-based connection timeout, then trim the bytes sent while
    connecting.
-4. Heavy loss: measured. Sentence ends are fixed; next, redundancy from the
-   start of a call, then a longer delay for bursts.
+4. Heavy loss: measured. Sentence ends and bursts are fixed; next,
+   redundancy from the start of a call.
 5. Reachability: deployment on 443 and desktop `CONNECT` through HTTP
    proxies are done; left: PAC files, a WebSocket fallback for the
    browser.

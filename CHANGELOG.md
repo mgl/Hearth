@@ -14,9 +14,18 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exchanges and the ML-KEM secret, so recorded traffic stays private against
   a future quantum computer. Protocol version 3; earlier profiles and relay
   state are not read.
+- Calls: when losses are frequent and come in bursts, the playout delay
+  grows up to 240 ms (120 ms before) to wait for the packet after a burst,
+  whose redundancy rebuilds it; and the loss rate is learnt from the first
+  frames of a call. In bursts of 200 ms, a third less audio is concealed.
 - Calls: the first DTX packet of each pause is sent, and receivers stop on
   it instead of concealing for 250 ms after every sentence. A frame played
   while waiting for a late packet no longer counts as lost.
+- Calls: the relay measures the packet loss on each member's downlink and
+  sends the worst one to the senders, which add redundancy (FEC and DRED) to
+  match. A listener on a lossy link hears as well as if the loss were on the
+  speaker's side: in the bench, 10 % of the audio concealed instead of 16 %
+  at 30 % loss on the listener's downlink.
 - Desktop: the relay is chosen in the app, on first launch and in the
   settings, and saved in the profile; it can be changed without restarting.
   An address on the command line or in `HEARTH_SERVER` replaces the saved

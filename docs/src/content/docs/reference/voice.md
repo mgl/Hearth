@@ -109,7 +109,11 @@ The choice is saved with the profile, in a second extension block.
   the next packet (1 frame), by the neural DRED redundancy of the next packet
   received (bursts up to 1 s), or else by neural concealment (PLC). The
   playout delay (40 to 120 ms, plus the length of a long packet) follows the
-  observed loss rate and only changes between sentences. If packets are late
+  observed loss rate and only changes between sentences. When losses are
+  frequent and come in bursts, it grows up to 240 ms, enough to wait for the
+  packet after the longest recent burst instead of running dry. The loss rate
+  is the plain mean of the first 200 frames (4 s), so the delay fits the
+  network from the first sentences, then a moving average. If packets are late
   rather than lost (jitter, a blocked thread), the buffer covers the gap
   without skipping the expected frame: it is played a little later instead of
   being dropped, and the accumulated delay is caught up in silences by
@@ -129,10 +133,13 @@ The choice is saved with the profile, in a second extension block.
   30 % at 32 kb/s, never at 24 kb/s or below. At full rate the encoder
   therefore always announces at least 15 %: each packet carries about 100 ms of
   DRED for 15 bytes (test `full_rate_packets_carry_dred`). Above that, the
-  announced loss is 5 % + 2 × the measured loss, capped at 30 %. On the
-  desktop, the measured loss is the worse of our own path (QUIC statistics)
-  and what others observe; in the browser only the latter is available. Below
-  32 kb/s, FEC and neural concealment take over.
+  announced loss is 5 % + 2 × the measured loss, capped at 30 %. The
+  measured loss is the worst of three: our own path's (QUIC statistics, not
+  available in the browser), the loss of the media we receive, and the loss
+  the relay measures on the other members' downlinks, sent with its rate cap.
+  Without the last, a sender on a clean link would protect its voice too
+  little for a listener on a lossy one. Below 32 kb/s, FEC and neural
+  concealment take over.
 - **Congested network**: a saturated link (a cellular buffer, busy Wi-Fi) first
   loses nothing: it queues packets, and seconds of delay build up before any
   loss. The client measures the path's RTT every 250 ms. On the desktop, a
