@@ -1,7 +1,7 @@
 //! Call rooms: forward sealed media datagrams to the other members.
 
 use bytes::Bytes;
-use hearth_proto::rate::{MAX_WIRE, MIN_WIRE};
+use hearth_proto::rate::{LossMeter, MAX_WIRE, MIN_WIRE};
 use hearth_proto::{IdentityKey, MAX_ROOM_SIZE, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
@@ -21,18 +21,25 @@ pub struct Member {
 }
 
 /// What a member's downlink can take, as it reported it
-/// ([`ClientMsg::DownlinkBudget`](hearth_proto::ClientMsg)), and the cap last
-/// sent to it as a sender.
+/// ([`ClientMsg::DownlinkBudget`](hearth_proto::ClientMsg)), the loss we
+/// measure on it, and the cap and loss last sent to it as a sender.
 pub struct DownlinkRate {
     reported: Option<(u32, Instant)>,
+    /// The connection's packet counters at the last measure.
+    counters: Option<(u64, u64)>,
+    loss: LossMeter,
     cap_sent: u32,
+    loss_sent: u32,
 }
 
 impl Default for DownlinkRate {
     fn default() -> Self {
         Self {
             reported: None,
+            counters: None,
+            loss: LossMeter::default(),
             cap_sent: MAX_WIRE,
+            loss_sent: 0,
         }
     }
 }
@@ -42,6 +49,16 @@ impl Default for DownlinkRate {
 const BUDGET_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 
 impl DownlinkRate {
+    /// Feed the connection's packet counters (sent, lost) so far; the
+    /// first ones are only a reference (the connection may predate the
+    /// call).
+    fn measure(&mut self, (sent, lost): (u64, u64)) {
+        if let Some((s, l)) = self.counters.replace((sent, lost)) {
+            self.loss
+                .add(sent.saturating_sub(s), lost.saturating_sub(l));
+        }
+    }
+
     fn budget(&self, now: Instant) -> u32 {
         match self.reported {
             Some((bps, at)) if now.duration_since(at) < BUDGET_TTL => bps,
@@ -150,14 +167,26 @@ impl Room {
     }
 
     /// Tell each sender the most every other member can take from it: that
-    /// member's downlink budget, shared among the members talking to it.
+    /// member's downlink budget, shared among the members talking to it;
+    /// and the worst loss on their downlinks.
     fn adapt_rates(&self) {
+        for m in self.members.read().iter() {
+            if let Some(c) = m.conn.packet_counters() {
+                m.rate.lock().measure(c);
+            }
+        }
         self.adapt_rates_at(Instant::now(), now_ms());
     }
 
     fn adapt_rates_at(&self, now: Instant, now_ms: u64) {
         let members = self.members.read();
-        let budgets: Vec<u32> = members.iter().map(|m| m.rate.lock().budget(now)).collect();
+        let (budgets, losses): (Vec<u32>, Vec<u32>) = members
+            .iter()
+            .map(|m| {
+                let r = m.rate.lock();
+                (r.budget(now), r.loss.pct().min(100))
+            })
+            .unzip();
         let talking: Vec<bool> = members
             .iter()
             .map(|m| now_ms.saturating_sub(m.pace.talked_ms.load(Ordering::Relaxed)) < 1000)
@@ -175,14 +204,24 @@ impl Room {
                 .min()
                 .unwrap_or(MAX_WIRE)
                 .clamp(MIN_WIRE, MAX_WIRE);
+            let loss = (0..members.len())
+                .filter(|&j| j != i)
+                .map(|j| losses[j])
+                .max()
+                .unwrap_or(0);
             let mut st = sender.rate.lock();
             // a message per real change, not per tick of a ramp
-            if cap.abs_diff(st.cap_sent) >= 2_000 || (cap == MAX_WIRE) != (st.cap_sent == MAX_WIRE)
+            if cap.abs_diff(st.cap_sent) >= 2_000
+                || (cap == MAX_WIRE) != (st.cap_sent == MAX_WIRE)
+                || loss.abs_diff(st.loss_sent) >= 3
+                || (loss == 0) != (st.loss_sent == 0)
             {
                 st.cap_sent = cap;
+                st.loss_sent = loss;
                 let _ = sender.tx.try_send(ServerMsg::RateCap {
                     room: self.id,
                     bps: cap,
+                    loss_pct: loss as u8,
                 });
             }
         }
@@ -447,6 +486,57 @@ mod tests {
         report(MAX_WIRE);
         r.adapt_rates_at(t, 0);
         assert_eq!(caps(&mut ra), vec![MAX_WIRE]);
+    }
+
+    /// The losses sent so far, newest last.
+    fn losses(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<u8> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|m| match m {
+                ServerMsg::RateCap { loss_pct, .. } => Some(loss_pct),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn senders_learn_the_worst_loss_on_the_others_downlinks() {
+        let (a, _pa, mut ra) = member(1);
+        let (b, _pb, mut rb) = member(2);
+        let (c, _pc, mut rc) = member(3);
+        let r = room(vec![a, b, c]);
+        let t = Instant::now();
+        // nobody talks, so no cap: only the losses make messages
+        // the relay's counters on B's and C's connections
+        let measure = |i: usize, counters| r.members.read()[i].rate.lock().measure(counters);
+        measure(1, (1000, 100));
+        measure(2, (1000, 0));
+        // B then loses 10 of 100 packets: 3 % on average
+        measure(1, (1100, 110));
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(losses(&mut ra), vec![3]);
+        assert!(losses(&mut rb).is_empty()); // what B loses is not B's business
+        assert_eq!(losses(&mut rc), vec![3]);
+        // under 3 points of change: not worth a message
+        measure(1, (1200, 117)); // 7 %: 0.03 * 0.7 + 0.3 * 0.07 = 4 %
+        r.adapt_rates_at(t, 10_000);
+        assert!(losses(&mut ra).is_empty());
+        // C loses half: the worst counts
+        measure(2, (1100, 50));
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(losses(&mut ra), vec![15]);
+        assert_eq!(losses(&mut rb), vec![15]);
+        assert!(losses(&mut rc).is_empty()); // B's 4 %, 3 % sent already
+        // under 20 packets: no new average yet
+        measure(2, (1119, 50));
+        r.adapt_rates_at(t, 10_000);
+        assert!(losses(&mut ra).is_empty());
+        // back to no loss: always sent
+        for k in 1..40 {
+            measure(1, (1200 + 100 * k, 117));
+            measure(2, (1119 + 100 * k, 50));
+        }
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(losses(&mut ra), vec![0]);
     }
 
     #[tokio::test]
