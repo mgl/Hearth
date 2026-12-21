@@ -34,14 +34,26 @@ pub struct BlobLimits {
     pub daily_per_identity: u64,
 }
 
+impl BlobLimits {
+    /// The limits in the units an operator sets them in: the largest file
+    /// in MiB (sealed, so a little more; never above the protocol's
+    /// [`MAX_BLOB`](hearth_proto::MAX_BLOB)), the storage in GiB, the
+    /// lifetime in days and the daily upload per identity in MiB.
+    pub fn new(max_mib: u64, storage_gib: u64, ttl_days: u64, daily_mib: u64) -> Self {
+        Self {
+            max_size: (max_mib << 20)
+                .saturating_add(64 << 10)
+                .min(hearth_proto::MAX_BLOB),
+            max_total: storage_gib << 30,
+            ttl: Duration::from_secs(ttl_days * 24 * 3600),
+            daily_per_identity: daily_mib << 20,
+        }
+    }
+}
+
 impl Default for BlobLimits {
     fn default() -> Self {
-        Self {
-            max_size: hearth_proto::MAX_BLOB,
-            max_total: 10 << 30,
-            ttl: Duration::from_secs(30 * 24 * 3600),
-            daily_per_identity: 1 << 30,
-        }
+        Self::new(100, 10, 30, 1024)
     }
 }
 
@@ -384,6 +396,22 @@ mod tests {
 
     fn content(size: usize) -> Vec<u8> {
         (0..size).map(|i| (i % 251) as u8).collect()
+    }
+
+    #[test]
+    fn limits_are_set_in_operator_units() {
+        let l = BlobLimits::new(1, 2, 3, 4);
+        assert_eq!(l.max_size, (1 << 20) + (64 << 10), "a sealed 1 MiB file");
+        assert_eq!(l.max_total, 2 << 30);
+        assert_eq!(l.ttl, Duration::from_secs(3 * 86_400));
+        assert_eq!(l.daily_per_identity, 4 << 20);
+        let d = BlobLimits::default();
+        assert_eq!(d.max_size, hearth_proto::MAX_BLOB, "a sealed 100 MiB file");
+        assert_eq!(
+            BlobLimits::new(1000, 0, 0, 0).max_size,
+            hearth_proto::MAX_BLOB
+        );
+        assert_eq!((d.max_total, d.daily_per_identity), (10 << 30, 1 << 30));
     }
 
     async fn upload(b: &Blobs, owner: IdentityKey, data: &[u8], now: u64) -> BlobId {

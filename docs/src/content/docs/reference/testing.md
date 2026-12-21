@@ -26,7 +26,7 @@ Valgrind and Miri on changes to the crates
 ## Running the tests
 
 ```bash
-cargo test --workspace -- --skip voice_over_weak_networks
+cargo test --workspace --features hearth-server/otel -- --skip voice_over_weak_networks
 ```
 
 The weak network benchmark is skipped here because it runs for about a
@@ -293,6 +293,8 @@ The exclusions in [.cargo/mutants.toml](https://github.com/mgl/hearth/blob/main/
 - the UI, covered by the end-to-end tests;
 - browser-only glue;
 - hardware audio I/O;
+- the relay's entry point (arguments, logging, signals), whose settings
+  are computed and tested in the library;
 - `Debug` and `Display` implementations.
 
 On pull requests, CI mutates the changed lines, in three parallel shards. Every week it mutates the
