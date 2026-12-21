@@ -120,12 +120,12 @@ Voice adapts to the network on its own: the bitrate goes from 6 to 48 kb/s,
 lost packets are rebuilt, and if your network blocks UDP, Hearth switches to
 TLS over TCP.
 
-On a network that only lets traffic out through an HTTP proxy, set
-`HTTPS_PROXY` (for example `http://proxy.example.com:3128`, with
-`user:password@` before the host if it asks for one) before starting the
-desktop app: Hearth tunnels to the relay through it. `NO_PROXY` lists the
-hosts to reach directly. The proxy sees the relay's address, not what you
-send.
+On a network that only lets traffic out through an HTTP proxy, the desktop
+app tunnels to the relay through the proxy set in Windows or macOS. On
+Linux, or to use another one, set `HTTPS_PROXY` before starting the app (for
+example `http://proxy.example.com:3128`, with `user:password@` before the
+host if it asks for one); `NO_PROXY` lists the hosts to reach directly. The
+proxy sees the relay's address, not what you send.
 
 ## Verify a contact
 

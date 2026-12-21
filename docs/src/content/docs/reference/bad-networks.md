@@ -165,9 +165,9 @@ change on its own.
   guide shows it. Done.
 - **HTTP proxies.** Corporate networks that only allow an HTTP proxy need the
   TCP fallback to go through `CONNECT`. Done for proxies named by
-  `HTTPS_PROXY` or `ALL_PROXY` (with basic authentication and `NO_PROXY`);
-  the proxy also resolves the relay's name, for networks without outside
-  DNS. Left: the system settings (Windows and macOS, and PAC files), and
+  `HTTPS_PROXY`, `ALL_PROXY` or the Windows and macOS settings, with basic
+  authentication and the exceptions (`NO_PROXY`); the proxy also resolves
+  the relay's name, for networks without outside DNS. Left: PAC files, and
   the NTLM or Kerberos authentication some corporate proxies ask for.
 - **Browsers.** The browser has no fallback at all when UDP is blocked.
   WebTransport over HTTP/2 would be the natural one, but its specification
@@ -216,8 +216,8 @@ could offer it when the lifeline mode itself fails.
 4. Heavy loss: fix whichever of playout delay or DRED depth the measurement
    blames.
 5. Reachability: deployment on 443 and desktop `CONNECT` through HTTP
-   proxies are done; left: the system proxy settings, a WebSocket fallback
-   for the browser.
+   proxies are done; left: PAC files, a WebSocket fallback for the
+   browser.
 6. Voice messages as the asynchronous fallback.
 7. Later: QUIC multipath.
 

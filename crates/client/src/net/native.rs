@@ -95,7 +95,7 @@ impl Connector {
     /// HTTP proxy the environment names, if any, which also resolves the
     /// relay's name when we cannot.
     async fn open(&mut self, server: &str) -> Result<Opened> {
-        let proxy = Proxy::from_env(server);
+        let proxy = Proxy::for_relay(server);
         let addr = tokio::net::lookup_host(server)
             .await
             .with_context(|| format!("resolve {server}"))
