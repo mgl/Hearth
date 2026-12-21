@@ -228,7 +228,10 @@ enum Outcome {
     Decoded,
     Fec,
     Dred,
+    /// A lost frame that nothing we hold could rebuild.
     Concealed,
+    /// Played while waiting: nothing newer has arrived yet.
+    Underrun,
 }
 
 impl Stream {
@@ -395,7 +398,7 @@ impl Stream {
             self.loss = self.loss * 0.995 + 0.005;
             self.dec
                 .decode_float(None, out, false)
-                .map(|_| Outcome::Concealed)
+                .map(|_| Outcome::Underrun)
         } else {
             self.loss = self.loss * 0.995 + 0.005;
             self.next = Some(n + 1);
@@ -461,6 +464,10 @@ pub struct Recovered {
     pub dred: u64,
     /// Frames synthesized by packet-loss concealment (losses and underruns).
     pub concealed: u64,
+    /// Of those, frames played while waiting for a packet, nothing newer
+    /// having arrived (a playout delay too short for the gap); the others
+    /// were lost and the next packet's redundancy did not reach them.
+    pub underruns: u64,
     /// Packets that arrived after their playout time.
     pub late: u64,
     /// Silent frames skipped to reduce the delay after a stall.
@@ -547,6 +554,10 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
                 Some(Outcome::Fec) => self.recovered.fec += 1,
                 Some(Outcome::Dred) => self.recovered.dred += 1,
                 Some(Outcome::Concealed) => self.recovered.concealed += 1,
+                Some(Outcome::Underrun) => {
+                    self.recovered.concealed += 1;
+                    self.recovered.underruns += 1;
+                }
                 _ => {}
             }
             if outcome.is_some() {
@@ -1023,10 +1034,7 @@ mod tests {
         s.pull(t0, &mut dred_dec, &mut out).unwrap();
         // underrun: concealed in place, waiting for frame 3
         s.loss = 0.5;
-        assert_eq!(
-            s.pull(t0, &mut dred_dec, &mut out),
-            Some(Outcome::Concealed)
-        );
+        assert_eq!(s.pull(t0, &mut dred_dec, &mut out), Some(Outcome::Underrun));
         assert!((s.loss - 0.5025).abs() < 1e-6, "{}", s.loss);
         assert_eq!(s.next, Some(3));
     }
@@ -1050,7 +1058,7 @@ mod tests {
         let at = |ms| last + Duration::from_millis(ms);
         assert_eq!(
             s.pull(at(250), &mut dred_dec, &mut out),
-            Some(Outcome::Concealed)
+            Some(Outcome::Underrun)
         );
         assert!(s.pull(at(251), &mut dred_dec, &mut out).is_none());
         assert!(!s.playing && s.next.is_none());
@@ -1187,6 +1195,13 @@ mod tests {
         }
         let r = mixer.recovered;
         assert_eq!((r.fec, r.dred, r.concealed), (0, 1, 0), "{r:?}");
+        // nothing more arrives: once the buffer is played out, concealed
+        // while waiting
+        for i in 30..40 {
+            mixer.mix_at(ms(t0, 20 * i), &mut out, false);
+        }
+        let r = mixer.recovered;
+        assert!(r.underruns > 0 && r.concealed == r.underruns, "{r:?}");
     }
 
     #[test]

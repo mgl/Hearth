@@ -249,6 +249,8 @@ struct Report {
     fec: u64,
     dred: u64,
     concealed: u64,
+    /// Of the concealed frames, those played while waiting for a packet.
+    underruns: u64,
     /// Seconds until both clients were connected to the relay.
     connect_s: f64,
 }
@@ -289,7 +291,7 @@ impl Report {
         format!(
             "\"{name}\":{{\"opus_kbps\":{},\"wire_kbps\":{},\"delivered_pct\":{},\
              \"latency_p50_ms\":{},\"latency_p95_ms\":{},\"latency_p95_settled_ms\":{},\
-             \"fec\":{},\"dred\":{},\"concealed_pct\":{},\"connect_s\":{}}}",
+             \"fec\":{},\"dred\":{},\"concealed_pct\":{},\"underruns\":{},\"connect_s\":{}}}",
             num(self.kbps),
             num(self.wire_kbps),
             num(self.delivery()),
@@ -299,6 +301,7 @@ impl Report {
             self.fec,
             self.dred,
             num(self.concealed_pct()),
+            self.underruns,
             num(self.connect_s),
         )
     }
@@ -459,6 +462,7 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         fec: mixer.recovered.fec,
         dred: mixer.recovered.dred,
         concealed: mixer.recovered.concealed,
+        underruns: mixer.recovered.underruns,
         connect_s,
         ..Default::default()
     };
@@ -475,7 +479,7 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         }
     }
     println!(
-        "{name:<30} opus {:>2.0} kb/s ({:>2}-{:>2}) {:>2}-{:>2} ms | wire {:>3.0} kb/s | delivered {:>5.1}% | latency p50 {:>5.0} p95 {:>5.0} (last 4 s {:>4.0}) ms | fec {:>3} dred {:>3} | concealed {:>4.1}% | connect {:>4.1} s",
+        "{name:<30} opus {:>2.0} kb/s ({:>2}-{:>2}) {:>2}-{:>2} ms | wire {:>3.0} kb/s | delivered {:>5.1}% | latency p50 {:>5.0} p95 {:>5.0} (last 4 s {:>4.0}) ms | fec {:>3} dred {:>3} | concealed {:>4.1}% ({:>3} underruns) | connect {:>4.1} s",
         r.kbps,
         r.rate_range.0,
         r.rate_range.1,
@@ -489,6 +493,7 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         r.fec,
         r.dred,
         r.concealed_pct(),
+        r.underruns,
         r.connect_s
     );
     a.send(Command::Shutdown);
