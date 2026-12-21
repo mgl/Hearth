@@ -218,6 +218,29 @@ Also:
   retention), rate limits per connection (frames, bytes, datagrams), limits per
   IP address, disconnection of stalled readers, atomic snapshots every 15 s
 
+## Voice messages
+
+When a call cannot hold, a recorded message still gets through: it goes
+through the relay's store-and-forward queue like any file. A voice message
+is a standard Ogg Opus file (RFC 7845, `audio/ogg`), so a saved one plays
+in any player.
+
+- **Encoding**: mono, 16 kb/s VBR in 60 ms packets, DTX for the pauses:
+  clear wideband speech, about 120 KB a minute. The transport is reliable,
+  so there is no FEC and no DRED. A message lasts at most 10 minutes.
+- **Container**: one `OpusHead` page (pre-skip 312 samples, the encoder's
+  lookahead), one `OpusTags` page, then the audio, about 3 s per page. The
+  last packet is padded with silence; the granule position of the last page
+  says where the recording ends, so the decoder gives back exactly the
+  samples recorded.
+- **Reading**: every page's CRC, sequence number and flags are checked, and
+  packets split across pages are put back together. Before decoding, the
+  packet lengths are added up: a small file claiming more than 10 minutes
+  is refused instead of decoded into gigabytes.
+
+The format is `hearth_voice::note`. Recording, playback and the composer's
+record button come next.
+
 ## Known limits
 
 - The bitrate adapts in steps (−25 %, then +5 % per second): on a 64 kb/s
