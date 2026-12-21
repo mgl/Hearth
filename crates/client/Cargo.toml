@@ -84,3 +84,7 @@ url = "2"
 hearth-server = { path = "../server" }
 hearth-voice = { path = "../voice" }
 tracing-subscriber.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# paused time for retry delays
+tokio = { workspace = true, features = ["test-util"] }
