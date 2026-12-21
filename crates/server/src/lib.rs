@@ -4,6 +4,8 @@
 //! identity (proof of possession bound to the TLS session), stores prekey
 //! bundles, queues opaque E2E payloads for offline recipients and forwards
 //! encrypted call media between members of a room (SFU without decoding).
+//! Clients send over a second, anonymous connection, so the relay does not
+//! learn who sends a message.
 
 mod blobs;
 mod conn;

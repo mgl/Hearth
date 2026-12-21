@@ -98,7 +98,10 @@ pub struct Engine {
     pub st: State,
     pub storage: Storage,
     pub id: Arc<Identity>,
+    /// The signed-in session: receives, publishes prekeys, uploads, calls.
     pub net: Arc<Net>,
+    /// The anonymous session: sends, fetches bundles, downloads.
+    pub anon: Arc<Net>,
     pub media: Arc<MediaShared>,
     pub events: async_channel::Sender<Event>,
     pub internal_tx: mpsc::UnboundedSender<Internal>,
@@ -113,6 +116,7 @@ pub struct Engine {
     ringing: HashMap<RoomId, (IdentityKey, Instant)>,
     voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
     connected: bool,
+    anon_connected: bool,
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
     uploads: HashMap<MsgId, Upload>,
@@ -164,6 +168,7 @@ impl Engine {
         storage: Storage,
         id: Arc<Identity>,
         net: Arc<Net>,
+        anon: Arc<Net>,
         media: Arc<MediaShared>,
         events: async_channel::Sender<Event>,
         internal_tx: mpsc::UnboundedSender<Internal>,
@@ -187,6 +192,7 @@ impl Engine {
             storage,
             id,
             net,
+            anon,
             media,
             events,
             internal_tx,
@@ -200,6 +206,7 @@ impl Engine {
             ringing: HashMap::new(),
             voice: HashMap::new(),
             connected: false,
+            anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
             downloads: HashMap::new(),
@@ -224,7 +231,8 @@ impl Engine {
     /// Connect to the profile's relay, which just changed.
     fn relay_changed(&mut self) {
         if let Some(r) = &self.st.relay {
-            self.net.set_target(r, self.id.clone());
+            self.net.set_target(r, Some(self.id.clone()));
+            self.anon.set_target(r, None);
             self.emit(Event::Relay(r.clone()));
             self.dirty = true;
         }
@@ -234,6 +242,7 @@ impl Engine {
         mut self,
         mut cmds: mpsc::UnboundedReceiver<Command>,
         mut net_rx: mpsc::UnboundedReceiver<NetEvent>,
+        mut anon_rx: mpsc::UnboundedReceiver<NetEvent>,
         mut internal_rx: mpsc::UnboundedReceiver<Internal>,
     ) {
         self.emit(Event::Ready(Box::new(self.snapshot())));
@@ -251,6 +260,7 @@ impl Engine {
                     Some(c) => self.command(c),
                 },
                 Some(e) = net_rx.recv() => self.net_event(e),
+                Some(e) = anon_rx.recv() => self.anon_event(e),
                 Some(i) = internal_rx.recv() => self.internal(i),
                 _ = flush.tick() => {
                     self.notes_progress();
@@ -272,7 +282,7 @@ impl Engine {
                 _ => break,
             }
         }
-        self.net.shutdown().await;
+        tokio::join!(self.net.shutdown(), self.anon.shutdown());
     }
 
     // ---------------------------------------------------------------- views
@@ -470,7 +480,6 @@ impl Engine {
                 reason,
             } => {
                 self.connected = false;
-                self.inflight.clear();
                 self.emit(Event::Connection(ConnState::Offline {
                     retry_in_ms,
                     reason,
@@ -485,6 +494,8 @@ impl Engine {
                     r.pins = pins;
                     let r = r.clone();
                     self.dirty = true;
+                    // the anonymous session checks the same certificate
+                    self.anon.set_target(&r, None);
                     self.emit(Event::Relay(r));
                 }
             }
@@ -503,16 +514,32 @@ impl Engine {
                 if one_time_remaining < MIN_ONE_TIME || !has_bundle {
                     self.upload_one_time();
                 }
-                self.resend_outbox();
-                let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
-                for p in waiting {
-                    self.request_bundle(p);
-                }
                 if let Some(c) = &self.call {
                     self.net.send(ClientMsg::JoinRoom { room: c.room });
                 }
             }
             NetEvent::Msg(m) => self.server_msg(*m),
+        }
+    }
+
+    /// The anonymous session's events. The signed-in one tells the user how
+    /// the connection is doing and learns the relay's certificate.
+    fn anon_event(&mut self, e: NetEvent) {
+        match e {
+            NetEvent::Connected { .. } => {
+                self.anon_connected = true;
+                self.resend_outbox();
+                let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
+                for p in waiting {
+                    self.request_bundle(p);
+                }
+            }
+            NetEvent::Offline { .. } => {
+                self.anon_connected = false;
+                self.inflight.clear();
+            }
+            NetEvent::Msg(m) => self.server_msg(*m),
+            NetEvent::Connecting { .. } | NetEvent::Rtt(_) | NetEvent::Pins(_) => {}
         }
     }
 
@@ -536,7 +563,7 @@ impl Engine {
 
     fn resend_outbox(&mut self) {
         for o in &self.st.outbox {
-            if !self.net.send(ClientMsg::Send {
+            if !self.anon.send(ClientMsg::Send {
                 req: o.req,
                 to: o.to.clone(),
                 payload: o.payload.clone(),
@@ -852,7 +879,7 @@ impl Engine {
             return;
         }
         let task = transfer::spawn_download(
-            self.net.clone(),
+            self.anon.clone(),
             self.events.clone(),
             self.internal_tx.clone(),
             self.files_dir.clone(),
@@ -1068,11 +1095,11 @@ impl Engine {
     }
 
     fn request_bundle(&mut self, peer: IdentityKey) {
-        if !self.connected || !self.inflight.insert(peer) {
+        if !self.anon_connected || !self.inflight.insert(peer) {
             return;
         }
         let req = self.st.alloc_req();
-        let (net, tx) = (self.net.clone(), self.internal_tx.clone());
+        let (net, tx) = (self.anon.clone(), self.internal_tx.clone());
         rt::spawn(async move {
             let r = net
                 .request(
@@ -1107,7 +1134,7 @@ impl Engine {
             return;
         }
         let req = self.st.alloc_req();
-        self.net.send(ClientMsg::Send {
+        self.anon.send(ClientMsg::Send {
             req,
             to: to.clone(),
             payload: payload.clone(),
