@@ -18,7 +18,9 @@ impersonate users.
   distributed over the 1:1 sessions. Keys rotate whenever someone leaves or is
   removed: a removed member reads nothing afterwards (checked by the end-to-end
   test). A newcomer cannot read the past. Only the administrator changes the
-  group, with a versioned state that prevents rollbacks.
+  group, with a versioned state that prevents rollbacks. The administrator
+  can name another member administrator, and does so on leaving; members
+  take a new administrator only from the one they know.
 - **Calls**: each participant has its own media key per epoch, sent end to end
   only to the participants entitled to it (the contact, or the group's
   members). A malicious relay therefore cannot slip in a listener. Keys rotate
@@ -118,7 +120,6 @@ address or per-user message size is ever an attribute.
   learns a blob id can download the ciphertext, but not open it without the
   key. Blobs expire after the relay's retention period (30 days by default).
 - One identity is one device (no multi-device).
-- A group's administrator role cannot be transferred.
 - The cryptography has not been independently audited.
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.

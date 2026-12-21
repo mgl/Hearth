@@ -43,6 +43,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   then asks for it at each start, and the key of the state is derived from
   it instead of stored beside it. `HEARTH_PASSPHRASE` still gives it on the
   desktop.
+- Groups: the admin can hand the role to another member (**Make admin** in
+  the member list), and an admin who leaves hands it to the next member,
+  with a new group secret, instead of leaving a group nobody can change.
 - Desktop: the TLS/TCP fallback goes through the HTTP proxy that
   `HTTPS_PROXY`, `ALL_PROXY` or the Windows and macOS settings name
   (`CONNECT`, with basic authentication; `NO_PROXY` and the system's

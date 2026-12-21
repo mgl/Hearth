@@ -109,9 +109,10 @@ pick members among your contacts. You are its **admin**.
 A group has text channels. The admin creates them with **New channel**.
 
 Open **Members and settings** to see who is in the group. The admin can
-**Add members** and **Remove from group**; anyone can **Leave**. A removed
-member no longer receives the group's messages. The admin role cannot be
-handed over yet.
+**Add members**, **Make admin** and **Remove from group**; anyone can
+**Leave**. A removed member no longer receives the group's messages. An
+admin who leaves hands the role to the next member, so a group always has
+one.
 
 ## Calls
 

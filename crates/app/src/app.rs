@@ -1815,6 +1815,23 @@ impl HearthApp {
                                             })
                                             .when(is_admin && m != self.me, |d| {
                                                 d.child(
+                                                    Button::new(("promote", i))
+                                                        .icon(I::Crown)
+                                                        .ghost()
+                                                        .small()
+                                                        .tooltip("Make admin")
+                                                        .on_click(cx.listener(
+                                                            move |this, _: &ClickEvent, _, _| {
+                                                                this.client.send(
+                                                                    Command::TransferGroupAdmin {
+                                                                        group: g,
+                                                                        member: m,
+                                                                    },
+                                                                )
+                                                            },
+                                                        )),
+                                                )
+                                                .child(
                                                     Button::new(("kick", i))
                                                         .icon(I::UserMinus)
                                                         .ghost()
