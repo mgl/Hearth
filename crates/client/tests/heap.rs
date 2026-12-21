@@ -157,6 +157,9 @@ async fn session(
 /// steady size, and TLS tickets for resumption (a bounded cache), but nothing
 /// per message.
 const SLACK: isize = 64 * 1024;
+/// Most what the first measured session may leave once: something warm-up
+/// did not fill yet (on macOS runners, about 300 KB, then nothing more).
+const ONCE: isize = 1024 * 1024;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_heap_does_not_grow() {
@@ -178,9 +181,11 @@ async fn the_heap_does_not_grow() {
         session(&server, &a_dir, &b_dir, 4).await;
         levels.push(settled().await - base);
     }
-    eprintln!("heap left after each of 10 sessions, over the first: {levels:?}");
-    let grown = *levels.last().unwrap();
-    assert!(grown < SLACK, "10 sessions left {grown} bytes: {levels:?}");
+    eprintln!("heap left after each of 10 sessions, over the warm-up: {levels:?}");
+    assert!(levels[0] < ONCE, "one session left {} bytes", levels[0]);
+    // growth, from one session to the next ten
+    let grown = levels[9] - levels[0];
+    assert!(grown < SLACK, "9 sessions left {grown} bytes: {levels:?}");
 
     let base = settled().await;
     session(&server, &a_dir, &b_dir, 300).await;
