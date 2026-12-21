@@ -15,6 +15,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   applies changes to the file, and renewed certificates, without a restart
   or a closed connection. The previous options and variables are gone, and
   the connection limit counts QUIC and TCP together.
+- Privacy: the relay no longer learns who sends a message. Clients keep a
+  second, anonymous connection to the relay and send over it; they also
+  fetch prekey bundles and download files through it. The relay refuses
+  anything else on an anonymous connection. Protocol version 4.
 - Calls: on a lossy path, voice carries redundancy from the start of a
   call. The loss rate is known from the first 20 packets and the encoder
   follows it at once; under 10 % loss or more between 20 and 32 kb/s,

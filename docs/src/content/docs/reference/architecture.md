@@ -72,6 +72,14 @@ no password:
 A new connection with the same identity replaces the old one, and the old
 one receives `Replaced`.
 
+Each client also keeps a second, **anonymous** connection: its first frame is
+`Anonymous`, with no identity. The client sends every message over it, and
+fetches prekey bundles and downloads files through it, so the relay cannot
+tie a `Send` to the identity that sent it. `Send`, `FetchBundle` and
+`BlobGet` are refused on a signed-in connection, and anything but those and
+`Ping` on an anonymous one (`BadRequest`): receiving, publishing prekeys,
+uploading files and calls go over the signed-in connection.
+
 ### Messages
 
 1. Each client publishes a **prekey bundle**: a signed prekey plus up to 200
@@ -89,7 +97,7 @@ one receives `Replaced`.
 4. The client seals the result ([sealed envelopes](../security/#sealed-envelopes)):
    a direct message to the recipient's X25519 identity key, a group message
    under a key derived from the group secret. The relay sees neither the
-   headers nor, in what it stores or delivers, the sender.
+   headers nor the sender: the client sends over its anonymous connection.
 5. A `Send` carries one opaque payload to up to 256 recipients. The relay
    delivers it at once to connected recipients, or queues it for offline
    ones. A recipient acknowledges with `Ack`, and only then does the relay
@@ -106,7 +114,8 @@ one receives `Replaced`.
    acknowledged, and starts over if the relay forgot it.
 3. Once the relay holds every chunk, the sender sends a `File` message
    (direct or group) with the blob id, the key and what the UI shows.
-4. A recipient fetches it on demand with `BlobGet`, also 8 chunks in flight,
+4. A recipient fetches it on demand with `BlobGet` over its anonymous
+   connection, also 8 chunks in flight,
    and opens each chunk as it arrives. The relay sends file data on a
    separate bulk queue, so messages and call signalling never wait behind it.
 

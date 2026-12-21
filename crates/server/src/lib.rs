@@ -4,6 +4,8 @@
 //! identity (proof of possession bound to the TLS session), stores prekey
 //! bundles, queues opaque E2E payloads for offline recipients and forwards
 //! encrypted call media between members of a room (SFU without decoding).
+//! Clients send over a second, anonymous connection, so the relay does not
+//! learn who sends a message.
 
 mod blobs;
 pub mod config;
@@ -78,6 +80,11 @@ impl ServerHandle {
     /// acknowledge them.
     pub fn queued_messages(&self) -> usize {
         self.shared.store.lock().queued_total()
+    }
+
+    /// Messages waiting in one recipient's queue.
+    pub fn queued_for(&self, to: &hearth_proto::IdentityKey) -> usize {
+        self.shared.store.lock().queued_for(to)
     }
 
     /// SHA-256 hashes of the browser certificates to pin (current, next).
