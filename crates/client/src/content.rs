@@ -24,6 +24,12 @@ pub struct GroupState {
 }
 
 impl GroupState {
+    /// Whether `from` may add `me` to this group, new to us: only its
+    /// admin, and only naming us.
+    pub fn invites(&self, from: &IdentityKey, me: &IdentityKey) -> bool {
+        self.admin == *from && self.members.contains(me)
+    }
+
     /// The state as told to a member who was just removed: enough to learn
     /// it, but not the group's new secret.
     pub fn for_removed(&self) -> Self {
@@ -145,5 +151,22 @@ mod tests {
             },
             state
         );
+    }
+
+    #[test]
+    fn only_the_admin_adds_us_to_a_group() {
+        let state = GroupState {
+            id: [1; 16],
+            name: "team".into(),
+            admin: [2; 32],
+            members: vec![[2; 32], [4; 32]],
+            channels: vec!["general".into()],
+            secret: [3; 32],
+            version: 1,
+        };
+        assert!(state.invites(&[2; 32], &[4; 32]));
+        assert!(!state.invites(&[4; 32], &[4; 32]), "a member");
+        assert!(!state.invites(&[2; 32], &[5; 32]), "not naming us");
+        assert!(!state.invites(&[5; 32], &[5; 32]));
     }
 }
