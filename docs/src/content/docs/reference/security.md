@@ -43,7 +43,8 @@ recorded today could be decrypted once one does. Hearth's answer:
 - **Every session starts with a hybrid key agreement** (PQXDH, as in Signal).
   The signed prekey carries an ML-KEM-768 (FIPS 203) key; the first message
   carries a ciphertext to it; the session's root key is derived from the
-  X25519 exchanges *and* the ML-KEM secret. Breaking X25519 alone reveals
+  X25519 exchanges *and* the ML-KEM secret, salted with a hash of the
+  handshake (both identities, the ephemeral key and the ciphertext). Breaking X25519 alone reveals
   nothing. Every later key of the Double Ratchet descends from that root
   key, and group keys, call keys and file keys travel inside these sessions,
   so message contents, files and voice are protected against "record now,

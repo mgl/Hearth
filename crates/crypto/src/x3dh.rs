@@ -4,7 +4,7 @@
 //! later with a quantum computer is not enough to read it.
 
 use crate::identity::{Identity, IdentityKey, verify, verify_identity_x};
-use crate::prims::{KemSecret, XKeyPair, encapsulate, hkdf, random};
+use crate::prims::{KemSecret, XKeyPair, encapsulate, hkdf, random, sha256};
 use crate::{CryptoError, Result};
 use hearth_proto::{KEM_CIPHERTEXT, OneTimePrekey, PrekeyBundle, SignedPrekey};
 use serde::{Deserialize, Serialize};
@@ -129,8 +129,11 @@ fn associated_data(initiator: &IdentityKey, responder: &IdentityKey) -> Vec<u8> 
     [b"hearth-ad-v1".as_slice(), initiator, responder].concat()
 }
 
-/// `KDF(F || DH1 || DH2 || DH3 [|| DH4] || SS)`, as in PQXDH.
-fn derive_sk(dhs: &[[u8; 32]], ss: &[u8; 32]) -> [u8; 32] {
+/// `KDF(F || DH1 || DH2 || DH3 [|| DH4] || SS)`, as in PQXDH, salted with
+/// the handshake's public values (`transcript`, see [`transcript`]) where
+/// the spec salts with zeros: the session key is bound to the identities,
+/// the ephemeral key and the ML-KEM ciphertext it came from.
+fn derive_sk(dhs: &[[u8; 32]], ss: &[u8; 32], transcript: &[u8; 32]) -> [u8; 32] {
     let mut ikm = Vec::with_capacity(32 * (dhs.len() + 2));
     ikm.extend_from_slice(&[0xffu8; 32]);
     for d in dhs {
@@ -138,9 +141,13 @@ fn derive_sk(dhs: &[[u8; 32]], ss: &[u8; 32]) -> [u8; 32] {
     }
     ikm.extend_from_slice(ss);
     let mut sk = [0u8; 32];
-    hkdf(&[0u8; 32], &ikm, b"hearth-pqxdh-v1", &mut sk);
+    hkdf(transcript, &ikm, b"hearth-pqxdh-v1", &mut sk);
     ikm.zeroize();
     sk
+}
+
+fn transcript(ad: &[u8], h: &PrekeyHeader) -> [u8; 32] {
+    sha256(&[b"hearth-pqxdh-transcript-v1", ad, &h.ephemeral, &h.kem_ct])
 }
 
 pub struct InitiatorResult {
@@ -165,22 +172,24 @@ pub fn initiate(me: &Identity, bundle: &PrekeyBundle) -> Result<InitiatorResult>
     if let Some(opk) = &bundle.one_time {
         dhs.push(ek.dh(&opk.key)?);
     }
-    let sk = derive_sk(&dhs, &ss);
+    let ad = associated_data(&me.public, &bundle.identity);
+    let header = PrekeyHeader {
+        identity: me.public,
+        identity_x: me.x.public,
+        identity_x_sig: me.x_sig,
+        ephemeral: ek.public,
+        spk_id: spk.id,
+        opk_id: bundle.one_time.as_ref().map(|o| o.id),
+        kem_ct,
+    };
+    let sk = derive_sk(&dhs, &ss, &transcript(&ad, &header));
     dhs.zeroize();
     ss.zeroize();
     Ok(InitiatorResult {
         sk,
-        ad: associated_data(&me.public, &bundle.identity),
+        ad,
         remote_spk: spk.key,
-        header: PrekeyHeader {
-            identity: me.public,
-            identity_x: me.x.public,
-            identity_x_sig: me.x_sig,
-            ephemeral: ek.public,
-            spk_id: spk.id,
-            opk_id: bundle.one_time.as_ref().map(|o| o.id),
-            kem_ct,
-        },
+        header,
     })
 }
 
@@ -210,12 +219,13 @@ pub fn respond(me: &Identity, store: &PrekeyStore, h: &PrekeyHeader) -> Result<R
         dhs.push(opk.dh(&h.ephemeral)?);
     }
     let mut ss = kem.decapsulate(&h.kem_ct);
-    let sk = derive_sk(&dhs, &ss);
+    let ad = associated_data(&h.identity, &me.public);
+    let sk = derive_sk(&dhs, &ss, &transcript(&ad, h));
     dhs.zeroize();
     ss.zeroize();
     Ok(ResponderResult {
         sk,
-        ad: associated_data(&h.identity, &me.public),
+        ad,
         spk: spk.clone(),
         consumed_opk: h.opk_id,
     })
@@ -265,12 +275,17 @@ mod tests {
         assert!(ad.starts_with(b"hearth-ad-v1"));
         assert_eq!(ad.len(), 12 + 64);
         assert_ne!(ad, associated_data(&[2; 32], &[1; 32]));
-        let sk = derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32]);
+        let t = [5; 32];
+        let sk = derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32], &t);
         assert_ne!(sk, [0; 32]);
         assert_ne!(sk, [1; 32]);
-        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32]], &[9; 32]));
-        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [4; 32]], &[9; 32]));
-        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[8; 32]));
-        assert_eq!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32]));
+        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32]], &[9; 32], &t));
+        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [4; 32]], &[9; 32], &t));
+        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[8; 32], &t));
+        assert_ne!(
+            sk,
+            derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32], &[6; 32])
+        );
+        assert_eq!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32], &t));
     }
 }
