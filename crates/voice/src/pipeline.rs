@@ -54,6 +54,8 @@ pub struct VoiceEncoder {
     pending: [f32; MAX_PACKET_FRAMES * FRAME],
     filled: usize,
     packet: [u8; MAX_OPUS_BYTES],
+    /// Whether the last packet was DTX silence.
+    dtx: bool,
 }
 
 impl VoiceEncoder {
@@ -90,6 +92,7 @@ impl VoiceEncoder {
                 pending: [0.0; MAX_PACKET_FRAMES * FRAME],
                 filled: 0,
                 packet: [0; MAX_OPUS_BYTES],
+                dtx: false,
             },
             refused,
         ))
@@ -134,8 +137,9 @@ impl VoiceEncoder {
     /// level is updated. `loss_pct` is the loss expected on our path (as
     /// measured by the transport, or seen from the peers), which sizes the
     /// FEC/DRED redundancy. Returns the packet to send and the number of
-    /// 20 ms frames in it; DTX silence, and frames waiting to fill a longer
-    /// packet, return nothing.
+    /// 20 ms frames in it; frames waiting to fill a longer packet return
+    /// nothing, and so does DTX silence after its first packet, which tells
+    /// the receivers that the talker stopped.
     pub fn process(
         &mut self,
         pcm: &[f32; FRAME],
@@ -165,8 +169,9 @@ impl VoiceEncoder {
         let n = self
             .enc
             .encode_float(&self.pending[..self.per_packet * FRAME], &mut self.packet)?;
-        // <= 2 bytes: DTX silence, nothing worth sending
-        Ok((n > 2).then(|| (&self.packet[..n], self.per_packet)))
+        let dtx = is_dtx(&self.packet[..n]);
+        let first = !std::mem::replace(&mut self.dtx, dtx);
+        Ok((!dtx || first).then(|| (&self.packet[..n], self.per_packet)))
     }
 }
 
@@ -217,6 +222,11 @@ fn dred_request(offset: i32) -> i32 {
     offset + DRED_CHUNK
 }
 /// RMS under which a decoded frame counts as silence (about -50 dBFS).
+/// A DTX packet: silence, 2 bytes or less.
+fn is_dtx(p: &[u8]) -> bool {
+    p.len() <= 2
+}
+
 const QUIET: f32 = 0.003;
 
 fn quiet(pcm: &[f32]) -> bool {
@@ -361,6 +371,11 @@ impl Stream {
             self.loss *= 0.995;
             self.next = Some(n + frames as u64);
             let r = self.decode(&p, frames, out);
+            if is_dtx(&p) {
+                // the talker stopped: no need to wait for more
+                self.stop();
+                return r.map(|_| Outcome::Decoded).ok();
+            }
             // Above the target delay (after a network or scheduling stall),
             // catch up by skipping a near-silent frame: inaudible, unlike
             // trimming in the middle of a word.
@@ -382,12 +397,8 @@ impl Stream {
             r.map(|_| Outcome::Decoded)
         } else if self.buf.is_empty() {
             if self.idle(now) > Duration::from_millis(250) {
-                // talker went silent (DTX) or left: stop, re-tune the delay
-                self.playing = false;
-                self.next = None;
-                self.dred_from = None;
-                self.dec.reset();
-                self.adapt_delay();
+                // the talker left, or its DTX packet was lost
+                self.stop();
                 return None;
             }
             // Underrun: nothing newer to rebuild frame `n` from, and it may
@@ -395,7 +406,7 @@ impl Stream {
             // past it: if it shows up it is played, a little later, rather
             // than dropped; if it was lost, the next packet's FEC/DRED rebuild
             // it. The delay grows by the stall and shrinks again in pauses.
-            self.loss = self.loss * 0.995 + 0.005;
+            // Not a loss (yet): the frame counts once it is played or not.
             self.dec
                 .decode_float(None, out, false)
                 .map(|_| Outcome::Underrun)
@@ -405,6 +416,16 @@ impl Stream {
             self.recover(n, dred_dec, out)
         };
         r.ok()
+    }
+
+    /// End of a talk spurt: wait for the next, with the delay re-tuned for
+    /// the loss seen.
+    fn stop(&mut self) {
+        self.playing = false;
+        self.next = None;
+        self.dred_from = None;
+        self.dec.reset();
+        self.adapt_delay();
     }
 
     fn recover(
@@ -1032,11 +1053,55 @@ mod tests {
         assert!((s.loss - 0.5025).abs() < 1e-6, "{}", s.loss);
         assert_eq!(s.next, Some(2));
         s.pull(t0, &mut dred_dec, &mut out).unwrap();
-        // underrun: concealed in place, waiting for frame 3
+        // underrun: concealed in place, waiting for frame 3, which is not
+        // lost (yet)
         s.loss = 0.5;
         assert_eq!(s.pull(t0, &mut dred_dec, &mut out), Some(Outcome::Underrun));
-        assert!((s.loss - 0.5025).abs() < 1e-6, "{}", s.loss);
+        assert_eq!(s.loss, 0.5);
         assert_eq!(s.next, Some(3));
+    }
+
+    /// What the encoder sends for each frame of `pcm`, `None` when nothing.
+    fn sent(pcm: impl IntoIterator<Item = [f32; FRAME]>) -> Vec<Option<Vec<u8>>> {
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        pcm.into_iter()
+            .map(|f| enc.process(&f, true, 0).unwrap().map(|p| p.0.to_vec()))
+            .collect()
+    }
+
+    #[test]
+    fn silence_sends_only_its_first_dtx_packet() {
+        let talk = |from: usize| (from..from + 25).map(|i| sine(i * FRAME, 0.3));
+        let silence = || std::iter::repeat_n([0f32; FRAME], 50);
+        let out = sent(talk(0).chain(silence()).chain(talk(75)));
+        let dtx = |p: &Option<Vec<u8>>| p.as_ref().is_some_and(|p| is_dtx(p));
+        // speech, libopus's hangover, then a DTX packet; in silence, libopus
+        // refreshes the comfort noise every 400 ms, and the DTX packet after
+        // that refresh is sent too: never two in a row
+        let first = out.iter().position(dtx).unwrap();
+        assert!((25..40).contains(&first), "{first}");
+        let sent: Vec<&Vec<u8>> = out.iter().flatten().collect();
+        assert!(sent.windows(2).all(|w| !(is_dtx(w[0]) && is_dtx(w[1]))));
+        assert!(out[first + 1..75].iter().flatten().count() <= 6);
+        assert!(out[75..].iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn a_dtx_packet_ends_the_talk_spurt_at_once() {
+        let pcm = (0..10)
+            .map(|i| sine(i * FRAME, 0.3))
+            .chain(std::iter::repeat_n([0f32; FRAME], 20));
+        let mut packets: Vec<Vec<u8>> = sent(pcm).into_iter().flatten().collect();
+        assert!(is_dtx(packets.last().unwrap()));
+        // then nothing for 200 ms
+        let n = packets.len();
+        packets.resize(n + 10, Vec::new());
+        let (s, played) = play(&packets, &(n..n + 10).collect::<Vec<_>>());
+        // played to the end, DTX included, then stopped: no concealment
+        assert!(!s.playing && s.next.is_none());
+        let o = outcomes(&played);
+        assert!(!o.contains(&Some(Outcome::Underrun)), "{o:?}");
+        assert_eq!(o.iter().flatten().count(), n);
     }
 
     #[test]

@@ -118,6 +118,12 @@ The choice is saved with the profile, in a second extension block.
   the bandwidth. Over a 200 ms gap, DRED keeps about 87 % of the voice's
   energy, against 3 % for concealment alone (test
   `dred_beats_concealment_on_long_bursts`).
+- **Pauses**: in silence the encoder sends nothing (DTX), except the first
+  DTX packet of each pause, which tells the receivers the talker stopped:
+  they stop at once instead of concealing until a timeout (250 ms, kept for
+  when that packet is lost). A frame played while waiting for a late packet
+  is not counted as lost; the loss rate counts each frame once, when it is
+  played, rebuilt or concealed.
 - **Redundancy sent**: libopus 1.6 only produces DRED when the bitrate and the
   announced loss allow it. Measured: from about 15 % announced loss at 48 kb/s,
   30 % at 32 kb/s, never at 24 kb/s or below. At full rate the encoder

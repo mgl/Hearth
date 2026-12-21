@@ -41,9 +41,9 @@ exclude_re = [
     "replace > with >= in ReplayWindow::mark",
     # the Windows send buffer size, compiled out elsewhere
     "replace \\* with . in tune",
-    # equivalent: libopus says packets of 2 bytes or less need not be sent,
-    # and its DTX packets are 1 byte
-    "replace > with >= in VoiceEncoder::process",
+    # equivalent: libopus says packets of 2 bytes or less are DTX, and its
+    # DTX packets are 1 byte
+    "replace <= with < in is_dtx",
     # equivalent: no frame has an RMS (voice) or a mean power (dsp) of
     # exactly the threshold
     "replace < with <= in quiet",
