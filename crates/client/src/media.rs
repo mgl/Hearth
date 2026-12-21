@@ -252,6 +252,7 @@ impl MediaShared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hearth_crypto::prims::random;
 
     #[test]
     fn the_encoder_covers_the_worst_known_loss() {
@@ -280,19 +281,17 @@ mod tests {
         assert_eq!((m.rate_cap(), loss(&m)), (None, 5));
     }
 
-    const PEER: IdentityKey = [5; 32];
-
-    /// A sender, and the key to receive from it.
-    fn sender(epoch: u32) -> (MediaSender, [u8; 32]) {
-        let key = hearth_crypto::prims::random();
-        (MediaSender::new(&PEER, epoch, &key), key)
+    /// A sender, with its identity and the key to receive from it.
+    fn sender(epoch: u32) -> (MediaSender, IdentityKey, [u8; 32]) {
+        let (peer, key) = (random(), random());
+        (MediaSender::new(&peer, epoch, &key), peer, key)
     }
 
     #[test]
     fn received_media_is_counted_and_timed_against_the_relays_clock() {
         let m = MediaShared::default();
-        let (mut s, key) = sender(1);
-        m.receiver.lock().add_key(PEER, 1, &key);
+        let (mut s, peer, key) = sender(1);
+        m.receiver.lock().add_key(peer, 1, &key);
         let mut packet = Vec::new();
         let mut datagram = |relay_ms| {
             s.seal(b"opus", &mut packet);
