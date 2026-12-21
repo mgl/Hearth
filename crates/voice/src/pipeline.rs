@@ -194,8 +194,15 @@ struct Stream {
     playing: bool,
     last_rx: Instant,
     level: f32,
-    /// Moving average of the fraction of frames missing at playout.
+    /// Fraction of frames missing at playout: their mean over the first
+    /// frames, a moving average after (see [`Stream::count`]).
     loss: f32,
+    /// Frames counted in `loss`.
+    counted: u32,
+    /// Length of the longest recent gaps rebuilt (frames; a peak that
+    /// decays with each gap), and the packet after the current gap.
+    burst: f32,
+    gap_end: Option<u64>,
     /// Playout delay (frames) applied at the start of each talk spurt.
     target: usize,
     /// Quiet frames skipped to bring the delay back down.
@@ -211,6 +218,7 @@ struct Stream {
 
 const MIN_DELAY: usize = 2; // 40 ms
 const MAX_DELAY: usize = 6; // 120 ms under heavy loss
+const MAX_BURST_DELAY: usize = 12; // 240 ms when losses come in long bursts
 const MAX_EXTRA: usize = 6; // trim when > target + 120 ms is queued
 const MAX_DRED_GAP: u64 = 50; // 1 s
 /// Deep Redundancy is decoded in 40 ms chunks, the newest ending 15 ms before
@@ -261,6 +269,9 @@ impl Stream {
             last_rx: now,
             level: 0.0,
             loss: 0.0,
+            counted: 0,
+            burst: 0.0,
+            gap_end: None,
             target: MIN_DELAY,
             skipped: 0,
             pcm: Box::new([0.0; MAX_RX_FRAMES * FRAME]),
@@ -306,13 +317,22 @@ impl Stream {
         self.target + self.pkt_frames - 1
     }
 
+    /// Delay for the loss seen; when losses are frequent and come in
+    /// bursts, long enough to wait for the packet after a burst, whose DRED
+    /// rebuilds it, rather than run dry and conceal.
     fn adapt_delay(&mut self) {
-        self.target = (MIN_DELAY
+        let for_loss = (MIN_DELAY
             + (self.loss > 0.01) as usize
             + (self.loss > 0.03) as usize
             + (self.loss > 0.06) as usize
             + (self.loss > 0.12) as usize)
             .min(MAX_DELAY);
+        let for_bursts = if self.loss > 0.03 {
+            (self.burst.round() as usize + 1).min(MAX_BURST_DELAY)
+        } else {
+            0
+        };
+        self.target = for_loss.max(for_bursts);
     }
 
     /// Decode packet `p` of `frames` frames into `out`, keeping the frames
@@ -368,7 +388,7 @@ impl Stream {
         }
         let n = self.next?;
         let r = if let Some((p, frames)) = self.buf.remove(&n) {
-            self.loss *= 0.995;
+            self.count(false);
             self.next = Some(n + frames as u64);
             let r = self.decode(&p, frames, out);
             if is_dtx(&p) {
@@ -411,11 +431,20 @@ impl Stream {
                 .decode_float(None, out, false)
                 .map(|_| Outcome::Underrun)
         } else {
-            self.loss = self.loss * 0.995 + 0.005;
+            self.count(true);
             self.next = Some(n + 1);
             self.recover(n, dred_dec, out)
         };
         r.ok()
+    }
+
+    /// Count a frame in the loss rate: the mean of the first 200 frames,
+    /// so that the delay fits the network from the first sentences, then a
+    /// moving average over about as many.
+    fn count(&mut self, lost: bool) {
+        self.counted = self.counted.saturating_add(1);
+        let a = (1.0 / self.counted as f32).max(0.005);
+        self.loss += a * (lost as u8 as f32 - self.loss);
     }
 
     /// End of a talk spurt: wait for the next, with the delay re-tuned for
@@ -442,6 +471,9 @@ impl Stream {
                 .map(|_| Outcome::Concealed);
         };
         let gap = t - n; // frames between the lost one and the next packet we hold
+        if self.gap_end.replace(t) != Some(t) {
+            self.burst = (self.burst * 0.9).max(gap as f32);
+        }
         // LBRR of a 20 ms packet is the 20 ms before it (libopus only decodes
         // FEC for a frame as long as the packet carrying it)
         if gap == 1 && *frames == 1 && codec::packet_has_lbrr(p) {
@@ -971,6 +1003,33 @@ mod tests {
     }
 
     #[test]
+    fn delay_covers_the_bursts_seen() {
+        let mut s = Stream::new(7, Instant::now()).unwrap();
+        let mut at = |loss: f32, burst: f32| {
+            (s.loss, s.burst) = (loss, burst);
+            s.adapt_delay();
+            s.target
+        };
+        // frequent losses in bursts: wait for the packet after one
+        assert_eq!(at(0.2, 9.6), 11);
+        assert_eq!(at(0.2, 30.0), MAX_BURST_DELAY);
+        // short gaps: the delay for the loss
+        assert_eq!(at(0.2, 2.0), MAX_DELAY);
+        // rare losses: no longer delay for them
+        assert_eq!(at(0.03, 9.6), 3);
+    }
+
+    #[test]
+    fn each_gap_counts_once_in_the_burst_length() {
+        let p = tones(40);
+        let lost: Vec<usize> = (10..15).chain(25..30).collect();
+        let (s, played) = play(&p, &lost);
+        assert!(outcomes(&played).contains(&Some(Outcome::Dred)));
+        // two gaps of 5 frames: 5, then the larger of 4.5 and 5
+        assert_eq!(s.burst, 5.0);
+    }
+
+    #[test]
     fn talk_spurt_starts_at_the_delay_or_after_waiting_for_it() {
         let p = tones(2);
         let mut dred_dec = DredDecoder::new().unwrap();
@@ -1043,6 +1102,8 @@ mod tests {
         let mut s = Stream::new(7, t0).unwrap();
         s.push(0, p[0].clone(), 1, t0);
         s.push(2, p[2].clone(), 1, t0);
+        // past the first frames
+        s.counted = 1000;
         s.loss = 0.5;
         // played
         s.pull(t0, &mut dred_dec, &mut out).unwrap();
@@ -1102,6 +1163,19 @@ mod tests {
         let o = outcomes(&played);
         assert!(!o.contains(&Some(Outcome::Underrun)), "{o:?}");
         assert_eq!(o.iter().flatten().count(), n);
+    }
+
+    #[test]
+    fn the_first_frames_count_alike() {
+        let mut s = Stream::new(7, Instant::now()).unwrap();
+        // one lost in four, from the start: the mean
+        for i in 0..200 {
+            s.count(i % 4 == 0);
+        }
+        assert!((s.loss - 0.25).abs() < 1e-5, "{}", s.loss);
+        // then each frame moves the average by 0.5 %
+        s.count(true);
+        assert!((s.loss - (0.25 + 0.005 * 0.75)).abs() < 1e-5, "{}", s.loss);
     }
 
     #[test]

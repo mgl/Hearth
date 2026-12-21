@@ -8,6 +8,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Calls: when losses are frequent and come in bursts, the playout delay
+  grows up to 240 ms (120 ms before) to wait for the packet after a burst,
+  whose redundancy rebuilds it; and the loss rate is learnt from the first
+  frames of a call. In bursts of 200 ms, a third less audio is concealed.
 - Calls: the first DTX packet of each pause is sent, and receivers stop on
   it instead of concealing for 250 ms after every sentence. A frame played
   while waiting for a late packet no longer counts as lost.

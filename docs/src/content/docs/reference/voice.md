@@ -109,7 +109,11 @@ The choice is saved with the profile, in a second extension block.
   the next packet (1 frame), by the neural DRED redundancy of the next packet
   received (bursts up to 1 s), or else by neural concealment (PLC). The
   playout delay (40 to 120 ms, plus the length of a long packet) follows the
-  observed loss rate and only changes between sentences. If packets are late
+  observed loss rate and only changes between sentences. When losses are
+  frequent and come in bursts, it grows up to 240 ms, enough to wait for the
+  packet after the longest recent burst instead of running dry. The loss rate
+  is the plain mean of the first 200 frames (4 s), so the delay fits the
+  network from the first sentences, then a moving average. If packets are late
   rather than lost (jitter, a blocked thread), the buffer covers the gap
   without skipping the expected frame: it is played a little later instead of
   being dropped, and the accumulated delay is caught up in silences by

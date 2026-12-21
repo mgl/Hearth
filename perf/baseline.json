@@ -30,7 +30,7 @@
    "min": 70
   },
   "network/15% loss in bursts/concealed_pct": {
-   "ref": 7.9,
+   "ref": 6.4,
    "max": 15
   },
   "network/uplink 64 kb/s, 2 s buffer/delivered_pct": {
