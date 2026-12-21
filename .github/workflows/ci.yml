@@ -87,13 +87,15 @@ jobs:
           cache-key: test
       # optimized like release, minus LTO (profile.ci in Cargo.toml)
       - name: Build (every binary)
-        run: scripts/ci-run.sh cargo build --workspace --profile ci --locked --bins
+        run: >-
+          scripts/ci-run.sh cargo build --workspace --profile ci --locked --bins
+          --features hearth-server/otel
       # unit, integration, regression (wire format, known answers), end to end
       # (relay + clients over QUIC and over TLS/TCP)
       - name: Tests
         run: >-
           scripts/ci-run.sh cargo test --workspace --profile ci --locked
-          -- --skip voice_over_weak_networks
+          --features hearth-server/otel -- --skip voice_over_weak_networks
       # benchmarks: on one reference platform, compared run to run
       - name: Network benchmark (emulated weak links)
         if: runner.os == 'Linux'
@@ -135,7 +137,7 @@ jobs:
       - name: Tests with coverage
         run: >-
           scripts/ci-run.sh cargo llvm-cov --no-report --workspace --locked
-          -- --skip voice_over_weak_networks
+          --features hearth-server/otel -- --skip voice_over_weak_networks
       - name: Report, checked against perf/coverage.json
         run: |
           set -o pipefail
