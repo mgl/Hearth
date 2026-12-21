@@ -214,11 +214,13 @@ async fn full_scenario() {
     })
     .await;
     b.h.send(Command::AcceptCall(room));
-    wait(&a, "call active", |e| match e {
-        Event::Call(Some(cv)) if cv.participants.contains(&b.h.me) => Some(()),
+    let call = wait(&a, "call active", |e| match e {
+        Event::Call(Some(cv)) if cv.participants.contains(&b.h.me) => Some(cv.clone()),
         _ => None,
     })
     .await;
+    // these clients have no sound: the call says so
+    assert_eq!(call.audio_error.as_deref(), Some("audio disabled"));
     wait(&b, "call active", |e| match e {
         Event::Call(Some(cv)) if cv.participants.contains(&a.h.me) => Some(()),
         _ => None,
