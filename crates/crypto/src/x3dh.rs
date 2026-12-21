@@ -288,4 +288,31 @@ mod tests {
         );
         assert_eq!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32], &t));
     }
+
+    #[test]
+    fn the_transcript_binds_the_handshake() {
+        let h = PrekeyHeader {
+            identity: [1; 32],
+            identity_x: [2; 32],
+            identity_x_sig: [3; 64],
+            ephemeral: random(),
+            spk_id: 1,
+            opk_id: None,
+            kem_ct: [4; KEM_CIPHERTEXT],
+        };
+        let ad = associated_data(&[1; 32], &[5; 32]);
+        let t = transcript(&ad, &h);
+        assert_eq!(t, transcript(&ad, &h.clone()));
+        let other_ephemeral = PrekeyHeader {
+            ephemeral: random(),
+            ..h.clone()
+        };
+        assert_ne!(t, transcript(&ad, &other_ephemeral));
+        let other_ct = PrekeyHeader {
+            kem_ct: [6; KEM_CIPHERTEXT],
+            ..h.clone()
+        };
+        assert_ne!(t, transcript(&ad, &other_ct));
+        assert_ne!(t, transcript(&associated_data(&[5; 32], &[1; 32]), &h));
+    }
 }
