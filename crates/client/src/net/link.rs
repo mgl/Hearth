@@ -152,6 +152,21 @@ mod native {
     }
 }
 
+/// Two ends of a session over TCP, through a pipe that holds `pipe` bytes.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn tcp_pair(pipe: usize) -> [(NativeLink, NativeSend, NativeRecv); 2] {
+    let (a, b) = tokio::io::duplex(pipe);
+    [a, b].map(|s| {
+        let (link, send, recv) =
+            hearth_proto::tcp::start(s, 64 * 1024, std::time::Duration::from_secs(30));
+        (
+            NativeLink::Tcp(link),
+            NativeSend::Tcp(send),
+            NativeRecv::Tcp(recv),
+        )
+    })
+}
+
 #[cfg(target_arch = "wasm32")]
 pub use web::{WebLink, WebRecv, WebSend};
 
@@ -227,5 +242,42 @@ mod web {
                 WebRecv::Ws(s) => s.read(buf).await,
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_tcp_session_carries_both_streams_until_closed() {
+        let [(a, mut send, _a), (b, _b, mut recv)] = tcp_pair(4096);
+        assert!(a.over_tcp());
+        assert!(a.send_datagram(Bytes::from_static(b"voice")));
+        assert_eq!(b.recv_datagram().await.unwrap(), "voice");
+        send.write_all(b"control").await.unwrap();
+        let mut buf = [0u8; 16];
+        assert_eq!(recv.read(&mut []).await.unwrap(), Some(0));
+        assert_eq!(recv.read(&mut buf).await.unwrap(), Some(7));
+        assert_eq!(&buf[..7], b"control");
+        a.close(0, "bye");
+        // well before the idle timeout would end the session
+        let end = std::time::Duration::from_secs(5);
+        let end = tokio::time::timeout(end, b.recv_datagram()).await;
+        assert!(end.expect("told at once").is_err());
+        assert_eq!(recv.read(&mut buf).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_tcp_session_tells_what_waits_to_be_sent() {
+        // nobody reads the other end of the pipe
+        let (pipe, _held) = tokio::io::duplex(16);
+        let (s, _send, _recv) =
+            hearth_proto::tcp::start(pipe, 64 * 1024, std::time::Duration::from_secs(30));
+        let link = NativeLink::Tcp(s);
+        assert_eq!(link.path().queued, 0);
+        assert!(link.send_datagram(Bytes::from(vec![0; 300])));
+        assert_eq!(link.path().queued, 300);
+        assert_eq!(link.path().rtt_ms, None, "TCP hides its path");
     }
 }

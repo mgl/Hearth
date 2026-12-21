@@ -6,7 +6,7 @@
 //! the desktop, the browser's WebTransport on the web. Only connecting and
 //! authenticating differ, in `native` and `web`.
 
-mod link;
+pub(crate) mod link;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
@@ -523,6 +523,11 @@ impl Net {
         let net = Net::default();
         *net.out.lock() = Some(tx);
         (net, rx)
+    }
+
+    /// Send datagrams on `session` from now on.
+    pub(crate) fn go_live(&self, session: impl Link) {
+        *self.live.write() = Some(Box::new(session));
     }
 
     pub(crate) fn answer(&self, req: u32, m: ServerMsg) {

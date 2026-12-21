@@ -1044,6 +1044,50 @@ mod tests {
     }
 
     #[test]
+    fn a_passphrase_gives_the_key_other_argon2id_implementations_give() {
+        // argon2-cffi: Argon2id, 64 MiB, 3 passes, 1 lane
+        let salt = std::array::from_fn(|i| i as u8);
+        let key = argon2_key("correct horse", &salt).unwrap();
+        assert_eq!(
+            hex(&key[..]),
+            "e3c889ca40ed01e6b6771fc8a5bf16e35ad60b41c9bd5d7e6d63adf51e50b0fd"
+        );
+    }
+
+    #[test]
+    fn a_state_file_cut_short_or_foreign_is_corrupted() {
+        let sealer = Sealer::create(None).unwrap();
+        let key = sealer.stored_key().unwrap().to_vec();
+        let error = |b: &[u8]| match Sealer::open(b, None, Some(key.clone())) {
+            Ok(_) => panic!("{} bytes opened", b.len()),
+            Err(e) => e.to_string(),
+        };
+        // sealing nothing leaves the header, the nonce and the tag alone
+        let empty = sealer.seal(&[]);
+        assert_eq!(error(&empty), "decode state", "long enough to decrypt");
+        assert_eq!(error(&empty[..empty.len() - 1]), "state file corrupted");
+        assert_eq!(error(&[]), "state file corrupted");
+        let mut foreign = empty;
+        foreign[0] ^= 1;
+        assert_eq!(error(&foreign), "state file corrupted");
+    }
+
+    #[test]
+    fn message_ids_are_new_once_and_the_oldest_are_forgotten() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let id = |n: usize| (n as u128).to_be_bytes();
+        for n in 0..SEEN_IDS {
+            assert!(st.mark_seen(id(n)));
+        }
+        assert!(!st.mark_seen(id(0)), "all of them are remembered");
+        assert_eq!(st.seen.len(), SEEN_IDS);
+        assert!(st.mark_seen(id(SEEN_IDS)));
+        assert_eq!((st.seen.len(), st.seen_set.len()), (SEEN_IDS, SEEN_IDS));
+        assert!(!st.mark_seen(id(1)));
+        assert!(st.mark_seen(id(0)), "the oldest made room");
+    }
+
+    #[test]
     fn locks_are_told_apart_from_other_errors() {
         assert_eq!(
             Locked::of("wrong passphrase"),
