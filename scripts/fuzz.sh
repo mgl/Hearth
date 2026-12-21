@@ -20,7 +20,9 @@ fi
 export CC=clang CXX=clang++
 export CFLAGS="-fsanitize=address,fuzzer-no-link" CXXFLAGS="-fsanitize=address,fuzzer-no-link"
 export CARGO_TARGET_DIR="$PWD/fuzz/target"
-cargo "+${FUZZ_TOOLCHAIN:-nightly-2026-12-21}" fuzz build
+# named: cargo-fuzz's own release builds default to musl, without sanitizers
+target=x86_64-unknown-linux-gnu
+cargo "+${FUZZ_TOOLCHAIN:-nightly-2026-12-21}" fuzz build --target "$target"
 
 # every message of the protocol, from the wire format tests
 mkdir -p fuzz/seeds/wire
@@ -34,7 +36,7 @@ run() {
   # len_control=0: long inputs from the start. Growing them slowly, libFuzzer
   # took 18 to 44 s to find a replay bug put in the ratchet, instead of 2 s
   mkdir -p "fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/artifacts/$t"
-  if fuzz/target/x86_64-unknown-linux-gnu/release/"$t" "fuzz/corpus/$t" "fuzz/seeds/$t" \
+  if "fuzz/target/$target/release/$t" "fuzz/corpus/$t" "fuzz/seeds/$t" \
     -artifact_prefix="fuzz/artifacts/$t/" -max_total_time="$seconds" \
     -max_len=4096 -len_control=0 -timeout=20 -rss_limit_mb=4096 > "$log" 2>&1; then
     echo "$t: $(grep DONE "$log")"
@@ -45,6 +47,6 @@ run() {
   fi
 }
 export -f run
-export seconds
+export seconds target
 mkdir -p fuzz/artifacts
 printf '%s\n' "${targets[@]}" | xargs -P "$(nproc)" -I{} bash -c 'run {}'
