@@ -18,7 +18,8 @@ the people you want to talk to.
 **End-to-end encrypted, everything.** Messages, files, group membership and
 voice are encrypted on your device and decrypted on your contacts' devices.
 The relay that carries them cannot read them, and neither can whoever runs
-it. Hearth uses well-studied protocols: X3DH and the Double Ratchet for
+it. Hearth uses well-studied protocols: PQXDH (X3DH with ML-KEM, against
+future quantum computers) and the Double Ratchet for
 conversations between two people, Sender Keys for groups, and a key per
 participant for calls. See the [security model](../reference/security/).
 

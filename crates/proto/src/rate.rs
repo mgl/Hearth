@@ -117,13 +117,15 @@ pub struct RateControl {
 }
 
 /// Packet loss on a path: a moving average over windows of at least 20
-/// packets sent.
+/// packets sent. The first window is taken as it is: averaged with an
+/// assumed zero, a call on a lossy path would start with its loss
+/// underestimated, and its redundancy too low, for seconds.
 #[derive(Default)]
 pub struct LossMeter {
     /// Packets sent and lost since the average was last updated.
     window: (u64, u64),
-    /// Moving average, fraction.
-    loss: f32,
+    /// Moving average, fraction; `None` before the first window.
+    loss: Option<f32>,
 }
 
 impl LossMeter {
@@ -133,13 +135,14 @@ impl LossMeter {
         self.window.1 += lost;
         if self.window.0 >= 20 {
             let (sent, lost) = std::mem::take(&mut self.window);
-            self.loss = self.loss * 0.7 + 0.3 * (lost as f32 / sent as f32).min(1.0);
+            let now = (lost as f32 / sent as f32).min(1.0);
+            self.loss = Some(self.loss.map_or(now, |avg| avg * 0.7 + 0.3 * now));
         }
     }
 
     /// The average, percent.
     pub fn pct(&self) -> u32 {
-        (self.loss * 100.0).round() as u32
+        (self.loss.unwrap_or(0.0) * 100.0).round() as u32
     }
 }
 
@@ -378,7 +381,18 @@ mod tests {
             sim.s.lost_packets += 1;
             sim.rc.update(sim.now, sim.s);
         }
-        assert_eq!(sim.rc.loss_pct(), 11); // 1 in 8, averaged
+        assert_eq!(sim.rc.loss_pct(), 13); // 1 in 8
+    }
+
+    #[test]
+    fn the_first_window_counts_in_full() {
+        let mut m = LossMeter::default();
+        m.add(19, 6);
+        assert_eq!(m.pct(), 0, "not a window yet");
+        m.add(1, 0);
+        assert_eq!(m.pct(), 30);
+        m.add(20, 0);
+        assert_eq!(m.pct(), 21);
     }
 
     #[test]

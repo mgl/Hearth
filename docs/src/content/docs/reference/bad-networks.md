@@ -165,6 +165,29 @@ loss rate is learnt from the first frames of a call. In 200 ms bursts,
 120 ms more on such networks.
 :::
 
+:::note[Since this study]
+Two changes carry redundancy from the start of a call. The loss rate is
+taken in full from the first 20 packets (it was averaged with an assumed
+zero, and took seconds to catch up), and the encoder follows it at once
+(it did once a second). Under 10 % loss or more between 20 and 32 kb/s,
+in-band FEC gives way to Deep Redundancy: with FEC, libopus 1.6 gives DRED
+70 % of the bitrate above 20 kb/s, nothing usable at 24 kb/s; without it,
+80 % above 12 kb/s. Concealed audio, two runs each:
+
+| Scenario | Before | After |
+| --- | --- | --- |
+| 30 % loss | 6.7 to 7.0 % | 1.4 to 2.1 % |
+| 50 % loss | 12.4 to 18.4 % | 5.7 to 7.2 % |
+| Callee downlink 30 % loss | 5.0 to 5.3 % | 1.5 to 2.4 % |
+| 33 % in 200 ms bursts | 8.6 to 9.1 % | 8.2 to 9.5 % |
+
+Starting calls at 32 kb/s instead of 24, where DRED comes with FEC, did
+slightly better under loss (0.7 to 0.9 % at 30 %), but cost on links
+narrower than the start: when the uplink fell from 1 Mb/s to 40 kb/s, 5.6
+to 8.4 % concealed instead of 3 %, and a p95 latency of 579 to 906 ms
+instead of 352. Calls still start at 24 kb/s.
+:::
+
 Not measured yet: loss during the handshake on its own, and the TCP
 fallback under loss.
 
@@ -212,8 +235,9 @@ change on its own.
 - Sentence ends: do not count the wait after the last packet as loss, and
   send the first DTX packet of a silence so the receiver stops at once
   instead of concealing for 250 ms.
-- Call start: carry redundancy from the first packet, for instance by
-  starting a call at the bitrate the path sustained in the previous one.
+- Call start: carry redundancy from the first packet. Done (see above):
+  the loss is known from the first 20 packets, and DRED replaces FEC under
+  heavy loss at the starting bitrate.
 - Bursts: let the playout delay grow past 120 ms when losses come in
   bursts, as it already does between sentences.
 - Packet duplication (each packet sent twice, spaced apart) is the simplest
@@ -276,8 +300,8 @@ could offer it when the lifeline mode itself fails.
 2. Lifeline mode: 6 to 8 kb/s in 120 ms packets, so a call fits in 16 kb/s.
 3. Progress-based connection timeout, then trim the bytes sent while
    connecting.
-4. Heavy loss: measured. Sentence ends and bursts are fixed; next,
-   redundancy from the start of a call.
+4. Heavy loss: measured. Sentence ends, bursts and the start of a call
+   are fixed.
 5. Reachability: deployment on 443, desktop `CONNECT` through HTTP
    proxies and a WebSocket fallback for the browser are done; left: PAC
    files.

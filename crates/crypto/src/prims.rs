@@ -2,6 +2,7 @@
 
 use crate::backend;
 use crate::{CryptoError, Result};
+use hearth_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
 use zeroize::Zeroize;
 
 pub const KEY_LEN: usize = 32;
@@ -105,6 +106,53 @@ impl XKeyPair {
     }
 }
 
+/// ML-KEM-768 (FIPS 203) decapsulation key, kept as its 64-byte seed.
+///
+/// One implementation on every target (RustCrypto `ml-kem`): aws-lc-rs cannot
+/// derive a key from its seed, and the browser has no other. A KEM runs once
+/// per session, so its speed does not matter; the tests check it against
+/// aws-lc-rs.
+#[derive(Clone, serde::Serialize, serde::Deserialize, zeroize::ZeroizeOnDrop)]
+pub struct KemSecret(#[serde(with = "serde_big_array::BigArray")] [u8; 64]);
+
+impl std::fmt::Debug for KemSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("KemSecret(..)")
+    }
+}
+
+impl KemSecret {
+    pub fn generate() -> Self {
+        Self(random())
+    }
+
+    fn key(&self) -> ml_kem::ml_kem_768::DecapsulationKey {
+        ml_kem::ml_kem_768::DecapsulationKey::from_seed(self.0.into())
+    }
+
+    pub fn public(&self) -> [u8; KEM_PUBLIC] {
+        use ml_kem::KeyExport;
+        self.key().encapsulation_key().to_bytes().into()
+    }
+
+    /// The shared secret of `ct`. A ciphertext that was not made for this
+    /// key gives an unrelated secret (implicit rejection), never an error.
+    pub fn decapsulate(&self, ct: &[u8; KEM_CIPHERTEXT]) -> [u8; 32] {
+        use ml_kem::Decapsulate;
+        self.key().decapsulate(&(*ct).into()).into()
+    }
+}
+
+/// A fresh shared secret for the holder of `public`, and its ciphertext.
+pub fn encapsulate(public: &[u8; KEM_PUBLIC]) -> Result<([u8; KEM_CIPHERTEXT], [u8; 32])> {
+    let ek = ml_kem::ml_kem_768::EncapsulationKey::new(&(*public).into())
+        .map_err(|_| CryptoError::BadKey)?;
+    let mut m = random::<32>();
+    let (ct, ss) = ek.encapsulate_deterministic(&m.into());
+    m.zeroize();
+    Ok((ct.into(), ss.into()))
+}
+
 /// ISO/IEC 7816-4 padding to a multiple of `block` bytes (hides exact lengths).
 pub fn pad(data: &[u8], block: usize) -> Vec<u8> {
     let padded = (data.len() + 1).div_ceil(block) * block;
@@ -144,6 +192,38 @@ mod tests {
     fn rejects_low_order() {
         let a = XKeyPair::generate();
         assert!(a.dh(&[0u8; 32]).is_err());
+    }
+
+    #[test]
+    fn kem_agrees() {
+        let k = KemSecret::generate();
+        let (ct, ss) = encapsulate(&k.public()).unwrap();
+        assert_eq!(k.decapsulate(&ct), ss);
+        assert_ne!(ss, [0; 32]);
+        let mut bad = ct;
+        bad[0] ^= 1;
+        assert_ne!(k.decapsulate(&bad), ss, "implicit rejection");
+        assert_ne!(KemSecret::generate().decapsulate(&ct), ss);
+        // encapsulation keys are checked: coefficients must be below q
+        assert_eq!(encapsulate(&[0xff; KEM_PUBLIC]), Err(CryptoError::BadKey));
+    }
+
+    /// The RustCrypto implementation against aws-lc-rs's, both ways.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn kem_matches_aws_lc() {
+        use aws_lc_rs::kem::{Ciphertext, DecapsulationKey, EncapsulationKey, ML_KEM_768};
+        let k = KemSecret::generate();
+        let ek = EncapsulationKey::new(&ML_KEM_768, &k.public()).unwrap();
+        let (ct, ss) = ek.encapsulate().unwrap();
+        let ct: [u8; KEM_CIPHERTEXT] = ct.as_ref().try_into().unwrap();
+        assert_eq!(k.decapsulate(&ct).as_slice(), ss.as_ref());
+
+        let dk = DecapsulationKey::generate(&ML_KEM_768).unwrap();
+        let public = dk.encapsulation_key().unwrap().key_bytes().unwrap();
+        let (ct, ss) = encapsulate(public.as_ref().try_into().unwrap()).unwrap();
+        let theirs = dk.decapsulate(Ciphertext::from(ct.as_slice())).unwrap();
+        assert_eq!(theirs.as_ref(), ss.as_slice());
     }
 
     #[test]

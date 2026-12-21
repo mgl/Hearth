@@ -34,7 +34,7 @@ pub type BlobId = [u8; 16];
 
 /// Version 2: [`ServerMsg::Deliver`] no longer names the sender, which
 /// clients read from the sealed payload instead.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -78,10 +78,19 @@ pub fn blob_chunk_len(size: u64, index: u32) -> usize {
     size.saturating_sub(start).min(BLOB_CHUNK as u64) as usize
 }
 
+/// ML-KEM-768 encapsulation key.
+pub const KEM_PUBLIC: usize = 1184;
+/// ML-KEM-768 ciphertext.
+pub const KEM_CIPHERTEXT: usize = 1088;
+
+/// The signed prekey: an X25519 key and an ML-KEM-768 key, which make the
+/// key agreement hybrid (PQXDH), under one identity signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedPrekey {
     pub id: u32,
     pub key: [u8; 32],
+    #[serde(with = "BigArray")]
+    pub kem: [u8; KEM_PUBLIC],
     #[serde(with = "BigArray")]
     pub sig: [u8; 64],
 }
@@ -119,7 +128,7 @@ pub enum ClientMsg {
         identity_x: [u8; 32],
         #[serde(with = "BigArray")]
         identity_x_sig: [u8; 64],
-        signed_prekey: SignedPrekey,
+        signed_prekey: Box<SignedPrekey>,
     },
     UploadOneTime {
         keys: Vec<OneTimePrekey>,

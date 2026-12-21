@@ -254,6 +254,7 @@ pub async fn load(dir: &Path) -> Result<Store> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hearth_proto::KEM_PUBLIC;
 
     const A: IdentityKey = [1; 32];
     const B: IdentityKey = [2; 32];
@@ -267,6 +268,7 @@ mod tests {
             spk: SignedPrekey {
                 id: 1,
                 key: [x; 32],
+                kem: [x; KEM_PUBLIC],
                 sig: [x; 64],
             },
             last_seen,
