@@ -510,22 +510,22 @@ mod tests {
         let measure = |i: usize, counters| r.members.read()[i].rate.lock().measure(counters);
         measure(1, (1000, 100));
         measure(2, (1000, 0));
-        // B then loses 10 of 100 packets: 3 % on average
+        // B then loses 10 of 100 packets: 10 %, a first window counting in full
         measure(1, (1100, 110));
         r.adapt_rates_at(t, 10_000);
-        assert_eq!(losses(&mut ra), vec![3]);
+        assert_eq!(losses(&mut ra), vec![10]);
         assert!(losses(&mut rb).is_empty()); // what B loses is not B's business
-        assert_eq!(losses(&mut rc), vec![3]);
+        assert_eq!(losses(&mut rc), vec![10]);
         // under 3 points of change: not worth a message
-        measure(1, (1200, 117)); // 7 %: 0.03 * 0.7 + 0.3 * 0.07 = 4 %
+        measure(1, (1200, 117)); // 7 %: 0.1 * 0.7 + 0.3 * 0.07 = 9 %
         r.adapt_rates_at(t, 10_000);
         assert!(losses(&mut ra).is_empty());
         // C loses half: the worst counts
         measure(2, (1100, 50));
         r.adapt_rates_at(t, 10_000);
-        assert_eq!(losses(&mut ra), vec![15]);
-        assert_eq!(losses(&mut rb), vec![15]);
-        assert!(losses(&mut rc).is_empty()); // B's 4 %, 3 % sent already
+        assert_eq!(losses(&mut ra), vec![50]);
+        assert_eq!(losses(&mut rb), vec![50]);
+        assert!(losses(&mut rc).is_empty()); // B's 9 %, 10 % sent already
         // under 20 packets: no new average yet
         measure(2, (1119, 50));
         r.adapt_rates_at(t, 10_000);

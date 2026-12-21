@@ -129,8 +129,10 @@ The choice is saved with the profile, in a second extension block.
   is not counted as lost; the loss rate counts each frame once, when it is
   played, rebuilt or concealed.
 - **Redundancy sent**: libopus 1.6 only produces DRED when the bitrate and the
-  announced loss allow it. Measured: from about 15 % announced loss at 48 kb/s,
-  30 % at 32 kb/s, never at 24 kb/s or below. At full rate the encoder
+  announced loss allow it. Measured, with in-band FEC: from about 15 %
+  announced loss at 48 kb/s, 30 % at 32 kb/s, never at 24 kb/s or below
+  (with FEC, DRED gets 70 % of the bitrate above 20 kb/s; without it, 80 %
+  above 12 kb/s). At full rate the encoder
   therefore always announces at least 15 %: each packet carries about 100 ms of
   DRED for 15 bytes (test `full_rate_packets_carry_dred`). Above that, the
   announced loss is 5 % + 2 × the measured loss, capped at 30 %. The
@@ -138,7 +140,13 @@ The choice is saved with the profile, in a second extension block.
   available in the browser), the loss of the media we receive, and the loss
   the relay measures on the other members' downlinks, sent with its rate cap.
   Without the last, a sender on a clean link would protect its voice too
-  little for a listener on a lossy one. Below 32 kb/s, FEC and neural
+  little for a listener on a lossy one. The encoder follows the measured
+  loss as soon as it changes, and the first 20 packets of a call give it in
+  full, so a call on a lossy path is protected from its first second.
+  Between 20 and 32 kb/s (a call starts at 24), a measured loss of 10 % or
+  more turns in-band FEC off so that DRED gets the bits: FEC only carries
+  the previous frame, DRED rebuilds bursts (test
+  `heavy_loss_brings_dred_from_the_start`). Below 20 kb/s, FEC and neural
   concealment take over.
 - **Congested network**: a saturated link (a cellular buffer, busy Wi-Fi) first
   loses nothing: it queues packets, and seconds of delay build up before any
