@@ -157,6 +157,43 @@ fn decode_within(file: &[u8], limit: u64) -> Result<Vec<f32>, NoteError> {
     Ok(pcm)
 }
 
+/// Plays a decoded voice message into the output, 20 ms at a time, over
+/// whatever else is playing (a call).
+pub struct Player {
+    pcm: Vec<f32>,
+    pos: usize,
+}
+
+impl Player {
+    /// 48 kHz mono, as [`decode`] gives it.
+    pub fn new(pcm: Vec<f32>) -> Self {
+        Self { pcm, pos: 0 }
+    }
+
+    /// Add the next samples to `out`; past the end, nothing.
+    pub fn mix_into(&mut self, out: &mut [f32]) {
+        let next = &self.pcm[self.pos..];
+        let n = next.len().min(out.len());
+        for (o, s) in out.iter_mut().zip(&next[..n]) {
+            *o = (*o + s).clamp(-1.0, 1.0);
+        }
+        self.pos += n;
+    }
+
+    pub fn done(&self) -> bool {
+        self.pos == self.pcm.len()
+    }
+
+    /// Where playback is.
+    pub fn position_ms(&self) -> u32 {
+        (self.pos as u64 * 1000 / RATE as u64) as u32
+    }
+
+    pub fn duration_ms(&self) -> u32 {
+        (self.pcm.len() as u64 * 1000 / RATE as u64) as u32
+    }
+}
+
 /// The Ogg container (RFC 3533) with Opus inside (RFC 7845): one logical
 /// stream, an `OpusHead` page, an `OpusTags` page, then the audio.
 mod ogg {
@@ -563,6 +600,31 @@ mod tests {
             assert_eq!(format(&file), "not mono Opus");
         }
         assert_eq!(codec::packet_samples(&[]), None);
+    }
+
+    #[test]
+    fn the_player_adds_the_message_over_the_output() {
+        let mut p = Player::new(vec![0.5; FRAME + 100]);
+        assert_eq!(p.duration_ms(), 22);
+        let mut out = [0.25f32; FRAME];
+        p.mix_into(&mut out);
+        assert!(out.iter().all(|&v| v == 0.75));
+        assert_eq!(p.position_ms(), 20);
+        assert!(!p.done());
+        // the end: 100 samples, then silence added; loud sums are clipped
+        let mut out = [0.75f32; FRAME];
+        p.mix_into(&mut out);
+        assert_eq!(out[99], 1.0);
+        assert_eq!(out[100], 0.75);
+        assert!(p.done());
+        assert_eq!(p.position_ms(), 22);
+        let mut out = [0.0f32; FRAME];
+        p.mix_into(&mut out);
+        assert!(out.iter().all(|&v| v == 0.0));
+        let mut p = Player::new(vec![-0.75; 10]);
+        let mut out = [-0.5f32; 10];
+        p.mix_into(&mut out);
+        assert_eq!(out, [-1.0; 10]);
     }
 
     #[test]
