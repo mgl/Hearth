@@ -71,11 +71,16 @@ async fn connect(
         .map(|(ws, _)| ws)
 }
 
-async fn send(ws: &mut Ws, m: &ClientMsg) {
+/// `m` as one control record appended to `r`.
+async fn encode(m: &ClientMsg, r: &mut Vec<u8>) {
     let mut frame = Vec::new();
     write_frame(&mut frame, m).await.unwrap();
+    record::encode(record::CONTROL, &frame, r);
+}
+
+async fn send(ws: &mut Ws, m: &ClientMsg) {
     let mut r = Vec::new();
-    record::encode(record::CONTROL, &frame, &mut r);
+    encode(m, &mut r).await;
     ws.send(Message::binary(r)).await.unwrap();
 }
 
@@ -137,6 +142,24 @@ async fn browsers_connect_over_a_websocket() {
             matches!(welcome, Some(ServerMsg::Welcome { .. })),
             "{welcome:?}"
         );
+
+        // a WebSocket ping (empty, so its pong carries no record bytes) keeps
+        // the session, and 200 requests in one message (within the relay's
+        // burst, each `t` a 10-byte varint) are taken whole
+        ws.send(Message::Ping(Vec::new().into())).await.unwrap();
+        let mut pings = Vec::new();
+        for t in u64::MAX - 200..u64::MAX {
+            encode(&ClientMsg::Ping { t }, &mut pings).await;
+        }
+        assert!(pings.len() > 2048, "{}", pings.len());
+        ws.send(Message::binary(pings)).await.unwrap();
+        for t in u64::MAX - 200..u64::MAX {
+            let pong = recv(&mut ws, &mut parser, &mut control).await;
+            assert!(
+                matches!(pong, Some(ServerMsg::Pong { t: p }) if p == t),
+                "{pong:?}"
+            );
+        }
 
         // a binding to another host is refused
         let mut ws = connect(server.addr, &ca, WEB_PATH).await.unwrap();
