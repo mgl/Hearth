@@ -91,15 +91,6 @@ async fn tunnels_through_an_http_proxy() {
         .await;
         assert!(tcp, "through the proxy, so over TCP");
     }
-    let heads = seen.lock().unwrap().clone();
-    assert_eq!(heads.len(), 2, "{heads:?}");
-    for h in heads {
-        // user:pass
-        assert!(
-            h.contains("\r\nProxy-Authorization: Basic dXNlcjpwYXNz\r\n"),
-            "{h}"
-        );
-    }
 
     a.send(Command::AddContact {
         id: b.me,
@@ -115,4 +106,14 @@ async fn tunnels_through_an_http_proxy() {
         _ => None,
     })
     .await;
+    // each client's signed-in connection, and the anonymous one it sent on
+    let heads = seen.lock().unwrap().clone();
+    assert!(heads.len() >= 3, "{heads:?}");
+    for h in heads {
+        // user:pass
+        assert!(
+            h.contains("\r\nProxy-Authorization: Basic dXNlcjpwYXNz\r\n"),
+            "{h}"
+        );
+    }
 }

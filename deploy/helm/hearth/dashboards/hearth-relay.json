@@ -115,7 +115,7 @@
     {
       "type": "stat",
       "title": "Connections",
-      "description": "Authenticated connections open, all transports",
+      "description": "Connections open, all transports: each client holds a signed-in and an anonymous one",
       "id": 2,
       "datasource": {
         "type": "prometheus",

@@ -32,9 +32,9 @@ pub type RoomId = [u8; 16];
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 2: [`ServerMsg::Deliver`] no longer names the sender, which
-/// clients read from the sealed payload instead.
-pub const PROTOCOL_VERSION: u16 = 3;
+/// Version 4: clients send through an anonymous connection
+/// ([`ClientMsg::Anonymous`]), so the relay no longer learns who sends.
+pub const PROTOCOL_VERSION: u16 = 4;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -193,6 +193,16 @@ pub enum ClientMsg {
         req: u32,
         blob: BlobId,
         index: u32,
+    },
+    /// First frame of a connection that stays anonymous: no identity, so
+    /// the relay cannot tell who sends what. [`ClientMsg::Send`],
+    /// [`ClientMsg::FetchBundle`] and [`ClientMsg::BlobGet`] go over such a
+    /// connection only, and it carries nothing else but
+    /// [`ClientMsg::Ping`]: anything on the wrong kind of connection is
+    /// refused with [`ErrorCode::BadRequest`]. Answered by a
+    /// [`ServerMsg::Welcome`] with nothing in it.
+    Anonymous {
+        version: u16,
     },
 }
 
