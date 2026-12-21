@@ -8,6 +8,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Calls: the first DTX packet of each pause is sent, and receivers stop on
+  it instead of concealing for 250 ms after every sentence. A frame played
+  while waiting for a late packet no longer counts as lost.
 - Calls: the relay measures the packet loss on each member's downlink and
   sends the worst one to the senders, which add redundancy (FEC and DRED) to
   match. A listener on a lossy link hears as well as if the loss were on the
@@ -31,6 +34,16 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Desktop: the TLS/TCP fallback goes through the HTTP proxy that
+  `HTTPS_PROXY`, `ALL_PROXY` or the Windows and macOS settings name
+  (`CONNECT`, with basic authentication; `NO_PROXY` and the system's
+  exceptions are honoured). The proxy also resolves the relay's name when the
+  network cannot. The deployment guide shows a relay on port 443.
+- Desktop: `hearth://` invite links open in Hearth. The macOS app declares
+  the scheme, the Windows app registers it for the user at each start and
+  the Linux `install.sh` makes the app its handler. A launch on a profile
+  that is already open hands its link to the running app, which shows its
+  window, instead of failing on the profile lock.
 - Invite links: **Copy my invite link** gives
   `hearth://add/<ID>?relay=…&pin=…&name=…`, with the relay's certificate
   fingerprint. Pasted on first launch (in the relay field) or in **Add
@@ -61,6 +74,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On a clean link, the loss shown by the call quality indicator rose to 5 %
+  after every sentence, and the encoder added redundancy for it: the pause
+  was counted as lost audio.
 - A keyboard shortcut pressed right after confirming a dialog (Ctrl+N after
   the first-run dialog) did nothing: the dialog gave the focus back only once
   it had faded out.
