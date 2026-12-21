@@ -174,6 +174,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn full_handshake_and_conversation() {
         for otk in [true, false] {
             let mut a = Party::new();
@@ -199,6 +200,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn simultaneous_initiation_converges() {
         let mut a = Party::new();
         let mut b = Party::new();
@@ -219,6 +221,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn impersonation_rejected() {
         let mut a = Party::new();
         let mut b = Party::new();
@@ -237,6 +240,7 @@ mod tests {
     /// The ML-KEM half of the key agreement is signed and counts: neither the
     /// key in the bundle nor the ciphertext in the header can be swapped.
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn kem_is_bound_to_the_session() {
         let mut a = Party::new();
         let mut b = Party::new();
@@ -259,6 +263,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn sessions_exist_until_forgotten() {
         let mut a = Party::new();
         let mut b = Party::new();
@@ -280,6 +285,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn identity_x_must_be_certified() {
         let mut a = Party::new();
         let mut b = Party::new();

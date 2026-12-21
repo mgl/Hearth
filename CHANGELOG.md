@@ -96,6 +96,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   uploads per identity and bytes per second, and a retention period
   (`--blob-max-mb`, `--blob-storage-gb`, `--blob-daily-mb`,
   `--blob-ttl-days`). New metrics for blob traffic and storage.
+- Memory checks in CI: the unit tests that reach C code (libopus, aws-lc,
+  the DSP, socket options) run under Valgrind, and the protocol and
+  cryptography tests under Miri. Neither finds anything today.
 - Test coverage in CI: lines, functions and regions per crate in the job
   summary, an `lcov.info` artifact, and a floor per crate
   (`perf/coverage.json`) that fails the job when coverage drops.

@@ -693,7 +693,9 @@ mod tests {
         let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
         let mut out = [0f32; FRAME];
         let mut heard = 0f32;
+        let t0 = Instant::now();
         for i in 0..60u64 {
+            let now = ms(t0, 20 * i);
             let p = enc
                 .process(&tone(i as usize * FRAME), true, 10)
                 .unwrap()
@@ -701,9 +703,9 @@ mod tests {
             if let Some(p) = p
                 && i != 30
             {
-                mixer.push(1, i, p);
+                mixer.push_at(now, 1, i, p);
             }
-            mixer.mix(&mut out, false);
+            mixer.mix_at(now, &mut out, false);
             if i > 10 {
                 heard += rms(&out);
             }
@@ -728,7 +730,9 @@ mod tests {
         let mut out = [0f32; FRAME];
         let mut held = Vec::new();
         let mut counter = 0u64;
+        let t0 = Instant::now();
         for i in 0..200usize {
+            let now = ms(t0, 20 * i as u64);
             // 1.2 s of tone, then a quiet pause (low noise, not DTX silence)
             let pcm: [f32; FRAME] = if !(60..120).contains(&i) {
                 tone(i * FRAME)
@@ -743,10 +747,10 @@ mod tests {
             }
             if !(30..36).contains(&i) {
                 for (c, p) in held.drain(..) {
-                    mixer.push(1, c, p);
+                    mixer.push_at(now, 1, c, p);
                 }
             }
-            mixer.mix(&mut out, false);
+            mixer.mix_at(now, &mut out, false);
         }
         let r = mixer.recovered;
         assert_eq!(r.late, 0, "{r:?}");
@@ -823,17 +827,19 @@ mod tests {
             let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
             let mut out = [0f32; FRAME];
             let (mut counter, mut packets, mut heard) = (0u64, 0, 0f32);
+            let t0 = Instant::now();
             for i in 0..150usize {
+                let now = ms(t0, 20 * i as u64);
                 if let Some((p, n)) = enc.process(&tone(i * FRAME), true, 20).unwrap() {
                     assert_eq!(n, frames);
                     assert_eq!(codec::packet_frames(p), frames);
                     if packets != 10 {
-                        mixer.push(1, counter, p.to_vec());
+                        mixer.push_at(now, 1, counter, p.to_vec());
                     }
                     packets += 1;
                     counter += n as u64;
                 }
-                mixer.mix(&mut out, false);
+                mixer.mix_at(now, &mut out, false);
                 if i > 20 {
                     heard += rms(&out);
                 }
