@@ -99,6 +99,11 @@ impl ServerHandle {
         self.shared.store.lock().queued_total()
     }
 
+    /// Messages waiting in one recipient's queue.
+    pub fn queued_for(&self, to: &hearth_proto::IdentityKey) -> usize {
+        self.shared.store.lock().queued_for(to)
+    }
+
     /// SHA-256 hashes of the browser certificates to pin (current, next).
     /// Empty when a CA certificate is configured.
     pub fn web_hashes(&self) -> Vec<[u8; 32]> {
