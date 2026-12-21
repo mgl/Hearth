@@ -37,7 +37,7 @@ jobs:
         with:
           cache-key: lint
       - name: rustfmt
-        run: cargo fmt --all --check
+        run: cargo fmt --all --check && cargo fmt --manifest-path fuzz/Cargo.toml --check
       - name: Clippy (desktop and relay)
         run: scripts/ci-run.sh cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Clippy (browser build)

@@ -8,8 +8,8 @@
 
 default_install_hook_types: [pre-commit, commit-msg]
 default_stages: [pre-commit]
-# third-party files kept byte for byte (font licenses)
-exclude: ^crates/app/assets/fonts/
+# kept byte for byte: third-party files (font licenses), fuzzing inputs
+exclude: ^(crates/app/assets/fonts|fuzz/seeds)/
 
 repos:
   - repo: builtin
@@ -45,5 +45,12 @@ repos:
         language: system
         entry: cargo fmt --all
         types: [rust]
+        pass_filenames: false
+        require_serial: true
+      - id: cargo-fmt-fuzz
+        name: rustfmt (fuzz targets, their own workspace)
+        language: system
+        entry: cargo fmt --manifest-path fuzz/Cargo.toml
+        files: ^fuzz/.*\.rs$
         pass_filenames: false
         require_serial: true
