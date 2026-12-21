@@ -28,6 +28,9 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 hearth-crypto.workspace = true
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["rt"] }
+# browsers whose network blocks UDP
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 quinn.workspace = true
 rustls.workspace = true
 rcgen.workspace = true

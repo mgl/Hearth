@@ -26,6 +26,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Browser: on a network that blocks UDP, the page falls back to a WebSocket
+  on the relay's TCP port, which carries the records of the desktop TCP
+  fallback. It needs a relay with a CA certificate (`--web-cert`).
 - Invite links: **Copy my invite link** gives
   `hearth://add/<ID>?relay=…&pin=…&name=…`, with the relay's certificate
   fingerprint. Pasted on first launch (in the relay field) or in **Add

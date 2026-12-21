@@ -202,11 +202,12 @@ change on its own.
 - **HTTP proxies.** Corporate networks that only allow an HTTP proxy need the
   TCP fallback to go through `CONNECT`. The desktop client can read the
   system proxy settings and tunnel its TLS connection.
-- **Browsers.** The browser has no fallback at all when UDP is blocked.
-  WebTransport over HTTP/2 would be the natural one, but its specification
-  is still an IETF draft and no browser ships it that we could confirm. A
-  WebSocket transport carrying the same records as the desktop TCP fallback
-  works everywhere today.
+- **Browsers.** WebTransport over HTTP/2 would be the natural fallback, but
+  its specification is still an IETF draft and no browser ships it that we
+  could confirm. Done instead: a WebSocket to the relay's TCP port carries
+  the same records as the desktop TCP fallback, raced against WebTransport
+  after 1.5 s. It needs a relay with a CA certificate, since a WebSocket
+  cannot pin one.
 - **MASQUE.** `CONNECT-UDP` (RFC 9298) tunnels QUIC through an HTTP proxy
   that supports it, keeping QUIC's loss behaviour. Few proxies do today, so
   this comes after the TCP options.
@@ -249,7 +250,7 @@ could offer it when the lifeline mode itself fails.
 4. Heavy loss: measured. Stop counting sentence ends as loss, then
    redundancy from the start of a call, then a longer delay for bursts.
 5. Reachability: deployment on 443, desktop `CONNECT` through HTTP proxies,
-   a WebSocket fallback for the browser.
+   a WebSocket fallback for the browser (done).
 6. Voice messages as the asynchronous fallback.
 7. Later: QUIC multipath.
 

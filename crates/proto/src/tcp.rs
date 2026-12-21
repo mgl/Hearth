@@ -1,7 +1,7 @@
 //! Hearth over one TLS/TCP stream, for networks that block UDP.
 //!
-//! The control stream and the media datagrams share the stream as records
-//! `[kind u8][len u16 BE][payload]`. Datagrams wait in a bounded queue and
+//! The control stream and the media datagrams share the stream as
+//! [`records`](crate::record). Datagrams wait in a bounded queue and
 //! are dropped when it is full, as QUIC datagrams are; control bytes are
 //! never dropped. A record is written as soon as the previous one has left,
 //! datagrams first, so a burst of control traffic (history sync) does not
@@ -18,12 +18,10 @@ use tokio::io::{
 };
 use tokio::sync::{Notify, mpsc};
 
-const KIND_CONTROL: u8 = 0;
-const KIND_DATAGRAM: u8 = 1;
-const KIND_CLOSE: u8 = 2;
-const HEADER: usize = 3;
-/// Largest record payload.
-pub const MAX_RECORD: usize = u16::MAX as usize;
+use crate::record::{
+    CLOSE as KIND_CLOSE, CONTROL as KIND_CONTROL, DATAGRAM as KIND_DATAGRAM, HEADER,
+    MAX as MAX_RECORD,
+};
 /// Control bytes buffered between the application and the stream.
 const CONTROL_PIPE: usize = 64 * 1024;
 /// Received datagrams not yet taken by the application.

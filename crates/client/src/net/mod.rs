@@ -12,6 +12,8 @@ mod native;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_arch = "wasm32")]
+mod ws;
+#[cfg(target_arch = "wasm32")]
 mod wt;
 
 use crate::rt::{self, MaybeSend, MaybeSync};

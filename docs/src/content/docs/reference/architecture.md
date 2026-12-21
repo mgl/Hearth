@@ -15,7 +15,7 @@ messages or call audio, and it learns only the routing metadata listed in
  │           ─commands▶ (actor, Tokio) │         │ client core in a Web Worker │
  │ audio threads: capture → DSP → Opus │         │ AudioWorklet + voice Worker │
  └──────────────┬──────────────────────┘         └──────────────┬──────────────┘
-      QUIC (hearth/1), or TLS/TCP                    WebTransport (h3)
+      QUIC (hearth/1), or TLS/TCP          WebTransport (h3), or WebSocket
                 └────────────────┐         ┌──────────────────────┘
                           ┌──────▼─────────▼──────┐
                           │ relay (hearth-server) │  one UDP + TCP port
@@ -50,7 +50,9 @@ Native clients use raw QUIC with ALPN `hearth/1`. Browsers use WebTransport
 (HTTP/3, ALPN `h3`, path `/hearth`) on the same UDP port. When a network
 blocks UDP, desktop clients fall back to TLS over TCP on the same port
 number. The control stream and the datagrams then share one stream as
-`[kind u8][len u16][payload]` records. Datagrams are dropped when their queue
+`[kind u8][len u16][payload]` records. Browsers fall back to a WebSocket on
+that port (`wss://host:port/hearth`, ALPN `http/1.1`) carrying the same
+records, when the relay has a CA certificate. Datagrams are dropped when their queue
 is full, as on QUIC; control bytes never are.
 
 ### Authentication

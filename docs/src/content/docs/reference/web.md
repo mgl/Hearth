@@ -52,7 +52,7 @@ default relay into the page, so users do not have to type it.
 
 | Parameter | Effect |
 |---|---|
-| `relay=host:port` | Relay to connect to. Default: the relay named by `hearth-web serve --relay`, else this page's host on port 7443. Browsers use the relay's UDP port with WebTransport (ALPN `h3`); desktop clients use the same port with ALPN `hearth/1`. |
+| `relay=host:port` | Relay to connect to. Default: the relay named by `hearth-web serve --relay`, else this page's host on port 7443. Browsers use the relay's UDP port with WebTransport (ALPN `h3`), or its TCP port with a WebSocket when UDP is blocked; desktop clients use the same port with ALPN `hearth/1`. |
 | `pins=hash,hash` | SHA-256 hashes of the relay's browser certificates, for relays without a CA certificate (see below). |
 | `profile=name` | Profile to open (default `default`); each profile is a separate identity in the browser's storage. |
 | `audio=0` | No microphone or speaker: text only. |
@@ -69,7 +69,11 @@ Browsers accept a WebTransport server in one of two ways:
   across rotations. Pass the hashes once in `pins=`.
 - **A CA certificate**, for example from Let's Encrypt:
   `hearth-server --web-cert fullchain.pem --web-key privkey.pem --web-name relay.example`.
-  No `pins=` is needed then.
+  No `pins=` is needed then, and the relay also accepts WebSockets on its
+  TCP port: when WebTransport gets no answer within 1.5 s (UDP blocked),
+  the browser tries `wss://host:port/hearth` as well, which carries the
+  records of the desktop TCP fallback. The handshake is the same challenge
+  and signed hello, bound to the host name the browser verified.
 
 ## Voice
 
@@ -129,5 +133,7 @@ thread.
 - Only recent Chromium-based browsers are supported and tested.
 - Profiles in the browser are not protected by a passphrase yet: anyone with
   access to the browser profile can open them.
-- No TCP fallback: if UDP is blocked, the browser cannot reach the relay.
+- With pinned certificates, no TCP fallback: if UDP is blocked, the browser
+  cannot reach the relay. With a CA certificate it falls back to a
+  WebSocket, where voice waits behind lost TCP segments.
 - One tab per profile: a second tab on the same profile is refused.

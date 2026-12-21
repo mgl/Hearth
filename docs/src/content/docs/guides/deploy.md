@@ -80,10 +80,11 @@ certificate the browser accepts. Two ways:
 
 - **A CA certificate** (for example from Let's Encrypt) for the relay's host
   name: `--web-cert fullchain.pem --web-key privkey.pem --web-name relay.example.org`.
-  Nothing else to configure.
+  Nothing else to configure, and browsers on networks that block UDP get
+  through too: they fall back to a WebSocket on the TCP port.
 - **No CA certificate**: the relay makes short-lived certificates, rotates
   them, and logs their hashes. The browser client pins them with its `pins=`
-  parameter.
+  parameter. Browsers then need UDP: a WebSocket cannot pin a certificate.
 
 Serving the browser client itself is covered in
 [Browser client](../../reference/web/#hosting).

@@ -97,30 +97,46 @@ fn exporter(conn: &quinn::Connection) -> Option<[u8; 32]> {
     Some(binding)
 }
 
-/// A native client whose network blocks UDP: the same protocol over one
-/// TLS/TCP stream ([`hearth_proto::tcp`]).
+/// A client whose network blocks UDP: the same protocol over one TLS/TCP
+/// stream ([`hearth_proto::tcp`]), carried by a WebSocket for browsers.
 pub async fn handle_tcp(
     shared: Arc<Shared>,
     tls: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
     remote: std::net::SocketAddr,
 ) {
     let (_, session) = tls.get_ref();
-    if session.alpn_protocol() != Some(ALPN) {
-        crate::telemetry::rejected("tcp", "protocol");
-        tracing::debug!(%remote, "tcp: unexpected protocol");
-        return;
-    }
+    let web = match session.alpn_protocol() {
+        Some(ALPN) => false,
+        Some(crate::tls::WS_ALPN) => true,
+        _ => {
+            crate::telemetry::rejected("tcp", "protocol");
+            tracing::debug!(%remote, "tcp: unexpected protocol");
+            return;
+        }
+    };
     let mut binding = [0u8; 32];
     let binding = session
         .export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, Some(b""))
         .ok()
-        .copied();
-    let (session, send, recv) =
-        hearth_proto::tcp::start(tls, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE);
+        .copied()
+        .filter(|_| !web);
+    let (session, send, recv) = if web {
+        match tokio::time::timeout(HELLO_TIMEOUT, crate::websocket::accept(tls)).await {
+            Ok(Ok(ws)) => hearth_proto::tcp::start(ws, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE),
+            _ => {
+                crate::telemetry::rejected("websocket", "websocket");
+                tracing::debug!(%remote, "websocket handshake failed");
+                return;
+            }
+        }
+    } else {
+        hearth_proto::tcp::start(tls, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE)
+    };
     let wire = Wire::Tcp(session);
-    let span = tracing::info_span!("relay.connection", transport = "tcp");
+    let transport = if web { "websocket" } else { "tcp" };
+    let span = tracing::info_span!("relay.connection", transport);
     let closing = shared.closing.clone();
-    let run = run(shared, wire.clone(), send, recv, false, binding).instrument(span);
+    let run = run(shared, wire.clone(), send, recv, web, binding).instrument(span);
     tokio::pin!(run);
     // QUIC connections close with the endpoint; these are closed here, and
     // then end as a client that leaves

@@ -151,3 +151,81 @@ mod native {
         }
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+pub use web::{WebLink, WebRecv, WebSend};
+
+/// Browser: WebTransport, or a WebSocket when the network blocks UDP.
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use super::*;
+    use crate::net::ws::{WsLink, WsRecv, WsSend};
+    use crate::net::wt::{WebTransport, WtRecv, WtSend};
+
+    #[derive(Clone)]
+    pub enum WebLink {
+        Wt(WebTransport),
+        Ws(WsLink),
+    }
+
+    pub enum WebSend {
+        Wt(WtSend),
+        Ws(WsSend),
+    }
+
+    pub enum WebRecv {
+        Wt(WtRecv),
+        Ws(WsRecv),
+    }
+
+    impl Link for WebLink {
+        type Send = WebSend;
+        type Recv = WebRecv;
+
+        fn send_datagram(&self, d: Bytes) -> bool {
+            match self {
+                WebLink::Wt(s) => s.send_datagram(d),
+                WebLink::Ws(s) => s.send_datagram(d),
+            }
+        }
+        async fn recv_datagram(&self) -> Result<Bytes> {
+            match self {
+                WebLink::Wt(s) => s.recv_datagram().await,
+                WebLink::Ws(s) => s.recv_datagram().await,
+            }
+        }
+        fn close(&self, code: u32, reason: &str) {
+            match self {
+                WebLink::Wt(s) => s.close(code, reason),
+                WebLink::Ws(s) => s.close(code, reason),
+            }
+        }
+        fn over_tcp(&self) -> bool {
+            matches!(self, WebLink::Ws(_))
+        }
+        fn path(&self) -> PathStats {
+            match self {
+                WebLink::Wt(s) => s.path(),
+                WebLink::Ws(s) => s.path(),
+            }
+        }
+    }
+
+    impl ByteSink for WebSend {
+        async fn write_all(&mut self, buf: &[u8]) -> Result<()> {
+            match self {
+                WebSend::Wt(s) => s.write_all(buf).await,
+                WebSend::Ws(s) => s.write_all(buf).await,
+            }
+        }
+    }
+
+    impl ByteSource for WebRecv {
+        async fn read(&mut self, buf: &mut [u8]) -> Result<Option<usize>> {
+            match self {
+                WebRecv::Wt(s) => s.read(buf).await,
+                WebRecv::Ws(s) => s.read(buf).await,
+            }
+        }
+    }
+}
