@@ -241,7 +241,7 @@ pub struct HearthApp {
     me_str: SharedString,
     display_name: String,
     /// The relay's address, `None` until one is set.
-    relay: Option<String>,
+    relay: Option<Relay>,
     voice: VoiceSettings,
     devices: DeviceChoice,
     /// Devices last shown in the open settings dialog, to redraw its lists
@@ -1013,9 +1013,31 @@ impl HearthApp {
         cx.notify();
     }
 
-    fn copy_id(&self, window: &mut Window, cx: &mut App) {
-        cx.write_to_clipboard(ClipboardItem::new_string(self.me_str.to_string()));
-        window.push_notification(Notification::success("ID copied."), cx);
+    /// Copies the link a friend pastes to add us and, if they have no relay
+    /// yet, to join ours. The browser leaves its pins out: they are the
+    /// short-lived certificate hashes of the page, not the relay's own.
+    fn invite_link(&self) -> String {
+        Invite {
+            id: self.me,
+            name: self.display_name.clone(),
+            relay: self.relay.clone().map(|r| Relay {
+                pins: if cfg!(target_arch = "wasm32") {
+                    Vec::new()
+                } else {
+                    r.pins
+                },
+                ..r
+            }),
+        }
+        .link()
+    }
+
+    fn copy_invite(&self, window: &mut Window, cx: &mut App) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.invite_link()));
+        window.push_notification(
+            Notification::success("Invite link copied: send it to a friend."),
+            cx,
+        );
     }
 
     // ------------------------------------------------------------- dialogs
@@ -1040,7 +1062,7 @@ impl HearthApp {
         window.close_all_dialogs(cx);
         let (modal, focus) = match kind {
             ModalKind::AddContact => {
-                let id = Self::text_input("ID, e.g. 7Hq3…", None, window, cx);
+                let id = Self::text_input("hearth://add/… or 7Hq3…", None, window, cx);
                 let name = Self::text_input("Display name", None, window, cx);
                 (
                     Modal::AddContact {
@@ -1081,8 +1103,12 @@ impl HearthApp {
             ModalKind::Settings => {
                 let name =
                     Self::text_input("Your name", Some(self.display_name.clone()), window, cx);
-                let relay =
-                    Self::text_input("relay.example.org:7443", self.relay.clone(), window, cx);
+                let relay = Self::text_input(
+                    "relay.example.org:7443, or an invite link",
+                    self.relay.as_ref().map(|r| r.addr.clone()),
+                    window,
+                    cx,
+                );
                 // the saved choice until the device list arrives
                 let select = |chosen: &Option<AudioDevice>, window: &mut Window, cx: &mut App| {
                     let chosen = chosen.clone();
@@ -1175,26 +1201,27 @@ impl HearthApp {
             return true;
         };
         let close = match modal {
-            Modal::AddContact { id, name, error } => {
-                let raw = id.read(cx).value();
-                match parse_identity(raw.trim()) {
-                    Some(pk) if pk == self.me => {
-                        *error = Some("That is your own ID.".into());
-                        false
-                    }
-                    Some(pk) => {
-                        let n = name.read(cx).value().trim().to_string();
-                        self.client.send(Command::AddContact { id: pk, name: n });
-                        self.modal = None;
-                        self.select(Some(ConvId::Direct(pk)), None, window, cx);
-                        true
-                    }
-                    None => {
-                        *error = Some("Invalid ID.".into());
-                        false
-                    }
+            Modal::AddContact { id, name, error } => match Invite::parse(&id.read(cx).value()) {
+                Some(inv) if inv.id == self.me => {
+                    *error = Some("That is your own ID.".into());
+                    false
                 }
-            }
+                Some(mut inv) => {
+                    let n = name.read(cx).value().trim().to_string();
+                    if !n.is_empty() {
+                        inv.name = n;
+                    }
+                    let conv = ConvId::Direct(inv.id);
+                    self.client.send(Command::AcceptInvite(inv));
+                    self.modal = None;
+                    self.select(Some(conv), None, window, cx);
+                    true
+                }
+                None => {
+                    *error = Some("This is neither an invite link nor an ID.".into());
+                    false
+                }
+            },
             Modal::CreateGroup { name, selected } => {
                 let n = name.read(cx).value().trim().to_string();
                 if n.is_empty() {
@@ -1243,8 +1270,20 @@ impl HearthApp {
                     if n != self.display_name {
                         self.client.send(Command::SetDisplayName(n));
                     }
-                    if !r.is_empty() && self.relay.as_ref() != Some(&r) {
-                        self.client.send(Command::SetRelay(r));
+                    let addr = self.relay.as_ref().map(|r| r.addr.as_str());
+                    match Invite::parse(&r) {
+                        // a friend's invite: their relay, and them
+                        Some(inv @ Invite { relay: Some(_), .. }) => {
+                            let theirs = inv.relay.as_ref().expect("matched");
+                            if addr != Some(&theirs.addr) {
+                                self.client.send(Command::SetRelay(theirs.to_string()));
+                            }
+                            self.client.send(Command::AcceptInvite(inv));
+                        }
+                        _ if !r.is_empty() && addr != Some(&r) => {
+                            self.client.send(Command::SetRelay(r))
+                        }
+                        _ => {}
                     }
                     if *voice != self.voice {
                         self.client.send(Command::SetVoiceSettings(*voice));
@@ -1372,10 +1411,10 @@ impl HearthApp {
                             .gap_4()
                             .child(
                                 div().text_sm().text_color(p.muted_fg).child(
-                                    "Ask your contact for their Hearth ID and paste it here.",
+                                    "Paste the invite link or the ID your contact sent you.",
                                 ),
                             )
-                            .child(field("ID", Input::new(&id), p))
+                            .child(field("Invite link or ID", Input::new(&id), p))
                             .child(field("Name (only you see it)", Input::new(&name), p))
                             .children(error.map(|e| div().text_sm().text_color(p.danger).child(e))),
                     )
@@ -1460,8 +1499,8 @@ impl HearthApp {
                                             Button::new("copy-me-dlg")
                                                 .icon(I::Copy)
                                                 .outline()
-                                                .tooltip("Copy")
-                                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
+                                                .tooltip("Copy my invite link")
+                                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx))),
                                         ),
                                         p,
                                     ))
@@ -2213,9 +2252,11 @@ impl HearthApp {
                     .icon(I::Copy)
                     .ghost()
                     .small()
-                    .tooltip("Copy my ID")
+                    .tooltip("Copy my invite link")
                     .on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx)),
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.copy_invite(window, cx)
+                        }),
                     ),
             )
             .child(
@@ -2694,14 +2735,25 @@ impl HearthApp {
                             )),
                     )
                     .child(field(
-                        "Your ID",
-                        h_flex().gap_2().child(mono_box(self.me_str.clone(), p).flex_1().min_w_0().truncate()).child(
-                            Button::new("copy-me")
-                                .icon(I::Copy)
-                                .outline()
-                                .tooltip("Copy")
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_id(window, cx))),
-                        ),
+                        "Invite a friend",
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(mono_box(self.invite_link(), p).flex_1().min_w_0().truncate())
+                                    .child(
+                                        Button::new("copy-me")
+                                            .icon(I::Copy)
+                                            .outline()
+                                            .tooltip("Copy my invite link")
+                                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx))),
+                                    ),
+                            )
+                            .child(div().text_xs().text_color(p.muted_fg).child(
+                                "Send this link to a friend. Pasted in Hearth, it adds you as a contact and, \
+                                 on their first launch, joins your relay.",
+                            )),
                         p,
                     ))
                     .child(

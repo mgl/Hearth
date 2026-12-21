@@ -51,19 +51,22 @@ $env:HEARTH_DATA = "$env:TEMP\hearth-alice"; Start-Process .\hearth.exe
 $env:HEARTH_DATA = "$env:TEMP\hearth-bob"; Start-Process .\hearth.exe
 ```
 
-Each window asks for a name and a relay: type `Alice` in one and `Bob` in the
-other, and `127.0.0.1:7443` as the relay in both. The name is sent only to
-your contacts, encrypted. Both are saved, and can be changed later in the
-settings.
+Each window asks for a name and a relay. In Bob's window, type `Bob` and
+`127.0.0.1:7443` as the relay, and press <kbd>Enter</kbd>. The name is sent
+only to your contacts, encrypted. Both are saved, and can be changed later in
+the settings.
 
-## 3. Add a contact
+## 3. Invite a friend
 
-1. In Bob's window, click **Copy my ID**, the button next to Bob's name at the
-   bottom left.
-2. In Alice's window, press <kbd>Ctrl</kbd>+<kbd>N</kbd> (<kbd>Cmd</kbd>+<kbd>N</kbd>
-   on macOS), paste Bob's ID, give him a name that only Alice will see, and
-   press <kbd>Enter</kbd>.
+1. In Bob's window, click **Copy my invite link**, the button next to Bob's
+   name at the bottom left.
+2. In Alice's window, type `Alice` as the name and paste Bob's link in the
+   relay field, then press <kbd>Enter</kbd>. Alice joins Bob's relay, with its
+   certificate fingerprint, and has Bob as a contact.
 3. Alice writes a message and presses <kbd>Enter</kbd>.
+
+Later, an invite link (or a bare ID) goes in **Add contact**:
+<kbd>Ctrl</kbd>+<kbd>N</kbd> (<kbd>Cmd</kbd>+<kbd>N</kbd> on macOS).
 
 Bob sees Alice's message marked **Contact request · reply to accept**. When
 Bob replies, they are contacts: each sees the other's name, and they can call
