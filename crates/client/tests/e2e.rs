@@ -243,6 +243,28 @@ async fn full_scenario() {
     .await;
     assert!(q.bitrate >= 12_000 && q.packet_ms >= 20, "{q:?}");
     assert_eq!(q.grade(), QualityGrade::Good, "{q:?}");
+    // a new device choice reopens the call's sound devices (none here, audio
+    // is off) and reports the call again, just before the choice itself
+    let choice = DeviceChoice {
+        input: Some(AudioDevice {
+            id: "mic-2".into(),
+            name: "Second microphone".into(),
+        }),
+        output: None,
+    };
+    b.h.send(Command::SetAudioDevices(choice.clone()));
+    let mut last = None;
+    wait(&b, "device choice", |e| match e {
+        Event::DeviceChoice(d) if *d == choice => Some(()),
+        e => {
+            last = Some(e.clone());
+            None
+        }
+    })
+    .await;
+    if cfg!(feature = "audio") {
+        assert!(matches!(last, Some(Event::Call(Some(_)))), "{last:?}");
+    }
     b.h.send(Command::LeaveCall);
     wait(&a, "call ended", |e| {
         matches!(e, Event::Call(None)).then_some(())
