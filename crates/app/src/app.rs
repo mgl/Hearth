@@ -1016,8 +1016,8 @@ impl HearthApp {
     /// Copies the link a friend pastes to add us and, if they have no relay
     /// yet, to join ours. The browser leaves its pins out: they are the
     /// short-lived certificate hashes of the page, not the relay's own.
-    fn copy_invite(&self, window: &mut Window, cx: &mut App) {
-        let invite = Invite {
+    fn invite_link(&self) -> String {
+        Invite {
             id: self.me,
             name: self.display_name.clone(),
             relay: self.relay.clone().map(|r| Relay {
@@ -1028,8 +1028,12 @@ impl HearthApp {
                 },
                 ..r
             }),
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(invite.link()));
+        }
+        .link()
+    }
+
+    fn copy_invite(&self, window: &mut Window, cx: &mut App) {
+        cx.write_to_clipboard(ClipboardItem::new_string(self.invite_link()));
         window.push_notification(
             Notification::success("Invite link copied: send it to a friend."),
             cx,
@@ -2731,14 +2735,25 @@ impl HearthApp {
                             )),
                     )
                     .child(field(
-                        "Your ID",
-                        h_flex().gap_2().child(mono_box(self.me_str.clone(), p).flex_1().min_w_0().truncate()).child(
-                            Button::new("copy-me")
-                                .icon(I::Copy)
-                                .outline()
-                                .tooltip("Copy my invite link")
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx))),
-                        ),
+                        "Invite a friend",
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(mono_box(self.invite_link(), p).flex_1().min_w_0().truncate())
+                                    .child(
+                                        Button::new("copy-me")
+                                            .icon(I::Copy)
+                                            .outline()
+                                            .tooltip("Copy my invite link")
+                                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx))),
+                                    ),
+                            )
+                            .child(div().text_xs().text_color(p.muted_fg).child(
+                                "Send this link to a friend. Pasted in Hearth, it adds you as a contact and, \
+                                 on their first launch, joins your relay.",
+                            )),
                         p,
                     ))
                     .child(
