@@ -46,6 +46,10 @@ relay down), and the size limit.
 `crates/client/tests/tcp_fallback.rs` puts the clients behind a forwarder
 that passes only TCP. They must switch to TLS/TCP within 5 s (about 1.5 s in
 practice), then exchange a message and hold a call with media both ways.
+`crates/client/tests/http_proxy.rs` gives them a relay name only an HTTP
+proxy can resolve: they must tunnel through it with `CONNECT` and basic
+authentication, then exchange a message.
+
 `crates/server/tests/websocket.rs` is the browser's side of it: a WebSocket
 over TLS checked against the relay's CA certificate, the challenge and the
 signed hello, a binding to another host refused, and only `/hearth` served.
