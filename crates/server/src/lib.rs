@@ -154,7 +154,13 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     let cert_der = certs.native_der.clone();
     let server_config = tls::server_config(certs.clone())?;
     let runtime: Arc<dyn quinn::Runtime> = Arc::new(quinn::TokioRuntime);
-    let (udp, udp_closed) = socket::bind(config.listen, &runtime).context("bind")?;
+    let socket::Bound {
+        udp,
+        udp_closed,
+        tcp,
+    } = socket::bind(config.listen, &runtime)
+        .await
+        .context("bind")?;
     let endpoint = quinn::Endpoint::new_with_abstract_socket(
         quinn::EndpointConfig::default(),
         Some(server_config),
@@ -237,7 +243,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     }
     // the same service over TLS/TCP, on the same port, for clients whose
     // network blocks UDP
-    match tokio::net::TcpListener::bind(addr).await {
+    match tcp {
         Ok(listener) => {
             let acceptor =
                 tokio_rustls::TlsAcceptor::from(Arc::new(tls::tcp_config(shared.certs.clone())?));
