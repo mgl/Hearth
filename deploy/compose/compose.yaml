@@ -22,12 +22,13 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_RESOURCE_ATTRIBUTES: deployment.environment=${HEARTH_ENVIRONMENT:-production}
       OTEL_METRIC_EXPORT_INTERVAL: "15000"
-      RUST_LOG: ${HEARTH_LOG_LEVEL:-info}
-      # end-to-end encrypted files, stored in the data volume
-      HEARTH_BLOB_MAX_MB: ${HEARTH_BLOB_MAX_MB:-100}
-      HEARTH_BLOB_STORAGE_GB: ${HEARTH_BLOB_STORAGE_GB:-10}
-      HEARTH_BLOB_DAILY_MB: ${HEARTH_BLOB_DAILY_MB:-1024}
-      HEARTH_BLOB_TTL_DAYS: ${HEARTH_BLOB_TTL_DAYS:-30}
+      # settings to change, from the shell or an .env file; any other one of
+      # crates/server/relay.toml can be added here
+      HEARTH_LOG_LEVEL:
+      HEARTH_FILES_MAX_SIZE:
+      HEARTH_FILES_STORAGE:
+      HEARTH_FILES_KEEP:
+      HEARTH_FILES_DAILY_UPLOAD:
     volumes:
       - relay-data:/data
     read_only: true

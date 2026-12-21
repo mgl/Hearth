@@ -42,7 +42,7 @@ impl rustls::client::danger::ServerCertVerifier for AnyCert {
     }
 }
 
-fn tls() -> rustls::ClientConfig {
+fn tls(alpn: &[u8]) -> rustls::ClientConfig {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut c = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -50,14 +50,15 @@ fn tls() -> rustls::ClientConfig {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
         .with_no_client_auth();
-    c.alpn_protocols = vec![hearth_proto::ALPN.to_vec()];
+    c.alpn_protocols = vec![alpn.to_vec()];
     c
 }
 
 /// A QUIC connection to the relay, or why there is none.
 pub async fn quic(addr: SocketAddr) -> Result<quinn::Connection, quinn::ConnectionError> {
     let mut ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
-    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls()).unwrap();
+    let crypto =
+        quinn::crypto::rustls::QuicClientConfig::try_from(tls(hearth_proto::ALPN)).unwrap();
     ep.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
     ep.connect(addr, "hearth").unwrap().await
 }
@@ -67,9 +68,21 @@ pub async fn tcp(
     addr: SocketAddr,
 ) -> std::io::Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
     let tcp = tokio::net::TcpStream::connect(addr).await?;
-    tokio_rustls::TlsConnector::from(Arc::new(tls()))
+    tokio_rustls::TlsConnector::from(Arc::new(tls(hearth_proto::ALPN)))
         .connect("hearth".try_into().unwrap(), tcp)
         .await
+}
+
+/// The certificate a browser gets over TCP, if the relay has one for it.
+pub async fn browser_certificate(
+    addr: SocketAddr,
+) -> Option<rustls::pki_types::CertificateDer<'static>> {
+    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let tls = tokio_rustls::TlsConnector::from(Arc::new(tls(b"http/1.1")))
+        .connect("relay.example".try_into().unwrap(), tcp)
+        .await
+        .ok()?;
+    Some(tls.get_ref().1.peer_certificates()?[0].clone().into_owned())
 }
 
 /// An authenticated client over TLS/TCP, speaking the control protocol.
@@ -157,4 +170,28 @@ impl Peer {
             }
         }
     }
+}
+
+/// A new certificate for `host`, as `cert.pem` and `key.pem` in `dir`.
+pub fn certificate(
+    dir: &std::path::Path,
+    host: &str,
+) -> (
+    hearth_server::config::Browsers,
+    rustls::pki_types::CertificateDer<'static>,
+) {
+    std::fs::create_dir_all(dir).unwrap();
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+    let cert = rcgen::CertificateParams::new(vec![host.into()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    std::fs::write(dir.join("cert.pem"), cert.pem()).unwrap();
+    std::fs::write(dir.join("key.pem"), key.serialize_pem()).unwrap();
+    let browsers = hearth_server::config::Browsers {
+        certificate: Some(dir.join("cert.pem")),
+        key: Some(dir.join("key.pem")),
+        hosts: vec![host.into()],
+    };
+    (browsers, cert.der().clone())
 }

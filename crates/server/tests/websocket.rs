@@ -3,6 +3,8 @@
 //! records, through the browser's handshake (challenge, then a signed hello
 //! bound to the host name).
 
+mod common;
+
 use futures_util::{SinkExt, StreamExt};
 use hearth_proto::frame::{read_frame, write_frame};
 use hearth_proto::record::{self, Parser};
@@ -21,27 +23,15 @@ async fn relay(
     hearth_server::ServerHandle,
     rustls::pki_types::CertificateDer<'static>,
 ) {
-    std::fs::create_dir_all(dir).unwrap();
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
-    let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
-        .unwrap()
-        .self_signed(&key)
-        .unwrap();
-    let web = hearth_server::WebPki {
-        cert_pem: dir.join("cert.pem"),
-        key_pem: dir.join("key.pem"),
-        names: vec!["localhost".into()],
-    };
-    std::fs::write(&web.cert_pem, cert.pem()).unwrap();
-    std::fs::write(&web.key_pem, key.serialize_pem()).unwrap();
+    let (browsers, cert) = common::certificate(dir, "localhost");
     let server = hearth_server::start(hearth_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
-        web: Some(web),
+        browsers,
         ..Default::default()
     })
     .await
     .unwrap();
-    (server, cert.der().clone())
+    (server, cert)
 }
 
 /// What a browser does: TLS checked against the CA certificate, offering

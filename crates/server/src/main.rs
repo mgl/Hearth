@@ -1,63 +1,69 @@
+use anyhow::Context as _;
 use clap::Parser;
+use hearth_server::config::{Config, DEFAULTS, LogFormat, Sources};
 use std::path::PathBuf;
+use std::time::Duration;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+/// How often the configuration and the certificate files are read again.
+const RELOAD_EVERY: Duration = Duration::from_secs(5);
+
 /// Hearth relay server (untrusted, account-less, E2E-only).
+///
+/// Without options it runs with the defaults, which `hearth-server config
+/// --default` prints and documents.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
-    /// Address to listen on: UDP for QUIC, and TCP on the same port for
-    /// clients whose network blocks UDP.
-    #[arg(long, default_value = "0.0.0.0:7443", env = "HEARTH_LISTEN")]
-    listen: std::net::SocketAddr,
-    /// Directory for the TLS identity and persisted queues.
-    #[arg(long, default_value = "hearth-server-data", env = "HEARTH_DATA")]
-    data: PathBuf,
-    /// Connections open at once, all clients together.
-    #[arg(long, default_value_t = 50_000, env = "HEARTH_MAX_CONNECTIONS")]
-    max_connections: usize,
-    /// Connections open at once from one IP address.
-    #[arg(long, default_value_t = 32, env = "HEARTH_MAX_CONNECTIONS_PER_IP")]
-    max_connections_per_ip: usize,
-    /// PEM certificate chain for browsers (WebTransport), e.g. from Let's Encrypt.
-    /// Without it, browsers pin rotating short-lived certificates by hash.
-    #[arg(long, requires_all = ["web_key", "web_name"], env = "HEARTH_WEB_CERT")]
-    web_cert: Option<PathBuf>,
-    /// PEM private key for --web-cert.
-    #[arg(long, requires = "web_cert", env = "HEARTH_WEB_KEY")]
-    web_key: Option<PathBuf>,
-    /// Host name(s) browsers use to reach this relay (with --web-cert).
-    #[arg(
-        long,
-        requires = "web_cert",
-        env = "HEARTH_WEB_NAME",
-        value_delimiter = ','
-    )]
-    web_name: Vec<String>,
-    /// Largest attachment, MiB (at most 100).
-    #[arg(long, default_value_t = 100, env = "HEARTH_BLOB_MAX_MB")]
-    blob_max_mb: u64,
-    /// Disk space for attachments, all together, GiB.
-    #[arg(long, default_value_t = 10, env = "HEARTH_BLOB_STORAGE_GB")]
-    blob_storage_gb: u64,
-    /// Days an attachment is kept for its recipients.
-    #[arg(long, default_value_t = 30, env = "HEARTH_BLOB_TTL_DAYS")]
-    blob_ttl_days: u64,
-    /// Attachment bytes one identity may upload per day, MiB.
-    #[arg(long, default_value_t = 1024, env = "HEARTH_BLOB_DAILY_MB")]
-    blob_daily_mb: u64,
-    /// Log format: `text`, or `json` (one object per line, for log collectors).
-    /// The level comes from RUST_LOG (default `info`).
-    #[arg(long, default_value = "text", env = "HEARTH_LOG_FORMAT")]
-    log_format: LogFormat,
+    /// Configuration file (TOML), read again when it changes.
+    #[arg(long, global = true, env = "HEARTH_CONFIG")]
+    config: Option<PathBuf>,
+    /// Change a setting, for example `--set files.max_size="20 MiB"`.
+    #[arg(long, global = true, value_name = "KEY=VALUE", value_parser = key_value)]
+    set: Vec<(String, String)>,
+    /// Short for `--set listen=...`
+    #[arg(long, global = true)]
+    listen: Option<String>,
+    /// Short for `--set data=...`
+    #[arg(long, global = true)]
+    data: Option<String>,
+    #[command(subcommand)]
+    command: Option<Command>,
 }
 
-#[derive(Clone, Copy, clap::ValueEnum)]
-enum LogFormat {
-    Text,
-    Json,
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Check the configuration and print the settings in use.
+    Config {
+        /// Print every setting with its default and documentation instead: a
+        /// configuration file to start from.
+        #[arg(long)]
+        default: bool,
+    },
+}
+
+fn key_value(s: &str) -> Result<(String, String), String> {
+    let (k, v) = s.split_once('=').ok_or("expected KEY=VALUE")?;
+    Ok((k.trim().into(), v.trim().into()))
+}
+
+impl Args {
+    fn sources(self) -> Sources {
+        let short = [("listen", self.listen), ("data", self.data)];
+        let short = short
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.to_string(), v?)));
+        Sources {
+            file: self.config,
+            set: self.set.into_iter().chain(short).collect(),
+        }
+    }
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
 }
 
 #[tokio::main]
@@ -66,10 +72,20 @@ async fn main() -> anyhow::Result<()> {
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
 
-    let a = Args::parse();
-    let filter =
-        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-    let fmt = match a.log_format {
+    let args = Args::parse();
+    if let Some(Command::Config { default: true }) = args.command {
+        print!("{DEFAULTS}");
+        return Ok(());
+    }
+    let show = args.command.is_some();
+    let sources = args.sources();
+    let (settings, config) = sources.read(env)?;
+    if show {
+        print!("{settings}");
+        return Ok(());
+    }
+    let (filter, log_level) = tracing_subscriber::reload::Layer::new(config.log.filter()?);
+    let fmt = match config.log.format {
         LogFormat::Text => tracing_subscriber::fmt::layer().boxed(),
         LogFormat::Json => tracing_subscriber::fmt::layer().json().boxed(),
     };
@@ -91,24 +107,7 @@ async fn main() -> anyhow::Result<()> {
     if otel.is_some() {
         tracing::info!("exporting traces and metrics over OTLP");
     }
-    let server = hearth_server::start(hearth_server::Config {
-        listen: a.listen,
-        data_dir: Some(a.data),
-        max_connections: a.max_connections,
-        max_connections_per_ip: a.max_connections_per_ip,
-        web: a.web_cert.map(|cert_pem| hearth_server::WebPki {
-            cert_pem,
-            key_pem: a.web_key.expect("clap requires it"),
-            names: a.web_name,
-        }),
-        blobs: hearth_server::BlobLimits::new(
-            a.blob_max_mb,
-            a.blob_storage_gb,
-            a.blob_ttl_days,
-            a.blob_daily_mb,
-        ),
-    })
-    .await?;
+    let server = hearth_server::start(config.clone()).await?;
     println!("hearth-server listening on {}", server.addr);
     println!(
         "certificate fingerprint (SHA-256): {}",
@@ -119,7 +118,10 @@ async fn main() -> anyhow::Result<()> {
         let list: Vec<String> = web.iter().map(|h| hearth_server::hex(h)).collect();
         println!("browser certificate hashes: {}", list.join(","));
     }
-    shutdown_signal().await;
+    tokio::select! {
+        () = shutdown_signal() => {}
+        () = follow(&sources, config, &server, |c| Ok(log_level.reload(c.log.filter()?)?)) => {}
+    }
     tracing::info!("shutting down");
     server.shutdown().await;
     #[cfg(feature = "otel")]
@@ -127,6 +129,42 @@ async fn main() -> anyhow::Result<()> {
         o.shutdown();
     }
     Ok(())
+}
+
+/// Apply the configuration again whenever it, or a certificate file, changes.
+/// While it is wrong, the relay keeps the previous one.
+async fn follow(
+    sources: &Sources,
+    mut config: Config,
+    server: &hearth_server::ServerHandle,
+    set_log_level: impl Fn(&Config) -> anyhow::Result<()>,
+) {
+    let mut problem = String::new();
+    loop {
+        tokio::time::sleep(RELOAD_EVERY).await;
+        let applied = sources.read(env).and_then(|(_, new)| {
+            let changed = server.reload(&new)?;
+            if new.log != config.log {
+                set_log_level(&new).context("log level")?;
+                if new.log.format != config.log.format {
+                    tracing::warn!("`log.format` only changes when the relay restarts");
+                }
+            }
+            config = new;
+            Ok(changed)
+        });
+        // each problem is logged once, not every time it is seen
+        let now = applied
+            .as_ref()
+            .map_or_else(|e| format!("{e:#}"), |_| String::new());
+        if now != problem && !now.is_empty() {
+            tracing::error!("configuration not applied, the previous one stays: {now}");
+        }
+        problem = now;
+        if let Ok(true) = applied {
+            tracing::info!("new configuration applied");
+        }
+    }
 }
 
 /// Ctrl-C, or SIGTERM (what container runtimes send before killing).

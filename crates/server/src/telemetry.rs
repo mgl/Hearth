@@ -114,10 +114,14 @@ pub(crate) fn register_gauges(shared: &Arc<crate::Shared>) {
             }
         })
         .build();
-    let limit = shared.config.max_connections as u64;
+    let s: Weak<crate::Shared> = Arc::downgrade(shared);
     m.u64_observable_gauge("hearth.relay.connection_limit")
-        .with_description("Most connections a listener accepts (QUIC and TCP each)")
-        .with_callback(move |o| o.observe(limit, &[]))
+        .with_description("Most connections open at once")
+        .with_callback(move |o| {
+            if let Some(s) = s.upgrade() {
+                o.observe(s.config.read().connections.max as u64, &[]);
+            }
+        })
         .build();
     let s: Weak<crate::Shared> = Arc::downgrade(shared);
     m.u64_observable_gauge("hearth.relay.queued_messages")
@@ -147,11 +151,15 @@ pub(crate) fn register_gauges(shared: &Arc<crate::Shared>) {
             }
         })
         .build();
-    let limit = shared.config.blobs.max_total;
+    let s: Weak<crate::Shared> = Arc::downgrade(shared);
     m.u64_observable_gauge("hearth.relay.blob.storage_limit_bytes")
         .with_description("Most bytes of attachments the relay stores")
         .with_unit("By")
-        .with_callback(move |o| o.observe(limit, &[]))
+        .with_callback(move |o| {
+            if let Some(s) = s.upgrade() {
+                o.observe(s.config.read().files.storage, &[]);
+            }
+        })
         .build();
 }
 

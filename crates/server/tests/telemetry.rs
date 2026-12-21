@@ -48,9 +48,8 @@ async fn refusals_and_gauges_are_exported() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let server = hearth_server::start(hearth_server::Config {
             listen: "127.0.0.1:0".parse().unwrap(),
-            max_connections: 77,
             // every connection from this address is turned away
-            max_connections_per_ip: 0,
+            connections: hearth_server::config::Connections { max: 77, per_ip: 0 },
             ..Default::default()
         })
         .await
@@ -100,7 +99,7 @@ async fn refusals_and_gauges_are_exported() {
         ] {
             assert_eq!(points(&metrics, gauge), vec![(vec![], 0)], "{gauge}");
         }
-        let limit = hearth_server::BlobLimits::default().max_total;
+        let limit = hearth_server::Config::default().files.storage;
         assert_eq!(
             points(&metrics, "hearth.relay.blob.storage_limit_bytes"),
             vec![(vec![], limit)]

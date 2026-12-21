@@ -1,0 +1,362 @@
+//! The relay's configuration: the defaults of `relay.toml`, then the
+//! operator's file, the environment and the command line, each over the
+//! one before.
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Deserializer, de::Error as _};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use toml::{Table, Value};
+
+/// Every setting, its default and its documentation.
+pub const DEFAULTS: &str = include_str!("../relay.toml");
+
+/// The settings; `relay.toml` documents them.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Config {
+    pub listen: SocketAddr,
+    /// `None`: in memory only.
+    #[serde(deserialize_with = "path")]
+    pub data: Option<PathBuf>,
+    pub connections: Connections,
+    pub files: Files,
+    pub browsers: Browsers,
+    pub log: Log,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Connections {
+    pub max: usize,
+    pub per_ip: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Files {
+    #[serde(deserialize_with = "bytes")]
+    pub max_size: u64,
+    #[serde(deserialize_with = "bytes")]
+    pub storage: u64,
+    #[serde(deserialize_with = "duration")]
+    pub keep: Duration,
+    #[serde(deserialize_with = "bytes")]
+    pub daily_upload: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Browsers {
+    /// `None`: short-lived self-signed certificates, pinned by hash.
+    #[serde(deserialize_with = "path")]
+    pub certificate: Option<PathBuf>,
+    #[serde(deserialize_with = "path")]
+    pub key: Option<PathBuf>,
+    /// Bound into the browsers' authentication.
+    pub hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Log {
+    pub level: String,
+    pub format: LogFormat,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    Text,
+    Json,
+}
+
+impl Default for Config {
+    /// The defaults of `relay.toml`, in memory only.
+    fn default() -> Self {
+        Self {
+            data: None,
+            ..Self::check(defaults()).expect("relay.toml is valid")
+        }
+    }
+}
+
+impl Config {
+    fn check(settings: Table) -> Result<Self> {
+        let c: Self = settings.try_into()?;
+        ensure!(
+            c.files.max_size <= hearth_crypto::file::MAX_FILE,
+            "files.max_size is above 100 MiB, the most the apps accept"
+        );
+        let b = &c.browsers;
+        ensure!(
+            b.certificate.is_some() == b.key.is_some(),
+            "browsers.certificate and browsers.key go together"
+        );
+        ensure!(
+            b.certificate.is_none() || !b.hosts.is_empty(),
+            "browsers.certificate needs the names of browsers.hosts"
+        );
+        c.log
+            .filter()
+            .with_context(|| format!("log.level = {:?}", c.log.level))?;
+        Ok(c)
+    }
+}
+
+impl Files {
+    /// The largest blob: a file of `max_size`, sealed.
+    pub(crate) fn max_blob(&self) -> u64 {
+        hearth_crypto::file::sealed_size(self.max_size)
+    }
+}
+
+impl Log {
+    pub fn filter(&self) -> Result<tracing_subscriber::EnvFilter> {
+        Ok(tracing_subscriber::EnvFilter::builder().parse(&self.level)?)
+    }
+}
+
+/// Where the settings come from.
+#[derive(Debug, Clone, Default)]
+pub struct Sources {
+    pub file: Option<PathBuf>,
+    /// `(key, value)`, as in `("files.max_size", "20 MiB")`.
+    pub set: Vec<(String, String)>,
+}
+
+impl Sources {
+    /// Read the settings: as a table, to show them, and checked.
+    /// `env` looks a variable up.
+    pub fn read(&self, env: impl Fn(&str) -> Option<String>) -> Result<(Table, Config)> {
+        let mut settings = defaults();
+        if let Some(file) = &self.file {
+            let of = || format!("configuration {}", file.display());
+            let text = std::fs::read_to_string(file).with_context(of)?;
+            let table: Table = text.parse().with_context(of)?;
+            overlay(&mut settings, table, "").with_context(of)?;
+        }
+        from_env(&mut settings, "HEARTH", &env)?;
+        for (key, value) in &self.set {
+            set(&mut settings, key, value).with_context(|| format!("--set {key}"))?;
+        }
+        let config = Config::check(settings.clone())?;
+        Ok((settings, config))
+    }
+}
+
+fn defaults() -> Table {
+    DEFAULTS.parse().expect("relay.toml is valid")
+}
+
+/// Put the settings of `over` in `base`, which has them all.
+fn overlay(base: &mut Table, over: Table, section: &str) -> Result<()> {
+    for (key, value) in over {
+        match (known(base, &key, section)?, value) {
+            (Value::Table(b), Value::Table(o)) => overlay(b, o, &format!("{section}{key}."))?,
+            (Value::Table(_), _) => bail!("`{section}{key}` is a section: [{section}{key}]"),
+            (b, value) => *b = value,
+        }
+    }
+    Ok(())
+}
+
+fn known<'a>(table: &'a mut Table, key: &str, section: &str) -> Result<&'a mut Value> {
+    if !table.contains_key(key) {
+        let keys: Vec<&str> = table.keys().map(String::as_str).collect();
+        bail!(
+            "unknown setting `{section}{key}`, not one of: {}",
+            keys.join(", ")
+        );
+    }
+    Ok(&mut table[key])
+}
+
+/// Every setting has a variable; others that start alike are ignored
+/// (Kubernetes makes some for a service named `hearth`).
+fn from_env(table: &mut Table, prefix: &str, env: &impl Fn(&str) -> Option<String>) -> Result<()> {
+    for (key, value) in table.iter_mut() {
+        let name = format!("{prefix}_{}", key.to_uppercase());
+        match value {
+            Value::Table(t) => from_env(t, &name, env)?,
+            v => {
+                if let Some(text) = env(&name) {
+                    *v = parse_like(v, &text).with_context(|| name)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn set(settings: &mut Table, key: &str, text: &str) -> Result<()> {
+    let (section, value) = match key.split_once('.') {
+        Some((section, key)) => match known(settings, section, "")? {
+            Value::Table(t) => (Some(section), known(t, key, &format!("{section}."))?),
+            _ => bail!("`{section}` is not a section"),
+        },
+        None => (None, known(settings, key, "")?),
+    };
+    ensure!(
+        section.is_some() || !value.is_table(),
+        "`{key}` is a section, name one of its settings"
+    );
+    *value = parse_like(value, text)?;
+    Ok(())
+}
+
+/// A value given as plain text, of the type of the one it replaces.
+fn parse_like(old: &Value, text: &str) -> Result<Value> {
+    Ok(match old {
+        Value::Integer(_) => Value::Integer(text.parse().context("not a whole number")?),
+        Value::Array(_) => text
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .into(),
+        _ => text.into(),
+    })
+}
+
+fn path<'de, D: Deserializer<'de>>(d: D) -> Result<Option<PathBuf>, D::Error> {
+    let p = PathBuf::deserialize(d)?;
+    Ok((p != Path::new("")).then_some(p))
+}
+
+fn bytes<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    let text = String::deserialize(d)?;
+    text.parse::<bytesize::ByteSize>()
+        .map(|b| b.as_u64())
+        .map_err(|_| D::Error::custom(format!("{text:?} is not a size, like \"20 MiB\"")))
+}
+
+fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
+    let text = String::deserialize(d)?;
+    humantime::parse_duration(&text)
+        .map_err(|_| D::Error::custom(format!("{text:?} is not a duration, like \"30 days\"")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sources(file: &str, set: &[(&str, &str)]) -> Sources {
+        let path = std::env::temp_dir().join(format!(
+            "hearth-config-{}-{}.toml",
+            std::process::id(),
+            hearth_crypto::identity_to_string(&hearth_crypto::prims::random())
+        ));
+        std::fs::write(&path, file).unwrap();
+        Sources {
+            file: Some(path),
+            set: set
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+
+    fn read(file: &str, env: &[(&str, &str)], set: &[(&str, &str)]) -> Result<Config> {
+        let s = sources(file, set);
+        let r = s.read(|k| Some(env.iter().find(|(n, _)| *n == k)?.1.to_string()));
+        std::fs::remove_file(s.file.unwrap()).unwrap();
+        Ok(r?.1)
+    }
+
+    fn error(file: &str, env: &[(&str, &str)], set: &[(&str, &str)]) -> String {
+        format!("{:#}", read(file, env, set).unwrap_err())
+    }
+
+    #[test]
+    fn the_defaults_are_the_documented_ones() {
+        let (settings, c) = Sources::default().read(|_| None).unwrap();
+        assert_eq!(settings, DEFAULTS.parse().unwrap());
+        assert_eq!(
+            c,
+            Config {
+                listen: "0.0.0.0:7443".parse().unwrap(),
+                data: Some("hearth-server-data".into()),
+                connections: Connections {
+                    max: 50_000,
+                    per_ip: 32
+                },
+                files: Files {
+                    max_size: hearth_crypto::file::MAX_FILE,
+                    storage: 10 << 30,
+                    keep: Duration::from_secs(30 * 86_400),
+                    daily_upload: 1 << 30,
+                },
+                browsers: Browsers::default(),
+                log: Log {
+                    level: "info".into(),
+                    format: LogFormat::Text
+                },
+            }
+        );
+        assert_eq!(Config::default(), Config { data: None, ..c });
+        assert!(Config::default().files.max_blob() <= hearth_proto::MAX_BLOB);
+    }
+
+    #[test]
+    fn each_source_wins_over_the_one_before() {
+        let file = "data = \"\"\n[connections]\nmax = 1\nper_ip = 1\n[files]\nkeep = \"1 day\"";
+        let env = [
+            ("HEARTH_CONNECTIONS_MAX", "2"),
+            ("HEARTH_CONNECTIONS_PER_IP", "2"),
+            ("HEARTH_BROWSERS_HOSTS", "a.example, b.example"),
+            ("HEARTH_PORT", "tcp://10.0.0.1:7443"),
+        ];
+        let set = [("connections.per_ip", "3"), ("listen", "[::1]:1")];
+        let c = read(file, &env, &set).unwrap();
+        assert_eq!(c.data, None);
+        assert_eq!(c.files.keep, Duration::from_secs(86_400));
+        assert_eq!(c.files.storage, 10 << 30, "left out: the default");
+        assert_eq!((c.connections.max, c.connections.per_ip), (2, 3));
+        assert_eq!(c.browsers.hosts, ["a.example", "b.example"]);
+        assert_eq!(c.listen, "[::1]:1".parse().unwrap());
+    }
+
+    #[test]
+    fn mistakes_are_named() {
+        for (file, says) in [
+            (
+                "[files]\nmax = 1",
+                "unknown setting `files.max`, not one of: ",
+            ),
+            ("file = 1", "unknown setting `file`"),
+            ("files = 1", "`files` is a section"),
+            ("listen", "TOML parse error at line 1"),
+            ("listen = 7443", "listen"),
+            ("[files]\nstorage = \"10 GX\"", "\"10 GX\" is not a size"),
+            ("[files]\nkeep = \"30\"", "\"30\" is not a duration"),
+            ("[files]\nmax_size = \"101 MiB\"", "above 100 MiB"),
+            ("[log]\nlevel = \"a=b=c\"", "log.level = \"a=b=c\""),
+            ("[log]\nformat = \"xml\"", "unknown variant `xml`"),
+            ("[browsers]\nkey = \"k\"", "go together"),
+            (
+                "[browsers]\nkey = \"k\"\ncertificate = \"c\"",
+                "browsers.hosts",
+            ),
+        ] {
+            let e = error(file, &[], &[]);
+            assert!(e.contains(says), "{file:?} says {e:?}");
+        }
+        let e = error("", &[("HEARTH_CONNECTIONS_MAX", "many")], &[]);
+        assert_eq!(
+            e,
+            "HEARTH_CONNECTIONS_MAX: not a whole number: invalid digit found in string"
+        );
+        for (key, says) in [
+            ("nothing", "--set nothing: unknown setting `nothing`"),
+            ("files", "`files` is a section, name one"),
+            ("files.x", "unknown setting `files.x`"),
+            ("listen.x", "`listen` is not a section"),
+        ] {
+            let e = error("", &[], &[(key, "1")]);
+            assert!(e.contains(says), "{key} says {e:?}");
+        }
+        let missing = Sources {
+            file: Some("/nonexistent/relay.toml".into()),
+            set: vec![],
+        };
+        let e = format!("{:#}", missing.read(|_| None).unwrap_err());
+        assert!(e.contains("/nonexistent/relay.toml"), "{e}");
+    }
+}

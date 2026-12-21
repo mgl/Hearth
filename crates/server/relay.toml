@@ -1,0 +1,50 @@
+# Hearth relay configuration, with the default of every setting.
+#
+# Keep only what you change, and start the relay with `--config relay.toml`.
+# A setting can also come from the environment (HEARTH_FILES_MAX_SIZE for
+# max_size in [files]), which wins over the file, and from the command line
+# (--set files.max_size="20 MiB"), which wins over both.
+# `hearth-server config` checks the result and prints it.
+#
+# The relay reads the file again when it changes. Everything applies at once,
+# without closing a connection, except `listen`, `data` and `log.format`,
+# which need a restart.
+
+# Address and port, over UDP (QUIC) and TCP (networks that block UDP).
+listen = "0.0.0.0:7443"
+
+# Folder of the relay's identity, the messages waiting for their recipients
+# and the files. Keep it: apps refuse a relay whose identity changed.
+# Empty: nothing is written to disk, and all is lost when the relay stops.
+data = "hearth-server-data"
+
+[connections]
+# Open at once, all clients together.
+max = 50_000
+# Open at once from one IP address.
+per_ip = 32
+
+[files]
+# Largest file, at most 100 MiB.
+max_size = "100 MiB"
+# Disk space for all files.
+storage = "10 GiB"
+# How long a file waits for its recipients.
+keep = "30 days"
+# What one person may upload per day.
+daily_upload = "1 GiB"
+
+[browsers]
+# A certificate that browsers trust (PEM), for example from Let's Encrypt, its
+# private key, and the host names browsers use to reach the relay. A renewed
+# certificate is picked up by itself. Empty: the relay makes its own
+# short-lived certificates, which browsers must be given the hashes of.
+certificate = ""
+key = ""
+hosts = []
+
+[log]
+# error, warn, info, debug or trace; or per module: "info,quinn=warn".
+level = "info"
+# "text", or "json" for log collectors.
+format = "text"
