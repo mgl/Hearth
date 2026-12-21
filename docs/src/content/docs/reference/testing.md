@@ -155,8 +155,8 @@ adaptation picks, and the callee plays it through the real jitter buffer.
 | Scenario | Without adaptation | With adaptation |
 |---|---|---|
 | Clean link | p95 15 ms | p95 15 ms, ramps up to 48 kb/s |
-| 5 % random loss | 94 % delivered, 5.4 % concealed | 94.1 % delivered, 6.1 % concealed |
-| 15 % loss in bursts | 11 % concealed | 10.9 % concealed, 45 frames rebuilt by DRED |
+| 5 % random loss | 94.2 % delivered, 0.7 % concealed | 94.2 % delivered, 1.7 % concealed (no DRED while the bitrate ramps up) |
+| 15 % loss in bursts | 9.1 % concealed | 7.9 % concealed, 52 frames rebuilt by DRED |
 | Uplink 64 kb/s | 85 % delivered, 1.7 s | 100 % delivered, p50 81 ms, p95 186 ms once settled |
 | Uplink 32 kb/s | 43 % delivered, 2.1 s | 100 % delivered, p50 107 ms, p95 202 ms once settled |
 | Uplink 1 Mb/s, then 40 kb/s | 70 % delivered, 2.1 s | 100 % delivered, p95 93 ms once settled |
