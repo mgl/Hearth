@@ -91,6 +91,8 @@ A client that starts and stops must give back everything it took.
   port: once `shutdown` returns, its UDP and TCP sockets are closed and so
   are its connections. `tcp_fallback.rs` checks that clients over TLS/TCP
   learn of the shutdown at once.
+- `crates/client/tests/weak_network.rs` also checks, in a normal test, that
+  a caller learns from the relay what the callee loses on its downlink.
 
 ## Regression
 

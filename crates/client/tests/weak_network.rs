@@ -310,74 +310,116 @@ fn fixed_rate() -> bool {
     std::env::var_os("HEARTH_FIXED_RATE").is_some()
 }
 
-/// Run one 1:1 call over the emulated uplink `up` (changed at the given
-/// times) and report what the callee got.
-async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>) -> Report {
-    let server = hearth_server::start(hearth_server::Config {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        ..Default::default()
-    })
-    .await
-    .unwrap();
-    let up = Arc::new(Mutex::new(schedule[0].1));
-    let down = Arc::new(Mutex::new(Path {
-        delay_ms: schedule[0].1.delay_ms,
-        ..CLEAN
-    }));
-    let up_bytes = Arc::new(AtomicU64::new(0));
-    let via = emulator(server.addr, up.clone(), down, up_bytes.clone()).await;
-    let (a, da) = client(&via.to_string());
-    let b_via = match callee_down {
-        Some(p) => {
-            let up = Arc::new(Mutex::new(Path {
-                delay_ms: p.delay_ms,
-                ..CLEAN
-            }));
-            emulator(server.addr, up, Arc::new(Mutex::new(p)), Arc::default()).await
+/// A 1:1 call through the emulator, set up and ready for media.
+struct Call {
+    _server: hearth_server::ServerHandle,
+    a: ClientHandle,
+    b: ClientHandle,
+    dirs: [PathBuf; 2],
+    /// The caller's uplink, which a scenario may change during the call.
+    up: Arc<Mutex<Path>>,
+    /// Bytes the caller sent on the wire.
+    up_bytes: Arc<AtomicU64>,
+    /// Seconds until both clients were connected.
+    connect_s: f64,
+}
+
+impl Call {
+    /// The caller on `caller_up`, the callee behind `callee_down` (clean
+    /// otherwise).
+    async fn start(caller_up: Path, callee_down: Option<Path>) -> Self {
+        let server = hearth_server::start(hearth_server::Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let up = Arc::new(Mutex::new(caller_up));
+        let down = Arc::new(Mutex::new(Path {
+            delay_ms: caller_up.delay_ms,
+            ..CLEAN
+        }));
+        let up_bytes = Arc::new(AtomicU64::new(0));
+        let via = emulator(server.addr, up.clone(), down, up_bytes.clone()).await;
+        let (a, da) = client(&via.to_string());
+        let b_via = match callee_down {
+            Some(p) => {
+                let up = Arc::new(Mutex::new(Path {
+                    delay_ms: p.delay_ms,
+                    ..CLEAN
+                }));
+                emulator(server.addr, up, Arc::new(Mutex::new(p)), Arc::default()).await
+            }
+            None => server.addr,
+        };
+        let (b, db) = client(&b_via.to_string());
+        let connecting = Instant::now();
+        for h in [&a, &b] {
+            wait(h, "connection", |e| {
+                matches!(e, Event::Connection(ConnState::Connected { .. })).then_some(())
+            })
+            .await;
         }
-        None => server.addr,
-    };
-    let (b, db) = client(&b_via.to_string());
-    let connecting = Instant::now();
-    for h in [&a, &b] {
-        wait(h, "connection", |e| {
-            matches!(e, Event::Connection(ConnState::Connected { .. })).then_some(())
+        let connect_s = connecting.elapsed().as_secs_f64();
+        a.send(Command::AddContact {
+            id: b.me,
+            name: "B".into(),
+        });
+        b.send(Command::AddContact {
+            id: a.me,
+            name: "A".into(),
+        });
+        a.send(Command::SendText {
+            conv: ConvId::Direct(b.me),
+            channel: None,
+            body: "hello".into(),
+        });
+        wait(&b, "text", |e| {
+            matches!(e, Event::Message(m) if !m.outgoing).then_some(())
         })
         .await;
-    }
-    let connect_s = connecting.elapsed().as_secs_f64();
-    a.send(Command::AddContact {
-        id: b.me,
-        name: "B".into(),
-    });
-    b.send(Command::AddContact {
-        id: a.me,
-        name: "A".into(),
-    });
-    a.send(Command::SendText {
-        conv: ConvId::Direct(b.me),
-        channel: None,
-        body: "hello".into(),
-    });
-    wait(&b, "text", |e| {
-        matches!(e, Event::Message(m) if !m.outgoing).then_some(())
-    })
-    .await;
-    a.send(Command::StartCall(b.me));
-    let room = wait(&b, "incoming call", |e| match e {
-        Event::IncomingCall { room, .. } => Some(*room),
-        _ => None,
-    })
-    .await;
-    b.send(Command::AcceptCall(room));
-    for (h, peer) in [(&a, b.me), (&b, a.me)] {
-        wait(h, "call", |e| match e {
-            Event::Call(Some(c)) if c.participants.contains(&peer) => Some(()),
+        a.send(Command::StartCall(b.me));
+        let room = wait(&b, "incoming call", |e| match e {
+            Event::IncomingCall { room, .. } => Some(*room),
             _ => None,
         })
         .await;
+        b.send(Command::AcceptCall(room));
+        for (h, peer) in [(&a, b.me), (&b, a.me)] {
+            wait(h, "call", |e| match e {
+                Event::Call(Some(c)) if c.participants.contains(&peer) => Some(()),
+                _ => None,
+            })
+            .await;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await; // key switch-over
+        Self {
+            _server: server,
+            a,
+            b,
+            dirs: [da, db],
+            up,
+            up_bytes,
+            connect_s,
+        }
     }
-    tokio::time::sleep(Duration::from_millis(500)).await; // key switch-over
+
+    fn close(self) {
+        self.a.send(Command::Shutdown);
+        self.b.send(Command::Shutdown);
+        for d in self.dirs {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+}
+
+/// Run one 1:1 call over the emulated uplink `up` (changed at the given
+/// times) and report what the callee got.
+async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>) -> Report {
+    let call = Call::start(schedule[0].1, callee_down).await;
+    let Call {
+        a, b, up, up_bytes, ..
+    } = &call;
 
     let start = Instant::now();
     let wire_start = up_bytes.load(Ordering::Relaxed);
@@ -459,7 +501,7 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         fec: mixer.recovered.fec,
         dred: mixer.recovered.dred,
         concealed: mixer.recovered.concealed,
-        connect_s,
+        connect_s: call.connect_s,
         ..Default::default()
     };
     for (s, a) in sent_at.iter().zip(&arrived) {
@@ -491,10 +533,7 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         r.concealed_pct(),
         r.connect_s
     );
-    a.send(Command::Shutdown);
-    b.send(Command::Shutdown);
-    let _ = std::fs::remove_dir_all(da);
-    let _ = std::fs::remove_dir_all(db);
+    call.close();
     r
 }
 
@@ -631,6 +670,30 @@ async fn voice_over_weak_networks() {
             assert!(r.pct_from(8.0, 0.95) < 400.0, "{n}: {r:?}");
         }
     }
+}
+
+/// The caller cannot see what the callee loses on its downlink: the relay
+/// measures it and tells the caller, whose encoder adds redundancy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_caller_learns_the_callees_downlink_loss() {
+    let lossy = Path { loss: 0.3, ..CLEAN };
+    let call = Call::start(CLEAN, Some(lossy)).await;
+    assert_eq!(call.a.media_tuning().2, 0);
+    // media to the callee, 50 packets a second, until the caller's encoder
+    // expects the loss (about 30 %, averaged)
+    let deadline = Instant::now() + Duration::from_secs(20);
+    for n in 0u32.. {
+        if call.a.media_tuning().2 >= 10 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the caller never learnt the loss"
+        );
+        call.a.send_raw_media_packet(&n.to_le_bytes(), 1);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    call.close();
 }
 
 /// A 2G-class uplink: narrow, slow, with a deep buffer.

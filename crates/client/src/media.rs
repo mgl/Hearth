@@ -257,9 +257,13 @@ mod tests {
     fn the_encoder_covers_the_worst_known_loss() {
         let m = MediaShared::default();
         let loss = |m: &MediaShared| m.tuning().loss_pct;
-        // our own path's loss
-        m.apply_budgets(60_000, 5);
-        assert_eq!(loss(&m), 5);
+        // our own path's loss, with the settings for our uplink's budget
+        m.apply_budgets(20_000, 5);
+        let t = crate::congestion::Tuning::for_budget(20_000, 5);
+        assert!(t.frames > 1);
+        // (the bitrate is kept in steps of 100 b/s)
+        let bitrate = t.bitrate / 100 * 100;
+        assert_eq!(m.tuning(), crate::congestion::Tuning { bitrate, ..t });
         // the others lose more on their downlinks: that counts, with the cap
         m.set_rate_cap(40_000, 12);
         assert_eq!((m.rate_cap(), loss(&m)), (Some(40_000), 12));
