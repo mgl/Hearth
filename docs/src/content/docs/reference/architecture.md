@@ -133,7 +133,9 @@ clients, and at most 32 members.
   120 ms packets below a few tens of kb/s to save header overhead. Each
   member also measures its downlink from the relay's timestamps and reports
   it (`DownlinkBudget`). The relay then caps the senders (`RateCap`), so a
-  listener on a slow link is protected too. Details in [Voice](../voice/).
+  listener on a slow link is protected too. With the cap, the relay sends
+  the worst loss it measures on the listeners' downlinks, and the senders
+  add redundancy to match. Details in [Voice](../voice/).
 
 ## Relay
 

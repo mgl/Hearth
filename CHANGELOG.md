@@ -15,6 +15,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Calls: the first DTX packet of each pause is sent, and receivers stop on
   it instead of concealing for 250 ms after every sentence. A frame played
   while waiting for a late packet no longer counts as lost.
+- Calls: the relay measures the packet loss on each member's downlink and
+  sends the worst one to the senders, which add redundancy (FEC and DRED) to
+  match. A listener on a lossy link hears as well as if the loss were on the
+  speaker's side: in the bench, 10 % of the audio concealed instead of 16 %
+  at 30 % loss on the listener's downlink.
 - Desktop: the relay is chosen in the app, on first launch and in the
   settings, and saved in the profile; it can be changed without restarting.
   An address on the command line or in `HEARTH_SERVER` replaces the saved
@@ -33,6 +38,14 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A passphrase for the profile, set, changed or removed in the settings
+  (Settings → Set a passphrase…), on the desktop and in the browser. Hearth
+  then asks for it at each start, and the key of the state is derived from
+  it instead of stored beside it. `HEARTH_PASSPHRASE` still gives it on the
+  desktop.
+- Groups: the admin can hand the role to another member (**Make admin** in
+  the member list), and an admin who leaves hands it to the next member,
+  with a new group secret, instead of leaving a group nobody can change.
 - Desktop: the TLS/TCP fallback goes through the HTTP proxy that
   `HTTPS_PROXY`, `ALL_PROXY` or the Windows and macOS settings name
   (`CONNECT`, with basic authentication; `NO_PROXY` and the system's

@@ -272,10 +272,13 @@ pub enum ServerMsg {
     /// Most the other members of `room` can currently receive from us, in
     /// b/s on the wire (see [`rate`]): the lowest of their
     /// [`ClientMsg::DownlinkBudget`]s, shared among the members talking to
-    /// each. [`rate::MAX_WIRE`] lifts the cap.
+    /// each. [`rate::MAX_WIRE`] lifts the cap. `loss_pct` is the worst
+    /// packet loss the relay measures on their downlinks, for the sender
+    /// to size its redundancy: it cannot see that loss otherwise.
     RateCap {
         room: RoomId,
         bps: u32,
+        loss_pct: u8,
     },
     BlobCreated {
         req: u32,

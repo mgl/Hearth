@@ -131,8 +131,8 @@ thread.
 ## Known limits
 
 - Only recent Chromium-based browsers are supported and tested.
-- Profiles in the browser are not protected by a passphrase yet: anyone with
-  access to the browser profile can open them.
+- Without a passphrase (Settings), anyone with access to the browser profile
+  can open the Hearth profile it stores.
 - With pinned certificates, no TCP fallback: if UDP is blocked, the browser
   cannot reach the relay. With a CA certificate it falls back to a
   WebSocket, where voice waits behind lost TCP segments.

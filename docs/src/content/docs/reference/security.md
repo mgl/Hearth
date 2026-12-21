@@ -18,7 +18,9 @@ impersonate users.
   distributed over the 1:1 sessions. Keys rotate whenever someone leaves or is
   removed: a removed member reads nothing afterwards (checked by the end-to-end
   test). A newcomer cannot read the past. Only the administrator changes the
-  group, with a versioned state that prevents rollbacks.
+  group, with a versioned state that prevents rollbacks. The administrator
+  can name another member administrator, and does so on leaving; members
+  take a new administrator only from the one they know.
 - **Calls**: each participant has its own media key per epoch, sent end to end
   only to the participants entitled to it (the contact, or the group's
   members). A malicious relay therefore cannot slip in a listener. Keys rotate
@@ -83,12 +85,17 @@ What the relay can still see:
 
 ## At rest
 
-- **Desktop**: the client state is encrypted with AES-256-GCM, under a key
-  derived from a passphrase with Argon2id (`HEARTH_PASSPHRASE`) or, without
-  one, from a local key file. Writes are atomic (fsync then rename). An
-  exclusive lock stops two instances from making the ratchets diverge.
-- **Browser**: IndexedDB (one transaction per save) and a Web Locks lock that
-  refuses a second tab on the same profile.
+- The client state is encrypted with AES-256-GCM, under a key derived with
+  Argon2id (64 MiB, 3 passes) from a passphrase the app asks for at start,
+  or, without one, under a random key stored beside the state. A
+  passphrase can be set, changed or removed in the settings: the state is
+  sealed again under the new key, and the stored key is written before the
+  state it opens and deleted after a passphrase replaces it, so the state
+  always opens whenever the save stops.
+- **Desktop**: writes are atomic (fsync then rename). An exclusive lock
+  stops two instances from making the ratchets diverge.
+- **Browser**: IndexedDB (state and key in one transaction per save) and a
+  Web Locks lock that refuses a second tab on the same profile.
 
 ## Verification
 
@@ -113,10 +120,9 @@ address or per-user message size is ever an attribute.
   learns a blob id can download the ciphertext, but not open it without the
   key. Blobs expire after the relay's retention period (30 days by default).
 - One identity is one device (no multi-device).
-- A group's administrator role cannot be transferred.
 - The cryptography has not been independently audited.
-- Browser: there is no passphrase prompt; the key of the state is stored in the
-  same origin as the state.
+- Without a passphrase, the key of the state is stored beside it: whoever
+  can read the profile folder or the browser's storage can open it.
 - The desktop audio path (microphone and speakers through cpal) has not been
   exercised with real hardware in development, which has no sound card.
   Device selection was checked against PipeWire with virtual nodes. The

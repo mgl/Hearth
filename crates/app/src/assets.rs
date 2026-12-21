@@ -17,6 +17,7 @@ gpui_kit_assets::icon_assets!(
         CircleAlert,
         Clock,
         Copy,
+        Crown,
         Download,
         FileImage,
         FileText,
