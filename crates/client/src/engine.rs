@@ -237,10 +237,10 @@ impl Engine {
         mut internal_rx: mpsc::UnboundedReceiver<Internal>,
     ) {
         self.emit(Event::Ready(Box::new(self.snapshot())));
-        transfer::disk::prune(
+        rt::spawn(transfer::disk::prune(
             self.files_dir.clone(),
             self.st.files.values().map(|f| f.blob).collect(),
-        );
+        ));
         let mut flush = rt::Interval::new(Duration::from_millis(150));
         let mut maint = rt::Interval::new(Duration::from_secs(15));
         loop {

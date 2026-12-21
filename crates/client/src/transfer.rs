@@ -557,10 +557,10 @@ pub mod disk {
 
     /// Delete cached files no message refers to any more, then the oldest
     /// ones beyond [`DISK_CACHE`].
-    pub fn prune(dir: Option<PathBuf>, keep: std::collections::HashSet<BlobId>) {
+    pub async fn prune(dir: Option<PathBuf>, keep: std::collections::HashSet<BlobId>) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(dir) = dir {
-            tokio::task::spawn_blocking(move || {
+            let _ = tokio::task::spawn_blocking(move || {
                 let Ok(rd) = std::fs::read_dir(&dir) else {
                     return;
                 };
@@ -583,7 +583,8 @@ pub mod disk {
                         let _ = std::fs::remove_file(p);
                     }
                 }
-            });
+            })
+            .await;
         }
         #[cfg(target_arch = "wasm32")]
         let _ = (dir, keep);
@@ -610,6 +611,42 @@ mod tests {
             sniff("noext", b"hello"),
             ("application/octet-stream".into(), None)
         );
+        // an image without a width or a height has no dimensions
+        let mut flat = png;
+        flat[19] = 0;
+        assert_eq!(sniff("x", &flat), ("image/png".into(), None));
+        let mut thin = png;
+        thin[23] = 0;
+        assert_eq!(sniff("x", &thin), ("image/png".into(), None));
+        let gif = *b"GIF89a\x05\x00\x04\x00\x00\x00\x00";
+        assert_eq!(sniff("x", &gif), ("image/gif".into(), Some((5, 4))));
+        let mut bmp = [0u8; 30];
+        bmp[..2].copy_from_slice(b"BM");
+        bmp[14] = 40; // BITMAPINFOHEADER
+        bmp[18] = 7;
+        bmp[22] = 6;
+        assert_eq!(sniff("x", &bmp), ("image/bmp".into(), Some((7, 6))));
+        let mut jpeg = [0u8; 16];
+        jpeg[..4].copy_from_slice(&[0xff, 0xd8, 0xff, 0xe0]);
+        assert_eq!(sniff("x", &jpeg).0, "image/jpeg");
+        let webp = *b"RIFF\x00\x00\x00\x00WEBPVP8 ";
+        assert_eq!(sniff("x", &webp).0, "image/webp");
+        for (name, mime) in [
+            ("a.txt", "text/plain"),
+            ("a.log", "text/plain"),
+            ("a.md", "text/plain"),
+            ("a.zip", "application/zip"),
+            ("a.json", "application/json"),
+            ("a.mp3", "audio/mpeg"),
+            ("a.ogg", "audio/ogg"),
+            ("a.opus", "audio/ogg"),
+            ("a.wav", "audio/wav"),
+            ("a.mp4", "video/mp4"),
+            ("a.webm", "video/webm"),
+            ("a.svg", "image/svg+xml"),
+        ] {
+            assert_eq!(sniff(name, b"data").0, mime, "{name}");
+        }
     }
 
     #[test]
@@ -621,6 +658,20 @@ mod tests {
         assert_eq!(clean_name("cod\u{202e}gpj.exe"), "codgpj.exe");
         assert_eq!(clean_name("///"), "file");
         assert_eq!(clean_name(&"x".repeat(500)).len(), 120);
+    }
+
+    #[test]
+    fn the_largest_file_is_accepted() {
+        let f = FileRef {
+            blob: [1; 16],
+            key: [2; 32],
+            size: hearth_crypto::file::MAX_FILE,
+            name: "big.bin".into(),
+            mime: "application/octet-stream".into(),
+            dims: None,
+            duration_ms: None,
+        };
+        assert!(accept(f).is_some());
     }
 
     #[test]
@@ -694,6 +745,307 @@ mod tests {
         c.put([5; 16], Arc::new(vec![0u8; MEMORY_CACHE / 2 + 1]));
         assert!(c.get(&[5; 16]).is_none());
         assert!(c.bytes <= MEMORY_CACHE);
+    }
+
+    #[test]
+    fn memory_cache_fills_to_the_byte_and_counts_what_it_evicts() {
+        let mut c = MemoryCache::default();
+        let half = Arc::new(vec![0u8; MEMORY_CACHE / 2]);
+        c.put([1; 16], half.clone());
+        c.put([2; 16], half.clone());
+        assert_eq!(c.bytes, MEMORY_CACHE, "two halves fit exactly");
+        assert!(c.get(&[1; 16]).is_some() && c.get(&[2; 16]).is_some());
+        c.put([3; 16], Arc::new(vec![0u8; 10]));
+        assert!(c.get(&[1; 16]).is_none(), "the oldest went");
+        assert_eq!(c.bytes, MEMORY_CACHE / 2 + 10);
+        // already there: neither counted twice nor reordered
+        c.put([3; 16], Arc::new(vec![0u8; 10]));
+        assert_eq!(c.bytes, MEMORY_CACHE / 2 + 10);
+    }
+
+    fn progress() -> (Progress, async_channel::Receiver<Event>) {
+        let (tx, rx) = async_channel::unbounded();
+        let p = Progress {
+            events: tx,
+            conv: ConvId::Direct([3; 32]),
+            id: [9; 16],
+            total: 100,
+            last: None,
+        };
+        (p, rx)
+    }
+
+    fn reported(rx: &async_channel::Receiver<Event>) -> Vec<u64> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|e| match e {
+                Event::Transfer {
+                    done, total: 100, ..
+                } => done,
+                e => panic!("{e:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn progress_is_reported_now_and_then_and_always_at_the_end() {
+        let (mut p, rx) = progress();
+        p.report(10);
+        p.report(20);
+        p.report(100);
+        assert_eq!(reported(&rx), vec![10, 100]);
+        p.last = Some(Instant::now() - PROGRESS_EVERY - Duration::from_millis(1));
+        p.report(30);
+        assert_eq!(reported(&rx), vec![30], "once the interval has passed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retries_wait_longer_each_time_and_give_up_when_stuck() {
+        let mut b = Backoff::new();
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            let t = tokio::time::Instant::now();
+            b.wait().await.unwrap();
+            waits.push(t.elapsed().as_millis());
+        }
+        assert_eq!(waits, [500, 1000, 2000, 4000, 8000, 10_000, 10_000]);
+        b.moved();
+        let t = tokio::time::Instant::now();
+        b.wait().await.unwrap();
+        assert_eq!(t.elapsed().as_millis(), 500, "progress starts over");
+        b.progress = Instant::now() - GIVE_UP - Duration::from_secs(1);
+        assert!(b.wait().await.is_err());
+    }
+
+    /// A relay's blob store, in memory, with failures on demand.
+    #[derive(Default)]
+    struct Relay {
+        blobs: std::collections::HashMap<BlobId, Vec<Vec<u8>>>,
+        created: u8,
+        /// Answers to the next creations, before one succeeds.
+        create_errors: VecDeque<ErrorCode>,
+        /// The answer to the upload of this chunk, once (`NotFound` also
+        /// forgets the blob, like a relay restarting without its data).
+        put_error: Option<(u32, ErrorCode)>,
+        get_error: Option<ErrorCode>,
+        /// Most requests in flight at once.
+        window: usize,
+        /// Chunks asked for that the blob does not have.
+        beyond: usize,
+    }
+
+    impl Relay {
+        fn answer(&mut self, m: ClientMsg) -> (u32, ServerMsg) {
+            let error = |req, code| (req, ServerMsg::Error { req, code });
+            match m {
+                ClientMsg::BlobCreate { req, .. } => match self.create_errors.pop_front() {
+                    Some(code) => error(req, code),
+                    None => {
+                        self.created += 1;
+                        let blob = [self.created; 16];
+                        self.blobs.insert(blob, Vec::new());
+                        (req, ServerMsg::BlobCreated { req, blob })
+                    }
+                },
+                ClientMsg::BlobPut {
+                    req,
+                    blob,
+                    index,
+                    data,
+                } => {
+                    if let Some((i, code)) = self.put_error
+                        && i == index
+                    {
+                        self.put_error = None;
+                        if code == ErrorCode::NotFound {
+                            self.blobs.remove(&blob);
+                        }
+                        return error(req, code);
+                    }
+                    let Some(chunks) = self.blobs.get_mut(&blob) else {
+                        return error(req, ErrorCode::NotFound);
+                    };
+                    let i = index as usize;
+                    if chunks.len() <= i {
+                        chunks.resize(i + 1, Vec::new());
+                    }
+                    chunks[i] = data;
+                    (req, ServerMsg::BlobStored { req })
+                }
+                ClientMsg::BlobGet { req, blob, index } => {
+                    if let Some(code) = self.get_error.take() {
+                        return error(req, code);
+                    }
+                    match self.blobs.get(&blob).and_then(|c| c.get(index as usize)) {
+                        Some(data) => (
+                            req,
+                            ServerMsg::BlobData {
+                                req,
+                                data: data.clone(),
+                            },
+                        ),
+                        None => {
+                            self.beyond += 1;
+                            error(req, ErrorCode::NotFound)
+                        }
+                    }
+                }
+                m => panic!("unexpected {m:?}"),
+            }
+        }
+    }
+
+    type Shared = Arc<std::sync::Mutex<Relay>>;
+
+    fn relay(r: Relay) -> (Arc<Net>, Shared) {
+        let (net, mut rx) = Net::fake();
+        let (net, r) = (Arc::new(net), Arc::new(std::sync::Mutex::new(r)));
+        let (n, relay) = (net.clone(), r.clone());
+        tokio::spawn(async move {
+            while let Some(m) = rx.recv().await {
+                let mut r = relay.lock().unwrap();
+                r.window = r.window.max(n.in_flight());
+                let (req, reply) = r.answer(m);
+                n.answer(req, reply);
+            }
+        });
+        (net, r)
+    }
+
+    const KEY: [u8; 32] = [7; 32];
+    /// Twice the window's worth of chunks, and a bit.
+    const SIZE: usize = 2 * WINDOW * hearth_proto::BLOB_CHUNK + 1000;
+
+    async fn send(net: &Net) -> (Result<BlobId, String>, Vec<u64>) {
+        let (mut p, rx) = progress();
+        p.total = SIZE as u64;
+        let r = upload(net, &KEY, &content(), &mut p).await;
+        let done = std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|e| match e {
+                Event::Transfer { done, .. } => done,
+                e => panic!("{e:?}"),
+            })
+            .collect();
+        (r, done)
+    }
+
+    async fn fetch(net: &Net, blob: BlobId) -> Result<Vec<u8>, String> {
+        let f = FileRef {
+            blob,
+            key: KEY,
+            size: SIZE as u64,
+            name: "f".into(),
+            mime: "application/octet-stream".into(),
+            dims: None,
+            duration_ms: None,
+        };
+        let (mut p, _rx) = progress();
+        download(net, &f, &mut p).await
+    }
+
+    fn content() -> Vec<u8> {
+        (0..SIZE).map(|i| (i % 251) as u8).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_go_up_and_down_a_window_at_a_time() {
+        let (net, r) = relay(Relay::default());
+        let (blob, done) = send(&net).await;
+        let blob = blob.unwrap();
+        assert_eq!(
+            done.last(),
+            Some(&(SIZE as u64)),
+            "progress ends at the size"
+        );
+        assert_eq!(fetch(&net, blob).await.unwrap(), content());
+        let r = r.lock().unwrap();
+        assert_eq!(r.window, WINDOW, "never more than a window in flight");
+        assert_eq!(r.beyond, 0, "no chunk past the end asked for");
+        assert_eq!(net.in_flight(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_the_relay_forgot_starts_over() {
+        let (net, r) = relay(Relay {
+            put_error: Some((WINDOW as u32 + 2, ErrorCode::NotFound)),
+            ..Default::default()
+        });
+        let blob = send(&net).await.0.unwrap();
+        assert_eq!(blob, [2; 16], "a second blob");
+        assert_eq!(fetch(&net, blob).await.unwrap(), content());
+        assert_eq!(r.lock().unwrap().beyond, 0);
+        assert_eq!(
+            net.in_flight(),
+            0,
+            "the first attempt's requests are forgotten"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn transient_refusals_are_retried_and_final_ones_reported() {
+        let (net, _) = relay(Relay {
+            create_errors: [ErrorCode::RateLimited, ErrorCode::Internal].into(),
+            put_error: Some((3, ErrorCode::RateLimited)),
+            ..Default::default()
+        });
+        let blob = send(&net).await.0.unwrap();
+        assert_eq!(fetch(&net, blob).await.unwrap(), content());
+        for (code, says) in [
+            (ErrorCode::TooLarge, "too large"),
+            (ErrorCode::QuotaExceeded, "full"),
+        ] {
+            let (net, _) = relay(Relay {
+                create_errors: [code].into(),
+                ..Default::default()
+            });
+            assert!(send(&net).await.0.unwrap_err().contains(says), "{code:?}");
+            let (net, _) = relay(Relay {
+                put_error: Some((1, code)),
+                ..Default::default()
+            });
+            assert!(send(&net).await.0.unwrap_err().contains(says), "{code:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_download_resumes_after_a_failure_and_stops_on_a_missing_file() {
+        let (net, r) = relay(Relay::default());
+        let blob = send(&net).await.0.unwrap();
+        r.lock().unwrap().get_error = Some(ErrorCode::RateLimited);
+        assert_eq!(fetch(&net, blob).await.unwrap(), content());
+        r.lock().unwrap().get_error = Some(ErrorCode::NotFound);
+        assert!(fetch(&net, blob).await.unwrap_err().contains("no longer"));
+        assert!(fetch(&net, [9; 16]).await.is_err());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn the_disk_cache_keeps_referenced_files_up_to_its_size() {
+        let dir = std::env::temp_dir().join(format!("hearth-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t0 = std::time::SystemTime::now();
+        // sparse files: sizes without the disk space
+        let file = |b: u8, gib: u64, age: u64| {
+            let f = std::fs::File::create(dir.join(disk_name(&[b; 16]))).unwrap();
+            f.set_len(gib << 30).unwrap();
+            f.set_modified(t0 - Duration::from_secs(age)).unwrap();
+        };
+        file(1, 1, 30); // oldest: over the limit
+        file(2, 1, 20);
+        file(3, 1, 10); // with 2, exactly the limit
+        file(4, 0, 0); // no message refers to it
+        let keep = [[1; 16], [2; 16], [3; 16]].into_iter().collect();
+        disk::prune(Some(dir.clone()), keep).await;
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, [disk_name(&[2; 16]), disk_name(&[3; 16])]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn disk_name(b: &BlobId) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
     }
 
     #[test]
