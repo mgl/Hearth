@@ -545,6 +545,8 @@ async fn voice_over_weak_networks() {
             vec![(0, CLEAN)],
             Some(bottleneck(32)),
         ),
+        // a 2G-class uplink: a call holds there in the lifeline mode
+        ("uplink 16 kb/s, 300 ms", vec![(0, narrow(16, 300))], None),
     ];
     // Beyond what the client is built for: measured for the study in
     // docs/reference/bad-networks.md, not gated.
@@ -584,6 +586,13 @@ async fn voice_over_weak_networks() {
     if let Some(r) = get("15% loss in bursts") {
         assert!(r.dred > 0, "{r:?}");
     }
+    // a 16 kb/s uplink: everything arrives, in under a second once settled
+    // in the lifeline mode (seconds of queue without it)
+    if let Some(r) = get("uplink 16 kb/s, 300 ms") {
+        assert!(r.delivery() > 95.0, "{r:?}");
+        assert!(r.pct_from(8.0, 0.95) < 1000.0, "{r:?}");
+        assert!(r.concealed_pct() < 20.0, "{r:?}");
+    }
     // a congested link, the caller's uplink or (through the relay's cap) the
     // callee's downlink, costs bitrate, not seconds of delay: once adapted,
     // latency is back near the path's own (2 s without adaptation)
@@ -600,6 +609,17 @@ async fn voice_over_weak_networks() {
     }
 }
 
+/// A 2G-class uplink: narrow, slow, with a deep buffer.
+fn narrow(kbps: u64, delay_ms: u64) -> Path {
+    Path {
+        delay_ms,
+        jitter_ms: 40,
+        rate_kbps: Some(kbps),
+        queue_ms: 3000,
+        ..CLEAN
+    }
+}
+
 /// Very bad networks on the caller's uplink: heavy random loss, long bursts,
 /// a 2G-class uplink, a geostationary satellite hop.
 fn harsh() -> Vec<Scenario> {
@@ -607,13 +627,6 @@ fn harsh() -> Vec<Scenario> {
         delay_ms: 80,
         jitter_ms: 60,
         loss,
-        ..CLEAN
-    };
-    let narrow = |kbps, delay_ms| Path {
-        delay_ms,
-        jitter_ms: 40,
-        rate_kbps: Some(kbps),
-        queue_ms: 3000,
         ..CLEAN
     };
     let bursts = Path {
@@ -634,11 +647,6 @@ fn harsh() -> Vec<Scenario> {
         (
             "2G: uplink 24 kb/s, 300 ms",
             vec![(0, narrow(24, 300))],
-            None,
-        ),
-        (
-            "2G: uplink 16 kb/s, 300 ms",
-            vec![(0, narrow(16, 300))],
             None,
         ),
         (

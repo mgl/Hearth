@@ -65,6 +65,18 @@
    "ref": 196.6,
    "max": 500
   },
+  "network/uplink 16 kb/s, 300 ms/delivered_pct": {
+   "ref": 100.0,
+   "min": 95
+  },
+  "network/uplink 16 kb/s, 300 ms/latency_p95_settled_ms": {
+   "ref": 538.1,
+   "max": 1000
+  },
+  "network/uplink 16 kb/s, 300 ms/concealed_pct": {
+   "ref": 8.9,
+   "max": 20
+  },
   "voice/encode/mean_us": {
    "ref": 249.6,
    "max": 1500
