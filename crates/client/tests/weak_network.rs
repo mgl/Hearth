@@ -249,6 +249,8 @@ struct Report {
     fec: u64,
     dred: u64,
     concealed: u64,
+    /// Seconds until both clients were connected to the relay.
+    connect_s: f64,
 }
 
 impl Report {
@@ -287,7 +289,7 @@ impl Report {
         format!(
             "\"{name}\":{{\"opus_kbps\":{},\"wire_kbps\":{},\"delivered_pct\":{},\
              \"latency_p50_ms\":{},\"latency_p95_ms\":{},\"latency_p95_settled_ms\":{},\
-             \"fec\":{},\"dred\":{},\"concealed_pct\":{}}}",
+             \"fec\":{},\"dred\":{},\"concealed_pct\":{},\"connect_s\":{}}}",
             num(self.kbps),
             num(self.wire_kbps),
             num(self.delivery()),
@@ -297,6 +299,7 @@ impl Report {
             self.fec,
             self.dred,
             num(self.concealed_pct()),
+            num(self.connect_s),
         )
     }
 }
@@ -335,12 +338,14 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         None => server.addr,
     };
     let (b, db) = client(&b_via.to_string());
+    let connecting = Instant::now();
     for h in [&a, &b] {
         wait(h, "connection", |e| {
             matches!(e, Event::Connection(ConnState::Connected { .. })).then_some(())
         })
         .await;
     }
+    let connect_s = connecting.elapsed().as_secs_f64();
     a.send(Command::AddContact {
         id: b.me,
         name: "B".into(),
@@ -454,6 +459,7 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         fec: mixer.recovered.fec,
         dred: mixer.recovered.dred,
         concealed: mixer.recovered.concealed,
+        connect_s,
         ..Default::default()
     };
     for (s, a) in sent_at.iter().zip(&arrived) {
@@ -469,7 +475,7 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         }
     }
     println!(
-        "{name:<30} opus {:>2.0} kb/s ({:>2}-{:>2}) {:>2}-{:>2} ms | wire {:>3.0} kb/s | delivered {:>5.1}% | latency p50 {:>5.0} p95 {:>5.0} (last 4 s {:>4.0}) ms | fec {:>3} dred {:>3} | concealed {:>4.1}%",
+        "{name:<30} opus {:>2.0} kb/s ({:>2}-{:>2}) {:>2}-{:>2} ms | wire {:>3.0} kb/s | delivered {:>5.1}% | latency p50 {:>5.0} p95 {:>5.0} (last 4 s {:>4.0}) ms | fec {:>3} dred {:>3} | concealed {:>4.1}% | connect {:>4.1} s",
         r.kbps,
         r.rate_range.0,
         r.rate_range.1,
@@ -482,7 +488,8 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         r.pct_from(SECONDS as f64 - 4.0, 0.95),
         r.fec,
         r.dred,
-        r.concealed_pct()
+        r.concealed_pct(),
+        r.connect_s
     );
     a.send(Command::Shutdown);
     b.send(Command::Shutdown);
@@ -655,5 +662,22 @@ fn harsh() -> Vec<Scenario> {
             None,
         ),
         ("satellite: 600 ms RTT, 2% loss", vec![(0, geo)], None),
+        // the callee's downlink: the relay forwards, the callee recovers
+        (
+            "callee downlink 30% loss",
+            vec![(0, CLEAN)],
+            Some(lossy(0.3)),
+        ),
+        (
+            "callee downlink 33% in bursts",
+            vec![(0, CLEAN)],
+            Some(bursts),
+        ),
+        // both ends on a bad link
+        (
+            "30% loss both ways",
+            vec![(0, lossy(0.3))],
+            Some(lossy(0.3)),
+        ),
     ]
 }

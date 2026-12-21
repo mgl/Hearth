@@ -78,8 +78,35 @@ What the numbers say:
 4. **Long delay alone is fine.** On a satellite path latency is the path's
    own; there is nothing to recover, only physics.
 
-Not measured yet: loss on the caller's downlink (lost ACKs and control
-frames), loss during the handshake, and the TCP fallback under loss.
+### Loss on the listener's side
+
+The bench also impairs the callee's downlink, the relay-to-listener hop
+(same run conditions, the caller's uplink clean):
+
+| Scenario | Delivered | Latency p95 | Concealed | Rebuilt by FEC / DRED | Connect |
+| --- | --- | --- | --- | --- | --- |
+| Caller uplink 30 % loss | 70.8 % | 140 ms | 10.9 % | 88 / 50 frames | 1.8 s |
+| Callee downlink 30 % loss | 70.1 % | 151 ms | 16.0 % | 86 / 28 frames | 1.5 s |
+| Caller uplink 33 % in bursts | 73.3 % | 140 ms | 12.2 % | 13 / 51 frames | 0.6 s |
+| Callee downlink 33 % in bursts | 70.7 % | 151 ms | 23.8 % | 6 / 11 frames | 9.4 s |
+| 30 % loss both ways | 49.8 % | 265 ms | 23.6 % | 86 / 123 frames | 1.5 s |
+
+The same loss leaves 1.5 times as much audio concealed when it hits the
+listener, and twice as much in bursts. The encoder sizes its redundancy from the loss it can see: the loss its
+transport measures on its own uplink, and the loss of the media it receives.
+Nothing tells it what its listeners lose on their downlinks, so with a clean
+uplink it announces the minimum expected loss to libopus, which then carries
+little Deep Redundancy: in bursts, a fifth of the DRED recoveries of the
+uplink case. Each receiver already measures its loss (it shows in the call
+quality indicator); it only needs to reach the senders.
+
+Connecting took under 2 s in these scenarios, except with loss in bursts on
+the downlink: 9.4 s, and 8.8 s in an earlier run, as a burst that swallows
+handshake packets costs retransmission timeouts. Connection times on narrow
+links vary from run to run (9 s and 18 s on the 16 kb/s uplink).
+
+Not measured yet: loss during the handshake on its own, and the TCP
+fallback under loss.
 
 ## Options
 
@@ -177,7 +204,8 @@ could offer it when the lifeline mode itself fails.
 ## Recommended plan
 
 1. Measure: add the missing scenarios (downlink loss, loss during the
-   handshake, TCP under loss) and per-frame recovery logging.
+   handshake, TCP under loss) and per-frame recovery logging. Downlink loss
+   is measured; the receivers' loss should be reported to the senders.
 2. Lifeline mode: 6 to 8 kb/s in 120 ms packets, so a call fits in 16 kb/s.
 3. Progress-based connection timeout, then trim the bytes sent while
    connecting.
