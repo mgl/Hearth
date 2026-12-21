@@ -63,7 +63,7 @@ impl Group {
     }
 
     /// Whether `state`, sent by `from`, may replace this group's: only from
-    /// the administrator, and only newer (no rollback).
+    /// the administrator, who may name another, and only newer (no rollback).
     pub fn accepts(&self, from: &IdentityKey, state: &GroupState) -> bool {
         self.state.admin == *from && state.version > self.state.version
     }
@@ -760,6 +760,10 @@ mod tests {
             "a member naming itself admin"
         );
         assert!(!gr.accepts(&member, &next(1, member)));
+        assert!(
+            gr.accepts(&admin, &next(2, member)),
+            "the admin hands the role over"
+        );
     }
 
     #[test]
