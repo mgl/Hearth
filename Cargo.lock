@@ -3141,6 +3141,8 @@ dependencies = [
  "hearth-proto",
  "hearth-server",
  "hearth-voice",
+ "http",
+ "hyper-util",
  "imagesize",
  "js-sys",
  "log",
