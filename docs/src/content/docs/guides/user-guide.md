@@ -94,6 +94,15 @@ inline. Transfers resume after a disconnection.
 To keep a file, click **Save**: the desktop app asks where, the browser puts
 it in your downloads.
 
+## Voice messages
+
+When typing is slow or a call will not hold, record a message: click the
+microphone right of the composer (desktop, outside a call), speak, then
+click **Send**, or the bin to drop it. A message lasts up to 10 minutes and
+is sent like a file, end-to-end encrypted, so it reaches a friend who is
+offline. Click **Play** on a voice message to hear it; the browser shows
+voice messages but does not play or record them yet.
+
 ## Groups and channels
 
 **Create a group**: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>, name it, and

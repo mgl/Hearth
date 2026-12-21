@@ -38,6 +38,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Voice messages (desktop): record one with the microphone button of the
+  composer and play it in the conversation. A message is a standard Ogg Opus
+  file of up to 10 minutes at 16 kb/s, recorded through the call's echo
+  cancellation and noise suppression, and sent like any file: end-to-end
+  encrypted and kept by the relay for an offline friend. The browser shows
+  them and will play and record them next.
 - Groups: the admin can hand the role to another member (**Make admin** in
   the member list), and an admin who leaves hands it to the next member,
   with a new group secret, instead of leaving a group nobody can change.

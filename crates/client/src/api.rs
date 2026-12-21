@@ -200,6 +200,31 @@ pub enum Command {
         data: Vec<u8>,
         caption: String,
     },
+    /// Record a voice message for a conversation (not during a call):
+    /// [`Event::Recording`] tells how long it is so far.
+    RecordVoice {
+        conv: ConvId,
+        channel: Option<String>,
+    },
+    /// Stop recording: send the message, or drop it.
+    StopRecording {
+        send: bool,
+    },
+    /// Send a recorded voice message (an Ogg Opus file from
+    /// `hearth_voice::note`).
+    SendVoice {
+        conv: ConvId,
+        channel: Option<String>,
+        data: Vec<u8>,
+        duration_ms: u32,
+    },
+    /// Play a voice message (downloading it first if needed):
+    /// [`Event::Playing`] follows it.
+    PlayVoice {
+        conv: ConvId,
+        id: MsgId,
+    },
+    StopVoice,
     /// The content of a message's file: answered by [`Event::File`], or
     /// [`Event::FileFailed`]; [`Event::Transfer`] while it downloads.
     FetchFile {
@@ -316,9 +341,16 @@ pub struct AttachmentView {
     pub size: u64,
     /// Width and height in pixels, for images.
     pub dims: Option<(u32, u32)>,
+    /// Length of a voice message.
+    pub duration_ms: Option<u32>,
 }
 
 impl AttachmentView {
+    /// A voice message, played in the conversation.
+    pub fn is_voice(&self) -> bool {
+        self.mime == "audio/ogg" && self.duration_ms.is_some()
+    }
+
     /// An image the UI can show inline.
     pub fn is_image(&self) -> bool {
         matches!(
@@ -473,6 +505,20 @@ pub struct Snapshot {
     pub history: Vec<(ConvId, Vec<MessageView>)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordingView {
+    pub conv: ConvId,
+    pub ms: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayingView {
+    pub conv: ConvId,
+    pub id: MsgId,
+    pub ms: u32,
+    pub total_ms: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
     Ready(Box<Snapshot>),
@@ -531,6 +577,12 @@ pub enum Event {
         id: MsgId,
         reason: String,
     },
+    /// The voice message being recorded, a few times a second; `None` once
+    /// it is sent or dropped.
+    Recording(Option<RecordingView>),
+    /// The voice message being played, a few times a second; `None` when it
+    /// ends or stops.
+    Playing(Option<PlayingView>),
     Notice(String),
     Error(String),
 }

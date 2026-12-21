@@ -87,6 +87,20 @@ fn gradient_png(w: u32, h: u32) -> Vec<u8> {
 }
 
 /// FNV-1a, to compare file contents in logs.
+/// A 2.5 s voice message: a tone rising from 300 to 600 Hz.
+fn voice_note() -> Vec<u8> {
+    let mut enc = hearth_voice::note::NoteEncoder::new().unwrap();
+    let mut phase = 0f32;
+    let pcm: Vec<f32> = (0..120_000)
+        .map(|i| {
+            phase += std::f32::consts::TAU * (300.0 + 300.0 * i as f32 / 120_000.0) / 48_000.0;
+            0.3 * phase.sin()
+        })
+        .collect();
+    enc.push(&pcm).unwrap();
+    enc.finish().unwrap()
+}
+
 fn fnv(data: &[u8]) -> u64 {
     data.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
@@ -178,6 +192,12 @@ async fn main() -> anyhow::Result<()> {
                             name: "gradient.png".into(),
                             data: gradient_png(480, 270),
                             caption: "a picture for you".into(),
+                        });
+                        c.send(Command::SendVoice {
+                            conv: m.conv,
+                            channel: None,
+                            data: voice_note(),
+                            duration_ms: 2500,
                         });
                     }
                 }

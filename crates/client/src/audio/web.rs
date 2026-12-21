@@ -96,6 +96,24 @@ impl AudioEngine {
     /// The page applies a new device choice to the running call itself
     /// (`getUserMedia` / `setSinkId`), without restarting the codec.
     pub const RESTART_ON_DEVICE_CHANGE: bool = false;
+    /// Recorded and played in the browser next.
+    pub const VOICE_MESSAGES: bool = false;
+
+    // Voice messages: never called, `VOICE_MESSAGES` is false.
+    pub fn start_recording(&self) -> Result<()> {
+        Ok(())
+    }
+    pub fn recording_ms(&self) -> Option<(u32, bool)> {
+        None
+    }
+    pub fn stop_recording(&self) -> Result<Option<(Vec<u8>, u32)>> {
+        Ok(None)
+    }
+    pub fn play(&self, _file: Vec<u8>) {}
+    pub fn stop_playing(&self) {}
+    pub fn playing(&self) -> Option<(u32, u32)> {
+        None
+    }
 
     /// Returns at once: the page sets up devices and codec (permission
     /// prompt included), and failures come back as `Internal::AudioError`.

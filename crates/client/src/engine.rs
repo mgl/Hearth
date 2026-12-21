@@ -32,6 +32,8 @@ const SNAPSHOT_HISTORY: usize = 500;
 const PENDING_GROUP_MAX: usize = 1000;
 const MIN_ONE_TIME: u32 = 40;
 const ONE_TIME_BATCH: usize = 100;
+/// Shorter recordings are a slip of the finger: dropped.
+const MIN_VOICE_MS: u32 = 500;
 
 pub enum Internal {
     Bundle(IdentityKey, Option<Box<PrekeyBundle>>),
@@ -114,6 +116,19 @@ pub struct Engine {
     downloads: HashMap<MsgId, rt::Task>,
     files: MemoryCache,
     files_dir: Option<std::path::PathBuf>,
+    notes: Notes,
+}
+
+/// Voice messages being recorded or played.
+#[derive(Default)]
+struct Notes {
+    /// Sound devices opened for them outside a call (a call's are used
+    /// during one).
+    audio: Option<AudioEngine>,
+    recording: Option<(ConvId, Option<String>)>,
+    playing: Option<(ConvId, MsgId)>,
+    /// Waiting for this message's file to start playing.
+    fetching: Option<(ConvId, MsgId)>,
 }
 
 fn clean(s: &str, max: usize, multiline: bool) -> String {
@@ -183,6 +198,7 @@ impl Engine {
             downloads: HashMap::new(),
             files: MemoryCache::default(),
             files_dir,
+            notes: Notes::default(),
         }
     }
 
@@ -229,7 +245,10 @@ impl Engine {
                 },
                 Some(e) = net_rx.recv() => self.net_event(e),
                 Some(i) = internal_rx.recv() => self.internal(i),
-                _ = flush.tick() => self.flush(),
+                _ = flush.tick() => {
+                    self.notes_progress();
+                    self.flush();
+                }
                 _ = maint.tick() => self.maintenance(),
             }
         }
@@ -621,13 +640,17 @@ impl Engine {
                             transfer::disk::write(self.files_dir.clone(), f.clone(), data.clone());
                         }
                         self.files.put(blob, data.clone());
+                        if self.notes.fetching == Some((conv, id)) {
+                            self.notes.fetching = None;
+                            self.start_playing(conv, id, data.to_vec());
+                        }
                         self.emit(Event::File {
                             conv,
                             id,
                             data: data.to_vec(),
                         });
                     }
-                    Err(reason) => self.emit(Event::FileFailed { conv, id, reason }),
+                    Err(reason) => self.fetch_failed(conv, id, reason),
                 }
             }
             Internal::Bundle(peer, bundle) => {
@@ -658,6 +681,7 @@ impl Engine {
         name: String,
         data: Vec<u8>,
         caption: String,
+        duration_ms: Option<u32>,
     ) {
         if data.len() as u64 > MAX_FILE {
             self.error(format!("Files are limited to {} MB.", MAX_FILE >> 20));
@@ -690,6 +714,7 @@ impl Engine {
             mime,
             size: data.len() as u64,
             dims,
+            duration_ms,
         };
         let (id, ts, key): (MsgId, u64, [u8; 32]) = (random(), now_millis(), random());
         let caption = clean(&caption, MAX_BODY, true);
@@ -765,6 +790,7 @@ impl Engine {
             name: u.view.name,
             mime: u.view.mime,
             dims: u.view.dims,
+            duration_ms: u.view.duration_ms,
         };
         self.st.files.insert(id, file.clone());
         self.dirty = true;
@@ -805,11 +831,7 @@ impl Engine {
             return;
         }
         let Some(file) = self.st.files.get(&id).cloned() else {
-            self.emit(Event::FileFailed {
-                conv,
-                id,
-                reason: "This file is not available.".into(),
-            });
+            self.fetch_failed(conv, id, "This file is not available.".into());
             return;
         };
         if let Some(data) = self.files.get(&file.blob) {
@@ -830,6 +852,193 @@ impl Engine {
             file,
         );
         self.downloads.insert(id, task);
+    }
+
+    // -------------------------------------------------------- voice messages
+
+    /// The sound devices for voice messages: the call's during one, else
+    /// opened on demand.
+    fn note_audio(&mut self) -> Result<&AudioEngine, String> {
+        if !AudioEngine::VOICE_MESSAGES {
+            return Err(crate::audio::NO_VOICE_MESSAGES.into());
+        }
+        if let Some(c) = &self.call {
+            return c
+                .audio
+                .as_ref()
+                .ok_or_else(|| "Sound is not working.".into());
+        }
+        if self.notes.audio.is_none() {
+            let (audio, error) = self.start_audio();
+            self.notes.audio = Some(audio.ok_or_else(|| {
+                format!(
+                    "Could not open the sound devices: {}",
+                    error.unwrap_or_default()
+                )
+            })?);
+        }
+        Ok(self.notes.audio.as_ref().unwrap())
+    }
+
+    /// Close the devices opened for voice messages once nothing uses them.
+    fn release_note_audio(&mut self) {
+        if self.notes.recording.is_none()
+            && self.notes.playing.is_none()
+            && self.notes.fetching.is_none()
+        {
+            self.notes.audio = None;
+        }
+    }
+
+    fn record_voice(&mut self, conv: ConvId, channel: Option<String>) {
+        if self.call.is_some() {
+            self.error("End the call to record a voice message.");
+            return;
+        }
+        if self.notes.recording.is_some() {
+            self.stop_recording(false);
+        }
+        self.stop_voice();
+        let started = self
+            .note_audio()
+            .and_then(|a| a.start_recording().map_err(|e| format!("{e:#}")));
+        match started {
+            Ok(()) => {
+                self.notes.recording = Some((conv, channel));
+                self.emit(Event::Recording(Some(RecordingView { conv, ms: 0 })));
+            }
+            Err(e) => {
+                self.error(e);
+                self.release_note_audio();
+            }
+        }
+    }
+
+    fn stop_recording(&mut self, send: bool) {
+        let Some((conv, channel)) = self.notes.recording.take() else {
+            return;
+        };
+        let done = self.notes.audio.as_ref().map(|a| a.stop_recording());
+        self.emit(Event::Recording(None));
+        self.release_note_audio();
+        match done {
+            Some(Ok(Some((data, ms)))) if send && ms >= MIN_VOICE_MS => {
+                self.send_voice(conv, channel, data, ms)
+            }
+            Some(Err(e)) => self.error(format!("Could not record: {e:#}")),
+            _ => {}
+        }
+    }
+
+    fn send_voice(&mut self, conv: ConvId, channel: Option<String>, data: Vec<u8>, ms: u32) {
+        let ms = ms.min(transfer::MAX_VOICE_MS);
+        let name = "Voice message.ogg".to_string();
+        self.send_file(conv, channel, name, data, String::new(), Some(ms));
+    }
+
+    fn play_voice(&mut self, conv: ConvId, id: MsgId) {
+        self.stop_voice();
+        let cached = match self.uploads.get(&id) {
+            Some(u) => Some(u.data.to_vec()),
+            None => self
+                .st
+                .files
+                .get(&id)
+                .and_then(|f| self.files.get(&f.blob))
+                .map(|d| d.to_vec()),
+        };
+        match cached {
+            Some(data) => self.start_playing(conv, id, data),
+            None => {
+                self.notes.fetching = Some((conv, id));
+                self.emit(Event::Playing(Some(PlayingView {
+                    conv,
+                    id,
+                    ms: 0,
+                    total_ms: 0,
+                })));
+                self.fetch_file(conv, id);
+            }
+        }
+    }
+
+    fn start_playing(&mut self, conv: ConvId, id: MsgId, data: Vec<u8>) {
+        match self.note_audio() {
+            Ok(a) => {
+                a.play(data);
+                self.notes.playing = Some((conv, id));
+            }
+            Err(e) => {
+                self.emit(Event::Playing(None));
+                self.error(e);
+                self.release_note_audio();
+            }
+        }
+    }
+
+    fn stop_voice(&mut self) {
+        // both taken: `or` evaluates its argument
+        let was = self
+            .notes
+            .playing
+            .take()
+            .or(self.notes.fetching.take())
+            .is_some();
+        if let Some(a) = self.call.as_ref().and_then(|c| c.audio.as_ref()) {
+            a.stop_playing();
+        }
+        if let Some(a) = &self.notes.audio {
+            a.stop_playing();
+        }
+        if was {
+            self.emit(Event::Playing(None));
+        }
+        self.release_note_audio();
+    }
+
+    /// Drop what is recorded and stop playing (a call starts).
+    fn end_notes(&mut self) {
+        if self.notes.recording.is_some() {
+            self.stop_recording(false);
+        }
+        self.stop_voice();
+        self.notes.audio = None;
+    }
+
+    /// Tell the UI how far recording and playback are, a few times a second.
+    fn notes_progress(&mut self) {
+        if let Some((conv, _)) = self.notes.recording {
+            match self.notes.audio.as_ref().and_then(|a| a.recording_ms()) {
+                Some((ms, false)) => self.emit(Event::Recording(Some(RecordingView { conv, ms }))),
+                // full (ten minutes): send it
+                Some((_, true)) => self.stop_recording(true),
+                None => self.stop_recording(false),
+            }
+        }
+        if let Some((conv, id)) = self.notes.playing {
+            let audio = match &self.call {
+                Some(c) => c.audio.as_ref(),
+                None => self.notes.audio.as_ref(),
+            };
+            match audio.and_then(|a| a.playing()) {
+                Some((ms, total_ms)) => self.emit(Event::Playing(Some(PlayingView {
+                    conv,
+                    id,
+                    ms,
+                    total_ms,
+                }))),
+                None => self.stop_voice(),
+            }
+        }
+    }
+
+    fn fetch_failed(&mut self, conv: ConvId, id: MsgId, reason: String) {
+        if self.notes.fetching == Some((conv, id)) {
+            self.notes.fetching = None;
+            self.emit(Event::Playing(None));
+            self.release_note_audio();
+        }
+        self.emit(Event::FileFailed { conv, id, reason });
     }
 
     fn request_bundle(&mut self, peer: IdentityKey) {
@@ -1186,7 +1395,17 @@ impl Engine {
                 name,
                 data,
                 caption,
-            } => self.send_file(conv, channel, name, data, caption),
+            } => self.send_file(conv, channel, name, data, caption, None),
+            Command::RecordVoice { conv, channel } => self.record_voice(conv, channel),
+            Command::StopRecording { send } => self.stop_recording(send),
+            Command::SendVoice {
+                conv,
+                channel,
+                data,
+                duration_ms,
+            } => self.send_voice(conv, channel, data, duration_ms),
+            Command::PlayVoice { conv, id } => self.play_voice(conv, id),
+            Command::StopVoice => self.stop_voice(),
             Command::FetchFile { conv, id } => self.fetch_file(conv, id),
             Command::CreateGroup { name, members } => {
                 let name = clean(&name, 64, false);
@@ -1442,6 +1661,7 @@ impl Engine {
         self.media
             .set_sender(MediaSender::new(&self.me(), 1, &random()), None);
         self.media.active.store(true, Ordering::Release);
+        self.end_notes();
         let (audio, audio_error) = self.start_audio();
         self.call = Some(Call {
             room,
@@ -1499,6 +1719,9 @@ impl Engine {
         let Some(c) = self.call.take() else { return };
         self.net.send(ClientMsg::LeaveRoom);
         self.media.reset();
+        if self.notes.playing.take().is_some() {
+            self.emit(Event::Playing(None));
+        }
         drop(c.audio);
         match c.conv {
             ConvId::Direct(peer) if !c.peer_seen => {

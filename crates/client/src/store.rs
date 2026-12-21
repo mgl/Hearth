@@ -970,6 +970,7 @@ mod tests {
             mime: "image/png".into(),
             size: 1234,
             dims: Some((640, 480)),
+            duration_ms: None,
         };
         let f = FileRef {
             blob: [3; 16],
@@ -978,6 +979,7 @@ mod tests {
             name: a.name.clone(),
             mime: a.mime.clone(),
             dims: a.dims,
+            duration_ms: None,
         };
         st.push_history(message(1, Some(a.clone()))); // uploaded
         st.push_history(message(2, Some(a.clone()))); // upload never finished
@@ -1007,6 +1009,7 @@ mod tests {
             name: "a".into(),
             mime: "text/plain".into(),
             dims: None,
+            duration_ms: None,
         };
         st.push_history(message(1, None));
         st.files.insert([1; 16], f.clone());
