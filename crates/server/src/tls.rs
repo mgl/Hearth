@@ -252,7 +252,7 @@ impl ResolvesServerCert for Certs {
         let mut web = false;
         for p in hello.alpn().into_iter().flatten() {
             native |= p == ALPN;
-            web |= p == WEB_ALPN;
+            web |= p == WEB_ALPN || p == WS_ALPN;
         }
         if web && !native {
             if let Some(k) = &self.web_pki {
@@ -334,14 +334,23 @@ pub fn server_config(certs: Arc<Certs>) -> Result<quinn::ServerConfig> {
     Ok(sc)
 }
 
-/// TLS over TCP for native clients whose network blocks UDP: same
-/// certificate (the one they pin), same protocol name.
+/// What a browser's WebSocket offers: its TCP fallback, to [`WEB_PATH`].
+pub const WS_ALPN: &[u8] = b"http/1.1";
+
+/// TLS over TCP for clients whose network blocks UDP: native clients get
+/// their certificate (the one they pin) and protocol name; browsers, with a
+/// CA certificate configured, get it and a WebSocket.
 pub fn tcp_config(certs: Arc<Certs>) -> Result<rustls::ServerConfig> {
+    let web = certs.web_pki.is_some();
     let mut tls = rustls::ServerConfig::builder_with_provider(certs.provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
         .with_cert_resolver(certs);
     tls.alpn_protocols = vec![ALPN.to_vec()];
+    // browsers only trust a CA certificate over a WebSocket
+    if web {
+        tls.alpn_protocols.push(WS_ALPN.to_vec());
+    }
     tls.max_early_data_size = 0;
     Ok(tls)
 }

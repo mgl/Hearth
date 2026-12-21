@@ -16,7 +16,7 @@ pub(crate) struct Metrics {
     pub handshakes: Counter<u64>,
     /// Connections turned away before the Hearth handshake, by transport and
     /// reason (`limit`, `ip_limit`, `tls`, `protocol`, `webtransport`,
-    /// `timeout`).
+    /// `websocket`, `timeout`).
     pub rejected: Counter<u64>,
     /// End-to-end messages accepted, per recipient, by delivery
     /// (`online`: pushed to a connected recipient, `queued`: stored).
@@ -159,7 +159,8 @@ pub(crate) fn transport(web: bool, tcp: bool) -> KeyValue {
     KeyValue::new(
         "transport",
         match (web, tcp) {
-            (true, _) => "webtransport",
+            (true, true) => "websocket",
+            (true, false) => "webtransport",
             (false, true) => "tcp",
             (false, false) => "quic",
         },

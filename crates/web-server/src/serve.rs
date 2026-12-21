@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 pub const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
     style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; \
-    connect-src 'self' https:; worker-src 'self'; media-src 'self' blob:; \
+    connect-src 'self' https: wss:; worker-src 'self'; media-src 'self' blob:; \
     object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 #[derive(Debug)]

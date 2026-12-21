@@ -675,7 +675,8 @@ mod tests {
             String::new(),
             "hearth://add/".into(),
             "hearth://add/notanid".into(),
-            format!("{id}x"),
+            // `0` is not a base58 digit: `x` could still decode to a key
+            format!("{id}0"),
             format!("hearth://add/{id}?name=%E9"),
             format!("hearth://add/{id}?name=%4"),
             format!("hearth://add/{id}?name=%zz"),

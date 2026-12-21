@@ -13,6 +13,7 @@ mod socket;
 mod store;
 mod telemetry;
 mod tls;
+mod websocket;
 mod wire;
 
 #[cfg(feature = "otel")]
