@@ -114,8 +114,12 @@ const { chromium } = require('playwright');
   await press('Enter');
   await waitLog(/ui: conversation open/, 'the conversation with the peer', at);
   await type('Hello from the browser 👋');
+  at = mark();
   await press('Enter');
-  await page.waitForTimeout(5000);
+  // the peer answers with a picture and a voice message: the play button is
+  // where the click below expects it once both are shown
+  await waitLog(/ui: voice message received/, "the peer's voice message", at);
+  await waitLog(/ui: picture shown/, "the peer's picture", at);
   await shot(page, `${out}/web-chat.png`); // with the peer's picture inline
 
   // Voice messages: play the peer's (a 2.5 s tone), then record one from the

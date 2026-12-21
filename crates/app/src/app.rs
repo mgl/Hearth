@@ -837,6 +837,9 @@ impl HearthApp {
             Event::Message(m) => {
                 let is_current = self.current == Some(m.conv)
                     && (m.channel.is_none() || m.channel == self.channel);
+                if !m.outgoing && m.attachment.as_ref().is_some_and(|a| a.is_voice()) {
+                    tracing::debug!("ui: voice message received");
+                }
                 if is_current {
                     let n = self.visible.len();
                     self.visible.push(m.clone());
@@ -941,6 +944,9 @@ impl HearthApp {
                     && let Some(a) = &att
                 {
                     self.write_file(a, data.clone(), window, cx);
+                }
+                if image.is_some() {
+                    tracing::debug!("ui: picture shown");
                 }
                 self.files.insert(id, FileSlot::Ready { data, image });
                 self.remeasure(id);
