@@ -16,7 +16,7 @@ audio = ["dep:cpal", "dep:hearth-voice", "dep:hearth-dsp", "dep:rtrb"]
 [dependencies]
 hearth-proto.workspace = true
 hearth-crypto.workspace = true
-tokio = { version = "1.54", default-features = false, features = ["sync", "macros"] }
+tokio = { version = "1.55", default-features = false, features = ["sync", "macros"] }
 bytes.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
