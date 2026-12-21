@@ -172,6 +172,14 @@ async fn an_invite_joins_its_relay_and_adds_the_contact() {
     .await;
     assert_eq!((contact.id, contact.name.as_str()), (alice.me, "Alice"));
     connected(&bob).await;
+    // again, now on the same relay: nothing to warn about
+    bob.send(Command::AcceptInvite(Invite::parse(&link).unwrap()));
+    wait(&bob, "the contact again", |e| match e {
+        Event::Error(m) => panic!("{m}"),
+        Event::Contact(c) if c.id == alice.me => Some(()),
+        _ => None,
+    })
+    .await;
 
     // a profile on another relay adds the contact, keeps its relay, and is told
     let other = relay("127.0.0.1:0".parse().unwrap()).await;
