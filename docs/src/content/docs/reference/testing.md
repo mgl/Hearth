@@ -259,7 +259,7 @@ The exclusions in [.cargo/mutants.toml](https://github.com/mgl/hearth/blob/main/
 - hardware audio I/O;
 - `Debug` and `Display` implementations.
 
-On pull requests, CI mutates the changed lines. Every week it mutates the
+On pull requests, CI mutates the changed lines, in three parallel shards. Every week it mutates the
 whole workspace in shards and publishes the surviving mutants in the run
 summary.
 
