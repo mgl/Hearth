@@ -56,6 +56,7 @@ enum Backend {
     Local {
         media: Arc<media::MediaShared>,
         net: Arc<net::Net>,
+        anon: Arc<net::Net>,
         // waited for by `stop`, which browsers cannot do: they never block
         #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
         stopped: Arc<Stopped>,
@@ -121,7 +122,10 @@ impl ClientHandle {
 
     pub fn reconnect_now(&self) {
         match &self.backend {
-            Backend::Local { net, .. } => net.reconnect_now(),
+            Backend::Local { net, anon, .. } => {
+                net.reconnect_now();
+                anon.reconnect_now();
+            }
             #[cfg(target_arch = "wasm32")]
             Backend::Remote(b) => b.reconnect_now(),
         }
@@ -210,13 +214,16 @@ fn assemble(
         st.use_relay(s)?;
     }
     let net = Arc::new(net::Net::default());
+    let anon = Arc::new(net::Net::default());
     if let Some(r) = &st.relay {
-        net.set_target(r, identity.clone());
+        net.set_target(r, Some(identity.clone()));
+        anon.set_target(r, None);
     }
     let media = media::MediaShared::new(net.clone());
     let (events_tx, events_rx) = async_channel::unbounded();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (net_tx, net_rx) = mpsc::unbounded_channel();
+    let (anon_tx, anon_rx) = mpsc::unbounded_channel();
     let (int_tx, int_rx) = mpsc::unbounded_channel();
 
     let sink: net::DatagramSink = {
@@ -224,6 +231,8 @@ fn assemble(
         Arc::new(move |d| media.on_datagram(d))
     };
     net::spawn(net.clone(), net_tx, sink);
+    // the relay forwards media only to signed-in members of a room
+    net::spawn(anon.clone(), anon_tx, Arc::new(|_| {}));
     rt::spawn(adapt_rate(net.clone(), media.clone(), events_tx.clone()));
     let me = identity.public;
     let engine = engine::Engine::new(
@@ -231,6 +240,7 @@ fn assemble(
         storage,
         identity,
         net.clone(),
+        anon.clone(),
         media.clone(),
         events_tx,
         int_tx,
@@ -239,7 +249,7 @@ fn assemble(
     let stopped = Arc::new(Stopped::default());
     let run = {
         let stopped = stopped.clone();
-        let run = engine.run(cmd_rx, net_rx, int_rx);
+        let run = engine.run(cmd_rx, net_rx, anon_rx, int_rx);
         async move {
             run.await;
             stopped.set();
@@ -253,6 +263,7 @@ fn assemble(
             backend: Backend::Local {
                 media,
                 net,
+                anon,
                 stopped,
             },
         },

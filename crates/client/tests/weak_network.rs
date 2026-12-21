@@ -126,7 +126,10 @@ impl Shaper {
 }
 
 /// A UDP relay for one client: `up` shapes client -> server, `down` server ->
-/// client. Returns the address the client should use as its server.
+/// client. Like a NAT, it gives each of the client's sockets (its signed-in
+/// and its anonymous connection) a socket of its own towards the server; the
+/// shaping is the client's link, shared by both. Returns the address the
+/// client should use as its server.
 async fn emulator(
     server: SocketAddr,
     up: Arc<Mutex<Path>>,
@@ -134,43 +137,55 @@ async fn emulator(
     up_bytes: Arc<AtomicU64>,
 ) -> SocketAddr {
     let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-    let back = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-    back.connect(server).await.unwrap();
     let addr = front.local_addr().unwrap();
-    let client: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
-    {
-        let (front, back, client) = (front.clone(), back.clone(), client.clone());
-        tokio::spawn(async move {
-            let mut s = Shaper::new(up, 0x9E37_79B9_7F4A_7C15);
-            let mut buf = vec![0u8; 65536];
-            while let Ok((n, from)) = front.recv_from(&mut buf).await {
-                *client.lock() = Some(from);
-                up_bytes.fetch_add((n + IP_UDP_HEADERS) as u64, Ordering::Relaxed);
-                if let Some(at) = s.admit(n) {
-                    let (back, d) = (back.clone(), buf[..n].to_vec());
-                    tokio::spawn(async move {
-                        tokio::time::sleep_until(at.into()).await;
-                        let _ = back.send(&d).await;
-                    });
-                }
-            }
-        });
-    }
+    let up = Arc::new(Mutex::new(Shaper::new(up, 0x9E37_79B9_7F4A_7C15)));
+    let down = Arc::new(Mutex::new(Shaper::new(down, 0xD1B5_4A32_D192_ED03)));
     tokio::spawn(async move {
-        let mut s = Shaper::new(down, 0xD1B5_4A32_D192_ED03);
+        let mut flows = std::collections::HashMap::<SocketAddr, Arc<UdpSocket>>::new();
         let mut buf = vec![0u8; 65536];
-        while let Ok(n) = back.recv(&mut buf).await {
-            let Some(to) = *client.lock() else { continue };
-            if let Some(at) = s.admit(n) {
-                let (front, d) = (front.clone(), buf[..n].to_vec());
+        while let Ok((n, from)) = front.recv_from(&mut buf).await {
+            let back = match flows.get(&from) {
+                Some(b) => b.clone(),
+                None => {
+                    let back = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+                    back.connect(server).await.unwrap();
+                    tokio::spawn(downlink(back.clone(), front.clone(), from, down.clone()));
+                    flows.insert(from, back.clone());
+                    back
+                }
+            };
+            up_bytes.fetch_add((n + IP_UDP_HEADERS) as u64, Ordering::Relaxed);
+            let admitted = up.lock().admit(n);
+            if let Some(at) = admitted {
+                let d = buf[..n].to_vec();
                 tokio::spawn(async move {
                     tokio::time::sleep_until(at.into()).await;
-                    let _ = front.send_to(&d, to).await;
+                    let _ = back.send(&d).await;
                 });
             }
         }
     });
     addr
+}
+
+/// Server -> client, for one of the client's sockets.
+async fn downlink(
+    back: Arc<UdpSocket>,
+    front: Arc<UdpSocket>,
+    to: SocketAddr,
+    shaper: Arc<Mutex<Shaper>>,
+) {
+    let mut buf = vec![0u8; 65536];
+    while let Ok(n) = back.recv(&mut buf).await {
+        let admitted = shaper.lock().admit(n);
+        if let Some(at) = admitted {
+            let (front, d) = (front.clone(), buf[..n].to_vec());
+            tokio::spawn(async move {
+                tokio::time::sleep_until(at.into()).await;
+                let _ = front.send_to(&d, to).await;
+            });
+        }
+    }
 }
 
 // ------------------------------------------------------------- clients
