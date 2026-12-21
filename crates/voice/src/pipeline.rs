@@ -1433,6 +1433,15 @@ mod tests {
     }
 
     #[test]
+    fn mixer_writes_silence_without_talkers() {
+        // the audio callback hands the frame on as is: a stale one would replay
+        let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+        let mut out = [1f32; FRAME];
+        mixer.mix(&mut out, false);
+        assert!(out.iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
     fn mixer_forgets_talkers_after_10_s_but_not_their_skips() {
         let p = tones(1);
         let t0 = Instant::now();

@@ -722,4 +722,95 @@ mod tests {
         };
         assert_eq!(far.grade(), QualityGrade::Poor);
     }
+
+    #[test]
+    fn call_quality_thresholds_are_inclusive_of_the_better_grade() {
+        let good = CallQuality {
+            bitrate: 48_000,
+            packet_ms: 20,
+            rtt_ms: Some(40),
+            loss_pct: 0,
+            concealed_pct: 0,
+            downlink_queue_ms: 0,
+            capped: false,
+        };
+        type Set = fn(&mut CallQuality, u32);
+        let knobs: [(&str, Set, u32, u32); 4] = [
+            ("rtt", |q, v| q.rtt_ms = Some(v), 250, 500),
+            ("loss", |q, v| q.loss_pct = v, 5, 15),
+            ("concealed", |q, v| q.concealed_pct = v, 3, 10),
+            ("queue", |q, v| q.downlink_queue_ms = v, 100, 300),
+        ];
+        for (name, set, fair, poor) in knobs {
+            let at = |v| {
+                let mut q = good;
+                set(&mut q, v);
+                q.grade()
+            };
+            assert_eq!(at(fair), QualityGrade::Good, "{name} {fair}");
+            assert_eq!(at(fair + 1), QualityGrade::Fair, "{name} {}", fair + 1);
+            assert_eq!(at(poor), QualityGrade::Fair, "{name} {poor}");
+            assert_eq!(at(poor + 1), QualityGrade::Poor, "{name} {}", poor + 1);
+        }
+        let rate = |bitrate| CallQuality { bitrate, ..good }.grade();
+        assert_eq!(rate(20_000), QualityGrade::Good);
+        assert_eq!(rate(19_999), QualityGrade::Fair);
+        // no RTT measured yet is not a bad RTT
+        assert_eq!(
+            CallQuality {
+                rtt_ms: None,
+                ..good
+            }
+            .grade(),
+            QualityGrade::Good
+        );
+    }
+
+    #[test]
+    fn attachments_shown_inline_are_images_with_dimensions_and_voice_with_a_length() {
+        let view = |mime: &str, dims, duration_ms| AttachmentView {
+            name: "f".into(),
+            mime: mime.into(),
+            size: 1,
+            dims,
+            duration_ms,
+        };
+        for mime in [
+            "image/png",
+            "image/jpeg",
+            "image/gif",
+            "image/webp",
+            "image/bmp",
+        ] {
+            assert!(view(mime, Some((1, 1)), None).is_image(), "{mime}");
+            assert!(
+                !view(mime, None, None).is_image(),
+                "{mime} without dimensions"
+            );
+        }
+        assert!(!view("image/svg+xml", Some((1, 1)), None).is_image());
+        assert!(view("audio/ogg", None, Some(1000)).is_voice());
+        assert!(!view("audio/ogg", None, None).is_voice());
+        assert!(!view("audio/mpeg", None, Some(1000)).is_voice());
+    }
+
+    #[test]
+    fn voice_settings_round_trip_through_their_bits() {
+        assert_eq!(VoiceSettings::default().to_bits(), 0b111);
+        let only_noise = VoiceSettings {
+            echo_cancellation: false,
+            noise_suppression: true,
+            auto_gain: false,
+        };
+        assert_eq!(only_noise.to_bits(), 0b010);
+        for b in 0..8 {
+            assert_eq!(VoiceSettings::from_bits(b).to_bits(), b);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_default_profile_is_a_hearth_folder() {
+        assert!(ClientConfig::default_data_dir().ends_with("hearth"));
+    }
 }

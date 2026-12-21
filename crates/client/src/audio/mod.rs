@@ -43,3 +43,15 @@ pub(crate) fn levels(
     v.push((None, meter(mic)));
     v
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn meters_scale_levels_and_end_with_the_microphone() {
+        let (a, b) = ([1; 32], [2; 32]);
+        assert_eq!(
+            super::levels([(a, 0.1), (b, 0.5)].into_iter(), 0.2),
+            [(Some(a), 0.4), (Some(b), 1.0), (None, 0.8)]
+        );
+    }
+}
