@@ -186,6 +186,11 @@ enum Modal {
         mic: Entity<DeviceSelect>,
         speakers: Entity<DeviceSelect>,
     },
+    /// Set, change or remove the passphrase: the new one typed twice.
+    Passphrase {
+        new: [Entity<InputState>; 2],
+        error: Option<SharedString>,
+    },
     ContactInfo(IdentityKey),
     GroupInfo(GroupId),
 }
@@ -196,6 +201,7 @@ enum ModalKind {
     AddMembers(GroupId),
     AddChannel(GroupId),
     Settings,
+    Passphrase,
     ContactInfo(IdentityKey),
     GroupInfo(GroupId),
 }
@@ -248,6 +254,8 @@ pub struct HearthApp {
     display_name: String,
     /// The relay's address, `None` until one is set.
     relay: Option<Relay>,
+    /// Whether a passphrase protects the profile.
+    passphrase: bool,
     voice: VoiceSettings,
     devices: DeviceChoice,
     /// Devices last shown in the open settings dialog, to redraw its lists
@@ -475,6 +483,7 @@ impl HearthApp {
             client,
             display_name: String::new(),
             relay: None,
+            passphrase: false,
             voice: VoiceSettings::default(),
             devices: DeviceChoice::default(),
             device_lists: None,
@@ -767,6 +776,7 @@ impl HearthApp {
                 self.voice = s.voice;
                 self.devices = s.devices;
                 self.relay = s.relay;
+                self.passphrase = s.passphrase;
                 if self.display_name.is_empty() || self.relay.is_none() {
                     self.open_modal(ModalKind::Settings, window, cx);
                 }
@@ -775,6 +785,18 @@ impl HearthApp {
             Event::Connection(c) => self.conn = c,
             Event::Profile { display_name } => self.display_name = display_name,
             Event::Relay(r) => self.relay = Some(r),
+            Event::Passphrase(on) => {
+                self.passphrase = on;
+                tracing::debug!("ui: passphrase {}", if on { "set" } else { "removed" });
+                window.push_notification(
+                    Notification::success(if on {
+                        "Passphrase set: Hearth asks for it at each start."
+                    } else {
+                        "Passphrase removed."
+                    }),
+                    cx,
+                );
+            }
             Event::Contact(c) => {
                 let current = self.current == Some(ConvId::Direct(c.id));
                 let renamed = self
@@ -1175,6 +1197,17 @@ impl HearthApp {
                     Some(name),
                 )
             }
+            ModalKind::Passphrase => {
+                let new = ["New passphrase", "Repeat it"].map(|placeholder| {
+                    cx.new(|cx| {
+                        InputState::new(window, cx)
+                            .masked(true)
+                            .placeholder(placeholder)
+                    })
+                });
+                let first = new[0].clone();
+                (Modal::Passphrase { new, error: None }, Some(first))
+            }
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
         };
@@ -1268,6 +1301,20 @@ impl HearthApp {
                     true
                 }
             }
+            Modal::Passphrase { new, error } => {
+                let [new, again] = new.clone().map(|p| p.read(cx).value().to_string());
+                if new.is_empty() {
+                    *error = Some("Type the new passphrase twice.".into());
+                    false
+                } else if new != again {
+                    *error = Some("The two passphrases differ.".into());
+                    false
+                } else {
+                    self.client
+                        .send(Command::SetPassphrase(Some(Passphrase(new))));
+                    true
+                }
+            }
             Modal::Settings {
                 name,
                 relay,
@@ -1337,7 +1384,17 @@ impl HearthApp {
         primary: Option<(&'static str, bool)>,
         cx: &mut Context<Self>,
     ) -> DialogFooter {
-        let mut f = DialogFooter::new().child(
+        self.footer_after(None, primary, cx)
+    }
+
+    /// [`Self::footer`], after a button of the dialog's own.
+    fn footer_after(
+        &self,
+        first: Option<Button>,
+        primary: Option<(&'static str, bool)>,
+        cx: &mut Context<Self>,
+    ) -> DialogFooter {
+        let mut f = DialogFooter::new().children(first).child(
             Button::new("dlg-cancel")
                 .label(if primary.is_some() { "Cancel" } else { "Close" })
                 .outline()
@@ -1523,7 +1580,18 @@ impl HearthApp {
                                             .text_xs()
                                             .text_color(p.muted_fg)
                                             .child(icon(I::KeyRound, 14., p.muted_fg))
-                                            .child("No account: your private key never leaves this device."),
+                                            .child(div().flex_1().child("No account: your private key never leaves this device."))
+                                            .child(
+                                                div()
+                                                    .id("passphrase-open")
+                                                    .cursor_pointer()
+                                                    .text_color(p.fg)
+                                                    .underline()
+                                                    .child(if self.passphrase { "Passphrase…" } else { "Set a passphrase…" })
+                                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                        this.open_modal(ModalKind::Passphrase, window, cx)
+                                                    })),
+                                            ),
                                     ),
                             )
                             .child(div().h_px().bg(p.border))
@@ -1581,6 +1649,39 @@ impl HearthApp {
                             ),
                     )
                     .footer(self.footer(Some(("Save", false)), cx))
+            }
+            Modal::Passphrase { new, error } => {
+                let ([new, again], error) = (new.clone(), error.clone());
+                let remove = self.passphrase.then(|| {
+                    Button::new("passphrase-remove")
+                        .label("Remove passphrase")
+                        .danger()
+                        .outline()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.client.send(Command::SetPassphrase(None));
+                            this.close_modal(window, cx);
+                        }))
+                });
+                let footer = self.footer_after(remove, Some(("Save", false)), cx);
+                dialog
+                    .title(if self.passphrase {
+                        "Change passphrase"
+                    } else {
+                        "Set a passphrase"
+                    })
+                    .child(
+                        v_flex()
+                            .gap_4()
+                            .child(div().text_sm().text_color(p.muted_fg).child(
+                                "Without a passphrase, anyone who can read this device's files can \
+                                 open your profile. With one, Hearth asks for it at each start. \
+                                 Nobody can recover a forgotten passphrase: not even the relay.",
+                            ))
+                            .child(field("New passphrase", Input::new(&new).mask_toggle(), p))
+                            .child(field("Repeat it", Input::new(&again).mask_toggle(), p))
+                            .children(error.map(|e| div().text_sm().text_color(p.danger).child(e))),
+                    )
+                    .footer(footer)
             }
             Modal::ContactInfo(id) => {
                 let id = *id;

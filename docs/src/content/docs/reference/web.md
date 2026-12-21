@@ -127,7 +127,7 @@ thread.
 ## Known limits
 
 - Only recent Chromium-based browsers are supported and tested.
-- Profiles in the browser are not protected by a passphrase yet: anyone with
-  access to the browser profile can open them.
+- Without a passphrase (Settings), anyone with access to the browser profile
+  can open the Hearth profile it stores.
 - No TCP fallback: if UDP is blocked, the browser cannot reach the relay.
 - One tab per profile: a second tab on the same profile is refused.

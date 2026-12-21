@@ -8,6 +8,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Post-quantum key agreement: sessions start with PQXDH. The signed prekey
+  carries an ML-KEM-768 key under the same signature, the first message an
+  encapsulation to it, and the session key depends on both the X25519
+  exchanges and the ML-KEM secret, so recorded traffic stays private against
+  a future quantum computer. Protocol version 3; earlier profiles and relay
+  state are not read.
 - Calls: when losses are frequent and come in bursts, the playout delay
   grows up to 240 ms (120 ms before) to wait for the packet after a burst,
   whose redundancy rebuilds it; and the loss rate is learnt from the first
@@ -44,6 +50,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cancellation and noise suppression, and sent like any file: end-to-end
   encrypted and kept by the relay for an offline friend. The browser shows
   them and will play and record them next.
+- A passphrase for the profile, set, changed or removed in the settings
+  (Settings → Set a passphrase…), on the desktop and in the browser. Hearth
+  then asks for it at each start, and the key of the state is derived from
+  it instead of stored beside it. `HEARTH_PASSPHRASE` still gives it on the
+  desktop.
 - Groups: the admin can hand the role to another member (**Make admin** in
   the member list), and an admin who leaves hands it to the next member,
   with a new group secret, instead of leaving a group nobody can change.

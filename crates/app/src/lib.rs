@@ -3,16 +3,17 @@
 
 mod app;
 mod assets;
+mod boot;
 mod theme;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
 pub use assets::Assets;
+pub use boot::{OnStart, Starter};
 pub use gpui_component::ThemeMode;
 
 use gpui::{App, AppContext, Entity, Window};
 use gpui_component::Root;
-use hearth_client::ClientHandle;
 
 /// Global UI setup (components, fonts, key bindings).
 pub fn init(cx: &mut App) {
@@ -24,9 +25,13 @@ pub fn init(cx: &mut App) {
     app::bind_keys(cx);
 }
 
-/// Content of the main window.
+/// Content of the main window: opens the profile with `start`, asking for
+/// its passphrase when `passphrase` does not open it, runs `on_start`, then
+/// shows the app.
 pub fn main_view(
-    client: ClientHandle,
+    start: Starter,
+    on_start: OnStart,
+    passphrase: Option<String>,
     theme: Option<ThemeMode>,
     window: &mut Window,
     cx: &mut App,
@@ -35,6 +40,6 @@ pub fn main_view(
         Some(mode) => theme::force(mode, window, cx),
         None => theme::follow_system(window, cx),
     }
-    let view = cx.new(|cx| app::HearthApp::new(client, window, cx));
+    let view = cx.new(|cx| boot::Boot::new(start, on_start, passphrase, window, cx));
     cx.new(|cx| Root::new(view, window, cx))
 }
