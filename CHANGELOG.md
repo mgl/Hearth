@@ -8,6 +8,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Calls: on a lossy path, voice carries redundancy from the start of a
+  call. The loss rate is known from the first 20 packets and the encoder
+  follows it at once; under 10 % loss or more between 20 and 32 kb/s,
+  in-band FEC gives way to Deep Redundancy, which libopus otherwise leaves
+  out below 32 kb/s. At 30 % loss, 2 % of the audio is concealed instead of
+  7 %; at 50 %, 6 to 7 % instead of 12 to 18 %.
 - Calls: when losses are frequent and come in bursts, the playout delay
   grows up to 240 ms (120 ms before) to wait for the packet after a burst,
   whose redundancy rebuilds it; and the loss rate is learnt from the first

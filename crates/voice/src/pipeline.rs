@@ -39,14 +39,24 @@ fn loss_hint(loss_pct: u32, bitrate: u32) -> i32 {
     (5 + loss_pct.min(100) as i32 * 2).clamp(floor, 30)
 }
 
+/// Whether to keep in-band FEC. With it, libopus 1.6 gives Deep Redundancy
+/// 70 % of the bitrate above 20 kb/s, too little for any below about
+/// 32 kb/s; without it, 80 % above 12 kb/s. Under heavy loss (10 % or more)
+/// between 20 and 32 kb/s, FEC goes so that DRED can rebuild the bursts
+/// FEC cannot (it only carries the previous frame). Below 20 kb/s neither
+/// would leave room for DRED, so FEC stays.
+fn keep_fec(loss_pct: u32, bitrate: u32) -> bool {
+    loss_pct < 10 || !(20_000..32_000).contains(&bitrate)
+}
+
 /// Microphone side: 20 ms of mono 48 kHz in, at most one Opus packet out
 /// (of 20, 40 or 60 ms, see [`VoiceEncoder::set_packet_frames`]).
 pub struct VoiceEncoder {
     enc: Encoder,
     loss: i32,
     loss_pct: u32,
+    fec: bool,
     bitrate: u32,
-    frames: u32,
     level: f32,
     /// Frames per packet: current, and requested for the next packet.
     per_packet: usize,
@@ -84,8 +94,8 @@ impl VoiceEncoder {
                 enc,
                 loss,
                 loss_pct: 0,
+                fec: true,
                 bitrate: MAX_BITRATE,
-                frames: 0,
                 level: 0.0,
                 per_packet: 1,
                 want_per_packet: 1,
@@ -131,6 +141,10 @@ impl VoiceEncoder {
         if hint != self.loss && self.enc.set(ctl::PACKET_LOSS_PERC, hint).is_ok() {
             self.loss = hint;
         }
+        let fec = keep_fec(self.loss_pct, self.bitrate);
+        if fec != self.fec && self.enc.set(ctl::INBAND_FEC, fec as i32).is_ok() {
+            self.fec = fec;
+        }
     }
 
     /// Feed one captured frame. With `send` false (muted, no call) only the
@@ -151,9 +165,7 @@ impl VoiceEncoder {
             self.filled = 0;
             return Ok(None);
         }
-        self.frames = self.frames.wrapping_add(1);
-        if self.frames.is_multiple_of(50) {
-            // once a second: follow the observed network loss
+        if loss_pct != self.loss_pct {
             self.loss_pct = loss_pct;
             self.update_hint();
         }
@@ -761,6 +773,44 @@ mod tests {
         assert!(covered >= 2 * FRAME as i32, "DRED covers {covered} samples");
     }
 
+    /// DRED coverage of the last packet of `frames` 20 ms frames encoded at
+    /// `bitrate` on a path losing `loss_pct` %.
+    fn dred_after(frames: usize, bitrate: u32, loss_pct: u32) -> i32 {
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        enc.set_bitrate(bitrate);
+        let mut dred_dec = DredDecoder::new().unwrap();
+        let mut dred = Dred::new().unwrap();
+        let mut covered = 0;
+        for i in 0..frames {
+            if let Some((p, _)) = enc.process(&tone(i * FRAME), true, loss_pct).unwrap() {
+                covered = dred_dec
+                    .parse(&mut dred, p, 50 * FRAME as i32, RATE as i32)
+                    .unwrap_or(0);
+            }
+        }
+        covered
+    }
+
+    /// A call starts at 24 kb/s: on a lossy path, its packets carry Deep
+    /// Redundancy from the first half second (in-band FEC gives way), and on
+    /// a clean one they keep FEC and no DRED.
+    #[test]
+    fn heavy_loss_brings_dred_from_the_start() {
+        let covered = dred_after(25, 24_000, 30);
+        assert!(covered >= 2 * FRAME as i32, "DRED covers {covered} samples");
+        assert_eq!(dred_after(25, 24_000, 0), 0);
+    }
+
+    #[test]
+    fn fec_gives_way_to_dred_under_heavy_loss_at_mid_rates() {
+        assert!(keep_fec(9, 24_000));
+        assert!(!keep_fec(10, 24_000));
+        assert!(!keep_fec(10, 20_000));
+        assert!(keep_fec(10, 19_999));
+        assert!(!keep_fec(10, 31_999));
+        assert!(keep_fec(10, 32_000));
+    }
+
     /// Long packets, one of them lost: 60 ms at clear-speech rates and 120 ms
     /// at the lifeline floor. The counter advances by the packet's frames,
     /// the receiver plays 20 ms at a time and rebuilds the missing frames.
@@ -926,13 +976,17 @@ mod tests {
         enc.set_bitrate(u32::MAX);
         assert_eq!(enc.bitrate(), MAX_BITRATE);
         assert_eq!(enc.enc.get(ctl::BITRATE + GET).unwrap(), MAX_BITRATE as i32);
-        // the observed loss is taken once a second (50 frames)
-        for i in 0..49 {
-            enc.process(&sine(i * FRAME, 0.3), true, 10).unwrap();
-        }
-        assert_eq!(enc.enc.get(ctl::PACKET_LOSS_PERC + GET).unwrap(), 15);
-        enc.process(&sine(49 * FRAME, 0.3), true, 10).unwrap();
+        // the observed loss is taken at once
+        assert_eq!(enc.enc.get(ctl::INBAND_FEC + GET).unwrap(), 1);
+        enc.process(&sine(0, 0.3), true, 10).unwrap();
         assert_eq!(enc.enc.get(ctl::PACKET_LOSS_PERC + GET).unwrap(), 25);
+        assert_eq!(enc.enc.get(ctl::INBAND_FEC + GET).unwrap(), 1);
+        // under heavy loss at mid rates, FEC gives way to DRED, and comes
+        // back with the bitrate
+        enc.set_bitrate(24_000);
+        assert_eq!(enc.enc.get(ctl::INBAND_FEC + GET).unwrap(), 0);
+        enc.set_bitrate(32_000);
+        assert_eq!(enc.enc.get(ctl::INBAND_FEC + GET).unwrap(), 1);
     }
 
     #[test]
