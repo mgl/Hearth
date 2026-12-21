@@ -255,11 +255,12 @@ change on its own.
   authentication and the exceptions (`NO_PROXY`); the proxy also resolves
   the relay's name, for networks without outside DNS. Left: PAC files, and
   the NTLM or Kerberos authentication some corporate proxies ask for.
-- **Browsers.** The browser has no fallback at all when UDP is blocked.
-  WebTransport over HTTP/2 would be the natural one, but its specification
-  is still an IETF draft and no browser ships it that we could confirm. A
-  WebSocket transport carrying the same records as the desktop TCP fallback
-  works everywhere today.
+- **Browsers.** WebTransport over HTTP/2 would be the natural fallback, but
+  its specification is still an IETF draft and no browser ships it that we
+  could confirm. Done instead: a WebSocket to the relay's TCP port carries
+  the same records as the desktop TCP fallback, raced against WebTransport
+  after 1.5 s. It needs a relay with a CA certificate, since a WebSocket
+  cannot pin one.
 - **MASQUE.** `CONNECT-UDP` (RFC 9298) tunnels QUIC through an HTTP proxy
   that supports it, keeping QUIC's loss behaviour. Few proxies do today, so
   this comes after the TCP options.
@@ -301,9 +302,9 @@ could offer it when the lifeline mode itself fails.
    connecting.
 4. Heavy loss: measured. Sentence ends, bursts and the start of a call
    are fixed.
-5. Reachability: deployment on 443 and desktop `CONNECT` through HTTP
-   proxies are done; left: PAC files, a WebSocket fallback for the
-   browser.
+5. Reachability: deployment on 443, desktop `CONNECT` through HTTP
+   proxies and a WebSocket fallback for the browser are done; left: PAC
+   files.
 6. Voice messages as the asynchronous fallback.
 7. Later: QUIC multipath.
 

@@ -45,4 +45,23 @@ if [[ -z "$audible" || "$audible" -lt 50 ]]; then
   echo "FAIL: the native peer heard ${audible:-nothing} audible frames from the browser" >&2
   exit 1
 fi
-echo "OK: voice both ways (native peer heard $audible audible frames); screenshots in $out"
+echo "OK: voice both ways (native peer heard $audible audible frames)"
+
+# UDP blocked: a relay with a CA certificate for localhost, which the browser
+# reaches over TCP only, through a WebSocket
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
+  -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+  -keyout "$out/ws-key.pem" -out "$out/ws-cert.pem" 2>/dev/null
+target/debug/hearth-server --listen 127.0.0.1:7545 --data "$out/relay-ws" \
+  --web-cert "$out/ws-cert.pem" --web-key "$out/ws-key.pem" --web-name localhost \
+  >"$out/relay-ws.log" 2>&1 & pids+=($!)
+target/debug/examples/webpeer 127.0.0.1:7545 "$out/peer-ws" >"$out/peer-ws.log" 2>&1 & pids+=($!)
+for _ in $(seq 50); do grep -q "webpeer id" "$out/peer-ws.log" && break; sleep 0.1; done
+peer_ws=$(sed -n 's/^webpeer id //p' "$out/peer-ws.log")
+node scripts/web-e2e-ws.cjs http://127.0.0.1:8089 7545 "$peer_ws" "$out"
+for _ in $(seq 100); do grep -q "webpeer got: Hello over a WebSocket" "$out/peer-ws.log" && break; sleep 0.1; done
+if ! grep -q "webpeer got: Hello over a WebSocket" "$out/peer-ws.log"; then
+  echo "FAIL: the native peer received nothing over the WebSocket fallback" >&2
+  exit 1
+fi
+echo "OK: the browser fell back to a WebSocket and messaged the native peer; screenshots in $out"

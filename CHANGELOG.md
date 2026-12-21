@@ -69,6 +69,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`CONNECT`, with basic authentication; `NO_PROXY` and the system's
   exceptions are honoured). The proxy also resolves the relay's name when the
   network cannot. The deployment guide shows a relay on port 443.
+- Browser: on a network that blocks UDP, the page falls back to a WebSocket
+  on the relay's TCP port, which carries the records of the desktop TCP
+  fallback. It needs a relay with a CA certificate (`--web-cert`).
 - Desktop: `hearth://` invite links open in Hearth. The macOS app declares
   the scheme, the Windows app registers it for the user at each start and
   the Linux `install.sh` makes the app its handler. A launch on a profile

@@ -50,6 +50,10 @@ practice), then exchange a message and hold a call with media both ways.
 proxy can resolve: they must tunnel through it with `CONNECT` and basic
 authentication, then exchange a message.
 
+`crates/server/tests/websocket.rs` is the browser's side of it: a WebSocket
+over TLS checked against the relay's CA certificate, the challenge and the
+signed hello, a binding to another host refused, and only `/hearth` served.
+
 `scripts/web-e2e.sh` builds the relay, `hearth-web` and a native peer
 (`crates/client/examples/webpeer.rs`), then drives the browser build in
 Chromium through Playwright (`scripts/web-e2e.cjs`):
@@ -60,7 +64,10 @@ Chromium through Playwright (`scripts/web-e2e.cjs`):
 - a second tab on the same profile is refused;
 - a voice call with the native peer;
 - the settings dialog, device switching, and a simulated unplug and replug
-  of the microphone.
+  of the microphone;
+- UDP blocked (`scripts/web-e2e-ws.cjs`): a second relay with a CA
+  certificate for `localhost`, reached through a forwarder that passes TCP
+  only. The page must fall back to a WebSocket and message a native peer.
 
 Screenshots and logs go to `target/web-e2e/`, and CI keeps them as an
 artifact. To run it locally:

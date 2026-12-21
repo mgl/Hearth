@@ -21,6 +21,8 @@ exclude_globs = [
     # browser-only glue, not compiled natively
     "crates/client-web/**",
     "crates/client/src/web/**",
+    "crates/client/src/net/web.rs",
+    "crates/client/src/net/ws.rs",
     "crates/client/src/audio/web.rs",
     # the build without audio, not compiled with all features
     "crates/client/src/audio/disabled.rs",
@@ -31,6 +33,8 @@ exclude_globs = [
     "crates/client/src/audio/native.rs",
 ]
 exclude_re = [
+    # the browser's links in net/link.rs, not compiled natively
+    "web::<impl (Link|ByteSink|ByteSource) for Web",
     # browser-only storage (IndexedDB), not compiled natively
     "idb_store::",
     # diagnostics only
