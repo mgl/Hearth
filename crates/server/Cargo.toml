@@ -47,7 +47,6 @@ serde-big-array.workspace = true
 clap.workspace = true
 toml = "1"
 bytesize = "2"
-humantime = "2"
 web-transport-quinn = "0.13"
 time = "0.3"
 http = "1"

@@ -229,8 +229,20 @@ fn bytes<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
 
 fn duration<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
     let text = String::deserialize(d)?;
-    humantime::parse_duration(&text)
-        .map_err(|_| D::Error::custom(format!("{text:?} is not a duration, like \"30 days\"")))
+    let seconds = text.split_once(' ').and_then(|(n, unit)| {
+        let unit = match unit.trim_end_matches('s') {
+            "day" => 86_400,
+            "hour" => 3600,
+            "minute" => 60,
+            _ => return None,
+        };
+        n.parse::<u64>().ok()?.checked_mul(unit)
+    });
+    seconds.map(Duration::from_secs).ok_or_else(|| {
+        D::Error::custom(format!(
+            "{text:?} is not a duration, like \"30 days\", \"12 hours\" or \"5 minutes\""
+        ))
+    })
 }
 
 #[cfg(test)]
@@ -311,6 +323,18 @@ mod tests {
         assert_eq!((c.connections.max, c.connections.per_ip), (2, 3));
         assert_eq!(c.browsers.hosts, ["a.example", "b.example"]);
         assert_eq!(c.listen, "[::1]:1".parse().unwrap());
+    }
+
+    #[test]
+    fn durations_have_a_unit() {
+        for (text, seconds) in [("2 days", 172_800), ("1 hour", 3600), ("5 minutes", 300)] {
+            let c = read("", &[], &[("files.keep", text)]).unwrap();
+            assert_eq!(c.files.keep, Duration::from_secs(seconds), "{text}");
+        }
+        for text in ["30", "days", "x days", "3 weeks", "999999999999999999 days"] {
+            let e = error("", &[], &[("files.keep", text)]);
+            assert!(e.contains("is not a duration"), "{e}");
+        }
     }
 
     #[test]
