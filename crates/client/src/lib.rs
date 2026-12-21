@@ -23,6 +23,7 @@ pub use api::*;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};
 pub use hearth_proto::{IdentityKey, RoomId};
+pub use store::Locked;
 
 use anyhow::Result;
 use std::sync::Arc;

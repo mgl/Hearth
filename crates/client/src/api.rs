@@ -165,9 +165,30 @@ fn decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+/// A passphrase on its way to the client: kept out of logs, wiped when
+/// dropped.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Passphrase(pub String);
+
+impl std::fmt::Debug for Passphrase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Passphrase(…)")
+    }
+}
+
+impl Drop for Passphrase {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
     SetDisplayName(String),
+    /// Protect the profile with a passphrase, asked for at each start, or
+    /// with `None` (or an empty one) keep its key in a file beside it, as a
+    /// new profile does. Answered by [`Event::Passphrase`].
+    SetPassphrase(Option<Passphrase>),
     /// Use another relay (same format as [`ClientConfig::server`]), saved in
     /// the profile: answered by [`Event::Relay`], or [`Event::Error`] for an
     /// address that does not parse.
@@ -462,6 +483,8 @@ pub struct Snapshot {
     pub relay: Option<Relay>,
     pub voice: VoiceSettings,
     pub devices: DeviceChoice,
+    /// Whether a passphrase protects the profile.
+    pub passphrase: bool,
     pub contacts: Vec<ContactView>,
     pub groups: Vec<GroupView>,
     pub history: Vec<(ConvId, Vec<MessageView>)>,
@@ -476,6 +499,8 @@ pub enum Event {
     Profile {
         display_name: String,
     },
+    /// Whether a passphrase now protects the profile (it is saved with it).
+    Passphrase(bool),
     Contact(ContactView),
     ContactRemoved(IdentityKey),
     Group(GroupView),

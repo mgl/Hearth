@@ -29,6 +29,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A passphrase for the profile, set, changed or removed in the settings
+  (Settings → Set a passphrase…), on the desktop and in the browser. Hearth
+  then asks for it at each start, and the key of the state is derived from
+  it instead of stored beside it. `HEARTH_PASSPHRASE` still gives it on the
+  desktop.
 - Desktop: the TLS/TCP fallback goes through the HTTP proxy that
   `HTTPS_PROXY`, `ALL_PROXY` or the Windows and macOS settings name
   (`CONNECT`, with basic authentication; `NO_PROXY` and the system's
