@@ -489,7 +489,9 @@ mod fs {
 
         /// Write the sealed state. A new random key is written before the
         /// state it opens, and a key a passphrase replaced is removed after:
-        /// whatever stops the save, the state on disk still opens.
+        /// whatever stops the save, the state on disk still opens. A key that
+        /// cannot be removed fails the save (the next one tries again): left
+        /// next to the state, it would open it without the passphrase.
         pub fn save_blocking(&mut self, data: &[u8]) -> Result<()> {
             let key = self.dir.join("state.key");
             if self.key_changed
@@ -503,7 +505,7 @@ mod fs {
             if self.key_changed && self.sealer.has_passphrase() {
                 match std::fs::remove_file(&key) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                        tracing::warn!("could not remove the old state key: {e}")
+                        bail!("could not remove the old state key: {e}")
                     }
                     _ => {}
                 }
@@ -963,9 +965,21 @@ mod tests {
         assert!(!s.sealer.has_passphrase());
         save(&mut s, &st);
         drop(s);
-        let (s, st) = Storage::open(&dir, None, 0).unwrap();
+        let (mut s, st) = Storage::open(&dir, None, 0).unwrap();
         assert_eq!(st.display_name, "alice");
         assert!(!s.sealer.has_passphrase());
+        // a key that cannot be removed (here a directory in its place) fails
+        // the save, and the next save tries again
+        std::fs::remove_file(dir.join("state.key")).unwrap();
+        std::fs::create_dir_all(dir.join("state.key").join("x")).unwrap();
+        s.set_passphrase(Some("third")).unwrap();
+        let b = s.sealer.encrypt(&st).unwrap();
+        let e = s.save_blocking(&b).unwrap_err();
+        assert!(e.to_string().contains("old state key"), "{e}");
+        std::fs::remove_dir_all(dir.join("state.key")).unwrap();
+        std::fs::write(dir.join("state.key"), [0u8; 32]).unwrap();
+        save(&mut s, &st);
+        assert!(!dir.join("state.key").exists());
         std::fs::remove_dir_all(dir).ok();
     }
 

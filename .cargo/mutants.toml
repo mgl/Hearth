@@ -28,6 +28,8 @@ exclude_globs = [
     "crates/client/src/audio/native.rs",
 ]
 exclude_re = [
+    # browser-only storage (IndexedDB), not compiled natively
+    "idb_store::",
     # diagnostics only
     "impl (std::fmt::)?(Debug|Display)",
     # calls the RTT probe forwards to the wrapped congestion controller and
