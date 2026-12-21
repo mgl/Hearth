@@ -65,6 +65,9 @@ pub fn on_page(data: &JsValue) {
         });
         port.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
         *inner.on_message.borrow_mut() = Some(on_message);
+        for (m, transfer) in inner.queue.take() {
+            let _ = port.post_message_with_transferable(&m, &transfer);
+        }
         *inner.port.borrow_mut() = Some(port);
     }
 }
@@ -90,29 +93,64 @@ struct Inner {
     loudest: Cell<f32>,
     /// Packets that arrived too late, silent frames skipped (diagnostics).
     late_skipped: Cell<(u64, u64)>,
+    /// Messages for the voice worker sent before its port arrived.
+    queue: RefCell<Vec<(js_sys::Object, Array)>>,
+    /// The voice message being recorded: length so far, full.
+    recording: Cell<Option<(u32, bool)>>,
+    /// The number of the voice message being played (0: none), and the
+    /// voice worker's last report: (number, position, length).
+    playing: Cell<u32>,
+    played: Cell<(u32, u32, u32)>,
 }
 
 impl AudioEngine {
     /// The page applies a new device choice to the running call itself
     /// (`getUserMedia` / `setSinkId`), without restarting the codec.
     pub const RESTART_ON_DEVICE_CHANGE: bool = false;
-    /// Recorded and played in the browser next.
-    pub const VOICE_MESSAGES: bool = false;
+    /// Recorded and played by the voice worker.
+    pub const VOICE_MESSAGES: bool = true;
 
-    // Voice messages: never called, `VOICE_MESSAGES` is false.
     pub fn start_recording(&self) -> Result<()> {
+        self.inner.recording.set(Some((0, false)));
+        self.inner.to_voice(msg("record", &[]), Array::new());
         Ok(())
     }
+
+    /// The recording so far, and whether it is as long as a message may be.
     pub fn recording_ms(&self) -> Option<(u32, bool)> {
-        None
+        self.inner.recording.get()
     }
-    pub fn stop_recording(&self) -> Result<Option<(Vec<u8>, u32)>> {
-        Ok(None)
+
+    /// Stop recording; the voice worker sends the message kept back, then
+    /// it goes on as `Internal::Recorded`.
+    pub fn stop_recording(&self, keep: bool) {
+        self.inner.recording.set(None);
+        self.inner
+            .to_voice(msg("finish", &[("keep", keep.into())]), Array::new());
     }
-    pub fn play(&self, _file: Vec<u8>) {}
-    pub fn stop_playing(&self) {}
+
+    pub fn play(&self, file: Vec<u8>) {
+        let id = self.inner.playing.get().wrapping_add(1).max(1);
+        self.inner.playing.set(id);
+        let data = Uint8Array::from(&file[..]);
+        let m = msg("play", &[("id", id.into()), ("data", data.clone().into())]);
+        self.inner.to_voice(m, Array::of1(&data.buffer()));
+    }
+
+    pub fn stop_playing(&self) {
+        self.inner.playing.set(0);
+        self.inner.to_voice(msg("stop-play", &[]), Array::new());
+    }
+
+    /// Where playback is and how long the message is (zero until the voice
+    /// worker has it); `None` once it ended.
     pub fn playing(&self) -> Option<(u32, u32)> {
-        None
+        let id = self.inner.playing.get();
+        match self.inner.played.get() {
+            _ if id == 0 => None,
+            (n, ms, total) if n == id => (total > 0).then_some((ms, total)),
+            _ => Some((0, 0)),
+        }
     }
 
     /// Returns at once: the page sets up devices and codec (permission
@@ -122,6 +160,7 @@ impl AudioEngine {
         events: async_channel::Sender<Event>,
         internal: mpsc::UnboundedSender<Internal>,
         _devices: &DeviceChoice,
+        mic: bool,
     ) -> Result<Self> {
         let id = NEXT_ID.with(|n| n.replace(n.get().wrapping_add(1)));
         let inner = Rc::new(Inner {
@@ -138,9 +177,16 @@ impl AudioEngine {
             reports: Cell::new(0),
             loudest: Cell::new(0.0),
             late_skipped: Cell::new((0, 0)),
+            queue: RefCell::new(Vec::new()),
+            recording: Cell::new(None),
+            playing: Cell::new(0),
+            played: Cell::new((0, 0, 0)),
         });
         CURRENT.with(|c| *c.borrow_mut() = Rc::downgrade(&inner));
-        post_ui(&msg("audio-start", &[("id", id.into())]), &[]);
+        post_ui(
+            &msg("audio-start", &[("id", id.into()), ("mic", mic.into())]),
+            &[],
+        );
         Ok(Self { inner })
     }
 }
@@ -163,6 +209,16 @@ impl Inner {
 
     fn voice(&self) -> Option<MessagePort> {
         self.port.borrow().clone()
+    }
+
+    /// To the voice worker, or once its port is here.
+    fn to_voice(&self, m: js_sys::Object, transfer: Array) {
+        match self.voice() {
+            Some(p) => {
+                let _ = p.post_message_with_transferable(&m, &transfer);
+            }
+            None => self.queue.borrow_mut().push((m, transfer)),
+        }
     }
 
     /// Tell the worker whether to send and whether to play, when it changed.
@@ -270,6 +326,29 @@ impl Inner {
                 if let Some(w) = self.voice() {
                     self.sync_flags(&w);
                 }
+                let num = |k| get(&data, k).as_f64().unwrap_or(0.0) as u32;
+                if self.recording.get().is_some() {
+                    let full = get(&data, "full").as_bool().unwrap_or(false);
+                    self.recording.set(Some((num("recorded"), full)));
+                }
+                self.played
+                    .set((num("playing"), num("played"), num("total")));
+            }
+            Some("note") => {
+                let ms = get(&data, "ms").as_f64().unwrap_or(0.0) as u32;
+                let file = get(&data, "data")
+                    .dyn_into::<Uint8Array>()
+                    .ok()
+                    .map(|d| (d.to_vec(), ms));
+                let _ = self.internal.send(Internal::Recorded(Ok(file)));
+            }
+            Some("note-error") => {
+                let m = get(&data, "message").as_string().unwrap_or_default();
+                tracing::warn!("voice message: {m}");
+                self.playing.set(0);
+                let _ = self
+                    .events
+                    .try_send(Event::Error("This voice message cannot be played.".into()));
             }
             Some("ready") => {
                 let v = get(&data, "version").as_string().unwrap_or_default();

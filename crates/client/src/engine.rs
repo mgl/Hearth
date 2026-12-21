@@ -48,6 +48,9 @@ pub enum Internal {
     /// reopen them (desktop).
     #[cfg_attr(not(native_audio), allow(dead_code))]
     AudioDevicesChanged,
+    /// A voice message recorded, or why it could not be.
+    #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
+    Recorded(Result<Option<(Vec<u8>, u32)>, String>),
     /// An upload ended.
     Uploaded {
         id: MsgId,
@@ -125,7 +128,11 @@ struct Notes {
     /// Sound devices opened for them outside a call (a call's are used
     /// during one).
     audio: Option<AudioEngine>,
+    /// `audio` has the microphone open.
+    mic: bool,
     recording: Option<(ConvId, Option<String>)>,
+    /// A recording being finished, for this conversation.
+    finishing: Option<(ConvId, Option<String>)>,
     playing: Option<(ConvId, MsgId)>,
     /// Waiting for this message's file to start playing.
     fetching: Option<(ConvId, MsgId)>,
@@ -625,6 +632,7 @@ impl Engine {
                 acks.append(&mut self.to_ack);
                 self.to_ack = acks;
             }
+            Internal::Recorded(r) => self.recorded(r),
             Internal::Uploaded { id, result } => self.uploaded(id, result),
             Internal::Fetched {
                 conv,
@@ -859,7 +867,7 @@ impl Engine {
 
     /// The sound devices for voice messages: the call's during one, else
     /// opened on demand.
-    fn note_audio(&mut self) -> Result<&AudioEngine, String> {
+    fn note_audio(&mut self, mic: bool) -> Result<&AudioEngine, String> {
         if !AudioEngine::VOICE_MESSAGES {
             return Err(crate::audio::NO_VOICE_MESSAGES.into());
         }
@@ -869,8 +877,12 @@ impl Engine {
                 .as_ref()
                 .ok_or_else(|| "Sound is not working.".into());
         }
+        if mic && !self.notes.mic {
+            self.notes.audio = None; // opened to play: reopened with the microphone
+        }
         if self.notes.audio.is_none() {
-            let (audio, error) = self.start_audio();
+            let (audio, error) = self.start_audio(mic);
+            self.notes.mic = mic;
             self.notes.audio = Some(audio.ok_or_else(|| {
                 format!(
                     "Could not open the sound devices: {}",
@@ -884,6 +896,7 @@ impl Engine {
     /// Close the devices opened for voice messages once nothing uses them.
     fn release_note_audio(&mut self) {
         if self.notes.recording.is_none()
+            && self.notes.finishing.is_none()
             && self.notes.playing.is_none()
             && self.notes.fetching.is_none()
         {
@@ -901,7 +914,7 @@ impl Engine {
         }
         self.stop_voice();
         let started = self
-            .note_audio()
+            .note_audio(true)
             .and_then(|a| a.start_recording().map_err(|e| format!("{e:#}")));
         match started {
             Ok(()) => {
@@ -915,20 +928,31 @@ impl Engine {
         }
     }
 
+    /// Stop recording; a message kept comes back as `Internal::Recorded`.
     fn stop_recording(&mut self, send: bool) {
-        let Some((conv, channel)) = self.notes.recording.take() else {
+        let Some(to) = self.notes.recording.take() else {
             return;
         };
-        let done = self.notes.audio.as_ref().map(|a| a.stop_recording());
+        if let Some(a) = &self.notes.audio {
+            a.stop_recording(send);
+            if send {
+                self.notes.finishing = Some(to);
+            }
+        }
         self.emit(Event::Recording(None));
         self.release_note_audio();
-        match done {
-            Some(Ok(Some((data, ms)))) if send && ms >= MIN_VOICE_MS => {
-                self.send_voice(conv, channel, data, ms)
-            }
-            Some(Err(e)) => self.error(format!("Could not record: {e:#}")),
+    }
+
+    fn recorded(&mut self, r: Result<Option<(Vec<u8>, u32)>, String>) {
+        let Some((conv, channel)) = self.notes.finishing.take() else {
+            return;
+        };
+        match r {
+            Ok(Some((data, ms))) if ms >= MIN_VOICE_MS => self.send_voice(conv, channel, data, ms),
+            Err(e) => self.error(format!("Could not record: {e}")),
             _ => {}
         }
+        self.release_note_audio();
     }
 
     fn send_voice(&mut self, conv: ConvId, channel: Option<String>, data: Vec<u8>, ms: u32) {
@@ -964,7 +988,7 @@ impl Engine {
     }
 
     fn start_playing(&mut self, conv: ConvId, id: MsgId, data: Vec<u8>) {
-        match self.note_audio() {
+        match self.note_audio(false) {
             Ok(a) => {
                 a.play(data);
                 self.notes.playing = Some((conv, id));
@@ -1003,6 +1027,7 @@ impl Engine {
             self.stop_recording(false);
         }
         self.stop_voice();
+        self.notes.finishing = None;
         self.notes.audio = None;
     }
 
@@ -1675,7 +1700,7 @@ impl Engine {
             .set_sender(MediaSender::new(&self.me(), 1, &random()), None);
         self.media.active.store(true, Ordering::Release);
         self.end_notes();
-        let (audio, audio_error) = self.start_audio();
+        let (audio, audio_error) = self.start_audio(true);
         self.call = Some(Call {
             room,
             conv,
@@ -1695,7 +1720,7 @@ impl Engine {
         self.emit_call();
     }
 
-    fn start_audio(&self) -> (Option<AudioEngine>, Option<String>) {
+    fn start_audio(&self, mic: bool) -> (Option<AudioEngine>, Option<String>) {
         if !self.audio_enabled {
             return (None, Some("audio disabled".into()));
         }
@@ -1704,6 +1729,7 @@ impl Engine {
             self.events.clone(),
             self.internal_tx.clone(),
             &self.st.devices,
+            mic,
         ) {
             Ok(a) => (Some(a), None),
             Err(e) => (None, Some(format!("{e:#}"))),
@@ -1720,7 +1746,7 @@ impl Engine {
         // release the old devices before opening the new ones
         c.audio = None;
         c.audio_error = None;
-        let (audio, audio_error) = self.start_audio();
+        let (audio, audio_error) = self.start_audio(true);
         if let Some(c) = self.call.as_mut() {
             c.audio = audio;
             c.audio_error = audio_error;

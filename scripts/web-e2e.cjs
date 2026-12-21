@@ -1,7 +1,8 @@
 // Browser end-to-end check, driven by scripts/web-e2e.sh.
 // Opens the web build, names the profile, adds the native test peer, sends a
-// message, waits for its echo, reloads (IndexedDB persistence) and checks
-// that a second tab on the same profile is refused. Then a call: voice both
+// message, waits for its echo, plays the peer's voice message and records
+// one, sends a file, reloads (IndexedDB persistence) and checks that a
+// second tab on the same profile is refused. Then a call: voice both
 // ways, and a voice setting and the devices changed mid-call (microphone
 // reopened on the chosen device, output moved, the chosen microphone
 // unplugged and plugged back, all kept across a reload). Last, a passphrase
@@ -113,9 +114,28 @@ const { chromium } = require('playwright');
   await press('Enter');
   await waitLog(/ui: conversation open/, 'the conversation with the peer', at);
   await type('Hello from the browser 👋');
+  at = mark();
   await press('Enter');
-  await page.waitForTimeout(5000);
+  // the peer answers with a picture and a voice message: the play button is
+  // where the click below expects it once both are shown
+  await waitLog(/ui: voice message received/, "the peer's voice message", at);
+  await waitLog(/ui: picture shown/, "the peer's picture", at);
   await shot(page, `${out}/web-chat.png`); // with the peer's picture inline
+
+  // Voice messages: play the peer's (a 2.5 s tone), then record one from the
+  // fake microphone and send it. The peer decodes it and logs its length.
+  at = mark();
+  await click(349, 664); // play, on the peer's voice message
+  await waitLog(/ui: voice message playing, 2500 ms/, 'the voice message to play', at);
+  await page.waitForTimeout(1000);
+  await shot(page, `${out}/web-voice-playing.png`);
+  at = mark();
+  await click(1127, 716); // microphone, left of send
+  await waitLog(/ui: recording/, 'the recording to start', at);
+  await page.waitForTimeout(3000);
+  await shot(page, `${out}/web-recording.png`);
+  await click(1161, 716); // send it
+  await page.waitForTimeout(2000);
 
   // Files: send one with the attach button, through the browser's picker.
   // The peer downloads it and logs its size and FNV-1a checksum.

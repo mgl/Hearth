@@ -6,6 +6,7 @@
 //
 // One mixed frame goes out per captured frame, so playback runs on the sound
 // card's own clock and never drifts. The page only created the two channels.
+// Voice messages are recorded from the same frames and played over the mix.
 import init, { Voice } from './pkg/hearth_voice.js';
 
 let voice = null;
@@ -15,6 +16,7 @@ let send = false;
 let deaf = false;
 let lastReport = 0;
 let announced = false;
+let playing = 0; // the client's number for the voice message being played
 const early = []; // frames that arrived before the codec was ready
 
 function toClient(m, transfer) {
@@ -36,7 +38,39 @@ function report(now) {
     keys: voice.talker_keys(),
     levels: voice.talker_levels(),
     stats: voice.stats(),
+    recorded: voice.recorded_ms(),
+    full: voice.recording_full(),
+    playing,
+    played: voice.played_ms(),
+    total: voice.played_total(),
   });
+}
+
+// Voice messages: the client's requests, before or after the codec loaded.
+function note(m) {
+  switch (m.t) {
+    case 'record':
+      voice.record();
+      break;
+    case 'finish': {
+      // the recording: sent back if kept, else dropped
+      const ms = voice.recorded_ms();
+      const data = voice.finish();
+      if (m.keep) toClient({ t: 'note', data, ms }, data ? [data.buffer] : []);
+      break;
+    }
+    case 'play':
+      playing = m.id;
+      try {
+        voice.play(m.data);
+      } catch (e) {
+        toClient({ t: 'note-error', message: String(e) });
+      }
+      break;
+    case 'stop-play':
+      voice.stop_playing();
+      break;
+  }
 }
 
 function onCapture(pcm) {
@@ -67,6 +101,13 @@ function fromClient(m) {
     case 'tune':
       // rate adaptation: bitrate (b/s), 20 ms frames per packet, path loss (%)
       if (voice) voice.tune(m.bitrate, m.frames, m.loss);
+      else early.push(m);
+      break;
+    case 'record':
+    case 'finish':
+    case 'play':
+    case 'stop-play':
+      if (voice) note(m);
       else early.push(m);
       break;
   }

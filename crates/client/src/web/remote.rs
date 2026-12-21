@@ -110,8 +110,9 @@ impl Bridge {
             }
             "audio-start" => {
                 let id = get(&data, "id").as_f64().unwrap_or(0.0) as u32;
+                let mic = get(&data, "mic").as_bool().unwrap_or(true);
                 let this = self.clone();
-                wasm_bindgen_futures::spawn_local(async move { this.start_audio(id).await });
+                wasm_bindgen_futures::spawn_local(async move { this.start_audio(id, mic).await });
             }
             "audio-stop" => {
                 let id = get(&data, "id").as_f64().unwrap_or(0.0) as u32;
@@ -256,7 +257,10 @@ impl Bridge {
     fn reopen_mics(self: &Rc<Self>) {
         let generation = self.mic_generation.get().wrapping_add(1);
         self.mic_generation.set(generation);
-        let ids: Vec<u32> = self.audio.borrow().keys().copied().collect();
+        let ids: Vec<u32> = (self.audio.borrow().iter())
+            .filter(|(_, live)| live.has_mic())
+            .map(|(id, _)| *id)
+            .collect();
         for id in ids {
             let this = self.clone();
             wasm_bindgen_futures::spawn_local(async move {
@@ -288,8 +292,12 @@ impl Bridge {
         }
     }
 
-    async fn start_audio(&self, id: u32) {
-        let input = self.device_id(true).await;
+    /// Devices for a call, or for voice messages (`mic` false to play one).
+    async fn start_audio(&self, id: u32, mic: bool) {
+        let input = match mic {
+            true => Some(self.device_id(true).await),
+            false => None,
+        };
         let output = self.device_id(false).await;
         let r = audio_host::start(&self.worker, id, self.voice.get(), input, output).await;
         if self.cancelled.borrow_mut().remove(&id) {

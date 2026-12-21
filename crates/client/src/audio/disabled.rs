@@ -21,9 +21,7 @@ impl AudioEngine {
     pub fn recording_ms(&self) -> Option<(u32, bool)> {
         None
     }
-    pub fn stop_recording(&self) -> Result<Option<(Vec<u8>, u32)>> {
-        Ok(None)
-    }
+    pub fn stop_recording(&self, _keep: bool) {}
     pub fn play(&self, _file: Vec<u8>) {}
     pub fn stop_playing(&self) {}
     pub fn playing(&self) -> Option<(u32, u32)> {
@@ -35,6 +33,7 @@ impl AudioEngine {
         _events: async_channel::Sender<Event>,
         _internal: mpsc::UnboundedSender<Internal>,
         _devices: &DeviceChoice,
+        _mic: bool,
     ) -> Result<Self> {
         Err(anyhow!("audio support not compiled in"))
     }

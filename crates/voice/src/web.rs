@@ -3,6 +3,7 @@
 //! page (network and media encryption). Nothing here touches the main thread,
 //! so the codec and its neural networks never delay the interface.
 
+use crate::note::{self, NoteEncoder, Player};
 use crate::pipeline::{Mixer, VoiceEncoder};
 use crate::{FRAME, codec};
 use wasm_bindgen::prelude::*;
@@ -24,6 +25,9 @@ pub struct Voice {
     out: [f32; FRAME],
     /// Loss on our path, as measured by the client.
     path_loss: u32,
+    /// The voice message being recorded, and the one being played.
+    recorder: Option<NoteEncoder>,
+    player: Option<Player>,
 }
 
 fn js_err(e: codec::Error) -> JsError {
@@ -46,6 +50,8 @@ impl Voice {
             mixer: Mixer::new(web_complexity).map_err(js_err)?,
             out: [0.0; FRAME],
             path_loss: 0,
+            recorder: None,
+            player: None,
         })
     }
 
@@ -60,11 +66,61 @@ impl Voice {
         let Ok(pcm) = <&[f32; FRAME]>::try_from(pcm) else {
             return Err(JsError::new("capture frame must be 960 samples"));
         };
+        if let Some(r) = &mut self.recorder {
+            r.push(pcm).map_err(js_err)?;
+        }
         let loss = self.mixer.loss_pct().max(self.path_loss);
         self.enc
             .process(pcm, send, loss)
             .map(|p| p.map(|(p, _)| p.to_vec()))
             .map_err(js_err)
+    }
+
+    /// Record what `capture` gets into a voice message.
+    pub fn record(&mut self) -> Result<(), JsError> {
+        self.recorder = Some(NoteEncoder::new().map_err(js_err)?);
+        Ok(())
+    }
+
+    /// The voice message recorded (Ogg Opus), if one was.
+    pub fn finish(&mut self) -> Result<Option<Vec<u8>>, JsError> {
+        self.recorder
+            .take()
+            .map(|r| r.finish().map_err(js_err))
+            .transpose()
+    }
+
+    /// Length of the recording so far (ms), and whether it is full.
+    pub fn recorded_ms(&self) -> u32 {
+        self.recorder.as_ref().map_or(0, |r| r.duration_ms())
+    }
+
+    pub fn recording_full(&self) -> bool {
+        self.recorder.as_ref().is_some_and(|r| r.is_full())
+    }
+
+    /// Play a voice message over what `mix` returns.
+    pub fn play(&mut self, file: &[u8]) -> Result<(), JsError> {
+        self.player = None;
+        let pcm = note::decode(file).map_err(|e| JsError::new(&e.to_string()))?;
+        self.player = Some(Player::new(pcm));
+        Ok(())
+    }
+
+    pub fn stop_playing(&mut self) {
+        self.player = None;
+    }
+
+    /// Where playback is (ms); its length is `played_total`, 0 once it ended.
+    pub fn played_ms(&self) -> u32 {
+        self.player.as_ref().map_or(0, |p| p.position_ms())
+    }
+
+    pub fn played_total(&self) -> u32 {
+        self.player
+            .as_ref()
+            .filter(|p| !p.done())
+            .map_or(0, |p| p.duration_ms())
     }
 
     /// 20 ms frames in the packets `capture` returns.
@@ -90,6 +146,9 @@ impl Voice {
     /// The next 20 ms to play.
     pub fn mix(&mut self, deaf: bool) -> Vec<f32> {
         self.mixer.mix(&mut self.out, deaf);
+        if let Some(p) = &mut self.player {
+            p.mix_into(&mut self.out);
+        }
         self.out.to_vec()
     }
 

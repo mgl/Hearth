@@ -39,6 +39,13 @@ if ! grep -q "webpeer file: $expected" "$out/peer.log"; then
   exit 1
 fi
 echo "OK: the native peer downloaded and decrypted the browser's file"
+read -r voice_ms voice_audible < <(sed -n 's/^webpeer voice message: \([0-9]*\) ms, \([0-9]*\) audible frames$/\1 \2/p' "$out/peer.log" | tail -1) || true
+if [[ -z "${voice_ms:-}" || "$voice_ms" -lt 500 || "$voice_audible" -lt 10 ]]; then
+  echo "FAIL: the native peer got no audible voice message from the browser (${voice_ms:-none} ms, ${voice_audible:-0} audible frames)" >&2
+  grep "webpeer.*voice" "$out/peer.log" >&2 || true
+  exit 1
+fi
+echo "OK: the browser recorded a voice message (${voice_ms} ms, ${voice_audible} audible frames) and the peer decoded it"
 # the native peer must have heard the browser's (fake, beeping) microphone
 audible=$(sed -n 's/^webpeer voice: frames [0-9]*, audible frames //p' "$out/peer.log" | tail -1)
 if [[ -z "$audible" || "$audible" -lt 50 ]]; then
