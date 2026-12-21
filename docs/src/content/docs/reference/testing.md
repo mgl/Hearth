@@ -152,6 +152,7 @@ adaptation picks, and the callee plays it through the real jitter buffer.
 | Uplink 1 Mb/s, then 40 kb/s | 70 % delivered, 2.1 s | 100 % delivered, p95 93 ms once settled |
 | Callee downlink 32 kb/s | 2.1 s | 100 % delivered, p50 116 ms, p95 197 ms once settled |
 | Uplink 16 kb/s, 300 ms, 3 s buffer | 21 % delivered, 3.4 s | 100 % delivered at 6 to 13 kb/s, p95 450 to 620 ms once settled, 9 % concealed |
+| Callee downlink 30 % loss, 80 + 60 ms jitter | 16 % concealed (the sender unaware of this loss) | 70 % delivered, 10 % concealed, 47 frames rebuilt by DRED |
 
 - `HEARTH_SCENARIO=<part of a name>` runs only the matching scenarios.
 - `HEARTH_FIXED_RATE=1` sends at a fixed 48 kb/s in 20 ms packets, which

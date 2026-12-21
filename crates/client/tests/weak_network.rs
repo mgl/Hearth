@@ -554,6 +554,18 @@ async fn voice_over_weak_networks() {
         ),
         // a 2G-class uplink: a call holds there in the lifeline mode
         ("uplink 16 kb/s, 300 ms", vec![(0, narrow(16, 300))], None),
+        // the sender cannot see this loss: the relay measures it and tells
+        // the sender, which adds redundancy
+        (
+            "callee downlink 30% loss",
+            vec![(0, CLEAN)],
+            Some(Path {
+                delay_ms: 80,
+                jitter_ms: 60,
+                loss: 0.3,
+                ..CLEAN
+            }),
+        ),
     ];
     // Beyond what the client is built for: measured for the study in
     // docs/reference/bad-networks.md, not gated.
@@ -600,6 +612,11 @@ async fn voice_over_weak_networks() {
         assert!(r.pct_from(8.0, 0.95) < 1000.0, "{r:?}");
         assert!(r.concealed_pct() < 20.0, "{r:?}");
     }
+    // as well protected as the same loss on the caller's uplink (11 %
+    // concealed; 16 % when the sender did not know of this loss)
+    if let Some(r) = get("callee downlink 30% loss") {
+        assert!(r.concealed_pct() < 14.0, "{r:?}");
+    }
     // a congested link, the caller's uplink or (through the relay's cap) the
     // callee's downlink, costs bitrate, not seconds of delay: once adapted,
     // latency is back near the path's own (2 s without adaptation)
@@ -627,8 +644,9 @@ fn narrow(kbps: u64, delay_ms: u64) -> Path {
     }
 }
 
-/// Very bad networks on the caller's uplink: heavy random loss, long bursts,
-/// a 2G-class uplink, a geostationary satellite hop.
+/// Very bad networks: heavy random loss and long bursts (on the caller's
+/// uplink, the callee's downlink, both), a 2G-class uplink, a geostationary
+/// satellite hop.
 fn harsh() -> Vec<Scenario> {
     let lossy = |loss| Path {
         delay_ms: 80,
@@ -662,12 +680,6 @@ fn harsh() -> Vec<Scenario> {
             None,
         ),
         ("satellite: 600 ms RTT, 2% loss", vec![(0, geo)], None),
-        // the callee's downlink: the relay forwards, the callee recovers
-        (
-            "callee downlink 30% loss",
-            vec![(0, CLEAN)],
-            Some(lossy(0.3)),
-        ),
         (
             "callee downlink 33% in bursts",
             vec![(0, CLEAN)],

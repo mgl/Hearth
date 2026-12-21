@@ -31,6 +31,18 @@ impl Wire {
         }
     }
 
+    /// Packets sent and lost on the path so far; None over TCP, which loses
+    /// nothing.
+    pub fn packet_counters(&self) -> Option<(u64, u64)> {
+        match self {
+            Wire::Quic(s) => {
+                let p = quinn::Connection::stats(s).path;
+                Some((p.sent_packets, p.lost_packets))
+            }
+            Wire::Tcp(_) => None,
+        }
+    }
+
     pub async fn read_datagram(&self) -> Option<Bytes> {
         match self {
             Wire::Quic(s) => s.read_datagram().await.ok(),
