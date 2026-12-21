@@ -64,6 +64,7 @@ exclude_re = [
     # voice messages through sound devices, which CI has none of (the
     # recorder and the player are tested in hearth_voice::note)
     "Engine::(release_note_audio|stop_recording|recorded|end_notes|notes_progress)",
-    # reopening the devices with the microphone: no devices on CI
-    "delete ! in Engine::note_audio",
+    # reopening the devices with the microphone (`mic && !self.notes.mic`):
+    # no devices on CI
+    "(delete !|replace && with \\|\\|) in Engine::note_audio",
 ]
