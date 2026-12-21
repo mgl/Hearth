@@ -49,11 +49,141 @@ impl Tuning {
             max_queued: (budget / 8 * QUEUE_BUDGET_MS / 1000).max(400),
         }
     }
+
+    /// Worth a log line: another packet length, or a step of 4 kb/s or
+    /// more (not every tick of a ramp).
+    pub fn notable_change(&self, last: &Tuning) -> bool {
+        self.frames != last.frames || self.bitrate.abs_diff(last.bitrate) >= 4_000
+    }
+}
+
+/// A one-way delay relative to the first of the call (`base`), kept
+/// positive: the relay's clock and ours have an arbitrary offset. `None`
+/// when `d` is a minute or more away from it, a new relay clock after a
+/// reconnection, which becomes the base.
+pub fn relative_owd(base: &mut Option<u32>, d: u32) -> Option<u32> {
+    let rel = d.wrapping_sub(*base.get_or_insert(d)) as i32;
+    if rel.unsigned_abs() > 60_000 {
+        *base = Some(d);
+        return None;
+    }
+    Some((rel + 10_000).max(0) as u32)
+}
+
+/// Whether a new downlink budget is worth telling the relay: a change of
+/// 2 kb/s or more, or into or out of no limit.
+pub fn worth_reporting(budget: u32, reported: u32) -> bool {
+    budget.abs_diff(reported) >= 2_000 || (budget == MAX_WIRE) != (reported == MAX_WIRE)
+}
+
+/// Audio concealed over the last second, percent, from the 20 ms frames
+/// concealed in it.
+pub fn concealed_pct(frames: u64) -> u32 {
+    (frames * 20 / 10).min(100) as u32
+}
+
+/// The rate media is delivered at, from the received counters sampled
+/// every [`TICK`].
+#[derive(Default)]
+pub struct Delivered(std::collections::VecDeque<(u64, u64)>);
+
+impl Delivered {
+    /// Add this tick's (bytes, datagrams) received; the rate over the last
+    /// two ticks as it went on the wire (each datagram also carried QUIC
+    /// and UDP/IP headers), once there are two.
+    pub fn push(&mut self, bytes: u64, datagrams: u64) -> Option<u32> {
+        self.0.push_back((bytes, datagrams));
+        if self.0.len() > 3 {
+            self.0.pop_front();
+        }
+        let (a, b) = (self.0.front()?, self.0.back()?);
+        if self.0.len() < 3 {
+            return None;
+        }
+        let bytes =
+            b.0.saturating_sub(a.0) + b.1.saturating_sub(a.1) * TRANSPORT_OVERHEAD_BYTES as u64;
+        Some((bytes as f64 * 8.0 / (2.0 * TICK.as_secs_f64())) as u32)
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notable_tuning_changes() {
+        let t = Tuning::for_budget(MAX_WIRE, 0);
+        assert!(!t.notable_change(&t));
+        let step = |d: i64| Tuning {
+            bitrate: (t.bitrate as i64 + d) as u32,
+            ..t
+        };
+        assert!(!step(3_999).notable_change(&t));
+        assert!(step(4_000).notable_change(&t));
+        assert!(step(-4_000).notable_change(&t));
+        assert!(Tuning { frames: 2, ..t }.notable_change(&t));
+    }
+
+    #[test]
+    fn one_way_delays_are_relative_to_the_first_and_restart_on_a_new_clock() {
+        let mut base = None;
+        assert_eq!(relative_owd(&mut base, 5_000), Some(10_000));
+        assert_eq!(base, Some(5_000));
+        assert_eq!(relative_owd(&mut base, 5_030), Some(10_030));
+        // earlier than the first: still positive, down to zero
+        assert_eq!(relative_owd(&mut base, 4_000), Some(9_000));
+        assert_eq!(
+            relative_owd(&mut base, 5_000u32.wrapping_sub(20_000)),
+            Some(0)
+        );
+        // a minute away, either way, is a new clock
+        assert_eq!(relative_owd(&mut base, 65_000), Some(70_000));
+        assert_eq!(relative_owd(&mut base, 65_001), None);
+        assert_eq!(base, Some(65_001));
+        assert_eq!(relative_owd(&mut base, 65_001), Some(10_000));
+        assert_eq!(relative_owd(&mut base, 65_001 - 60_001), None);
+        assert_eq!(base, Some(5_000));
+    }
+
+    #[test]
+    fn downlink_budgets_are_reported_on_steps_of_2_kbps_and_around_no_limit() {
+        assert!(!worth_reporting(50_000, 51_999));
+        assert!(worth_reporting(50_000, 52_000));
+        assert!(worth_reporting(52_000, 50_000));
+        assert!(worth_reporting(MAX_WIRE, MAX_WIRE - 1));
+        assert!(worth_reporting(MAX_WIRE - 1, MAX_WIRE));
+        assert!(!worth_reporting(MAX_WIRE, MAX_WIRE));
+    }
+
+    #[test]
+    fn concealment_is_a_share_of_the_second() {
+        assert_eq!(concealed_pct(0), 0);
+        assert_eq!(concealed_pct(1), 2);
+        assert_eq!(concealed_pct(25), 50);
+        assert_eq!(concealed_pct(50), 100);
+        assert_eq!(concealed_pct(80), 100);
+    }
+
+    #[test]
+    fn delivered_rate_over_the_last_two_ticks_counts_headers() {
+        let mut d = Delivered::default();
+        let per = TRANSPORT_OVERHEAD_BYTES as u64;
+        assert_eq!(d.push(1_000, 10), None);
+        assert_eq!(d.push(2_000, 20), None);
+        // 2 000 bytes and 20 datagrams in two ticks
+        let secs = 2.0 * TICK.as_secs_f64();
+        let want = |bytes: u64| Some((bytes as f64 * 8.0 / secs) as u32);
+        assert_eq!(d.push(3_000, 30), want(2_000 + 20 * per));
+        // the oldest leaves the window
+        assert_eq!(d.push(3_000, 30), want(1_000 + 10 * per));
+        assert_eq!(d.push(3_000, 30), want(0));
+        d.clear();
+        assert_eq!(d.push(9_000, 90), None);
+    }
 
     #[test]
     fn budget_split() {
