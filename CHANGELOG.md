@@ -8,6 +8,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Calls: when losses are frequent and come in bursts, the playout delay
+  grows up to 240 ms (120 ms before) to wait for the packet after a burst,
+  whose redundancy rebuilds it; and the loss rate is learnt from the first
+  frames of a call. In bursts of 200 ms, a third less audio is concealed.
+- Calls: the first DTX packet of each pause is sent, and receivers stop on
+  it instead of concealing for 250 ms after every sentence. A frame played
+  while waiting for a late packet no longer counts as lost.
 - Desktop: the relay is chosen in the app, on first launch and in the
   settings, and saved in the profile; it can be changed without restarting.
   An address on the command line or in `HEARTH_SERVER` replaces the saved
@@ -34,6 +41,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`CONNECT`, with basic authentication; `NO_PROXY` and the system's
   exceptions are honoured). The proxy also resolves the relay's name when the
   network cannot. The deployment guide shows a relay on port 443.
+- Desktop: `hearth://` invite links open in Hearth. The macOS app declares
+  the scheme, the Windows app registers it for the user at each start and
+  the Linux `install.sh` makes the app its handler. A launch on a profile
+  that is already open hands its link to the running app, which shows its
+  window, instead of failing on the profile lock.
 - Invite links: **Copy my invite link** gives
   `hearth://add/<ID>?relay=…&pin=…&name=…`, with the relay's certificate
   fingerprint. Pasted on first launch (in the relay field) or in **Add
@@ -64,6 +76,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- On a clean link, the loss shown by the call quality indicator rose to 5 %
+  after every sentence, and the encoder added redundancy for it: the pause
+  was counted as lost audio.
 - A keyboard shortcut pressed right after confirming a dialog (Ctrl+N after
   the first-run dialog) did nothing: the dialog gave the focus back only once
   it had faded out.

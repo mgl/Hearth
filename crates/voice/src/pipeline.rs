@@ -54,6 +54,8 @@ pub struct VoiceEncoder {
     pending: [f32; MAX_PACKET_FRAMES * FRAME],
     filled: usize,
     packet: [u8; MAX_OPUS_BYTES],
+    /// Whether the last packet was DTX silence.
+    dtx: bool,
 }
 
 impl VoiceEncoder {
@@ -90,6 +92,7 @@ impl VoiceEncoder {
                 pending: [0.0; MAX_PACKET_FRAMES * FRAME],
                 filled: 0,
                 packet: [0; MAX_OPUS_BYTES],
+                dtx: false,
             },
             refused,
         ))
@@ -134,8 +137,9 @@ impl VoiceEncoder {
     /// level is updated. `loss_pct` is the loss expected on our path (as
     /// measured by the transport, or seen from the peers), which sizes the
     /// FEC/DRED redundancy. Returns the packet to send and the number of
-    /// 20 ms frames in it; DTX silence, and frames waiting to fill a longer
-    /// packet, return nothing.
+    /// 20 ms frames in it; frames waiting to fill a longer packet return
+    /// nothing, and so does DTX silence after its first packet, which tells
+    /// the receivers that the talker stopped.
     pub fn process(
         &mut self,
         pcm: &[f32; FRAME],
@@ -165,8 +169,9 @@ impl VoiceEncoder {
         let n = self
             .enc
             .encode_float(&self.pending[..self.per_packet * FRAME], &mut self.packet)?;
-        // <= 2 bytes: DTX silence, nothing worth sending
-        Ok((n > 2).then(|| (&self.packet[..n], self.per_packet)))
+        let dtx = is_dtx(&self.packet[..n]);
+        let first = !std::mem::replace(&mut self.dtx, dtx);
+        Ok((!dtx || first).then(|| (&self.packet[..n], self.per_packet)))
     }
 }
 
@@ -189,8 +194,15 @@ struct Stream {
     playing: bool,
     last_rx: Instant,
     level: f32,
-    /// Moving average of the fraction of frames missing at playout.
+    /// Fraction of frames missing at playout: their mean over the first
+    /// frames, a moving average after (see [`Stream::count`]).
     loss: f32,
+    /// Frames counted in `loss`.
+    counted: u32,
+    /// Length of the longest recent gaps rebuilt (frames; a peak that
+    /// decays with each gap), and the packet after the current gap.
+    burst: f32,
+    gap_end: Option<u64>,
     /// Playout delay (frames) applied at the start of each talk spurt.
     target: usize,
     /// Quiet frames skipped to bring the delay back down.
@@ -206,6 +218,7 @@ struct Stream {
 
 const MIN_DELAY: usize = 2; // 40 ms
 const MAX_DELAY: usize = 6; // 120 ms under heavy loss
+const MAX_BURST_DELAY: usize = 12; // 240 ms when losses come in long bursts
 const MAX_EXTRA: usize = 6; // trim when > target + 120 ms is queued
 const MAX_DRED_GAP: u64 = 50; // 1 s
 /// Deep Redundancy is decoded in 40 ms chunks, the newest ending 15 ms before
@@ -217,6 +230,11 @@ fn dred_request(offset: i32) -> i32 {
     offset + DRED_CHUNK
 }
 /// RMS under which a decoded frame counts as silence (about -50 dBFS).
+/// A DTX packet: silence, 2 bytes or less.
+fn is_dtx(p: &[u8]) -> bool {
+    p.len() <= 2
+}
+
 const QUIET: f32 = 0.003;
 
 fn quiet(pcm: &[f32]) -> bool {
@@ -251,6 +269,9 @@ impl Stream {
             last_rx: now,
             level: 0.0,
             loss: 0.0,
+            counted: 0,
+            burst: 0.0,
+            gap_end: None,
             target: MIN_DELAY,
             skipped: 0,
             pcm: Box::new([0.0; MAX_RX_FRAMES * FRAME]),
@@ -296,13 +317,22 @@ impl Stream {
         self.target + self.pkt_frames - 1
     }
 
+    /// Delay for the loss seen; when losses are frequent and come in
+    /// bursts, long enough to wait for the packet after a burst, whose DRED
+    /// rebuilds it, rather than run dry and conceal.
     fn adapt_delay(&mut self) {
-        self.target = (MIN_DELAY
+        let for_loss = (MIN_DELAY
             + (self.loss > 0.01) as usize
             + (self.loss > 0.03) as usize
             + (self.loss > 0.06) as usize
             + (self.loss > 0.12) as usize)
             .min(MAX_DELAY);
+        let for_bursts = if self.loss > 0.03 {
+            (self.burst.round() as usize + 1).min(MAX_BURST_DELAY)
+        } else {
+            0
+        };
+        self.target = for_loss.max(for_bursts);
     }
 
     /// Decode packet `p` of `frames` frames into `out`, keeping the frames
@@ -358,9 +388,14 @@ impl Stream {
         }
         let n = self.next?;
         let r = if let Some((p, frames)) = self.buf.remove(&n) {
-            self.loss *= 0.995;
+            self.count(false);
             self.next = Some(n + frames as u64);
             let r = self.decode(&p, frames, out);
+            if is_dtx(&p) {
+                // the talker stopped: no need to wait for more
+                self.stop();
+                return r.map(|_| Outcome::Decoded).ok();
+            }
             // Above the target delay (after a network or scheduling stall),
             // catch up by skipping a near-silent frame: inaudible, unlike
             // trimming in the middle of a word.
@@ -382,12 +417,8 @@ impl Stream {
             r.map(|_| Outcome::Decoded)
         } else if self.buf.is_empty() {
             if self.idle(now) > Duration::from_millis(250) {
-                // talker went silent (DTX) or left: stop, re-tune the delay
-                self.playing = false;
-                self.next = None;
-                self.dred_from = None;
-                self.dec.reset();
-                self.adapt_delay();
+                // the talker left, or its DTX packet was lost
+                self.stop();
                 return None;
             }
             // Underrun: nothing newer to rebuild frame `n` from, and it may
@@ -395,16 +426,35 @@ impl Stream {
             // past it: if it shows up it is played, a little later, rather
             // than dropped; if it was lost, the next packet's FEC/DRED rebuild
             // it. The delay grows by the stall and shrinks again in pauses.
-            self.loss = self.loss * 0.995 + 0.005;
+            // Not a loss (yet): the frame counts once it is played or not.
             self.dec
                 .decode_float(None, out, false)
                 .map(|_| Outcome::Underrun)
         } else {
-            self.loss = self.loss * 0.995 + 0.005;
+            self.count(true);
             self.next = Some(n + 1);
             self.recover(n, dred_dec, out)
         };
         r.ok()
+    }
+
+    /// Count a frame in the loss rate: the mean of the first 200 frames,
+    /// so that the delay fits the network from the first sentences, then a
+    /// moving average over about as many.
+    fn count(&mut self, lost: bool) {
+        self.counted = self.counted.saturating_add(1);
+        let a = (1.0 / self.counted as f32).max(0.005);
+        self.loss += a * (lost as u8 as f32 - self.loss);
+    }
+
+    /// End of a talk spurt: wait for the next, with the delay re-tuned for
+    /// the loss seen.
+    fn stop(&mut self) {
+        self.playing = false;
+        self.next = None;
+        self.dred_from = None;
+        self.dec.reset();
+        self.adapt_delay();
     }
 
     fn recover(
@@ -421,6 +471,9 @@ impl Stream {
                 .map(|_| Outcome::Concealed);
         };
         let gap = t - n; // frames between the lost one and the next packet we hold
+        if self.gap_end.replace(t) != Some(t) {
+            self.burst = (self.burst * 0.9).max(gap as f32);
+        }
         // LBRR of a 20 ms packet is the 20 ms before it (libopus only decodes
         // FEC for a frame as long as the packet carrying it)
         if gap == 1 && *frames == 1 && codec::packet_has_lbrr(p) {
@@ -950,6 +1003,33 @@ mod tests {
     }
 
     #[test]
+    fn delay_covers_the_bursts_seen() {
+        let mut s = Stream::new(7, Instant::now()).unwrap();
+        let mut at = |loss: f32, burst: f32| {
+            (s.loss, s.burst) = (loss, burst);
+            s.adapt_delay();
+            s.target
+        };
+        // frequent losses in bursts: wait for the packet after one
+        assert_eq!(at(0.2, 9.6), 11);
+        assert_eq!(at(0.2, 30.0), MAX_BURST_DELAY);
+        // short gaps: the delay for the loss
+        assert_eq!(at(0.2, 2.0), MAX_DELAY);
+        // rare losses: no longer delay for them
+        assert_eq!(at(0.03, 9.6), 3);
+    }
+
+    #[test]
+    fn each_gap_counts_once_in_the_burst_length() {
+        let p = tones(40);
+        let lost: Vec<usize> = (10..15).chain(25..30).collect();
+        let (s, played) = play(&p, &lost);
+        assert!(outcomes(&played).contains(&Some(Outcome::Dred)));
+        // two gaps of 5 frames: 5, then the larger of 4.5 and 5
+        assert_eq!(s.burst, 5.0);
+    }
+
+    #[test]
     fn talk_spurt_starts_at_the_delay_or_after_waiting_for_it() {
         let p = tones(2);
         let mut dred_dec = DredDecoder::new().unwrap();
@@ -1022,6 +1102,8 @@ mod tests {
         let mut s = Stream::new(7, t0).unwrap();
         s.push(0, p[0].clone(), 1, t0);
         s.push(2, p[2].clone(), 1, t0);
+        // past the first frames
+        s.counted = 1000;
         s.loss = 0.5;
         // played
         s.pull(t0, &mut dred_dec, &mut out).unwrap();
@@ -1032,11 +1114,68 @@ mod tests {
         assert!((s.loss - 0.5025).abs() < 1e-6, "{}", s.loss);
         assert_eq!(s.next, Some(2));
         s.pull(t0, &mut dred_dec, &mut out).unwrap();
-        // underrun: concealed in place, waiting for frame 3
+        // underrun: concealed in place, waiting for frame 3, which is not
+        // lost (yet)
         s.loss = 0.5;
         assert_eq!(s.pull(t0, &mut dred_dec, &mut out), Some(Outcome::Underrun));
-        assert!((s.loss - 0.5025).abs() < 1e-6, "{}", s.loss);
+        assert_eq!(s.loss, 0.5);
         assert_eq!(s.next, Some(3));
+    }
+
+    /// What the encoder sends for each frame of `pcm`, `None` when nothing.
+    fn sent(pcm: impl IntoIterator<Item = [f32; FRAME]>) -> Vec<Option<Vec<u8>>> {
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        pcm.into_iter()
+            .map(|f| enc.process(&f, true, 0).unwrap().map(|p| p.0.to_vec()))
+            .collect()
+    }
+
+    #[test]
+    fn silence_sends_only_its_first_dtx_packet() {
+        let talk = |from: usize| (from..from + 25).map(|i| sine(i * FRAME, 0.3));
+        let silence = || std::iter::repeat_n([0f32; FRAME], 50);
+        let out = sent(talk(0).chain(silence()).chain(talk(75)));
+        let dtx = |p: &Option<Vec<u8>>| p.as_ref().is_some_and(|p| is_dtx(p));
+        // speech, libopus's hangover, then a DTX packet; in silence, libopus
+        // refreshes the comfort noise every 400 ms, and the DTX packet after
+        // that refresh is sent too: never two in a row
+        let first = out.iter().position(dtx).unwrap();
+        assert!((25..40).contains(&first), "{first}");
+        let sent: Vec<&Vec<u8>> = out.iter().flatten().collect();
+        assert!(sent.windows(2).all(|w| !(is_dtx(w[0]) && is_dtx(w[1]))));
+        assert!(out[first + 1..75].iter().flatten().count() <= 6);
+        assert!(out[75..].iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn a_dtx_packet_ends_the_talk_spurt_at_once() {
+        let pcm = (0..10)
+            .map(|i| sine(i * FRAME, 0.3))
+            .chain(std::iter::repeat_n([0f32; FRAME], 20));
+        let mut packets: Vec<Vec<u8>> = sent(pcm).into_iter().flatten().collect();
+        assert!(is_dtx(packets.last().unwrap()));
+        // then nothing for 200 ms
+        let n = packets.len();
+        packets.resize(n + 10, Vec::new());
+        let (s, played) = play(&packets, &(n..n + 10).collect::<Vec<_>>());
+        // played to the end, DTX included, then stopped: no concealment
+        assert!(!s.playing && s.next.is_none());
+        let o = outcomes(&played);
+        assert!(!o.contains(&Some(Outcome::Underrun)), "{o:?}");
+        assert_eq!(o.iter().flatten().count(), n);
+    }
+
+    #[test]
+    fn the_first_frames_count_alike() {
+        let mut s = Stream::new(7, Instant::now()).unwrap();
+        // one lost in four, from the start: the mean
+        for i in 0..200 {
+            s.count(i % 4 == 0);
+        }
+        assert!((s.loss - 0.25).abs() < 1e-5, "{}", s.loss);
+        // then each frame moves the average by 0.5 %
+        s.count(true);
+        assert!((s.loss - (0.25 + 0.005 * 0.75)).abs() < 1e-5, "{}", s.loss);
     }
 
     #[test]

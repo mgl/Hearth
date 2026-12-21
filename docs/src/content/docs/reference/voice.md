@@ -109,7 +109,11 @@ The choice is saved with the profile, in a second extension block.
   the next packet (1 frame), by the neural DRED redundancy of the next packet
   received (bursts up to 1 s), or else by neural concealment (PLC). The
   playout delay (40 to 120 ms, plus the length of a long packet) follows the
-  observed loss rate and only changes between sentences. If packets are late
+  observed loss rate and only changes between sentences. When losses are
+  frequent and come in bursts, it grows up to 240 ms, enough to wait for the
+  packet after the longest recent burst instead of running dry. The loss rate
+  is the plain mean of the first 200 frames (4 s), so the delay fits the
+  network from the first sentences, then a moving average. If packets are late
   rather than lost (jitter, a blocked thread), the buffer covers the gap
   without skipping the expected frame: it is played a little later instead of
   being dropped, and the accumulated delay is caught up in silences by
@@ -118,6 +122,12 @@ The choice is saved with the profile, in a second extension block.
   the bandwidth. Over a 200 ms gap, DRED keeps about 87 % of the voice's
   energy, against 3 % for concealment alone (test
   `dred_beats_concealment_on_long_bursts`).
+- **Pauses**: in silence the encoder sends nothing (DTX), except the first
+  DTX packet of each pause, which tells the receivers the talker stopped:
+  they stop at once instead of concealing until a timeout (250 ms, kept for
+  when that packet is lost). A frame played while waiting for a late packet
+  is not counted as lost; the loss rate counts each frame once, when it is
+  played, rebuilt or concealed.
 - **Redundancy sent**: libopus 1.6 only produces DRED when the bitrate and the
   announced loss allow it. Measured: from about 15 % announced loss at 48 kb/s,
   30 % at 32 kb/s, never at 24 kb/s or below. At full rate the encoder
