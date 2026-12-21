@@ -71,6 +71,11 @@ exclude_re = [
     "replace < with <= in norm_alpha",
     # equivalent: a band of exactly the minimum width needs no carry-over
     "replace < with <= in erb_bands",
+    # equivalent: the request counter never reaches the top bit it sets
+    "replace \\| with \\^ in next_req",
+    # equivalent: no two clock readings are exactly an interval apart
+    "replace < with <= in Progress::report",
+    "replace > with >= in Backoff::wait",
     # voice messages through sound devices, which CI has none of (the
     # recorder and the player are tested in hearth_voice::note)
     "Engine::(release_note_audio|stop_recording|recorded|end_notes|notes_progress)",

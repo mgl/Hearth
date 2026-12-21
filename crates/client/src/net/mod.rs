@@ -513,6 +513,30 @@ pub(crate) async fn read_msg<R: ByteSource, T: serde::de::DeserializeOwned>(
     Ok(Some(postcard::from_bytes(scratch)?))
 }
 
+/// A stand-in for the relay in unit tests: the control messages sent come
+/// out of the returned channel and the answers go in through
+/// [`Net::answer`].
+#[cfg(test)]
+impl Net {
+    pub(crate) fn fake() -> (Net, mpsc::UnboundedReceiver<ClientMsg>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let net = Net::default();
+        *net.out.lock() = Some(tx);
+        (net, rx)
+    }
+
+    pub(crate) fn answer(&self, req: u32, m: ServerMsg) {
+        if let Some(tx) = self.pending.lock().remove(&req) {
+            let _ = tx.send(m);
+        }
+    }
+
+    /// Requests waiting for an answer.
+    pub(crate) fn in_flight(&self) -> usize {
+        self.pending.lock().len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
