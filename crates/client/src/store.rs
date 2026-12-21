@@ -10,7 +10,7 @@
 //! atomic rename), OS file lock. Browser: IndexedDB (one transaction per
 //! save), Web Locks API against a second tab.
 
-use crate::api::{AttachmentView, ConvId, DeviceChoice, MessageView, MsgId, VoiceSettings};
+use crate::api::{ConvId, DeviceChoice, MessageView, MsgId, VoiceSettings};
 use crate::content::{DirectContent, FileRef, GroupState};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::identity::IdentitySecret;
@@ -145,8 +145,6 @@ pub struct State {
     pub own_keys: HashMap<GroupId, OwnGroupKey>,
     pub contacts: HashMap<IdentityKey, Contact>,
     pub groups: HashMap<GroupId, Group>,
-    /// Attachments are stored apart, in an extension record.
-    #[serde(with = "history_format")]
     pub history: HashMap<ConvId, VecDeque<MessageView>>,
     pub outbox: VecDeque<OutboxItem>,
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
@@ -157,164 +155,10 @@ pub struct State {
     #[serde(skip)]
     pub seen_set: HashSet<MsgId>,
     pub next_req: u32,
-    /// Stored after the state as an extension record (see [`Extensions`]).
-    #[serde(skip)]
     pub voice: VoiceSettings,
-    /// Extension record too.
-    #[serde(skip)]
     pub devices: DeviceChoice,
-    /// How to fetch the file of a message (extension record, with the
-    /// attachments of the history).
-    #[serde(skip)]
+    /// How to fetch the file of a message in the history.
     pub files: HashMap<MsgId, FileRef>,
-}
-
-/// The history as it was stored before attachments: a message without its
-/// `attachment`, which goes to the [`EXT_ATTACHMENTS`] record.
-mod history_format {
-    use super::*;
-    use crate::api::MessageStatus;
-    use hearth_proto::IdentityKey;
-    use serde::{Deserializer, Serializer};
-
-    #[derive(Serialize)]
-    struct Ref<'a> {
-        id: &'a MsgId,
-        conv: &'a ConvId,
-        channel: &'a Option<String>,
-        from: &'a IdentityKey,
-        body: &'a str,
-        ts: u64,
-        outgoing: bool,
-        status: MessageStatus,
-    }
-
-    #[derive(Deserialize)]
-    struct Owned {
-        id: MsgId,
-        conv: ConvId,
-        channel: Option<String>,
-        from: IdentityKey,
-        body: String,
-        ts: u64,
-        outgoing: bool,
-        status: MessageStatus,
-    }
-
-    struct Conv<'a>(&'a VecDeque<MessageView>);
-
-    impl Serialize for Conv<'_> {
-        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            s.collect_seq(self.0.iter().map(|m| Ref {
-                id: &m.id,
-                conv: &m.conv,
-                channel: &m.channel,
-                from: &m.from,
-                body: &m.body,
-                ts: m.ts,
-                outgoing: m.outgoing,
-                status: m.status,
-            }))
-        }
-    }
-
-    pub fn serialize<S: Serializer>(
-        h: &HashMap<ConvId, VecDeque<MessageView>>,
-        s: S,
-    ) -> Result<S::Ok, S::Error> {
-        s.collect_map(h.iter().map(|(c, v)| (c, Conv(v))))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<HashMap<ConvId, VecDeque<MessageView>>, D::Error> {
-        let h = HashMap::<ConvId, VecDeque<Owned>>::deserialize(d)?;
-        Ok(h.into_iter()
-            .map(|(c, v)| {
-                let v = v
-                    .into_iter()
-                    .map(|m| MessageView {
-                        id: m.id,
-                        conv: m.conv,
-                        channel: m.channel,
-                        from: m.from,
-                        body: m.body,
-                        ts: m.ts,
-                        outgoing: m.outgoing,
-                        status: m.status,
-                        attachment: None,
-                    })
-                    .collect();
-                (c, v)
-            })
-            .collect())
-    }
-}
-
-/// Settings added after the state format was fixed. postcard is not
-/// self-describing, so a new field in [`State`] would make older profiles
-/// unreadable; instead each setting is a tagged record after the state.
-/// Unknown tags are skipped and missing ones take their default, so profiles
-/// load in both directions across versions.
-#[derive(Serialize, Deserialize, Default)]
-struct Extensions(Vec<(u16, Vec<u8>)>);
-
-const EXT_VOICE: u16 = 1;
-const EXT_DEVICES: u16 = 2;
-/// The attachments of the history, with their file keys once uploaded.
-const EXT_ATTACHMENTS: u16 = 3;
-
-type Attachments = Vec<(MsgId, AttachmentView, Option<FileRef>)>;
-
-impl Extensions {
-    fn of(st: &State) -> Result<Self> {
-        let attachments: Attachments = st
-            .history
-            .values()
-            .flatten()
-            .filter_map(|m| {
-                let a = m.attachment.clone()?;
-                Some((m.id, a, st.files.get(&m.id).cloned()))
-            })
-            .collect();
-        Ok(Self(vec![
-            (EXT_VOICE, postcard::to_allocvec(&st.voice)?),
-            (EXT_DEVICES, postcard::to_allocvec(&st.devices)?),
-            (EXT_ATTACHMENTS, postcard::to_allocvec(&attachments)?),
-        ]))
-    }
-    fn apply(self, st: &mut State) {
-        // records from newer versions are skipped
-        for (tag, data) in self.0 {
-            match tag {
-                EXT_VOICE => {
-                    if let Ok(v) = postcard::from_bytes(&data) {
-                        st.voice = v;
-                    }
-                }
-                EXT_DEVICES => {
-                    if let Ok(d) = postcard::from_bytes(&data) {
-                        st.devices = d;
-                    }
-                }
-                EXT_ATTACHMENTS => {
-                    if let Ok(a) = postcard::from_bytes::<Attachments>(&data) {
-                        let mut a: HashMap<MsgId, (AttachmentView, Option<FileRef>)> =
-                            a.into_iter().map(|(id, v, f)| (id, (v, f))).collect();
-                        for m in st.history.values_mut().flatten() {
-                            if let Some((v, f)) = a.remove(&m.id) {
-                                m.attachment = Some(v);
-                                if let Some(f) = f {
-                                    st.files.insert(m.id, f);
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
 }
 
 impl State {
@@ -397,11 +241,22 @@ impl State {
         true
     }
 
+    /// Keeps the last [`HISTORY_PER_CONV`] messages; older ones take their
+    /// file with them.
     pub fn push_history(&mut self, m: MessageView) {
         let h = self.history.entry(m.conv).or_default();
         h.push_back(m);
         while h.len() > HISTORY_PER_CONV {
-            h.pop_front();
+            if let Some(old) = h.pop_front() {
+                self.files.remove(&old.id);
+            }
+        }
+    }
+
+    /// Forgets a conversation, and the files of its messages.
+    pub fn forget(&mut self, conv: &ConvId) {
+        for m in self.history.remove(conv).into_iter().flatten() {
+            self.files.remove(&m.id);
         }
     }
 
@@ -496,21 +351,14 @@ impl Sealer {
                 .open_to_vec(nonce, &bytes[..22], &bytes[34..])
                 .map_err(|_| anyhow::anyhow!("cannot decrypt state (wrong passphrase?)"))?,
         );
-        let (mut st, rest): (State, _) = postcard::take_from_bytes(&pt).context("decode state")?;
-        if !rest.is_empty() {
-            postcard::from_bytes::<Extensions>(rest)
-                .context("decode state extensions")?
-                .apply(&mut st);
-        }
+        let mut st: State = postcard::from_bytes(&pt).context("decode state")?;
         st.seen_set = st.seen.iter().copied().collect();
         Ok((Self { key, kdf, salt }, st))
     }
 
     /// Serialise + encrypt (fast, on the caller's thread).
     pub fn encrypt(&self, st: &State) -> Result<Vec<u8>> {
-        let mut pt = Zeroizing::new(postcard::to_allocvec(st)?);
-        pt.extend_from_slice(&postcard::to_allocvec(&Extensions::of(st)?)?);
-        Ok(self.seal(&pt))
+        Ok(self.seal(&Zeroizing::new(postcard::to_allocvec(st)?)))
     }
 
     fn seal(&self, pt: &[u8]) -> Vec<u8> {
@@ -847,6 +695,7 @@ mod idb_store {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use crate::api::AttachmentView;
 
     fn group(st: &mut State, name: &str) -> (GroupId, [u8; 32]) {
         let (id, secret) = (random::<16>(), random::<32>());
@@ -1038,53 +887,6 @@ mod tests {
         assert_eq!((r.addr.as_str(), r.pins.len()), ("b:2", 0));
     }
 
-    #[test]
-    fn settings_extensions_are_backward_and_forward_compatible() {
-        let (sealer, key) = Sealer::create(None).unwrap();
-        let key = key.unwrap().to_vec();
-        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
-        st.display_name = "alice".into();
-
-        // a profile saved before extensions existed: defaults apply
-        let old = sealer.seal(&postcard::to_allocvec(&st).unwrap());
-        let (_, loaded) = Sealer::open(&old, None, Some(key.clone())).unwrap();
-        assert_eq!(loaded.display_name, "alice");
-        assert_eq!(loaded.voice, VoiceSettings::default());
-
-        // round trip
-        st.voice = VoiceSettings {
-            echo_cancellation: false,
-            noise_suppression: true,
-            auto_gain: false,
-        };
-        st.devices.input = Some(crate::api::AudioDevice {
-            id: "alsa:hw:1,0".into(),
-            name: "USB Microphone".into(),
-        });
-        let (_, loaded) =
-            Sealer::open(&sealer.encrypt(&st).unwrap(), None, Some(key.clone())).unwrap();
-        assert_eq!(loaded.voice, st.voice);
-        assert_eq!(loaded.devices, st.devices);
-
-        // an older version that only knew the voice record
-        let mut pt = postcard::to_allocvec(&st).unwrap();
-        let mut ext = Extensions::of(&st).unwrap();
-        ext.0.retain(|(t, _)| *t == EXT_VOICE);
-        pt.extend_from_slice(&postcard::to_allocvec(&ext).unwrap());
-        let (_, loaded) = Sealer::open(&sealer.seal(&pt), None, Some(key.clone())).unwrap();
-        assert_eq!(loaded.voice, st.voice);
-        assert_eq!(loaded.devices, DeviceChoice::default());
-
-        // a newer version's unknown record is skipped
-        let mut pt = postcard::to_allocvec(&st).unwrap();
-        let mut ext = Extensions::of(&st).unwrap();
-        ext.0.insert(0, (999, vec![1, 2, 3]));
-        pt.extend_from_slice(&postcard::to_allocvec(&ext).unwrap());
-        let (_, loaded) = Sealer::open(&sealer.seal(&pt), None, Some(key)).unwrap();
-        assert_eq!(loaded.voice, st.voice);
-        assert_eq!(loaded.devices, st.devices);
-    }
-
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
     }
@@ -1101,51 +903,6 @@ mod tests {
             status: crate::api::MessageStatus::Sent,
             attachment,
         }
-    }
-
-    #[test]
-    fn history_keeps_the_format_of_older_versions() {
-        // MessageView as it was before attachments
-        #[derive(Serialize)]
-        struct Old {
-            id: MsgId,
-            conv: ConvId,
-            channel: Option<String>,
-            from: IdentityKey,
-            body: String,
-            ts: u64,
-            outgoing: bool,
-            status: crate::api::MessageStatus,
-        }
-        #[derive(Serialize)]
-        struct H<'a>(#[serde(with = "history_format")] &'a HashMap<ConvId, VecDeque<MessageView>>);
-        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
-        st.push_history(message(1, None));
-        st.push_history(message(2, None));
-        let old: HashMap<ConvId, VecDeque<Old>> = st
-            .history
-            .iter()
-            .map(|(c, v)| {
-                let v = v
-                    .iter()
-                    .map(|m| Old {
-                        id: m.id,
-                        conv: m.conv,
-                        channel: m.channel.clone(),
-                        from: m.from,
-                        body: m.body.clone(),
-                        ts: m.ts,
-                        outgoing: m.outgoing,
-                        status: m.status,
-                    })
-                    .collect();
-                (*c, v)
-            })
-            .collect();
-        assert_eq!(
-            postcard::to_allocvec(&H(&st.history)).unwrap(),
-            postcard::to_allocvec(&old).unwrap()
-        );
     }
 
     #[test]
@@ -1171,24 +928,47 @@ mod tests {
         st.push_history(message(2, Some(a.clone()))); // upload never finished
         st.push_history(message(3, None));
         st.files.insert([1; 16], f.clone());
-        st.files.insert([7; 16], f.clone()); // no longer in the history
-        let (_, loaded) =
-            Sealer::open(&sealer.encrypt(&st).unwrap(), None, Some(key.clone())).unwrap();
+        st.voice.noise_suppression = false;
+        st.devices.input = Some(crate::api::AudioDevice {
+            id: "alsa:hw:1,0".into(),
+            name: "USB Microphone".into(),
+        });
+        let (_, loaded) = Sealer::open(&sealer.encrypt(&st).unwrap(), None, Some(key)).unwrap();
         let h = &loaded.history[&ConvId::Direct([9; 32])];
         assert_eq!(h[0].attachment.as_ref(), Some(&a));
         assert_eq!(h[1].attachment.as_ref(), Some(&a));
         assert_eq!(h[2].attachment, None);
-        assert_eq!(loaded.files.len(), 1);
-        assert_eq!(loaded.files[&[1; 16]], f);
+        assert_eq!(loaded.files, st.files);
+        assert_eq!((loaded.voice, &loaded.devices), (st.voice, &st.devices));
+    }
 
-        // a version without attachments reads the same profile, minus files
-        let mut pt = postcard::to_allocvec(&st).unwrap();
-        let mut ext = Extensions::of(&st).unwrap();
-        ext.0.retain(|(t, _)| *t != EXT_ATTACHMENTS);
-        pt.extend_from_slice(&postcard::to_allocvec(&ext).unwrap());
-        let (_, loaded) = Sealer::open(&sealer.seal(&pt), None, Some(key)).unwrap();
-        assert_eq!(loaded.history[&ConvId::Direct([9; 32])].len(), 3);
-        assert!(loaded.files.is_empty());
+    #[test]
+    fn messages_that_go_take_their_files() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let f = FileRef {
+            blob: [3; 16],
+            key: [4; 32],
+            size: 1,
+            name: "a".into(),
+            mime: "text/plain".into(),
+            dims: None,
+        };
+        st.push_history(message(1, None));
+        st.files.insert([1; 16], f.clone());
+        st.push_history(message(2, None));
+        st.files.insert([2; 16], f.clone());
+        // the oldest message falls out of the history
+        for _ in 2..HISTORY_PER_CONV {
+            st.push_history(message(3, None));
+        }
+        assert_eq!(st.files.len(), 2);
+        st.push_history(message(3, None));
+        assert_eq!(st.files.keys().collect::<Vec<_>>(), [&[2; 16]]);
+        // a forgotten conversation
+        st.files.insert([5; 16], f);
+        st.forget(&ConvId::Direct([9; 32]));
+        assert!(st.history.is_empty());
+        assert_eq!(st.files.keys().collect::<Vec<_>>(), [&[5; 16]]);
     }
 
     #[test]
