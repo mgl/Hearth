@@ -281,17 +281,18 @@ mod tests {
     }
 
     const PEER: IdentityKey = [5; 32];
-    const KEY: [u8; 32] = [6; 32];
 
-    fn sender(epoch: u32) -> MediaSender {
-        MediaSender::new(&PEER, epoch, &KEY)
+    /// A sender, and the key to receive from it.
+    fn sender(epoch: u32) -> (MediaSender, [u8; 32]) {
+        let key = hearth_crypto::prims::random();
+        (MediaSender::new(&PEER, epoch, &key), key)
     }
 
     #[test]
     fn received_media_is_counted_and_timed_against_the_relays_clock() {
         let m = MediaShared::default();
-        let mut s = sender(1);
-        m.receiver.lock().add_key(PEER, 1, &KEY);
+        let (mut s, key) = sender(1);
+        m.receiver.lock().add_key(PEER, 1, &key);
         let mut packet = Vec::new();
         let mut datagram = |relay_ms| {
             s.seal(b"opus", &mut packet);
@@ -325,11 +326,11 @@ mod tests {
         let m = MediaShared::default();
         let epoch = |m: &MediaShared| m.sender.lock().as_ref().map(|s| s.epoch);
         let delay = std::time::Duration::from_secs(60);
-        m.set_sender(sender(1), Some(delay));
+        m.set_sender(sender(1).0, Some(delay));
         assert_eq!(epoch(&m), Some(1), "the first key: at once");
         assert!(m.next_sender.lock().is_none());
         let t = Instant::now();
-        m.set_sender(sender(2), Some(delay));
+        m.set_sender(sender(2).0, Some(delay));
         assert_eq!(epoch(&m), Some(1), "the peers may not have the next yet");
         assert!(m.next_sender.lock().as_ref().unwrap().0 >= t + delay);
         m.active.store(true, Ordering::Release);
@@ -338,8 +339,8 @@ mod tests {
         m.next_sender.lock().as_mut().unwrap().0 = Instant::now();
         m.send_frame(b"opus", 1, &mut Vec::new());
         assert_eq!(epoch(&m), Some(2), "in use from its time on");
-        m.set_sender(sender(4), Some(delay));
-        m.set_sender(sender(3), None);
+        m.set_sender(sender(4).0, Some(delay));
+        m.set_sender(sender(3).0, None);
         assert_eq!(epoch(&m), Some(3));
         assert!(m.next_sender.lock().is_none(), "the pending one is dropped");
     }
@@ -364,7 +365,7 @@ mod tests {
         let net = Arc::new(net);
         let m = MediaShared::new(net.clone());
         m.active.store(true, Ordering::Release);
-        m.set_sender(sender(1), None);
+        m.set_sender(sender(1).0, None);
         let max_queued = 1000;
         m.set_tuning(Tuning {
             max_queued,
