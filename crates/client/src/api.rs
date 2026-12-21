@@ -218,6 +218,12 @@ pub enum Command {
         group: GroupId,
         member: IdentityKey,
     },
+    /// Make `member` the group's administrator (the admin only). The admin
+    /// who leaves hands the role to the next member on their own.
+    TransferGroupAdmin {
+        group: GroupId,
+        member: IdentityKey,
+    },
     AddChannel {
         group: GroupId,
         name: String,
