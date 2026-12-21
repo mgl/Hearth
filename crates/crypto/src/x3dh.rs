@@ -1,15 +1,18 @@
-//! X3DH key agreement (Signal spec) with signed and one-time prekeys.
+//! PQXDH key agreement (Signal spec): X3DH with signed and one-time X25519
+//! prekeys, plus an ML-KEM-768 key in the signed prekey. The session key
+//! depends on both, so recording a session start today and breaking X25519
+//! later with a quantum computer is not enough to read it.
 
 use crate::identity::{Identity, IdentityKey, verify, verify_identity_x};
-use crate::prims::{XKeyPair, hkdf, random};
+use crate::prims::{KemSecret, XKeyPair, encapsulate, hkdf, random};
 use crate::{CryptoError, Result};
-use hearth_proto::{OneTimePrekey, PrekeyBundle, SignedPrekey};
+use hearth_proto::{KEM_CIPHERTEXT, OneTimePrekey, PrekeyBundle, SignedPrekey};
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
-const SPK_CONTEXT: &[u8] = b"hearth-signed-prekey-v1";
+const SPK_CONTEXT: &[u8] = b"hearth-signed-prekey-v2";
 /// Signed prekeys are rotated after this many milliseconds.
 pub const SPK_ROTATION_MS: u64 = 7 * 24 * 3600 * 1000;
 
@@ -24,13 +27,16 @@ pub struct PrekeyHeader {
     pub ephemeral: [u8; 32],
     pub spk_id: u32,
     pub opk_id: Option<u32>,
+    /// ML-KEM ciphertext to the signed prekey's KEM key.
+    #[serde(with = "BigArray")]
+    pub kem_ct: [u8; KEM_CIPHERTEXT],
 }
 
 /// Local prekey secrets.
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct PrekeyStore {
     /// Signed prekeys by id (current + previous ones kept for late messages).
-    signed: BTreeMap<u32, (XKeyPair, u64)>,
+    signed: BTreeMap<u32, (XKeyPair, KemSecret, u64)>,
     current_spk: u32,
     one_time: BTreeMap<u32, XKeyPair>,
     next_id: u32,
@@ -53,11 +59,17 @@ impl PrekeyStore {
 
     pub fn rotate_signed(&mut self, now: u64) {
         let id = self.alloc_id();
-        self.signed.insert(id, (XKeyPair::generate(), now));
+        self.signed
+            .insert(id, (XKeyPair::generate(), KemSecret::generate(), now));
         self.current_spk = id;
         // keep at most 3 signed prekeys
         while self.signed.len() > 3 {
-            let oldest = *self.signed.iter().min_by_key(|(_, (_, t))| *t).unwrap().0;
+            let oldest = *self
+                .signed
+                .iter()
+                .min_by_key(|(_, (_, _, t))| *t)
+                .unwrap()
+                .0;
             self.signed.remove(&oldest);
         }
     }
@@ -65,16 +77,18 @@ impl PrekeyStore {
     pub fn needs_rotation(&self, now: u64) -> bool {
         self.signed
             .get(&self.current_spk)
-            .map(|(_, t)| now.saturating_sub(*t) > SPK_ROTATION_MS)
+            .map(|(_, _, t)| now.saturating_sub(*t) > SPK_ROTATION_MS)
             .unwrap_or(true)
     }
 
     pub fn signed_prekey(&self, identity: &Identity) -> SignedPrekey {
-        let (kp, _) = &self.signed[&self.current_spk];
-        let msg = spk_message(self.current_spk, &kp.public);
+        let (x, kem, _) = &self.signed[&self.current_spk];
+        let kem = kem.public();
+        let msg = spk_message(self.current_spk, &x.public, &kem);
         SignedPrekey {
             id: self.current_spk,
-            key: kp.public,
+            key: x.public,
+            kem,
             sig: identity.sign(&msg),
         }
     }
@@ -101,8 +115,13 @@ impl PrekeyStore {
     }
 }
 
-fn spk_message(id: u32, key: &[u8; 32]) -> Vec<u8> {
-    [SPK_CONTEXT, &id.to_be_bytes(), key].concat()
+fn spk_message(id: u32, key: &[u8; 32], kem: &[u8]) -> Vec<u8> {
+    [SPK_CONTEXT, &id.to_be_bytes(), key, kem].concat()
+}
+
+/// Check that `identity` signed `spk` (the relay checks before serving it).
+pub fn verify_signed_prekey(identity: &IdentityKey, spk: &SignedPrekey) -> Result<()> {
+    verify(identity, &spk_message(spk.id, &spk.key, &spk.kem), &spk.sig)
 }
 
 /// Associated data binding both identities to every message of the session.
@@ -110,14 +129,16 @@ fn associated_data(initiator: &IdentityKey, responder: &IdentityKey) -> Vec<u8> 
     [b"hearth-ad-v1".as_slice(), initiator, responder].concat()
 }
 
-fn derive_sk(dhs: &[[u8; 32]]) -> [u8; 32] {
-    let mut ikm = Vec::with_capacity(32 * (dhs.len() + 1));
+/// `KDF(F || DH1 || DH2 || DH3 [|| DH4] || SS)`, as in PQXDH.
+fn derive_sk(dhs: &[[u8; 32]], ss: &[u8; 32]) -> [u8; 32] {
+    let mut ikm = Vec::with_capacity(32 * (dhs.len() + 2));
     ikm.extend_from_slice(&[0xffu8; 32]);
     for d in dhs {
         ikm.extend_from_slice(d);
     }
+    ikm.extend_from_slice(ss);
     let mut sk = [0u8; 32];
-    hkdf(&[0u8; 32], &ikm, b"hearth-x3dh-v1", &mut sk);
+    hkdf(&[0u8; 32], &ikm, b"hearth-pqxdh-v1", &mut sk);
     ikm.zeroize();
     sk
 }
@@ -133,7 +154,8 @@ pub struct InitiatorResult {
 pub fn initiate(me: &Identity, bundle: &PrekeyBundle) -> Result<InitiatorResult> {
     verify_identity_x(&bundle.identity, &bundle.identity_x, &bundle.identity_x_sig)?;
     let spk = &bundle.signed_prekey;
-    verify(&bundle.identity, &spk_message(spk.id, &spk.key), &spk.sig)?;
+    verify_signed_prekey(&bundle.identity, spk)?;
+    let (kem_ct, mut ss) = encapsulate(&spk.kem)?;
     let ek = XKeyPair::generate();
     let mut dhs = vec![
         me.x.dh(&spk.key)?,
@@ -143,10 +165,9 @@ pub fn initiate(me: &Identity, bundle: &PrekeyBundle) -> Result<InitiatorResult>
     if let Some(opk) = &bundle.one_time {
         dhs.push(ek.dh(&opk.key)?);
     }
-    let sk = derive_sk(&dhs);
-    for d in dhs.iter_mut() {
-        d.zeroize();
-    }
+    let sk = derive_sk(&dhs, &ss);
+    dhs.zeroize();
+    ss.zeroize();
     Ok(InitiatorResult {
         sk,
         ad: associated_data(&me.public, &bundle.identity),
@@ -158,6 +179,7 @@ pub fn initiate(me: &Identity, bundle: &PrekeyBundle) -> Result<InitiatorResult>
             ephemeral: ek.public,
             spk_id: spk.id,
             opk_id: bundle.one_time.as_ref().map(|o| o.id),
+            kem_ct,
         },
     })
 }
@@ -174,7 +196,7 @@ pub struct ResponderResult {
 /// authenticated, so forged headers cannot burn prekeys.
 pub fn respond(me: &Identity, store: &PrekeyStore, h: &PrekeyHeader) -> Result<ResponderResult> {
     verify_identity_x(&h.identity, &h.identity_x, &h.identity_x_sig)?;
-    let (spk, _) = store
+    let (spk, kem, _) = store
         .signed
         .get(&h.spk_id)
         .ok_or(CryptoError::UnknownPrekey)?;
@@ -187,10 +209,10 @@ pub fn respond(me: &Identity, store: &PrekeyStore, h: &PrekeyHeader) -> Result<R
         let opk = store.one_time.get(&id).ok_or(CryptoError::UnknownPrekey)?;
         dhs.push(opk.dh(&h.ephemeral)?);
     }
-    let sk = derive_sk(&dhs);
-    for d in dhs.iter_mut() {
-        d.zeroize();
-    }
+    let mut ss = kem.decapsulate(&h.kem_ct);
+    let sk = derive_sk(&dhs, &ss);
+    dhs.zeroize();
+    ss.zeroize();
     Ok(ResponderResult {
         sk,
         ad: associated_data(&h.identity, &me.public),
@@ -243,11 +265,12 @@ mod tests {
         assert!(ad.starts_with(b"hearth-ad-v1"));
         assert_eq!(ad.len(), 12 + 64);
         assert_ne!(ad, associated_data(&[2; 32], &[1; 32]));
-        let sk = derive_sk(&[[1; 32], [2; 32], [3; 32]]);
+        let sk = derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32]);
         assert_ne!(sk, [0; 32]);
         assert_ne!(sk, [1; 32]);
-        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32]]));
-        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [4; 32]]));
-        assert_eq!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]]));
+        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32]], &[9; 32]));
+        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [4; 32]], &[9; 32]));
+        assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[8; 32]));
+        assert_eq!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32]));
     }
 }

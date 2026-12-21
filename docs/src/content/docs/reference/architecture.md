@@ -29,7 +29,7 @@ messages or call audio, and it learns only the routing metadata listed in
 | Crate | Role |
 |---|---|
 | `hearth-proto` | Wire protocol: `ClientMsg` and `ServerMsg` as length-prefixed postcard frames, the media datagram layout, the TLS/TCP record format, and send-rate control shared by clients and relay. |
-| `hearth-crypto` | Identities, X3DH, Double Ratchet, Sender Keys, call media encryption, safety numbers. aws-lc-rs on desktop; RustCrypto and dalek in the browser, with identical outputs. |
+| `hearth-crypto` | Identities, PQXDH, Double Ratchet, Sender Keys, call media encryption, safety numbers. aws-lc-rs on desktop; RustCrypto and dalek in the browser, with identical outputs. |
 | `hearth-server` | The relay. |
 | `hearth-dsp` | Desktop microphone processing: high-pass, AEC3 echo cancellation, DeepFilterNet3 noise suppression, AGC2. |
 | `hearth-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
@@ -76,7 +76,8 @@ one receives `Replaced`.
    one-time prekeys. The relay asks for more when they run low
    (`OneTimeLow`).
 2. To start a conversation, the sender fetches the peer's bundle and runs
-   **X3DH**, then uses the **Double Ratchet** for every message. Payloads are
+   **PQXDH** (X3DH plus an ML-KEM-768 encapsulation to the signed prekey's
+   KEM key), then uses the **Double Ratchet** for every message. Payloads are
    padded to hide their length. Decryption is transactional: a forged or
    corrupted message never changes the session state.
 3. **Groups** use **Sender Keys**: each member has one hash chain and one

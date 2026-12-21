@@ -8,6 +8,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Post-quantum key agreement: sessions start with PQXDH. The signed prekey
+  carries an ML-KEM-768 key under the same signature, the first message an
+  encapsulation to it, and the session key depends on both the X25519
+  exchanges and the ML-KEM secret, so recorded traffic stays private against
+  a future quantum computer. Protocol version 3; earlier profiles and relay
+  state are not read.
 - Desktop: the relay is chosen in the app, on first launch and in the
   settings, and saved in the profile; it can be changed without restarting.
   An address on the command line or in `HEARTH_SERVER` replaces the saved

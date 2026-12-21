@@ -494,7 +494,7 @@ impl Engine {
         self.net.send(ClientMsg::PublishBundle {
             identity_x: self.id.x.public,
             identity_x_sig: self.id.x_sig,
-            signed_prekey: spk,
+            signed_prekey: Box::new(spk),
         });
         self.dirty = true;
     }

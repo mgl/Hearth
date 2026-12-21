@@ -16,6 +16,10 @@ fn sig(b: u8) -> [u8; 64] {
     std::array::from_fn(|i| b.wrapping_mul(3).wrapping_add(i as u8))
 }
 
+fn kem(b: u8) -> [u8; KEM_PUBLIC] {
+    std::array::from_fn(|i| b.wrapping_add((i % 251) as u8))
+}
+
 fn bundle() -> PrekeyBundle {
     PrekeyBundle {
         identity: key(1),
@@ -24,6 +28,7 @@ fn bundle() -> PrekeyBundle {
         signed_prekey: SignedPrekey {
             id: 7,
             key: key(4),
+            kem: kem(8),
             sig: sig(5),
         },
         one_time: Some(OneTimePrekey {
@@ -48,11 +53,12 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             ClientMsg::PublishBundle {
                 identity_x: key(2),
                 identity_x_sig: sig(3),
-                signed_prekey: SignedPrekey {
+                signed_prekey: Box::new(SignedPrekey {
                     id: 1,
                     key: key(4),
+                    kem: kem(8),
                     sig: sig(5),
-                },
+                }),
             },
         ),
         (

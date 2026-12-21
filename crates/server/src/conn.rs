@@ -6,6 +6,7 @@ use crate::store::{OTK_LOW_WATERMARK, StoredBundle};
 use crate::wire::Wire;
 use crate::{Online, Shared};
 use hearth_crypto::identity::{verify, verify_identity_x};
+use hearth_crypto::x3dh::verify_signed_prekey;
 use hearth_proto::frame::{read_frame, write_frame};
 use hearth_proto::*;
 use opentelemetry::KeyValue;
@@ -426,14 +427,8 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 identity_x_sig,
                 signed_prekey,
             } => {
-                let spk_msg = [
-                    b"hearth-signed-prekey-v1".as_slice(),
-                    &signed_prekey.id.to_be_bytes(),
-                    &signed_prekey.key,
-                ]
-                .concat();
                 if verify_identity_x(&me, &identity_x, &identity_x_sig).is_err()
-                    || verify(&me, &spk_msg, &signed_prekey.sig).is_err()
+                    || verify_signed_prekey(&me, &signed_prekey).is_err()
                 {
                     reply(
                         tx,
@@ -449,7 +444,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     StoredBundle {
                         identity_x,
                         identity_x_sig,
-                        spk: signed_prekey,
+                        spk: *signed_prekey,
                         last_seen: now_millis(),
                     },
                 );
