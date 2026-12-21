@@ -1122,6 +1122,49 @@ mod tests {
         assert_eq!(s.next, Some(3));
     }
 
+    /// What the encoder sends for each frame of `pcm`, `None` when nothing.
+    fn sent(pcm: impl IntoIterator<Item = [f32; FRAME]>) -> Vec<Option<Vec<u8>>> {
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        pcm.into_iter()
+            .map(|f| enc.process(&f, true, 0).unwrap().map(|p| p.0.to_vec()))
+            .collect()
+    }
+
+    #[test]
+    fn silence_sends_only_its_first_dtx_packet() {
+        let talk = |from: usize| (from..from + 25).map(|i| sine(i * FRAME, 0.3));
+        let silence = || std::iter::repeat_n([0f32; FRAME], 50);
+        let out = sent(talk(0).chain(silence()).chain(talk(75)));
+        let dtx = |p: &Option<Vec<u8>>| p.as_ref().is_some_and(|p| is_dtx(p));
+        // speech, libopus's hangover, then a DTX packet; in silence, libopus
+        // refreshes the comfort noise every 400 ms, and the DTX packet after
+        // that refresh is sent too: never two in a row
+        let first = out.iter().position(dtx).unwrap();
+        assert!((25..40).contains(&first), "{first}");
+        let sent: Vec<&Vec<u8>> = out.iter().flatten().collect();
+        assert!(sent.windows(2).all(|w| !(is_dtx(w[0]) && is_dtx(w[1]))));
+        assert!(out[first + 1..75].iter().flatten().count() <= 6);
+        assert!(out[75..].iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn a_dtx_packet_ends_the_talk_spurt_at_once() {
+        let pcm = (0..10)
+            .map(|i| sine(i * FRAME, 0.3))
+            .chain(std::iter::repeat_n([0f32; FRAME], 20));
+        let mut packets: Vec<Vec<u8>> = sent(pcm).into_iter().flatten().collect();
+        assert!(is_dtx(packets.last().unwrap()));
+        // then nothing for 200 ms
+        let n = packets.len();
+        packets.resize(n + 10, Vec::new());
+        let (s, played) = play(&packets, &(n..n + 10).collect::<Vec<_>>());
+        // played to the end, DTX included, then stopped: no concealment
+        assert!(!s.playing && s.next.is_none());
+        let o = outcomes(&played);
+        assert!(!o.contains(&Some(Outcome::Underrun)), "{o:?}");
+        assert_eq!(o.iter().flatten().count(), n);
+    }
+
     #[test]
     fn the_first_frames_count_alike() {
         let mut s = Stream::new(7, Instant::now()).unwrap();

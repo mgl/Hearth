@@ -1086,7 +1086,7 @@ impl Engine {
             }
             Command::RemoveContact(id) => {
                 self.st.contacts.remove(&id);
-                self.st.history.remove(&ConvId::Direct(id));
+                self.st.forget(&ConvId::Direct(id));
                 self.st.pending_plain.remove(&id);
                 self.dirty = true;
                 self.emit(Event::ContactRemoved(id));
@@ -1392,7 +1392,7 @@ impl Engine {
         self.st.groups.remove(g);
         self.st.own_keys.remove(g);
         self.st.group_keys.remove_group(g);
-        self.st.history.remove(&ConvId::Group(*g));
+        self.st.forget(&ConvId::Group(*g));
         self.st.pending_group.retain(|p| &p.msg.group != g);
         self.voice.remove(g);
         self.dirty = true;

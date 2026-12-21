@@ -51,12 +51,13 @@ Type=Application
 Name=Hearth
 GenericName=Encrypted chat and voice
 Comment=End-to-end encrypted chat and voice calls, no account needed
-Exec=hearth
+Exec=hearth %u
 Icon=app.hearth.Hearth
 Terminal=false
 Categories=Network;InstantMessaging;Chat;Telephony;
 Keywords=chat;voice;call;encrypted;
 StartupWMClass=app.hearth.Hearth
+MimeType=x-scheme-handler/hearth;
 DESKTOP
     cat > "$work/$app/install.sh" <<'INSTALL'
 #!/bin/sh
@@ -68,6 +69,13 @@ install -Dm755 hearth "$prefix/bin/hearth"
 install -Dm644 share/applications/app.hearth.Hearth.desktop "$prefix/share/applications/app.hearth.Hearth.desktop"
 install -Dm644 share/icons/hicolor/scalable/apps/app.hearth.Hearth.svg "$prefix/share/icons/hicolor/scalable/apps/app.hearth.Hearth.svg"
 install -Dm644 share/icons/hicolor/1024x1024/apps/app.hearth.Hearth.png "$prefix/share/icons/hicolor/1024x1024/apps/app.hearth.Hearth.png"
+# hearth:// invite links open the app
+if command -v update-desktop-database >/dev/null; then
+  update-desktop-database "$prefix/share/applications" || true
+fi
+if command -v xdg-mime >/dev/null; then
+  xdg-mime default app.hearth.Hearth.desktop x-scheme-handler/hearth || true
+fi
 echo "Hearth installed in $prefix/bin"
 INSTALL
     chmod 755 "$work/$app/install.sh"
