@@ -140,6 +140,14 @@ shows three sources (12 s of speech, 600 frames, per scenario):
    the underruns beyond the sentence ends (about 30 frames) are the
    concealment: the playout delay is the limit there.
 
+:::note[Since this study]
+The first DTX packet of each pause is now sent, and the receiver stops on
+it; an underrun no longer counts as a loss. Concealed audio: 0.0 % on a
+clean link (5.4 % before), 1.7 % at 5 % loss (6.2 %), 6.2 % at 30 % loss
+(10.8 %), 14.1 % at 50 % loss (18.6 %), 1.0 % over the satellite hop
+(6.1 %). Bursts are unchanged (13.4 %): the playout delay is next.
+:::
+
 Not measured yet: loss during the handshake on its own, and the TCP
 fallback under loss.
 
@@ -250,8 +258,8 @@ could offer it when the lifeline mode itself fails.
 2. Lifeline mode: 6 to 8 kb/s in 120 ms packets, so a call fits in 16 kb/s.
 3. Progress-based connection timeout, then trim the bytes sent while
    connecting.
-4. Heavy loss: measured. Stop counting sentence ends as loss, then
-   redundancy from the start of a call, then a longer delay for bursts.
+4. Heavy loss: measured. Sentence ends are fixed; next, redundancy from the
+   start of a call, then a longer delay for bursts.
 5. Reachability: deployment on 443 and desktop `CONNECT` through HTTP
    proxies are done; left: PAC files, a WebSocket fallback for the
    browser.
