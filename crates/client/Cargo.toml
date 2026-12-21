@@ -38,7 +38,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 tokio.workspace = true
 quinn.workspace = true
 rustls.workspace = true
-web-transport-quinn = "0.13"
+web-transport-quinn = "0.14"
 # The proxy settings: the environment, then the system's (Windows, macOS).
 hyper-util = { version = "0.1.22", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 http = "1"
