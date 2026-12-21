@@ -112,6 +112,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A received file whose name starts with several dots and spaces no longer
   keeps some of them (`. .profile` was saved as ` .profile`).
+- Relay: with a port chosen by the system (port 0), the TLS/TCP fallback was
+  off when that port, free for UDP, was taken for TCP. The relay now picks a
+  port that is free for both.
 - On a clean link, the loss shown by the call quality indicator rose to 5 %
   after every sentence, and the encoder added redundancy for it: the pause
   was counted as lost audio.

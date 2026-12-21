@@ -1,5 +1,5 @@
-//! The relay's UDP socket, wrapped so that shutdown can wait until it is
-//! closed. quinn closes it from its own driver task once the last handle to
+//! The relay's sockets: UDP and TCP on the same port. The UDP one is
+//! wrapped so that shutdown can wait until it is closed. quinn closes it from its own driver task once the last handle to
 //! the endpoint is gone, some time after `Endpoint` is dropped; a relay that
 //! restarts in place needs the port back before it binds again.
 
@@ -11,16 +11,44 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-/// Bind `addr` for quinn. The receiver completes once the socket is closed.
-pub fn bind(
-    addr: SocketAddr,
-    runtime: &Arc<dyn Runtime>,
-) -> io::Result<(Arc<dyn AsyncUdpSocket>, oneshot::Receiver<()>)> {
-    Ok(wrap(
-        runtime.wrap_udp_socket(std::net::UdpSocket::bind(addr)?)?,
-    ))
+/// Attempts to bind: a port the system finds free for TCP may be taken for
+/// UDP, and the next attempt gets another one.
+const PORT_TRIES: usize = 100;
+
+pub struct Bound {
+    /// The UDP socket, for quinn.
+    pub udp: Arc<dyn AsyncUdpSocket>,
+    /// Completes once the UDP socket is closed.
+    pub udp_closed: oneshot::Receiver<()>,
+    /// Another service may hold the TCP side of a port set by the operator.
+    pub tcp: io::Result<TcpListener>,
+}
+
+/// Bind `addr` for UDP and TCP. With port 0, the port is free for both.
+pub async fn bind(addr: SocketAddr, runtime: &Arc<dyn Runtime>) -> io::Result<Bound> {
+    let mut error = None;
+    for _ in 0..PORT_TRIES {
+        let tcp = TcpListener::bind(addr).await;
+        let port = match &tcp {
+            Ok(l) => l.local_addr()?.port(),
+            Err(_) => addr.port(),
+        };
+        match std::net::UdpSocket::bind(SocketAddr::new(addr.ip(), port)) {
+            Ok(udp) => {
+                let (udp, udp_closed) = wrap(runtime.wrap_udp_socket(udp)?);
+                return Ok(Bound {
+                    udp,
+                    udp_closed,
+                    tcp,
+                });
+            }
+            Err(e) => error = Some(e),
+        }
+    }
+    Err(error.expect("tried at least once"))
 }
 
 /// The wrapper around `inner`, and its signal.
@@ -175,6 +203,31 @@ mod tests {
             dropped: dropped.clone(),
         };
         (Arc::new(fake), dropped)
+    }
+
+    #[tokio::test]
+    async fn a_chosen_port_is_free_for_udp_and_tcp() {
+        let runtime: Arc<dyn Runtime> = Arc::new(quinn::TokioRuntime);
+        let any = "127.0.0.1:0".parse().unwrap();
+        let mut held = Vec::new();
+        for _ in 0..200 {
+            let b = bind(any, &runtime).await.unwrap();
+            let tcp = b.tcp.as_ref().expect("TCP too").local_addr().unwrap();
+            assert_eq!(tcp, b.udp.local_addr().unwrap());
+            held.push(b);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_port_set_by_the_operator_needs_only_udp() {
+        let runtime: Arc<dyn Runtime> = Arc::new(quinn::TokioRuntime);
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = other.local_addr().unwrap();
+        let b = bind(addr, &runtime).await.unwrap();
+        assert_eq!(b.udp.local_addr().unwrap(), addr);
+        assert!(b.tcp.is_err(), "held by another service");
+        // the UDP side taken as well: no relay
+        assert!(bind(addr, &runtime).await.is_err());
     }
 
     #[test]
