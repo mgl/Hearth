@@ -90,6 +90,15 @@ impl Peer {
 
     /// Signs in with `id`.
     pub async fn with(addr: SocketAddr, id: hearth_crypto::identity::Identity) -> Self {
+        Self::greet(addr, id, true).await
+    }
+
+    /// An anonymous connection; its `id` is one the relay never learns.
+    pub async fn anonymous(addr: SocketAddr) -> Self {
+        Self::greet(addr, hearth_crypto::identity::Identity::generate(), false).await
+    }
+
+    async fn greet(addr: SocketAddr, id: hearth_crypto::identity::Identity, sign_in: bool) -> Self {
         use hearth_proto::*;
         let tls = tcp(addr).await.expect("TLS/TCP");
         let mut binding = [0u8; 32];
@@ -98,7 +107,17 @@ impl Peer {
             .export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, Some(b""))
             .unwrap();
         let (session, send, recv) = tcp::start(tls, 1 << 20, std::time::Duration::from_secs(60));
-        let sig = id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat());
+        let hello = if sign_in {
+            ClientMsg::Hello {
+                version: PROTOCOL_VERSION,
+                identity: id.public,
+                sig: id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat()),
+            }
+        } else {
+            ClientMsg::Anonymous {
+                version: PROTOCOL_VERSION,
+            }
+        };
         let mut p = Peer {
             welcome: ServerMsg::Replaced,
             id,
@@ -107,12 +126,7 @@ impl Peer {
             scratch: Vec::new(),
             _session: session,
         };
-        p.send(&ClientMsg::Hello {
-            version: PROTOCOL_VERSION,
-            identity: p.id.public,
-            sig,
-        })
-        .await;
+        p.send(&hello).await;
         p.welcome = p.next().await;
         assert!(
             matches!(p.welcome, ServerMsg::Welcome { .. }),
@@ -143,6 +157,21 @@ impl Peer {
         .expect("no message from the relay")
         .unwrap()
         .expect("the relay closed the stream")
+    }
+
+    /// Whether the relay ends the stream within 10 s (skipping what it
+    /// sends before).
+    pub async fn closed(&mut self) -> bool {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Ok(Some(_)) = hearth_proto::frame::read_frame::<_, hearth_proto::ServerMsg>(
+                &mut self.recv,
+                &mut self.scratch,
+            )
+            .await
+            {}
+        })
+        .await
+        .is_ok()
     }
 
     /// Everything the relay sent before it answers a ping: what earlier

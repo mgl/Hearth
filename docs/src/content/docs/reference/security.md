@@ -87,6 +87,12 @@ above, so the relay never sees their headers:
 - The relay does not tell a recipient who sent a message, and does not keep
   the sender of a queued message: what it stores on disk is recipients,
   sizes, times and ciphertext.
+- Clients send over a second, **anonymous connection**, which carries no
+  identity: the relay learns recipients, not the sender. They also fetch
+  prekey bundles (who is about to write to whom) and download files over
+  it. Both connections come from the same address, so a relay that records
+  addresses and times can still guess that they belong together; sending
+  through a different network path (Tor, a VPN) would prevent that.
 
 What the relay can still see:
 
@@ -95,11 +101,12 @@ What the relay can still see:
 | Message content, file content, call audio | No |
 | Ratchet and X3DH headers, group id, group sender and counters | No (sealed) |
 | Sender of a queued message, on disk | No |
-| Which connection sends to which identities, while it runs | **Yes**: connections are authenticated |
+| Which identity sends a message | No: it comes over an anonymous connection |
+| Who fetches whose prekey bundle, who downloads a blob | No: anonymous connection |
 | Recipients, sizes (padded) and times of messages | **Yes** |
 | Who shares a voice room | **Yes**, but not which group or contact it belongs to |
-| Who uploads and downloads a blob, its size | **Yes** |
-| IP addresses | **Yes**, like any server |
+| Who uploads a blob, its size | **Yes** |
+| IP addresses | **Yes**, like any server: the signed-in and the anonymous connection of a client share one |
 
 ## Authentication to the relay
 
@@ -138,13 +145,14 @@ address or per-user message size is ever an attribute.
 
 ## Known limits
 
-- The relay sees **metadata** while it runs: the authenticated identity of
-  the connection that sends a message, its recipients, sizes and times, and
-  who shares a voice room (without being able to tie it to a group). Sending
-  over an anonymous connection with delivery tokens, so the relay no longer
-  learns the sender, is the next step. See [sealed envelopes](#sealed-envelopes).
+- The relay sees **metadata** while it runs: the recipients, sizes and
+  times of messages, who shares a voice room (without being able to tie it
+  to a group), and the addresses connections come from. A client's
+  anonymous connection, which sends, shares its address with its signed-in
+  one: a relay that correlates addresses and times can guess the sender.
+  See [sealed envelopes](#sealed-envelopes).
 - For files, the relay also sees each blob's **size** (rounded up to 16 bytes
-  per 64 KiB chunk), who uploaded it, who downloads it and when. Anyone who
+  per 64 KiB chunk) and who uploaded it. Anyone who
   learns a blob id can download the ciphertext, but not open it without the
   key. Blobs expire after the relay's retention period (30 days by default).
 - **Post-quantum** protection covers the confidentiality of contents only.
