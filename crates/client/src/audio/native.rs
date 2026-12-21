@@ -36,6 +36,7 @@ pub struct AudioEngine {
     threads: Vec<JoinHandle<()>>,
     notes: Arc<Notes>,
     events: async_channel::Sender<Event>,
+    internal: mpsc::UnboundedSender<Internal>,
 }
 
 /// The voice message being recorded or played, shared with the audio
@@ -70,13 +71,17 @@ impl AudioEngine {
         r.as_ref().map(|r| (r.duration_ms(), r.is_full()))
     }
 
-    /// The message recorded (Ogg Opus) and its length.
-    pub fn stop_recording(&self) -> Result<Option<(Vec<u8>, u32)>> {
-        let Some(r) = self.notes.recorder.lock().take() else {
-            return Ok(None);
-        };
-        let ms = r.duration_ms();
-        Ok(Some((r.finish()?, ms)))
+    /// Stop recording; the message kept (Ogg Opus) and its length come back
+    /// as `Internal::Recorded`.
+    pub fn stop_recording(&self, keep: bool) {
+        let r = self.notes.recorder.lock().take();
+        if keep {
+            let file = r.map(|r| {
+                let ms = r.duration_ms();
+                r.finish().map(|f| (f, ms)).map_err(|e| e.to_string())
+            });
+            let _ = self.internal.send(Internal::Recorded(file.transpose()));
+        }
     }
 
     /// Decode a voice message off the engine's task, then play it over the
@@ -479,12 +484,13 @@ impl AudioEngine {
         events: async_channel::Sender<Event>,
         internal: mpsc::UnboundedSender<Internal>,
         devices: &DeviceChoice,
+        mic: bool,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let reopen = Reopen {
             fired: Arc::new(AtomicBool::new(false)),
             stop: stop.clone(),
-            internal,
+            internal: internal.clone(),
         };
         let (cap_prod, cap_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
         let (out_prod, out_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
@@ -524,14 +530,20 @@ impl AudioEngine {
                     // chosen devices (device, input, present now), watched for
                     // unplugging and plugging back in
                     let mut watched: Vec<(AudioDevice, bool, bool)> = Vec::new();
-                    let r = (|| -> Result<(cpal::Stream, cpal::Stream)> {
+                    let r = (|| -> Result<(Option<cpal::Stream>, cpal::Stream)> {
                         let host = cpal::default_host();
-                        let (idev, imissing) = open_device(&host, devices.input.as_ref(), true)?;
+                        let input = if mic {
+                            Some(open_device(&host, devices.input.as_ref(), true)?)
+                        } else {
+                            None
+                        };
                         let (odev, omissing) = open_device(&host, devices.output.as_ref(), false)?;
-                        for (what, want, gone, input) in [
-                            ("Microphone", &devices.input, imissing, true),
-                            ("Audio output", &devices.output, omissing, false),
-                        ] {
+                        let imissing = input.as_ref().and_then(|i| i.1.clone());
+                        let mut chosen = vec![("Audio output", &devices.output, omissing, false)];
+                        if input.is_some() {
+                            chosen.push(("Microphone", &devices.input, imissing, true));
+                        }
+                        for (what, want, gone, input) in chosen {
                             if let Some(name) = &gone {
                                 tracing::warn!("audio: {name} not found, using the default device");
                                 let _ = events.try_send(Event::Notice(format!(
@@ -550,33 +562,40 @@ impl AudioEngine {
                         tracing::info!(
                             "audio: {} host, input {}, output {}",
                             host.id().name(),
-                            label(&idev),
+                            input.as_ref().map_or("none".into(), |i| label(&i.0)),
                             label(&odev)
                         );
-                        let ic = pick_config(
-                            idev.supported_input_configs()?,
-                            idev.default_input_config()?,
-                        );
+                        let istream = match input {
+                            Some((idev, _)) => {
+                                let ic = pick_config(
+                                    idev.supported_input_configs()?,
+                                    idev.default_input_config()?,
+                                );
+                                let s = match ic.sample_format() {
+                                    cpal::SampleFormat::I16 => build_input::<i16>(
+                                        &idev,
+                                        stream_config(&ic),
+                                        cap_prod,
+                                        enc_t,
+                                        &reopen,
+                                    )?,
+                                    _ => build_input::<f32>(
+                                        &idev,
+                                        stream_config(&ic),
+                                        cap_prod,
+                                        enc_t,
+                                        &reopen,
+                                    )?,
+                                };
+                                s.play()?;
+                                Some(s)
+                            }
+                            None => None,
+                        };
                         let oc = pick_config(
                             odev.supported_output_configs()?,
                             odev.default_output_config()?,
                         );
-                        let istream = match ic.sample_format() {
-                            cpal::SampleFormat::I16 => build_input::<i16>(
-                                &idev,
-                                stream_config(&ic),
-                                cap_prod,
-                                enc_t,
-                                &reopen,
-                            )?,
-                            _ => build_input::<f32>(
-                                &idev,
-                                stream_config(&ic),
-                                cap_prod,
-                                enc_t,
-                                &reopen,
-                            )?,
-                        };
                         let ostream = match oc.sample_format() {
                             cpal::SampleFormat::I16 => build_output::<i16>(
                                 &odev,
@@ -593,7 +612,6 @@ impl AudioEngine {
                                 &reopen,
                             )?,
                         };
-                        istream.play()?;
                         ostream.play()?;
                         Ok((istream, ostream))
                     })();
@@ -634,6 +652,7 @@ impl AudioEngine {
             threads: vec![enc, mix, io],
             notes,
             events,
+            internal,
         };
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(engine),

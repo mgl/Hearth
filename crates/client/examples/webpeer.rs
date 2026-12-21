@@ -151,6 +151,7 @@ async fn main() -> anyhow::Result<()> {
     println!("webpeer id {}", identity_to_string(&c.me));
     let mut talking: Option<tokio::task::JoinHandle<()>> = None;
     let mut sent_image = false;
+    let mut voice_ids = std::collections::HashSet::new();
     loop {
         match c.events.recv().await? {
             Event::Connection(ConnState::Connected { .. }) => println!("webpeer connected"),
@@ -160,10 +161,29 @@ async fn main() -> anyhow::Result<()> {
                     "webpeer got file: {} ({}, {} bytes)",
                     a.name, a.mime, a.size
                 );
+                if a.is_voice() {
+                    voice_ids.insert(m.id);
+                }
                 c.send(Command::FetchFile {
                     conv: m.conv,
                     id: m.id,
                 });
+            }
+            Event::File { id, data, .. } if voice_ids.remove(&id) => {
+                // the browser's recording of its (fake, beeping) microphone
+                match hearth_voice::note::decode(&data) {
+                    Ok(pcm) => {
+                        let audible = pcm
+                            .chunks(960)
+                            .filter(|f| f.iter().map(|x| x * x).sum::<f32>() / 960.0 > 1e-4)
+                            .count();
+                        println!(
+                            "webpeer voice message: {} ms, {audible} audible frames",
+                            pcm.len() / 48
+                        );
+                    }
+                    Err(e) => println!("webpeer voice message failed: {e}"),
+                }
             }
             Event::File { data, .. } => {
                 println!(

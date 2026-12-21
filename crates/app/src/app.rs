@@ -952,8 +952,21 @@ impl HearthApp {
                 self.files.insert(id, FileSlot::Failed(reason));
                 self.remeasure(id);
             }
-            Event::Recording(r) => self.recording = r,
-            Event::Playing(p) => self.playing = p,
+            Event::Recording(r) => {
+                if self.recording.is_none() && r.is_some() {
+                    tracing::debug!("ui: recording");
+                }
+                self.recording = r;
+            }
+            Event::Playing(p) => {
+                // (the end-to-end test waits for this)
+                if let Some(v) = p.filter(|v| v.total_ms > 0)
+                    && !self.playing.is_some_and(|o| o.id == v.id && o.total_ms > 0)
+                {
+                    tracing::debug!("ui: voice message playing, {} ms", v.total_ms);
+                }
+                self.playing = p;
+            }
             Event::Notice(s) => window.push_notification(Notification::info(s), cx),
             Event::Error(s) => window.push_notification(Notification::error(s), cx),
         }
@@ -2669,12 +2682,8 @@ impl HearthApp {
                     })
                     .ghost()
                     .small()
-                    .tooltip(match playing {
-                        _ if cfg!(target_arch = "wasm32") => "Not in the browser yet",
-                        Some(_) => "Stop",
-                        None => "Play",
-                    })
-                    .disabled(m.status == MessageStatus::Failed || cfg!(target_arch = "wasm32"))
+                    .tooltip(if playing.is_some() { "Stop" } else { "Play" })
+                    .disabled(m.status == MessageStatus::Failed)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
                         this.client
                             .send(if this.playing.is_some_and(|v| v.id == id) {
@@ -2707,30 +2716,25 @@ impl HearthApp {
             .into_any_element()
     }
 
-    /// Record a voice message: on desktop, outside a call.
-    fn record_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Option<Button> {
-        if cfg!(target_arch = "wasm32") {
-            return None; // not in the browser yet
-        }
+    /// Record a voice message, outside a call.
+    fn record_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
         let busy = self.call.is_some() || self.recording.is_some();
-        Some(
-            Button::new("record")
-                .icon(I::Mic)
-                .ghost()
-                .small()
-                .tooltip(if self.call.is_some() {
-                    "No voice messages during a call"
-                } else {
-                    "Record a voice message"
+        Button::new("record")
+            .icon(I::Mic)
+            .ghost()
+            .small()
+            .tooltip(if self.call.is_some() {
+                "No voice messages during a call"
+            } else {
+                "Record a voice message"
+            })
+            .disabled(busy)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                this.client.send(Command::RecordVoice {
+                    conv,
+                    channel: this.channel.clone(),
                 })
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
-                    this.client.send(Command::RecordVoice {
-                        conv,
-                        channel: this.channel.clone(),
-                    })
-                })),
-        )
+            }))
     }
 
     /// The composer while a voice message is recorded: its length, drop it,
@@ -2973,7 +2977,7 @@ impl HearthApp {
                                         .py_0p5()
                                         .child(Textarea::new(&self.composer).appearance(false)),
                                 )
-                                .children(record_button)
+                                .child(record_button)
                                 .child(
                                     Button::new("send")
                                         .icon(I::SendHorizontal)

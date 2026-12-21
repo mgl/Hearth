@@ -63,5 +63,5 @@ exclude_re = [
     "replace < with <= in erb_bands",
     # voice messages through sound devices, which CI has none of (the
     # recorder and the player are tested in hearth_voice::note)
-    "Engine::(release_note_audio|stop_recording|end_notes|notes_progress)",
+    "Engine::(release_note_audio|stop_recording|recorded|end_notes|notes_progress)",
 ]
