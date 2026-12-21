@@ -2211,3 +2211,107 @@ impl Engine {
         self.retry_pending_group();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PEER: IdentityKey = [2; 32];
+
+    /// An engine whose two sessions end in the test.
+    struct Bench {
+        e: Engine,
+        anon_out: mpsc::UnboundedReceiver<ClientMsg>,
+        dir: std::path::PathBuf,
+    }
+
+    impl Bench {
+        fn new(what: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("hearth-engine-{what}-{}", std::process::id()));
+            let (storage, st) = Storage::open(&dir, None, now_millis()).unwrap();
+            let id = Arc::new(Identity::from_secret(&st.identity).unwrap());
+            let (net, _) = Net::fake();
+            let (anon, anon_out) = Net::fake();
+            let (net, anon) = (Arc::new(net), Arc::new(anon));
+            let media = MediaShared::new(net.clone());
+            let (events, _) = async_channel::unbounded();
+            let (internal, _) = mpsc::unbounded_channel();
+            Self {
+                e: Engine::new(st, storage, id, net, anon, media, events, internal, false),
+                anon_out,
+                dir,
+            }
+        }
+
+        /// What the anonymous session was asked to send so far.
+        async fn sent(&mut self) -> Vec<ClientMsg> {
+            // requests are sent from tasks of their own
+            tokio::task::yield_now().await;
+            std::iter::from_fn(|| self.anon_out.try_recv().ok()).collect()
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn connected() -> NetEvent {
+        NetEvent::Connected {
+            one_time_remaining: 0,
+            has_bundle: false,
+            tcp: false,
+        }
+    }
+
+    fn offline() -> NetEvent {
+        NetEvent::Offline {
+            retry_in_ms: 0,
+            reason: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_whole_outbox_is_sent_again_when_the_session_is_back() {
+        let mut b = Bench::new("outbox");
+        for n in 0..3 {
+            b.e.enqueue(vec![PEER], vec![n], None, false);
+        }
+        assert_eq!(b.sent().await.len(), 3);
+        b.e.anon_event(connected());
+        let again: Vec<_> = b
+            .sent()
+            .await
+            .into_iter()
+            .map(|m| match m {
+                ClientMsg::Send { payload, .. } => payload,
+                m => panic!("{m:?}"),
+            })
+            .collect();
+        assert_eq!(again, [[0], [1], [2]], "all of them, in order");
+    }
+
+    #[tokio::test]
+    async fn a_bundle_is_asked_for_once_per_connection() {
+        let fetches = |sent: Vec<ClientMsg>| {
+            sent.iter()
+                .filter(|m| matches!(m, ClientMsg::FetchBundle { identity: PEER, .. }))
+                .count()
+        };
+        let mut b = Bench::new("bundle");
+        b.e.request_bundle(PEER);
+        assert_eq!(fetches(b.sent().await), 0, "offline");
+        b.e.anon_event(connected());
+        b.e.request_bundle(PEER);
+        b.e.request_bundle(PEER);
+        assert_eq!(fetches(b.sent().await), 1, "one request in flight");
+        b.e.anon_event(offline());
+        b.e.request_bundle(PEER);
+        assert_eq!(fetches(b.sent().await), 0, "offline again");
+        b.e.anon_event(connected());
+        b.e.request_bundle(PEER);
+        assert_eq!(fetches(b.sent().await), 1, "the lost request is repeated");
+    }
+}
