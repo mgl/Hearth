@@ -96,9 +96,12 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         serve(&d, move |m| tx.send(m).unwrap()).unwrap();
         assert!(forward(&d, "hearth://add/abc?relay=r:1"));
-        assert_eq!(rx.recv().unwrap(), "hearth://add/abc?relay=r:1");
+        assert_eq!(
+            rx.recv_timeout(TIMEOUT).unwrap(),
+            "hearth://add/abc?relay=r:1"
+        );
         assert!(forward(&d, ""));
-        assert_eq!(rx.recv().unwrap(), "");
+        assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), "");
         std::fs::remove_dir_all(d).unwrap();
     }
 
