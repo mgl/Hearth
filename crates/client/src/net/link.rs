@@ -158,7 +158,7 @@ pub(crate) fn tcp_pair(pipe: usize) -> [(NativeLink, NativeSend, NativeRecv); 2]
     let (a, b) = tokio::io::duplex(pipe);
     [a, b].map(|s| {
         let (link, send, recv) =
-            hearth_proto::tcp::start(s, 64 * 1024, std::time::Duration::from_secs(30));
+            hearth_proto::tcp::start(s, 65_536, std::time::Duration::from_secs(30));
         (
             NativeLink::Tcp(link),
             NativeSend::Tcp(send),
