@@ -71,3 +71,90 @@ pub async fn tcp(
         .connect("hearth".try_into().unwrap(), tcp)
         .await
 }
+
+/// An authenticated client over TLS/TCP, speaking the control protocol.
+pub struct Peer {
+    pub id: hearth_crypto::identity::Identity,
+    pub welcome: hearth_proto::ServerMsg,
+    send: hearth_proto::tcp::ControlSend,
+    recv: hearth_proto::tcp::ControlRecv,
+    scratch: Vec<u8>,
+    _session: hearth_proto::tcp::TcpSession,
+}
+
+impl Peer {
+    /// Signs in with a new identity.
+    pub async fn new(addr: SocketAddr) -> Self {
+        Self::with(addr, hearth_crypto::identity::Identity::generate()).await
+    }
+
+    /// Signs in with `id`.
+    pub async fn with(addr: SocketAddr, id: hearth_crypto::identity::Identity) -> Self {
+        use hearth_proto::*;
+        let tls = tcp(addr).await.expect("TLS/TCP");
+        let mut binding = [0u8; 32];
+        tls.get_ref()
+            .1
+            .export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, Some(b""))
+            .unwrap();
+        let (session, send, recv) = tcp::start(tls, 1 << 20, std::time::Duration::from_secs(60));
+        let sig = id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat());
+        let mut p = Peer {
+            welcome: ServerMsg::Replaced,
+            id,
+            send,
+            recv,
+            scratch: Vec::new(),
+            _session: session,
+        };
+        p.send(&ClientMsg::Hello {
+            version: PROTOCOL_VERSION,
+            identity: p.id.public,
+            sig,
+        })
+        .await;
+        p.welcome = p.next().await;
+        assert!(
+            matches!(p.welcome, ServerMsg::Welcome { .. }),
+            "{:?}",
+            p.welcome
+        );
+        p
+    }
+
+    /// Disconnects, keeping the identity to sign in with again.
+    pub fn into_identity(self) -> hearth_crypto::identity::Identity {
+        self.id
+    }
+
+    pub async fn send(&mut self, m: &hearth_proto::ClientMsg) {
+        hearth_proto::frame::write_frame(&mut self.send, m)
+            .await
+            .unwrap();
+    }
+
+    /// The next message from the relay (within 10 s).
+    pub async fn next(&mut self) -> hearth_proto::ServerMsg {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            hearth_proto::frame::read_frame(&mut self.recv, &mut self.scratch),
+        )
+        .await
+        .expect("no message from the relay")
+        .unwrap()
+        .expect("the relay closed the stream")
+    }
+
+    /// Everything the relay sent before it answers a ping: what earlier
+    /// messages caused, in order.
+    pub async fn sync(&mut self) -> Vec<hearth_proto::ServerMsg> {
+        self.send(&hearth_proto::ClientMsg::Ping { t: 7 }).await;
+        let mut before = Vec::new();
+        loop {
+            match self.next().await {
+                hearth_proto::ServerMsg::Pong { t: 7 } => return before,
+                m => before.push(m),
+            }
+        }
+    }
+}

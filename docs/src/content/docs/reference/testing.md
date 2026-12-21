@@ -14,6 +14,7 @@ Valgrind and Miri on changes to the crates
 | Unit | Every crate, next to the code | `cargo test --workspace` |
 | End to end, native | A real relay and real clients over local QUIC and TLS/TCP | `crates/client/tests/` |
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
+| Relay | Admission, the control protocol's checks and limits, as a client sees them | `crates/server/tests/` |
 | Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
 | Memory | Invalid accesses, uninitialised reads, leaks across C (Valgrind); undefined behaviour (Miri) | `memory.yml` |
 | Regression | Wire format goldens, cryptographic known answers | `crates/proto/tests/`, `crates/crypto/tests/` |

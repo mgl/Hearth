@@ -51,3 +51,31 @@ async fn connections_over_the_per_address_limit_are_refused() {
     .await
     .expect("timed out");
 }
+
+#[tokio::test]
+async fn a_closed_connection_frees_only_its_own_place() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let server = hearth_server::start(config(2)).await.unwrap();
+        let first = common::quic(server.addr).await.expect("first");
+        let second = common::quic(server.addr).await.expect("second");
+        first.close(0u32.into(), b"");
+        // the relay notices the close, and frees that one place
+        let mut third = None;
+        for _ in 0..100 {
+            if let Ok(c) = common::quic(server.addr).await {
+                third = Some(c);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let third = third.expect("the closed connection's place was not freed");
+        assert!(
+            common::quic(server.addr).await.is_err(),
+            "admitted over the limit after a close"
+        );
+        drop((second, third));
+        server.shutdown().await;
+    })
+    .await
+    .expect("timed out");
+}
