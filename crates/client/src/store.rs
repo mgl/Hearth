@@ -10,7 +10,7 @@
 //! atomic rename), OS file lock. Browser: IndexedDB (one transaction per
 //! save), Web Locks API against a second tab.
 
-use crate::api::{AttachmentView, ConvId, DeviceChoice, MessageView, MsgId, VoiceSettings};
+use crate::api::{AttachmentView, ConvId, DeviceChoice, MessageView, MsgId, Relay, VoiceSettings};
 use crate::content::{DirectContent, FileRef, GroupState};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::identity::IdentitySecret;
@@ -125,14 +125,6 @@ pub struct PendingGroup {
 pub struct PendingSealed {
     pub ts: u64,
     pub payload: Vec<u8>,
-}
-
-/// The relay a profile uses, and the certificate hashes it accepts from it:
-/// given with the address, or else learned on first use.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Relay {
-    pub addr: String,
-    pub pins: Vec<[u8; 32]>,
 }
 
 #[derive(Serialize, Deserialize)]

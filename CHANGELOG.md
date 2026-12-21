@@ -26,6 +26,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Invite links: **Copy my invite link** gives
+  `hearth://add/<ID>?relay=…&pin=…&name=…`, with the relay's certificate
+  fingerprint. Pasted on first launch (in the relay field) or in **Add
+  contact**, it joins that relay, pinned, and adds the contact; with another
+  relay already set, the contact is added with a warning. The desktop app
+  also takes one as its argument.
 - Voice: a lifeline below 12 kb/s, down to 6 kb/s of narrowband speech in
   120 ms packets (12.3 kb/s on the wire), so a call holds on a 16 kb/s
   uplink. A long queue still drops to 12 kb/s in 60 ms packets at once; the

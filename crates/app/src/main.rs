@@ -2,7 +2,7 @@
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use hearth_app::ThemeMode;
-use hearth_client::{ClientConfig, Command};
+use hearth_client::{ClientConfig, Command, Invite};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -14,10 +14,23 @@ fn main() {
                 .unwrap_or_else(|_| "warn,hearth=info".into()),
         )
         .init();
-    // a relay given here replaces the one saved in the profile; without
-    // either, the app asks for one
-    let server = std::env::args()
-        .nth(1)
+    // The argument: an invite link (`hearth://add/...`), accepted once the
+    // profile is open, or a relay, which replaces the one saved in the
+    // profile. Without either, the app asks for one.
+    let arg = std::env::args().nth(1);
+    let invite = arg
+        .as_deref()
+        .filter(|a| a.starts_with("hearth:"))
+        .map(|a| Invite::parse(a).ok_or("not a valid invite link"));
+    let invite = match invite.transpose() {
+        Ok(i) => i,
+        Err(e) => {
+            eprintln!("Hearth: {e}");
+            std::process::exit(2);
+        }
+    };
+    let server = arg
+        .filter(|_| invite.is_none())
         .or_else(|| std::env::var("HEARTH_SERVER").ok());
     let cfg = ClientConfig {
         server,
@@ -41,6 +54,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Some(i) = invite {
+        client.send(Command::AcceptInvite(i));
+    }
 
     gpui_platform::application()
         .with_assets(hearth_app::Assets)

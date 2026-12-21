@@ -13,13 +13,32 @@ encrypted, and you can change it in the settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
 
 The **relay** is the server that carries your encrypted messages and calls:
 `host:port`, for example `relay.example.org:7443`. You and your contacts must
-use the same one, so ask the friend who invited you, or
+use the same one. If a friend sent you an invite link, paste it in the relay
+field: Hearth takes their relay and adds them as a contact. Otherwise
 [run your own](../deploy/). Change it in the settings; the browser version
 uses the relay of the page it was opened from.
 
 Your **ID** is how people reach you: a base58 string derived from your public
-key. Click **Copy my ID**, next to your name at the bottom left, and send it
-to the people you want to talk to, any way you like. It is not secret.
+key. It is not secret.
+
+## Invite a friend
+
+Click **Copy my invite link**, next to your name at the bottom left, and send
+the link to your friend any way you like. It looks like
+`hearth://add/7Hq3…?relay=relay.example.org:7443&pin=…&name=Alice` and holds
+your ID, your relay, the fingerprint of the relay's certificate and your
+name. Your friend pastes it:
+
+- on first launch, in the relay field: they join your relay and have you as
+  a contact in one step;
+- later, in **Add contact** (<kbd>Ctrl</kbd>+<kbd>N</kbd>), which also takes
+  a bare ID.
+
+With the fingerprint, their app accepts your relay only with that
+certificate, from the first connection. If they already use another relay,
+Hearth adds you and warns them: you cannot reach each other until you use
+the same relay. On the desktop, the link can also be given as the app's
+argument: `hearth 'hearth://add/…'`.
 
 There is no account and no password reset: your identity is the private key
 in your profile folder, and it never leaves the device.

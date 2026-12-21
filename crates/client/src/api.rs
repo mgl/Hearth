@@ -40,6 +40,131 @@ impl ClientConfig {
     }
 }
 
+/// The relay a profile uses, and the certificate hashes it accepts from it:
+/// given with the address, or else learned on first use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relay {
+    pub addr: String,
+    pub pins: Vec<[u8; 32]>,
+}
+
+/// `host:port#pin,pin`, as [`Command::SetRelay`] takes it.
+impl std::fmt::Display for Relay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let pins: Vec<String> = self.pins.iter().map(hex).collect();
+        match pins.is_empty() {
+            true => f.write_str(&self.addr),
+            false => write!(f, "{}#{}", self.addr, pins.join(",")),
+        }
+    }
+}
+
+/// What a friend needs to reach you, shared as a link:
+/// `hearth://add/<ID>?relay=<host:port>&pin=<hex>&name=<name>`. Pasted in
+/// the app, it adds the contact and, for a profile without a relay yet,
+/// joins theirs ([`Command::AcceptInvite`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    pub id: IdentityKey,
+    pub name: String,
+    pub relay: Option<Relay>,
+}
+
+impl Invite {
+    const PREFIX: &str = "hearth://add/";
+
+    pub fn link(&self) -> String {
+        let mut s = format!(
+            "{}{}",
+            Self::PREFIX,
+            hearth_crypto::identity_to_string(&self.id)
+        );
+        let mut sep = '?';
+        let mut param = |k: &str, v: &str| {
+            s.push(sep);
+            s.push_str(k);
+            s.push('=');
+            s.push_str(&encode(v));
+            sep = '&';
+        };
+        if let Some(r) = &self.relay {
+            param("relay", &r.addr);
+            for p in &r.pins {
+                param("pin", &hex(p));
+            }
+        }
+        if !self.name.is_empty() {
+            param("name", &self.name);
+        }
+        s
+    }
+
+    /// An invite link, or a bare ID (an invite without a relay or a name).
+    pub fn parse(s: &str) -> Option<Invite> {
+        let s = s.trim();
+        let Some(rest) = s.strip_prefix(Self::PREFIX) else {
+            return hearth_crypto::parse_identity(s).map(|id| Invite {
+                id,
+                name: String::new(),
+                relay: None,
+            });
+        };
+        let (id, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let id = hearth_crypto::parse_identity(id)?;
+        let (mut name, mut addr, mut pins) = (String::new(), None, Vec::new());
+        for (k, v) in query.split('&').filter_map(|kv| kv.split_once('=')) {
+            let v = decode(v)?;
+            match k {
+                "name" => name = v,
+                "relay" => addr = Some(v),
+                "pin" => pins.push(v),
+                _ => {}
+            }
+        }
+        let relay = match addr {
+            Some(a) => {
+                let (addr, pins) =
+                    crate::net::parse_server(&format!("{a}#{}", pins.join(","))).ok()?;
+                Some(Relay { addr, pins })
+            }
+            None if pins.is_empty() => None,
+            None => return None,
+        };
+        Some(Invite { id, name, relay })
+    }
+}
+
+fn hex(pin: &[u8; 32]) -> String {
+    pin.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Percent-encodes all but the URL's unreserved characters.
+fn encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b':' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn decode(s: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut bytes = s.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(match b {
+            b'%' => {
+                let hex = [bytes.next()?, bytes.next()?];
+                u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?
+            }
+            b => b,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
     SetDisplayName(String),
@@ -47,6 +172,10 @@ pub enum Command {
     /// the profile: answered by [`Event::Relay`], or [`Event::Error`] for an
     /// address that does not parse.
     SetRelay(String),
+    /// Add the contact an invite names and, for a profile without a relay,
+    /// use theirs. With another relay than theirs, the contact is added and
+    /// an [`Event::Error`] says that they cannot be reached from it.
+    AcceptInvite(Invite),
     AddContact {
         id: IdentityKey,
         name: String,
@@ -329,8 +458,8 @@ pub struct DeviceChoice {
 pub struct Snapshot {
     pub me: IdentityKey,
     pub display_name: String,
-    /// The relay's address, `None` until one is set.
-    pub relay: Option<String>,
+    /// `None` until one is set.
+    pub relay: Option<Relay>,
     pub voice: VoiceSettings,
     pub devices: DeviceChoice,
     pub contacts: Vec<ContactView>,
@@ -342,8 +471,8 @@ pub struct Snapshot {
 pub enum Event {
     Ready(Box<Snapshot>),
     Connection(ConnState),
-    /// The relay now in use (its address).
-    Relay(String),
+    /// The relay now in use, or the certificate it was pinned to.
+    Relay(Relay),
     Profile {
         display_name: String,
     },
@@ -403,6 +532,77 @@ pub enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_invite_link_round_trips() {
+        let id = hearth_crypto::Identity::generate().public;
+        let full = Invite {
+            id,
+            name: "Zoé & co/100%".into(),
+            relay: Some(Relay {
+                addr: "[::1]:7443".into(),
+                pins: vec![[0xab; 32], [1; 32]],
+            }),
+        };
+        let relay = full.relay.as_ref().unwrap();
+        assert_eq!(
+            relay.to_string(),
+            format!("[::1]:7443#{},{}", "ab".repeat(32), "01".repeat(32))
+        );
+        assert_eq!(
+            crate::net::parse_server(&relay.to_string()).unwrap(),
+            (relay.addr.clone(), relay.pins.clone())
+        );
+        let link = full.link();
+        assert!(link.starts_with("hearth://add/"), "{link}");
+        assert!(link.contains("?relay=%5B::1%5D:7443&pin=abab"), "{link}");
+        assert!(
+            link.ends_with("&name=Zo%C3%A9%20%26%20co%2F100%25"),
+            "{link}"
+        );
+        assert_eq!(Invite::parse(&format!(" {link}\n")), Some(full.clone()));
+        let bare = Invite {
+            id,
+            name: String::new(),
+            relay: None,
+        };
+        assert_eq!(
+            bare.link(),
+            format!("hearth://add/{}", hearth_crypto::identity_to_string(&id))
+        );
+        assert_eq!(Invite::parse(&bare.link()), Some(bare.clone()));
+        // a bare ID is an invite with nothing else
+        assert_eq!(
+            Invite::parse(&hearth_crypto::identity_to_string(&id)),
+            Some(bare)
+        );
+        // unknown parameters are ignored, a relay without pins is trusted on first use
+        let link = format!(
+            "hearth://add/{}?v=2&relay=r.example:7443",
+            hearth_crypto::identity_to_string(&id)
+        );
+        let r = Invite::parse(&link).unwrap().relay.unwrap();
+        assert_eq!((r.addr.as_str(), r.pins.len()), ("r.example:7443", 0));
+    }
+
+    #[test]
+    fn a_broken_invite_is_refused() {
+        let id = hearth_crypto::identity_to_string(&hearth_crypto::Identity::generate().public);
+        for bad in [
+            String::new(),
+            "hearth://add/".into(),
+            "hearth://add/notanid".into(),
+            format!("{id}x"),
+            format!("hearth://add/{id}?name=%E9"),
+            format!("hearth://add/{id}?name=%4"),
+            format!("hearth://add/{id}?name=%zz"),
+            format!("hearth://add/{id}?relay=r:1&pin=abcd"),
+            format!("hearth://add/{id}?pin={}", "ab".repeat(32)),
+            format!("hearth://add/{id}?relay="),
+        ] {
+            assert_eq!(Invite::parse(&bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn call_quality_grades() {
