@@ -3,6 +3,7 @@
 //! authenticated by a signature bound to the TLS session.
 
 use super::link::{NativeLink, NativeRecv, NativeSend};
+use super::proxy::Proxy;
 use super::{Connected, NetConfig, NetEvent, read_msg, write_msg};
 use anyhow::{Context, Result, anyhow, bail};
 use hearth_proto::*;
@@ -53,13 +54,8 @@ impl Connector {
         cfg: &NetConfig,
         events: &mpsc::UnboundedSender<NetEvent>,
     ) -> Result<Connected<NativeLink>> {
-        let addr: SocketAddr = tokio::net::lookup_host(&cfg.server)
-            .await
-            .with_context(|| format!("resolve {}", cfg.server))?
-            .next()
-            .ok_or_else(|| anyhow!("no address for {}", cfg.server))?;
         let had_pin = !self.pins.lock().is_empty();
-        let (session, mut send, mut recv, binding) = self.open(addr).await?;
+        let (session, mut send, mut recv, binding) = self.open(&cfg.server).await?;
         if !had_pin {
             let pins = self.pins.lock().clone();
             let _ = events.send(NetEvent::Pins(pins));
@@ -95,10 +91,29 @@ impl Connector {
 
     /// QUIC, and TLS/TCP once QUIC has had [`TCP_DELAY`] or failed: the
     /// first session up wins. A network that blocks UDP costs that delay
-    /// once; the next attempts start both at once.
-    async fn open(&mut self, addr: SocketAddr) -> Result<Opened> {
+    /// once; the next attempts start both at once. TCP goes through the
+    /// HTTP proxy the environment names, if any, which also resolves the
+    /// relay's name when we cannot.
+    async fn open(&mut self, server: &str) -> Result<Opened> {
+        let proxy = Proxy::from_env(server);
+        let addr = tokio::net::lookup_host(server)
+            .await
+            .with_context(|| format!("resolve {server}"))
+            .and_then(|mut a| a.next().ok_or_else(|| anyhow!("no address for {server}")));
+        let addr = match (addr, &proxy) {
+            (Ok(addr), _) => addr,
+            (Err(e), Some(p)) => {
+                tracing::info!("net: {e:#}, trying through the proxy");
+                return open_tcp(Dial::Proxy(p.clone(), server.into()), self.pins.clone()).await;
+            }
+            (Err(e), None) => return Err(e),
+        };
+        let dial = match proxy {
+            Some(p) => Dial::Proxy(p, server.into()),
+            None => Dial::Direct(addr),
+        };
         let quic = self.open_quic(addr);
-        let tcp = open_tcp(addr, self.pins.clone());
+        let tcp = open_tcp(dial, self.pins.clone());
         tokio::pin!(quic, tcp);
         let delay = if self.udp_blocked {
             Duration::ZERO
@@ -172,10 +187,19 @@ impl Connector {
     }
 }
 
-async fn open_tcp(addr: SocketAddr, pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<Opened> {
-    let stream = tokio::net::TcpStream::connect(addr)
-        .await
-        .context("tcp connect")?;
+/// Where TLS/TCP connects: to the relay, or through a proxy to its name.
+enum Dial {
+    Direct(SocketAddr),
+    Proxy(Proxy, String),
+}
+
+async fn open_tcp(dial: Dial, pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<Opened> {
+    let stream = match dial {
+        Dial::Direct(addr) => tokio::net::TcpStream::connect(addr)
+            .await
+            .context("tcp connect")?,
+        Dial::Proxy(p, server) => p.tunnel(&server).await?,
+    };
     hearth_proto::tcp::tune(&stream);
     let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config(pins)?));
     let tls = connector
