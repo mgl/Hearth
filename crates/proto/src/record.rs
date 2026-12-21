@@ -70,7 +70,8 @@ mod tests {
             let mut got = Vec::new();
             for c in stream.chunks(piece) {
                 p.push(c);
-                got.extend(&mut p);
+                // bounded: a parser that never ends must fail, not fill memory
+                got.extend(p.by_ref().take(want.len() + 1));
             }
             assert_eq!(got, want, "pieces of {piece}");
             assert_eq!(p.buf.len(), p.pos, "nothing left over");
