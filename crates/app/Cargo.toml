@@ -33,7 +33,7 @@ async-channel.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # registers the hearth:// links for the user
-windows-registry = "0.6"
+windows-registry = "0.101"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui_platform = { version = "0.3", default-features = false }
