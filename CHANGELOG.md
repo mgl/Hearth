@@ -29,6 +29,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Desktop: the TLS/TCP fallback goes through the HTTP proxy that
+  `HTTPS_PROXY`, `ALL_PROXY` or the Windows and macOS settings name
+  (`CONNECT`, with basic authentication; `NO_PROXY` and the system's
+  exceptions are honoured). The proxy also resolves the relay's name when the
+  network cannot. The deployment guide shows a relay on port 443.
 - Invite links: **Copy my invite link** gives
   `hearth://add/<ID>?relay=…&pin=…&name=…`, with the relay's certificate
   fingerprint. Pasted on first launch (in the relay field) or in **Add

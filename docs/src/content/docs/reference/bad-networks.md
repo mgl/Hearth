@@ -205,11 +205,15 @@ change on its own.
 
 ### Get through hostile middleboxes
 
-- **Port 443.** The relay listens on 7443. Documenting a deployment on 443
-  (UDP and TCP) gets through most "web only" firewalls with no code change.
+- **Port 443.** The relay listens on 7443. A deployment on 443 (UDP and TCP)
+  gets through most "web only" firewalls with no code change; the deployment
+  guide shows it. Done.
 - **HTTP proxies.** Corporate networks that only allow an HTTP proxy need the
-  TCP fallback to go through `CONNECT`. The desktop client can read the
-  system proxy settings and tunnel its TLS connection.
+  TCP fallback to go through `CONNECT`. Done for proxies named by
+  `HTTPS_PROXY`, `ALL_PROXY` or the Windows and macOS settings, with basic
+  authentication and the exceptions (`NO_PROXY`); the proxy also resolves
+  the relay's name, for networks without outside DNS. Left: PAC files, and
+  the NTLM or Kerberos authentication some corporate proxies ask for.
 - **Browsers.** The browser has no fallback at all when UDP is blocked.
   WebTransport over HTTP/2 would be the natural one, but its specification
   is still an IETF draft and no browser ships it that we could confirm. A
@@ -256,8 +260,9 @@ could offer it when the lifeline mode itself fails.
    connecting.
 4. Heavy loss: measured. Sentence ends are fixed; next, redundancy from the
    start of a call, then a longer delay for bursts.
-5. Reachability: deployment on 443, desktop `CONNECT` through HTTP proxies,
-   a WebSocket fallback for the browser.
+5. Reachability: deployment on 443 and desktop `CONNECT` through HTTP
+   proxies are done; left: PAC files, a WebSocket fallback for the
+   browser.
 6. Voice messages as the asynchronous fallback.
 7. Later: QUIC multipath.
 
