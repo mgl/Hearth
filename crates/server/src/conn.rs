@@ -6,6 +6,7 @@ use crate::store::{OTK_LOW_WATERMARK, StoredBundle};
 use crate::wire::Wire;
 use crate::{Online, Shared};
 use hearth_crypto::identity::{verify, verify_identity_x};
+use hearth_crypto::x3dh::verify_signed_prekey;
 use hearth_proto::frame::{read_frame, write_frame};
 use hearth_proto::*;
 use opentelemetry::KeyValue;
@@ -426,15 +427,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 identity_x_sig,
                 signed_prekey,
             } => {
-                let spk_msg = [
-                    b"hearth-signed-prekey-v1".as_slice(),
-                    &signed_prekey.id.to_be_bytes(),
-                    &signed_prekey.key,
-                ]
-                .concat();
-                if verify_identity_x(&me, &identity_x, &identity_x_sig).is_err()
-                    || verify(&me, &spk_msg, &signed_prekey.sig).is_err()
-                {
+                if !signed_by(&me, &identity_x, &identity_x_sig, &signed_prekey) {
                     reply(
                         tx,
                         ServerMsg::Error {
@@ -449,7 +442,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     StoredBundle {
                         identity_x,
                         identity_x_sig,
-                        spk: signed_prekey,
+                        spk: *signed_prekey,
                         last_seen: now_millis(),
                     },
                 );
@@ -648,4 +641,32 @@ fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> anyhow::Result<()> {
             .add(1, &[KeyValue::new("code", format!("{code:?}"))]);
     }
     tx.try_send(m).map_err(|_| anyhow::anyhow!("outbox full"))
+}
+
+/// Whether `identity` signed both keys of a bundle: the relay serves no other.
+fn signed_by(identity: &IdentityKey, x: &[u8; 32], x_sig: &[u8; 64], spk: &SignedPrekey) -> bool {
+    verify_identity_x(identity, x, x_sig).is_ok() && verify_signed_prekey(identity, spk).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_crypto::identity::Identity;
+    use hearth_crypto::x3dh::PrekeyStore;
+
+    #[test]
+    fn bundles_need_both_signatures() {
+        let me = Identity::generate();
+        let spk = PrekeyStore::new(0).signed_prekey(&me);
+        let (x, x_sig) = (me.x.public, me.x_sig);
+        assert!(signed_by(&me.public, &x, &x_sig, &spk));
+        let mut bad_spk = spk.clone();
+        bad_spk.sig[0] ^= 1;
+        assert!(!signed_by(&me.public, &x, &x_sig, &bad_spk));
+        let mut bad_x = x_sig;
+        bad_x[0] ^= 1;
+        assert!(!signed_by(&me.public, &x, &bad_x, &spk));
+        let other = Identity::generate();
+        assert!(!signed_by(&other.public, &x, &x_sig, &spk));
+    }
 }
