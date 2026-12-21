@@ -6,6 +6,10 @@
 //! SPSC ring): that is the echo canceller's reference, the exact signal sent
 //! to the speakers, with no loopback capture or OS processing involved.
 //!
+//! Voice messages use the same threads: the encoder thread records what it
+//! captured (after echo cancellation and noise suppression), and the mixer
+//! thread adds the message being played to what it plays.
+//!
 //! The cpal device callbacks only touch wait-free SPSC ring buffers (`rtrb`),
 //! never locks or allocations. Encoding and mixing run on dedicated threads
 //! woken by the callbacks; the codec work itself is `hearth_voice`, shared
@@ -18,6 +22,7 @@ use anyhow::{Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SizedSample};
 use hearth_proto::IdentityKey;
+use hearth_voice::note::{self, NoteEncoder, Player};
 use hearth_voice::pipeline::{Mixer, VoiceEncoder, desktop_complexity};
 use hearth_voice::{FRAME, RATE, codec};
 use std::sync::Arc;
@@ -29,6 +34,97 @@ use tokio::sync::mpsc;
 pub struct AudioEngine {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+    notes: Arc<Notes>,
+    events: async_channel::Sender<Event>,
+}
+
+/// The voice message being recorded or played, shared with the audio
+/// threads.
+#[derive(Default)]
+struct Notes {
+    recorder: parking_lot::Mutex<Option<NoteEncoder>>,
+    player: parking_lot::Mutex<Playback>,
+    /// Counts `play` and `stop_playing`: a decode finishing late leaves
+    /// a newer choice alone.
+    generation: AtomicU32,
+}
+
+#[derive(Default)]
+enum Playback {
+    #[default]
+    Idle,
+    Decoding,
+    Playing(Player),
+}
+
+impl AudioEngine {
+    pub fn start_recording(&self) -> Result<()> {
+        *self.notes.recorder.lock() = Some(NoteEncoder::new()?);
+        Ok(())
+    }
+
+    /// The recording so far, and whether it reached the longest a message
+    /// may be.
+    pub fn recording_ms(&self) -> Option<(u32, bool)> {
+        let r = self.notes.recorder.lock();
+        r.as_ref().map(|r| (r.duration_ms(), r.is_full()))
+    }
+
+    /// The message recorded (Ogg Opus) and its length.
+    pub fn stop_recording(&self) -> Result<Option<(Vec<u8>, u32)>> {
+        let Some(r) = self.notes.recorder.lock().take() else {
+            return Ok(None);
+        };
+        let ms = r.duration_ms();
+        Ok(Some((r.finish()?, ms)))
+    }
+
+    /// Decode a voice message off the engine's task, then play it over the
+    /// output.
+    pub fn play(&self, file: Vec<u8>) {
+        let generation = self.notes.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        *self.notes.player.lock() = Playback::Decoding;
+        let (notes, events) = (self.notes.clone(), self.events.clone());
+        let r = std::thread::Builder::new()
+            .name("hearth-note-decode".into())
+            .spawn(move || {
+                let decoded = note::decode(&file);
+                let mut p = notes.player.lock();
+                // another message, or stopped, meanwhile
+                if notes.generation.load(Ordering::Acquire) != generation {
+                    return;
+                }
+                *p = match decoded {
+                    Ok(pcm) => Playback::Playing(Player::new(pcm)),
+                    Err(e) => {
+                        tracing::warn!("voice message: {e}");
+                        let _ = events
+                            .try_send(Event::Error("This voice message cannot be played.".into()));
+                        Playback::Idle
+                    }
+                };
+            });
+        if let Err(e) = r {
+            tracing::warn!("voice message: {e}");
+            *self.notes.player.lock() = Playback::Idle;
+        }
+    }
+
+    pub fn stop_playing(&self) {
+        self.notes.generation.fetch_add(1, Ordering::AcqRel);
+        *self.notes.player.lock() = Playback::Idle;
+    }
+
+    /// Where playback is and how long the message is (zero while it is
+    /// decoded); `None` once it ended.
+    pub fn playing(&self) -> Option<(u32, u32)> {
+        match &*self.notes.player.lock() {
+            Playback::Idle => None,
+            Playback::Decoding => Some((0, 0)),
+            Playback::Playing(p) if p.done() => None,
+            Playback::Playing(p) => Some((p.position_ms(), p.duration_ms())),
+        }
+    }
 }
 
 impl Drop for AudioEngine {
@@ -375,6 +471,7 @@ fn open_device(
 impl AudioEngine {
     /// The sound devices are opened once per call: a new choice restarts
     /// the engine.
+    pub const VOICE_MESSAGES: bool = true;
     pub const RESTART_ON_DEVICE_CHANGE: bool = true;
 
     pub fn start(
@@ -394,25 +491,30 @@ impl AudioEngine {
         // echo reference: what the mixer plays, for the encoder thread
         let (far_prod, far_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 2);
         let queued_ms = Arc::new(AtomicU32::new(0));
+        let notes = Arc::new(Notes::default());
 
         let enc = {
             let (media, stop, queued_ms) = (media.clone(), stop.clone(), queued_ms.clone());
+            let notes = notes.clone();
             std::thread::Builder::new()
                 .name("hearth-audio-enc".into())
-                .spawn(move || encoder_thread(media, stop, cap_cons, far_cons, queued_ms))?
+                .spawn(move || encoder_thread(media, notes, stop, cap_cons, far_cons, queued_ms))?
         };
         let mix = {
             let (media, stop, events) = (media.clone(), stop.clone(), events.clone());
+            let notes = notes.clone();
             std::thread::Builder::new()
                 .name("hearth-audio-mix".into())
-                .spawn(move || mixer_thread(media, stop, out_prod, far_prod, queued_ms, events))?
+                .spawn(move || {
+                    mixer_thread(media, notes, stop, out_prod, far_prod, queued_ms, events)
+                })?
         };
         *media.mixer_thread.lock() = Some(mix.thread().clone());
 
         // cpal streams are !Send on some platforms: own them on a dedicated thread.
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
         let io = {
-            let stop = stop.clone();
+            let (stop, events) = (stop.clone(), events.clone());
             let (enc_t, mix_t) = (enc.thread().clone(), mix.thread().clone());
             let devices = devices.clone();
             let reopen = reopen.clone();
@@ -530,6 +632,8 @@ impl AudioEngine {
         let engine = AudioEngine {
             stop,
             threads: vec![enc, mix, io],
+            notes,
+            events,
         };
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(engine),
@@ -570,6 +674,7 @@ fn log_settings(s: hearth_dsp::Settings) {
 
 fn encoder_thread(
     media: Arc<MediaShared>,
+    notes: Arc<Notes>,
     stop: Arc<AtomicBool>,
     mut cons: rtrb::Consumer<f32>,
     mut far: rtrb::Consumer<f32>,
@@ -605,6 +710,7 @@ fn encoder_thread(
         read_into(&mut cons, &mut pcm);
         let muted = media.muted.load(Ordering::Relaxed);
         let send = !muted && media.active.load(Ordering::Acquire);
+        let process = send || notes.recorder.lock().is_some();
         let settings = dsp_settings(&media);
         if settings != dsp.settings() {
             dsp.set_settings(settings);
@@ -620,9 +726,14 @@ fn encoder_thread(
         // buffering; AEC3 refines this itself
         dsp.set_delay_ms(queued_ms.load(Ordering::Relaxed) as i32 + 30);
         for sub in pcm.as_chunks_mut::<SUB>().0 {
-            if let Err(e) = dsp.capture(sub, send) {
+            if let Err(e) = dsp.capture(sub, process) {
                 tracing::warn!("voice processing: {e:#}");
             }
+        }
+        if let Some(r) = notes.recorder.lock().as_mut()
+            && let Err(e) = r.push(&pcm)
+        {
+            tracing::warn!("voice message: {e}");
         }
         if last_stats.elapsed() > Duration::from_secs(5) && send {
             last_stats = Instant::now();
@@ -655,6 +766,7 @@ fn on_off(b: bool) -> &'static str {
 
 fn mixer_thread(
     media: Arc<MediaShared>,
+    notes: Arc<Notes>,
     stop: Arc<AtomicBool>,
     mut prod: rtrb::Producer<f32>,
     mut far: rtrb::Producer<f32>,
@@ -681,6 +793,9 @@ fn mixer_thread(
         let queued = prod.buffer().capacity() - prod.slots();
         if queued < target_fill && prod.slots() >= FRAME {
             mixer.mix(&mut mix, media.deafened.load(Ordering::Relaxed));
+            if let Playback::Playing(p) = &mut *notes.player.lock() {
+                p.mix_into(&mut mix);
+            }
             let r = mixer.recovered;
             media.set_recovered(r.fec, r.dred, r.concealed);
             if let Ok(mut chunk) = prod.write_chunk_uninit(FRAME) {
