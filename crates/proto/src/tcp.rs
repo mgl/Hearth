@@ -13,10 +13,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{
-    AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufWriter, ReadHalf, SimplexStream,
-    WriteHalf,
+    AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufWriter, ReadHalf, WriteHalf,
 };
 use tokio::sync::{Notify, mpsc};
+use tokio_util::io::simplex;
 
 const KIND_CONTROL: u8 = 0;
 const KIND_DATAGRAM: u8 = 1;
@@ -68,8 +68,8 @@ pub fn tune(stream: &tokio::net::TcpStream) {
 }
 
 /// The application's end of the control stream.
-pub type ControlSend = WriteHalf<SimplexStream>;
-pub type ControlRecv = ReadHalf<SimplexStream>;
+pub type ControlSend = simplex::Sender;
+pub type ControlRecv = simplex::Receiver;
 
 struct Shared {
     datagrams: Mutex<VecDeque<Bytes>>,
@@ -146,8 +146,8 @@ where
         ended: AtomicBool::new(false),
     });
     let (rd, wr) = tokio::io::split(stream);
-    let (app_in, net_in) = tokio::io::simplex(CONTROL_PIPE);
-    let (net_out, app_out) = tokio::io::simplex(CONTROL_PIPE);
+    let (net_in, app_in) = simplex::new(CONTROL_PIPE);
+    let (app_out, net_out) = simplex::new(CONTROL_PIPE);
     let (in_tx, in_rx) = mpsc::channel(INCOMING);
     tokio::spawn(read_loop(rd, net_in, in_tx, shared.clone(), idle));
     tokio::spawn(write_loop(wr, net_out, shared.clone()));
@@ -163,7 +163,7 @@ where
 
 async fn read_loop<R: AsyncRead>(
     rd: ReadHalf<R>,
-    mut control: WriteHalf<SimplexStream>,
+    mut control: ControlSend,
     datagrams: mpsc::Sender<Bytes>,
     shared: Arc<Shared>,
     idle: Duration,
@@ -211,7 +211,7 @@ async fn write_record<W: AsyncWrite + Unpin>(
 
 async fn write_loop<W: AsyncWrite>(
     wr: WriteHalf<W>,
-    mut control: ReadHalf<SimplexStream>,
+    mut control: ControlRecv,
     shared: Arc<Shared>,
 ) {
     let mut w = BufWriter::new(wr);

@@ -9,7 +9,7 @@ license.workspace = true
 # RTT probe for quinn connections (desktop client, relay)
 quic = ["dep:quinn", "dep:quinn-proto"]
 # Hearth over TLS/TCP when UDP is blocked (desktop client, relay)
-tcp = ["dep:bytes", "dep:socket2", "dep:libc", "tokio/rt", "tokio/sync", "tokio/time", "tokio/net"]
+tcp = ["dep:bytes", "dep:socket2", "dep:libc", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/net"]
 
 [dependencies]
 bytes = { workspace = true, optional = true }
@@ -21,11 +21,12 @@ serde.workspace = true
 serde-big-array.workspace = true
 postcard.workspace = true
 thiserror.workspace = true
-tokio = { version = "1.54", default-features = false, features = ["io-util"] }
+tokio = { version = "1.55", default-features = false, features = ["io-util"] }
 web-time = "1.1"
+tokio-util = { version = "0.7.20", default-features = false, features = ["io"], optional = true }
 
 [dev-dependencies]
-tokio = { version = "1.54", features = ["io-util", "macros", "rt", "sync", "time", "net"] }
+tokio = { version = "1.55", features = ["io-util", "macros", "rt", "sync", "time", "net"] }
 # a local QUIC connection for the RTT probe test
 rcgen.workspace = true
 rustls.workspace = true
