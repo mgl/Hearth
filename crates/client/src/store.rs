@@ -238,10 +238,11 @@ impl State {
     pub fn push_history(&mut self, m: MessageView) {
         let h = self.history.entry(m.conv).or_default();
         h.push_back(m);
-        while h.len() > HISTORY_PER_CONV {
-            if let Some(old) = h.pop_front() {
-                self.files.remove(&old.id);
-            }
+        // one in, at most one out
+        if h.len() > HISTORY_PER_CONV
+            && let Some(old) = h.pop_front()
+        {
+            self.files.remove(&old.id);
         }
     }
 
@@ -956,6 +957,7 @@ mod tests {
         assert_eq!(st.files.len(), 2);
         st.push_history(message(3, None));
         assert_eq!(st.files.keys().collect::<Vec<_>>(), [&[2; 16]]);
+        assert_eq!(st.history[&ConvId::Direct([9; 32])].len(), HISTORY_PER_CONV);
         // a forgotten conversation
         st.files.insert([5; 16], f);
         st.forget(&ConvId::Direct([9; 32]));
