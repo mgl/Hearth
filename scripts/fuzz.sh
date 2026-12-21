@@ -27,8 +27,7 @@ cargo "+${FUZZ_TOOLCHAIN:-nightly-2026-12-21}" fuzz build --target "$target"
 # every message of the protocol, from the wire format tests
 mkdir -p fuzz/seeds/wire
 cat crates/proto/tests/golden/{wire,tcp}.txt | while read -r name hex; do
-  # shellcheck disable=SC2059
-  printf "$(sed 's/../\\x&/g' <<<"$hex")" > "fuzz/seeds/wire/$name"
+  basenc --base16 --decode <<<"${hex^^}" > "fuzz/seeds/wire/$name"
 done
 
 run() {
