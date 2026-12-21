@@ -1,0 +1,195 @@
+//! The window's first content: it opens the profile, asks for the
+//! passphrase of a profile that has one, then gives way to the app.
+
+use gpui::{
+    AnyView, App, ClickEvent, Context, Entity, FontWeight, SharedString, Subscription, Task,
+    Window, div, prelude::*, px,
+};
+use gpui_component::{
+    ActiveTheme, Icon, Sizable,
+    button::{Button, ButtonVariants},
+    input::{Input, InputEvent, InputState},
+    v_flex,
+};
+use gpui_kit_assets::IconName as I;
+use hearth_client::{ClientHandle, Locked};
+use std::rc::Rc;
+
+/// Starts the client, with the passphrase if one was typed; errors as text.
+pub type Starter = Rc<dyn Fn(Option<String>, &mut App) -> Task<Result<ClientHandle, String>>>;
+/// Runs once the client has started, before the app shows.
+pub type OnStart = Box<dyn FnOnce(&ClientHandle, &mut Window, &mut App)>;
+
+enum Stage {
+    Opening,
+    Unlock {
+        input: Entity<InputState>,
+        wrong: bool,
+        busy: bool,
+        _enter: Subscription,
+    },
+    Failed(SharedString),
+    Ready(AnyView),
+}
+
+pub struct Boot {
+    start: Starter,
+    on_start: Option<OnStart>,
+    stage: Stage,
+}
+
+impl Boot {
+    pub fn new(
+        start: Starter,
+        on_start: OnStart,
+        passphrase: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut boot = Self {
+            start,
+            on_start: Some(on_start),
+            stage: Stage::Opening,
+        };
+        boot.open(passphrase, window, cx);
+        boot
+    }
+
+    fn open(&mut self, passphrase: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let started = (self.start)(passphrase, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let started = started.await;
+            this.update_in(cx, |this, window, cx| this.started(started, window, cx))
+        })
+        .detach();
+    }
+
+    fn started(
+        &mut self,
+        started: Result<ClientHandle, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stage = match started {
+            Ok(client) => {
+                if let Some(f) = self.on_start.take() {
+                    f(&client, window, cx);
+                }
+                let app = cx.new(|cx| crate::app::HearthApp::new(client, window, cx));
+                Stage::Ready(app.into())
+            }
+            Err(e) => match Locked::of(&e) {
+                Some(locked) => {
+                    let wrong = locked == Locked::WrongPassphrase;
+                    let input = match std::mem::replace(&mut self.stage, Stage::Opening) {
+                        Stage::Unlock { input, .. } => input,
+                        _ => cx.new(|cx| {
+                            InputState::new(window, cx)
+                                .masked(true)
+                                .placeholder("Passphrase")
+                        }),
+                    };
+                    input.update(cx, |s, cx| {
+                        if wrong {
+                            s.set_value("", window, cx);
+                        }
+                        s.focus(window, cx);
+                    });
+                    let enter = cx.subscribe_in(&input, window, |this, _, ev, window, cx| {
+                        if let InputEvent::PressEnter { .. } = ev {
+                            this.unlock(window, cx);
+                        }
+                    });
+                    // the browser end-to-end test waits for this line
+                    tracing::debug!("ui: locked");
+                    Stage::Unlock {
+                        input,
+                        wrong,
+                        busy: false,
+                        _enter: enter,
+                    }
+                }
+                None => {
+                    tracing::error!("hearth: could not start: {e}");
+                    Stage::Failed(format!("Hearth could not start: {e}").into())
+                }
+            },
+        };
+        cx.notify();
+    }
+
+    fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::Unlock { input, busy, .. } = &mut self.stage else {
+            return;
+        };
+        let passphrase = input.read(cx).value().to_string();
+        if *busy || passphrase.is_empty() {
+            return;
+        }
+        *busy = true;
+        self.open(Some(passphrase), window, cx);
+        cx.notify();
+    }
+}
+
+impl Render for Boot {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme();
+        let (bg, fg, muted_fg, danger) = (t.background, t.foreground, t.muted_foreground, t.danger);
+        let screen = v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .bg(bg)
+            .text_color(muted_fg);
+        match &self.stage {
+            Stage::Ready(app) => div().size_full().child(app.clone()),
+            Stage::Opening => screen.child("Opening profile…"),
+            Stage::Failed(e) => screen.child(e.clone()),
+            Stage::Unlock {
+                input, wrong, busy, ..
+            } => screen.child(
+                v_flex()
+                    .w(px(360.))
+                    .gap_4()
+                    .child(Icon::new(I::Lock).size(px(28.)).text_color(fg))
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .child("Hearth is locked"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .child("Type the passphrase of this profile to open it."),
+                            ),
+                    )
+                    .child(Input::new(input).mask_toggle())
+                    .when(*wrong, |d| {
+                        d.child(
+                            div()
+                                .text_sm()
+                                .text_color(danger)
+                                .child("Wrong passphrase."),
+                        )
+                    })
+                    .child(
+                        Button::new("unlock")
+                            .label("Unlock")
+                            .primary()
+                            .small()
+                            .loading(*busy)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.unlock(window, cx)
+                            })),
+                    ),
+            ),
+        }
+    }
+}
