@@ -23,6 +23,7 @@ exclude_globs = [
     "crates/client/src/web/**",
     "crates/client/src/net/web.rs",
     "crates/client/src/net/ws.rs",
+    "crates/client/src/net/wt.rs",
     "crates/client/src/audio/web.rs",
     # the build without audio, not compiled with all features
     "crates/client/src/audio/disabled.rs",
@@ -35,6 +36,11 @@ exclude_globs = [
 exclude_re = [
     # the browser's links in net/link.rs, not compiled natively
     "web::<impl (Link|ByteSink|ByteSource) for Web",
+    # the browser's entry point, not compiled natively
+    "replace start_web ",
+    # only the phase differs: the mutant drifts by how late each tick is
+    # awaited, which a test cannot time reliably
+    "replace \\+= with -= in Interval::tick",
     # browser-only storage (IndexedDB), not compiled natively
     "idb_store::",
     # diagnostics only
