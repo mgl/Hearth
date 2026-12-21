@@ -50,6 +50,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Voice messages (desktop): record one with the microphone button of the
+  composer and play it in the conversation. A message is a standard Ogg Opus
+  file of up to 10 minutes at 16 kb/s, recorded through the call's echo
+  cancellation and noise suppression, and sent like any file: end-to-end
+  encrypted and kept by the relay for an offline friend. The browser shows
+  them and will play and record them next.
 - A passphrase for the profile, set, changed or removed in the settings
   (Settings → Set a passphrase…), on the desktop and in the browser. Hearth
   then asks for it at each start, and the key of the state is derived from

@@ -1,7 +1,7 @@
 //! Files and images end to end: a real relay with a data directory and
 //! headless clients over loopback QUIC. Covers 1:1 and group attachments,
 //! multi-chunk files, progress reports, the client cache across a restart,
-//! blobs that survive a relay restart, and the size limit.
+//! blobs that survive a relay restart, the size limit, and voice messages.
 
 use hearth_client::*;
 use std::path::PathBuf;
@@ -320,4 +320,131 @@ async fn files_end_to_end() {
     for d in [relay_dir, a_dir, b_dir, c_dir] {
         std::fs::remove_dir_all(d).ok();
     }
+}
+
+/// Voice messages: the length travels with the file, the file decodes to
+/// it, and a client without sound devices says so instead of hanging.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn voice_messages_end_to_end() {
+    use hearth_voice::note;
+    let server = hearth_server::start(hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let addr = server.addr.to_string();
+    let (a, b) = (start(&addr, tmp("va")), start(&addr, tmp("vb")));
+    connected(&a).await;
+    connected(&b).await;
+    for (p, q) in [(&a, &b), (&b, &a)] {
+        p.h.send(Command::AddContact {
+            id: q.h.me,
+            name: "Friend".into(),
+        });
+    }
+
+    // 1.5 s of a 440 Hz tone, as the recorder makes it
+    let mut enc = note::NoteEncoder::new().unwrap();
+    let tone: Vec<f32> = (0..72_000)
+        .map(|i| 0.3 * (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin())
+        .collect();
+    enc.push(&tone).unwrap();
+    let ms = enc.duration_ms();
+    let file = enc.finish().unwrap();
+    assert_eq!(ms, 1500);
+
+    a.h.send(Command::SendVoice {
+        conv: ConvId::Direct(b.h.me),
+        channel: None,
+        data: file.clone(),
+        duration_ms: ms,
+    });
+    let m = attachment(&b, "Voice message.ogg").await;
+    let att = m.attachment.clone().unwrap();
+    assert!(att.is_voice());
+    assert_eq!(
+        (att.mime.as_str(), att.duration_ms, att.size),
+        (note::MIME, Some(1500), file.len() as u64)
+    );
+    assert!(m.body.is_empty());
+
+    // stopped while it downloads: nothing plays once it arrives
+    b.h.send(Command::PlayVoice {
+        conv: m.conv,
+        id: m.id,
+    });
+    b.h.send(Command::StopVoice);
+    wait(&b, "playback stopped", |e| match e {
+        Event::Playing(None) => Some(()),
+        Event::Error(s) => panic!("played after it was stopped: {s}"),
+        _ => None,
+    })
+    .await;
+    wait(&b, "download", |e| match e {
+        Event::File { id, .. } if *id == m.id => Some(()),
+        Event::Error(s) => panic!("played after it was stopped: {s}"),
+        _ => None,
+    })
+    .await;
+
+    // a message that is not there ends at once
+    let missing = MsgId::default();
+    b.h.send(Command::PlayVoice {
+        conv: m.conv,
+        id: missing,
+    });
+    wait(&b, "missing message", |e| {
+        matches!(e, Event::Playing(None)).then_some(())
+    })
+    .await;
+    wait(&b, "missing file", |e| {
+        matches!(e, Event::FileFailed { id, .. } if *id == missing).then_some(())
+    })
+    .await;
+
+    // played, now that it is here: the missing sound devices end it
+    b.h.send(Command::PlayVoice {
+        conv: m.conv,
+        id: m.id,
+    });
+    let mut error = None;
+    wait(&b, "playback end", |e| match e {
+        Event::Error(s) => {
+            error = Some(s.clone());
+            None
+        }
+        Event::Playing(None) => Some(()),
+        _ => None,
+    })
+    .await;
+    // the error follows Playing(None) or precedes it
+    let error = match error {
+        Some(e) => e,
+        None => {
+            wait(&b, "error", |e| match e {
+                Event::Error(s) => Some(s.clone()),
+                _ => None,
+            })
+            .await
+        }
+    };
+    assert!(error.contains("sound devices"), "{error}");
+
+    // the file arrived whole and decodes to its length
+    let (data, _) = fetch(&b, &m).await;
+    assert_eq!(data, file);
+    assert_eq!(note::decode(&data).unwrap().len(), 72_000);
+
+    // no recording without a microphone
+    b.h.send(Command::RecordVoice {
+        conv: m.conv,
+        channel: None,
+    });
+    let error = wait(&b, "record error", |e| match e {
+        Event::Error(s) => Some(s.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(error.contains("sound devices"), "{error}");
 }

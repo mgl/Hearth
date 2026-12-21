@@ -24,38 +24,12 @@ pub use web::{AudioEngine, on_page, wake};
 pub fn list_devices(_events: async_channel::Sender<crate::api::Event>) {}
 
 #[cfg(not(any(native_audio, target_arch = "wasm32")))]
-mod disabled {
-    use crate::api::{DeviceChoice, Event};
-    use crate::engine::Internal;
-    use crate::media::MediaShared;
-    use anyhow::{Result, anyhow};
-    use std::sync::Arc;
-    use tokio::sync::mpsc;
-
-    pub struct AudioEngine;
-
-    impl AudioEngine {
-        pub const RESTART_ON_DEVICE_CHANGE: bool = false;
-
-        pub fn start(
-            _media: Arc<MediaShared>,
-            _events: async_channel::Sender<Event>,
-            _internal: mpsc::UnboundedSender<Internal>,
-            _devices: &DeviceChoice,
-        ) -> Result<Self> {
-            Err(anyhow!("audio support not compiled in"))
-        }
-    }
-
-    pub fn list_devices(events: async_channel::Sender<Event>) {
-        let _ = events.try_send(Event::AudioDevices {
-            inputs: Vec::new(),
-            outputs: Vec::new(),
-        });
-    }
-}
+mod disabled;
 #[cfg(not(any(native_audio, target_arch = "wasm32")))]
 pub use disabled::{AudioEngine, list_devices};
+
+/// Why voice messages cannot be recorded or played here.
+pub(crate) const NO_VOICE_MESSAGES: &str = "Voice messages are not available in this version yet.";
 
 /// UI meter values (0..1) from smoothed RMS levels: every talker, then the
 /// microphone (`None`).

@@ -21,6 +21,9 @@ exclude_globs = [
     # browser-only glue, not compiled natively
     "crates/client-web/**",
     "crates/client/src/web/**",
+    "crates/client/src/audio/web.rs",
+    # the build without audio, not compiled with all features
+    "crates/client/src/audio/disabled.rs",
     "crates/voice/src/web.rs",
     "crates/voice/src/wasm_libc.rs",
     "crates/voice/src/ffi_wasm.rs",
@@ -58,4 +61,7 @@ exclude_re = [
     "replace < with <= in norm_alpha",
     # equivalent: a band of exactly the minimum width needs no carry-over
     "replace < with <= in erb_bands",
+    # voice messages through sound devices, which CI has none of (the
+    # recorder and the player are tested in hearth_voice::note)
+    "Engine::(release_note_audio|stop_recording|end_notes|notes_progress)",
 ]

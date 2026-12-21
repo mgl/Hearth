@@ -70,6 +70,12 @@ fn image_format(mime: &str) -> Option<gpui::ImageFormat> {
     })
 }
 
+/// A voice message's length or position: `m:ss`, to the nearest second.
+fn fmt_ms(ms: u32) -> String {
+    let s = (ms + 500) / 1000;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
 fn fmt_size(n: u64) -> String {
     match n {
         0..1_000 => format!("{n} B"),
@@ -277,6 +283,9 @@ pub struct HearthApp {
     files: HashMap<MsgId, FileSlot>,
     /// Files to save as soon as they arrive.
     save_when_ready: HashSet<MsgId>,
+    /// The voice message being recorded, and the one being played.
+    recording: Option<RecordingView>,
+    playing: Option<PlayingView>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -491,6 +500,8 @@ impl HearthApp {
             composer,
             modal: None,
             call: None,
+            recording: None,
+            playing: None,
             quality: None,
             incoming: Vec::new(),
             levels: HashMap::new(),
@@ -941,6 +952,8 @@ impl HearthApp {
                 self.files.insert(id, FileSlot::Failed(reason));
                 self.remeasure(id);
             }
+            Event::Recording(r) => self.recording = r,
+            Event::Playing(p) => self.playing = p,
             Event::Notice(s) => window.push_notification(Notification::info(s), cx),
             Event::Error(s) => window.push_notification(Notification::error(s), cx),
         }
@@ -2482,6 +2495,9 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if let Some(total) = a.duration_ms.filter(|_| a.is_voice()) {
+            return self.render_voice(m, total, p, cx);
+        }
         let key = hex(&m.id);
         let inline = a.is_image() && a.size <= INLINE_IMAGE && image_format(&a.mime).is_some();
         if inline && !self.files.contains_key(&m.id) && m.status != MessageStatus::Failed {
@@ -2609,11 +2625,157 @@ impl HearthApp {
             .into_any_element()
     }
 
+    /// A voice message: play or stop, how far it is, and its length.
+    fn render_voice(
+        &mut self,
+        m: &MessageView,
+        total: u32,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let playing = self.playing.filter(|v| v.id == m.id);
+        let (ms, total) = match playing {
+            Some(v) if v.total_ms > 0 => (v.ms, v.total_ms),
+            _ => (0, total),
+        };
+        let done = (ms as f32 / total.max(1) as f32).clamp(0., 1.);
+        let failed = match self.files.get(&m.id) {
+            Some(FileSlot::Failed(r)) => Some(r.clone()),
+            _ => None,
+        };
+        let (conv, id) = (m.conv, m.id);
+        let label = match (&failed, playing) {
+            (Some(r), _) => r.clone(),
+            (None, Some(_)) => format!("{} / {}", fmt_ms(ms), fmt_ms(total)),
+            (None, None) => fmt_ms(total),
+        };
+        h_flex()
+            .w(px(300.))
+            .max_w_full()
+            .gap_3()
+            .pl_1()
+            .pr_3()
+            .py_1()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.muted.opacity(0.3))
+            .child(
+                Button::new(SharedString::from(format!("voice-{}", hex(&m.id))))
+                    .icon(if playing.is_some() {
+                        I::Square
+                    } else {
+                        I::Play
+                    })
+                    .ghost()
+                    .small()
+                    .tooltip(match playing {
+                        _ if cfg!(target_arch = "wasm32") => "Not in the browser yet",
+                        Some(_) => "Stop",
+                        None => "Play",
+                    })
+                    .disabled(m.status == MessageStatus::Failed || cfg!(target_arch = "wasm32"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                        this.client
+                            .send(if this.playing.is_some_and(|v| v.id == id) {
+                                Command::StopVoice
+                            } else {
+                                Command::PlayVoice { conv, id }
+                            });
+                    })),
+            )
+            .child(
+                div().flex_1().h(px(4.)).rounded_full().bg(p.muted).child(
+                    div()
+                        .h_full()
+                        .rounded_full()
+                        .bg(p.primary)
+                        .w(gpui::relative(done)),
+                ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(if failed.is_some() {
+                        p.danger
+                    } else {
+                        p.muted_fg
+                    })
+                    .child(label),
+            )
+            .into_any_element()
+    }
+
+    /// Record a voice message: on desktop, outside a call.
+    fn record_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Option<Button> {
+        if cfg!(target_arch = "wasm32") {
+            return None; // not in the browser yet
+        }
+        let busy = self.call.is_some() || self.recording.is_some();
+        Some(
+            Button::new("record")
+                .icon(I::Mic)
+                .ghost()
+                .small()
+                .tooltip(if self.call.is_some() {
+                    "No voice messages during a call"
+                } else {
+                    "Record a voice message"
+                })
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                    this.client.send(Command::RecordVoice {
+                        conv,
+                        channel: this.channel.clone(),
+                    })
+                })),
+        )
+    }
+
+    /// The composer while a voice message is recorded: its length, drop it,
+    /// or send it.
+    fn render_recorder(&self, ms: u32, p: Pal, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .flex_1()
+            .gap_2()
+            .child(icon(I::Mic, 16., p.danger))
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .text_color(p.fg)
+                    .child(format!("Recording {}", fmt_ms(ms))),
+            )
+            .child(
+                Button::new("voice-drop")
+                    .icon(I::Trash)
+                    .ghost()
+                    .small()
+                    .tooltip("Drop")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
+                        this.client.send(Command::StopRecording { send: false })
+                    })),
+            )
+            .child(
+                Button::new("voice-send")
+                    .icon(I::SendHorizontal)
+                    .primary()
+                    .small()
+                    .tooltip("Send the voice message")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
+                        this.client.send(Command::StopRecording { send: true })
+                    })),
+            )
+    }
+
     fn render_main(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(conv) = self.current else {
             return self.render_welcome(p, cx).into_any_element();
         };
         let offline = !matches!(self.conn, ConnState::Connected { .. });
+        let recording = self.recording.filter(|r| r.conv == conv).map(|r| r.ms);
+        let record_button = self.record_button(conv, cx);
         let header = match conv {
             ConvId::Direct(peer) => {
                 let name = self.name_of(&peer);
@@ -2789,33 +2951,42 @@ impl HearthApp {
                         .border_color(p.border)
                         .bg(p.bg)
                         .shadow_sm()
-                        .child(
-                            Button::new("attach")
-                                .icon(I::Paperclip)
-                                .ghost()
-                                .small()
-                                .tooltip("Send files")
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.attach(window, cx)
-                                })),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .py_0p5()
-                                .child(Textarea::new(&self.composer).appearance(false)),
-                        )
-                        .child(
-                            Button::new("send")
-                                .icon(I::SendHorizontal)
-                                .primary()
-                                .small()
-                                .tooltip("Send (Enter) · new line: Shift+Enter")
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.send_composer(window, cx)
-                                })),
-                        ),
+                        .map(|row| match recording {
+                            Some(ms) => row.child(self.render_recorder(ms, p, cx)),
+                            None => row
+                                .child(
+                                    Button::new("attach")
+                                        .icon(I::Paperclip)
+                                        .ghost()
+                                        .small()
+                                        .tooltip("Send files")
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, window, cx| {
+                                                this.attach(window, cx)
+                                            },
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .py_0p5()
+                                        .child(Textarea::new(&self.composer).appearance(false)),
+                                )
+                                .children(record_button)
+                                .child(
+                                    Button::new("send")
+                                        .icon(I::SendHorizontal)
+                                        .primary()
+                                        .small()
+                                        .tooltip("Send (Enter) · new line: Shift+Enter")
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, window, cx| {
+                                                this.send_composer(window, cx)
+                                            },
+                                        )),
+                                ),
+                        }),
                 ),
             )
             .into_any_element()

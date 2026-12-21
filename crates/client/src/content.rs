@@ -52,6 +52,8 @@ pub struct FileRef {
     pub mime: String,
     /// Pixels, for images.
     pub dims: Option<(u32, u32)>,
+    /// Length of a voice message, as the sender recorded it.
+    pub duration_ms: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

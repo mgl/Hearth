@@ -39,6 +39,8 @@ const MEMORY_CACHE: usize = 128 << 20;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const DISK_CACHE: u64 = 2 << 30;
 const PROGRESS_EVERY: Duration = Duration::from_millis(150);
+/// Longest voice message (`hearth_voice::note::MAX_MS`).
+pub(crate) const MAX_VOICE_MS: u32 = 10 * 60 * 1000;
 
 /// Request ids of transfers have the top bit set; the engine's own (which
 /// are persisted with the outbox) never do.
@@ -122,6 +124,10 @@ pub fn accept(mut f: FileRef) -> Option<(FileRef, AttachmentView)> {
     f.dims = f
         .dims
         .filter(|&(w, h)| (1..=65_535).contains(&w) && (1..=65_535).contains(&h));
+    // only a voice message has a length, and at most ten minutes
+    f.duration_ms = f
+        .duration_ms
+        .filter(|&ms| f.mime == "audio/ogg" && ms <= MAX_VOICE_MS);
     let view = view(&f);
     Some((f, view))
 }
@@ -132,6 +138,7 @@ pub fn view(f: &FileRef) -> AttachmentView {
         mime: f.mime.clone(),
         size: f.size,
         dims: f.dims,
+        duration_ms: f.duration_ms,
     }
 }
 
@@ -625,8 +632,10 @@ mod tests {
             name: "dir/evil\u{202e}.png".into(),
             mime: "IMAGE/PNG".into(),
             dims: Some((0, 5)),
+            duration_ms: Some(1000),
         };
         let (f, v) = accept(f).unwrap();
+        assert_eq!(f.duration_ms, None, "an image has no length");
         assert_eq!(f.name, "evil.png");
         assert_eq!(v.mime, "image/png");
         assert_eq!(v.dims, None);
@@ -640,6 +649,32 @@ mod tests {
             ..f
         };
         assert!(accept(huge).is_none());
+    }
+
+    #[test]
+    fn only_voice_messages_have_a_length_of_ten_minutes_at_most() {
+        let voice = FileRef {
+            blob: [1; 16],
+            key: [2; 32],
+            size: 10,
+            name: "Voice message.ogg".into(),
+            mime: "audio/ogg".into(),
+            dims: None,
+            duration_ms: Some(600_000),
+        };
+        let (_, v) = accept(voice.clone()).unwrap();
+        assert!(v.is_voice());
+        assert_eq!(v.duration_ms, Some(600_000));
+        let long = FileRef {
+            duration_ms: Some(600_001),
+            ..voice.clone()
+        };
+        assert!(!accept(long).unwrap().1.is_voice());
+        let not_audio = FileRef {
+            mime: "application/pdf".into(),
+            ..voice
+        };
+        assert_eq!(accept(not_audio).unwrap().1.duration_ms, None);
     }
 
     #[test]

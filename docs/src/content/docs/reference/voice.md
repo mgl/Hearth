@@ -246,8 +246,23 @@ in any player.
   packet lengths are added up: a small file claiming more than 10 minutes
   is refused instead of decoded into gigabytes.
 
-The format is `hearth_voice::note`. Recording, playback and the composer's
-record button come next.
+- **Recording** (desktop): the call's capture chain records, after echo
+  cancellation and noise suppression, so a message sounds like a call. The
+  sound devices open for the recording and close after it; there is no
+  recording during a call. A message shorter than half a second is dropped,
+  and one that reaches 10 minutes is sent.
+- **Playback**: the file is decoded off the engine's task, then the mixer
+  thread adds it to what it plays, which is also the echo canceller's
+  reference. A message not downloaded yet is fetched first. During a call
+  it plays over the call.
+- **Sending**: the length travels in the file's reference, inside the
+  encrypted message. A receiver keeps it only for an `audio/ogg` file of 10
+  minutes at most; any other file is shown as a file.
+
+The format is `hearth_voice::note`; the client's commands are
+`RecordVoice`, `StopRecording`, `SendVoice`, `PlayVoice` and `StopVoice`.
+The browser shows voice messages; playing and recording them there comes
+next.
 
 ## Known limits
 
