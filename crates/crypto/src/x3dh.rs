@@ -275,7 +275,7 @@ mod tests {
         assert!(ad.starts_with(b"hearth-ad-v1"));
         assert_eq!(ad.len(), 12 + 64);
         assert_ne!(ad, associated_data(&[2; 32], &[1; 32]));
-        let t = [5; 32];
+        let (t, other) = (random::<32>(), random::<32>());
         let sk = derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32], &t);
         assert_ne!(sk, [0; 32]);
         assert_ne!(sk, [1; 32]);
@@ -284,7 +284,7 @@ mod tests {
         assert_ne!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[8; 32], &t));
         assert_ne!(
             sk,
-            derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32], &[6; 32])
+            derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32], &other)
         );
         assert_eq!(sk, derive_sk(&[[1; 32], [2; 32], [3; 32]], &[9; 32], &t));
     }
