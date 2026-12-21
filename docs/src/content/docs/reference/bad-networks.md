@@ -49,6 +49,13 @@ sound broken, above 30 % it is hard to follow.
 Connecting to the relay took 10 s at 10 kb/s and 23 s at 16 kb/s, where the
 first two attempts hit the 8 s connection timeout.
 
+:::note[Since this study]
+The lifeline mode (step 2 below) and a connection deadline that doubles
+after each timeout (step 3) hold a call on the 16 kb/s uplink: 100 %
+delivered at 6 to 13 kb/s, p95 450 to 620 ms once settled, 9 % concealed.
+That scenario now runs in every CI run, with limits in `perf/baseline.json`.
+:::
+
 What the numbers say:
 
 1. **The bitrate floor is too high for narrow links.** At its floor the
