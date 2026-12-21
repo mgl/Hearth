@@ -9,6 +9,8 @@ mod audio;
 mod congestion;
 mod content;
 mod engine;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod instance;
 mod media;
 mod net;
 mod rt;
