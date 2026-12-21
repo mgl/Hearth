@@ -337,6 +337,31 @@ async fn full_scenario() {
         }
     }
 
+    // ---- admin transfer: B runs the group, then leaves it to A
+    a.h.send(Command::TransferGroupAdmin {
+        group: g,
+        member: b.h.me,
+    });
+    wait(&b, "admin role", |e| {
+        matches!(e, Event::Group(gv) if gv.id == g && gv.admin == b.h.me).then_some(())
+    })
+    .await;
+    b.h.send(Command::AddChannel {
+        group: g,
+        name: "handed over".into(),
+    });
+    wait(&a, "state from the new admin", |e| {
+        matches!(e, Event::Group(gv) if gv.channels.iter().any(|c| c == "handed-over"))
+            .then_some(())
+    })
+    .await;
+    b.h.send(Command::LeaveGroup(g));
+    wait(&a, "admin role back", |e| {
+        matches!(e, Event::Group(gv) if gv.id == g && gv.admin == a.h.me && gv.members == [a.h.me])
+            .then_some(())
+    })
+    .await;
+
     for p in [&a, &b, &c, &d] {
         p.h.send(Command::Shutdown);
     }

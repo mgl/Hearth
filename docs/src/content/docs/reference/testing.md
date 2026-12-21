@@ -106,8 +106,9 @@ A client that starts and stops must give back everything it took.
   HKDF, padding, identity keys and signatures, X25519, safety numbers, message
   sealing and media frames from fixed inputs, and compares them with recorded
   values. Both backends must give the same values: aws-lc-rs on desktop,
-  RustCrypto in the browser. X3DH, the Double Ratchet and Sender Keys are
-  tested end to end by the crate's unit tests.
+  RustCrypto in the browser. ML-KEM-768 is checked against aws-lc-rs in
+  both directions. PQXDH, the Double Ratchet and Sender Keys are tested end
+  to end by the crate's unit tests.
 
 After an intended change, record the files again and review the diff:
 
@@ -259,7 +260,7 @@ The exclusions in [.cargo/mutants.toml](https://github.com/mgl/hearth/blob/main/
 - hardware audio I/O;
 - `Debug` and `Display` implementations.
 
-On pull requests, CI mutates the changed lines. Every week it mutates the
+On pull requests, CI mutates the changed lines, in three parallel shards. Every week it mutates the
 whole workspace in shards and publishes the surviving mutants in the run
 summary.
 

@@ -287,6 +287,7 @@ impl Engine {
             relay: self.st.relay.clone(),
             voice: self.st.voice,
             devices: self.st.devices.clone(),
+            passphrase: self.storage.sealer.has_passphrase(),
             contacts: self
                 .st
                 .contacts
@@ -494,7 +495,7 @@ impl Engine {
         self.net.send(ClientMsg::PublishBundle {
             identity_x: self.id.x.public,
             identity_x_sig: self.id.x_sig,
-            signed_prekey: spk,
+            signed_prekey: Box::new(spk),
         });
         self.dirty = true;
     }
@@ -1044,6 +1045,18 @@ impl Engine {
                 }
                 self.command(Command::AddContact { id, name });
             }
+            Command::SetPassphrase(p) => {
+                match self
+                    .storage
+                    .set_passphrase(p.as_ref().map(|p| p.0.as_str()))
+                {
+                    Ok(()) => {
+                        self.dirty = true;
+                        self.emit(Event::Passphrase(self.storage.sealer.has_passphrase()));
+                    }
+                    Err(e) => self.error(format!("Could not change the passphrase: {e:#}")),
+                }
+            }
             Command::SetDisplayName(n) => {
                 let n = clean(&n, 48, false);
                 self.st.display_name = n.clone();
@@ -1252,6 +1265,20 @@ impl Engine {
                 self.follow_voice_room(group);
                 self.emit_group(&group);
             }
+            Command::TransferGroupAdmin { group, member } => {
+                let Some(gr) = self.st.groups.get_mut(&group) else {
+                    return;
+                };
+                if !gr.can_hand_admin(&me, &member) {
+                    self.error("Only the admin can do that.");
+                    return;
+                }
+                gr.state.admin = member;
+                gr.state.version += 1;
+                self.dirty = true;
+                self.broadcast_group_state(&group, &[]);
+                self.emit_group(&group);
+            }
             Command::AddChannel { group, name } => {
                 let name = clean(&name, 32, false).to_lowercase().replace(' ', "-");
                 let Some(gr) = self.st.groups.get_mut(&group) else {
@@ -1281,7 +1308,16 @@ impl Engine {
                 {
                     self.leave_call();
                 }
-                if let Some(gr) = self.st.groups.get(&g) {
+                // the admin leaves by handing the group, without them and
+                // with a new secret, to the next member
+                let handed = self
+                    .st
+                    .groups
+                    .get_mut(&g)
+                    .is_some_and(|gr| gr.hand_over(&me));
+                if handed {
+                    self.broadcast_group_state(&g, &[]);
+                } else if let Some(gr) = self.st.groups.get(&g) {
                     for m in gr.state.members.clone() {
                         self.send_direct(m, DirectContent::GroupLeave { group: g }, None);
                     }
@@ -1836,8 +1872,10 @@ impl Engine {
 
     fn group_state(&mut self, from: IdentityKey, state: GroupState) {
         let me = self.me();
-        if state.admin != from || !state.members.contains(&state.admin) || state.channels.is_empty()
-        {
+        // the admin may hand the role to another member, so `from` is checked
+        // against the admin we know ([`Group::accepts`]), or for a group new
+        // to us, against the one it names
+        if !state.members.contains(&state.admin) {
             return;
         }
         let mut state = state;
@@ -1885,7 +1923,7 @@ impl Engine {
                 }
             }
             None => {
-                if !state.members.contains(&me) {
+                if !state.invites(&from, &me) {
                     return;
                 }
                 self.ensure_contact(from, false);

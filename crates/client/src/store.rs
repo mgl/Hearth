@@ -63,9 +63,32 @@ impl Group {
     }
 
     /// Whether `state`, sent by `from`, may replace this group's: only from
-    /// the administrator, and only newer (no rollback).
+    /// the administrator, who may name another, and only newer (no rollback).
     pub fn accepts(&self, from: &IdentityKey, state: &GroupState) -> bool {
         self.state.admin == *from && state.version > self.state.version
+    }
+
+    /// Whether `me` may hand the admin role to `member`: only the admin, to
+    /// another member.
+    pub fn can_hand_admin(&self, me: &IdentityKey, member: &IdentityKey) -> bool {
+        self.state.admin == *me && member != me && self.state.members.contains(member)
+    }
+
+    /// Leave as its admin: hand the group, without `me` and with a new
+    /// secret, to the next member. Whether there was one to take it (the
+    /// state to tell the others); a member who is not the admin just goes.
+    pub fn hand_over(&mut self, me: &IdentityKey) -> bool {
+        if self.state.admin != *me {
+            return false;
+        }
+        self.state.members.retain(|m| m != me);
+        let Some(&next) = self.state.members.first() else {
+            return false;
+        };
+        self.state.admin = next;
+        self.state.version += 1;
+        self.rotate_secret();
+        true
     }
 
     /// Take `state`, keeping the secret it replaces, if any, to open late
@@ -273,6 +296,25 @@ impl State {
     }
 }
 
+/// Why a profile did not open, when the right passphrase opens it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Locked {
+    #[error("this profile is locked with a passphrase")]
+    NeedsPassphrase,
+    #[error("wrong passphrase")]
+    WrongPassphrase,
+}
+
+impl Locked {
+    /// The lock an error reports, from the error or from its text (the
+    /// browser's client worker reports errors as text).
+    pub fn of(error: &str) -> Option<Self> {
+        [Self::NeedsPassphrase, Self::WrongPassphrase]
+            .into_iter()
+            .find(|l| error == l.to_string())
+    }
+}
+
 /// Encryption parameters of a profile.
 pub struct Sealer {
     key: Zeroizing<[u8; 32]>,
@@ -291,31 +333,32 @@ fn argon2_key(pass: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>> {
 }
 
 impl Sealer {
-    /// New profile: returns the sealer and, without passphrase, the random key
-    /// to store apart from the state.
-    fn create(passphrase: Option<&str>) -> Result<(Self, Option<Zeroizing<[u8; 32]>>)> {
+    /// A key derived from `passphrase`, or without one a random key, to
+    /// store apart from the state ([`Sealer::stored_key`]).
+    fn create(passphrase: Option<&str>) -> Result<Self> {
         let salt = random::<16>();
-        Ok(match passphrase {
-            Some(p) if !p.is_empty() => (
-                Self {
-                    key: argon2_key(p, &salt)?,
-                    kdf: 1,
-                    salt,
-                },
-                None,
-            ),
-            _ => {
-                let k = Zeroizing::new(random::<32>());
-                (
-                    Self {
-                        key: k.clone(),
-                        kdf: 0,
-                        salt,
-                    },
-                    Some(k),
-                )
-            }
+        Ok(match passphrase.filter(|p| !p.is_empty()) {
+            Some(p) => Self {
+                key: argon2_key(p, &salt)?,
+                kdf: 1,
+                salt,
+            },
+            None => Self {
+                key: Zeroizing::new(random::<32>()),
+                kdf: 0,
+                salt,
+            },
         })
+    }
+
+    /// The key to store beside the state, unless a passphrase gives it.
+    fn stored_key(&self) -> Option<&[u8; 32]> {
+        (self.kdf == 0).then_some(&*self.key)
+    }
+
+    /// Whether a passphrase protects the profile.
+    pub fn has_passphrase(&self) -> bool {
+        self.kdf == 1
     }
 
     /// Existing profile: derive or load the key and decrypt the state.
@@ -332,18 +375,20 @@ impl Sealer {
         let nonce: [u8; 12] = bytes[22..34].try_into().unwrap();
         let key = match (kdf, passphrase) {
             (1, Some(p)) => argon2_key(p, &salt)?,
-            (1, None) => bail!("this profile is protected by a passphrase (set HEARTH_PASSPHRASE)"),
+            (1, None) => bail!(Locked::NeedsPassphrase),
             (0, _) => {
                 let k = key_file.context("missing state key")?;
                 Zeroizing::new(k.as_slice().try_into().context("bad state key")?)
             }
             _ => bail!("unknown key derivation"),
         };
-        let pt = Zeroizing::new(
-            Aead::new(&key)
-                .open_to_vec(nonce, &bytes[..22], &bytes[34..])
-                .map_err(|_| anyhow::anyhow!("cannot decrypt state (wrong passphrase?)"))?,
-        );
+        let pt = Aead::new(&key)
+            .open_to_vec(nonce, &bytes[..22], &bytes[34..])
+            .map_err(|_| match kdf {
+                1 => anyhow::anyhow!(Locked::WrongPassphrase),
+                _ => anyhow::anyhow!("cannot decrypt the state with its key"),
+            })?;
+        let pt = Zeroizing::new(pt);
         let mut st: State = postcard::from_bytes(&pt).context("decode state")?;
         st.seen_set = st.seen.iter().copied().collect();
         Ok((Self { key, kdf, salt }, st))
@@ -393,6 +438,8 @@ mod fs {
     pub struct Storage {
         dir: PathBuf,
         pub sealer: Sealer,
+        /// The key file does not match the sealer yet: the next save fixes it.
+        key_changed: bool,
         _lock: File,
     }
 
@@ -432,19 +479,17 @@ mod fs {
                     Storage {
                         dir: dir.to_path_buf(),
                         sealer,
+                        key_changed: false,
                         _lock: lock,
                     },
                     st,
                 ))
             } else {
-                let (sealer, key_file) = Sealer::create(passphrase)?;
-                if let Some(k) = key_file {
-                    write_private(&dir.join("state.key"), k.as_ref())?;
-                }
                 let st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
-                let s = Storage {
+                let mut s = Storage {
                     dir: dir.to_path_buf(),
-                    sealer,
+                    sealer: Sealer::create(passphrase)?,
+                    key_changed: true,
                     _lock: lock,
                 };
                 s.save_blocking(&s.sealer.encrypt(&st)?)?;
@@ -452,21 +497,49 @@ mod fs {
             }
         }
 
+        /// Seal the profile with `passphrase` from the next save on, or
+        /// without one with a random key kept beside it.
+        pub fn set_passphrase(&mut self, passphrase: Option<&str>) -> Result<()> {
+            self.sealer = Sealer::create(passphrase)?;
+            self.key_changed = true;
+            Ok(())
+        }
+
         /// Where files sent and received are cached (sealed).
         pub fn files_dir(&self) -> Option<PathBuf> {
             Some(self.dir.join("files"))
         }
 
-        pub fn save_blocking(&self, data: &[u8]) -> Result<()> {
+        /// Write the sealed state. A new random key is written before the
+        /// state it opens, and a key a passphrase replaced is removed after:
+        /// whatever stops the save, the state on disk still opens. A key that
+        /// cannot be removed fails the save (the next one tries again): left
+        /// next to the state, it would open it without the passphrase.
+        pub fn save_blocking(&mut self, data: &[u8]) -> Result<()> {
+            let key = self.dir.join("state.key");
+            if self.key_changed
+                && let Some(k) = self.sealer.stored_key()
+            {
+                write_private(&key, k)?;
+            }
             let tmp = self.dir.join("state.hearth.tmp");
             write_private(&tmp, data)?;
             std::fs::rename(&tmp, self.dir.join("state.hearth"))?;
+            if self.key_changed && self.sealer.has_passphrase() {
+                match std::fs::remove_file(&key) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        bail!("could not remove the old state key: {e}")
+                    }
+                    _ => {}
+                }
+            }
+            self.key_changed = false;
             Ok(())
         }
 
         /// Write the encrypted state (synchronously, off the async workers' budget).
         pub fn persist(
-            &self,
+            &mut self,
             data: Vec<u8>,
             _notify: &tokio::sync::mpsc::UnboundedSender<crate::engine::Internal>,
         ) -> Persist {
@@ -566,17 +639,25 @@ mod idb_store {
         Ok(v.dyn_into::<Uint8Array>().ok().map(|a| a.to_vec()))
     }
 
-    /// Write all items in one transaction; resolves once it is durable.
-    async fn put(db: &Database, items: &[(&str, &[u8])]) -> Result<()> {
+    /// Write the sealed state and, in the same transaction, its key, or
+    /// delete the key when a passphrase gives it; resolves once durable.
+    async fn put(db: &Database, profile: &str, state: &[u8], key: Option<&[u8; 32]>) -> Result<()> {
         let tx: IdbTransaction = db
             .transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite)
             .map_err(js_err)?;
         let store = tx.object_store(STORE).map_err(js_err)?;
-        for (k, v) in items {
-            store
-                .put_with_key(&Uint8Array::from(*v), &JsValue::from_str(k))
-                .map_err(js_err)?;
+        let k_key = JsValue::from_str(&format!("{profile}/key"));
+        match key {
+            Some(k) => store.put_with_key(&Uint8Array::from(&k[..]), &k_key),
+            None => store.delete(&k_key),
         }
+        .map_err(js_err)?;
+        store
+            .put_with_key(
+                &Uint8Array::from(state),
+                &JsValue::from_str(&format!("{profile}/state")),
+            )
+            .map_err(js_err)?;
         event(&tx, "complete").await
     }
 
@@ -641,14 +722,11 @@ mod idb_store {
                     st,
                 ))
             } else {
-                let (sealer, key_file) = Sealer::create(passphrase)?;
+                let sealer = Sealer::create(passphrase)?;
                 let st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
                 let bytes = sealer.encrypt(&st)?;
                 tracing::debug!("storage: new profile created, saving");
-                match &key_file {
-                    Some(k) => put(&db, &[(&k_key, k.as_ref()), (&k_state, &bytes)]).await?,
-                    None => put(&db, &[(&k_state, &bytes)]).await?,
-                }
+                put(&db, profile, &bytes, sealer.stored_key()).await?;
                 Ok((
                     Storage {
                         db: Rc::new(db),
@@ -665,19 +743,25 @@ mod idb_store {
             None
         }
 
-        /// Start an asynchronous write; completion is reported as `Internal::Saved`.
+        /// Seal the profile with `passphrase` from the next save on, or
+        /// without one with a random key kept beside it.
+        pub fn set_passphrase(&mut self, passphrase: Option<&str>) -> Result<()> {
+            self.sealer = Sealer::create(passphrase)?;
+            Ok(())
+        }
+
+        /// Start an asynchronous write; completion is reported as
+        /// `Internal::Saved`. The key goes with every state (32 bytes), so
+        /// a state never lands without the key that opens it.
         pub fn persist(
-            &self,
+            &mut self,
             data: Vec<u8>,
             notify: &tokio::sync::mpsc::UnboundedSender<Internal>,
         ) -> Persist {
-            let (db, key, notify) = (
-                self.db.clone(),
-                format!("{}/state", self.profile),
-                notify.clone(),
-            );
+            let (db, profile, notify) = (self.db.clone(), self.profile.clone(), notify.clone());
+            let key = self.sealer.stored_key().copied().map(Zeroizing::new);
             crate::rt::spawn(async move {
-                let r = put(&db, &[(&key, &data)])
+                let r = put(&db, &profile, &data, key.as_deref())
                     .await
                     .map_err(|e| format!("{e:#}"));
                 let _ = notify.send(Internal::Saved(r));
@@ -762,6 +846,43 @@ mod tests {
             "a member naming itself admin"
         );
         assert!(!gr.accepts(&member, &next(1, member)));
+        assert!(
+            gr.accepts(&admin, &next(2, member)),
+            "the admin hands the role over"
+        );
+    }
+
+    #[test]
+    fn only_the_admin_hands_the_role_to_another_member() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let (g, _) = group(&mut st, "g");
+        let gr = &st.groups[&g];
+        let (admin, member, stranger) = ([1; 32], [2; 32], [3; 32]);
+        assert!(gr.can_hand_admin(&admin, &member));
+        assert!(!gr.can_hand_admin(&admin, &admin), "to themselves");
+        assert!(!gr.can_hand_admin(&admin, &stranger), "to a non-member");
+        assert!(!gr.can_hand_admin(&member, &admin), "a member");
+        assert!(!gr.can_hand_admin(&member, &member));
+    }
+
+    #[test]
+    fn an_admin_who_leaves_hands_the_group_over() {
+        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let (g, first) = group(&mut st, "g");
+        let gr = st.groups.get_mut(&g).unwrap();
+        let before = gr.state.clone();
+        assert!(!gr.hand_over(&[2; 32]), "a member just goes");
+        assert_eq!(gr.state, before);
+        assert!(gr.hand_over(&[1; 32]));
+        assert_eq!(
+            (gr.state.admin, &gr.state.members[..]),
+            ([2; 32], &[[2; 32]][..])
+        );
+        assert_eq!(gr.state.version, 2);
+        assert_ne!(gr.state.secret, first, "the one who left cannot read on");
+        // the last member leaves nobody to hand it to
+        assert!(!gr.hand_over(&[2; 32]));
+        assert!(gr.state.members.is_empty());
     }
 
     #[test]
@@ -845,7 +966,7 @@ mod tests {
     #[test]
     fn persist_roundtrip_and_lock() {
         let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
-        let (s, mut st) = Storage::open(&dir, None, 0).unwrap();
+        let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
         st.display_name = "alice".into();
         s.save_blocking(&s.sealer.encrypt(&st).unwrap()).unwrap();
         assert!(
@@ -862,11 +983,78 @@ mod tests {
     fn passphrase_protected() {
         let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
         let (s, _) = Storage::open(&dir, Some("correct horse"), 0).unwrap();
+        assert!(s.sealer.has_passphrase());
+        assert!(!dir.join("state.key").exists());
         drop(s);
-        assert!(Storage::open(&dir, Some("wrong"), 0).is_err());
-        assert!(Storage::open(&dir, None, 0).is_err());
+        let locked = |p| Locked::of(&format!("{:#}", Storage::open(&dir, p, 0).err().unwrap()));
+        assert_eq!(locked(Some("wrong")), Some(Locked::WrongPassphrase));
+        assert_eq!(locked(None), Some(Locked::NeedsPassphrase));
         assert!(Storage::open(&dir, Some("correct horse"), 0).is_ok());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_passphrase_is_set_changed_and_removed() {
+        let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+        let save = |s: &mut Storage, st: &State| {
+            let b = s.sealer.encrypt(st).unwrap();
+            s.save_blocking(&b).unwrap();
+        };
+        let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+        assert!(!s.sealer.has_passphrase());
+        assert!(dir.join("state.key").exists());
+        st.display_name = "alice".into();
+        s.set_passphrase(Some("first")).unwrap();
+        assert!(s.sealer.has_passphrase());
+        save(&mut s, &st);
+        assert!(
+            !dir.join("state.key").exists(),
+            "the passphrase replaces it"
+        );
+        drop(s);
+        assert!(Storage::open(&dir, None, 0).is_err());
+        let (mut s, st) = Storage::open(&dir, Some("first"), 0).unwrap();
+        assert_eq!(st.display_name, "alice");
+        s.set_passphrase(Some("second")).unwrap();
+        save(&mut s, &st);
+        drop(s);
+        assert!(Storage::open(&dir, Some("first"), 0).is_err());
+        let (mut s, st) = Storage::open(&dir, Some("second"), 0).unwrap();
+        // an empty passphrase is none
+        s.set_passphrase(Some("")).unwrap();
+        assert!(!s.sealer.has_passphrase());
+        save(&mut s, &st);
+        drop(s);
+        let (mut s, st) = Storage::open(&dir, None, 0).unwrap();
+        assert_eq!(st.display_name, "alice");
+        assert!(!s.sealer.has_passphrase());
+        // a key that cannot be removed (here a directory in its place) fails
+        // the save, and the next save tries again
+        std::fs::remove_file(dir.join("state.key")).unwrap();
+        std::fs::create_dir_all(dir.join("state.key").join("x")).unwrap();
+        s.set_passphrase(Some("third")).unwrap();
+        let b = s.sealer.encrypt(&st).unwrap();
+        let e = s.save_blocking(&b).unwrap_err();
+        assert!(e.to_string().contains("old state key"), "{e}");
+        std::fs::remove_dir_all(dir.join("state.key")).unwrap();
+        std::fs::write(dir.join("state.key"), [0u8; 32]).unwrap();
+        save(&mut s, &st);
+        assert!(!dir.join("state.key").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn locks_are_told_apart_from_other_errors() {
+        assert_eq!(
+            Locked::of("wrong passphrase"),
+            Some(Locked::WrongPassphrase)
+        );
+        assert_eq!(
+            Locked::of(&Locked::NeedsPassphrase.to_string()),
+            Some(Locked::NeedsPassphrase)
+        );
+        assert_eq!(Locked::of("state file corrupted"), None);
+        assert_eq!(Locked::of("not the wrong passphrase"), None);
     }
 
     #[test]
@@ -902,8 +1090,8 @@ mod tests {
 
     #[test]
     fn attachments_survive_a_save() {
-        let (sealer, key) = Sealer::create(None).unwrap();
-        let key = key.unwrap().to_vec();
+        let sealer = Sealer::create(None).unwrap();
+        let key = sealer.stored_key().unwrap().to_vec();
         let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
         let a = AttachmentView {
             name: "cat.png".into(),

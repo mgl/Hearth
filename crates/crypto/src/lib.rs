@@ -4,9 +4,11 @@
 //! lineage): AES-256-GCM uses AES-NI/VAES + CLMUL (or ARMv8 crypto extensions),
 //! SHA-256 uses SHA-NI, X25519/Ed25519 use the formally verified (fiat-crypto)
 //! assembly paths. The browser build uses RustCrypto and dalek instead, with
-//! identical outputs (see `backend`).
+//! identical outputs (see `backend`). ML-KEM-768 is RustCrypto's on both
+//! (see `prims::KemSecret`).
 //!
-//! * 1:1 sessions: X3DH (signed + one-time prekeys) followed by the Double Ratchet.
+//! * 1:1 sessions: PQXDH (X3DH with signed + one-time prekeys, plus ML-KEM-768
+//!   in the signed prekey) followed by the Double Ratchet.
 //! * Groups: Sender Keys (symmetric hash ratchet per member, signed by Ed25519),
 //!   distributed over the pairwise Double Ratchet sessions.
 //! * Everything the relay carries is sealed again (`seal`), hiding the sender
