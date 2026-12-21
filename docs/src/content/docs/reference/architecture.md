@@ -49,7 +49,9 @@ A client opens one connection to the relay. On it:
 Native clients use raw QUIC with ALPN `hearth/1`. Browsers use WebTransport
 (HTTP/3, ALPN `h3`, path `/hearth`) on the same UDP port. When a network
 blocks UDP, desktop clients fall back to TLS over TCP on the same port
-number. The control stream and the datagrams then share one stream as
+number, through a `CONNECT` tunnel when `HTTPS_PROXY`, `ALL_PROXY` or the
+system settings (Windows, macOS) name an HTTP proxy, which then also
+resolves the relay's name. The control stream and the datagrams then share one stream as
 `[kind u8][len u16][payload]` records. Datagrams are dropped when their queue
 is full, as on QUIC; control bytes never are.
 

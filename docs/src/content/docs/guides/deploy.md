@@ -73,6 +73,24 @@ Every option can also be set with an environment variable:
 The relay stops cleanly on <kbd>Ctrl</kbd>+<kbd>C</kbd> or `SIGTERM`: it
 closes the connections and saves its state.
 
+## Restrictive networks
+
+Some networks block UDP, and some only let traffic out through an HTTP
+proxy. The desktop app then falls back to TLS over TCP, through the proxy if
+there is one, and both work best on port 443: firewalls that only allow the
+web let it through, and proxies often only open tunnels to 443. Listen there
+if the host has nothing else on 443:
+
+```bash
+docker run -d --name hearth-relay --restart unless-stopped \
+  -p 443:7443/udp -p 443:7443/tcp \
+  -v hearth-relay:/data ghcr.io/mgl/hearth-relay:latest
+```
+
+and give `relay.example.org:443` as the address. A proxy that inspects TLS
+cannot pass itself off as the relay: the app checks the relay's certificate
+hash and refuses the connection.
+
 ## Browsers
 
 The browser client reaches the relay over WebTransport, which needs a
