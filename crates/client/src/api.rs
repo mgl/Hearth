@@ -326,6 +326,14 @@ pub enum Command {
         conv: ConvId,
         muted: bool,
     },
+    /// Whether a conversation comes before the others.
+    PinConv {
+        conv: ConvId,
+        pinned: bool,
+    },
+    /// Forget the messages of a conversation and their files, here and
+    /// nowhere else: answered by [`Event::HistoryCleared`].
+    ClearHistory(ConvId),
     SetAlerts(AlertSettings),
     /// 1:1 call (rings the peer).
     StartCall(IdentityKey),
@@ -380,6 +388,7 @@ pub struct ContactView {
     pub accepted: bool,
     pub unread: u32,
     pub muted: bool,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,6 +402,7 @@ pub struct GroupView {
     pub channels: Vec<String>,
     pub unread: u32,
     pub muted: bool,
+    pub pinned: bool,
     /// Members currently in the group's voice channel (as announced, E2E).
     pub voice: Vec<IdentityKey>,
 }
@@ -697,6 +707,7 @@ pub enum Event {
         conv: ConvId,
         messages: Vec<MessageView>,
     },
+    HistoryCleared(ConvId),
     /// A message or a request worth a notification: none for a muted
     /// conversation, and one at a time for each.
     Alert(Alert),
