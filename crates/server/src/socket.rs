@@ -1,8 +1,10 @@
 //! The relay's sockets: UDP and TCP on the same port. The UDP one is
-//! wrapped so that shutdown can wait until it is closed. quinn closes it from its own driver task once the last handle to
-//! the endpoint is gone, some time after `Endpoint` is dropped; a relay that
-//! restarts in place needs the port back before it binds again.
+//! wrapped so that shutdown can wait until it is closed. quinn closes it from
+//! its own driver task once the last handle to the endpoint is gone, some time
+//! after `Endpoint` is dropped; a relay that restarts in place needs the port
+//! back before it binds again.
 
+use hearth_crypto::prims::random;
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, Runtime, UdpPoller};
 use std::fmt;
@@ -14,9 +16,10 @@ use std::task::{Context, Poll};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-/// Attempts to bind: a port the system finds free for TCP may be taken for
-/// UDP, and the next attempt gets another one.
+/// Attempts to bind: a port may be free for one protocol only.
 const PORT_TRIES: usize = 100;
+/// The first of the ports for anyone's use, which go up to the last.
+const DYNAMIC_PORTS: u16 = 49152;
 
 pub struct Bound {
     /// The UDP socket, for quinn.
@@ -27,17 +30,20 @@ pub struct Bound {
     pub tcp: io::Result<TcpListener>,
 }
 
-/// Bind `addr` for UDP and TCP. With port 0, the port is free for both.
+/// Bind `addr` for UDP and TCP. With port 0, the port is free for both, and
+/// drawn at random: the system gives neighbours in turn, and Windows keeps
+/// whole ranges of UDP ports for itself, so that all attempts could fail.
 pub async fn bind(addr: SocketAddr, runtime: &Arc<dyn Runtime>) -> io::Result<Bound> {
     let mut error = None;
     for _ in 0..PORT_TRIES {
-        let tcp = TcpListener::bind(addr).await;
-        let port = match &tcp {
-            Ok(l) => l.local_addr()?.port(),
-            Err(_) => addr.port(),
+        let port = match addr.port() {
+            0 => u16::from_be_bytes(random()) | DYNAMIC_PORTS,
+            chosen => chosen,
         };
-        match std::net::UdpSocket::bind(SocketAddr::new(addr.ip(), port)) {
-            Ok(udp) => {
+        let at = SocketAddr::new(addr.ip(), port);
+        let tcp = TcpListener::bind(at).await;
+        match std::net::UdpSocket::bind(at) {
+            Ok(udp) if addr.port() != 0 || tcp.is_ok() => {
                 let (udp, udp_closed) = wrap(runtime.wrap_udp_socket(udp)?);
                 return Ok(Bound {
                     udp,
@@ -45,6 +51,7 @@ pub async fn bind(addr: SocketAddr, runtime: &Arc<dyn Runtime>) -> io::Result<Bo
                     tcp,
                 });
             }
+            Ok(_) => error = tcp.err(),
             Err(e) => error = Some(e),
         }
     }
@@ -209,12 +216,14 @@ mod tests {
     async fn a_chosen_port_is_free_for_udp_and_tcp() {
         let runtime: Arc<dyn Runtime> = Arc::new(quinn::TokioRuntime);
         let any = "127.0.0.1:0".parse().unwrap();
+        // held for TCP only: some of the ports drawn later are among them
         let mut held = Vec::new();
-        for _ in 0..200 {
+        for _ in 0..400 {
             let b = bind(any, &runtime).await.unwrap();
             let tcp = b.tcp.as_ref().expect("TCP too").local_addr().unwrap();
             assert_eq!(tcp, b.udp.local_addr().unwrap());
-            held.push(b);
+            assert!(tcp.port() >= DYNAMIC_PORTS);
+            held.push(b.tcp);
         }
     }
 
