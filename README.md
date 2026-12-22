@@ -54,14 +54,15 @@ runs a relay and two apps on one computer in five minutes. Then the
 
 ### Desktop app
 
-Download the archive for your system from the
-[latest release](https://github.com/mgl/hearth/releases/latest), then:
+Download it from the
+[latest release](https://github.com/mgl/hearth/releases/latest):
 
+- **Windows 11**: run the `-setup.exe`. It is not signed: choose *More info*,
+  then *Run anyway*.
 - **macOS**: unzip and open `Hearth.app`. It is signed ad hoc but not
   notarized: the first time, right-click it and choose *Open*.
-- **Linux**: unpack and run `./install.sh` (installs to `~/.local`; set
-  `PREFIX` for another place). Needs Wayland, PipeWire or ALSA, and Vulkan.
-- **Windows**: unzip and run `hearth.exe`.
+- **Linux** (Wayland): install the `.deb` or the `.rpm`; elsewhere, unpack
+  the `.tar.gz` and run `./install.sh`.
 
 Start it with the address of a relay: `hearth relay.example.org:7443`. The
 relay's certificate is pinned on first use; pin it up front with

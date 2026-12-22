@@ -119,3 +119,98 @@ impl Wallet {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_crypto::token::Issuer;
+
+    /// A relay that grants a batch of tokens a set number of times, then no
+    /// more today. Counts how often it was asked for its key.
+    #[derive(Clone)]
+    struct Relay {
+        issuer: Arc<Mutex<Issuer>>,
+        asked: Arc<Mutex<usize>>,
+    }
+
+    impl Relay {
+        fn start(mut batches: usize) -> (Self, Wallet) {
+            let (net, mut out) = Net::fake();
+            let (anon, mut anon_out) = Net::fake();
+            let wallet = Wallet::new(Arc::new(net), Arc::new(anon), Arc::default());
+            let relay = Self {
+                issuer: Arc::new(Mutex::new(Issuer::generate().unwrap())),
+                asked: Arc::default(),
+            };
+            let (r, w) = (relay.clone(), wallet.clone());
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        Some(m) = anon_out.recv() => {
+                            let ClientMsg::GetTokenKey { req } = m else { panic!("{m:?}") };
+                            *r.asked.lock() += 1;
+                            let key = r.issuer.lock().public();
+                            w.anon.answer(req, ServerMsg::TokenKey { req, key });
+                        }
+                        Some(m) = out.recv() => {
+                            let ClientMsg::GetTokens { req, blinded } = m else { panic!("{m:?}") };
+                            let answer = if batches == 0 {
+                                let code = ErrorCode::QuotaExceeded;
+                                ServerMsg::Error { req, code }
+                            } else {
+                                batches -= 1;
+                                let Grant { evaluated, proof } =
+                                    r.issuer.lock().grant(&blinded).unwrap();
+                                ServerMsg::Tokens { req, evaluated, proof }
+                            };
+                            w.net.answer(req, answer);
+                        }
+                    }
+                }
+            });
+            (relay, wallet)
+        }
+
+        fn asked(&self) -> usize {
+            *self.asked.lock()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tokens_are_asked_for_when_too_few_are_left() {
+        let (relay, wallet) = Relay::start(1);
+        assert!(!wallet.used());
+        let mut taken = wallet.take(1).await.unwrap();
+        assert!(wallet.used());
+        // as many as there are
+        taken.extend(wallet.take(TOKEN_BATCH - 1).await.unwrap());
+        assert_eq!((taken.len(), relay.asked()), (TOKEN_BATCH, 1));
+        assert!(taken.iter().all(|t| relay.issuer.lock().granted(t)));
+        assert_eq!(wallet.take(1).await, Err(Short::Today));
+        wallet.put_back(taken);
+        assert_eq!(wallet.take(2).await.map(|t| t.len()), Ok(2));
+        assert_eq!(relay.asked(), 2);
+        wallet.clear();
+        assert_eq!(wallet.take(1).await, Err(Short::Today));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tokens_of_another_day_are_dropped() {
+        let (relay, wallet) = Relay::start(2);
+        wallet.stock_up().await;
+        *relay.issuer.lock() = Issuer::generate().unwrap();
+        wallet.stock_up().await;
+        let left = wallet.take(TOKEN_BATCH).await.unwrap();
+        assert!(left.iter().all(|t| relay.issuer.lock().granted(t)));
+        assert_eq!(wallet.take(1).await, Err(Short::Today));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_that_does_not_answer_is_asked_again_later() {
+        let (net, _out) = Net::fake();
+        let (anon, _anon_out) = Net::fake();
+        let wallet = Wallet::new(Arc::new(net), Arc::new(anon), Arc::default());
+        assert_eq!(wallet.take(1).await, Err(Short::Now));
+        assert!(!wallet.used());
+    }
+}
