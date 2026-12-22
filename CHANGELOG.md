@@ -8,12 +8,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Identities: an ID now names a person, and their device has keys of its own,
-  to prepare for one identity on several devices. The relay keeps the sealed
-  list of someone's devices. It cannot tell whose list it is, nor how many
-  devices are on it. A message goes to every device on the list, and there is
-  no way yet to add a second one. Protocol version 7; earlier profiles and
-  relay state are not read, so everyone gets a new ID.
+- Identities: an ID now names a person, who can have up to eight devices. Each
+  has keys of its own, and a message goes to all of them. The main device adds
+  another with a code to type on it, gives it a copy of the profile, and can
+  remove it. The relay keeps the sealed list of someone's devices. It cannot
+  tell whose list it is, nor how many devices are on it. The app has no screen
+  for this yet. Protocol version 7; earlier profiles and relay state are not
+  read, so everyone gets a new ID.
 - Privacy: the relay no longer learns who is in a call. Clients enter a
   call's room over their anonymous connection, under a name made for that
   call that only its members can recognise, and audio packets no longer

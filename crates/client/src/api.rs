@@ -205,6 +205,24 @@ pub enum Command {
         backup: Vec<u8>,
         passphrase: Passphrase,
     },
+    /// Show a code that adds a device to this identity, for ten minutes.
+    /// Main device only. How it goes: [`Event::Linking`].
+    LinkDevice,
+    /// Take the device that asked ([`LinkStep::Confirm`]).
+    ConfirmDevice,
+    /// Stop adding a device, or joining an identity.
+    CancelLinking,
+    /// Become a device of the identity whose main device shows `code`, under
+    /// this name. The profile must be new and use the same relay.
+    /// [`Event::Restored`] is the last event: the client has stopped, and the
+    /// profile opens as that person's.
+    JoinIdentity {
+        code: String,
+        name: String,
+    },
+    /// Take a device off this identity: it gets nothing more, and keeps what
+    /// it has. Main device only.
+    RemoveDevice(IdentityKey),
     /// Use another relay (same format as [`ClientConfig::server`]), saved in
     /// the profile: answered by [`Event::Relay`], or [`Event::Error`] for an
     /// address that does not parse.
@@ -679,9 +697,40 @@ pub struct DeviceChoice {
     pub output: Option<AudioDevice>,
 }
 
+/// One of our devices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceView {
+    pub key: IdentityKey,
+    /// Empty for one that was given none.
+    pub name: String,
+    /// It adds and removes the others.
+    pub main: bool,
+    /// The one we are on.
+    pub this: bool,
+}
+
+/// How adding a device goes, on both of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkStep {
+    /// It is over, or was stopped.
+    Idle,
+    /// Main device: the code to type on the new one.
+    Code(String),
+    /// Main device: this one typed it, and waits for our answer.
+    Confirm { name: String },
+    /// New device: waiting for the main one.
+    Waiting,
+    /// The profile is being copied.
+    Copying,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     pub me: IdentityKey,
+    /// The main one first.
+    pub own_devices: Vec<DeviceView>,
+    /// The main device took this one off the list: it is offline for good.
+    pub removed: bool,
     pub display_name: String,
     /// `None` until one is set.
     pub relay: Option<Relay>,
@@ -727,8 +776,14 @@ pub enum Event {
     Passphrase(bool),
     /// A copy of the profile, to keep in a file.
     Backup(Vec<u8>),
-    /// The profile of a backup has taken the place of this one.
+    /// The profile of a backup, or that of our main device, has taken the
+    /// place of this one.
     Restored,
+    /// All of them, after a change.
+    OwnDevices(Vec<DeviceView>),
+    Linking(LinkStep),
+    /// The main device took this one off the list.
+    Removed,
     Contact(ContactView),
     ContactRemoved(IdentityKey),
     /// Everyone blocked and the names they had, after a change.

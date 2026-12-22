@@ -125,6 +125,8 @@ pub enum DirectContent {
     },
     /// Seconds after which the messages of the conversation now disappear.
     Lifetime(Option<u32>),
+    /// Our devices changed: the claim that comes with it says how.
+    Devices,
     /// Our profile came back from a backup: what we were told since is lost,
     /// and we may lack the keys of groups we share.
     Restored,

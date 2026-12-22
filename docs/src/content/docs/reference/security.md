@@ -186,7 +186,14 @@ address or per-user message size is ever an attribute.
   and a session whose keys leaked would heal only against classical
   attackers. ML-DSA signatures, hybrid sealing and a post-quantum ratchet
   (Signal's SPQR) would close these.
-- One identity is one device: there is no way yet to add a second one.
+- Only the main device can add and remove devices. If it is lost, only a
+  backup of its profile gives this back; the others go on working. If it is
+  stolen unlocked, so is the identity.
+- Whoever reads a link code before it is used can ask to join in place of the
+  new device: accept a device only when it is yours. A device that is removed
+  keeps what it had received.
+- What you send from one of your devices does not show on the others yet, nor
+  what you read or change there.
 - The relay is not told which devices belong together, but it can guess when
   they get the same messages at the same time. It could also give someone who
   has just added you an old list of your devices, until your first message to

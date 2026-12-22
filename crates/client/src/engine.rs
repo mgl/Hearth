@@ -14,6 +14,7 @@ use crate::transfer::{self, MemoryCache};
 use crate::wallet::Wallet;
 use hearth_crypto::Identity;
 use hearth_crypto::devices::{Devices, open_record, record_slot};
+use hearth_crypto::link::LinkCode;
 use hearth_crypto::media::MediaSender;
 use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::seal::{GroupSeal, Opened, open_direct, seal_direct};
@@ -36,8 +37,10 @@ mod calllog;
 mod devices;
 mod groups;
 mod lifetime;
+mod linking;
 mod messages;
 use alerts::{Ring, Told};
+use linking::{Joining, Linking};
 
 const MAX_BODY: usize = 8000;
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
@@ -56,6 +59,16 @@ const MIN_VOICE_MS: u32 = 500;
 pub enum Internal {
     /// The prekeys of a device.
     Bundle(IdentityKey, Option<Box<PrekeyBundle>>),
+    /// Something arrived at the address of our link code.
+    Asked { id: u64, payload: Vec<u8> },
+    /// The copy for a new device is on the relay, or not.
+    CopyGiven {
+        key: IdentityKey,
+        code: LinkCode,
+        result: Result<FileRef, String>,
+    },
+    /// The copy of our main device's profile, on a new one.
+    CopyTaken(Result<Vec<u8>, String>),
     /// The record of a person.
     Devices(IdentityKey, Option<Vec<u8>>),
     /// An asynchronous state write finished (browser storage).
@@ -156,6 +169,14 @@ pub struct Engine {
     notes: Notes,
     /// Alerts given lately, by conversation; those of strangers share one.
     told: HashMap<Option<ConvId>, Told>,
+    /// A code of ours that adds a device.
+    linking: Option<Linking>,
+    /// A code typed here, to be a device of someone.
+    joining: Option<Joining>,
+    /// This profile is now that of a device of someone: start again.
+    joined: bool,
+    /// Our devices may have changed without a word: ask the relay.
+    check_devices: bool,
 }
 
 /// Voice messages being recorded or played.
@@ -259,6 +280,10 @@ impl Engine {
             files_dir,
             notes: Notes::default(),
             told: HashMap::new(),
+            linking: None,
+            joining: None,
+            joined: false,
+            check_devices: false,
         }
     }
 
@@ -314,7 +339,12 @@ impl Engine {
                 },
                 Some(e) = net_rx.recv() => self.net_event(e),
                 Some(e) = anon_rx.recv() => self.anon_event(e),
-                Some(i) = internal_rx.recv() => self.internal(i),
+                Some(i) = internal_rx.recv() => {
+                    self.internal(i);
+                    if self.joined {
+                        break true;
+                    }
+                }
                 _ = flush.tick() => {
                     self.notes_progress();
                     self.ring();
@@ -325,6 +355,7 @@ impl Engine {
             }
         };
         self.leave_call();
+        self.stop_linking();
         self.dirty = true;
         // final save, waiting for an asynchronous one if needed
         for _ in 0..3 {
@@ -385,6 +416,8 @@ impl Engine {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             me: self.me(),
+            own_devices: self.own_devices(),
+            removed: self.st.removed,
             display_name: self.st.display_name.clone(),
             relay: self.st.relay.clone(),
             voice: self.st.voice,
@@ -498,6 +531,7 @@ impl Engine {
             self.dirty = true;
         }
         self.expire(now);
+        self.expire_linking();
         // ringing timeouts
         let expired: Vec<CallId> = self
             .ringing
@@ -771,6 +805,9 @@ impl Engine {
                     Err(reason) => self.fetch_failed(conv, id, reason),
                 }
             }
+            Internal::Asked { id, payload } => self.asked(id, &payload),
+            Internal::CopyGiven { key, code, result } => self.copy_given(key, &code, result),
+            Internal::CopyTaken(copy) => self.copy_taken(copy),
             Internal::Devices(person, data) => self.devices_answer(person, data),
             Internal::Bundle(peer, bundle) => {
                 self.inflight.remove(&peer);
@@ -1159,7 +1196,7 @@ impl Engine {
     /// Send a sealed envelope to devices, and keep it until the relay has it.
     fn enqueue(
         &mut self,
-        mut to: Vec<IdentityKey>,
+        to: Vec<IdentityKey>,
         payload: Vec<u8>,
         msg: Option<(ConvId, MsgId)>,
         ephemeral: bool,
@@ -1168,26 +1205,23 @@ impl Engine {
             self.error("Message too large.");
             return;
         }
-        // the relay takes so many recipients at once
-        while to.len() > MAX_RECIPIENTS {
-            let some = to.split_off(to.len() - MAX_RECIPIENTS);
-            self.enqueue(some, payload.clone(), msg, ephemeral);
+        for to in to.chunks(MAX_RECIPIENTS) {
+            let req = self.st.alloc_req();
+            let sent = self.anon.send(ClientMsg::Send {
+                req,
+                to: to.to_vec(),
+                payload: payload.clone(),
+            });
+            self.st.outbox.push_back(OutboxItem {
+                req,
+                to: to.to_vec(),
+                payload: payload.clone(),
+                msg,
+                created: now_millis(),
+                ephemeral,
+                sent,
+            });
         }
-        let req = self.st.alloc_req();
-        let sent = self.anon.send(ClientMsg::Send {
-            req,
-            to: to.clone(),
-            payload: payload.clone(),
-        });
-        self.st.outbox.push_back(OutboxItem {
-            req,
-            to,
-            payload,
-            msg,
-            created: now_millis(),
-            ephemeral,
-            sent,
-        });
         self.dirty = true;
     }
 
@@ -1430,6 +1464,14 @@ impl Engine {
     fn command(&mut self, c: Command) {
         let me = self.me();
         match c {
+            Command::LinkDevice => self.link_device(),
+            Command::ConfirmDevice => self.confirm_device(),
+            Command::CancelLinking => self.cancel_linking(),
+            Command::JoinIdentity { code, name } => self.join_identity(&code, name),
+            Command::RemoveDevice(key) => self.remove_device(key),
+            Command::SetRelay(_) if self.st.removed => {
+                self.error("This device was removed from your identity.");
+            }
             Command::SetRelay(addr) => match self.st.use_relay(&addr) {
                 Ok(_) => self.relay_changed(),
                 Err(e) => self.error(format!("relay: {e:#}")),
@@ -1969,6 +2011,9 @@ impl Engine {
             self.group_message(gm, ts);
             return;
         }
+        if self.answered(&payload) {
+            return;
+        }
         match open_direct(&self.id, &payload) {
             Ok(opened) => self.open_session(ts, opened),
             // or a group whose invite has not arrived yet
@@ -2012,7 +2057,8 @@ impl Engine {
         // the relay's name for them is their device
         let from = self.owner(&gm.sender);
         let group = self.st.groups.get(&gm.group);
-        let from = from.filter(|p| group.is_some_and(|g| g.state.members.contains(p)));
+        let member = |p: &IdentityKey| group.is_some_and(|g| g.state.members.contains(p));
+        let from = from.filter(|p| *p != self.me() && member(p));
         let (from, result) = match from {
             Some(p) => (p, self.st.group_keys.decrypt(&gm)),
             None => (gm.sender, Err(CryptoError::NoSession)),
@@ -2069,7 +2115,7 @@ impl Engine {
     /// `c` arrives from a device of `from`.
     fn direct(&mut self, from: IdentityKey, ts: u64, c: DirectContent) {
         let me = self.me();
-        if self.st.ignores(&from, &c) {
+        if from == me || self.st.ignores(&from, &c) {
             return;
         }
         match c {
@@ -2089,6 +2135,7 @@ impl Engine {
                 self.send_profile_if_needed(from);
                 self.emit_contact(&from);
             }
+            DirectContent::Devices => {} // the claim was enough
             DirectContent::Restored => self.peer_restored(from),
             DirectContent::Lifetime(secs) => self.peer_lifetime(from, secs),
             DirectContent::GroupState(state) => self.group_state(from, state),

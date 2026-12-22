@@ -1012,6 +1012,8 @@ impl HearthApp {
                 let mime = "application/octet-stream";
                 self.write_file("hearth-backup.hearth", mime, Arc::new(data), window, cx);
             }
+            // no screen shows them yet
+            Event::OwnDevices(_) | Event::Linking(_) | Event::Removed => {}
             Event::Restored => {
                 self.close_modal(window, cx);
                 #[cfg(not(target_arch = "wasm32"))]

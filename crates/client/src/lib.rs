@@ -222,7 +222,7 @@ fn assemble(
     }
     let net = Arc::new(net::Net::default());
     let anon = Arc::new(net::Net::default());
-    if let Some(r) = &st.relay {
+    if let Some(r) = st.relay.as_ref().filter(|_| !st.removed) {
         net.set_target(r, Some(identity.clone()));
     }
     let media = media::MediaShared::new(anon.clone());

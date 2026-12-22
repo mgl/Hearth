@@ -111,6 +111,11 @@ impl Device {
             sig: device.sign(&member_message(root)),
         }
     }
+
+    /// Whether it said so of `root`.
+    pub fn belongs_to(&self, root: &IdentityKey) -> Result<()> {
+        verify(&self.key, &member_message(root), &self.sig)
+    }
 }
 
 fn member_message(root: &IdentityKey) -> Vec<u8> {
@@ -140,6 +145,14 @@ impl SignedDevices {
         self.version
     }
 
+    pub fn devices(&self) -> &[Device] {
+        &self.devices
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = IdentityKey> {
+        self.devices.iter().map(|d| d.key)
+    }
+
     /// The devices of `root`, if it signed this list and each of them agreed.
     pub fn verify(&self, root: &IdentityKey) -> Result<Devices> {
         let keys: Vec<IdentityKey> = self.devices.iter().map(|d| d.key).collect();
@@ -149,9 +162,8 @@ impl SignedDevices {
         }
         let list = list_message(root, self.version, &self.devices);
         verify(root, &list, &self.sig)?;
-        let member = member_message(root);
         for d in &self.devices {
-            verify(&d.key, &member, &d.sig)?;
+            d.belongs_to(root)?;
         }
         Ok(Devices {
             root: *root,

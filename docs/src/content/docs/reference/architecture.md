@@ -112,8 +112,7 @@ An ID is the public half of a key that only signs a numbered list of devices
 own, and it is a device that signs in to the relay. The client adds people and
 devices up (`engine/devices.rs`): a message for someone is encrypted for each
 of their devices, and one from any of them is from that person. Contacts,
-group members and those in a call are people. There is no way yet to put a
-second device on the list.
+group members and those in a call are people.
 
 A first message, and any other until the device it goes to has answered,
 carries the sender's ID and list. A device is believed only if it is on a list
@@ -133,6 +132,28 @@ group member before its first message to them.
   version and the signature of the same writer, a key made for that alone.
   The same list always gives the same record, which the relay takes again.
 - A record that nobody reads or writes for 180 days goes.
+
+The first device is the main one: it alone has the key of the ID, and adds and
+removes the others (`engine/linking.rs`).
+
+1. It shows a **link code** of 26 characters, which serves one device for ten
+   minutes. From this secret of 128 bits come an address on the relay, where
+   the main device then receives, and the keys that seal what both say
+   (`hearth_crypto::link`).
+2. The new device, still a new profile, uses the same relay. The user types the
+   code there, and it writes to that address: first its key, then, once it
+   knows the ID, its signature that it belongs to it, and its name.
+3. The user accepts it on the main device, which signs the new list, tells
+   everyone it knows, and gives a copy of the profile: contacts, groups,
+   messages and the keys of files, but none of its own keys. The copy goes
+   through the relay as a file does. It has the latest messages that fit in
+   16 MiB.
+4. The new device takes the copy, keeps its own keys, and starts again.
+
+To remove a device, the main one signs a list without it. The device learns it
+from that list and disconnects. Versions of the list follow the clock, so that
+a main device restored from a backup signs later ones than before; it also
+takes from the relay the list it had signed since.
 
 ### Files
 

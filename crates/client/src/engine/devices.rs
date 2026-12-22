@@ -18,6 +18,9 @@ impl Engine {
 
     /// The person who has `device`, if we know them.
     pub(super) fn owner(&self, device: &IdentityKey) -> Option<IdentityKey> {
+        if self.st.own_devices.keys().any(|d| d == *device) {
+            return Some(self.me());
+        }
         let mut people = self.st.people.iter();
         let (person, _) = people.find(|(_, p)| p.devices.keys().contains(device))?;
         Some(*person)
@@ -36,6 +39,9 @@ impl Engine {
             // a device that joined two identities stays with the first
             && self.owner(device).is_none_or(|p| p == claim.person)
         {
+            if claim.person == self.me() {
+                self.own_devices_learnt(claim.devices);
+            }
             self.learn(devices);
         }
         self.owner(device)
@@ -94,7 +100,7 @@ impl Engine {
     }
 
     /// `gone` are no longer devices of `person`: they read nothing more.
-    fn devices_left(&mut self, person: &IdentityKey, gone: &[IdentityKey]) {
+    pub(super) fn devices_left(&mut self, person: &IdentityKey, gone: &[IdentityKey]) {
         let me = self.me();
         for d in gone {
             self.st.sessions.forget(d);
@@ -148,20 +154,11 @@ impl Engine {
         }
         let (net, tx) = (self.anon.clone(), self.internal_tx.clone());
         rt::spawn(async move {
-            let slot = record_slot(&person);
-            let ask = || async {
-                let req = transfer::next_req();
-                let ask = ClientMsg::GetRecord { req, slot };
-                match net.request(req, ask, Duration::from_secs(8)).await {
-                    Some(ServerMsg::Record { data, .. }) => data,
-                    _ => None,
-                }
-            };
-            let mut data = ask().await;
+            let mut data = get_record(&net, &person).await;
             if data.is_none() {
                 // someone who has just joined: theirs may be on its way
                 rt::sleep(RECORD_RETRY).await;
-                data = ask().await;
+                data = get_record(&net, &person).await;
             }
             let _ = tx.send(Internal::Devices(person, data));
         });
@@ -173,6 +170,7 @@ impl Engine {
         // none: they never connected to this relay. Asked again by maintenance
         let Some(data) = data else { return };
         match open_record(&person, &data) {
+            Ok((list, _)) if person == self.me() => self.own_devices_learnt(list),
             Ok((_, devices)) => self.learn(devices),
             Err(e) => self.error(format!("Invalid devices for {}: {e}", short(&person))),
         }
@@ -180,16 +178,27 @@ impl Engine {
 
     /// Have the relay keep our list, for those who only have our ID. Only
     /// the main device can: it has the key of the identity.
-    pub(super) fn publish_devices(&self) {
-        let Some(root) = &self.st.root else { return };
+    pub(super) fn publish_devices(&mut self) {
+        let Some(root) = &self.st.root else {
+            if self.check_devices {
+                self.request_devices(self.me());
+            }
+            return;
+        };
         let record = match root.record(&self.st.own_devices) {
             Ok(r) => r,
             Err(e) => return self.error(format!("Could not sign our devices: {e}")),
         };
-        let wallet = self.wallet.clone();
+        let (wallet, tx, me) = (self.wallet.clone(), self.internal_tx.clone(), self.me());
         rt::spawn(async move {
-            if let Err(e) = put_record(&wallet, record).await {
-                tracing::warn!("the relay did not take our devices: {e}");
+            match put_record(&wallet, record).await {
+                Ok(()) => {}
+                Err(ErrorCode::BadRequest) => {
+                    // it has one we signed since the backup we come from
+                    let data = get_record(&wallet.anon, &me).await;
+                    let _ = tx.send(Internal::Devices(me, data));
+                }
+                Err(e) => tracing::warn!("the relay did not take our devices: {e:?}"),
             }
         });
     }
@@ -211,50 +220,53 @@ impl Engine {
     }
 }
 
-/// Send `record`. The relay asks a token for the first one only.
-async fn put_record(wallet: &Wallet, record: Record) -> Result<(), String> {
+async fn get_record(net: &Net, person: &IdentityKey) -> Option<Vec<u8>> {
+    let (req, slot) = (transfer::next_req(), record_slot(person));
+    let ask = ClientMsg::GetRecord { req, slot };
+    match net.request(req, ask, Duration::from_secs(8)).await {
+        Some(ServerMsg::Record { data, .. }) => data,
+        _ => None,
+    }
+}
+
+/// Send `record`. The relay asks a token for the first one only, and refuses
+/// with `BadRequest` one it has a later one for.
+async fn put_record(wallet: &Wallet, record: Record) -> Result<(), ErrorCode> {
     let mut token = None;
     loop {
         let (req, paid) = (transfer::next_req(), token.is_some());
-        let put = ClientMsg::PutRecord {
-            req,
-            record: Box::new(record.clone()),
-            token,
-        };
-        match wallet
-            .anon
-            .request(req, put, transfer::RESPONSE_TIMEOUT)
-            .await
-        {
+        let record = Box::new(record.clone());
+        let put = ClientMsg::PutRecord { req, record, token };
+        let reply = wallet.anon.request(req, put, transfer::RESPONSE_TIMEOUT);
+        match reply.await {
             Some(ServerMsg::RecordStored { .. }) => return Ok(()),
-            Some(ServerMsg::Error {
-                code: ErrorCode::BadToken,
-                ..
-            }) if !paid => {
-                let one = wallet
-                    .take(1)
-                    .await
-                    .map_err(|e| format!("no token: {e:?}"))?;
-                token = one.into_iter().next();
+            Some(ServerMsg::Error { code, .. }) if code == ErrorCode::BadToken => {
+                if paid {
+                    // they are of another day: the next connection gets others
+                    wallet.clear();
+                    return Err(code);
+                }
+                // none, or the relay cannot be reached: later as well
+                token = wallet.take(1).await.map_err(|_| code)?.pop();
             }
-            Some(ServerMsg::Error { code, .. }) => return Err(format!("{code:?}")),
-            _ => return Err("no answer".into()),
+            Some(ServerMsg::Error { code, .. }) => return Err(code),
+            _ => return Err(ErrorCode::Internal),
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::bench::Bench;
     use super::*;
     use hearth_crypto::devices::{Device, Root, SignedDevices};
 
     impl Bench {
-        fn device(&self) -> IdentityKey {
+        pub(in crate::engine) fn device(&self) -> IdentityKey {
             self.e.id.public
         }
 
-        fn online(&mut self) {
+        pub(in crate::engine) fn online(&mut self) {
             self.e.anon_event(NetEvent::Connected {
                 one_time_remaining: 0,
                 has_bundle: true,
@@ -263,19 +275,23 @@ mod tests {
         }
 
         /// What the relay was asked since the last call.
-        async fn asked(&mut self) -> Vec<ClientMsg> {
+        pub(in crate::engine) async fn relay_asked(&mut self) -> Vec<ClientMsg> {
             tokio::task::yield_now().await;
             std::iter::from_fn(|| self.anon_out.try_recv().ok()).collect()
         }
 
         /// The recipients and content of the messages sent since the last
         /// call.
-        async fn envelopes(&mut self) -> Vec<(Vec<IdentityKey>, Vec<u8>)> {
+        pub(in crate::engine) async fn envelopes(&mut self) -> Vec<(Vec<IdentityKey>, Vec<u8>)> {
             let sent = |m| match m {
                 ClientMsg::Send { to, payload, .. } => Some((to, payload)),
                 _ => None,
             };
-            self.asked().await.into_iter().filter_map(sent).collect()
+            self.relay_asked()
+                .await
+                .into_iter()
+                .filter_map(sent)
+                .collect()
         }
 
         /// The relay gives this one the prekeys of `other`.
@@ -315,7 +331,7 @@ mod tests {
             all.map(|m| (m.from, m.body.clone())).collect()
         }
 
-        fn waits_for(&self, to: &IdentityKey) -> usize {
+        pub(in crate::engine) fn waits_for(&self, to: &IdentityKey) -> usize {
             self.e.st.pending_plain.get(to).map_or(0, |q| q.len())
         }
     }
@@ -345,7 +361,7 @@ mod tests {
     }
 
     /// Someone with a main device and another.
-    fn two_devices(what: &str) -> (Bench, Bench) {
+    pub(in crate::engine) fn two_devices(what: &str) -> (Bench, Bench) {
         let mut main = Bench::new(&format!("{what}-main"));
         let mut second = Bench::new(&format!("{what}-second"));
         let root = main.e.st.root.clone().unwrap();
@@ -374,10 +390,10 @@ mod tests {
         let (us, bob) = (alice.e.me(), main.e.me());
         assert_eq!(bob, second.e.me());
         assert!(bob != main.device() && bob != second.device());
-        alice.asked().await;
+        alice.relay_asked().await;
 
         alice.writes(ConvId::Direct(bob), "hello");
-        let asked = alice.asked().await;
+        let asked = alice.relay_asked().await;
         let slot = record_slot(&bob);
         assert!(
             matches!(asked[..], [ClientMsg::GetRecord { slot: s, .. }] if s == slot),
@@ -386,7 +402,7 @@ mod tests {
         alice.gets_devices_of(&main);
         assert!(!alice.e.st.pending_plain.contains_key(&bob));
         let mut wanted: Vec<_> = alice
-            .asked()
+            .relay_asked()
             .await
             .into_iter()
             .filter_map(|m| match m {
@@ -502,7 +518,7 @@ mod tests {
 
         // ours are not contacts
         let mut main = main;
-        assert_eq!(main.e.speaker(&device, Some(claim(&second))), None);
+        assert_eq!(main.e.speaker(&device, Some(claim(&second))), Some(bob));
         assert!(main.e.st.people.is_empty());
     }
 
@@ -600,7 +616,7 @@ mod tests {
     async fn a_message_for_many_devices_goes_in_parts() {
         let mut b = Bench::new("parts");
         b.online();
-        b.asked().await;
+        b.relay_asked().await;
         for (n, parts) in [
             (MAX_RECIPIENTS, vec![MAX_RECIPIENTS]),
             (MAX_RECIPIENTS + 1, vec![1, MAX_RECIPIENTS]),
@@ -659,7 +675,7 @@ mod tests {
         for (b, times) in [(&mut main, 1), (&mut second, 0)] {
             b.online();
             let puts = |m: &ClientMsg| matches!(m, ClientMsg::PutRecord { token: None, .. });
-            let sent = b.asked().await;
+            let sent = b.relay_asked().await;
             assert_eq!(sent.iter().filter(|m| puts(m)).count(), times);
         }
     }

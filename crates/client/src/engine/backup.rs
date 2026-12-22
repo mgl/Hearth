@@ -6,7 +6,7 @@ impl Engine {
     /// Whether the profile of `backup` took the place of this one, which
     /// then has to stop.
     pub(super) fn restore(&mut self, backup: &[u8], passphrase: &str) -> bool {
-        if !self.st.contacts.is_empty() || !self.st.groups.is_empty() {
+        if !self.st.is_new() {
             self.error("Only a new profile can take a backup: this one has contacts.");
             return false;
         }
@@ -29,6 +29,8 @@ impl Engine {
             return;
         }
         self.dirty = true;
+        // they may have changed since
+        self.check_devices = true;
         let me = self.me();
         for g in self.st.groups.values_mut() {
             if g.state.admin == me {
@@ -36,14 +38,17 @@ impl Engine {
                 g.state.version = g.state.version.max(now_millis());
             }
         }
+        for p in self.known_people() {
+            self.send_direct(p, DirectContent::Restored, None);
+        }
+    }
+
+    /// Our contacts and the members of our groups.
+    pub(super) fn known_people(&self) -> BTreeSet<IdentityKey> {
         let groups = self.st.groups.values().filter(|g| g.accepted);
         let members = groups.flat_map(|g| g.state.members.iter());
         let contacts = self.st.contacts.iter().filter(|(_, c)| c.accepted);
-        let known: BTreeSet<IdentityKey> =
-            contacts.map(|(p, _)| p).chain(members).copied().collect();
-        for p in known {
-            self.send_direct(p, DirectContent::Restored, None);
-        }
+        contacts.map(|(p, _)| p).chain(members).copied().collect()
     }
 
     /// Tell `from` again what they may have lost.
