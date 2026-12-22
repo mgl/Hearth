@@ -358,6 +358,7 @@ mod tests {
             members: vec![PEER, me],
             channels: vec!["general".into()],
             secret: random(),
+            lifetime: None,
             version: 1,
         };
         let g = state.id;
@@ -398,6 +399,7 @@ mod tests {
             members: vec![from, me],
             channels: vec!["general".into()],
             secret: random(),
+            lifetime: None,
             version: 1,
         };
         b.e.direct(from, 0, DirectContent::GroupState(invitation));

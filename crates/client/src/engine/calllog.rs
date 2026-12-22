@@ -39,6 +39,7 @@ impl Engine {
             reply: None,
             edited: false,
             reactions: Vec::new(),
+            expires: None,
             call: Some(end),
         };
         self.dirty = true;

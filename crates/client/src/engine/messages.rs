@@ -129,6 +129,7 @@ impl Engine {
             reply: m.reply,
             edited: false,
             reactions: Vec::new(),
+            expires: lifetime::expiry(m.lifetime, now_millis()),
             call: None,
         };
         self.st.mark_seen(m.id);
@@ -153,6 +154,7 @@ impl Engine {
         };
         let m = Message {
             reply,
+            lifetime: self.lifetime(&conv),
             ..Message::text(random(), now_millis(), body)
         };
         self.show_outgoing(conv, channel.clone(), &m, None);
@@ -216,6 +218,7 @@ impl Engine {
             reply: m.reply,
             edited: false,
             reactions: Vec::new(),
+            expires: lifetime::expiry(m.lifetime, now_millis()),
             call: None,
         };
         self.st.push_history(view.clone());
@@ -461,6 +464,7 @@ mod tests {
             members: vec![PEER, other, me],
             channels: vec!["general".into()],
             secret: random(),
+            lifetime: None,
             version: 1,
         };
         b.e.direct(PEER, 0, DirectContent::GroupState(state));
