@@ -3244,6 +3244,7 @@ dependencies = [
  "hearth-voice",
  "http",
  "hyper-util",
+ "image",
  "imagesize",
  "js-sys",
  "log",

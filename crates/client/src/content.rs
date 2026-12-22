@@ -5,15 +5,34 @@
 //! its group's key. Nothing tells the relay which of the two it is.
 
 use crate::api::{CallId, MsgId};
+use hearth_crypto::prims::random;
 use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
 use hearth_proto::{BlobId, IdentityKey};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// Someone who is or was an administrator of a group.
+///
+/// The derived order matters: see [`GroupState::follows`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Admin {
+    pub id: IdentityKey,
+    /// How many times they changed the group.
+    pub changes: u64,
+    /// False once they are an administrator no more. They keep their place,
+    /// which they find again if they are named again.
+    pub active: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupState {
     pub id: GroupId,
     pub name: String,
-    pub admin: IdentityKey,
+    /// A small picture ([`crate::picture`]).
+    pub picture: Option<Arc<Vec<u8>>>,
+    /// Everyone who ever was an administrator, from the first to the last
+    /// named: no administrator overrules those before them.
+    pub admins: Vec<Admin>,
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
     /// Shared secret of the members: the key of the group's envelopes and of
@@ -21,15 +40,123 @@ pub struct GroupState {
     pub secret: [u8; 32],
     /// Seconds after which its messages disappear.
     pub lifetime: Option<u32>,
-    /// Monotonic version; updates with a lower or equal version are ignored.
-    pub version: u64,
+    /// What an invite link to the group has to show, if there is one.
+    pub link: Option<[u8; 16]>,
 }
 
 impl GroupState {
-    /// Whether `from` may add `me` to this group, new to us: only its
-    /// admin, and only naming us.
+    /// A new group, of which `admin` is the administrator.
+    pub fn new(name: String, admin: IdentityKey, members: Vec<IdentityKey>) -> Self {
+        Self {
+            id: random(),
+            name,
+            picture: None,
+            admins: vec![Admin {
+                id: admin,
+                changes: 1,
+                active: true,
+            }],
+            members,
+            channels: vec!["general".into()],
+            secret: random(),
+            lifetime: None,
+            link: None,
+        }
+    }
+
+    /// The administrators, from the first named to the last.
+    pub fn active(&self) -> impl Iterator<Item = &IdentityKey> {
+        self.admins.iter().filter(|a| a.active).map(|a| &a.id)
+    }
+
+    /// The place of `id` among the administrators, if they are one.
+    pub fn rank(&self, id: &IdentityKey) -> Option<usize> {
+        self.admins.iter().position(|a| a.active && a.id == *id)
+    }
+
+    /// Whether `by`, an administrator, may name or remove `id`: anyone but
+    /// themselves and the administrators named before them.
+    pub fn overrules(&self, by: &IdentityKey, id: &IdentityKey) -> bool {
+        let Some(rank) = self.rank(by) else {
+            return false;
+        };
+        by != id && self.rank(id).is_none_or(|r| r > rank)
+    }
+
+    /// How many times `id` changed the group.
+    pub fn changes_of(&self, id: &IdentityKey) -> u64 {
+        let known = self.admins.iter().find(|a| a.id == *id);
+        known.map_or(0, |a| a.changes)
+    }
+
+    /// Whether this state replaces `other`, of the same group.
+    ///
+    /// Two administrators may change a group at once, unaware of each other:
+    /// everyone must then keep the same state, whatever the order in which
+    /// they hear of the two. It is the one with more changes by the first
+    /// administrator; with as many, by the second; and so on. A state made
+    /// from another always replaces it. The administrator whose change is
+    /// lost makes it again ([`crate::group::Group::redo`]).
+    pub fn follows(&self, other: &Self) -> bool {
+        self.admins > other.admins
+    }
+
+    /// Whether `from` may add `me` to this group, new to us: only an
+    /// administrator, and only naming us.
     pub fn invites(&self, from: &IdentityKey, me: &IdentityKey) -> bool {
-        self.admin == *from && self.members.contains(me)
+        self.rank(from).is_some() && self.members.contains(me)
+    }
+
+    /// Whether `from`, an administrator of `old`, may have made this state
+    /// of it: those named before them are still administrators, unless one of
+    /// them changed the group since. One who is no longer can be named again.
+    pub fn respects(&self, old: &Self, from: &IdentityKey) -> bool {
+        let Some(rank) = old.rank(from) else {
+            return false;
+        };
+        for (i, was) in old.admins[..rank].iter().enumerate() {
+            match self.admins.get(i) {
+                Some(is) if is.id == was.id && is.changes > was.changes => return true,
+                Some(is)
+                    if is.id == was.id && is.changes == was.changes && is.active >= was.active => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// `who` left on their own. An administrator who does counts it as a
+    /// change of theirs, wherever it is noted, and a group left without any
+    /// has its first member for administrator.
+    pub fn depart(&mut self, who: &IdentityKey) -> bool {
+        let before = self.members.len();
+        self.members.retain(|m| m != who);
+        if let Some(a) = self.admins.iter_mut().find(|a| a.active && a.id == *who) {
+            a.active = false;
+            a.changes += 1;
+        }
+        if self.active().next().is_none()
+            && let Some(first) = self.members.first().copied()
+        {
+            self.set_admin(first, true);
+        }
+        self.members.len() < before
+    }
+
+    /// Whether it changed anything.
+    pub fn set_admin(&mut self, id: IdentityKey, active: bool) -> bool {
+        match self.admins.iter_mut().find(|a| a.id == id) {
+            Some(a) => std::mem::replace(&mut a.active, active) != active,
+            None if active => {
+                self.admins.push(Admin {
+                    id,
+                    changes: 0,
+                    active,
+                });
+                true
+            }
+            None => false,
+        }
     }
 
     /// The state as told to a member who was just removed: enough to learn
@@ -37,6 +164,7 @@ impl GroupState {
     pub fn for_removed(&self) -> Self {
         Self {
             secret: [0; 32],
+            link: None,
             ..self.clone()
         }
     }
@@ -106,15 +234,33 @@ pub enum DirectContent {
     },
     Profile {
         name: String,
+        picture: Option<Arc<Vec<u8>>>,
+    },
+    /// Who we are, for the members of a group who may not know us.
+    Member {
+        group: GroupId,
+        name: String,
+        picture: Option<Arc<Vec<u8>>>,
+        /// We are new there: they are to answer with who they are.
+        hello: bool,
     },
     /// Seconds after which the messages of the conversation now disappear.
     Lifetime(Option<u32>),
     /// Our profile came back from a backup: what we were told since is lost,
     /// and we may lack the keys of groups we share.
     Restored,
-    /// Full group state, only accepted from the group admin.
+    /// Full group state, only accepted from an administrator.
     GroupState(GroupState),
     GroupLeave {
+        group: GroupId,
+    },
+    /// Asks an administrator to let us in, with what the invite link had.
+    Join {
+        group: GroupId,
+        link: [u8; 16],
+    },
+    /// The link is no longer good, or the group is full.
+    JoinRefused {
         group: GroupId,
     },
     SenderKey(SenderKeyDistribution),
@@ -161,23 +307,38 @@ pub fn is_ephemeral(c: &DirectContent) -> bool {
 mod tests {
     use super::*;
 
+    const ANN: IdentityKey = [2; 32];
+    const BOB: IdentityKey = [3; 32];
+    const EVE: IdentityKey = [4; 32];
+
+    fn admin(id: IdentityKey, changes: u64, active: bool) -> Admin {
+        Admin {
+            id,
+            changes,
+            active,
+        }
+    }
+
+    /// A group of the three, with these administrators.
+    fn state(admins: &[Admin]) -> GroupState {
+        GroupState {
+            admins: admins.to_vec(),
+            ..GroupState::new("team".into(), ANN, vec![ANN, BOB, EVE])
+        }
+    }
+
     #[test]
     fn a_removed_member_learns_the_state_but_not_the_secret() {
         let state = GroupState {
-            id: [1; 16],
-            name: "team".into(),
-            admin: [2; 32],
-            members: vec![[2; 32]],
-            channels: vec!["general".into()],
-            secret: [3; 32],
-            lifetime: None,
-            version: 7,
+            link: Some([5; 16]),
+            ..state(&[admin(ANN, 7, true)])
         };
         let told = state.for_removed();
-        assert_eq!(told.secret, [0; 32]);
+        assert_eq!((told.secret, told.link), ([0; 32], None));
         assert_eq!(
             GroupState {
                 secret: state.secret,
+                link: state.link,
                 ..told
             },
             state
@@ -185,20 +346,82 @@ mod tests {
     }
 
     #[test]
-    fn only_the_admin_adds_us_to_a_group() {
-        let state = GroupState {
-            id: [1; 16],
-            name: "team".into(),
-            admin: [2; 32],
-            members: vec![[2; 32], [4; 32]],
-            channels: vec!["general".into()],
-            secret: [3; 32],
-            lifetime: None,
-            version: 1,
+    fn only_an_administrator_adds_us_to_a_group() {
+        let state = state(&[admin(ANN, 1, true), admin(BOB, 1, false)]);
+        assert!(state.invites(&ANN, &EVE));
+        assert!(!state.invites(&EVE, &EVE), "a member");
+        assert!(!state.invites(&BOB, &EVE), "no longer one");
+        assert!(!state.invites(&ANN, &[5; 32]), "not naming us");
+    }
+
+    #[test]
+    fn the_changes_of_the_first_administrators_count_first() {
+        let of = |ann, bob: Option<u64>| {
+            let bob = bob.map(|n| admin(BOB, n, true));
+            state(&[vec![admin(ANN, ann, true)], bob.into_iter().collect()].concat())
         };
-        assert!(state.invites(&[2; 32], &[4; 32]));
-        assert!(!state.invites(&[4; 32], &[4; 32]), "a member");
-        assert!(!state.invites(&[2; 32], &[5; 32]), "not naming us");
-        assert!(!state.invites(&[5; 32], &[5; 32]));
+        let order = [of(1, None), of(1, Some(0)), of(1, Some(9)), of(2, None)];
+        for (i, a) in order.iter().enumerate() {
+            for (j, b) in order.iter().enumerate() {
+                assert_eq!(a.follows(b), i > j, "{i} {j}");
+            }
+        }
+        assert_eq!(
+            (order[2].changes_of(&BOB), order[2].changes_of(&EVE)),
+            (9, 0)
+        );
+    }
+
+    #[test]
+    fn an_administrator_overrules_those_named_after_them() {
+        let s = state(&[
+            admin(ANN, 1, true),
+            admin(EVE, 1, false),
+            admin(BOB, 1, true),
+        ]);
+        assert!(s.overrules(&ANN, &BOB) && !s.overrules(&BOB, &ANN));
+        assert!(s.overrules(&BOB, &EVE) && !s.overrules(&EVE, &BOB));
+        assert!(!s.overrules(&ANN, &ANN));
+        assert_eq!(s.active().collect::<Vec<_>>(), [&ANN, &BOB]);
+    }
+
+    #[test]
+    fn those_named_before_go_only_by_their_own_doing() {
+        let old = state(&[admin(ANN, 4, true), admin(BOB, 1, true)]);
+        let new = |ann: Admin| state(&[ann, admin(BOB, 2, true)]);
+        assert!(new(admin(ANN, 4, true)).respects(&old, &BOB));
+        assert!(new(admin(ANN, 5, false)).respects(&old, &BOB), "she left");
+        assert!(!new(admin(ANN, 4, false)).respects(&old, &BOB));
+        assert!(!new(admin(EVE, 9, true)).respects(&old, &BOB));
+        assert!(!state(&[]).respects(&old, &BOB));
+        assert!(!old.respects(&old, &EVE), "a member");
+        let demoted = state(&[
+            admin(ANN, 5, true),
+            admin(EVE, 1, false),
+            admin(BOB, 2, true),
+        ]);
+        let old = state(&[
+            admin(ANN, 4, true),
+            admin(EVE, 1, true),
+            admin(BOB, 1, true),
+        ]);
+        assert!(demoted.respects(&old, &BOB), "by Ann, before Bob's change");
+        let without = state(&[admin(ANN, 4, false), admin(BOB, 1, true)]);
+        assert!(new(admin(ANN, 4, true)).respects(&without, &BOB), "again");
+        let alone = state(&[admin(ANN, 5, true)]);
+        assert!(alone.respects(&old, &ANN));
+    }
+
+    #[test]
+    fn a_group_always_has_an_administrator() {
+        let mut s = state(&[admin(ANN, 4, true)]);
+        assert!(!s.depart(&[9; 32]) && s.admins == [admin(ANN, 4, true)]);
+        assert!(s.depart(&EVE) && s.members == [ANN, BOB]);
+        assert!(s.depart(&ANN));
+        assert_eq!(s.admins, [admin(ANN, 5, false), admin(BOB, 0, true)]);
+        assert!(s.depart(&BOB) && s.members.is_empty());
+        let mut s = state(&[admin(ANN, 4, true), admin(BOB, 1, true)]);
+        assert!(s.depart(&BOB) && s.admins[1] == admin(BOB, 2, false));
+        assert_eq!(s.active().count(), 1);
     }
 }
