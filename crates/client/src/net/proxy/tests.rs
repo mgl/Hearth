@@ -17,10 +17,10 @@ fn session() -> Login {
     }
 }
 
-fn password(user: &str, password: &str) -> Login {
+fn login(user: &str, secret: &str) -> Login {
     Login::Password(Credentials {
         user: user.into(),
-        password: password.into(),
+        password: secret.into(),
     })
 }
 
@@ -44,7 +44,7 @@ fn takes_http_proxies_for_the_relay() {
     }
     assert_eq!(
         proxy("http://CORP%5CAladdin:open%20s:same@proxy:8080", ""),
-        Some(at("proxy:8080", password("CORP\\Aladdin", "open s:same")))
+        Some(at("proxy:8080", login("CORP\\Aladdin", "open s:same")))
     );
     for other in ["socks5://proxy:1080", "https://proxy:443"] {
         assert_eq!(proxy(other, ""), None, "{other}");
@@ -54,6 +54,20 @@ fn takes_http_proxies_for_the_relay() {
     assert!(proxy("http://proxy:3128", "ample").is_some());
     assert!(exempts("other,example", RELAY));
     assert!(!exempts("other", RELAY));
+}
+
+#[test]
+fn the_environment_comes_before_the_system() {
+    let settled =
+        |name: &str, value: &str| settled(|n| (n == name).then(|| value.to_string()), RELAY);
+    for name in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"] {
+        assert!(settled(name, "http://proxy"), "{name}");
+        assert!(!settled(name, ""), "{name}");
+    }
+    assert!(!settled("HTTP_PROXY", "http://proxy"));
+    assert!(settled("NO_PROXY", "example"));
+    assert!(settled("no_proxy", "example"));
+    assert!(!settled("NO_PROXY", "other"));
 }
 
 #[test]
@@ -95,7 +109,7 @@ async fn answering(
 ) -> (Proxy, JoinHandle<Vec<String>>) {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = l.local_addr().unwrap().to_string();
-    let task = tokio::spawn(async move {
+    let run = async move {
         let mut seen = Vec::new();
         let mut s = l.accept().await.unwrap().0;
         for answer in answers {
@@ -119,7 +133,9 @@ async fn answering(
             s.write_all(answer.as_bytes()).await.unwrap();
         }
         seen
-    });
+    };
+    // a client that does not go on must not hang the test
+    let task = tokio::spawn(async { timeout(Duration::from_secs(5), run).await.unwrap() });
     (at(&addr, login), task)
 }
 
@@ -140,14 +156,14 @@ async fn hello(mut s: TcpStream) {
 
 #[tokio::test]
 async fn tunnels_on_a_2xx_and_keeps_what_follows() {
-    let (p, task) = answering(password("u", "p"), &[OPEN]).await;
+    let (p, task) = answering(login("u", "p"), &[OPEN]).await;
     hello(p.tunnel(RELAY).await.unwrap()).await;
     assert_eq!(task.await.unwrap(), [""], "no password unless asked");
 }
 
 #[tokio::test]
 async fn signs_in_with_basic_when_nothing_better_is_offered() {
-    let (p, task) = answering(password("u", "p"), &[BASIC, "", OPEN]).await;
+    let (p, task) = answering(login("u", "p"), &[BASIC, "", OPEN]).await;
     hello(p.tunnel(RELAY).await.unwrap()).await;
     assert_eq!(task.await.unwrap(), ["", "Basic dTpw"]);
 }
@@ -160,7 +176,7 @@ async fn signs_in_with_ntlm_on_one_connection() {
             .challenge("NTLM"),
         Some(ntlm::tests::challenge(&[]))
     );
-    let who = password("CORP\\u", "p");
+    let who = login("CORP\\u", "p");
     let (p, task) = answering(who, &[BOTH, "", CHALLENGE, OPEN]).await;
     hello(p.tunnel(RELAY).await.unwrap()).await;
     let seen = task.await.unwrap();
@@ -176,7 +192,7 @@ async fn signs_in_with_ntlm_on_one_connection() {
 #[tokio::test]
 async fn refused_credentials_are_not_sent_again() {
     let (p, task) = answering(
-        password("u", "wrong"),
+        login("u", "wrong"),
         &[BOTH, "", CHALLENGE, BOTH, "", BASIC, "", OPEN],
     )
     .await;
@@ -185,7 +201,7 @@ async fn refused_credentials_are_not_sent_again() {
     let e = p.tunnel(RELAY).await.unwrap_err().to_string();
     assert!(e.ends_with("refused our credentials recently"), "{e}");
     // others are, and so are these later
-    let other = at(&p.addr, password("u", "right"));
+    let other = at(&p.addr, login("u", "right"));
     hello(other.tunnel(RELAY).await.unwrap()).await;
     let seen = task.await.unwrap();
     assert_eq!(seen.len(), 5);
@@ -194,7 +210,7 @@ async fn refused_credentials_are_not_sent_again() {
 
 #[tokio::test]
 async fn refused_credentials_are_sent_again_later() {
-    let (p, task) = answering(password("u", "p"), &[BASIC, "", OPEN]).await;
+    let (p, task) = answering(login("u", "p"), &[BASIC, "", OPEN]).await;
     let old = Instant::now().checked_sub(REFUSED_FOR).unwrap();
     REFUSED.lock().push((p.clone(), old));
     hello(p.tunnel(RELAY).await.unwrap()).await;
@@ -205,7 +221,7 @@ async fn refused_credentials_are_sent_again_later() {
 #[tokio::test]
 async fn gives_up_on_a_sign_in_without_end() {
     let (p, task) = answering(
-        password("u", "p"),
+        login("u", "p"),
         &[BOTH, "", CHALLENGE, CHALLENGE, CHALLENGE, CHALLENGE, OPEN],
     )
     .await;
@@ -218,20 +234,20 @@ async fn refusals_are_errors() {
     for (login, answers) in [
         (Login::None, &[BASIC][..]),
         (Login::Session, &[BASIC]),
-        (password("a", ""), &["HTTP/1.1 407 No\r\n\r\n"]),
+        (login("a", ""), &["HTTP/1.1 407 No\r\n\r\n"]),
         (
-            password("a", ""),
+            login("a", ""),
             &["HTTP/1.1 407 No\r\nProxy-Authenticate: Digest\r\n\r\n"],
         ),
-        (password("a", ""), &["HTTP/1.1 302 Found\r\n\r\n"]),
-        (password("a", ""), &["HTTP/1.1 2000 Odd\r\n\r\n"]),
-        (password("a", ""), &["HTTP/1.1 99 Odd\r\n\r\n"]),
-        (password("a", ""), &["SSH-2.0 200\r\n\r\n"]),
-        (password("a", ""), &["HTTP/1.1 200 OK\r\n"]),
-        (password("a", ""), &[BASIC, "", "HTTP/1.1 502 No\r\n\r\n"]),
+        (login("a", ""), &["HTTP/1.1 302 Found\r\n\r\n"]),
+        (login("a", ""), &["HTTP/1.1 2000 Odd\r\n\r\n"]),
+        (login("a", ""), &["HTTP/1.1 99 Odd\r\n\r\n"]),
+        (login("a", ""), &["SSH-2.0 200\r\n\r\n"]),
+        (login("a", ""), &["HTTP/1.1 200 OK\r\n"]),
+        (login("a", ""), &[BASIC, "", "HTTP/1.1 502 No\r\n\r\n"]),
         // a challenge whose page has no length, or ends early
         (
-            password("a", ""),
+            login("a", ""),
             &[
                 BOTH,
                 "",
@@ -239,7 +255,7 @@ async fn refusals_are_errors() {
             ],
         ),
         (
-            password("a", ""),
+            login("a", ""),
             &[
                 BOTH,
                 "",

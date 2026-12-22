@@ -89,7 +89,8 @@ impl<'a> Challenge<'a> {
     }
 }
 
-fn respond(who: &Credentials, c: &Challenge, now: u64, nonce: [u8; 8]) -> Result<Vec<u8>> {
+/// The answer at the time `now`, with `ours` as the client's challenge.
+fn respond(who: &Credentials, c: &Challenge, now: u64, ours: [u8; 8]) -> Result<Vec<u8>> {
     let (domain, user) = who.account();
     let key = hmac_md5(
         &Md4::digest(utf16(&who.password)),
@@ -98,7 +99,7 @@ fn respond(who: &Credentials, c: &Challenge, now: u64, nonce: [u8; 8]) -> Result
     let time = c.timestamp();
     let mut blob = vec![1, 1, 0, 0, 0, 0, 0, 0];
     blob.extend(time.unwrap_or(now).to_le_bytes());
-    blob.extend(nonce);
+    blob.extend(ours);
     blob.extend([0; 4]);
     blob.extend(c.target_info);
     blob.extend([0; 4]);
@@ -107,8 +108,8 @@ fn respond(who: &Credentials, c: &Challenge, now: u64, nonce: [u8; 8]) -> Result
     let mut lm = [0; 24];
     // left empty for a server that tells the time
     if time.is_none() {
-        lm[..16].copy_from_slice(&hmac_md5(&key, &[&c.nonce, &nonce]));
-        lm[16..].copy_from_slice(&nonce);
+        lm[..16].copy_from_slice(&hmac_md5(&key, &[&c.nonce, &ours]));
+        lm[16..].copy_from_slice(&ours);
     }
 
     let mut m = message(3);

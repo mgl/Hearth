@@ -134,14 +134,91 @@ fn wide(s: &str) -> Vec<u16> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn answers_a_challenge_as_the_current_user() {
-        let mut s = Session::new("NTLM", "proxy.example").unwrap();
-        assert!(s.next(None).unwrap().starts_with(b"NTLMSSP\0\x01"));
-        let challenge = super::super::ntlm::tests::challenge(&[0; 4]);
-        let m = s.next(Some(&challenge)).unwrap();
-        assert!(m.starts_with(b"NTLMSSP\0\x03"));
+    fn buffer(bytes: &mut [u8]) -> SecBuffer {
+        SecBuffer {
+            cbBuffer: bytes.len() as u32,
+            BufferType: SECBUFFER_TOKEN,
+            pvBuffer: bytes.as_mut_ptr().cast(),
+        }
+    }
 
+    fn one(b: &mut SecBuffer) -> SecBufferDesc {
+        SecBufferDesc {
+            ulVersion: SECBUFFER_VERSION,
+            cBuffers: 1,
+            pBuffers: b,
+        }
+    }
+
+    /// Signs in to Windows itself, in the place of the proxy.
+    fn sign_in(package: &str) {
+        let name = wide(package);
+        let mut credentials = SecHandle::default();
+        let mut expiry = 0;
+        // SAFETY: as in `Session::new`
+        let status = unsafe {
+            AcquireCredentialsHandleW(
+                null(),
+                name.as_ptr(),
+                SECPKG_CRED_INBOUND,
+                null(),
+                null(),
+                None,
+                null(),
+                &mut credentials,
+                &mut expiry,
+            )
+        };
+        assert_eq!(status, 0, "{status:#x}");
+
+        let mut client = Session::new(package, "proxy.example").unwrap();
+        let mut context: Option<SecHandle> = None;
+        let mut challenge: Option<Vec<u8>> = None;
+        for _ in 0..4 {
+            let mut message = client.next(challenge.as_deref()).unwrap();
+            let mut answer = vec![0; 16 * 1024];
+            let (mut input, mut output) = (buffer(&mut message), buffer(&mut answer));
+            let (input, mut output_list) = (one(&mut input), one(&mut output));
+            let mut next = context.unwrap_or_default();
+            let mut attributes = 0;
+            // SAFETY: as in `Session::next`; the answer goes to our buffer
+            let status = unsafe {
+                AcceptSecurityContext(
+                    &credentials,
+                    context.as_ref().map_or(null(), |c| c),
+                    &input,
+                    ASC_REQ_CONNECTION,
+                    SECURITY_NATIVE_DREP,
+                    &mut next,
+                    &mut output_list,
+                    &mut attributes,
+                    &mut expiry,
+                )
+            };
+            context = Some(next);
+            if status == 0 {
+                // SAFETY: both handles came from SSPI and are freed once
+                unsafe {
+                    DeleteSecurityContext(&next);
+                    FreeCredentialsHandle(&credentials);
+                }
+                return;
+            }
+            assert_eq!(status, SEC_I_CONTINUE_NEEDED, "{package}: {status:#x}");
+            answer.truncate(output.cbBuffer as usize);
+            challenge = Some(answer);
+        }
+        panic!("{package}: a sign-in without end");
+    }
+
+    #[test]
+    fn signs_in_as_the_current_user() {
+        sign_in("NTLM");
+        sign_in("Negotiate");
+    }
+
+    #[test]
+    fn refuses_what_is_not_a_challenge() {
         let mut s = Session::new("Negotiate", "proxy.example").unwrap();
         assert!(!s.next(None).unwrap().is_empty());
         assert!(s.next(Some(b"nonsense")).is_err());

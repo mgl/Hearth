@@ -95,9 +95,12 @@ exclude_re = [
     # equivalent: no two clock readings are exactly an interval apart
     "replace < with <= in Progress::report",
     "replace > with >= in Backoff::wait",
+    "replace < with <= in Proxy::tunnel",
     "replace > with >= in Engine::(maintenance|direct)",
     # saves are asynchronous in the browser only
     "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
+    # signing in as the Windows user, not compiled elsewhere
+    "delete match arm (Login|\\(Signer)::Session.* in (Proxy|Method)::",
     # updates: the addresses of the real releases, looked up only by a build
     # that has the key, and what replaces the app on Windows and macOS (the
     # latter is tested there)

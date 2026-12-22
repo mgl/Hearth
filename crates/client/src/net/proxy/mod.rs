@@ -27,13 +27,13 @@ const MAX_ROUTES: usize = 4;
 /// The largest answer head, and the largest page sent with a refusal, that
 /// are read.
 const MAX_HEAD: usize = 8192;
-const MAX_BODY: u64 = 256 * 1024;
+const MAX_BODY: u64 = 262_144;
 /// The messages sent to sign in: two for NTLM, sometimes three for Kerberos.
 const MAX_ROUNDS: usize = 4;
 /// How long credentials a proxy refused are not sent to it again. We retry
 /// for as long as the network is down, and a few wrong passwords in a row
 /// lock an account in most companies.
-const REFUSED_FOR: Duration = Duration::from_secs(15 * 60);
+const REFUSED_FOR: Duration = Duration::from_secs(900);
 
 /// The proxies that refused our credentials, and when.
 static REFUSED: Mutex<Vec<(Proxy, Instant)>> = Mutex::new(Vec::new());
@@ -67,12 +67,7 @@ impl Route {
     /// system's proxy (Windows, macOS). `NO_PROXY` and the system's
     /// exceptions exempt the relay.
     pub async fn find(server: &str) -> Vec<Self> {
-        let var = |names: [&str; 2]| names.into_iter().find_map(|n| std::env::var(n).ok());
-        let named = [["HTTPS_PROXY", "https_proxy"], ["ALL_PROXY", "all_proxy"]]
-            .into_iter()
-            .any(|v| var(v).is_some_and(|v| !v.is_empty()));
-        let exempt = var(["NO_PROXY", "no_proxy"]).is_some_and(|no| exempts(&no, server));
-        let found = if named || exempt {
+        let found = if settled(|n| std::env::var(n).ok(), server) {
             system::Found::default()
         } else {
             let find = system::find(format!("https://{server}/"));
@@ -106,6 +101,15 @@ impl Route {
         }
         Proxy::at(&s.parse().ok()?).map(Self::Proxy)
     }
+}
+
+/// Whether the environment (`var`) alone decides for `server`.
+fn settled(var: impl Fn(&str) -> Option<String>, server: &str) -> bool {
+    let first = |names: [&str; 2]| names.into_iter().find_map(&var);
+    [["HTTPS_PROXY", "https_proxy"], ["ALL_PROXY", "all_proxy"]]
+        .into_iter()
+        .any(|names| first(names).is_some_and(|v| !v.is_empty()))
+        || first(["NO_PROXY", "no_proxy"]).is_some_and(|no| exempts(&no, server))
 }
 
 /// Whether the `NO_PROXY` value `no` exempts `server`.
