@@ -26,7 +26,10 @@ Download the file for your system from the
   choose *Open*.
 - **Linux** needs Wayland, Vulkan, and PipeWire or ALSA.
 
-To update, install the new version over the old one. Uninstalling keeps your
+The app looks for a new version once a day, and tells you. On Windows and
+macOS, it installs it when you ask; on Linux, download the new package. It
+accepts only files signed by the project. Looking for updates shows your IP
+address to GitHub: you can turn it off in the settings. Uninstalling keeps your
 profile (`HEARTH_DATA` below).
 
 The first time it starts, it asks for your name and the address of a relay
