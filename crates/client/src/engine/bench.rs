@@ -21,7 +21,7 @@ impl Bench {
         let (net, out) = Net::fake();
         let (anon, anon_out) = Net::fake();
         let (net, anon) = (Arc::new(net), Arc::new(anon));
-        let media = MediaShared::new(net.clone());
+        let media = MediaShared::new(anon.clone());
         let (events_tx, events) = async_channel::unbounded();
         let (internal, _) = mpsc::unbounded_channel();
         Self {

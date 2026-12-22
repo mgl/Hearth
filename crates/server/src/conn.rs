@@ -644,13 +644,21 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     shared.store.lock().ack(&me, &ids);
                 }
             }
-            (ClientMsg::JoinRoom { room: id }, Some(me)) => {
+            (
+                ClientMsg::JoinRoom {
+                    room: id,
+                    member,
+                    seat,
+                },
+                None,
+            ) => {
                 if let Some(old) = room.lock().take() {
                     shared.rooms.leave(&old, conn_id);
                 }
                 let member = Member {
                     conn_id,
-                    identity: me,
+                    id: member,
+                    seat,
                     conn: conn.clone(),
                     tx: tx.clone(),
                     pace: Default::default(),
@@ -667,12 +675,12 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     )?,
                 }
             }
-            (ClientMsg::LeaveRoom, Some(_)) => {
+            (ClientMsg::LeaveRoom, None) => {
                 if let Some(old) = room.lock().take() {
                     shared.rooms.leave(&old, conn_id);
                 }
             }
-            (ClientMsg::DownlinkBudget { bps }, Some(_)) => {
+            (ClientMsg::DownlinkBudget { bps }, None) => {
                 if let Some(r) = room.lock().clone() {
                     r.set_downlink(conn_id, bps);
                 }

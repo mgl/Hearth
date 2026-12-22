@@ -397,12 +397,12 @@ impl Call {
         })
         .await;
         a.send(Command::StartCall(b.me));
-        let room = wait(&b, "incoming call", |e| match e {
-            Event::IncomingCall { room, .. } => Some(*room),
+        let call = wait(&b, "incoming call", |e| match e {
+            Event::IncomingCall { call, .. } => Some(*call),
             _ => None,
         })
         .await;
-        b.send(Command::AcceptCall(room));
+        b.send(Command::AcceptCall(call));
         for (h, peer) in [(&a, b.me), (&b, a.me)] {
             wait(h, "call", |e| match e {
                 Event::Call(Some(c)) if c.participants.contains(&peer) => Some(()),

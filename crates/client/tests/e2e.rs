@@ -211,12 +211,12 @@ async fn full_scenario() {
 
     // ---- 1:1 call with E2E media
     a.h.send(Command::StartCall(b.h.me));
-    let room = wait(&b, "incoming call", |e| match e {
-        Event::IncomingCall { room, from } if *from == a.h.me => Some(*room),
+    let call = wait(&b, "incoming call", |e| match e {
+        Event::IncomingCall { call, from } if *from == a.h.me => Some(*call),
         _ => None,
     })
     .await;
-    b.h.send(Command::AcceptCall(room));
+    b.h.send(Command::AcceptCall(call));
     let call = wait(&a, "call active", |e| match e {
         Event::Call(Some(cv)) if cv.participants.contains(&b.h.me) => Some(cv.clone()),
         _ => None,
@@ -288,7 +288,7 @@ async fn full_scenario() {
     ] {
         let room = wait(p, "voice keys", |e| match e {
             Event::Call(Some(cv)) if others.iter().all(|o| cv.participants.contains(o)) => {
-                Some(cv.room)
+                Some(cv.id)
             }
             _ => None,
         })
@@ -315,8 +315,8 @@ async fn full_scenario() {
     let mut new_room = None;
     for (p, other) in [(&a, b.h.me), (&b, a.h.me)] {
         let room = wait(p, "new voice room", |e| match e {
-            Event::Call(Some(cv)) if Some(cv.room) != voice_room && cv.participants == [other] => {
-                Some(cv.room)
+            Event::Call(Some(cv)) if Some(cv.id) != voice_room && cv.participants == [other] => {
+                Some(cv.id)
             }
             _ => None,
         })

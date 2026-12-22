@@ -1,5 +1,5 @@
 //! Anonymous connections: they send, fetch bundles, upload and download blobs
-//! without an identity, and may do nothing that would act as one. A
+//! and call without an identity, and may do nothing that would act as one. A
 //! signed-in connection may do none of those.
 
 mod common;
@@ -174,9 +174,6 @@ async fn an_anonymous_connection_cannot_act_as_an_identity() {
         },
         ClientMsg::UploadOneTime { keys: vec![] },
         ClientMsg::Ack { ids: vec![1] },
-        ClientMsg::JoinRoom { room: [1; 16] },
-        ClientMsg::LeaveRoom,
-        ClientMsg::DownlinkBudget { bps: 1000 },
         ClientMsg::GetTokens {
             req: 1,
             blinded: vec![[0; 32]],
@@ -223,7 +220,7 @@ async fn an_anonymous_connection_cannot_sign_in_later() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_signed_in_connection_cannot_send_fetch_or_transfer_files() {
+async fn a_signed_in_connection_cannot_send_fetch_transfer_files_or_call() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
     let b = Peer::new(server.addr).await.id.public;
@@ -254,6 +251,13 @@ async fn a_signed_in_connection_cannot_send_fetch_or_transfer_files() {
             index: 0,
             data: vec![0; 100],
         },
+        ClientMsg::JoinRoom {
+            room: [1; 16],
+            member: [2; 32],
+            seat: [3; 16],
+        },
+        ClientMsg::LeaveRoom,
+        ClientMsg::DownlinkBudget { bps: 1000 },
     ];
     for m in refused {
         a.send(&m).await;

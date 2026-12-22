@@ -2,7 +2,7 @@
 
 use bytes::Bytes;
 use hearth_proto::rate::{LossMeter, MAX_WIRE, MIN_WIRE};
-use hearth_proto::{IdentityKey, MAX_ROOM_SIZE, RoomId, ServerMsg};
+use hearth_proto::{MAX_ROOM_SIZE, MemberId, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,7 +13,9 @@ use tokio::sync::mpsc;
 
 pub struct Member {
     pub conn_id: u64,
-    pub identity: IdentityKey,
+    pub id: MemberId,
+    /// Who joins with it again replaces this member.
+    pub seat: [u8; 16],
     pub conn: crate::wire::Wire,
     pub tx: mpsc::Sender<ServerMsg>,
     pub pace: Pace,
@@ -229,7 +231,7 @@ impl Room {
 
     fn broadcast_peers(&self) {
         let members = self.members.read();
-        let peers: Vec<IdentityKey> = members.iter().map(|m| m.identity).collect();
+        let peers: Vec<MemberId> = members.iter().map(|m| m.id).collect();
         for m in members.iter() {
             let _ = m.tx.try_send(ServerMsg::RoomPeers {
                 room: self.id,
@@ -273,7 +275,7 @@ impl Rooms {
                 })
                 .clone();
             let mut members = room.members.write();
-            members.retain(|m| m.identity != member.identity);
+            members.retain(|m| m.seat != member.seat);
             if members.len() >= MAX_ROOM_SIZE {
                 return None;
             }
@@ -326,7 +328,8 @@ mod tests {
         let (tx, rx) = mpsc::channel(64);
         let m = Member {
             conn_id,
-            identity: [conn_id as u8; 32],
+            id: [conn_id as u8; 32],
+            seat: [conn_id as u8; 16],
             conn: crate::wire::Wire::Tcp(relay_end),
             tx,
             pace: Pace::default(),
@@ -615,9 +618,9 @@ mod tests {
         }
         let (extra, _p, _rx) = member(100);
         assert!(rooms.join([1; 16], extra).is_none());
-        // the same identity on a new connection takes its old place
+        // the same seat on a new connection: its old place
         let (mut again, _p2, _rx2) = member(200);
-        again.identity = [1; 32];
+        again.seat = [1; 16];
         let r = rooms.join([1; 16], again).unwrap();
         assert_eq!(rooms.counts(), (1, MAX_ROOM_SIZE));
         assert!(r.members.read().iter().any(|m| m.conn_id == 200));

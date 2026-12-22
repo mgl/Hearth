@@ -28,13 +28,15 @@ use serde_big_array::BigArray;
 pub type IdentityKey = [u8; 32];
 /// Opaque, random call room identifier (unguessable, chosen by clients).
 pub type RoomId = [u8; 16];
+/// A member of a room, as the relay knows it.
+pub type MemberId = [u8; 32];
 /// An attachment stored on the relay: random, chosen by the relay. Whoever
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 4: clients send through an anonymous connection
-/// ([`ClientMsg::Anonymous`]), so the relay no longer learns who sends.
-pub const PROTOCOL_VERSION: u16 = 5;
+/// Version 6: calls go over the anonymous connection too
+/// ([`ClientMsg::Anonymous`]), so the relay no longer learns who is in one.
+pub const PROTOCOL_VERSION: u16 = 6;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -158,8 +160,14 @@ pub enum ClientMsg {
     Ack {
         ids: Vec<u64>,
     },
+    /// Enter a call's room as `member`, a name for this call only, which
+    /// tells the other members who we are and the relay nothing. It is
+    /// passed on in [`ServerMsg::RoomPeers`]; `seat` is not: whoever joins
+    /// with it again takes our place, as we do after a lost connection.
     JoinRoom {
         room: RoomId,
+        member: MemberId,
+        seat: [u8; 16],
     },
     LeaveRoom,
     Ping {
@@ -210,10 +218,10 @@ pub enum ClientMsg {
     },
     /// First frame of a connection that stays anonymous: no identity, so
     /// the relay cannot tell who sends what. [`ClientMsg::Send`],
-    /// [`ClientMsg::FetchBundle`], [`ClientMsg::GetTokenKey`] and the blob
-    /// messages go over such a connection only, and it carries nothing else
-    /// but [`ClientMsg::Ping`]: anything on the wrong kind of connection is
-    /// refused with [`ErrorCode::BadRequest`]. Answered by a
+    /// [`ClientMsg::FetchBundle`], [`ClientMsg::GetTokenKey`], the blob
+    /// messages and calls go over such a connection only, and it carries
+    /// nothing else but [`ClientMsg::Ping`]: anything on the wrong kind of
+    /// connection is refused with [`ErrorCode::BadRequest`]. Answered by a
     /// [`ServerMsg::Welcome`] with nothing in it.
     Anonymous {
         version: u16,
@@ -309,7 +317,7 @@ pub enum ServerMsg {
     /// Current members of the room this connection joined (server view, untrusted).
     RoomPeers {
         room: RoomId,
-        peers: Vec<IdentityKey>,
+        peers: Vec<MemberId>,
     },
     Pong {
         t: u64,

@@ -5,20 +5,23 @@
 use crate::identity::IdentityKey;
 use crate::prims::{Aead, hkdf};
 use crate::{CryptoError, Result};
-use hearth_proto::media::{HEADER_LEN, MediaHeader, sender_tag};
+use hearth_proto::media::{HEADER_LEN, MediaHeader};
 use std::collections::HashMap;
 
-fn derive(identity: &IdentityKey, epoch: u32, key: &[u8; 32]) -> Aead {
-    let mut k = [0u8; 32];
+/// The AES key, and the tag that names it in the packets: it changes with the
+/// key, and tells the relay nothing about whose it is.
+fn derive(identity: &IdentityKey, epoch: u32, key: &[u8; 32]) -> ([u8; 8], Aead) {
+    let mut k = [0u8; 40];
     hkdf(
         identity,
         key,
         &[b"hearth-media-v1".as_slice(), &epoch.to_be_bytes()].concat(),
         &mut k,
     );
-    let a = Aead::new(&k);
+    let (tag, aes) = k.split_first_chunk().unwrap();
+    let derived = (*tag, Aead::new(aes.try_into().unwrap()));
     zeroize::Zeroize::zeroize(&mut k);
-    a
+    derived
 }
 
 fn nonce(epoch: u32, counter: u64) -> [u8; 12] {
@@ -37,10 +40,11 @@ pub struct MediaSender {
 
 impl MediaSender {
     pub fn new(me: &IdentityKey, epoch: u32, key: &[u8; 32]) -> Self {
+        let (tag, aead) = derive(me, epoch, key);
         Self {
             epoch,
-            tag: sender_tag(me),
-            aead: derive(me, epoch, key),
+            tag,
+            aead,
             counter: 0,
         }
     }
@@ -125,13 +129,16 @@ pub struct MediaReceiver {
 
 impl MediaReceiver {
     pub fn add_key(&mut self, sender: IdentityKey, epoch: u32, key: &[u8; 32]) {
-        let tag = sender_tag(&sender);
+        let (tag, aead) = derive(&sender, epoch, key);
         // keep the two most recent epochs for a smooth key transition
-        self.keys
-            .retain(|(t, e), k| *t != tag || (k.identity == sender && e.wrapping_add(1) >= epoch));
+        self.keys.retain(|(t, e), k| {
+            k.identity != sender
+                || (*t, *e) == (tag, epoch)
+                || (*e != epoch && e.wrapping_add(1) >= epoch)
+        });
         self.keys.entry((tag, epoch)).or_insert_with(|| RecvKey {
             identity: sender,
-            aead: derive(&sender, epoch, key),
+            aead,
             window: ReplayWindow::default(),
         });
     }
@@ -167,6 +174,24 @@ impl MediaReceiver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_key_leaves_those_of_others_and_what_was_received() {
+        let mut rx = MediaReceiver::default();
+        let mut packets = Vec::new();
+        for _ in 0..2 {
+            let (member, key) = (crate::prims::random(), crate::prims::random());
+            let mut packet = Vec::new();
+            MediaSender::new(&member, 1, &key).seal(b"voice", &mut packet);
+            rx.add_key(member, 1, &key);
+            packets.push((member, key, packet));
+        }
+        for (member, key, packet) in packets {
+            assert_eq!(rx.open(&packet).unwrap().sender, member);
+            rx.add_key(member, 1, &key);
+            assert!(rx.open(&packet).is_err(), "replay, its key given twice");
+        }
+    }
 
     #[test]
     fn media_roundtrip_replay_and_rekey() {

@@ -4,9 +4,9 @@
 //! `DirectMessage` sealed to its recipient, or a `GroupMessage` sealed under
 //! its group's key. Nothing tells the relay which of the two it is.
 
-use crate::api::MsgId;
+use crate::api::{CallId, MsgId};
 use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
-use hearth_proto::{BlobId, IdentityKey, RoomId};
+use hearth_proto::{BlobId, IdentityKey};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,7 +17,7 @@ pub struct GroupState {
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
     /// Shared secret of the members: the key of the group's envelopes and of
-    /// its voice room id, so the relay can link neither to the group.
+    /// its calls, so the relay can link neither to the group.
     pub secret: [u8; 32],
     /// Monotonic version; updates with a lower or equal version are ignored.
     pub version: u64,
@@ -73,16 +73,16 @@ pub enum DirectContent {
     },
     SenderKey(SenderKeyDistribution),
     CallInvite {
-        room: RoomId,
+        call: CallId,
     },
     CallCancel {
-        room: RoomId,
+        call: CallId,
     },
     CallDecline {
-        room: RoomId,
+        call: CallId,
     },
     CallKey {
-        room: RoomId,
+        call: CallId,
         epoch: u32,
         key: [u8; 32],
     },

@@ -6,6 +6,7 @@
 
 pub mod api;
 mod audio;
+mod calls;
 mod congestion;
 mod content;
 mod engine;
@@ -34,7 +35,7 @@ pub use api::*;
 pub use hearth_crypto::safety::safety_number;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};
-pub use hearth_proto::{IdentityKey, RoomId};
+pub use hearth_proto::IdentityKey;
 pub use store::Locked;
 
 use anyhow::Result;
@@ -223,7 +224,7 @@ fn assemble(
     if let Some(r) = &st.relay {
         net.set_target(r, Some(identity.clone()));
     }
-    let media = media::MediaShared::new(net.clone());
+    let media = media::MediaShared::new(anon.clone());
     let (events_tx, events_rx) = async_channel::unbounded();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (net_tx, net_rx) = mpsc::unbounded_channel();
@@ -234,10 +235,10 @@ fn assemble(
         let media = media.clone();
         Arc::new(move |d| media.on_datagram(d))
     };
-    net::spawn(net.clone(), net_tx, sink);
-    // the relay forwards media only to signed-in members of a room
-    net::spawn(anon.clone(), anon_tx, Arc::new(|_| {}));
-    rt::spawn(adapt_rate(net.clone(), media.clone(), events_tx.clone()));
+    // calls are anonymous
+    net::spawn(net.clone(), net_tx, Arc::new(|_| {}));
+    net::spawn(anon.clone(), anon_tx, sink);
+    rt::spawn(adapt_rate(anon.clone(), media.clone(), events_tx.clone()));
     let me = identity.public;
     let engine = engine::Engine::new(
         st,

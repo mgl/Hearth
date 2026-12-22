@@ -8,6 +8,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Privacy: the relay no longer learns who is in a call. Clients enter a
+  call's room over their anonymous connection, under a name made for that
+  call that only its members can recognise, and audio packets no longer
+  carry the first bytes of the sender's identity. Protocol version 6.
 - Privacy: the relay no longer learns who uploads a file. Clients upload over
   their anonymous connection and pay with tokens (RFC 9497, as in Privacy
   Pass), which the relay grants to each identity within its daily limit but
