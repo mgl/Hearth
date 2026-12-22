@@ -50,9 +50,19 @@ jobs:
           -p hearth-voice -p hearth-dsp -p hearth-crypto -p hearth-proto --features hearth-proto/tcp
 
   miri:
-    name: Miri
+    name: Miri (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # on the cryptography's pure-Rust backend (backend/mod.rs); its longest
+        # tests are left to Valgrind and the native runs
+        include:
+          - { part: protocol, tests: "-p hearth-proto --lib" }
+          - { part: cryptography, tests: "-p hearth-crypto --lib -- --skip token::" }
+          # half of the total time
+          - { part: tokens, tests: "-p hearth-crypto --lib token::" }
     env:
       # a dated nightly, so that a new Miri does not change results on its own
       MIRI_TOOLCHAIN: nightly-2026-12-21
@@ -68,9 +78,5 @@ jobs:
         with:
           shared-key: miri
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Protocol
-        run: scripts/ci-run.sh cargo "+$MIRI_TOOLCHAIN" miri test --locked -p hearth-proto --lib
-      # on its pure-Rust backend (backend/mod.rs); the longest tests are
-      # left to Valgrind and the native runs
-      - name: Cryptography
-        run: scripts/ci-run.sh cargo "+$MIRI_TOOLCHAIN" miri test --locked -p hearth-crypto --lib
+      - name: Tests under Miri
+        run: scripts/ci-run.sh cargo "+$MIRI_TOOLCHAIN" miri test --locked ${{ matrix.tests }}
