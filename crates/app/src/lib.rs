@@ -4,6 +4,7 @@
 mod app;
 mod assets;
 mod boot;
+mod notify;
 mod theme;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -22,6 +23,8 @@ pub fn init(cx: &mut App) {
         tracing::error!("fonts: {e:#}");
     }
     gpui_component::init(cx);
+    // notifications bear this name; Windows also wants an identifier
+    cx.set_app_identity("app.hearth.Hearth", "Hearth");
     app::bind_keys(cx);
 }
 

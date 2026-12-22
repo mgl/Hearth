@@ -49,6 +49,7 @@ impl Bench {
         self.e.leave_call();
         self.e.ringing.clear();
         self.e.voice.clear();
+        self.e.told.clear();
         self.e.st = State::new(self.e.id.to_secret(), now_millis());
         while self.out.try_recv().is_ok() {}
         while self.anon_out.try_recv().is_ok() {}

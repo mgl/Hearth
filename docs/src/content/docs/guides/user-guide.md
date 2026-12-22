@@ -106,6 +106,23 @@ connect. If you are offline yourself, Hearth says so at the top of the
 conversation and sends your messages when you reconnect; a message that
 could not be sent is marked **Not sent**.
 
+## Notifications
+
+While you look at something else, Hearth shows new messages, requests and
+calls as system notifications. Click one to open the conversation, or
+**Answer** or **Decline** a call right there (where the system shows
+buttons). Messages that come close together make one notification, and they
+get rarer until you read them. The window's title counts what is unread.
+
+- **Mute a conversation**: the bell at its top right. Its messages are still
+  counted next to its name, and its calls still ring.
+- **Do not disturb**: the bell at the bottom of the sidebar. No
+  notifications, and calls do not ring; they still show in the window.
+- **Hide what messages say**: turn off **Settings → Show messages**.
+
+In the browser, Hearth asks for the permission to show notifications when you
+send your first message, and shows them while its tab is open.
+
 ## Files and images
 
 Click the paperclip left of the composer, or drop files on the conversation
@@ -140,7 +157,7 @@ one.
 ## Calls
 
 **Call a contact**: click the phone icon at the top right of the
-conversation. They see **Incoming call** and can answer or decline.
+conversation. It rings on their side, and they can answer or decline.
 
 **Voice rooms**: each group has one. Click **Join voice** to enter it; the
 others in the room hear you at once, and anyone can join or leave at any
@@ -182,8 +199,9 @@ in person, or over a call where you recognize each other's voice.
 | **Echo cancellation** | removes your speakers' sound from the microphone. Not needed with a headset. |
 | **Noise suppression** | neural denoising: keyboard, fans, street. Turn it off to share music. |
 | **Automatic gain** | keeps your voice at a steady level, near or far from the microphone. |
+| **Show messages** | notifications show what messages say, not only who wrote. |
 
-Changes apply to the call in progress too.
+Changes to the voice settings apply to the call in progress too.
 
 ## Keyboard shortcuts
 

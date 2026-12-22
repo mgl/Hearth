@@ -286,6 +286,13 @@ pub enum Command {
     },
     LeaveGroup(GroupId),
     MarkRead(ConvId),
+    /// Whether a conversation's messages raise no [`Event::Alert`]; they are
+    /// still counted as unread, and its calls still ring.
+    MuteConv {
+        conv: ConvId,
+        muted: bool,
+    },
+    SetAlerts(AlertSettings),
     /// 1:1 call (rings the peer).
     StartCall(IdentityKey),
     AcceptCall(CallId),
@@ -332,6 +339,7 @@ pub struct ContactView {
     /// Added explicitly by the user (vs. someone who messaged us first).
     pub accepted: bool,
     pub unread: u32,
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,6 +352,7 @@ pub struct GroupView {
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
     pub unread: u32,
+    pub muted: bool,
     /// Members currently in the group's voice channel (as announced, E2E).
     pub voice: Vec<IdentityKey>,
 }
@@ -512,6 +521,35 @@ impl VoiceSettings {
     }
 }
 
+/// How the user is told of what happens while they look elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertSettings {
+    /// No alert, and calls do not ring.
+    pub do_not_disturb: bool,
+    /// Alerts show the text of messages.
+    pub preview: bool,
+}
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        Self {
+            do_not_disturb: false,
+            preview: true,
+        }
+    }
+}
+
+/// Something to tell a user who is not looking at the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alert {
+    pub conv: ConvId,
+    /// Where the message is, in a group.
+    pub channel: Option<String>,
+    /// Who, and in which group.
+    pub title: String,
+    pub body: String,
+}
+
 /// A sound device. `id` is stable across restarts where the platform allows
 /// (cpal device id on the desktop, `deviceId` in the browser); `name` is shown
 /// to the user and also used to find the device again if its id changed.
@@ -536,6 +574,7 @@ pub struct Snapshot {
     pub relay: Option<Relay>,
     pub voice: VoiceSettings,
     pub devices: DeviceChoice,
+    pub alerts: AlertSettings,
     /// Whether a passphrase protects the profile.
     pub passphrase: bool,
     pub contacts: Vec<ContactView>,
@@ -576,6 +615,10 @@ pub enum Event {
     Group(GroupView),
     GroupRemoved(GroupId),
     Message(MessageView),
+    /// A message or a request worth a notification: none for a muted
+    /// conversation, and one at a time for each.
+    Alert(Alert),
+    AlertSettings(AlertSettings),
     MessageStatus {
         conv: ConvId,
         id: MsgId,

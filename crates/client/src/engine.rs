@@ -29,6 +29,9 @@ use tokio::sync::mpsc;
 #[cfg(any(test, fuzzing))]
 pub mod bench;
 
+mod alerts;
+use alerts::{Ring, Told};
+
 const MAX_BODY: usize = 8000;
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
@@ -137,6 +140,8 @@ pub struct Engine {
     files: MemoryCache,
     files_dir: Option<std::path::PathBuf>,
     notes: Notes,
+    /// Alerts given lately, by conversation; those of strangers share one.
+    told: HashMap<Option<ConvId>, Told>,
 }
 
 /// Voice messages being recorded or played.
@@ -153,6 +158,17 @@ struct Notes {
     playing: Option<(ConvId, MsgId)>,
     /// Waiting for this message's file to start playing.
     fetching: Option<(ConvId, MsgId)>,
+    ring: Ring,
+}
+
+impl Notes {
+    /// No voice message is being recorded or played.
+    fn idle(&self) -> bool {
+        self.recording.is_none()
+            && self.finishing.is_none()
+            && self.playing.is_none()
+            && self.fetching.is_none()
+    }
 }
 
 fn clean(s: &str, max: usize, multiline: bool) -> String {
@@ -228,6 +244,7 @@ impl Engine {
             files: MemoryCache::default(),
             files_dir,
             notes: Notes::default(),
+            told: HashMap::new(),
         }
     }
 
@@ -280,6 +297,8 @@ impl Engine {
                 Some(i) = internal_rx.recv() => self.internal(i),
                 _ = flush.tick() => {
                     self.notes_progress();
+                    self.ring();
+                    self.alert_more();
                     self.flush();
                 }
                 _ = maint.tick() => self.maintenance(now_millis()),
@@ -311,6 +330,7 @@ impl Engine {
             announced_name: c.announced.clone(),
             accepted: c.accepted,
             unread: c.unread,
+            muted: c.muted,
         })
     }
 
@@ -324,6 +344,7 @@ impl Engine {
             members: gr.state.members.clone(),
             channels: gr.state.channels.clone(),
             unread: gr.unread,
+            muted: gr.muted,
             voice: self
                 .voice
                 .get(g)
@@ -339,6 +360,7 @@ impl Engine {
             relay: self.st.relay.clone(),
             voice: self.st.voice,
             devices: self.st.devices.clone(),
+            alerts: self.st.alerts,
             passphrase: self.storage.sealer.has_passphrase(),
             contacts: self
                 .st
@@ -952,11 +974,7 @@ impl Engine {
 
     /// Close the devices opened for voice messages once nothing uses them.
     fn release_note_audio(&mut self) {
-        if self.notes.recording.is_none()
-            && self.notes.finishing.is_none()
-            && self.notes.playing.is_none()
-            && self.notes.fetching.is_none()
-        {
+        if self.notes.idle() && self.notes.ring != Ring::On {
             self.notes.audio = None;
         }
     }
@@ -1058,6 +1076,20 @@ impl Engine {
         }
     }
 
+    /// What plays voice messages, if open.
+    fn note_player(&self) -> Option<&AudioEngine> {
+        match &self.call {
+            Some(c) => c.audio.as_ref(),
+            None => self.notes.audio.as_ref(),
+        }
+    }
+
+    fn stop_playing(&self) {
+        if let Some(a) = self.note_player() {
+            a.stop_playing();
+        }
+    }
+
     fn stop_voice(&mut self) {
         // both taken: `or` evaluates its argument
         let was = self
@@ -1066,12 +1098,7 @@ impl Engine {
             .take()
             .or(self.notes.fetching.take())
             .is_some();
-        if let Some(a) = self.call.as_ref().and_then(|c| c.audio.as_ref()) {
-            a.stop_playing();
-        }
-        if let Some(a) = &self.notes.audio {
-            a.stop_playing();
-        }
+        self.stop_playing();
         if was {
             self.emit(Event::Playing(None));
         }
@@ -1099,11 +1126,7 @@ impl Engine {
             }
         }
         if let Some((conv, id)) = self.notes.playing {
-            let audio = match &self.call {
-                Some(c) => c.audio.as_ref(),
-                None => self.notes.audio.as_ref(),
-            };
-            match audio.and_then(|a| a.playing()) {
+            match self.note_player().and_then(|a| a.playing()) {
                 Some((ms, total_ms)) => self.emit(Event::Playing(Some(PlayingView {
                     conv,
                     id,
@@ -1233,6 +1256,7 @@ impl Engine {
             announced: None,
             accepted,
             unread: 0,
+            muted: false,
             profile_sent: false,
         });
         c.accepted |= accepted;
@@ -1244,6 +1268,7 @@ impl Engine {
 
     fn remove_contact(&mut self, id: IdentityKey) {
         self.st.contacts.remove(&id);
+        self.told.remove(&Some(ConvId::Direct(id)));
         self.st.forget(&ConvId::Direct(id));
         self.st.pending_plain.remove(&id);
         self.dirty = true;
@@ -1471,22 +1496,27 @@ impl Engine {
             }
             Command::Block(id) => self.block(id),
             Command::Unblock(id) => self.unblock(&id),
-            Command::MarkRead(conv) => match conv {
-                ConvId::Direct(p) => {
-                    if let Some(c) = self.st.contacts.get_mut(&p).filter(|c| c.unread > 0) {
-                        c.unread = 0;
-                        self.dirty = true;
-                        self.emit_contact(&p);
+            Command::MuteConv { conv, muted } => self.mute_conv(conv, muted),
+            Command::SetAlerts(a) => self.set_alerts(a),
+            Command::MarkRead(conv) => {
+                self.told.remove(&Some(conv));
+                match conv {
+                    ConvId::Direct(p) => {
+                        if let Some(c) = self.st.contacts.get_mut(&p).filter(|c| c.unread > 0) {
+                            c.unread = 0;
+                            self.dirty = true;
+                            self.emit_contact(&p);
+                        }
+                    }
+                    ConvId::Group(g) => {
+                        if let Some(gr) = self.st.groups.get_mut(&g).filter(|g| g.unread > 0) {
+                            gr.unread = 0;
+                            self.dirty = true;
+                            self.emit_group(&g);
+                        }
                     }
                 }
-                ConvId::Group(g) => {
-                    if let Some(gr) = self.st.groups.get_mut(&g).filter(|g| g.unread > 0) {
-                        gr.unread = 0;
-                        self.dirty = true;
-                        self.emit_group(&g);
-                    }
-                }
-            },
+            }
             Command::SendText {
                 conv,
                 channel,
@@ -1802,6 +1832,7 @@ impl Engine {
 
     fn drop_group(&mut self, g: &GroupId) {
         self.st.groups.remove(g);
+        self.told.remove(&Some(ConvId::Group(*g)));
         self.st.own_keys.remove(g);
         self.st.group_keys.remove_group(g);
         self.st.forget(&ConvId::Group(*g));
@@ -2078,6 +2109,7 @@ impl Engine {
                     attachment,
                 };
                 self.st.push_history(view.clone());
+                self.alert_message(&view);
                 self.emit(Event::Message(view));
                 self.emit_group(&g);
             }
@@ -2175,6 +2207,7 @@ impl Engine {
                 }
                 self.ringing.insert(call, (from, Instant::now()));
                 self.emit(Event::IncomingCall { call, from });
+                self.ring();
             }
             DirectContent::CallCancel { call } => {
                 if self.ringing.get(&call).is_some_and(|(f, _)| *f == from) {
@@ -2256,6 +2289,7 @@ impl Engine {
             attachment,
         };
         self.st.push_history(view.clone());
+        self.alert_message(&view);
         self.emit(Event::Message(view));
         self.emit_contact(&from);
     }
@@ -2317,6 +2351,7 @@ impl Engine {
                 }
                 let accepted = self.st.trusts(&from);
                 self.st.groups.insert(g, Group::new(state, accepted));
+                self.alert_invitation(&from, &g);
             }
         }
         self.dirty = true;
