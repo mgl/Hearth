@@ -1,0 +1,75 @@
+[package]
+name = "hearth-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# its own workspace: the targets need nightly and the sanitizers, which the
+# other crates do not
+[workspace]
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+hearth-client = { path = "../crates/client", default-features = false }
+hearth-crypto = { path = "../crates/crypto" }
+hearth-proto = { path = "../crates/proto" }
+hearth-voice = { path = "../crates/voice" }
+libfuzzer-sys = "0.4"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+debug = "line-tables-only"
+
+[[bin]]
+name = "wire"
+path = "targets/wire.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "envelope"
+path = "targets/envelope.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "session"
+path = "targets/session.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "group"
+path = "targets/group.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "note"
+path = "targets/note.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "mixer"
+path = "targets/mixer.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "invite"
+path = "targets/invite.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "file"
+path = "targets/file.rs"
+test = false
+doc = false

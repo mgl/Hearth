@@ -1,11 +1,12 @@
 ---
 title: Testing
-description: Every test suite, the benchmarks and mutation testing.
+description: Every test suite, the benchmarks, fuzzing and mutation testing.
 ---
 
 Every push and pull request runs the whole suite on Linux, Windows and macOS
 ([ci.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/ci.yml)). Mutation testing runs on pull
-requests and weekly ([mutants.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/mutants.yml)), and
+requests and weekly ([mutants.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/mutants.yml)), as does fuzzing
+([fuzz.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/fuzz.yml)), and
 Valgrind and Miri on changes to the crates
 ([memory.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/memory.yml)).
 
@@ -17,6 +18,7 @@ Valgrind and Miri on changes to the crates
 | Relay | Admission, the control protocol's checks and limits, as a client sees them | `crates/server/tests/` |
 | Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
 | Memory | Invalid accesses, uninitialised reads, leaks across C (Valgrind); undefined behaviour (Miri) | `memory.yml` |
+| Fuzzing | Everything that reads bytes from the network or from a peer | `scripts/fuzz.sh` |
 | Regression | Wire format goldens, cryptographic known answers | `crates/proto/tests/`, `crates/crypto/tests/` |
 | Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates, compared with `main` |
 | Coverage | Lines, functions and regions per crate | `perf/coverage.json` floors |
@@ -131,6 +133,43 @@ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="valgrind -q --error-exitcode=99 --
 rustup toolchain install nightly-2026-12-21 --component miri,rust-src
 MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-12-21 miri test -p hearth-proto -p hearth-crypto --lib
 ```
+
+## Fuzzing
+
+[cargo-fuzz](https://rust-fuzz.github.io/book/cargo-fuzz.html) feeds the code
+inputs it generates, and keeps those that reach new branches. Hearth, libopus
+and aws-lc are built with AddressSanitizer, so a memory error fails a target
+like a panic does.
+
+| Target | Input | What must hold |
+|---|---|---|
+| `wire` | Control messages, media headers, TCP records | A message that decodes is encoded and decoded the same; records do not depend on how the stream was cut |
+| `envelope` | Sealed envelopes and what is inside | Nothing forged opens |
+| `session` | Two peers whose messages are reordered, repeated, dropped and altered | Each message is read at most once, as written; an untouched one is never lost |
+| `group` | The same for a group, while its sender keys change | Each message is read at most once, as written |
+| `note` | Voice message files | At most ten minutes of audio |
+| `mixer` | Voice packets lost, reordered and altered | The output stays within range |
+| `invite` | Invite links | A link that is understood makes a link that says the same |
+| `file` | File announcements and first bytes | Names have no path or control character, and cleaning a name again changes nothing |
+
+```bash
+cargo install cargo-fuzz --locked
+rustup toolchain install nightly-2026-12-21 --profile minimal
+scripts/fuzz.sh             # every target, a minute each
+scripts/fuzz.sh 600 session # one target, ten minutes
+```
+
+It needs clang and Linux on x86-64. CI runs each target for a minute on pull
+requests, and half an hour every week. An input that fails is written to
+`fuzz/artifacts`, and in CI attached to the run. To see it fail again, give it
+to the target:
+
+```bash
+fuzz/target/x86_64-unknown-linux-gnu/release/note fuzz/artifacts/note/crash-…
+```
+
+Once the bug is fixed, add a unit test, and move the input to
+`fuzz/seeds/<target>`: every run starts from those files.
 
 ## Regression
 

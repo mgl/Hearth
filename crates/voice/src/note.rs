@@ -121,12 +121,6 @@ impl NoteEncoder {
     }
 }
 
-/// Length of a voice message, from its headers.
-pub fn duration_ms(file: &[u8]) -> Result<u32, NoteError> {
-    let note = ogg::read(file)?;
-    Ok(((note.end - u64::from(note.pre_skip)) * 1000 / RATE as u64) as u32)
-}
-
 /// Decode a voice message to 48 kHz mono.
 pub fn decode(file: &[u8]) -> Result<Vec<f32>, NoteError> {
     decode_within(file, MAX_SAMPLES)
@@ -350,7 +344,10 @@ mod ogg {
             let page = data.get(..len).ok_or(bad("truncated"))?;
             let mut zeroed = page.to_vec();
             zeroed[22..26].fill(0);
-            if crc(&zeroed) != u32::from_le_bytes(page[22..26].try_into().unwrap()) {
+            // a fuzzer does not find checksums
+            if !cfg!(fuzzing)
+                && crc(&zeroed) != u32::from_le_bytes(page[22..26].try_into().unwrap())
+            {
                 return Err(bad("corrupt page"));
             }
             if u32::from_le_bytes(page[18..22].try_into().unwrap()) != seq {
@@ -433,7 +430,6 @@ mod tests {
     fn a_voice_message_round_trips() {
         let pcm = voice(3 * RATE as usize + 123);
         let file = record(&pcm);
-        assert_eq!(duration_ms(&file), Ok(3002));
         let out = decode(&file).unwrap();
         assert_eq!(
             out.len(),
@@ -649,7 +645,6 @@ mod tests {
     #[test]
     fn an_empty_recording_is_a_valid_file() {
         let file = NoteEncoder::new().unwrap().finish().unwrap();
-        assert_eq!(duration_ms(&file), Ok(0));
         assert_eq!(decode(&file).unwrap(), Vec::<f32>::new());
     }
 

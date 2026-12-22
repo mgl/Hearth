@@ -19,6 +19,13 @@ mod transfer;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
+/// Private functions the fuzz targets call (`fuzz/`).
+#[cfg(fuzzing)]
+pub mod fuzz {
+    pub use crate::content::FileRef;
+    pub use crate::transfer::{accept, clean_name, sniff};
+}
+
 pub use api::*;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};

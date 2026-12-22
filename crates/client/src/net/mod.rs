@@ -267,6 +267,9 @@ pub fn parse_server(s: &str) -> Result<(String, Vec<[u8; 32]>)> {
     if addr.is_empty() {
         anyhow::bail!("empty server address");
     }
+    if addr.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        anyhow::bail!("not a server address: {addr:?}");
+    }
     let mut pins = Vec::new();
     for f in fps.split(',').map(str::trim).filter(|f| !f.is_empty()) {
         let v: Vec<u8> = (0..f.len())

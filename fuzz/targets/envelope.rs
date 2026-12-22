@@ -1,0 +1,54 @@
+//! Bytes a relay, or a peer inside a valid envelope, sends to a client: the
+//! sealed envelopes and the messages they hold.
+#![no_main]
+
+use hearth_crypto::Identity;
+use hearth_crypto::file::FileCipher;
+use hearth_crypto::media::MediaReceiver;
+use hearth_crypto::prims::random;
+use hearth_crypto::seal::{GroupSeal, open_direct};
+use hearth_crypto::sender_key::{GroupKeyStore, GroupMessage, SenderKeyDistribution};
+use hearth_crypto::session::{DirectMessage, SessionStore};
+use hearth_crypto::x3dh::{PrekeyStore, initiate};
+use hearth_proto::{PrekeyBundle, decode};
+use libfuzzer_sys::fuzz_target;
+use std::sync::LazyLock;
+
+/// The client, and a key it shares with someone.
+static ME: LazyLock<(Identity, PrekeyStore, [u8; 32])> =
+    LazyLock::new(|| (Identity::generate(), PrekeyStore::new(0), random()));
+
+fuzz_target!(|data: &[u8]| {
+    let (me, prekeys, key) = &*ME;
+    assert!(open_direct(me, data).is_err(), "nobody sealed this");
+    assert!(GroupSeal::new(key).open(data).is_err());
+    assert!(
+        FileCipher::new(key, data.len() as u64)
+            .open(0, data)
+            .is_err()
+    );
+
+    if let Ok(m) = decode::<DirectMessage>(data) {
+        let from = m.prekey.as_ref().map_or(me.public, |h| h.identity);
+        let opened = SessionStore::default().decrypt(me, &mut prekeys.clone(), &from, &m);
+        assert!(opened.is_err());
+    }
+    if let Ok(bundle) = decode::<PrekeyBundle>(data) {
+        assert!(initiate(me, &bundle).is_err(), "a forged signature");
+    }
+
+    // a peer chooses its own sender key, down to an invalid signing key
+    const KEY: usize = 88;
+    if let Some((key, rest)) = data.split_at_checked(KEY)
+        && let Ok(key) = decode::<SenderKeyDistribution>(key)
+        && let Ok(m) = decode::<GroupMessage>(rest)
+    {
+        let mut keys = GroupKeyStore::default();
+        keys.add(m.sender, &key);
+        let _ = keys.decrypt(&m);
+    }
+
+    let mut media = MediaReceiver::default();
+    media.add_key(me.public, 0, key);
+    assert!(media.open(data).is_err());
+});

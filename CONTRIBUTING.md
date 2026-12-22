@@ -70,6 +70,8 @@ Also run what matches your change:
   [docs/testing.md](https://mgl.github.io/hearth/reference/testing/#performance).
 - **New logic**: run `cargo mutants --in-diff <(git diff main)`. No mutant of
   the new code should survive.
+- **Anything that reads bytes from the network or from a peer**: run
+  `scripts/fuzz.sh`, and add a target for a new parser.
 - **Browser**: run `scripts/build-web.sh --dev && scripts/web-e2e.sh`.
 - **Documentation**: run `pnpm install && pnpm build` in `docs/` (see
   [Build from source](https://mgl.github.io/hearth/guides/build/#this-documentation)).

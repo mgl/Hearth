@@ -101,11 +101,11 @@ pub fn clean_name(name: &str) -> String {
         .chars()
         .filter(|c| !c.is_control() && !is_bidi_control(*c))
         .take(120)
-        .collect::<String>()
-        .trim()
-        .trim_start_matches('.')
-        .to_string();
-    if n.is_empty() { "file".into() } else { n }
+        .collect();
+    let n = n
+        .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
+        .trim_end();
+    if n.is_empty() { "file" } else { n }.into()
 }
 
 /// The attachment of a received message, or `None` when it is unusable.
@@ -655,6 +655,7 @@ mod tests {
         assert_eq!(clean_name("C:\\Users\\a\\photo.jpg"), "photo.jpg");
         assert_eq!(clean_name("a\u{0}b\nc.txt"), "abc.txt");
         assert_eq!(clean_name(".hidden"), "hidden");
+        assert_eq!(clean_name(" . .hidden "), "hidden");
         assert_eq!(clean_name("cod\u{202e}gpj.exe"), "codgpj.exe");
         assert_eq!(clean_name("///"), "file");
         assert_eq!(clean_name(&"x".repeat(500)).len(), 120);

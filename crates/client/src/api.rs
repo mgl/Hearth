@@ -672,6 +672,8 @@ mod tests {
     fn a_broken_invite_is_refused() {
         let id = hearth_crypto::identity_to_string(&hearth_crypto::Identity::generate().public);
         for bad in [
+            format!("hearth://add/{id}?relay=host:1%0D/%0D"),
+            format!("hearth://add/{id}?relay=my%20host:1"),
             String::new(),
             "hearth://add/".into(),
             "hearth://add/notanid".into(),
