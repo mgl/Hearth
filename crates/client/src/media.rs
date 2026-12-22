@@ -8,6 +8,7 @@ use bytes::Bytes;
 use hearth_crypto::media::{MediaReceiver, MediaSender};
 use hearth_proto::IdentityKey;
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 
@@ -69,6 +70,9 @@ pub struct MediaShared {
     pub mic_level: AtomicU32,
     /// [`crate::api::VoiceSettings`] bits, read by the audio threads.
     pub voice: AtomicU8,
+    /// How much louder or quieter to play people, when that changed: the
+    /// mixer takes it.
+    pub gains: Mutex<Option<HashMap<IdentityKey, f32>>>,
     net: Mutex<Option<Arc<Net>>>,
 }
 

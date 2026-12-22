@@ -10,6 +10,9 @@ pub type MsgId = [u8; 16];
 /// Largest file that can be sent.
 pub const MAX_FILE: u64 = hearth_crypto::file::MAX_FILE;
 
+/// The loudest someone can be made in calls, in percent.
+pub const MAX_VOLUME: u8 = 200;
+
 /// Messages of each conversation in a [`Snapshot`].
 pub const SNAPSHOT_HISTORY: usize = 500;
 
@@ -333,6 +336,12 @@ pub enum Command {
     LeaveCall,
     SetMuted(bool),
     SetDeafened(bool),
+    /// How loud someone is in calls, up to [`MAX_VOLUME`]: 100 as they are
+    /// sent.
+    SetVolume {
+        id: IdentityKey,
+        percent: u8,
+    },
     /// Microphone processing; applies at once, including to a call in
     /// progress, and is saved with the profile.
     SetVoiceSettings(VoiceSettings),
@@ -405,6 +414,25 @@ pub struct MessageView {
     pub edited: bool,
     /// Each reaction and who had it, oldest first.
     pub reactions: Vec<(String, Vec<IdentityKey>)>,
+    /// Not a message but a call, and how it went.
+    pub call: Option<CallEnd>,
+}
+
+impl MessageView {
+    /// Whether it counts as unread until seen.
+    pub fn is_news(&self) -> bool {
+        !self.outgoing && matches!(self.call, None | Some(CallEnd::Missed))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallEnd {
+    /// Nobody answered.
+    Missed,
+    Declined,
+    Ended {
+        secs: u32,
+    },
 }
 
 /// A file sent with a message. Its content comes with [`Event::File`], after
@@ -611,6 +639,8 @@ pub struct Snapshot {
     pub voice: VoiceSettings,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
+    /// Those not at 100 % ([`Command::SetVolume`]).
+    pub volumes: Vec<(IdentityKey, u8)>,
     /// Whether a passphrase protects the profile.
     pub passphrase: bool,
     pub contacts: Vec<ContactView>,

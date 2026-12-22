@@ -805,6 +805,9 @@ fn mixer_thread(
     let target_fill = FRAME * 2; // 40 ms queued at the device
     let mut incoming = Vec::new();
     while !stop.load(Ordering::Acquire) {
+        if let Some(gains) = media.gains.lock().take() {
+            mixer.gains = gains;
+        }
         std::mem::swap(&mut incoming, &mut *media.inbox.lock());
         for f in incoming.drain(..) {
             mixer.push(f.sender, f.counter, f.payload);

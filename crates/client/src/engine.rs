@@ -30,6 +30,7 @@ use tokio::sync::mpsc;
 pub mod bench;
 
 mod alerts;
+mod calllog;
 mod messages;
 use alerts::{Ring, Told};
 
@@ -103,8 +104,11 @@ struct Call {
     deafened: bool,
     audio: Option<AudioEngine>,
     audio_error: Option<String>,
+    /// We called.
+    ours: bool,
     started: Instant,
-    peer_seen: bool,
+    /// Since the other one came.
+    talking: Option<Instant>,
 }
 
 pub struct Engine {
@@ -361,6 +365,7 @@ impl Engine {
             voice: self.st.voice,
             devices: self.st.devices.clone(),
             alerts: self.st.alerts,
+            volumes: self.st.volumes.iter().map(|(id, v)| (*id, *v)).collect(),
             passphrase: self.storage.sealer.has_passphrase(),
             contacts: self
                 .st
@@ -474,8 +479,7 @@ impl Engine {
             .map(|(r, _)| *r)
             .collect();
         for call in expired {
-            self.ringing.remove(&call);
-            self.emit(Event::IncomingCallCancelled { call });
+            self.stop_ringing(call, CallEnd::Missed);
         }
         if let Some(c) = &self.call
             && c.phase == CallPhase::Outgoing
@@ -1644,6 +1648,7 @@ impl Engine {
             Command::DeclineCall(call) => {
                 if let Some((from, _)) = self.ringing.remove(&call) {
                     self.send_direct(from, DirectContent::CallDecline { call }, None);
+                    self.log_call(from, &call, now_millis(), false, CallEnd::Declined);
                 }
             }
             Command::JoinVoice(g) => {
@@ -1691,6 +1696,7 @@ impl Engine {
                 }
                 self.emit_call();
             }
+            Command::SetVolume { id, percent } => self.set_volume(id, percent),
             Command::SetVoiceSettings(v) => {
                 if v != self.st.voice {
                     self.st.voice = v;
@@ -1761,6 +1767,7 @@ impl Engine {
             room: calls::room(&id),
             seat: random(),
             conv,
+            ours: phase == CallPhase::Outgoing,
             phase,
             allowed,
             in_room: BTreeSet::new(),
@@ -1771,7 +1778,7 @@ impl Engine {
             audio,
             audio_error,
             started: Instant::now(),
-            peer_seen: false,
+            talking: None,
         });
         self.join_room();
         self.emit_call();
@@ -1790,6 +1797,7 @@ impl Engine {
     }
 
     fn start_audio(&self, mic: bool) -> (Option<AudioEngine>, Option<String>) {
+        self.apply_volumes();
         if !self.audio_enabled {
             return (None, Some("audio disabled".into()));
         }
@@ -1832,8 +1840,17 @@ impl Engine {
         }
         drop(c.audio);
         match c.conv {
-            ConvId::Direct(peer) if !c.peer_seen => {
-                self.send_direct(peer, DirectContent::CallCancel { call: c.id }, None)
+            ConvId::Direct(peer) => {
+                let end = match c.talking {
+                    Some(since) => CallEnd::Ended {
+                        secs: since.elapsed().as_secs() as u32,
+                    },
+                    None => {
+                        self.send_direct(peer, DirectContent::CallCancel { call: c.id }, None);
+                        CallEnd::Missed
+                    }
+                };
+                self.log_call(peer, &c.id, now_millis(), c.ours, end);
             }
             ConvId::Group(g) => {
                 for m in c.allowed.iter().copied() {
@@ -1851,7 +1868,6 @@ impl Engine {
                 }
                 self.emit_group(&g);
             }
-            _ => {}
         }
         self.emit_call();
     }
@@ -1877,7 +1893,7 @@ impl Engine {
             self.media.receiver.lock().remove_sender(l);
         }
         if !now_in.is_empty() {
-            c.peer_seen = true;
+            c.talking.get_or_insert_with(Instant::now);
             c.phase = CallPhase::Active;
         }
         let direct_ended = matches!(c.conv, ConvId::Direct(_)) && had_peers && now_in.is_empty();
@@ -2051,7 +2067,9 @@ impl Engine {
                     return; // only accepted contacts may ring us
                 }
                 if now_millis().saturating_sub(ts) > RING_TIMEOUT.as_millis() as u64 {
-                    return; // stale invite delivered after being offline
+                    // delivered after being offline
+                    self.log_call(from, &call, ts, false, CallEnd::Missed);
+                    return;
                 }
                 self.ringing.insert(call, (from, Instant::now()));
                 self.emit(Event::IncomingCall { call, from });
@@ -2059,8 +2077,7 @@ impl Engine {
             }
             DirectContent::CallCancel { call } => {
                 if self.ringing.get(&call).is_some_and(|(f, _)| *f == from) {
-                    self.ringing.remove(&call);
-                    self.emit(Event::IncomingCallCancelled { call });
+                    self.stop_ringing(call, CallEnd::Missed);
                 }
             }
             DirectContent::CallDecline { call } => {
@@ -2069,6 +2086,7 @@ impl Engine {
                     .as_ref()
                     .is_some_and(|c| c.id == call && c.conv == ConvId::Direct(from))
                 {
+                    self.log_call(from, &call, now_millis(), true, CallEnd::Declined);
                     self.emit(Event::Notice("Call declined.".into()));
                     self.leave_call();
                 }
@@ -2083,7 +2101,7 @@ impl Engine {
                 };
                 self.media.receiver.lock().add_key(from, epoch, &key);
                 if c.keyed.insert(from) {
-                    c.peer_seen = true;
+                    c.talking.get_or_insert_with(Instant::now);
                     c.phase = CallPhase::Active;
                     self.emit_call();
                 }

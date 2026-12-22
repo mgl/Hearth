@@ -136,6 +136,12 @@ impl Voice {
         self.path_loss = loss_pct;
     }
 
+    /// How much louder or quieter to play talkers (32 bytes each in `ids`).
+    pub fn set_gains(&mut self, ids: &[u8], gains: &[f32]) {
+        let ids = ids.as_chunks::<32>().0.iter();
+        self.mixer.gains = ids.copied().zip(gains.iter().copied()).collect();
+    }
+
     /// A decrypted frame from a talker (32-byte identity).
     pub fn push(&mut self, sender: &[u8], counter: u64, payload: Vec<u8>) {
         if let Ok(k) = <[u8; 32]>::try_from(sender) {

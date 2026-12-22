@@ -98,6 +98,10 @@ function fromClient(m) {
       send = m.send;
       deaf = m.deaf;
       break;
+    case 'gains':
+      if (voice) voice.set_gains(m.ids, m.gains);
+      else early.push(m);
+      break;
     case 'tune':
       // rate adaptation: bitrate (b/s), 20 ms frames per packet, path loss (%)
       if (voice) voice.tune(m.bitrate, m.frames, m.loss);

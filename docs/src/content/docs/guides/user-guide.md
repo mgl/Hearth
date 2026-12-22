@@ -182,8 +182,13 @@ During a call, the call bar at the bottom left shows:
 
 - a **signal icon**, good, fair or poor: hover it for the round-trip time,
   the loss, and the bitrate in use;
+- **who is there**: click someone to change how loud you hear them, from
+  nothing to twice as loud. Hearth remembers it;
 - **Mute** (your microphone) and **Deafen** (your speakers too);
 - **Hang up**.
+
+A call stays in the conversation once it is over: how long it was, or that
+nobody answered. One you missed counts as unread.
 
 Voice adapts to the network on its own: the bitrate goes from 6 to 48 kb/s,
 lost packets are rebuilt, and if your network blocks UDP, Hearth switches to
@@ -226,6 +231,8 @@ Changes to the voice settings apply to the call in progress too.
 | <kbd>↑</kbd> in an empty composer | edit your last message |
 | <kbd>Esc</kbd> | stop replying, editing or searching |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | search |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | mute or unmute your microphone, in a call |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | stop hearing the call, or hear it again |
 | <kbd>Ctrl</kbd>+<kbd>V</kbd> | paste text, a picture or files |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | add a contact |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | new group |
