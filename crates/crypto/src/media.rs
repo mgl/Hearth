@@ -176,6 +176,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_new_key_leaves_those_of_others_and_what_was_received() {
+        let mut rx = MediaReceiver::default();
+        let mut packets = Vec::new();
+        for member in [[1; 32], [2; 32]] {
+            let key = crate::prims::random();
+            let mut packet = Vec::new();
+            MediaSender::new(&member, 1, &key).seal(b"voice", &mut packet);
+            rx.add_key(member, 1, &key);
+            packets.push((member, key, packet));
+        }
+        for (member, key, packet) in packets {
+            assert_eq!(rx.open(&packet).unwrap().sender, member);
+            rx.add_key(member, 1, &key);
+            assert!(rx.open(&packet).is_err(), "replay, its key given twice");
+        }
+    }
+
+    #[test]
     fn media_roundtrip_replay_and_rekey() {
         let me = [9u8; 32];
         let key = crate::prims::random::<32>();
