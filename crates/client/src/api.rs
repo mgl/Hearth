@@ -327,6 +327,9 @@ pub enum Command {
     /// Microphone processing; applies at once, including to a call in
     /// progress, and is saved with the profile.
     SetVoiceSettings(VoiceSettings),
+    /// Whether the desktop app looks for updates (`update`), saved with the
+    /// profile.
+    SetUpdates(bool),
     /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
     ListAudioDevices,
     /// Microphone and speakers to use; applies at once, including to a call
@@ -600,6 +603,8 @@ pub struct Snapshot {
     /// `None` until one is set.
     pub relay: Option<Relay>,
     pub voice: VoiceSettings,
+    /// Whether the desktop app looks for updates.
+    pub updates: bool,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// Whether a passphrase protects the profile.
