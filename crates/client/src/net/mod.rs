@@ -476,6 +476,8 @@ async fn drive<S: Link>(
                 | ServerMsg::BlobCreated { req, .. }
                 | ServerMsg::BlobStored { req }
                 | ServerMsg::BlobData { req, .. }
+                | ServerMsg::Tokens { req, .. }
+                | ServerMsg::TokenKey { req, .. }
                     if net.pending.lock().contains_key(&req) =>
                 {
                     if let Some(tx) = net.pending.lock().remove(&req) {
