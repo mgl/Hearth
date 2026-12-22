@@ -32,19 +32,94 @@ fn holds(k: &Keystroke) -> bool {
 
 /// The key as the settings show it.
 pub(super) fn key_name(key: &str) -> String {
-    match parse_key(key) {
-        Some(k) => k.display(HERE).to_string(),
-        None => key.to_uppercase(),
+    let Some(k) = parse_key(key) else {
+        return key.to_uppercase();
+    };
+    let (m, mac) = (&k.modifiers, cfg!(target_os = "macos"));
+    let mut name = String::new();
+    for (held, modifier) in [
+        (m.control, if mac { "⌃" } else { "Ctrl+" }),
+        (m.alt, if mac { "⌥" } else { "Alt+" }),
+        (m.shift, if mac { "⇧" } else { "Shift+" }),
+        (m.platform, if mac { "⌘" } else { "Super+" }),
+    ] {
+        if held {
+            name += modifier;
+        }
+    }
+    let mut rest = k.key.chars();
+    name.extend(rest.next().into_iter().flat_map(char::to_uppercase));
+    name + rest.as_str()
+}
+
+/// Who saw the key pressed, and so will see it released.
+#[derive(Clone, Copy)]
+pub(super) enum Held {
+    /// This window, while it has the focus.
+    Here,
+    /// The desktop, whichever app has it.
+    Anywhere,
+}
+
+/// Whether the key is held.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Talking {
+    here: bool,
+    anywhere: bool,
+}
+
+impl Talking {
+    pub(super) fn any(self) -> bool {
+        self.here || self.anywhere
+    }
+
+    /// Whether that starts or stops talking.
+    fn set(&mut self, by: Held, down: bool) -> bool {
+        let before = self.any();
+        match by {
+            Held::Here => self.here = down,
+            Held::Anywhere => self.anywhere = down,
+        }
+        before != self.any()
     }
 }
 
 impl HearthApp {
     /// Hold or release the microphone's key.
-    pub(super) fn talk(&mut self, down: bool) {
-        if self.talking != down {
-            self.talking = down;
-            self.client.send(Command::Talk(down));
+    pub(super) fn talk(&mut self, by: Held, down: bool) {
+        if self.talking.set(by, down) {
+            self.client.send(Command::Talk(self.talking.any()));
         }
+    }
+
+    /// Ask the desktop for the key during calls only: no other app may hear
+    /// it meanwhile.
+    pub(super) fn listen_to_talk_key(&mut self, cx: &mut Context<Self>) {
+        let on = self.push_to_talk.on && self.call.is_some();
+        let key = on.then(|| self.push_to_talk.key.clone());
+        if self.hotkey.as_ref().map(|(k, ..)| k) == key.as_ref() {
+            return;
+        }
+        self.hotkey = None; // the old key first: the new one may be the same
+        self.talk(Held::Anywhere, false);
+        let Some(key) = key else { return };
+        let Some(k) = parse_key(&key) else { return };
+        let (tx, rx) = async_channel::unbounded();
+        let heard = crate::hotkey::listen(&k, tx, cx);
+        let task = cx.spawn(async move |this, cx| {
+            // released too if the desktop stops telling
+            while let Ok(down) = rx.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    this.talk(Held::Anywhere, down);
+                    cx.notify();
+                });
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.talk(Held::Anywhere, false);
+                cx.notify();
+            });
+        });
+        self.hotkey = Some((key, heard, task));
     }
 
     pub(super) fn talk_key_down(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -53,7 +128,7 @@ impl HearthApp {
         }
         let key = parse_key(&self.push_to_talk.key);
         if key.is_some_and(|k| k.key == e.keystroke.key && k.modifiers == e.keystroke.modifiers) {
-            self.talk(true);
+            self.talk(Held::Here, true);
             cx.stop_propagation();
             cx.notify();
         }
@@ -62,8 +137,8 @@ impl HearthApp {
     /// The modifiers may be released before the key, or after.
     pub(super) fn talk_key_up(&mut self, e: &KeyUpEvent, cx: &mut Context<Self>) {
         let key = parse_key(&self.push_to_talk.key);
-        if self.talking && key.is_some_and(|k| k.key == e.keystroke.key) {
-            self.talk(false);
+        if self.talking.here && key.is_some_and(|k| k.key == e.keystroke.key) {
+            self.talk(Held::Here, false);
             cx.notify();
         }
     }
@@ -168,9 +243,28 @@ mod tests {
     }
 
     #[test]
+    fn talking_lasts_until_whoever_saw_the_key_sees_it_released() {
+        let mut t = Talking::default();
+        assert!(t.set(Held::Anywhere, true));
+        // the window loses the focus while the desktop holds the key
+        assert!(!t.set(Held::Here, true));
+        assert!(!t.set(Held::Here, false));
+        assert!(t.any());
+        assert!(t.set(Held::Anywhere, false));
+        assert!(!t.any());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn keys_are_shown_as_on_a_keyboard() {
+        assert_eq!(key_name("ctrl-shift-space"), "Ctrl+Shift+Space");
+        assert_eq!(key_name("alt-v"), "Alt+V");
+    }
+
+    #[test]
     fn the_default_key_is_one_to_hold() {
         let key = PushToTalk::default().key;
         assert!(holds(&parse_key(&key).unwrap()));
-        assert_eq!(key_name(&key).to_lowercase(), "f8");
+        assert_eq!(key_name(&key), "F8");
     }
 }

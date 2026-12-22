@@ -3156,8 +3156,10 @@ mod tests {
     async fn push_to_talk_opens_the_microphone_while_the_key_is_held() {
         let mut b = Bench::new("talk");
         let muted = |b: &Bench| b.e.media.muted.load(Ordering::Relaxed);
-        let mut key = PushToTalk::default();
-        key.on = true;
+        let mut key = PushToTalk {
+            on: true,
+            ..PushToTalk::default()
+        };
         b.e.command(Command::SetPushToTalk(key.clone()));
         assert_eq!(b.e.snapshot().push_to_talk, key);
         assert!(!muted(&b), "a voice message is still recorded");

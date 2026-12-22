@@ -6,8 +6,8 @@
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
     FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, SharedString, Stateful,
-    Subscription, SystemNotification, SystemNotificationAction, SystemNotificationResponse, Window,
-    actions, div, list, prelude::*, px,
+    Subscription, SystemNotification, SystemNotificationAction, SystemNotificationResponse, Task,
+    Window, actions, div, list, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
@@ -37,9 +37,10 @@ mod mention;
 mod messages;
 mod search;
 mod talk;
+use crate::hotkey::Hotkey;
 use faces::Faces;
 use messages::{Composing, Pasted};
-use talk::key_name;
+use talk::{Held, Talking, key_name};
 
 actions!(
     hearth,
@@ -336,7 +337,9 @@ pub struct HearthApp {
     voice: VoiceSettings,
     push_to_talk: PushToTalk,
     /// Whether its key is held.
-    talking: bool,
+    talking: Talking,
+    /// Hears the key to hold while another app has the focus, in a call.
+    hotkey: Option<(String, Option<Hotkey>, Task<()>)>,
     /// Set while its key is being chosen.
     choosing_key: Option<Subscription>,
     faces: Faces,
@@ -638,7 +641,7 @@ impl HearthApp {
         let active = cx.observe_window_activation(window, |this, window, cx| {
             this.mark_read(window, cx);
             if !window.is_window_active() {
-                this.talk(false); // its release would go unseen
+                this.talk(Held::Here, false); // its release would go unseen
             }
         });
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
@@ -655,7 +658,8 @@ impl HearthApp {
             passphrase: false,
             voice: VoiceSettings::default(),
             push_to_talk: PushToTalk::default(),
-            talking: false,
+            talking: Talking::default(),
+            hotkey: None,
             choosing_key: None,
             faces: Faces::default(),
             updates: true,
@@ -1148,7 +1152,7 @@ impl HearthApp {
                 if c.is_none() {
                     self.levels.clear();
                     self.quality = None;
-                    self.talk(false);
+                    self.talk(Held::Here, false);
                 }
                 if let Some(err) = c.as_ref().and_then(|cv| cv.audio_error.as_ref())
                     && self
@@ -1162,10 +1166,14 @@ impl HearthApp {
                     );
                 }
                 self.call = c;
+                self.listen_to_talk_key(cx);
             }
             Event::Levels(l) => self.levels.extend(l),
             Event::VoiceSettings(v) => self.voice = v,
-            Event::PushToTalk(t) => self.push_to_talk = t,
+            Event::PushToTalk(t) => {
+                self.push_to_talk = t;
+                self.listen_to_talk_key(cx);
+            }
             Event::DeviceChoice(d) => self.devices = d,
             Event::AudioDevices { inputs, outputs } => {
                 let lists = Some((inputs.clone(), outputs.clone()));
@@ -1640,7 +1648,7 @@ impl HearthApp {
     fn open_modal(&mut self, kind: ModalKind, window: &mut Window, cx: &mut Context<Self>) {
         window.close_all_dialogs(cx);
         self.choosing_key = None;
-        self.talk(false); // the dialog takes the keys
+        self.talk(Held::Here, false); // the dialog takes the keys
         let (modal, focus) = match kind {
             ModalKind::AddContact(invite) => {
                 let (link, name) = match invite {
@@ -3425,8 +3433,12 @@ impl HearthApp {
                 d.child(
                     div()
                         .text_xs()
-                        .text_color(if self.talking { p.success } else { p.muted_fg })
-                        .child(match self.talking {
+                        .text_color(if self.talking.any() {
+                            p.success
+                        } else {
+                            p.muted_fg
+                        })
+                        .child(match self.talking.any() {
                             true => "You are heard".to_string(),
                             false => format!("Hold {key} to talk"),
                         }),
