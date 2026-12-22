@@ -151,6 +151,7 @@ async fn main() -> anyhow::Result<()> {
     println!("webpeer id {}", identity_to_string(&c.me));
     let mut talking: Option<tokio::task::JoinHandle<()>> = None;
     let mut sent_image = false;
+    let mut picture = None;
     let mut voice_ids = std::collections::HashSet::new();
     loop {
         match c.events.recv().await? {
@@ -213,15 +214,24 @@ async fn main() -> anyhow::Result<()> {
                             data: gradient_png(480, 270),
                             caption: "a picture for you".into(),
                         });
-                        c.send(Command::SendVoice {
-                            conv: m.conv,
-                            channel: None,
-                            data: voice_note(),
-                            duration_ms: 2500,
-                        });
                     }
                 }
             }
+            Event::Message(m) if m.attachment.as_ref().is_some_and(|a| a.is_image()) => {
+                picture = Some(m.id);
+            }
+            // a voice message below the picture: sent together, the first
+            // one uploaded would arrive first
+            Event::MessageStatus {
+                conv,
+                id,
+                status: MessageStatus::Sent,
+            } if picture == Some(id) => c.send(Command::SendVoice {
+                conv,
+                channel: None,
+                data: voice_note(),
+                duration_ms: 2500,
+            }),
             Event::IncomingCall { room, .. } => {
                 println!("webpeer: incoming call, accepting");
                 c.send(Command::AcceptCall(room));

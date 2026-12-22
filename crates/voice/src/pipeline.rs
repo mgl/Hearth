@@ -233,6 +233,9 @@ const MAX_DELAY: usize = 6; // 120 ms under heavy loss
 const MAX_BURST_DELAY: usize = 12; // 240 ms when losses come in long bursts
 const MAX_EXTRA: usize = 6; // trim when > target + 120 ms is queued
 const MAX_DRED_GAP: u64 = 50; // 1 s
+/// Counts from zero never get there; a peer can claim more, and playing on
+/// from it must not overflow.
+const MAX_COUNTER: u64 = u64::MAX / 2;
 /// Deep Redundancy is decoded in 40 ms chunks, the newest ending 15 ms before
 /// its packet: asking for exactly the history a frame needs can stop one
 /// chunk short (20 ms back yields only 15 ms). Ask for one chunk more.
@@ -588,7 +591,7 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
 
     fn push_at(&mut self, now: Instant, sender: K, counter: u64, payload: Vec<u8>) {
         let frames = codec::packet_frames(&payload);
-        if !(1..=MAX_RX_FRAMES).contains(&frames) {
+        if !(1..=MAX_RX_FRAMES).contains(&frames) || counter > MAX_COUNTER {
             return; // not a voice packet we can play
         }
         let s = match self.streams.get_mut(&sender) {
@@ -1036,6 +1039,19 @@ mod tests {
         }
         assert_eq!(s.buf.len(), 64);
         assert_eq!(s.buf.keys().next(), Some(&6));
+    }
+
+    #[test]
+    fn a_counter_near_its_end_is_refused() {
+        let p = tones(1).remove(0);
+        let t0 = Instant::now();
+        let mut out = [0f32; FRAME];
+        for (counter, talkers) in [(MAX_COUNTER, 1), (MAX_COUNTER + 1, 0), (u64::MAX, 0)] {
+            let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+            mixer.push_at(t0, 1, counter, p.clone());
+            mixer.mix_at(ms(t0, 1000), &mut out, false);
+            assert_eq!(mixer.streams.len(), talkers, "{counter}");
+        }
     }
 
     #[test]
