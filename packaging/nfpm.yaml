@@ -1,0 +1,51 @@
+# Debian and Fedora packages of the desktop app, built by
+# scripts/package-desktop.sh with nfpm. The desktop, icon and link databases
+# are updated by the distributions' own triggers.
+name: hearth
+version: ${VERSION}
+arch: amd64
+section: net
+priority: optional
+maintainer: Hearth contributors <mgl@users.noreply.github.com>
+homepage: https://github.com/mgl/hearth
+license: Apache-2.0
+description: |
+  End-to-end encrypted chat and voice calls
+  Messages, files and calls, one to one or in groups, without an account.
+  Everyone in a conversation connects to the same relay, which cannot read
+  what it carries.
+contents:
+  - src: ${BIN}/hearth
+    dst: /usr/bin/hearth
+    expand: true
+    file_info: { mode: 0755 }
+  - src: packaging/app.hearth.Hearth.desktop
+    dst: /usr/share/applications/app.hearth.Hearth.desktop
+  - src: crates/app/icons/hearth.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/app.hearth.Hearth.svg
+  - src: crates/app/icons/hearth.png
+    dst: /usr/share/icons/hicolor/1024x1024/apps/app.hearth.Hearth.png
+  - src: LICENSE
+    dst: /usr/share/doc/hearth/copyright
+# the last two of each are opened at run time; glibc is the build machine's
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.39)
+      - libgcc-s1
+      - libasound2t64
+      - libpipewire-0.3-0t64
+      - libxkbcommon0
+      - libvulkan1
+      - libwayland-client0
+    recommends: [mesa-vulkan-drivers]
+  rpm:
+    depends:
+      - libc.so.6(GLIBC_2.39)(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libasound.so.2()(64bit)
+      - libpipewire-0.3.so.0()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libvulkan.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+    recommends: [mesa-vulkan-drivers]

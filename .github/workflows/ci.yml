@@ -75,6 +75,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, platform: linux-x86_64 }
+          - { os: macos-latest, platform: macos-arm64 }
+          - { os: windows-latest, platform: windows-x86_64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -96,6 +100,13 @@ jobs:
         run: >-
           scripts/ci-run.sh cargo test --workspace --profile ci --locked
           --features hearth-server/otel -- --skip voice_over_weak_networks
+      # the release's packages, installed then removed as a user would
+      - name: Packages
+        run: |
+          [[ $RUNNER_OS != Linux ]] || go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          export PATH="$PATH:$HOME/go/bin"
+          BIN=target/ci scripts/ci-run.sh scripts/package-desktop.sh 0.0.1 "${{ matrix.platform }}" target/packages
+          scripts/ci-run.sh scripts/package-smoke.sh 0.0.1 "${{ matrix.platform }}" target/packages
       # benchmarks: on one reference platform, compared run to run
       - name: Network benchmark (emulated weak links)
         if: runner.os == 'Linux'
