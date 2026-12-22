@@ -56,9 +56,9 @@ pub enum NetEvent {
         reason: String,
     },
     Rtt(u32),
-    /// Certificate pins to remember for this relay (learned on first use on the
+    /// [`Net::pins`] are to be remembered (learned on first use on the
     /// desktop; current + next browser certificate hashes on the web).
-    Pins(Vec<[u8; 32]>),
+    Pins,
     Msg(Box<ServerMsg>),
 }
 
@@ -102,9 +102,6 @@ pub struct Net {
     stopped: std::sync::atomic::AtomicBool,
     /// The relay answered the last ping of a shutdown ([`BYE`]).
     bye: tokio::sync::Notify,
-    /// Latest browser certificate hashes pushed by the relay.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    web_pins: Mutex<Vec<[u8; 32]>>,
     /// Latest control-stream ping RTT, ms (0: none yet).
     ping_rtt_ms: std::sync::atomic::AtomicU32,
     /// Ping every second rather than every [`PING_EVERY`] (during calls,
@@ -214,7 +211,7 @@ impl Net {
         *self.target.lock() = Some(NetConfig {
             server: relay.addr.clone(),
             identity,
-            pins: relay.pins.clone(),
+            pins: Arc::new(Mutex::new(relay.pins.clone())),
         });
         self.leave_session();
     }
@@ -224,7 +221,15 @@ impl Net {
         self.target
             .lock()
             .as_ref()
-            .is_some_and(|t| t.server == server && t.pins == pins)
+            .is_some_and(|t| t.server == server && *t.pins.lock() == pins)
+    }
+
+    /// The certificate hashes the relay is checked against.
+    pub fn pins(&self) -> Vec<[u8; 32]> {
+        let target = self.target.lock();
+        target
+            .as_ref()
+            .map_or_else(Vec::new, |t| t.pins.lock().clone())
     }
 
     /// Leave the relay, until the next [`Self::set_target`].
@@ -253,9 +258,12 @@ pub struct NetConfig {
     pub identity: Option<Arc<Identity>>,
     /// Accepted certificate hashes. Desktop: the relay's long-lived certificate
     /// (empty = trust on first use). Browser: short-lived certificate hashes
-    /// (empty = Web PKI).
-    pub pins: Vec<[u8; 32]>,
+    /// (empty = Web PKI). The connection updates them, learning the first one
+    /// or told the next by the relay.
+    pub pins: Pins,
 }
+
+type Pins = Arc<Mutex<Vec<[u8; 32]>>>;
 
 /// Parse `host:port[#hex[,hex...]]`.
 pub fn parse_server(s: &str) -> Result<(String, Vec<[u8; 32]>)> {
@@ -318,36 +326,46 @@ impl Deadline {
     }
 }
 
+/// How long to wait before connecting again: longer after each failure, and
+/// not the same for every client, or a relay that restarts would see them
+/// all at once.
+#[derive(Default)]
+struct Retry {
+    attempt: u32,
+}
+
+impl Retry {
+    /// The wait in ms, from half of its longest to its longest as `random`
+    /// says, after a session (or an attempt) that lasted `lasted`.
+    fn after(&mut self, lasted: Duration, random: u16) -> u64 {
+        if lasted > Duration::from_secs(20) {
+            self.attempt = 0;
+        }
+        let longest = (500u64 << self.attempt.min(6)).min(MAX_BACKOFF_MS);
+        self.attempt = self.attempt.saturating_add(1);
+        longest / 2 + u64::from(random) % (longest / 2 + 1)
+    }
+}
+
 pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: DatagramSink) {
     rt::spawn(async move {
         #[cfg(not(target_arch = "wasm32"))]
         type Connector = native::Connector;
         #[cfg(target_arch = "wasm32")]
         type Connector = web::Connector;
-        let mut connector: Option<(String, Connector)> = None;
-        let mut attempt: u32 = 0;
+        let mut connector = Connector::default();
+        let mut retry = Retry::default();
         let mut deadline = Deadline::default();
-        loop {
-            if net.is_stopped() {
-                return;
-            }
+        while !net.is_stopped() && !events.is_closed() {
             let Some(cfg) = net.target.lock().clone() else {
                 net.wake.notified().await;
                 continue;
             };
-            let connector = match &mut connector {
-                Some((server, c)) if *server == cfg.server => c,
-                slot => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let c = Connector::new(&cfg);
-                    #[cfg(target_arch = "wasm32")]
-                    let c = Connector::new(net.clone());
-                    &mut slot.insert((cfg.server.clone(), c)).1
-                }
-            };
-            let _ = events.send(NetEvent::Connecting { attempt });
+            let _ = events.send(NetEvent::Connecting {
+                attempt: retry.attempt,
+            });
             let started = rt::Instant::now();
-            let reason = match rt::timeout(deadline.get(), connector.connect(&cfg, &events)).await {
+            let reason = match rt::timeout(deadline.get(), connector.connect(&cfg)).await {
                 Ok(Ok(c)) => {
                     deadline.connected();
                     drive(&net, &cfg, c, &events, &dgram).await
@@ -361,24 +379,15 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
             *net.out.lock() = None;
             *net.live.write() = None;
             net.pending.lock().clear();
-            if started.elapsed() > Duration::from_secs(20) {
-                attempt = 0;
-            }
-            let base = (500u64 << attempt.min(6)).min(MAX_BACKOFF_MS);
-            let jitter =
-                u64::from(u16::from_be_bytes(hearth_crypto::prims::random::<2>())) % (base / 2 + 1);
-            let wait = base / 2 + jitter;
+            let random = u16::from_be_bytes(hearth_crypto::prims::random());
+            let wait = retry.after(started.elapsed(), random);
             let _ = events.send(NetEvent::Offline {
                 retry_in_ms: wait,
                 reason,
             });
-            attempt = attempt.saturating_add(1);
             tokio::select! {
                 _ = rt::sleep(Duration::from_millis(wait)) => {}
-                _ = net.wake.notified() => { attempt = 0; }
-            }
-            if events.is_closed() || net.is_stopped() {
-                return;
+                _ = net.wake.notified() => retry = Retry::default(),
             }
         }
     });
@@ -400,8 +409,9 @@ async fn drive<S: Link>(
         has_bundle,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
-    if !net.targets(&cfg.server, &cfg.pins) {
-        // it changed while connecting
+    let target = net.target.lock().clone();
+    if net.is_stopped() || !target.is_some_and(|t| Arc::ptr_eq(&t.pins, &cfg.pins)) {
+        // while connecting
         session.close(0, "relay changed");
         return "relay changed".into();
     }
@@ -443,6 +453,7 @@ async fn drive<S: Link>(
     };
 
     *net.out.lock() = Some(tx);
+    let _ = events.send(NetEvent::Pins);
     let _ = events.send(NetEvent::Connected {
         one_time_remaining,
         has_bundle,
@@ -476,8 +487,8 @@ async fn drive<S: Link>(
                 }
                 ServerMsg::WebCerts { hashes } => {
                     if hashes.len() <= 8 {
-                        *net.web_pins.lock() = hashes.clone();
-                        let _ = events.send(NetEvent::Pins(hashes));
+                        *cfg.pins.lock() = hashes;
+                        let _ = events.send(NetEvent::Pins);
                     }
                 }
                 other => {
@@ -515,12 +526,12 @@ pub(crate) async fn write_msg<W: ByteSink, T: serde::Serialize>(
     w.write_all(buf).await.context("write")
 }
 
+/// Fill `out`. `Ok(false)` if the stream ended before its first byte.
 async fn read_exact<R: ByteSource>(r: &mut R, mut out: &mut [u8]) -> Result<bool> {
     let total = out.len();
     while !out.is_empty() {
         match r.read(out).await.context("read")? {
-            Some(n) if n > 0 => out = &mut out[n..],
-            Some(_) => continue,
+            Some(n) => out = &mut out[n..],
             None if out.len() == total => return Ok(false),
             None => anyhow::bail!("stream ended inside a frame"),
         }
@@ -541,9 +552,7 @@ pub(crate) async fn read_msg<R: ByteSource, T: serde::de::DeserializeOwned>(
     anyhow::ensure!(len <= MAX_FRAME, "frame too large: {len}");
     scratch.clear();
     scratch.resize(len, 0);
-    if !read_exact(r, scratch).await? && len > 0 {
-        anyhow::bail!("stream ended inside a frame");
-    }
+    anyhow::ensure!(read_exact(r, scratch).await?, "stream ended inside a frame");
     Ok(Some(postcard::from_bytes(scratch)?))
 }
 
@@ -568,6 +577,11 @@ impl Net {
         if let Some(tx) = self.pending.lock().remove(&req) {
             let _ = tx.send(m);
         }
+    }
+
+    /// As a connection does with the certificates of the relay.
+    pub(crate) fn learn(&self, pins: Vec<[u8; 32]>) {
+        *self.target.lock().as_ref().unwrap().pins.lock() = pins;
     }
 
     /// Requests waiting for an answer.
@@ -602,5 +616,279 @@ mod tests {
         d.timed_out();
         d.timed_out();
         assert_eq!(d.get(), Duration::from_secs(32));
+    }
+
+    #[test]
+    fn retries_wait_longer_each_time_up_to_half_a_minute() {
+        let short = Duration::from_secs(20);
+        let waits = |random| {
+            let mut r = Retry::default();
+            [(); 9].map(|_| r.after(short, random))
+        };
+        assert_eq!(
+            waits(0),
+            [250, 500, 1000, 2000, 4000, 8000, 15_000, 15_000, 15_000]
+        );
+        assert_eq!(waits(250)[..2], [500, 750], "from half to the whole");
+        assert_eq!(waits(251)[0], 250);
+        assert_eq!(waits(15_000)[6], 30_000);
+
+        let mut r = Retry { attempt: u32::MAX };
+        assert_eq!(r.after(short, 0), 15_000);
+        let long = short + Duration::from_millis(1);
+        assert_eq!(r.after(long, 0), 250, "after a session that held");
+        assert_eq!(r.after(short, 0), 500);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    mod sessions {
+        use super::*;
+        use crate::net::link::{NativeLink, NativeRecv, NativeSend, tcp_pair};
+
+        fn relay(addr: &str) -> crate::api::Relay {
+            crate::api::Relay {
+                addr: addr.into(),
+                pins: Vec::new(),
+            }
+        }
+
+        /// What a relay has of a session.
+        struct Relay {
+            link: NativeLink,
+            send: NativeSend,
+            recv: NativeRecv,
+        }
+
+        impl Relay {
+            async fn tell(&mut self, m: ServerMsg) {
+                write_msg(&mut self.send, &m, &mut Vec::new())
+                    .await
+                    .unwrap();
+            }
+
+            async fn ended(&self) {
+                assert!(soon(self.link.recv_datagram()).await.is_err());
+            }
+        }
+
+        async fn soon<T>(f: impl Future<Output = T>) -> T {
+            let limit = Duration::from_secs(5);
+            tokio::time::timeout(limit, f).await.expect("in time")
+        }
+
+        type Events = mpsc::UnboundedReceiver<NetEvent>;
+
+        /// The engine learns the certificates, then of the connection.
+        async fn connected(events: &mut Events) {
+            for told in [
+                |e: &_| matches!(e, NetEvent::Pins),
+                |e: &_| matches!(e, NetEvent::Connected { .. }),
+            ] {
+                let e = soon(events.recv()).await.unwrap();
+                assert!(told(&e), "{e:?}");
+            }
+        }
+
+        /// A session of `net` with its relay, just connected.
+        fn connect(net: &Arc<Net>) -> (Relay, Events, tokio::task::JoinHandle<String>) {
+            let cfg = net.target.lock().clone().unwrap();
+            connect_to(net, cfg)
+        }
+
+        fn connect_to(
+            net: &Arc<Net>,
+            cfg: NetConfig,
+        ) -> (Relay, Events, tokio::task::JoinHandle<String>) {
+            let [(session, send, recv), (link, s, r)] = tcp_pair(65_536);
+            let (tx, events) = mpsc::unbounded_channel();
+            let net = net.clone();
+            let run = tokio::spawn(async move {
+                let c = Connected {
+                    session,
+                    send,
+                    recv,
+                    one_time_remaining: 0,
+                    has_bundle: false,
+                };
+                let sink: DatagramSink = Arc::new(|_| {});
+                drive(&net, &cfg, c, &tx, &sink).await
+            });
+            let relay = Relay {
+                link,
+                send: s,
+                recv: r,
+            };
+            (relay, events, run)
+        }
+
+        #[tokio::test]
+        async fn a_session_ends_when_the_relay_changes() {
+            let net = Arc::new(Net::default());
+            net.set_target(&relay("a"), None);
+            let (there, mut events, run) = connect(&net);
+            connected(&mut events).await;
+            net.set_target(&relay("b"), None);
+            there.ended().await;
+            soon(run).await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_session_no_longer_wanted_once_connected_ends_at_once() {
+            for stop in [false, true] {
+                let net = Arc::new(Net::default());
+                net.set_target(&relay("a"), None);
+                let cfg = net.target.lock().clone().unwrap();
+                // while it was connecting
+                if stop {
+                    net.shutdown().await;
+                } else {
+                    net.set_target(&relay("a"), None); // even to the same relay
+                }
+                let (there, mut events, run) = connect_to(&net, cfg);
+                there.ended().await;
+                soon(run).await.unwrap();
+                assert!(events.recv().await.is_none(), "told as connected");
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn the_relay_is_pinged_at_once_then_every_ten_seconds_or_every_second() {
+            let net = Arc::new(Net::default());
+            net.set_target(&relay("a"), None);
+            let start = tokio::time::Instant::now();
+            let (mut there, _events, _run) = connect(&net);
+            let mut at = Vec::new();
+            for n in 0..5 {
+                if n == 3 {
+                    net.set_fast_ping(true); // a call starts
+                }
+                let m = read_msg(&mut there.recv, &mut Vec::new()).await;
+                assert!(matches!(m, Ok(Some(ClientMsg::Ping { .. }))), "{m:?}");
+                at.push(start.elapsed().as_secs());
+            }
+            assert_eq!(at, [0, 10, 20, 21, 22]);
+        }
+
+        #[tokio::test]
+        async fn what_the_relay_says_goes_where_it_is_waited_for() {
+            let net = Arc::new(Net::default());
+            net.set_target(&relay("a"), None);
+            let (mut there, mut events, _run) = connect(&net);
+            connected(&mut events).await;
+
+            // an answer to a request, then the same with nobody waiting
+            let answer = net.begin(7, ClientMsg::Ping { t: 0 }).unwrap();
+            there.tell(ServerMsg::BlobStored { req: 7 }).await;
+            let m = soon(answer).await.unwrap();
+            assert!(matches!(m, ServerMsg::BlobStored { req: 7 }));
+            there.tell(ServerMsg::BlobStored { req: 7 }).await;
+
+            // hashes of its next certificates: eight at most
+            for n in [9, 8] {
+                let hashes = vec![[n; 32]; n.into()];
+                there.tell(ServerMsg::WebCerts { hashes }).await;
+            }
+            let mut got = Vec::new();
+            while got.len() < 2 {
+                match soon(events.recv()).await.unwrap() {
+                    NetEvent::Rtt(_) => {}
+                    e => got.push(e),
+                }
+            }
+            assert!(
+                matches!(&got[0], NetEvent::Msg(m) if matches!(**m, ServerMsg::BlobStored { .. })),
+                "{got:?}"
+            );
+            assert!(matches!(&got[1], NetEvent::Pins), "{got:?}");
+            assert_eq!(net.pins(), [[8; 32]; 8]);
+            // the next connection expects them, to this relay only
+            assert!(net.targets("a", &[[8; 32]; 8]));
+            net.set_target(&relay("b"), None);
+            assert!(net.targets("b", &[]));
+        }
+
+        #[test]
+        fn a_request_given_up_on_is_forgotten() {
+            let (net, _relay) = Net::fake();
+            let _answer = net.begin(1, ClientMsg::Ping { t: 0 }).unwrap();
+            assert_eq!(net.in_flight(), 1);
+            net.forget(1);
+            assert_eq!(net.in_flight(), 0);
+        }
+
+        #[tokio::test]
+        async fn pings_are_fast_only_when_asked_without_another_rtt() {
+            let net = Net::default();
+            let fast = || net.fast_ping.load(std::sync::atomic::Ordering::Relaxed);
+            net.set_fast_ping(true);
+            assert!(!fast(), "offline");
+            let [(session, ..), _there] = tcp_pair(1024);
+            net.go_live(session); // TCP: no RTT
+            net.set_fast_ping(true);
+            assert!(fast());
+            net.set_fast_ping(false);
+            assert!(!fast());
+        }
+
+        /// A stream that gives its bytes one at a time, then ends.
+        struct Bytewise<'a>(&'a [u8]);
+
+        impl ByteSource for Bytewise<'_> {
+            async fn read(&mut self, buf: &mut [u8]) -> Result<Option<usize>> {
+                Ok(self.0.split_off_first().map(|b| {
+                    buf[0] = *b;
+                    1
+                }))
+            }
+        }
+
+        #[tokio::test]
+        async fn frames_are_read_whole_or_not_at_all() {
+            let mut frame = Vec::new();
+            let [(_a, mut send, _), _b] = tcp_pair(65_536);
+            let pong = ServerMsg::Pong { t: 5 };
+            write_msg(&mut send, &pong, &mut frame).await.unwrap();
+            for n in 0..=frame.len() {
+                let mut stream = Bytewise(&frame[..n]);
+                let m = read_msg::<_, ServerMsg>(&mut stream, &mut Vec::new()).await;
+                if n == 0 {
+                    assert!(matches!(m, Ok(None)), "{m:?}");
+                } else if n == frame.len() {
+                    assert!(matches!(m, Ok(Some(ServerMsg::Pong { t: 5 }))), "{m:?}");
+                } else {
+                    let e = m.expect_err("cut").to_string();
+                    assert_eq!(e, "stream ended inside a frame", "{n}");
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn the_supervisor_connects_at_once_when_asked() {
+            let net = Arc::new(Net::default());
+            // refused before any packet is sent
+            net.set_target(&relay("no port"), None);
+            let (tx, mut events) = mpsc::unbounded_channel();
+            spawn(net.clone(), tx, Arc::new(|_| {}));
+            let mut attempts = Vec::new();
+            while attempts.len() < 5 {
+                match soon(events.recv()).await.unwrap() {
+                    NetEvent::Connecting { attempt } => attempts.push(attempt),
+                    NetEvent::Offline { .. } if attempts.len() == 4 => net.reconnect_now(),
+                    _ => {}
+                }
+            }
+            // the second at once too: the relay was just set
+            assert_eq!(attempts, [0, 0, 1, 2, 0]);
+
+            // it ends with the client
+            drop(events);
+            net.reconnect_now();
+            soon(async {
+                while Arc::strong_count(&net) > 1 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await;
+        }
     }
 }

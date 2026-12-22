@@ -121,6 +121,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A relay whose certificate changed is reachable again as soon as its new
+  hash is entered, not only after a restart. In the browser, choosing
+  another relay no longer checks it against the previous one's certificates.
+- A client stopped while it was connecting closes that connection.
 - A received file whose name starts with several dots and spaces no longer
   keeps some of them (`. .profile` was saved as ` .profile`).
 - Relay: with a port chosen by the system (port 0), the TLS/TCP fallback was
