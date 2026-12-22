@@ -5,6 +5,7 @@
 //! its group's key. Nothing tells the relay which of the two it is.
 
 use crate::api::{CallId, MsgId};
+use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
 use hearth_proto::{BlobId, IdentityKey};
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,21 @@ pub enum Change {
         emoji: String,
         on: bool,
     },
+}
+
+/// Who a device speaks for: the person, and the list of devices they signed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Claim {
+    pub person: IdentityKey,
+    pub devices: SignedDevices,
+}
+
+/// What a device sends another.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Direct {
+    /// Until the other device has heard it.
+    pub claim: Option<Claim>,
+    pub content: DirectContent,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -240,7 +240,7 @@ fn assemble(
     net::spawn(net.clone(), net_tx, Arc::new(|_| {}));
     net::spawn(anon.clone(), anon_tx, sink);
     rt::spawn(adapt_rate(anon.clone(), media.clone(), events_tx.clone()));
-    let me = identity.public;
+    let me = st.me;
     let engine = engine::Engine::new(
         st,
         storage,

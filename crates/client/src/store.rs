@@ -14,7 +14,8 @@ use crate::api::{AlertSettings, ConvId, DeviceChoice, MessageView, MsgId, Relay,
 use crate::content::{DirectContent, FileRef, GroupState};
 use crate::wallet::Stock;
 use anyhow::{Context, Result, bail};
-use hearth_crypto::identity::IdentitySecret;
+use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
+use hearth_crypto::identity::{Identity, IdentitySecret};
 use hearth_crypto::prims::{Aead, random};
 use hearth_crypto::seal::GroupSeal;
 use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey};
@@ -27,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-const MAGIC: &[u8; 5] = b"HRTH\x02";
+const MAGIC: &[u8; 5] = b"HRTH\x03";
 pub const HISTORY_PER_CONV: usize = 5000;
 const SEEN_IDS: usize = 20_000;
 /// Envelopes no group could open yet, kept until the invite arrives: at most
@@ -128,6 +129,7 @@ impl Group {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OwnGroupKey {
     pub key: OwnSenderKey,
+    /// Devices, or people whose devices we do not know yet.
     pub sent_to: BTreeSet<IdentityKey>,
 }
 
@@ -152,6 +154,19 @@ pub struct PendingPlain {
     pub msg: Option<(ConvId, MsgId)>,
 }
 
+/// A sealed group message for someone whose devices we do not know yet.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PendingEnvelope {
+    pub payload: Vec<u8>,
+    pub msg: Option<(ConvId, MsgId)>,
+}
+
+/// What we know of someone, contact or not, to write to them.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Person {
+    pub devices: Devices,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingGroup {
     pub msg: GroupMessage,
@@ -167,7 +182,16 @@ pub struct PendingSealed {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct State {
+    /// The keys of this device.
     pub identity: IdentitySecret,
+    /// Our ID.
+    pub me: IdentityKey,
+    /// The key behind it, on the main device only.
+    pub root: Option<Root>,
+    pub own_devices: SignedDevices,
+    pub people: HashMap<IdentityKey, Person>,
+    /// The version of our list that each device was told.
+    pub list_sent: HashMap<IdentityKey, u64>,
     pub display_name: String,
     pub prekeys: PrekeyStore,
     pub sessions: SessionStore,
@@ -180,7 +204,9 @@ pub struct State {
     pub blocked: BTreeMap<IdentityKey, String>,
     pub history: HashMap<ConvId, VecDeque<MessageView>>,
     pub outbox: VecDeque<OutboxItem>,
+    /// By device, or by person while we do not know their devices.
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
+    pub pending_envelopes: HashMap<IdentityKey, VecDeque<PendingEnvelope>>,
     pub pending_group: VecDeque<PendingGroup>,
     pub pending_sealed: VecDeque<PendingSealed>,
     pub relay: Option<Relay>,
@@ -203,9 +229,19 @@ pub struct State {
 }
 
 impl State {
+    /// A new person, whose only device has the keys `identity`.
     pub fn new(identity: IdentitySecret, now: u64) -> Self {
+        let root = Root::generate();
+        let device = Identity::from_secret(&identity).expect("our own keys");
+        let device = Device::joining(&device, &root.public());
+        let own_devices = root.sign(1, vec![device]).expect("one device");
         Self {
             identity,
+            me: root.public(),
+            root: Some(root),
+            own_devices,
+            people: HashMap::new(),
+            list_sent: HashMap::new(),
             display_name: String::new(),
             prekeys: PrekeyStore::new(now),
             sessions: SessionStore::default(),
@@ -217,6 +253,7 @@ impl State {
             history: HashMap::new(),
             outbox: VecDeque::new(),
             pending_plain: HashMap::new(),
+            pending_envelopes: HashMap::new(),
             pending_group: VecDeque::new(),
             pending_sealed: VecDeque::new(),
             relay: None,

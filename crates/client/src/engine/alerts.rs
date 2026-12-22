@@ -365,7 +365,8 @@ mod tests {
         b.e.direct(PEER, 0, DirectContent::GroupState(state));
         assert_eq!(b.alerts(), [], "a contact's group is no request");
         let mut key = OwnSenderKey::generate();
-        b.e.direct(PEER, 0, DirectContent::SenderKey(key.distribution(g)));
+        b.knows(PEER);
+        b.e.sender_key(PEER, &key.distribution(g));
         b.e.st.display_name = "Zoe".into();
         for (muted, body) in [(false, "hello"), (true, "hello"), (true, "hi @zoe")] {
             let conv = ConvId::Group(g);

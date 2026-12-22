@@ -44,6 +44,15 @@ impl SessionStore {
             .is_some_and(|v| v.iter().any(|s| s.ratchet.can_send()))
     }
 
+    /// Whether the session we write in with `peer` is one they have not
+    /// answered: they may not have it yet.
+    pub fn unanswered(&self, peer: &IdentityKey) -> bool {
+        let mut writes = self.peers.get(peer).into_iter().flatten();
+        writes
+            .find(|s| s.ratchet.can_send())
+            .is_some_and(|s| s.pending_prekey.is_some())
+    }
+
     /// The X25519 identity key of `peer`, known once a session exists.
     pub fn peer_x(&self, peer: &IdentityKey) -> Option<[u8; 32]> {
         self.peer_x.get(peer).copied()

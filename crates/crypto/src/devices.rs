@@ -17,7 +17,7 @@
 use crate::identity::{
     Identity, IdentityKey, ed25519_generate, ed25519_public, ed25519_sign, verify,
 };
-use crate::prims::{Aead, hmac256, pad, random, unpad};
+use crate::prims::{Aead, hmac256, pad, unpad};
 use crate::{CryptoError, Result};
 use hearth_proto::{RECORD_LEN, Record, RecordSlot};
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,7 @@ const MEMBER_CONTEXT: &[u8] = b"hearth-device-member-v1";
 const RECORD_SLOT_INFO: &[u8] = b"hearth-device-record-v1 slot";
 const RECORD_WRITER_INFO: &[u8] = b"hearth-device-record-v1 writer";
 const RECORD_KEY_INFO: &[u8] = b"hearth-device-record-v1 key";
+const RECORD_NONCE_INFO: &[u8] = b"hearth-device-record-v1 nonce";
 /// Most devices of one identity: a message is encrypted once for each.
 pub const MAX_DEVICES: usize = 8;
 /// Every record has this many bytes before it is sealed, whatever the number
@@ -135,6 +136,10 @@ pub struct SignedDevices {
 }
 
 impl SignedDevices {
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     /// The devices of `root`, if it signed this list and each of them agreed.
     pub fn verify(&self, root: &IdentityKey) -> Result<Devices> {
         let keys: Vec<IdentityKey> = self.devices.iter().map(|d| d.key).collect();
@@ -198,10 +203,13 @@ fn record_key(root: &IdentityKey) -> Aead {
     Aead::new(&hmac256(root, RECORD_KEY_INFO))
 }
 
+/// The same list always gives the same record: the relay can tell one sent
+/// again from another of the same version. So the nonce comes from the list.
 fn seal_record(root: &IdentityKey, list: &SignedDevices) -> Result<Vec<u8>> {
     list.verify(root)?;
     let plain = postcard::to_allocvec(list).map_err(|_| CryptoError::Internal)?;
-    let nonce = random::<NONCE>();
+    let digest = hmac256(&hmac256(root, RECORD_NONCE_INFO), &plain);
+    let nonce = *digest.first_chunk::<NONCE>().unwrap();
     let mut body = pad(&plain, RECORD_PLAIN);
     record_key(root).seal(nonce, &record_slot(root), &mut body);
     Ok([nonce.as_slice(), &body].concat())
@@ -314,7 +322,7 @@ mod tests {
             let list = root.sign(version, joined(&root, n)).unwrap();
             let sealed = seal_record(&id, &list).unwrap();
             assert_eq!(sealed.len(), RECORD_LEN);
-            assert_ne!(sealed, seal_record(&id, &list).unwrap());
+            assert_eq!(sealed, seal_record(&id, &list).unwrap(), "sent again");
             let (opened, devices) = open_record(&id, &sealed).unwrap();
             assert_eq!(devices, list.verify(&id).unwrap());
             assert_eq!(opened, list);
@@ -344,7 +352,13 @@ mod tests {
         );
         assert_eq!(open_record(&root.public(), &record.data).unwrap().0, first);
         assert_ne!(record.writer, root.public());
-        assert_eq!(root.record(&second).unwrap().writer, record.writer);
+        let later = root.record(&second).unwrap();
+        assert_eq!(later.writer, record.writer);
+        assert_ne!(
+            later.data[..NONCE],
+            record.data[..NONCE],
+            "never used twice"
+        );
         let other = Root::generate();
         let theirs = other.sign(1, joined(&other, 1)).unwrap();
         assert_ne!(other.record(&theirs).unwrap().writer, record.writer);

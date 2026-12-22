@@ -53,7 +53,16 @@ impl Engine {
         let groups: Vec<_> = self.st.groups.values().filter(shared).cloned().collect();
         for g in groups {
             if let Some(own) = self.st.own_keys.get_mut(&g.state.id) {
-                own.sent_to.remove(&from); // our key goes with our next message
+                // our key goes with our next message
+                own.sent_to.remove(&from);
+                for d in self
+                    .st
+                    .people
+                    .get(&from)
+                    .map_or(&[][..], |p| p.devices.keys())
+                {
+                    own.sent_to.remove(d);
+                }
             }
             let group = g.state.id;
             if g.state.admin == me {

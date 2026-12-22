@@ -91,8 +91,8 @@ upload tokens go over the signed-in connection.
    KEM key), then uses the **Double Ratchet** for every message. Payloads are
    padded to hide their length. Decryption is transactional: a forged or
    corrupted message never changes the session state.
-3. **Groups** use **Sender Keys**: each member has one hash chain and one
-   Ed25519 signing key per group, sent to the other members over the pairwise
+3. **Groups** use **Sender Keys**: each device of a member has one hash chain
+   and one Ed25519 signing key per group, sent to the others over the pairwise
    sessions. The keys rotate whenever membership changes, so a removed member
    cannot read later messages.
 4. The client seals the result ([sealed envelopes](../security/#sealed-envelopes)):
@@ -107,9 +107,23 @@ upload tokens go over the signed-in connection.
 
 ### Device lists
 
-The relay can keep a **record** for an identity: the signed list of its
-devices, for those who only have its ID (`hearth_crypto::devices`). Clients do
-not publish one yet.
+An ID is the public half of a key that only signs a numbered list of devices
+(`hearth_crypto::devices`). Each device has keys, prekeys and sessions of its
+own, and it is a device that signs in to the relay. The client adds people and
+devices up (`engine/devices.rs`): a message for someone is encrypted for each
+of their devices, and one from any of them is from that person. Contacts,
+group members and those in a call are people. There is no way yet to put a
+second device on the list.
+
+A first message, and any other until the device it goes to has answered,
+carries the sender's ID and list. A device is believed only if it is on a list
+signed by the ID, and signed in turn that it belongs to it. It then speaks for
+that person until a later list leaves it out: its sessions are dropped, and
+the groups it was in change their keys.
+
+The relay keeps a **record** of the list for those who only have the ID. The
+client writes it each time it connects, and reads that of a new contact or
+group member before its first message to them.
 
 - It is sealed under a key made from the ID, always at the same size, in a slot
   that is a hash of the ID. The relay is never given the ID, so it knows
@@ -117,6 +131,7 @@ not publish one yet.
 - `PutRecord` and `GetRecord` go over the anonymous connection. The first
   record of a slot takes an upload token. A later one must have a higher
   version and the signature of the same writer, a key made for that alone.
+  The same list always gives the same record, which the relay takes again.
 - A record that nobody reads or writes for 180 days goes.
 
 ### Files

@@ -209,18 +209,26 @@ impl Store {
         self.records.contains_key(slot)
     }
 
+    pub fn records(&self) -> usize {
+        self.records.len()
+    }
+
     pub fn has_room_for_records(&self) -> bool {
-        self.records.len() < MAX_RECORDS
+        self.records() < MAX_RECORDS
     }
 
     /// Keep `r`, whose signature was checked: in an empty slot, or in place
-    /// of an older one of the same writer. The same one again is fine: its
-    /// answer may have been lost.
+    /// of an older one of the same writer. The same one again is fine: each
+    /// connection of the writer sends it, which keeps it from expiring.
     pub fn put_record(&mut self, r: Record, now: u64) -> Result<(), ErrorCode> {
-        match self.records.get(&r.slot) {
-            None if !self.has_room_for_records() => return Err(ErrorCode::QuotaExceeded),
+        let full = !self.has_room_for_records();
+        match self.records.get_mut(&r.slot) {
+            None if full => return Err(ErrorCode::QuotaExceeded),
             Some(old) if old.writer != r.writer => return Err(ErrorCode::BadRequest),
-            Some(old) if old.version == r.version && old.data == r.data => return Ok(()),
+            Some(old) if old.version == r.version && old.data == r.data => {
+                old.last_used = now;
+                return Ok(());
+            }
             Some(old) if old.version >= r.version => return Err(ErrorCode::BadRequest),
             _ => {}
         }
@@ -562,13 +570,16 @@ mod tests {
         let mut s = Store::default();
         s.put_record(record(1, 7, 1, 1), 0).unwrap();
         s.put_record(record(2, 7, 1, 1), 0).unwrap();
+        s.put_record(record(3, 7, 1, 1), 0).unwrap();
         s.record(&[2; 32], DAY);
+        s.put_record(record(3, 7, 1, 1), DAY).unwrap();
         s.take_dirty();
         s.expire(RECORD_TTL_MS);
         assert!(!s.take_dirty() && s.has_record(&[1; 32]));
         s.expire(RECORD_TTL_MS + 1);
         assert!(s.take_dirty() && !s.has_record(&[1; 32]));
         assert!(s.has_record(&[2; 32]), "read a day later");
+        assert!(s.has_record(&[3; 32]), "sent again a day later");
     }
 
     #[tokio::test]

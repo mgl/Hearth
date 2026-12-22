@@ -186,7 +186,11 @@ address or per-user message size is ever an attribute.
   and a session whose keys leaked would heal only against classical
   attackers. ML-DSA signatures, hybrid sealing and a post-quantum ratchet
   (Signal's SPQR) would close these.
-- One identity is one device (no multi-device).
+- One identity is one device: there is no way yet to add a second one.
+- The relay is not told which devices belong together, but it can guess when
+  they get the same messages at the same time. It could also give someone who
+  has just added you an old list of your devices, until your first message to
+  them.
 - A backup is as strong as its passphrase (Argon2id): it holds the identity
   key, and the messages. It has none of the keys that encrypt what the profile
   sends, so that a copy never uses a key twice: once restored, it starts new

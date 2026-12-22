@@ -124,6 +124,13 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     };
                     bench.direct(from, DirectContent::GroupState(state))
                 }
+                5 if b % 4 == 0 => {
+                    let keys: Vec<_> = (0..4)
+                        .filter(|i| a >> i & 1 == 1)
+                        .map(|i| [from[0] | i << 4; 32])
+                        .collect();
+                    bench.has_devices(from, (b >> 2).into(), &keys)
+                }
                 5 => bench.direct(from, DirectContent::GroupLeave { group }),
                 6 => {
                     let key = keys
