@@ -242,9 +242,10 @@ async fn reconnecting_now_does_not_wait_for_the_next_retry() {
     let cfg = profile("retry", Some("127.0.0.1:0".into()));
     let h = start(cfg.clone()).unwrap();
     wait(&h, "a wait of 2 s or more", |e| match e {
-        Event::Connection(ConnState::Offline { retry_in_ms, .. }) if *retry_in_ms >= 2000 => {
-            Some(())
-        }
+        Event::Connection(ConnState::Offline {
+            retry_in_ms: Some(ms),
+            ..
+        }) if *ms >= 2000 => Some(()),
         _ => None,
     })
     .await;

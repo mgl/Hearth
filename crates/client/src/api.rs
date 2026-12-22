@@ -195,6 +195,16 @@ pub enum Command {
     /// with `None` (or an empty one) keep its key in a file beside it, as a
     /// new profile does. Answered by [`Event::Passphrase`].
     SetPassphrase(Option<Passphrase>),
+    /// Make a copy of the profile that only this passphrase opens, answered
+    /// by [`Event::Backup`]. It has the messages, not the files.
+    Backup(Passphrase),
+    /// Take the profile of a backup in place of this one, which must have no
+    /// contact nor group yet. [`Event::Restored`] is then the last event: the
+    /// client has stopped, and its profile opens with this passphrase.
+    Restore {
+        backup: Vec<u8>,
+        passphrase: Passphrase,
+    },
     /// Use another relay (same format as [`ClientConfig::server`]), saved in
     /// the profile: answered by [`Event::Relay`], or [`Event::Error`] for an
     /// address that does not parse.
@@ -394,7 +404,9 @@ pub enum ConnState {
         tcp: bool,
     },
     Offline {
-        retry_in_ms: u64,
+        /// `None`: only when asked, since the identity is in use on another
+        /// device, which would be cut off in turn.
+        retry_in_ms: Option<u64>,
         reason: String,
     },
 }
@@ -713,6 +725,10 @@ pub enum Event {
     },
     /// Whether a passphrase now protects the profile (it is saved with it).
     Passphrase(bool),
+    /// A copy of the profile, to keep in a file.
+    Backup(Vec<u8>),
+    /// The profile of a backup has taken the place of this one.
+    Restored,
     Contact(ContactView),
     ContactRemoved(IdentityKey),
     /// Everyone blocked and the names they had, after a change.

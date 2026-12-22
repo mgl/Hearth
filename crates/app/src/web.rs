@@ -120,6 +120,13 @@ fn open_picker() -> Result<
     Ok((input, rx))
 }
 
+/// Start over, with the profile as it is now saved.
+pub fn reload() {
+    if let Some(w) = web_sys::window() {
+        let _ = w.location().reload();
+    }
+}
+
 /// Hand a file to the browser's downloads.
 pub fn download(name: &str, data: &[u8], mime: &str) -> Result<(), String> {
     use wasm_bindgen::JsCast;

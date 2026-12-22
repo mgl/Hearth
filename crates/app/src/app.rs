@@ -215,8 +215,15 @@ enum Modal {
         mic: Entity<DeviceSelect>,
         speakers: Entity<DeviceSelect>,
     },
-    /// Set, change or remove the passphrase: the new one typed twice.
+    /// The passphrase of a backup, to restore it.
+    Restore {
+        backup: Vec<u8>,
+        passphrase: Entity<InputState>,
+    },
+    /// Set, change or remove the passphrase, or give a backup its own: the
+    /// new one typed twice.
     Passphrase {
+        backup: bool,
         new: [Entity<InputState>; 2],
         error: Option<SharedString>,
     },
@@ -242,6 +249,9 @@ enum ModalKind {
     RemoveChannel(GroupId, String),
     Settings,
     Passphrase,
+    /// Its own passphrase, for a backup to make.
+    Backup,
+    Restore(Vec<u8>),
     ContactInfo(IdentityKey),
     /// Everyone blocked.
     Blocked,
@@ -549,6 +559,12 @@ fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
         .child(text.into())
 }
 
+/// The profile of a backup took the place of the one shown.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Restored;
+#[cfg(not(target_arch = "wasm32"))]
+impl gpui::EventEmitter<Restored> for HearthApp {}
+
 impl HearthApp {
     pub fn new(client: ClientHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| {
@@ -670,6 +686,11 @@ impl HearthApp {
     /// Whether the profile has a name and a relay.
     pub(crate) fn is_set_up(&self) -> bool {
         !self.display_name.is_empty() && self.relay.is_some()
+    }
+
+    /// Nobody known yet: a backup can take the place of this profile.
+    fn is_new(&self) -> bool {
+        self.contacts.is_empty() && self.groups.is_empty()
     }
 
     pub fn shutdown(&self) {
@@ -823,6 +844,45 @@ impl HearthApp {
         }
     }
 
+    /// Have the user choose a backup, then ask for its passphrase.
+    fn pick_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let picked = {
+            let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Restore".into()),
+            });
+            async move {
+                match rx.await {
+                    Ok(Ok(Some(paths))) => {
+                        let read = paths.first().map(std::fs::read).transpose();
+                        read.map_err(|e| e.to_string())
+                    }
+                    _ => Ok(None),
+                }
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        let picked = {
+            let picked = crate::web::pick_files();
+            async move { Ok::<_, String>(picked.await?.pop().map(|(_, data)| data)) }
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update_in(cx, |this, window, cx| match picked {
+                Ok(Some(backup)) => this.open_modal(ModalKind::Restore(backup), window, cx),
+                Ok(None) => {}
+                Err(e) => window.push_notification(
+                    Notification::error(format!("Could not open the file: {e}")),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
     /// Save a message's file where the user chooses (desktop) or to the
     /// browser's downloads; fetches it first when needed.
     fn save(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
@@ -832,7 +892,7 @@ impl HearthApp {
         match self.files.get(&m.id) {
             Some(FileSlot::Ready { data, .. }) => {
                 let data = data.clone();
-                self.write_file(&a, data, window, cx);
+                self.write_file(&a.name, &a.mime, data, window, cx);
             }
             Some(FileSlot::Transfer { .. }) => {
                 self.save_when_ready.insert(m.id);
@@ -856,7 +916,8 @@ impl HearthApp {
 
     fn write_file(
         &mut self,
-        a: &AttachmentView,
+        name: &str,
+        #[cfg_attr(not(target_arch = "wasm32"), allow(unused))] mime: &str,
         data: Arc<Vec<u8>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -868,7 +929,7 @@ impl HearthApp {
                 .into_iter()
                 .find(|d| d.is_dir())
                 .unwrap_or_default();
-            let rx = cx.prompt_for_new_path(&dir, Some(&a.name));
+            let rx = cx.prompt_for_new_path(&dir, Some(name));
             cx.spawn_in(window, async move |this, cx| {
                 let Ok(Ok(Some(path))) = rx.await else {
                     return;
@@ -888,7 +949,7 @@ impl HearthApp {
             .detach();
         }
         #[cfg(target_arch = "wasm32")]
-        if let Err(e) = crate::web::download(&a.name, &data, &a.mime) {
+        if let Err(e) = crate::web::download(name, &data, mime) {
             window.push_notification(
                 Notification::error(format!("Could not save the file: {e}")),
                 cx,
@@ -946,6 +1007,17 @@ impl HearthApp {
                     }),
                     cx,
                 );
+            }
+            Event::Backup(data) => {
+                let mime = "application/octet-stream";
+                self.write_file("hearth-backup.hearth", mime, Arc::new(data), window, cx);
+            }
+            Event::Restored => {
+                self.close_modal(window, cx);
+                #[cfg(not(target_arch = "wasm32"))]
+                cx.emit(Restored);
+                #[cfg(target_arch = "wasm32")]
+                crate::web::reload();
             }
             Event::Contact(c) => {
                 let current = self.current == Some(ConvId::Direct(c.id));
@@ -1098,7 +1170,7 @@ impl HearthApp {
                 if self.save_when_ready.remove(&id)
                     && let Some(a) = &att
                 {
-                    self.write_file(a, data.clone(), window, cx);
+                    self.write_file(&a.name, &a.mime, data.clone(), window, cx);
                 }
                 if image.is_some() {
                     tracing::debug!("ui: picture shown");
@@ -1618,7 +1690,17 @@ impl HearthApp {
                     Some(name),
                 )
             }
-            ModalKind::Passphrase => {
+            ModalKind::Restore(backup) => {
+                let passphrase = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .masked(true)
+                        .placeholder("Passphrase")
+                });
+                let focus = Some(passphrase.clone());
+                (Modal::Restore { backup, passphrase }, focus)
+            }
+            ModalKind::Passphrase | ModalKind::Backup => {
+                let backup = matches!(kind, ModalKind::Backup);
                 let new = ["New passphrase", "Repeat it"].map(|placeholder| {
                     cx.new(|cx| {
                         InputState::new(window, cx)
@@ -1627,7 +1709,12 @@ impl HearthApp {
                     })
                 });
                 let first = new[0].clone();
-                (Modal::Passphrase { new, error: None }, Some(first))
+                let modal = Modal::Passphrase {
+                    backup,
+                    new,
+                    error: None,
+                };
+                (modal, Some(first))
             }
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
             ModalKind::Blocked => (Modal::Blocked, None),
@@ -1739,7 +1826,13 @@ impl HearthApp {
                 self.client.send(Command::RemoveChannel { group, name });
                 true
             }
-            Modal::Passphrase { new, error } => {
+            Modal::Restore { backup, passphrase } => {
+                let passphrase = Passphrase(passphrase.read(cx).value().to_string());
+                let backup = backup.clone();
+                self.client.send(Command::Restore { backup, passphrase });
+                false // until it opened
+            }
+            Modal::Passphrase { backup, new, error } => {
                 let [new, again] = new.clone().map(|p| p.read(cx).value().to_string());
                 if new.is_empty() {
                     *error = Some("Type the new passphrase twice.".into());
@@ -1748,8 +1841,11 @@ impl HearthApp {
                     *error = Some("The two passphrases differ.".into());
                     false
                 } else {
-                    self.client
-                        .send(Command::SetPassphrase(Some(Passphrase(new))));
+                    let new = Passphrase(new);
+                    self.client.send(match backup {
+                        true => Command::Backup(new),
+                        false => Command::SetPassphrase(Some(new)),
+                    });
                     true
                 }
             }
@@ -2072,7 +2168,7 @@ impl HearthApp {
                                             .text_xs()
                                             .text_color(p.muted_fg)
                                             .child(icon(I::KeyRound, 14., p.muted_fg))
-                                            .child(div().flex_1().min_w_0().child("No account: your private key never leaves this device."))
+                                            .child(div().flex_1().min_w_0().child("Your key is on this device."))
                                             .when(!self.blocked.is_empty(), |d| {
                                                 d.child(
                                                     div()
@@ -2086,6 +2182,21 @@ impl HearthApp {
                                                         })),
                                                 )
                                             })
+                                            .child(
+                                                div()
+                                                    .id("backup-open")
+                                                    .cursor_pointer()
+                                                    .text_color(p.fg)
+                                                    .underline()
+                                                    .child(if self.is_new() { "Restore a backup…" } else { "Back up…" })
+                                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                        if this.is_new() {
+                                                            this.pick_backup(window, cx)
+                                                        } else {
+                                                            this.open_modal(ModalKind::Backup, window, cx)
+                                                        }
+                                                    })),
+                                            )
                                             .child(
                                                 div()
                                                     .id("passphrase-open")
@@ -2189,9 +2300,25 @@ impl HearthApp {
                     )
                     .footer(self.footer(Some(("Save", false)), cx))
             }
-            Modal::Passphrase { new, error } => {
-                let ([new, again], error) = (new.clone(), error.clone());
-                let remove = self.passphrase.then(|| {
+            Modal::Restore { passphrase, .. } => dialog
+                .title("Restore a backup")
+                .child(
+                    v_flex()
+                        .gap_4()
+                        .child(div().text_sm().text_color(p.muted_fg).child(
+                            "Your identity, contacts and messages come here, and the device you \
+                             had goes offline: one identity is used on one device at a time.",
+                        ))
+                        .child(field(
+                            "Passphrase of the backup",
+                            Input::new(passphrase).mask_toggle(),
+                            p,
+                        )),
+                )
+                .footer(self.footer(Some(("Restore", false)), cx)),
+            Modal::Passphrase { backup, new, error } => {
+                let (backup, [new, again], error) = (*backup, new.clone(), error.clone());
+                let remove = (self.passphrase && !backup).then(|| {
                     Button::new("passphrase-remove")
                         .label("Remove passphrase")
                         .danger()
@@ -2203,7 +2330,9 @@ impl HearthApp {
                 });
                 let footer = self.footer_after(remove, Some(("Save", false)), cx);
                 dialog
-                    .title(if self.passphrase {
+                    .title(if backup {
+                        "Back up this profile"
+                    } else if self.passphrase {
                         "Change passphrase"
                     } else {
                         "Set a passphrase"
@@ -2211,11 +2340,16 @@ impl HearthApp {
                     .child(
                         v_flex()
                             .gap_4()
-                            .child(div().text_sm().text_color(p.muted_fg).child(
+                            .child(div().text_sm().text_color(p.muted_fg).child(if backup {
+                                "A file with your identity, contacts and messages, to restore if \
+                                 you lose this device or to move to another. Choose a long \
+                                 passphrase: whoever has the file and guesses it becomes you. \
+                                 Nobody can recover a forgotten one."
+                            } else {
                                 "Without a passphrase, anyone who can read this device's files can \
                                  open your profile. With one, Hearth asks for it at each start. \
-                                 Nobody can recover a forgotten passphrase: not even the relay.",
-                            ))
+                                 Nobody can recover a forgotten passphrase: not even the relay."
+                            }))
                             .child(field("New passphrase", Input::new(&new).mask_toggle(), p))
                             .child(field("Repeat it", Input::new(&again).mask_toggle(), p))
                             .children(error.map(|e| div().text_sm().text_color(p.danger).child(e))),
@@ -3251,7 +3385,10 @@ impl HearthApp {
             ConnState::Connecting { .. } => (p.warning, "Connecting…".to_string()),
             ConnState::Offline { retry_in_ms, .. } => (
                 p.danger,
-                format!("Offline · retrying in {} s", retry_in_ms.div_ceil(1000)),
+                match retry_in_ms {
+                    Some(ms) => format!("Offline · retrying in {} s", ms.div_ceil(1000)),
+                    None => "In use on another device".to_string(),
+                },
             ),
         };
         let name = self.name_of(&self.me);
@@ -3935,7 +4072,12 @@ impl HearthApp {
                             ))
                             .child(Button::new("group-first").icon(I::Users).label("Create group").outline().on_click(
                                 cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::CreateGroup, window, cx)),
-                            )),
+                            ))
+                            .when(self.is_new(), |d| {
+                                d.child(Button::new("restore-first").icon(I::ArchiveRestore).label("Restore a backup").outline().on_click(
+                                    cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
+                                ))
+                            }),
                     ),
             )
     }
