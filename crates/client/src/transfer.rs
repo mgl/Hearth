@@ -19,7 +19,7 @@ use crate::api::{AttachmentView, ConvId, Event, MsgId};
 use crate::content::FileRef;
 use crate::engine::Internal;
 use crate::net::Net;
-use crate::rt::{self, Instant};
+use crate::rt::{self, Clock, Instant};
 use crate::wallet::{Short, Wallet};
 use hearth_crypto::file::{FileCipher, chunk_range, sealed_size};
 use hearth_proto::{BlobId, ClientMsg, ErrorCode, ServerMsg, blob_tokens};
@@ -173,20 +173,20 @@ impl Progress {
 /// [`GIVE_UP`].
 struct Backoff {
     tries: u32,
-    progress: Instant,
+    progress: Clock,
 }
 
 impl Backoff {
     fn new() -> Self {
         Self {
             tries: 0,
-            progress: Instant::now(),
+            progress: Clock::now(),
         }
     }
 
     fn moved(&mut self) {
         self.tries = 0;
-        self.progress = Instant::now();
+        self.progress = Clock::now();
     }
 
     async fn wait(&mut self) -> Result<(), String> {
@@ -830,7 +830,7 @@ mod tests {
         let t = tokio::time::Instant::now();
         b.wait().await.unwrap();
         assert_eq!(t.elapsed().as_millis(), 500, "progress starts over");
-        b.progress = Instant::now() - GIVE_UP - Duration::from_secs(1);
+        tokio::time::advance(GIVE_UP + Duration::from_secs(1)).await;
         assert!(b.wait().await.is_err());
     }
 

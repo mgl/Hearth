@@ -40,15 +40,16 @@ HEARTH_DATA=/tmp/hearth-bob hearth &
 On macOS:
 
 ```bash
-HEARTH_DATA=/tmp/hearth-alice Hearth.app/Contents/MacOS/hearth &
-HEARTH_DATA=/tmp/hearth-bob Hearth.app/Contents/MacOS/hearth &
+HEARTH_DATA=/tmp/hearth-alice /Applications/Hearth.app/Contents/MacOS/hearth &
+HEARTH_DATA=/tmp/hearth-bob /Applications/Hearth.app/Contents/MacOS/hearth &
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-$env:HEARTH_DATA = "$env:TEMP\hearth-alice"; Start-Process .\hearth.exe
-$env:HEARTH_DATA = "$env:TEMP\hearth-bob"; Start-Process .\hearth.exe
+$hearth = "$env:LOCALAPPDATA\Programs\Hearth\hearth.exe"
+$env:HEARTH_DATA = "$env:TEMP\hearth-alice"; Start-Process $hearth
+$env:HEARTH_DATA = "$env:TEMP\hearth-bob"; Start-Process $hearth
 ```
 
 Each window asks for a name and a relay. In Bob's window, type `Bob` and
