@@ -1,0 +1,119 @@
+//! An engine on its own, whose two sessions end here: for its tests and for
+//! the fuzz target that plays its peers (`fuzz/targets/engine.rs`).
+
+use super::*;
+
+pub struct Bench {
+    pub(crate) e: Engine,
+    /// What the anonymous session was asked to send.
+    pub(crate) anon_out: mpsc::UnboundedReceiver<ClientMsg>,
+    pub(crate) events: async_channel::Receiver<Event>,
+    dir: std::path::PathBuf,
+}
+
+impl Bench {
+    pub fn new(what: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("hearth-engine-{what}-{}", std::process::id()));
+        let (storage, st) = Storage::open(&dir, None, now_millis()).unwrap();
+        let id = Arc::new(Identity::from_secret(&st.identity).unwrap());
+        let (net, _) = Net::fake();
+        let (anon, anon_out) = Net::fake();
+        let (net, anon) = (Arc::new(net), Arc::new(anon));
+        let media = MediaShared::new(net.clone());
+        let (events_tx, events) = async_channel::unbounded();
+        let (internal, _) = mpsc::unbounded_channel();
+        Self {
+            e: Engine::new(
+                st, storage, id, net, anon, media, events_tx, internal, false,
+            ),
+            anon_out,
+            events,
+            dir,
+        }
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[cfg(fuzzing)]
+impl Bench {
+    /// Back to a new profile, with the same identity.
+    pub fn reset(&mut self) {
+        self.e.leave_call();
+        self.e.ringing.clear();
+        self.e.voice.clear();
+        self.e.st = State::new(self.e.id.to_secret(), now_millis());
+        while self.anon_out.try_recv().is_ok() {}
+        while self.events.try_recv().is_ok() {}
+    }
+
+    pub fn me(&self) -> IdentityKey {
+        self.e.me()
+    }
+
+    pub fn command(&mut self, c: Command) {
+        self.e.command(c);
+    }
+
+    /// `c` arrives now from `from`, decrypted.
+    pub fn direct(&mut self, from: IdentityKey, c: DirectContent) {
+        self.e.direct(from, now_millis(), c);
+    }
+
+    pub fn group_message(&mut self, m: GroupMessage) {
+        self.e.group_message(m, now_millis(), true);
+    }
+
+    /// The groups we are in.
+    pub fn groups(&self) -> Vec<GroupId> {
+        let mut all: Vec<_> = self.e.st.groups.keys().copied().collect();
+        all.sort();
+        all
+    }
+
+    /// What holds whatever the peers sent.
+    pub fn check(&self) {
+        let (me, st) = (self.me(), &self.e.st);
+        for (id, gr) in &st.groups {
+            let s = &gr.state;
+            assert_eq!(*id, s.id);
+            assert!(s.members.contains(&me), "we are in our groups");
+            assert!(s.members.contains(&s.admin), "so is their admin");
+            let once: BTreeSet<_> = s.members.iter().collect();
+            assert_eq!(once.len(), s.members.len(), "each member once");
+            assert!(s.members.len() <= MAX_RECIPIENTS);
+            assert!(!s.channels.is_empty());
+        }
+        for (g, there) in &self.e.voice {
+            let members = st.groups.get(g).map(|gr| &gr.state.members);
+            assert!(
+                there.iter().all(|p| members.is_some_and(|m| m.contains(p))),
+                "only members are shown in a voice channel"
+            );
+        }
+        for (conv, messages) in &st.history {
+            match conv {
+                ConvId::Direct(p) => assert!(st.contacts.contains_key(p)),
+                ConvId::Group(g) => assert!(st.groups.contains_key(g)),
+            }
+            for m in messages {
+                assert!(m.ts <= now_millis(), "no message from the future");
+                assert!(m.body.chars().count() <= MAX_BODY);
+            }
+        }
+        let shown: HashSet<_> = st.history.values().flatten().map(|m| m.id).collect();
+        assert!(st.files.keys().all(|id| shown.contains(id)), "files kept");
+        assert!(st.contacts.keys().all(|c| *c != me));
+        assert!(st.pending_group.len() <= PENDING_GROUP_MAX);
+        assert_eq!(st.seen.len(), st.seen_set.len());
+    }
+
+    /// The profile can be saved and opened again.
+    pub fn check_saved(&self) {
+        decode::<State>(&encode(&self.e.st).unwrap()).unwrap();
+    }
+}

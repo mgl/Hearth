@@ -13,7 +13,6 @@ use crate::transfer::{self, MemoryCache};
 use hearth_crypto::Identity;
 use hearth_crypto::media::MediaSender;
 use hearth_crypto::prims::{random, sha256};
-use hearth_crypto::safety::safety_number;
 use hearth_crypto::seal::{GroupSeal, Opened, open_direct, seal_direct};
 use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
 use hearth_crypto::session::DirectMessage;
@@ -25,11 +24,17 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
+#[cfg(any(test, fuzzing))]
+pub mod bench;
+
 const MAX_BODY: usize = 8000;
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
 const SNAPSHOT_HISTORY: usize = 500;
 const PENDING_GROUP_MAX: usize = 1000;
+/// No group changes this often: a higher version would leave its next admin
+/// none to give.
+const MAX_GROUP_VERSION: u64 = u64::MAX / 2;
 const MIN_ONE_TIME: u32 = 40;
 const ONE_TIME_BATCH: usize = 100;
 /// Shorter recordings are a slip of the finger: dropped.
@@ -296,7 +301,6 @@ impl Engine {
             announced_name: c.announced.clone(),
             accepted: c.accepted,
             unread: c.unread,
-            safety_number: safety_number(&self.me(), id),
         })
     }
 
@@ -1285,8 +1289,14 @@ impl Engine {
         }
     }
 
-    fn rotate_own_key(&mut self, g: &GroupId) {
+    /// `member` is out of the group: they are heard and shown no more, and
+    /// our next message there takes a new key, which they do not get.
+    fn member_left(&mut self, g: &GroupId, member: &IdentityKey) {
+        self.st.group_keys.remove_member(g, member);
         self.st.own_keys.remove(g);
+        if let Some(v) = self.voice.get_mut(g) {
+            v.remove(member);
+        }
         self.dirty = true;
     }
 
@@ -1539,8 +1549,7 @@ impl Engine {
                 gr.state.version += 1;
                 gr.rotate_secret();
                 let told = gr.state.for_removed();
-                self.st.group_keys.remove_member(&group, &member);
-                self.rotate_own_key(&group);
+                self.member_left(&group, &member);
                 self.broadcast_group_state(&group, &[]);
                 self.send_direct(member, DirectContent::GroupState(told), None);
                 self.follow_voice_room(group);
@@ -1967,7 +1976,7 @@ impl Engine {
                     channel: Some(channel),
                     from: gm.sender,
                     body: clean(&body, MAX_BODY, true),
-                    ts: sent.min(ts.max(sent)),
+                    ts: sent.min(ts), // a clock ahead would keep it last
                     outgoing: false,
                     status: MessageStatus::Received,
                     attachment,
@@ -2036,7 +2045,8 @@ impl Engine {
                 let Some(gr) = self.st.groups.get_mut(&group) else {
                     return;
                 };
-                if !gr.state.members.contains(&from) {
+                // the admin leaves by naming another ([`Group::hand_over`])
+                if !gr.state.members.contains(&from) || gr.state.admin == from {
                     return;
                 }
                 gr.state.members.retain(|m| *m != from);
@@ -2045,11 +2055,7 @@ impl Engine {
                     gr.state.version += 1;
                     gr.rotate_secret();
                 }
-                self.st.group_keys.remove_member(&group, &from);
-                self.rotate_own_key(&group);
-                if let Some(v) = self.voice.get_mut(&group) {
-                    v.remove(&from);
-                }
+                self.member_left(&group, &from);
                 if admin {
                     self.broadcast_group_state(&group, &[]);
                     self.follow_voice_room(group);
@@ -2146,7 +2152,7 @@ impl Engine {
             channel: None,
             from,
             body: clean(&body, MAX_BODY, true),
-            ts: sent.min(ts.max(sent)),
+            ts: sent.min(ts), // a clock ahead would keep it last
             outgoing: false,
             status: MessageStatus::Received,
             attachment,
@@ -2161,9 +2167,6 @@ impl Engine {
         // the admin may hand the role to another member, so `from` is checked
         // against the admin we know ([`Group::accepts`]), or for a group new
         // to us, against the one it names
-        if !state.members.contains(&state.admin) {
-            return;
-        }
         let mut state = state;
         state.name = clean(&state.name, 64, false);
         state.channels = state
@@ -2173,8 +2176,13 @@ impl Engine {
             .filter(|c| !c.is_empty())
             .take(50)
             .collect();
+        let mut once = HashSet::new();
+        state.members.retain(|m| once.insert(*m));
         state.members.truncate(MAX_RECIPIENTS);
-        if state.channels.is_empty() {
+        if state.channels.is_empty()
+            || !state.members.contains(&state.admin)
+            || state.version > MAX_GROUP_VERSION
+        {
             return;
         }
         let g = state.id;
@@ -2202,10 +2210,7 @@ impl Engine {
                     self.follow_voice_room(g);
                 }
                 for r in &removed {
-                    self.st.group_keys.remove_member(&g, r);
-                }
-                if !removed.is_empty() {
-                    self.rotate_own_key(&g);
+                    self.member_left(&g, r);
                 }
             }
             None => {
@@ -2224,51 +2229,17 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use super::bench::Bench;
     use super::*;
 
     const PEER: IdentityKey = [2; 32];
 
-    /// An engine whose two sessions end in the test.
-    struct Bench {
-        e: Engine,
-        anon_out: mpsc::UnboundedReceiver<ClientMsg>,
-        events: async_channel::Receiver<Event>,
-        dir: std::path::PathBuf,
-    }
-
     impl Bench {
-        fn new(what: &str) -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("hearth-engine-{what}-{}", std::process::id()));
-            let (storage, st) = Storage::open(&dir, None, now_millis()).unwrap();
-            let id = Arc::new(Identity::from_secret(&st.identity).unwrap());
-            let (net, _) = Net::fake();
-            let (anon, anon_out) = Net::fake();
-            let (net, anon) = (Arc::new(net), Arc::new(anon));
-            let media = MediaShared::new(net.clone());
-            let (events_tx, events) = async_channel::unbounded();
-            let (internal, _) = mpsc::unbounded_channel();
-            Self {
-                e: Engine::new(
-                    st, storage, id, net, anon, media, events_tx, internal, false,
-                ),
-                anon_out,
-                events,
-                dir,
-            }
-        }
-
         /// What the anonymous session was asked to send so far.
         async fn sent(&mut self) -> Vec<ClientMsg> {
             // requests are sent from tasks of their own
             tokio::task::yield_now().await;
             std::iter::from_fn(|| self.anon_out.try_recv().ok()).collect()
-        }
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
@@ -2284,6 +2255,110 @@ mod tests {
         NetEvent::Offline {
             retry_in_ms: 0,
             reason: String::new(),
+        }
+    }
+
+    const OTHER: IdentityKey = [3; 32];
+
+    /// Our group with `PEER`, its admin, and `OTHER`.
+    fn group(b: &Bench) -> GroupState {
+        GroupState {
+            id: [1; 16],
+            name: "team".into(),
+            admin: PEER,
+            members: vec![PEER, OTHER, b.e.me()],
+            channels: vec!["general".into()],
+            secret: [1; 32],
+            version: 1,
+        }
+    }
+
+    fn members(b: &Bench) -> &[IdentityKey] {
+        &b.e.st.groups[&[1; 16]].state.members
+    }
+
+    #[tokio::test]
+    async fn a_message_from_a_clock_ahead_is_dated_when_the_relay_got_it() {
+        let mut b = Bench::new("clock");
+        for (n, sent) in [(1, 900), (2, u64::MAX)] {
+            let (id, body) = ([n; 16], String::new());
+            b.e.direct(PEER, 1000, DirectContent::Text { id, body, ts: sent });
+        }
+        let dates = b.e.st.history[&ConvId::Direct(PEER)].iter().map(|m| m.ts);
+        assert_eq!(dates.collect::<Vec<_>>(), [900, 1000]);
+    }
+
+    #[tokio::test]
+    async fn a_group_state_that_makes_no_sense_is_refused_or_repaired() {
+        let mut b = Bench::new("state");
+        let mut state = group(&b);
+        let refused: [fn(&mut GroupState); 3] = [
+            |s| s.version = MAX_GROUP_VERSION + 1,
+            |s| s.channels = vec![" ".into()],
+            |s| s.members.retain(|m| *m != PEER),
+        ];
+        for change in refused {
+            let mut state = state.clone();
+            change(&mut state);
+            b.e.direct(PEER, 0, DirectContent::GroupState(state.clone()));
+            assert!(b.e.st.groups.is_empty(), "{state:?}");
+        }
+        state.version = MAX_GROUP_VERSION;
+        state.members.extend([OTHER, PEER]);
+        b.e.direct(PEER, 0, DirectContent::GroupState(state));
+        assert_eq!(members(&b), [PEER, OTHER, b.e.me()], "each once");
+    }
+
+    #[tokio::test]
+    async fn the_admin_leaves_only_by_naming_another() {
+        let mut b = Bench::new("admin");
+        let mut state = group(&b);
+        b.e.direct(PEER, 0, DirectContent::GroupState(state.clone()));
+        b.e.direct(PEER, 0, DirectContent::GroupLeave { group: [1; 16] });
+        assert_eq!(members(&b), state.members);
+        (state.admin, state.version) = (OTHER, 2);
+        state.members.remove(0);
+        b.e.direct(PEER, 0, DirectContent::GroupState(state));
+        assert_eq!(members(&b), [OTHER, b.e.me()]);
+    }
+
+    #[tokio::test]
+    async fn who_leaves_a_group_leaves_its_voice_channel() {
+        let mut b = Bench::new("ghost");
+        let (group_id, me) = ([1; 16], b.e.me());
+        let leave = DirectContent::GroupLeave { group: group_id };
+        // removed by the admin, by us as the admin, or gone on their own
+        for how in 0..3 {
+            b.e.st.groups.clear();
+            let mut state = group(&b);
+            b.e.direct(PEER, 0, DirectContent::GroupState(state.clone()));
+            b.e.direct(
+                OTHER,
+                0,
+                DirectContent::VoicePresence {
+                    group: group_id,
+                    joined: true,
+                },
+            );
+            assert!(b.e.voice[&group_id].contains(&OTHER));
+            state.version = 2;
+            match how {
+                0 => {
+                    state.members.remove(1);
+                    b.e.direct(PEER, 0, DirectContent::GroupState(state));
+                }
+                1 => {
+                    state.admin = me;
+                    b.e.direct(PEER, 0, DirectContent::GroupState(state));
+                    b.e.command(Command::RemoveGroupMember {
+                        group: group_id,
+                        member: OTHER,
+                    });
+                }
+                _ => b.e.direct(OTHER, 0, leave.clone()),
+            }
+            assert_eq!(members(&b), [PEER, me]);
+            assert!(b.e.voice[&group_id].is_empty(), "case {how}");
         }
     }
 
