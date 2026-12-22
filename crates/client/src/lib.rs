@@ -17,6 +17,8 @@ mod net;
 mod rt;
 mod store;
 mod transfer;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod update;
 mod wallet;
 #[cfg(target_arch = "wasm32")]
 mod web;
