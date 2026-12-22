@@ -1,0 +1,195 @@
+//! The client's engine and three peers who send it anything, once decrypted:
+//! invites, group changes, calls, files. Whatever they send and we do, its
+//! groups, history and voice channels stay sound (`Bench::check`).
+#![no_main]
+
+use hearth_client::fuzz::{Bench, DirectContent, FileRef, GroupContent, GroupState};
+use hearth_client::{Command, ConvId, GroupId, IdentityKey};
+use hearth_crypto::sender_key::OwnSenderKey;
+use hearth_proto::encode;
+use libfuzzer_sys::{Corpus, fuzz_target};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use tokio::runtime::Runtime;
+
+const NAMES: [&str; 4] = [
+    "general",
+    "",
+    " \u{202e}\n",
+    "🔥 a much longer name than any channel may have",
+];
+
+const MAX_STEPS: usize = 48;
+
+thread_local! {
+    // one for all runs: creating a profile on disk takes far longer than a run
+    static WORLD: RefCell<(Runtime, Bench)> = RefCell::new((
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap(),
+        Bench::new("fuzz"),
+    ));
+}
+
+/// Mostly small, sometimes the largest.
+fn number(n: u8) -> u64 {
+    if n >= 240 {
+        u64::MAX - u64::from(255 - n)
+    } else {
+        n.into()
+    }
+}
+
+fn file(n: u8) -> FileRef {
+    FileRef {
+        blob: [1; 16],
+        key: [1; 32],
+        size: number(n),
+        name: NAMES[usize::from(n % 4)].into(),
+        mime: "image/png".into(),
+        dims: Some((1, 1)),
+        duration_ms: None,
+    }
+}
+
+// Four bytes per step, as in `session`: what, by whom and where, and two
+// details. Few peers, groups, messages and rooms, so that steps meet.
+fuzz_target!(|steps: &[u8]| -> Corpus {
+    // what follows the last step would only take mutations
+    if steps.len() > 4 * MAX_STEPS {
+        return Corpus::Reject;
+    }
+    WORLD.with_borrow_mut(|(runtime, bench)| {
+        let _in = runtime.enter();
+        bench.reset();
+        let me = bench.me();
+        let everyone = [[1; 32], [2; 32], [3; 32], me];
+        let mut keys: HashMap<(IdentityKey, GroupId), OwnSenderKey> = HashMap::new();
+        for &[what, who, a, b] in steps.as_chunks().0.iter() {
+            let from = everyone[usize::from(who % 3)];
+            let other = everyone[usize::from(a % 4)];
+            // a group we are in, or one the peers name
+            let known = bench.groups();
+            let n = usize::from(who >> 2 & 3);
+            let group = known.get(n).copied().unwrap_or([n as u8; 16]);
+            let some: Vec<_> = (0..8)
+                .filter(|i| a >> i & 1 == 1)
+                .map(|i| everyone[i % 4])
+                .collect();
+            let (id, room) = ([a % 4; 16], [a % 2; 16]);
+            let (name, ts) = (NAMES[usize::from(b % 4)].to_string(), number(b));
+            let mut say = |bench: &mut Bench, c| {
+                let key = keys
+                    .entry((from, group))
+                    .or_insert_with(OwnSenderKey::generate);
+                bench.group_message(key.encrypt(group, from, &encode(&c).unwrap()));
+            };
+            match what % 24 {
+                0 => bench.direct(from, DirectContent::Text { id, body: name, ts }),
+                1 => {
+                    let (caption, file) = (name, file(b));
+                    bench.direct(
+                        from,
+                        DirectContent::File {
+                            id,
+                            caption,
+                            ts,
+                            file,
+                        },
+                    )
+                }
+                2 => bench.direct(from, DirectContent::Profile { name }),
+                3 | 4 => {
+                    let state = GroupState {
+                        id: group,
+                        // theirs, or handed to anyone
+                        admin: if who & 16 == 0 { from } else { other },
+                        members: some,
+                        channels: vec![name.clone(); 1 + usize::from(b % 2)],
+                        name,
+                        secret: [who >> 6; 32],
+                        version: ts,
+                    };
+                    bench.direct(from, DirectContent::GroupState(state))
+                }
+                5 => bench.direct(from, DirectContent::GroupLeave { group }),
+                6 => {
+                    let key = keys
+                        .entry((from, group))
+                        .or_insert_with(OwnSenderKey::generate)
+                        .distribution(group);
+                    bench.direct(from, DirectContent::SenderKey(key))
+                }
+                7 => {
+                    let (channel, body) = (name.clone(), name);
+                    say(
+                        bench,
+                        GroupContent::Text {
+                            id,
+                            channel,
+                            body,
+                            ts,
+                        },
+                    )
+                }
+                8 => {
+                    let (channel, caption, file) = (name.clone(), name, file(b));
+                    say(
+                        bench,
+                        GroupContent::File {
+                            id,
+                            channel,
+                            caption,
+                            ts,
+                            file,
+                        },
+                    )
+                }
+                9 => bench.direct(from, DirectContent::CallInvite { room }),
+                10 => bench.direct(from, DirectContent::CallCancel { room }),
+                11 => bench.direct(from, DirectContent::CallDecline { room }),
+                12 => {
+                    let (epoch, key) = (b.into(), [1; 32]);
+                    bench.direct(from, DirectContent::CallKey { room, epoch, key })
+                }
+                13 => {
+                    let joined = a % 2 == 0;
+                    bench.direct(from, DirectContent::VoicePresence { group, joined })
+                }
+                // what we do
+                14 => bench.command(Command::CreateGroup {
+                    name,
+                    members: some,
+                }),
+                15 => bench.command(Command::AddGroupMembers {
+                    group,
+                    members: some,
+                }),
+                16 => bench.command(Command::RemoveGroupMember {
+                    group,
+                    member: other,
+                }),
+                17 => bench.command(Command::TransferGroupAdmin {
+                    group,
+                    member: other,
+                }),
+                18 => bench.command(Command::AddChannel { group, name }),
+                19 => bench.command(Command::LeaveGroup(group)),
+                20 => {
+                    let conv = [ConvId::Group(group), ConvId::Direct(from)][usize::from(a % 2)];
+                    bench.command(Command::SendText {
+                        conv,
+                        channel: None,
+                        body: name,
+                    })
+                }
+                21 if a % 2 == 0 => bench.command(Command::AddContact { id: from, name }),
+                21 => bench.command(Command::RemoveContact(from)),
+                22 if a % 4 < 2 => bench.command(Command::JoinVoice(group)),
+                22 => bench.command(Command::AcceptCall(room)),
+                _ => bench.command(Command::LeaveCall),
+            }
+            bench.check();
+        }
+        bench.check_saved();
+    });
+    Corpus::Keep
+});
