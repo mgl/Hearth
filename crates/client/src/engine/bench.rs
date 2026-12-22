@@ -112,7 +112,7 @@ impl Bench {
         let shown: HashSet<_> = st.history.values().flatten().map(|m| m.id).collect();
         assert!(st.files.keys().all(|id| shown.contains(id)), "files kept");
         assert!(st.contacts.keys().all(|c| *c != me));
-        assert!(st.blocked.iter().all(|b| !st.contacts.contains_key(b)));
+        assert!(st.blocked.keys().all(|b| !st.contacts.contains_key(b)));
         assert!(st.requests() <= REQUESTS_MAX);
         assert!(st.pending_group.len() <= PENDING_GROUP_MAX);
         assert_eq!(st.seen.len(), st.seen_set.len());

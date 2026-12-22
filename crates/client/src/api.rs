@@ -540,7 +540,7 @@ pub struct Snapshot {
     pub passphrase: bool,
     pub contacts: Vec<ContactView>,
     pub groups: Vec<GroupView>,
-    pub blocked: Vec<IdentityKey>,
+    pub blocked: Vec<(IdentityKey, String)>,
     pub history: Vec<(ConvId, Vec<MessageView>)>,
 }
 
@@ -571,8 +571,8 @@ pub enum Event {
     Passphrase(bool),
     Contact(ContactView),
     ContactRemoved(IdentityKey),
-    /// Everyone blocked, after a change.
-    Blocked(Vec<IdentityKey>),
+    /// Everyone blocked and the names they had, after a change.
+    Blocked(Vec<(IdentityKey, String)>),
     Group(GroupView),
     GroupRemoved(GroupId),
     Message(MessageView),

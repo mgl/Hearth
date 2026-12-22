@@ -23,7 +23,7 @@ use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::IdentityKey;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
@@ -173,8 +173,9 @@ pub struct State {
     pub own_keys: HashMap<GroupId, OwnGroupKey>,
     pub contacts: HashMap<IdentityKey, Contact>,
     pub groups: HashMap<GroupId, Group>,
-    /// Who the user wants to hear nothing from; none is a contact.
-    pub blocked: BTreeSet<IdentityKey>,
+    /// Who the user wants to hear nothing from, and the names they had; none
+    /// is a contact.
+    pub blocked: BTreeMap<IdentityKey, String>,
     pub history: HashMap<ConvId, VecDeque<MessageView>>,
     pub outbox: VecDeque<OutboxItem>,
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
@@ -204,7 +205,7 @@ impl State {
             own_keys: HashMap::new(),
             contacts: HashMap::new(),
             groups: HashMap::new(),
-            blocked: BTreeSet::new(),
+            blocked: BTreeMap::new(),
             history: HashMap::new(),
             outbox: VecDeque::new(),
             pending_plain: HashMap::new(),
@@ -237,7 +238,7 @@ impl State {
     /// many.
     pub fn ignores(&self, from: &IdentityKey, content: &DirectContent) -> bool {
         use DirectContent::*;
-        let blocked = self.blocked.contains(from);
+        let blocked = self.blocked.contains_key(from);
         match content {
             GroupLeave { .. } | SenderKey(_) | VoicePresence { .. } => false,
             GroupState(s) if self.groups.contains_key(&s.id) => false,

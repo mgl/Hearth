@@ -352,7 +352,7 @@ impl Engine {
                 .keys()
                 .filter_map(|g| self.group_view(g))
                 .collect(),
-            blocked: self.st.blocked.iter().copied().collect(),
+            blocked: self.blocked(),
             history: self
                 .st
                 .history
@@ -1251,9 +1251,12 @@ impl Engine {
     }
 
     fn block(&mut self, id: IdentityKey) {
-        if id == self.me() || !self.st.blocked.insert(id) {
+        if id == self.me() || self.st.blocked.contains_key(&id) {
             return;
         }
+        let contact = self.st.contacts.get(&id);
+        let name = contact.map_or_else(|| short(&id), |c| c.name.clone());
+        self.st.blocked.insert(id, name);
         self.remove_contact(id);
         // in a group's voice channel, their next keys are dropped
         self.media.receiver.lock().remove_sender(&id);
@@ -1281,14 +1284,19 @@ impl Engine {
     }
 
     fn unblock(&mut self, id: &IdentityKey) {
-        if self.st.blocked.remove(id) {
+        if self.st.blocked.remove(id).is_some() {
             self.dirty = true;
             self.emit_blocked();
         }
     }
 
+    fn blocked(&self) -> Vec<(IdentityKey, String)> {
+        let all = self.st.blocked.iter();
+        all.map(|(id, name)| (*id, name.clone())).collect()
+    }
+
     fn emit_blocked(&self) {
-        self.emit(Event::Blocked(self.st.blocked.iter().copied().collect()));
+        self.emit(Event::Blocked(self.blocked()));
     }
 
     fn send_profile_if_needed(&mut self, peer: IdentityKey) {
@@ -2021,7 +2029,7 @@ impl Engine {
         };
         match result {
             // read all the same: their key moves on with each message
-            Ok(_) if self.st.blocked.contains(&gm.sender) => {}
+            Ok(_) if self.st.blocked.contains_key(&gm.sender) => {}
             Ok(plain) => {
                 let (id, channel, body, sent, attachment) = match decode::<GroupContent>(&plain) {
                     Ok(GroupContent::Text {
@@ -3393,6 +3401,8 @@ mod tests {
     #[tokio::test]
     async fn who_is_blocked_hangs_up_and_adding_them_unblocks_them() {
         let mut b = Bench::new("unblocked");
+        let name = "Ann".into();
+        b.e.command(Command::AddContact { id: PEER, name });
         b.e.command(Command::StartCall(PEER));
         b.e.command(Command::Block(*OTHER));
         assert!(b.e.call.is_some(), "a call with someone else");
@@ -3404,11 +3414,12 @@ mod tests {
             told.iter()
                 .any(|e| matches!(e, Event::Blocked(ids) if ids.len() == 2))
         );
-        assert_eq!(b.e.st.blocked, [PEER, *OTHER].into());
+        let names = [(PEER, "Ann".into()), (*OTHER, short(&OTHER))];
+        assert_eq!(b.e.st.blocked, names.into());
         let name = String::new();
         b.e.command(Command::AddContact { id: PEER, name });
         assert!(b.contact(PEER).accepted);
-        assert_eq!(b.e.st.blocked, [*OTHER].into());
+        assert_eq!(b.e.blocked(), [(*OTHER, short(&OTHER))]);
     }
 
     #[tokio::test]

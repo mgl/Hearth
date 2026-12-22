@@ -270,7 +270,7 @@ pub struct HearthApp {
     settings_opened: u32,
     conn: ConnState,
     contacts: BTreeMap<IdentityKey, ContactView>,
-    blocked: BTreeSet<IdentityKey>,
+    blocked: BTreeMap<IdentityKey, String>,
     groups: BTreeMap<GroupId, GroupView>,
     collapsed: BTreeSet<GroupId>,
     history: HashMap<ConvId, Vec<MessageView>>,
@@ -495,7 +495,7 @@ impl HearthApp {
             settings_opened: 0,
             conn: ConnState::Connecting { attempt: 0 },
             contacts: BTreeMap::new(),
-            blocked: BTreeSet::new(),
+            blocked: BTreeMap::new(),
             groups: BTreeMap::new(),
             collapsed: BTreeSet::new(),
             history: HashMap::new(),
@@ -1007,7 +1007,9 @@ impl HearthApp {
         }
         self.contacts
             .get(id)
-            .map(|c| c.name.clone())
+            .map(|c| &c.name)
+            .or_else(|| self.blocked.get(id))
+            .cloned()
             .unwrap_or_else(|| short(id))
     }
 
@@ -1743,7 +1745,7 @@ impl HearthApp {
                     .footer(footer)
             }
             Modal::Blocked => {
-                let blocked: Vec<IdentityKey> = self.blocked.iter().copied().collect();
+                let blocked = self.blocked.clone();
                 dialog
                     .title("Blocked")
                     .child(
@@ -1762,27 +1764,39 @@ impl HearthApp {
                                     .max_h(px(320.))
                                     .overflow_y_scroll()
                                     .gap_1()
-                                    .children(blocked.into_iter().enumerate().map(|(i, id)| {
-                                        h_flex()
-                                            .gap_3()
-                                            .child(
-                                                mono_box(identity_to_string(&id), p)
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate(),
-                                            )
-                                            .child(
-                                                Button::new(("unblock", i))
-                                                    .label("Unblock")
-                                                    .outline()
-                                                    .small()
-                                                    .on_click(cx.listener(
-                                                        move |this, _: &ClickEvent, _, _| {
-                                                            this.client.send(Command::Unblock(id))
-                                                        },
-                                                    )),
-                                            )
-                                    })),
+                                    .children(blocked.into_iter().enumerate().map(
+                                        |(i, (id, name))| {
+                                            h_flex()
+                                                .gap_3()
+                                                .child(avatar(&name, 28.))
+                                                .child(
+                                                    v_flex()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .text_sm()
+                                                        .child(div().truncate().child(name))
+                                                        .child(
+                                                            div()
+                                                                .truncate()
+                                                                .text_xs()
+                                                                .text_color(p.muted_fg)
+                                                                .child(identity_to_string(&id)),
+                                                        ),
+                                                )
+                                                .child(
+                                                    Button::new(("unblock", i))
+                                                        .label("Unblock")
+                                                        .outline()
+                                                        .small()
+                                                        .on_click(cx.listener(
+                                                            move |this, _: &ClickEvent, _, _| {
+                                                                this.client
+                                                                    .send(Command::Unblock(id))
+                                                            },
+                                                        )),
+                                                )
+                                        },
+                                    )),
                             ),
                     )
                     .footer(self.footer(None, cx))
@@ -1939,7 +1953,7 @@ impl HearthApp {
                                                 )
                                             })
                                             .when(m != self.me, |d| {
-                                                let blocked = self.blocked.contains(&m);
+                                                let blocked = self.blocked.contains_key(&m);
                                                 d.child(
                                                     Button::new(("block", i))
                                                         .icon(I::Ban)
