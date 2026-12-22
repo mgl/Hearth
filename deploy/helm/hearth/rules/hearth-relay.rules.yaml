@@ -38,17 +38,12 @@ groups:
           summary: "Relay {{ $labels.instance }} has used 90% of its file storage"
           description: >-
             New files are refused once the limit is reached. Raise
-            --blob-storage-gb (and the volume), or shorten --blob-ttl-days.
+            `files.storage` (and the volume), or shorten `files.keep`.
 
       - alert: HearthRelayConnectionsNearLimit
         expr: |
           (
-            sum by (job, instance) (hearth_relay_connections{transport!="tcp"})
-            / on (job, instance) max by (job, instance) (hearth_relay_connection_limit)
-          ) > 0.9
-          or
-          (
-            sum by (job, instance) (hearth_relay_connections{transport="tcp"})
+            sum by (job, instance) (hearth_relay_connections)
             / on (job, instance) max by (job, instance) (hearth_relay_connection_limit)
           ) > 0.9
         for: 10m
@@ -58,8 +53,8 @@ groups:
           summary: "Relay {{ $labels.instance }} is near its connection limit"
           description: >-
             {{ $value | humanizePercentage }} of the connection limit is in
-            use: new clients will soon be refused. Raise
-            HEARTH_MAX_CONNECTIONS or add relays.
+            use: new clients will soon be refused. Raise `connections.max` or
+            add relays.
 
       - alert: HearthRelayFull
         expr: sum by (job, instance) (rate(hearth_relay_connections_rejected_total{reason="limit"}[5m])) > 0
@@ -70,7 +65,7 @@ groups:
           summary: "Relay {{ $labels.instance }} turns clients away"
           description: >-
             The relay is at its connection limit and refuses new clients.
-            Raise HEARTH_MAX_CONNECTIONS or add relays.
+            Raise `connections.max` or add relays.
 
       - alert: HearthRelayHandshakeFailures
         expr: |

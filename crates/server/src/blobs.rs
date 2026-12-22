@@ -8,54 +8,19 @@
 //! its file's modification time, so nothing else needs persisting.
 //! Without one (tests) blobs live in memory.
 
+use crate::config::Files;
 use hearth_proto::{BlobId, ErrorCode, IdentityKey, blob_chunk_len, blob_chunks};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Uploads one identity may have in progress at once.
 const UPLOADS_PER_IDENTITY: usize = 4;
 /// An upload with no chunk for this long is abandoned.
 const UPLOAD_IDLE_MS: u64 = 10 * 60 * 1000;
 const DAY_MS: u64 = 24 * 3600 * 1000;
-
-#[derive(Debug, Clone)]
-pub struct BlobLimits {
-    /// Largest blob.
-    pub max_size: u64,
-    /// All blobs together, uploads in progress included.
-    pub max_total: u64,
-    /// How long a blob is kept.
-    pub ttl: Duration,
-    /// Bytes one identity may upload per day (UTC).
-    pub daily_per_identity: u64,
-}
-
-impl BlobLimits {
-    /// The limits in the units an operator sets them in: the largest file
-    /// in MiB (sealed, so a little more; never above the protocol's
-    /// [`MAX_BLOB`](hearth_proto::MAX_BLOB)), the storage in GiB, the
-    /// lifetime in days and the daily upload per identity in MiB.
-    pub fn new(max_mib: u64, storage_gib: u64, ttl_days: u64, daily_mib: u64) -> Self {
-        Self {
-            max_size: (max_mib << 20)
-                .saturating_add(64 << 10)
-                .min(hearth_proto::MAX_BLOB),
-            max_total: storage_gib << 30,
-            ttl: Duration::from_secs(ttl_days * 24 * 3600),
-            daily_per_identity: daily_mib << 20,
-        }
-    }
-}
-
-impl Default for BlobLimits {
-    fn default() -> Self {
-        Self::new(100, 10, 30, 1024)
-    }
-}
 
 struct Stored {
     size: u64,
@@ -85,7 +50,7 @@ struct State {
 
 pub struct Blobs {
     dir: Option<PathBuf>,
-    pub limits: BlobLimits,
+    pub limits: RwLock<Files>,
     st: Mutex<State>,
 }
 
@@ -119,17 +84,17 @@ async fn blocking<T: Send + 'static>(
 
 impl Blobs {
     /// Blobs in memory only.
-    pub fn memory(limits: BlobLimits) -> Self {
+    pub fn memory(limits: Files) -> Self {
         Self {
             dir: None,
-            limits,
+            limits: RwLock::new(limits),
             st: Mutex::default(),
         }
     }
 
     /// Blobs under `<data>/blobs`: complete ones are kept (their age from
     /// the file time), unfinished uploads are deleted.
-    pub fn open(data: &Path, limits: BlobLimits) -> std::io::Result<Self> {
+    pub fn open(data: &Path, limits: Files) -> std::io::Result<Self> {
         let dir = data.join("blobs");
         std::fs::create_dir_all(&dir)?;
         let mut st = State::default();
@@ -162,7 +127,7 @@ impl Blobs {
         }
         Ok(Self {
             dir: Some(dir),
-            limits,
+            limits: RwLock::new(limits),
             st: Mutex::new(st),
         })
     }
@@ -178,14 +143,15 @@ impl Blobs {
 
     /// Reserve a blob of `size` bytes for `owner`.
     pub fn create(&self, owner: IdentityKey, size: u64, now: u64) -> Result<BlobId, ErrorCode> {
-        if size == 0 || size > self.limits.max_size {
+        let limits = self.limits.read().clone();
+        if size == 0 || size > limits.max_blob() {
             return Err(ErrorCode::TooLarge);
         }
         let mut st = self.st.lock();
         if st.uploads.values().filter(|u| u.owner == owner).count() >= UPLOADS_PER_IDENTITY {
             return Err(ErrorCode::RateLimited);
         }
-        if st.used + size > self.limits.max_total {
+        if st.used + size > limits.storage {
             return Err(ErrorCode::QuotaExceeded);
         }
         let day = now / DAY_MS;
@@ -193,7 +159,7 @@ impl Blobs {
         if daily.0 != day {
             *daily = (day, 0);
         }
-        if daily.1 + size > self.limits.daily_per_identity {
+        if daily.1 + size > limits.daily_upload {
             return Err(ErrorCode::QuotaExceeded);
         }
         daily.1 += size;
@@ -335,7 +301,7 @@ impl Blobs {
 
     /// Drop expired blobs and abandoned uploads.
     pub async fn expire(&self, now: u64) {
-        let ttl = self.limits.ttl.as_millis() as u64;
+        let ttl = self.limits.read().keep.as_millis() as u64;
         let mut files = Vec::new();
         {
             let mut st = self.st.lock();
@@ -398,20 +364,8 @@ mod tests {
         (0..size).map(|i| (i % 251) as u8).collect()
     }
 
-    #[test]
-    fn limits_are_set_in_operator_units() {
-        let l = BlobLimits::new(1, 2, 3, 4);
-        assert_eq!(l.max_size, (1 << 20) + (64 << 10), "a sealed 1 MiB file");
-        assert_eq!(l.max_total, 2 << 30);
-        assert_eq!(l.ttl, Duration::from_secs(3 * 86_400));
-        assert_eq!(l.daily_per_identity, 4 << 20);
-        let d = BlobLimits::default();
-        assert_eq!(d.max_size, hearth_proto::MAX_BLOB, "a sealed 100 MiB file");
-        assert_eq!(
-            BlobLimits::new(1000, 0, 0, 0).max_size,
-            hearth_proto::MAX_BLOB
-        );
-        assert_eq!((d.max_total, d.daily_per_identity), (10 << 30, 1 << 30));
+    fn limits() -> Files {
+        crate::Config::default().files
     }
 
     async fn upload(b: &Blobs, owner: IdentityKey, data: &[u8], now: u64) -> BlobId {
@@ -441,14 +395,14 @@ mod tests {
 
     #[tokio::test]
     async fn memory_round_trip() {
-        round_trip(&Blobs::memory(BlobLimits::default())).await;
+        round_trip(&Blobs::memory(limits())).await;
     }
 
     #[tokio::test]
     async fn disk_round_trip_survives_a_restart() {
         let dir = std::env::temp_dir().join(format!("hearth-blobs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let b = Blobs::open(&dir, BlobLimits::default()).unwrap();
+        let b = Blobs::open(&dir, limits()).unwrap();
         round_trip(&b).await;
         // an unfinished upload is not kept across a restart
         let unfinished = b.create(BOB, 2 * BLOB_CHUNK as u64, T0).unwrap();
@@ -456,7 +410,7 @@ mod tests {
             .await
             .unwrap();
         let data = content(2 * BLOB_CHUNK + 10);
-        let reopened = Blobs::open(&dir, BlobLimits::default()).unwrap();
+        let reopened = Blobs::open(&dir, limits()).unwrap();
         assert_eq!(reopened.stored(), (1, data.len() as u64));
         let ids: Vec<BlobId> = reopened.st.lock().stored.keys().copied().collect();
         assert_eq!(download(&reopened, ids[0], data.len()).await, data);
@@ -472,13 +426,13 @@ mod tests {
 
     #[tokio::test]
     async fn uploads_are_checked() {
-        let b = Blobs::memory(BlobLimits::default());
+        let b = Blobs::memory(limits());
         assert_eq!(b.create(ALICE, 0, T0), Err(ErrorCode::TooLarge));
         assert_eq!(
-            b.create(ALICE, hearth_proto::MAX_BLOB + 1, T0),
+            b.create(ALICE, limits().max_blob() + 1, T0),
             Err(ErrorCode::TooLarge)
         );
-        assert!(b.create(ALICE, hearth_proto::MAX_BLOB, T0).is_ok());
+        assert!(b.create(ALICE, limits().max_blob(), T0).is_ok());
         let id = b.create(ALICE, BLOB_CHUNK as u64 + 1, T0).unwrap();
         // someone else's upload
         assert_eq!(
@@ -511,11 +465,11 @@ mod tests {
 
     #[tokio::test]
     async fn quotas() {
-        let b = Blobs::memory(BlobLimits {
-            max_size: 1000,
-            max_total: 2500,
-            ttl: Duration::from_secs(60),
-            daily_per_identity: 1500,
+        let b = Blobs::memory(Files {
+            max_size: 984, // sealed: 1000
+            storage: 2500,
+            keep: std::time::Duration::from_secs(60),
+            daily_upload: 1500,
         });
         let a1 = b.create(ALICE, 1000, T0).unwrap();
         assert!(b.create(ALICE, 500, T0).is_ok());
@@ -533,7 +487,7 @@ mod tests {
             Err(ErrorCode::NotFound)
         );
         // at most a few uploads at once
-        let b = Blobs::memory(BlobLimits::default());
+        let b = Blobs::memory(limits());
         for _ in 0..UPLOADS_PER_IDENTITY {
             b.create(ALICE, 10, T0).unwrap();
         }
@@ -543,9 +497,9 @@ mod tests {
 
     #[tokio::test]
     async fn blobs_expire_after_their_ttl() {
-        let b = Blobs::memory(BlobLimits {
-            ttl: Duration::from_secs(60),
-            ..BlobLimits::default()
+        let b = Blobs::memory(Files {
+            keep: std::time::Duration::from_secs(60),
+            ..limits()
         });
         let id = upload(&b, ALICE, &[1, 2, 3], T0).await;
         b.expire(T0 + 60_000).await;
@@ -557,7 +511,7 @@ mod tests {
 
     #[tokio::test]
     async fn idle_uploads_and_old_daily_counts_are_dropped() {
-        let b = Blobs::memory(BlobLimits::default());
+        let b = Blobs::memory(limits());
         let kept = upload(&b, BOB, &[1, 2, 3], T0).await;
         let idle = b.create(ALICE, 700, T0).unwrap();
         // ten minutes without a chunk: still there, then dropped

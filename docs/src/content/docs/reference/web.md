@@ -68,7 +68,7 @@ Browsers accept a WebTransport server in one of two ways:
   current and next hashes to connected clients so that they keep working
   across rotations. Pass the hashes once in `pins=`.
 - **A CA certificate**, for example from Let's Encrypt:
-  `hearth-server --web-cert fullchain.pem --web-key privkey.pem --web-name relay.example`.
+  the `[browsers]` settings of the [relay's configuration](../../guides/deploy/#from-a-binary).
   No `pins=` is needed then, and the relay also accepts WebSockets on its
   TCP port: when WebTransport gets no answer within 1.5 s (UDP blocked),
   the browser tries `wss://host:port/hearth` as well, which carries the

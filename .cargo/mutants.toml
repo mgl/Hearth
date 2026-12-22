@@ -33,7 +33,7 @@ exclude_globs = [
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
     # the relay's entry point: arguments, logging, signals (what it
-    # computes lives in the library: BlobLimits::new, Otel::init)
+    # computes lives in the library: config, Otel::init)
     "crates/server/src/main.rs",
 ]
 exclude_re = [

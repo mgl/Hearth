@@ -8,6 +8,7 @@
 //! learn who sends a message.
 
 mod blobs;
+pub mod config;
 mod conn;
 mod limits;
 mod rooms;
@@ -22,44 +23,17 @@ mod wire;
 pub mod otel;
 
 use anyhow::{Context, Result};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::mpsc;
 
-pub use blobs::BlobLimits;
-pub use tls::{WebPki, cert_fingerprint, hex};
-
-#[derive(Debug, Clone)]
-pub struct Config {
-    pub listen: SocketAddr,
-    /// Directory for the TLS identity and the persisted state. `None` = memory only.
-    pub data_dir: Option<PathBuf>,
-    pub max_connections: usize,
-    pub max_connections_per_ip: usize,
-    /// CA-issued certificate for browsers. `None`: rotating short-lived
-    /// self-signed certificates pinned by hash.
-    pub web: Option<WebPki>,
-    /// Attachment storage.
-    pub blobs: BlobLimits,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            listen: "0.0.0.0:7443".parse().unwrap(),
-            data_dir: None,
-            max_connections: 50_000,
-            max_connections_per_ip: 32,
-            web: None,
-            blobs: BlobLimits::default(),
-        }
-    }
-}
+pub use config::Config;
+pub use tls::{cert_fingerprint, hex};
 
 pub(crate) struct Online {
     pub conn_id: u64,
@@ -73,13 +47,22 @@ pub(crate) struct Shared {
     pub rooms: rooms::Rooms,
     pub per_ip: Mutex<HashMap<std::net::IpAddr, usize>>,
     pub next_conn_id: AtomicU64,
-    pub config: Config,
+    /// As last read; `data` is the folder in use.
+    pub config: RwLock<Config>,
+    pub data: Option<PathBuf>,
     pub certs: Arc<tls::Certs>,
     pub blobs: blobs::Blobs,
     /// Cancelled when the relay shuts down: connections close.
     pub closing: tokio_util::sync::CancellationToken,
     /// Every connection's task, waited for at shutdown.
     pub conns: tokio_util::task::TaskTracker,
+}
+
+impl Shared {
+    /// Whether as many connections are open as allowed.
+    fn full(&self) -> bool {
+        self.conns.len() >= self.config.read().connections.max
+    }
 }
 
 pub struct ServerHandle {
@@ -110,6 +93,23 @@ impl ServerHandle {
         self.shared.certs.web_hashes()
     }
 
+    /// Take new settings and the present content of the certificate files,
+    /// without closing a connection. Returns whether anything changed; on an
+    /// error, nothing did. `listen` and `data` apply at the next start.
+    pub fn reload(&self, new: &Config) -> Result<bool> {
+        let certificate = self.shared.certs.set_browsers(&new.browsers)?;
+        let mut config = self.shared.config.write();
+        if *config == *new {
+            return Ok(certificate);
+        }
+        if (config.listen, &config.data) != (new.listen, &new.data) {
+            tracing::warn!("`listen` and `data` only change when the relay restarts");
+        }
+        *self.shared.blobs.limits.write() = new.files.clone();
+        *config = new.clone();
+        Ok(true)
+    }
+
     /// Graceful shutdown: close connections, persist state, and give the
     /// port back. Once this returns, the UDP and TCP sockets are closed and
     /// a relay can start again on the same port.
@@ -138,7 +138,7 @@ impl ServerHandle {
         {
             tracing::warn!("connections still open 5 s after shutdown");
         }
-        if let Some(dir) = &shared.config.data_dir {
+        if let Some(dir) = &shared.data {
             let snapshot = shared.store.lock().snapshot();
             if let Err(e) = store::save(dir, &snapshot).await {
                 tracing::error!("final snapshot failed: {e:#}");
@@ -157,7 +157,7 @@ impl ServerHandle {
 
 pub async fn start(config: Config) -> Result<ServerHandle> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let certs = tls::Certs::new(config.data_dir.as_deref(), config.web.as_ref())?;
+    let certs = tls::Certs::new(config.data.as_deref(), &config.browsers)?;
     let cert_der = certs.native_der.clone();
     let server_config = tls::server_config(certs.clone())?;
     let runtime: Arc<dyn quinn::Runtime> = Arc::new(quinn::TokioRuntime);
@@ -177,7 +177,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     .context("endpoint")?;
     let addr = endpoint.local_addr()?;
 
-    let initial = match &config.data_dir {
+    let initial = match &config.data {
         Some(dir) => store::load(dir).await.unwrap_or_else(|e| {
             tracing::warn!("could not load state ({e:#}), starting empty");
             store::Store::default()
@@ -185,9 +185,9 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         None => store::Store::default(),
     };
 
-    let blobs = match &config.data_dir {
-        Some(dir) => blobs::Blobs::open(dir, config.blobs.clone()).context("blob storage")?,
-        None => blobs::Blobs::memory(config.blobs.clone()),
+    let blobs = match &config.data {
+        Some(dir) => blobs::Blobs::open(dir, config.files.clone()).context("blob storage")?,
+        None => blobs::Blobs::memory(config.files.clone()),
     };
     let shared = Arc::new(Shared {
         store: Mutex::new(initial),
@@ -195,7 +195,8 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         rooms: rooms::Rooms::default(),
         per_ip: Mutex::new(HashMap::new()),
         next_conn_id: AtomicU64::new(1),
-        config: config.clone(),
+        config: RwLock::new(config.clone()),
+        data: config.data.clone(),
         certs,
         blobs,
         closing: Default::default(),
@@ -208,14 +209,13 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     {
         let endpoint = endpoint.clone();
         let shared = shared.clone();
-        let sem = Arc::new(Semaphore::new(config.max_connections));
         tasks.push(tokio::spawn(async move {
             while let Some(incoming) = endpoint.accept().await {
-                let Ok(permit) = sem.clone().try_acquire_owned() else {
+                if shared.full() {
                     telemetry::rejected("quic", "limit");
                     incoming.refuse();
                     continue;
-                };
+                }
                 let ip = incoming.remote_address().ip();
                 if !conn::ip_admit(&shared, ip) {
                     telemetry::rejected("quic", "ip_limit");
@@ -224,7 +224,6 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                 }
                 let shared = shared.clone();
                 shared.conns.clone().spawn(async move {
-                    let _permit = permit;
                     match incoming.await {
                         Ok(c) => conn::handle(shared.clone(), c).await,
                         Err(e) => {
@@ -255,7 +254,6 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
             let acceptor =
                 tokio_rustls::TlsAcceptor::from(Arc::new(tls::tcp_config(shared.certs.clone())?));
             let shared = shared.clone();
-            let sem = Arc::new(Semaphore::new(config.max_connections));
             tasks.push(tokio::spawn(async move {
                 loop {
                     let (stream, remote) = match listener.accept().await {
@@ -266,10 +264,10 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                             continue;
                         }
                     };
-                    let Ok(permit) = sem.clone().try_acquire_owned() else {
+                    if shared.full() {
                         telemetry::rejected("tcp", "limit");
                         continue;
-                    };
+                    }
                     let ip = remote.ip();
                     if !conn::ip_admit(&shared, ip) {
                         telemetry::rejected("tcp", "ip_limit");
@@ -278,7 +276,6 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                     hearth_proto::tcp::tune(&stream);
                     let (shared, acceptor) = (shared.clone(), acceptor.clone());
                     shared.conns.clone().spawn(async move {
-                        let _permit = permit;
                         let tls = tokio::select! {
                             t = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)) => t,
                             _ = shared.closing.cancelled() => {
@@ -316,7 +313,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                     st.expire(hearth_proto::now_millis());
                     st.take_dirty().then(|| st.snapshot())
                 };
-                if let (Some(dir), Some(s)) = (&shared.config.data_dir, snapshot)
+                if let (Some(dir), Some(s)) = (&shared.data, snapshot)
                     && let Err(e) = store::save(dir, &s).await
                 {
                     tracing::error!("snapshot failed: {e:#}");

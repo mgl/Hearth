@@ -27,7 +27,7 @@ const TCP_IDLE: Duration = Duration::from_secs(30);
 pub fn ip_admit(shared: &Shared, ip: IpAddr) -> bool {
     let mut m = shared.per_ip.lock();
     let c = m.entry(ip).or_default();
-    if *c >= shared.config.max_connections_per_ip {
+    if *c >= shared.config.read().connections.per_ip {
         return false;
     }
     *c += 1;

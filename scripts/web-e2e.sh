@@ -60,7 +60,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
   -subj /CN=localhost -addext subjectAltName=DNS:localhost \
   -keyout "$out/ws-key.pem" -out "$out/ws-cert.pem" 2>/dev/null
 target/debug/hearth-server --listen 127.0.0.1:7545 --data "$out/relay-ws" \
-  --web-cert "$out/ws-cert.pem" --web-key "$out/ws-key.pem" --web-name localhost \
+  --set browsers.certificate="$out/ws-cert.pem" --set browsers.key="$out/ws-key.pem" \
+  --set browsers.hosts=localhost \
   >"$out/relay-ws.log" 2>&1 & pids+=($!)
 target/debug/examples/webpeer 127.0.0.1:7545 "$out/peer-ws" >"$out/peer-ws.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do grep -q "webpeer id" "$out/peer-ws.log" && break; sleep 0.1; done

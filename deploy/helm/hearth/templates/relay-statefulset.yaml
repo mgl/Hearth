@@ -63,28 +63,14 @@ spec:
               value: "0.0.0.0:{{ $r.port }}"
             - name: HEARTH_DATA
               value: /data
-            - name: HEARTH_MAX_CONNECTIONS
-              value: {{ $r.maxConnections | quote }}
-            - name: HEARTH_MAX_CONNECTIONS_PER_IP
-              value: {{ $r.maxConnectionsPerIp | quote }}
-            - name: HEARTH_BLOB_MAX_MB
-              value: {{ $r.blobs.maxFileMb | quote }}
-            - name: HEARTH_BLOB_STORAGE_GB
-              value: {{ $r.blobs.storageGb | quote }}
-            - name: HEARTH_BLOB_DAILY_MB
-              value: {{ $r.blobs.dailyMbPerIdentity | quote }}
-            - name: HEARTH_BLOB_TTL_DAYS
-              value: {{ $r.blobs.retentionDays | quote }}
-            - name: HEARTH_LOG_FORMAT
-              value: {{ $r.logFormat | quote }}
-            - name: RUST_LOG
-              value: {{ $r.logLevel | quote }}
+            - name: HEARTH_CONFIG
+              value: /etc/hearth/relay.toml
             {{- if $r.webCertificate.secretName }}
-            - name: HEARTH_WEB_CERT
+            - name: HEARTH_BROWSERS_CERTIFICATE
               value: /certs/tls.crt
-            - name: HEARTH_WEB_KEY
+            - name: HEARTH_BROWSERS_KEY
               value: /certs/tls.key
-            - name: HEARTH_WEB_NAME
+            - name: HEARTH_BROWSERS_HOSTS
               value: {{ required "relay.webCertificate.hostNames is required with a certificate" (join "," $r.webCertificate.hostNames) | quote }}
             {{- end }}
             {{- with $r.opentelemetry }}
@@ -130,12 +116,20 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            # the folder, not the file: Kubernetes then updates it in place,
+            # and the relay takes the new settings without a restart
+            - name: config
+              mountPath: /etc/hearth
+              readOnly: true
             {{- if $r.webCertificate.secretName }}
             - name: certs
               mountPath: /certs
               readOnly: true
             {{- end }}
       volumes:
+        - name: config
+          configMap:
+            name: {{ include "hearth.fullname" . }}-relay
         {{- if not $r.persistence.enabled }}
         - name: data
           emptyDir: {}

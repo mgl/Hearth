@@ -162,7 +162,7 @@ async fn files_end_to_end() {
     let relay_dir = tmp("relay");
     let config = |listen| hearth_server::Config {
         listen,
-        data_dir: Some(relay_dir.clone()),
+        data: Some(relay_dir.clone()),
         ..Default::default()
     };
     let server = hearth_server::start(config("127.0.0.1:0".parse().unwrap()))
