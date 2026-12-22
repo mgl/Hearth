@@ -3006,7 +3006,7 @@ mod tests {
         for command in [
             Command::AddGroupMembers {
                 group,
-                members: vec![[9; 32]],
+                members: vec![random()],
             },
             Command::RemoveGroupMember {
                 group,
@@ -3061,7 +3061,7 @@ mod tests {
             let group = b.join_group(ours);
             let before = b.state().clone();
             let leaver = *OTHER;
-            b.e.direct([9; 32], 0, DirectContent::GroupLeave { group });
+            b.e.direct(random(), 0, DirectContent::GroupLeave { group });
             assert_eq!(*b.state(), before, "not a member");
             b.e.direct(leaver, 0, DirectContent::GroupLeave { group });
             assert!(!b.state().members.contains(&leaver));
