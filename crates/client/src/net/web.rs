@@ -7,19 +7,17 @@
 use super::link::{WebLink, WebRecv, WebSend};
 use super::ws::WsLink;
 use super::wt::WebTransport;
-use super::{Connected, Net, NetConfig, NetEvent, read_msg, write_msg};
+use super::{Connected, NetConfig, read_msg, write_msg};
 use crate::rt;
 use anyhow::{Context, Result, anyhow, bail};
 use hearth_proto::*;
-use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc;
 
 /// How long WebTransport has alone before the WebSocket joins the race.
 const WS_DELAY: Duration = Duration::from_millis(1500);
 
+#[derive(Default)]
 pub struct Connector {
-    net: Arc<Net>,
     /// WebTransport failed and the WebSocket worked last time: race both at once.
     udp_blocked: bool,
 }
@@ -27,26 +25,8 @@ pub struct Connector {
 type Opened = (WebLink, WebSend, WebRecv);
 
 impl Connector {
-    pub fn new(net: Arc<Net>) -> Self {
-        Self {
-            net,
-            udp_blocked: false,
-        }
-    }
-
-    pub async fn connect(
-        &mut self,
-        cfg: &NetConfig,
-        _events: &mpsc::UnboundedSender<NetEvent>,
-    ) -> Result<Connected<WebLink>> {
-        let pins = {
-            let pushed = self.net.web_pins.lock().clone();
-            if pushed.is_empty() {
-                cfg.pins.clone()
-            } else {
-                pushed
-            }
-        };
+    pub async fn connect(&mut self, cfg: &NetConfig) -> Result<Connected<WebLink>> {
+        let pins = cfg.pins.lock().clone();
         let url = url::Url::parse(&format!("https://{}{}", cfg.server, WEB_PATH))?;
         let host = url
             .host_str()

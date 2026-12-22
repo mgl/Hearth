@@ -132,6 +132,28 @@ async fn a_relay_certificate_is_pinned_on_first_use() {
     let _ = std::fs::remove_dir_all(&cfg.data_dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_certificate_is_accepted_once_given() {
+    let first = relay("127.0.0.1:0".parse().unwrap()).await;
+    let addr = first.addr;
+    let cfg = profile("renewed", Some(addr.to_string()));
+    let h = start(cfg.clone()).unwrap();
+    connected(&h).await;
+    first.shutdown().await;
+    let other = relay(addr).await;
+    refused(&h, 3).await;
+    // its owner tells its new hash: no restart needed
+    let relay = Relay {
+        addr: addr.to_string(),
+        pins: vec![hearth_crypto::prims::sha256(&[&other.cert_der])],
+    };
+    h.send(Command::SetRelay(relay.to_string()));
+    connected(&h).await;
+    stop(h).await;
+    other.shutdown().await;
+    let _ = std::fs::remove_dir_all(&cfg.data_dir);
+}
+
 /// The relay `h` uses once it has connected and pinned its certificate.
 async fn pinned(h: &ClientHandle) -> Relay {
     wait(h, "the pinned relay", |e| match e {

@@ -46,6 +46,9 @@ exclude_re = [
     # only the phase differs: the mutant drifts by how late each tick is
     # awaited, which a test cannot time reliably
     "replace \\+= with -= in Interval::tick",
+    # every loop paced by it queues messages without end: the tests run out of
+    # memory, and CI loses the machine, before they time out
+    "replace Interval::tick with \\(\\)",
     # browser-only storage (IndexedDB), not compiled natively
     "idb_store::",
     # diagnostics only
