@@ -6,7 +6,8 @@
 //! encrypted message that announces the file. Up to [`WINDOW`] chunk
 //! requests are in flight at once. A dropped connection resumes where the
 //! relay stopped acknowledging; an upload the relay forgot (restart without
-//! a data directory, idle timeout) starts over.
+//! a data directory, idle timeout) starts over. Both ways, files go over the
+//! anonymous session; tokens pay for uploads ([`Wallet`]).
 //!
 //! Each transfer runs as its own task, outside the engine actor, and reports
 //! back through [`Internal`]. Files the user sent or opened are kept in
@@ -19,8 +20,9 @@ use crate::content::FileRef;
 use crate::engine::Internal;
 use crate::net::Net;
 use crate::rt::{self, Instant};
+use crate::wallet::{Short, Wallet};
 use hearth_crypto::file::{FileCipher, chunk_range, sealed_size};
-use hearth_proto::{BlobId, ClientMsg, ErrorCode, ServerMsg};
+use hearth_proto::{BlobId, ClientMsg, ErrorCode, ServerMsg, blob_tokens};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -30,7 +32,7 @@ use tokio::sync::{mpsc, oneshot};
 /// Chunk requests in flight per transfer: 512 KiB, enough to fill the
 /// relay's per-connection rate at a 60 ms round trip.
 pub const WINDOW: usize = 8;
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A transfer that makes no progress for this long fails.
 const GIVE_UP: Duration = Duration::from_secs(600);
 /// Plaintext kept in memory for files sent or opened.
@@ -46,7 +48,7 @@ pub(crate) const MAX_VOICE_MS: u32 = 10 * 60 * 1000;
 /// are persisted with the outbox) never do.
 static NEXT_REQ: AtomicU32 = AtomicU32::new(0);
 
-fn next_req() -> u32 {
+pub fn next_req() -> u32 {
     NEXT_REQ.fetch_add(1, Ordering::Relaxed) | 0x8000_0000
 }
 
@@ -272,7 +274,7 @@ fn refusal(code: ErrorCode) -> Option<String> {
 
 /// Seal and upload a file; returns the blob that holds it.
 async fn upload(
-    net: &Net,
+    wallet: &Wallet,
     key: &[u8; 32],
     data: &[u8],
     progress: &mut Progress,
@@ -280,25 +282,38 @@ async fn upload(
     let size = data.len() as u64;
     let cipher = FileCipher::new(key, size);
     let count = cipher.chunks();
+    let net = &*wallet.anon;
     let mut backoff = Backoff::new();
     'create: loop {
+        let size_sealed = sealed_size(size);
+        let tokens = match wallet.take(blob_tokens(size_sealed)).await {
+            Ok(tokens) => tokens,
+            Err(Short::Today) => {
+                return Err("You sent as much as this relay allows in a day.".into());
+            }
+            Err(Short::Now) => {
+                backoff.wait().await?;
+                continue;
+            }
+        };
         let req = next_req();
-        let blob = match net
-            .request(
-                req,
-                ClientMsg::BlobCreate {
-                    req,
-                    size: sealed_size(size),
-                },
-                RESPONSE_TIMEOUT,
-            )
-            .await
-        {
+        let create = ClientMsg::BlobCreate {
+            req,
+            size: size_sealed,
+            tokens: tokens.clone(),
+        };
+        let blob = match net.request(req, create, RESPONSE_TIMEOUT).await {
             Some(ServerMsg::BlobCreated { blob, .. }) => blob,
             Some(ServerMsg::Error { code, .. }) if refusal(code).is_some() => {
+                wallet.put_back(tokens);
                 return Err(refusal(code).unwrap());
             }
-            _ => {
+            reply => {
+                if let Some(ServerMsg::Error { code, .. }) = reply
+                    && code == ErrorCode::BadToken
+                {
+                    wallet.clear();
+                }
                 backoff.wait().await?;
                 continue;
             }
@@ -404,7 +419,7 @@ async fn download(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec
 
 /// Start uploading; the result comes as [`Internal::Uploaded`].
 pub fn spawn_upload(
-    net: Arc<Net>,
+    wallet: Wallet,
     events: async_channel::Sender<Event>,
     tx: mpsc::UnboundedSender<Internal>,
     conv: ConvId,
@@ -420,7 +435,7 @@ pub fn spawn_upload(
             total: data.len() as u64,
             last: None,
         };
-        let r = upload(&net, &key, &data, &mut p).await;
+        let r = upload(&wallet, &key, &data, &mut p).await;
         let _ = tx.send(Internal::Uploaded { id, result: r });
     })
 }
@@ -594,6 +609,8 @@ pub mod disk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hearth_crypto::token::{Grant, Issuer};
+    use hearth_proto::TOKEN_BATCH;
 
     #[test]
     fn sniffs_images_and_extensions() {
@@ -824,6 +841,12 @@ mod tests {
         created: u8,
         /// Answers to the next creations, before one succeeds.
         create_errors: VecDeque<ErrorCode>,
+        issuer: Option<Issuer>,
+        /// Tokens granted, spent.
+        granted: usize,
+        spent: usize,
+        /// Refuses to grant any.
+        exhausted: bool,
         /// The answer to the upload of this chunk, once (`NotFound` also
         /// forgets the blob, like a relay restarting without its data).
         put_error: Option<(u32, ErrorCode)>,
@@ -837,10 +860,36 @@ mod tests {
     impl Relay {
         fn answer(&mut self, m: ClientMsg) -> (u32, ServerMsg) {
             let error = |req, code| (req, ServerMsg::Error { req, code });
+            let issuer = self
+                .issuer
+                .get_or_insert_with(|| Issuer::generate().unwrap());
             match m {
-                ClientMsg::BlobCreate { req, .. } => match self.create_errors.pop_front() {
+                ClientMsg::GetTokenKey { req } => {
+                    let key = issuer.public();
+                    (req, ServerMsg::TokenKey { req, key })
+                }
+                ClientMsg::GetTokens { req, .. } if self.exhausted => {
+                    error(req, ErrorCode::QuotaExceeded)
+                }
+                ClientMsg::GetTokens { req, blinded } => {
+                    self.granted += blinded.len();
+                    let Grant { evaluated, proof } = issuer.grant(&blinded).unwrap();
+                    let tokens = ServerMsg::Tokens {
+                        req,
+                        evaluated,
+                        proof,
+                    };
+                    (req, tokens)
+                }
+                ClientMsg::BlobCreate { req, size, tokens } => match self.create_errors.pop_front()
+                {
                     Some(code) => error(req, code),
+                    None if !tokens.iter().all(|t| issuer.granted(t)) => {
+                        error(req, ErrorCode::BadToken)
+                    }
                     None => {
+                        assert_eq!(tokens.len(), blob_tokens(size));
+                        self.spent += tokens.len();
                         self.created += 1;
                         let blob = [self.created; 16];
                         self.blobs.insert(blob, Vec::new());
@@ -916,10 +965,18 @@ mod tests {
     /// Twice the window's worth of chunks, and a bit.
     const SIZE: usize = 2 * WINDOW * hearth_proto::BLOB_CHUNK + 1000;
 
-    async fn send(net: &Net) -> (Result<BlobId, String>, Vec<u64>) {
+    fn wallet(net: &Arc<Net>) -> Wallet {
+        Wallet::new(net.clone(), net.clone(), Arc::default())
+    }
+
+    async fn send(net: &Arc<Net>) -> (Result<BlobId, String>, Vec<u64>) {
+        send_with(&wallet(net)).await
+    }
+
+    async fn send_with(wallet: &Wallet) -> (Result<BlobId, String>, Vec<u64>) {
         let (mut p, rx) = progress();
         p.total = SIZE as u64;
-        let r = upload(net, &KEY, &content(), &mut p).await;
+        let r = upload(wallet, &KEY, &content(), &mut p).await;
         let done = std::iter::from_fn(|| rx.try_recv().ok())
             .map(|e| match e {
                 Event::Transfer { done, .. } => done,
@@ -1005,6 +1062,48 @@ mod tests {
             });
             assert!(send(&net).await.0.unwrap_err().contains(says), "{code:?}");
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn uploads_spend_tokens_and_get_more_when_short() {
+        let (net, r) = relay(Relay::default());
+        let wallet = wallet(&net);
+        assert!(!wallet.used());
+        // one batch does for several files
+        for sent in 1..=2 {
+            send_with(&wallet).await.0.unwrap();
+            let r = r.lock().unwrap();
+            assert_eq!((r.granted, r.spent), (TOKEN_BATCH, sent * 2));
+        }
+        assert!(wallet.used());
+        // enough for the largest file: no need for more
+        wallet.stock_up().await;
+        assert_eq!(r.lock().unwrap().granted, TOKEN_BATCH);
+        drop(wallet.take(TOKEN_BATCH - 4 - 100).await.unwrap());
+        wallet.stock_up().await;
+        assert_eq!(r.lock().unwrap().granted, 2 * TOKEN_BATCH);
+        // a new day: the relay changed its key
+        r.lock().unwrap().issuer = None;
+        send_with(&wallet).await.0.unwrap();
+        assert_eq!(r.lock().unwrap().granted, 3 * TOKEN_BATCH);
+        r.lock().unwrap().issuer = None;
+        wallet.stock_up().await;
+        assert_eq!(wallet.take(TOKEN_BATCH).await.unwrap().len(), TOKEN_BATCH);
+        r.lock().unwrap().exhausted = true;
+        let refused = send_with(&wallet).await.0.unwrap_err();
+        assert!(refused.contains("in a day"), "{refused}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_the_relay_has_no_room_for_costs_nothing() {
+        let (net, r) = relay(Relay {
+            create_errors: [ErrorCode::QuotaExceeded].into(),
+            ..Default::default()
+        });
+        let wallet = wallet(&net);
+        assert!(send_with(&wallet).await.0.is_err());
+        assert_eq!(wallet.take(TOKEN_BATCH).await.unwrap().len(), TOKEN_BATCH);
+        assert_eq!(r.lock().unwrap().granted, TOKEN_BATCH);
     }
 
     #[tokio::test(start_paused = true)]

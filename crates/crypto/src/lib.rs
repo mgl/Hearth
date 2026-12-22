@@ -13,6 +13,8 @@
 //!   distributed over the pairwise Double Ratchet sessions.
 //! * Everything the relay carries is sealed again (`seal`), hiding the sender
 //!   and the session and group headers from the relay.
+//! * Uploads: the relay grants an identity tokens it cannot recognise when they
+//!   are spent, over a connection without identity (`token`).
 //! * Calls: each participant has its own media key per epoch (rotated on every
 //!   membership change), distributed E2E; frames are sealed with AES-256-GCM.
 
@@ -26,6 +28,7 @@ pub mod safety;
 pub mod seal;
 pub mod sender_key;
 pub mod session;
+pub mod token;
 pub mod x3dh;
 
 pub use identity::{Identity, IdentityKey, identity_to_string, parse_identity};

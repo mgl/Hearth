@@ -34,7 +34,7 @@ pub type BlobId = [u8; 16];
 
 /// Version 4: clients send through an anonymous connection
 /// ([`ClientMsg::Anonymous`]), so the relay no longer learns who sends.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -65,6 +65,17 @@ pub const MAX_BLOB: u64 = 100 * 1024 * 1024 + 64 * 1024;
 /// Whether a payload of `len` bytes may be sent at all ([`MAX_PAYLOAD`]).
 pub fn payload_fits(len: usize) -> bool {
     len <= MAX_PAYLOAD
+}
+
+/// Bytes of a blob that one [`Token`] pays for.
+pub const TOKEN_BYTES: u64 = 1024 * 1024;
+/// Most tokens in one [`ClientMsg::GetTokens`]: more than the largest blob
+/// takes.
+pub const TOKEN_BATCH: usize = 128;
+
+/// Tokens a blob of `size` bytes takes.
+pub fn blob_tokens(size: u64) -> usize {
+    size.div_ceil(TOKEN_BYTES) as usize
 }
 
 /// Chunks of a blob of `size` bytes.
@@ -174,12 +185,15 @@ pub enum ClientMsg {
         bps: u32,
     },
     /// Reserve a blob of `size` bytes (end-to-end ciphertext of an
-    /// attachment), answered by [`ServerMsg::BlobCreated`].
+    /// attachment), paid with [`blob_tokens`] tokens, answered by
+    /// [`ServerMsg::BlobCreated`]. Who knows its id may write it, until it
+    /// is complete.
     BlobCreate {
         req: u32,
         size: u64,
+        tokens: Vec<Token>,
     },
-    /// Chunk `index` of a blob this identity created, in order, each
+    /// Chunk `index` of a blob being uploaded, in order, each
     /// [`BLOB_CHUNK`] bytes but the last ([`blob_chunk_len`]). Answered by
     /// [`ServerMsg::BlobStored`]; a chunk sent again is acknowledged again.
     BlobPut {
@@ -196,14 +210,34 @@ pub enum ClientMsg {
     },
     /// First frame of a connection that stays anonymous: no identity, so
     /// the relay cannot tell who sends what. [`ClientMsg::Send`],
-    /// [`ClientMsg::FetchBundle`] and [`ClientMsg::BlobGet`] go over such a
-    /// connection only, and it carries nothing else but
-    /// [`ClientMsg::Ping`]: anything on the wrong kind of connection is
+    /// [`ClientMsg::FetchBundle`], [`ClientMsg::GetTokenKey`] and the blob
+    /// messages go over such a connection only, and it carries nothing else
+    /// but [`ClientMsg::Ping`]: anything on the wrong kind of connection is
     /// refused with [`ErrorCode::BadRequest`]. Answered by a
     /// [`ServerMsg::Welcome`] with nothing in it.
     Anonymous {
         version: u16,
     },
+    /// Grant this identity upload tokens, at most [`TOKEN_BATCH`]: blinded
+    /// nonces, answered by [`ServerMsg::Tokens`].
+    GetTokens {
+        req: u32,
+        blinded: Vec<[u8; 32]>,
+    },
+    /// The key that tokens are made with at present, answered by
+    /// [`ServerMsg::TokenKey`]. Asked anonymously, so that the relay cannot
+    /// have one for each client.
+    GetTokenKey {
+        req: u32,
+    },
+}
+
+/// The right to upload [`TOKEN_BYTES`], once. The relay can tell that it
+/// granted it, but not to whom (`hearth_crypto::token`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Token {
+    pub nonce: [u8; 32],
+    pub mac: [u8; 32],
 }
 
 /// What a browser knows about the relay it is talking to.
@@ -238,8 +272,11 @@ pub enum ErrorCode {
     Internal,
     /// No such blob, or it expired.
     NotFound,
-    /// The relay's storage, or this identity's share of it, is full.
+    /// The relay's storage is full, or this identity has had its tokens of
+    /// the day.
     QuotaExceeded,
+    /// An upload token already spent, expired or never granted.
+    BadToken,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +346,18 @@ pub enum ServerMsg {
     BlobData {
         req: u32,
         data: Vec<u8>,
+    },
+    /// The first of the tokens asked for, as many as this identity may still
+    /// have today, and the proof that [`ServerMsg::TokenKey`] made them.
+    Tokens {
+        req: u32,
+        evaluated: Vec<[u8; 32]>,
+        #[serde(with = "BigArray")]
+        proof: [u8; 64],
+    },
+    TokenKey {
+        req: u32,
+        key: [u8; 32],
     },
 }
 

@@ -10,6 +10,7 @@ use crate::net::{Net, NetEvent};
 use crate::rt::{self, Instant};
 use crate::store::*;
 use crate::transfer::{self, MemoryCache};
+use crate::wallet::Wallet;
 use hearth_crypto::Identity;
 use hearth_crypto::media::MediaSender;
 use hearth_crypto::prims::{random, sha256};
@@ -103,9 +104,9 @@ pub struct Engine {
     pub st: State,
     pub storage: Storage,
     pub id: Arc<Identity>,
-    /// The signed-in session: receives, publishes prekeys, uploads, calls.
+    /// The signed-in session: receives, publishes prekeys, calls.
     pub net: Arc<Net>,
-    /// The anonymous session: sends, fetches bundles, downloads.
+    /// The anonymous session: sends, fetches bundles, transfers files.
     pub anon: Arc<Net>,
     pub media: Arc<MediaShared>,
     pub events: async_channel::Sender<Event>,
@@ -125,6 +126,9 @@ pub struct Engine {
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
     uploads: HashMap<MsgId, Upload>,
+    wallet: Wallet,
+    /// The wallet was filled for this anonymous session.
+    stocked: bool,
     downloads: HashMap<MsgId, rt::Task>,
     files: MemoryCache,
     files_dir: Option<std::path::PathBuf>,
@@ -179,6 +183,7 @@ impl Engine {
         internal_tx: mpsc::UnboundedSender<Internal>,
         audio_enabled: bool,
     ) -> Self {
+        let wallet = Wallet::new(net.clone(), anon.clone(), st.tokens.clone());
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
         let files_dir = storage.files_dir();
         let mut st = st;
@@ -214,6 +219,8 @@ impl Engine {
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
+            wallet,
+            stocked: false,
             downloads: HashMap::new(),
             files: MemoryCache::default(),
             files_dir,
@@ -464,6 +471,11 @@ impl Engine {
             self.publish_bundle();
         }
         self.send_waiting();
+        if self.connected && self.anon_connected && self.wallet.used() && !self.stocked {
+            self.stocked = true;
+            let wallet = self.wallet.clone();
+            rt::spawn(async move { wallet.stock_up().await });
+        }
     }
 
     // -------------------------------------------------------------- network
@@ -537,6 +549,7 @@ impl Engine {
         match e {
             NetEvent::Connected { .. } => {
                 self.anon_connected = true;
+                self.stocked = false;
                 self.send_waiting();
             }
             NetEvent::Offline { .. } => {
@@ -638,7 +651,9 @@ impl Engine {
             | ServerMsg::WebCerts { .. }
             | ServerMsg::BlobCreated { .. }
             | ServerMsg::BlobStored { .. }
-            | ServerMsg::BlobData { .. } => {}
+            | ServerMsg::BlobData { .. }
+            | ServerMsg::Tokens { .. }
+            | ServerMsg::TokenKey { .. } => {}
         }
     }
 
@@ -786,7 +801,7 @@ impl Engine {
         self.emit(Event::Message(m));
         let data = Arc::new(data);
         let task = transfer::spawn_upload(
-            self.net.clone(),
+            self.wallet.clone(),
             self.events.clone(),
             self.internal_tx.clone(),
             conv,

@@ -1,7 +1,8 @@
 //! Attachment blobs: end-to-end ciphertext of files sent in conversations,
 //! kept for a limited time so that recipients can download them when they
 //! come online. The relay never sees a key; a blob is opaque bytes under a
-//! random id that only the sender and the recipients learn.
+//! random id that only the sender and the recipients learn, whoever they are:
+//! what each identity uploads is limited by `tokens`.
 //!
 //! With a data directory each blob is one file under `blobs/`, written as
 //! `<id>.part` while it uploads and renamed when complete; a blob's age is
@@ -9,18 +10,15 @@
 //! Without one (tests) blobs live in memory.
 
 use crate::config::Files;
-use hearth_proto::{BlobId, ErrorCode, IdentityKey, blob_chunk_len, blob_chunks};
+use hearth_proto::{BlobId, ErrorCode, blob_chunk_len, blob_chunks};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// Uploads one identity may have in progress at once.
-const UPLOADS_PER_IDENTITY: usize = 4;
 /// An upload with no chunk for this long is abandoned.
 const UPLOAD_IDLE_MS: u64 = 10 * 60 * 1000;
-const DAY_MS: u64 = 24 * 3600 * 1000;
 
 struct Stored {
     size: u64,
@@ -30,7 +28,6 @@ struct Stored {
 }
 
 struct Upload {
-    owner: IdentityKey,
     size: u64,
     next: u32,
     touched: u64,
@@ -45,7 +42,6 @@ struct State {
     uploads: HashMap<BlobId, Upload>,
     /// Bytes of the stored blobs plus the full size of the uploads.
     used: u64,
-    daily: HashMap<IdentityKey, (u64, u64)>,
 }
 
 pub struct Blobs {
@@ -141,35 +137,22 @@ impl Blobs {
         self.dir.as_ref().map(|d| d.join(name))
     }
 
-    /// Reserve a blob of `size` bytes for `owner`.
-    pub fn create(&self, owner: IdentityKey, size: u64, now: u64) -> Result<BlobId, ErrorCode> {
+    /// Reserve a blob of `size` bytes, or free it with [`Self::cancel`].
+    pub fn create(&self, size: u64, now: u64) -> Result<BlobId, ErrorCode> {
         let limits = self.limits.read().clone();
         if size == 0 || size > limits.max_blob() {
             return Err(ErrorCode::TooLarge);
         }
         let mut st = self.st.lock();
-        if st.uploads.values().filter(|u| u.owner == owner).count() >= UPLOADS_PER_IDENTITY {
-            return Err(ErrorCode::RateLimited);
-        }
         if st.used + size > limits.storage {
             return Err(ErrorCode::QuotaExceeded);
         }
-        let day = now / DAY_MS;
-        let daily = st.daily.entry(owner).or_insert((day, 0));
-        if daily.0 != day {
-            *daily = (day, 0);
-        }
-        if daily.1 + size > limits.daily_upload {
-            return Err(ErrorCode::QuotaExceeded);
-        }
-        daily.1 += size;
         st.used += size;
         let mut id: BlobId = [0; 16];
         aws_lc_rs::rand::fill(&mut id).map_err(|_| ErrorCode::Internal)?;
         st.uploads.insert(
             id,
             Upload {
-                owner,
                 size,
                 next: 0,
                 touched: now,
@@ -180,10 +163,17 @@ impl Blobs {
         Ok(id)
     }
 
-    /// Store chunk `index` of `owner`'s upload `id`.
+    /// Forget an upload that has not started.
+    pub fn cancel(&self, id: BlobId) {
+        let mut st = self.st.lock();
+        if let Some(u) = st.uploads.remove(&id) {
+            st.used -= u.size;
+        }
+    }
+
+    /// Store chunk `index` of upload `id`.
     pub async fn put(
         &self,
-        owner: IdentityKey,
         id: BlobId,
         index: u32,
         data: Vec<u8>,
@@ -191,7 +181,7 @@ impl Blobs {
     ) -> Result<(), ErrorCode> {
         let path = {
             let mut st = self.st.lock();
-            let Some(u) = st.uploads.get_mut(&id).filter(|u| u.owner == owner) else {
+            let Some(u) = st.uploads.get_mut(&id) else {
                 // the last chunk again, after the blob completed
                 return if st.stored.contains_key(&id) {
                     Ok(())
@@ -327,8 +317,6 @@ impl Blobs {
                 st.used -= u.size;
                 files.extend(self.path(&id, true));
             }
-            let today = now / DAY_MS;
-            st.daily.retain(|_, (day, _)| *day == today);
         }
         if !files.is_empty() {
             let _ = blocking(move || {
@@ -356,8 +344,6 @@ mod tests {
     use super::*;
     use hearth_proto::BLOB_CHUNK;
 
-    const ALICE: IdentityKey = [1; 32];
-    const BOB: IdentityKey = [2; 32];
     const T0: u64 = 1_800_000_000_000;
 
     fn content(size: usize) -> Vec<u8> {
@@ -368,10 +354,10 @@ mod tests {
         crate::Config::default().files
     }
 
-    async fn upload(b: &Blobs, owner: IdentityKey, data: &[u8], now: u64) -> BlobId {
-        let id = b.create(owner, data.len() as u64, now).unwrap();
+    async fn upload(b: &Blobs, data: &[u8], now: u64) -> BlobId {
+        let id = b.create(data.len() as u64, now).unwrap();
         for (i, c) in data.chunks(BLOB_CHUNK).enumerate() {
-            b.put(owner, id, i as u32, c.to_vec(), now).await.unwrap();
+            b.put(id, i as u32, c.to_vec(), now).await.unwrap();
         }
         id
     }
@@ -386,7 +372,7 @@ mod tests {
 
     async fn round_trip(b: &Blobs) {
         let data = content(2 * BLOB_CHUNK + 10);
-        let id = upload(b, ALICE, &data, T0).await;
+        let id = upload(b, &data, T0).await;
         assert_eq!(download(b, id, data.len()).await, data);
         assert_eq!(b.stored(), (1, data.len() as u64));
         assert_eq!(b.get(id, 3).await, Err(ErrorCode::BadRequest));
@@ -405,10 +391,8 @@ mod tests {
         let b = Blobs::open(&dir, limits()).unwrap();
         round_trip(&b).await;
         // an unfinished upload is not kept across a restart
-        let unfinished = b.create(BOB, 2 * BLOB_CHUNK as u64, T0).unwrap();
-        b.put(BOB, unfinished, 0, vec![0; BLOB_CHUNK], T0)
-            .await
-            .unwrap();
+        let unfinished = b.create(2 * BLOB_CHUNK as u64, T0).unwrap();
+        b.put(unfinished, 0, vec![0; BLOB_CHUNK], T0).await.unwrap();
         let data = content(2 * BLOB_CHUNK + 10);
         let reopened = Blobs::open(&dir, limits()).unwrap();
         assert_eq!(reopened.stored(), (1, data.len() as u64));
@@ -417,7 +401,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.join("blobs")).unwrap().count(), 1);
         // expiry deletes the file
         reopened
-            .expire(hearth_proto::now_millis() + 31 * DAY_MS)
+            .expire(hearth_proto::now_millis() + 31 * 24 * 3600 * 1000)
             .await;
         assert_eq!(reopened.stored(), (0, 0));
         assert_eq!(std::fs::read_dir(dir.join("blobs")).unwrap().count(), 0);
@@ -427,72 +411,56 @@ mod tests {
     #[tokio::test]
     async fn uploads_are_checked() {
         let b = Blobs::memory(limits());
-        assert_eq!(b.create(ALICE, 0, T0), Err(ErrorCode::TooLarge));
+        assert_eq!(b.create(0, T0), Err(ErrorCode::TooLarge));
         assert_eq!(
-            b.create(ALICE, limits().max_blob() + 1, T0),
+            b.create(limits().max_blob() + 1, T0),
             Err(ErrorCode::TooLarge)
         );
-        assert!(b.create(ALICE, limits().max_blob(), T0).is_ok());
-        let id = b.create(ALICE, BLOB_CHUNK as u64 + 1, T0).unwrap();
-        // someone else's upload
-        assert_eq!(
-            b.put(BOB, id, 0, vec![0; BLOB_CHUNK], T0).await,
-            Err(ErrorCode::NotFound)
-        );
+        assert!(b.create(limits().max_blob(), T0).is_ok());
+        let id = b.create(BLOB_CHUNK as u64 + 1, T0).unwrap();
         // out of order, or the wrong length
         assert_eq!(
-            b.put(ALICE, id, 1, vec![0; 1], T0).await,
+            b.put(id, 1, vec![0; 1], T0).await,
             Err(ErrorCode::BadRequest)
         );
         assert_eq!(
-            b.put(ALICE, id, 0, vec![0; BLOB_CHUNK - 1], T0).await,
+            b.put(id, 0, vec![0; BLOB_CHUNK - 1], T0).await,
             Err(ErrorCode::BadRequest)
         );
         // not downloadable before it is complete
-        b.put(ALICE, id, 0, vec![0; BLOB_CHUNK], T0).await.unwrap();
+        b.put(id, 0, vec![0; BLOB_CHUNK], T0).await.unwrap();
         assert_eq!(b.get(id, 0).await, Err(ErrorCode::NotFound));
         // a chunk sent again is acknowledged again, before and after completion
-        b.put(ALICE, id, 0, vec![0; BLOB_CHUNK], T0).await.unwrap();
-        b.put(ALICE, id, 1, vec![7], T0).await.unwrap();
-        b.put(ALICE, id, 1, vec![7], T0).await.unwrap();
+        b.put(id, 0, vec![0; BLOB_CHUNK], T0).await.unwrap();
+        b.put(id, 1, vec![7], T0).await.unwrap();
+        b.put(id, 1, vec![7], T0).await.unwrap();
         assert_eq!(b.get(id, 1).await.unwrap(), vec![7]);
         assert_eq!(
-            b.put(ALICE, id, 2, vec![7], T0).await,
+            b.put(id, 2, vec![7], T0).await,
             Ok(()),
             "complete: acknowledged"
         );
     }
 
     #[tokio::test]
-    async fn quotas() {
+    async fn storage_is_reserved_until_an_upload_ends() {
         let b = Blobs::memory(Files {
             max_size: 984, // sealed: 1000
-            storage: 2500,
-            keep: std::time::Duration::from_secs(60),
-            daily_upload: 1500,
+            storage: 1500,
+            ..limits()
         });
-        let a1 = b.create(ALICE, 1000, T0).unwrap();
-        assert!(b.create(ALICE, 500, T0).is_ok());
-        assert_eq!(b.create(ALICE, 1, T0), Err(ErrorCode::QuotaExceeded));
-        // the next day the identity may upload again, within the total
-        let tomorrow = T0 + DAY_MS;
-        assert!(b.create(ALICE, 1000, tomorrow).is_ok());
-        assert_eq!(b.create(BOB, 1, tomorrow), Err(ErrorCode::QuotaExceeded));
-        // abandoned uploads free their space
-        b.expire(tomorrow + UPLOAD_IDLE_MS + 1).await;
+        let abandoned = b.create(1000, T0).unwrap();
+        assert_eq!(b.create(501, T0), Err(ErrorCode::QuotaExceeded));
+        let cancelled = b.create(500, T0).unwrap();
+        b.cancel(cancelled);
+        assert_eq!(b.st.lock().used, 1000);
+        b.expire(T0 + UPLOAD_IDLE_MS + 1).await;
         assert!(b.st.lock().uploads.is_empty());
         assert_eq!(b.st.lock().used, 0);
-        assert_eq!(
-            b.put(ALICE, a1, 0, vec![0; 1000], T0).await,
-            Err(ErrorCode::NotFound)
-        );
-        // at most a few uploads at once
-        let b = Blobs::memory(limits());
-        for _ in 0..UPLOADS_PER_IDENTITY {
-            b.create(ALICE, 10, T0).unwrap();
+        for id in [abandoned, cancelled] {
+            let late = b.put(id, 0, vec![0; 1000], T0).await;
+            assert_eq!(late, Err(ErrorCode::NotFound));
         }
-        assert_eq!(b.create(ALICE, 10, T0), Err(ErrorCode::RateLimited));
-        assert!(b.create(BOB, 10, T0).is_ok());
     }
 
     #[tokio::test]
@@ -501,7 +469,7 @@ mod tests {
             keep: std::time::Duration::from_secs(60),
             ..limits()
         });
-        let id = upload(&b, ALICE, &[1, 2, 3], T0).await;
+        let id = upload(&b, &[1, 2, 3], T0).await;
         b.expire(T0 + 60_000).await;
         assert!(b.get(id, 0).await.is_ok());
         b.expire(T0 + 60_001).await;
@@ -510,27 +478,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn idle_uploads_and_old_daily_counts_are_dropped() {
+    async fn idle_uploads_are_dropped() {
         let b = Blobs::memory(limits());
-        let kept = upload(&b, BOB, &[1, 2, 3], T0).await;
-        let idle = b.create(ALICE, 700, T0).unwrap();
+        let kept = upload(&b, &[1, 2, 3], T0).await;
+        let idle = b.create(700, T0).unwrap();
         // ten minutes without a chunk: still there, then dropped
         b.expire(T0 + 600_000).await;
         assert!(b.st.lock().uploads.contains_key(&idle));
-        let fresh = b.create(ALICE, 100, T0 + 600_000).unwrap();
+        let fresh = b.create(100, T0 + 600_000).unwrap();
         b.expire(T0 + 600_001).await;
         {
             let st = b.st.lock();
             assert!(!st.uploads.contains_key(&idle));
             assert!(st.uploads.contains_key(&fresh), "a recent upload stays");
             assert_eq!(st.used, 3 + 100, "the idle upload's bytes are freed");
-            // today's count is kept: it is what the quota is checked against
-            assert_eq!(st.daily.get(&ALICE), Some(&(T0 / DAY_MS, 800)));
         }
         assert!(b.get(kept, 0).await.is_ok());
-        // the next day, yesterday's counts go
-        b.expire((T0 / DAY_MS + 1) * DAY_MS).await;
-        assert!(b.st.lock().daily.is_empty());
     }
 
     #[test]

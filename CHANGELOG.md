@@ -8,6 +8,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Privacy: the relay no longer learns who uploads a file. Clients upload over
+  their anonymous connection and pay with tokens (RFC 9497, as in Privacy
+  Pass), which the relay grants to each identity within its daily limit but
+  cannot recognise when they are spent. Each file counts in whole MiB
+  against the limit. Protocol version 5; earlier profiles are not read.
 - Relay: its settings go in a TOML file (`--config`), every one of them
   documented by `hearth-server config --default`, and each can be set from
   the environment (`HEARTH_FILES_MAX_SIZE`) or the command line (`--set

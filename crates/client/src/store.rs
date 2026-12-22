@@ -12,6 +12,7 @@
 
 use crate::api::{ConvId, DeviceChoice, MessageView, MsgId, Relay, VoiceSettings};
 use crate::content::{DirectContent, FileRef, GroupState};
+use crate::wallet::Stock;
 use anyhow::{Context, Result, bail};
 use hearth_crypto::identity::IdentitySecret;
 use hearth_crypto::prims::{Aead, random};
@@ -20,8 +21,10 @@ use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderK
 use hearth_crypto::session::SessionStore;
 use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::IdentityKey;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use zeroize::Zeroizing;
 
 const MAGIC: &[u8; 5] = b"HRTH\x02";
@@ -178,6 +181,8 @@ pub struct State {
     pub devices: DeviceChoice,
     /// How to fetch the file of a message in the history.
     pub files: HashMap<MsgId, FileRef>,
+    /// What pays for uploads, shared with those in progress.
+    pub tokens: Arc<Mutex<Stock>>,
 }
 
 impl State {
@@ -203,6 +208,7 @@ impl State {
             voice: VoiceSettings::default(),
             devices: DeviceChoice::default(),
             files: HashMap::new(),
+            tokens: Arc::default(),
         }
     }
 
