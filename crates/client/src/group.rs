@@ -224,7 +224,7 @@ impl Group {
 
     /// Take `state`, keeping the secret it replaces, if any, to open late
     /// envelopes.
-    fn update(&mut self, state: GroupState) {
+    pub fn update(&mut self, state: GroupState) {
         if state.secret != self.state.secret {
             self.old_secrets.insert(0, self.state.secret);
             self.old_secrets.truncate(OLD_SECRETS);

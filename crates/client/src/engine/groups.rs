@@ -184,7 +184,7 @@ impl Engine {
         if gr.edit(&me, GroupEdit::Left(from)) {
             self.broadcast_group(&g);
         } else {
-            gr.state = after;
+            gr.update(after);
         }
         self.group_changed(&g, &before);
     }
@@ -541,6 +541,20 @@ mod tests {
         ));
         b.e.direct(PEER, 0, DirectContent::GroupLeave { group: g });
         assert!(people(&b).is_empty(), "gone with them");
+
+        let other = random();
+        // also when it is up to another to change the group
+        let g = group(&mut b, PEER, &[me, other]);
+        let member = DirectContent::Member {
+            group: g,
+            name: "Eve".into(),
+            picture: None,
+            hello: false,
+        };
+        b.e.direct(other, 0, member);
+        assert_eq!(b.e.group_view(&g).unwrap().people.len(), 1);
+        b.e.direct(other, 0, DirectContent::GroupLeave { group: g });
+        assert!(b.e.group_view(&g).unwrap().people.is_empty());
     }
 
     #[tokio::test]
