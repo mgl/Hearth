@@ -136,12 +136,6 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A client stopped while it was connecting closes that connection.
 - A client the relay turns away over QUIC, such as one of another version, is
   told why instead of only losing its connection.
-- A relay whose certificate changed is reachable again as soon as its new
-  hash is entered, not only after a restart. In the browser, choosing
-  another relay no longer checks it against the previous one's certificates.
-- A client stopped while it was connecting closes that connection.
-- A client the relay turns away over QUIC, such as one of another version, is
-  told why instead of only losing its connection.
 - What a peer sends can no longer break a group or a conversation:
   - a message dated in the future stayed the latest of its conversation, and
     the conversation at the top, for ever. It now has the date at which the
