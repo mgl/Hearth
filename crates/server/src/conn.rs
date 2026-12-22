@@ -15,12 +15,14 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use web_transport_quinn::Session;
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a client turned away has to read why.
+const REFUSAL_TIMEOUT: Duration = Duration::from_secs(2);
 /// A TCP client silent this long is gone (it pings every 10 s).
 const TCP_IDLE: Duration = Duration::from_secs(30);
 
@@ -226,29 +228,17 @@ async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
         }
         _ => anyhow::bail!("expected hello"),
     };
-    if version != PROTOCOL_VERSION {
-        write_frame(
-            send,
-            &ServerMsg::Error {
-                req: 0,
-                code: ErrorCode::VersionMismatch,
-            },
-        )
-        .await?;
-        anyhow::bail!("version mismatch");
-    }
-    if !ok {
-        write_frame(
-            send,
-            &ServerMsg::Error {
-                req: 0,
-                code: ErrorCode::AuthFailed,
-            },
-        )
-        .await?;
-        anyhow::bail!("auth failed");
-    }
-    Ok(identity)
+    let code = if version != PROTOCOL_VERSION {
+        ErrorCode::VersionMismatch
+    } else if !ok {
+        ErrorCode::AuthFailed
+    } else {
+        return Ok(identity);
+    };
+    write_frame(send, &ServerMsg::Error { req: 0, code }).await?;
+    // closing now would drop it: the client does, once it has read it
+    let _ = tokio::time::timeout(REFUSAL_TIMEOUT, recv.read_u8()).await;
+    anyhow::bail!("refused: {code:?}")
 }
 
 async fn run<W, R>(
@@ -518,26 +508,19 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 metrics
                     .message_bytes
                     .add((payload.len() * deliveries.len()) as u64, &[]);
-                {
-                    let online = shared.online.lock();
-                    let (mut live, mut queued) = (0, 0);
-                    for (r, m) in deliveries {
-                        match online.get(&r) {
-                            Some(o) if o.tx.try_send(m).is_ok() => live += 1,
-                            Some(o) => {
-                                // stuck reader: drop it, the message stays queued
-                                o.conn.close(3, b"backpressure");
-                                queued += 1;
-                            }
-                            None => queued += 1,
+                for (r, m) in deliveries {
+                    let delivery = match shared.online.lock().get(&r) {
+                        Some(o) if o.tx.try_send(m).is_ok() => "online",
+                        Some(o) => {
+                            // stuck reader: drop it, the message stays queued
+                            o.conn.close(3, b"backpressure");
+                            "queued"
                         }
-                    }
+                        None => "queued",
+                    };
                     metrics
                         .messages
-                        .add(live, &[KeyValue::new("delivery", "online")]);
-                    metrics
-                        .messages
-                        .add(queued, &[KeyValue::new("delivery", "queued")]);
+                        .add(1, &[KeyValue::new("delivery", delivery)]);
                 }
                 reply(
                     tx,

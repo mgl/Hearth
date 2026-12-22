@@ -121,6 +121,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A client the relay turns away over QUIC, such as one of another version, is
+  told why instead of only losing its connection.
 - What a peer sends can no longer break a group or a conversation:
   - a message dated in the future stayed the latest of its conversation, and
     the conversation at the top, for ever. It now has the date at which the

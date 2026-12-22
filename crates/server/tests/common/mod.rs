@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+pub mod metrics;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -56,9 +58,16 @@ fn tls(alpn: &[u8]) -> rustls::ClientConfig {
 
 /// A QUIC connection to the relay, or why there is none.
 pub async fn quic(addr: SocketAddr) -> Result<quinn::Connection, quinn::ConnectionError> {
+    quic_as(addr, hearth_proto::ALPN).await
+}
+
+/// The same for the protocol `alpn`.
+pub async fn quic_as(
+    addr: SocketAddr,
+    alpn: &[u8],
+) -> Result<quinn::Connection, quinn::ConnectionError> {
     let mut ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
-    let crypto =
-        quinn::crypto::rustls::QuicClientConfig::try_from(tls(hearth_proto::ALPN)).unwrap();
+    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls(alpn)).unwrap();
     ep.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
     ep.connect(addr, "hearth").unwrap().await
 }
@@ -92,7 +101,7 @@ pub struct Peer {
     send: hearth_proto::tcp::ControlSend,
     recv: hearth_proto::tcp::ControlRecv,
     scratch: Vec<u8>,
-    _session: hearth_proto::tcp::TcpSession,
+    pub session: hearth_proto::tcp::TcpSession,
 }
 
 impl Peer {
@@ -137,7 +146,7 @@ impl Peer {
             send,
             recv,
             scratch: Vec::new(),
-            _session: session,
+            session,
         };
         p.send(&hello).await;
         p.welcome = p.next().await;

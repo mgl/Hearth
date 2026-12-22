@@ -3286,6 +3286,7 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+ "url",
  "web-transport-quinn",
 ]
 
