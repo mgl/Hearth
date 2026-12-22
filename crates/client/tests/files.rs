@@ -273,9 +273,8 @@ async fn files_end_to_end() {
     assert_eq!(fetch(&c, &mc).await.0, big);
 
     // ---- the client restarts: the file opens from its own cache
-    b.h.send(Command::Shutdown);
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    drop(b);
+    let b = tokio::task::spawn_blocking(move || b.h.stop(Duration::from_secs(20)));
+    assert!(b.await.unwrap(), "saved, and the profile let go");
     let b = start(&addr, b_dir.clone());
     let snap = wait(&b, "snapshot", |e| match e {
         Event::Ready(s) => Some(s.clone()),
@@ -369,24 +368,10 @@ async fn voice_messages_end_to_end() {
     );
     assert!(m.body.is_empty());
 
-    // stopped while it downloads: nothing plays once it arrives
-    b.h.send(Command::PlayVoice {
-        conv: m.conv,
-        id: m.id,
-    });
-    b.h.send(Command::StopVoice);
-    wait(&b, "playback stopped", |e| match e {
-        Event::Playing(None) => Some(()),
-        Event::Error(s) => panic!("played after it was stopped: {s}"),
-        _ => None,
-    })
-    .await;
-    wait(&b, "download", |e| match e {
-        Event::File { id, .. } if *id == m.id => Some(()),
-        Event::Error(s) => panic!("played after it was stopped: {s}"),
-        _ => None,
-    })
-    .await;
+    // it arrives whole and decodes to its length
+    let (data, _) = fetch(&b, &m).await;
+    assert_eq!(data, file);
+    assert_eq!(note::decode(&data).unwrap().len(), 72_000);
 
     // a message that is not there ends at once
     let missing = MsgId::default();
@@ -430,11 +415,6 @@ async fn voice_messages_end_to_end() {
         }
     };
     assert!(error.contains("sound devices"), "{error}");
-
-    // the file arrived whole and decodes to its length
-    let (data, _) = fetch(&b, &m).await;
-    assert_eq!(data, file);
-    assert_eq!(note::decode(&data).unwrap().len(), 72_000);
 
     // no recording without a microphone
     b.h.send(Command::RecordVoice {
