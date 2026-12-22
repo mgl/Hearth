@@ -5,6 +5,8 @@ use super::*;
 
 pub struct Bench {
     pub(crate) e: Engine,
+    /// What the signed-in session was asked to send.
+    pub(crate) out: mpsc::UnboundedReceiver<ClientMsg>,
     /// What the anonymous session was asked to send.
     pub(crate) anon_out: mpsc::UnboundedReceiver<ClientMsg>,
     pub(crate) events: async_channel::Receiver<Event>,
@@ -16,7 +18,7 @@ impl Bench {
         let dir = std::env::temp_dir().join(format!("hearth-engine-{what}-{}", std::process::id()));
         let (storage, st) = Storage::open(&dir, None, now_millis()).unwrap();
         let id = Arc::new(Identity::from_secret(&st.identity).unwrap());
-        let (net, _) = Net::fake();
+        let (net, out) = Net::fake();
         let (anon, anon_out) = Net::fake();
         let (net, anon) = (Arc::new(net), Arc::new(anon));
         let media = MediaShared::new(net.clone());
@@ -26,6 +28,7 @@ impl Bench {
             e: Engine::new(
                 st, storage, id, net, anon, media, events_tx, internal, false,
             ),
+            out,
             anon_out,
             events,
             dir,
@@ -47,6 +50,7 @@ impl Bench {
         self.e.ringing.clear();
         self.e.voice.clear();
         self.e.st = State::new(self.e.id.to_secret(), now_millis());
+        while self.out.try_recv().is_ok() {}
         while self.anon_out.try_recv().is_ok() {}
         while self.events.try_recv().is_ok() {}
     }
@@ -65,7 +69,7 @@ impl Bench {
     }
 
     pub fn group_message(&mut self, m: GroupMessage) {
-        self.e.group_message(m, now_millis(), true);
+        self.e.group_message(m, now_millis());
     }
 
     /// The groups we are in.
