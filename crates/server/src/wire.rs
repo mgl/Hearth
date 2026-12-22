@@ -57,3 +57,74 @@ impl Wire {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quinn::rustls::{RootCertStore, pki_types::PrivatePkcs8KeyDer};
+    use std::sync::Arc;
+
+    /// A QUIC connection as the relay has it, and as its client does.
+    async fn quic() -> (Wire, quinn::Connection, [quinn::Endpoint; 2]) {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["relay".into()]).unwrap();
+        let cert = cert.self_signed(&key).unwrap().der().clone();
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.clone()).unwrap();
+        let key = PrivatePkcs8KeyDer::from(key.serialize_der());
+        let mut config = quinn::ServerConfig::with_single_cert(vec![cert], key.into()).unwrap();
+        config.transport_config(Arc::new(crate::tls::transport()));
+        let any = "127.0.0.1:0".parse().unwrap();
+        let relay = quinn::Endpoint::server(config, any).unwrap();
+        let client = quinn::Endpoint::client(any).unwrap();
+        let config = quinn::ClientConfig::with_root_certificates(Arc::new(roots)).unwrap();
+        let there = client
+            .connect_with(config, relay.local_addr().unwrap(), "relay")
+            .unwrap();
+        let here = async { relay.accept().await.unwrap().await.unwrap() };
+        let (here, there) = tokio::join!(here, there);
+        let wire = Wire::Quic(Box::new(Session::raw(here)));
+        (wire, there.unwrap(), [relay, client])
+    }
+
+    #[tokio::test]
+    async fn a_quic_connection_carries_datagrams_and_tells_about_its_path() {
+        let (wire, client, _endpoints) = quic().await;
+        let idle = wire.queued();
+        assert!(idle < 100, "{idle}: what quinn counts for one datagram");
+        for n in 0..3 {
+            assert!(wire.send_datagram(Bytes::from(vec![n; 1000])));
+        }
+        // nothing left yet: the connection's task has not run
+        let queued = wire.queued() - idle;
+        assert!((3000..3300).contains(&queued), "{queued}");
+        assert!(!wire.send_datagram(Bytes::from(vec![0; 60_000])), "too big");
+        for n in 0..3 {
+            assert_eq!(client.read_datagram().await.unwrap(), vec![n; 1000]);
+        }
+        assert_eq!(wire.queued(), idle);
+        let (sent, lost) = wire.packet_counters().unwrap();
+        assert!(sent > 1 && lost == 0, "{sent} sent, {lost} lost");
+
+        client.send_datagram(Bytes::from_static(b"voice")).unwrap();
+        assert_eq!(wire.read_datagram().await.unwrap(), "voice");
+        client.close(0u32.into(), b"");
+        assert_eq!(wire.read_datagram().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_tcp_connection_carries_datagrams() {
+        let (a, b) = tokio::io::duplex(4096);
+        let [a, b] = [a, b].map(|s| {
+            let (s, send, recv) =
+                hearth_proto::tcp::start(s, 4096, std::time::Duration::from_secs(30));
+            (Wire::Tcp(s), send, recv)
+        });
+        assert!(a.0.send_datagram(Bytes::from_static(b"voice")));
+        assert_eq!(a.0.queued(), 5);
+        assert_eq!(b.0.read_datagram().await.unwrap(), "voice");
+        assert_eq!(a.0.packet_counters(), None, "TCP loses nothing");
+        a.0.close(0, b"bye");
+        assert_eq!(b.0.read_datagram().await, None);
+    }
+}
