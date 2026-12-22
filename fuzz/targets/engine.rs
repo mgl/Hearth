@@ -3,7 +3,9 @@
 //! groups, history and voice channels stay sound (`Bench::check`).
 #![no_main]
 
-use hearth_client::fuzz::{Bench, DirectContent, FileRef, GroupContent, GroupState};
+use hearth_client::fuzz::{
+    Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message,
+};
 use hearth_client::{Command, ConvId, GroupId, IdentityKey};
 use hearth_crypto::sender_key::OwnSenderKey;
 use hearth_proto::encode;
