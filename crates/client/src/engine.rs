@@ -3306,4 +3306,43 @@ mod tests {
         b.e.connected = false;
         assert_eq!(asked(&mut b).await, 0, "it could not grant them");
     }
+
+    #[tokio::test]
+    async fn a_rate_cap_holds_for_the_call_it_names() {
+        let mut b = Bench::new("cap");
+        b.e.command(Command::StartCall(PEER));
+        let ours = b.e.call.as_ref().unwrap().room;
+        for (room, cap) in [([0; 16], None), (ours, Some(20_000))] {
+            b.e.server_msg(ServerMsg::RateCap {
+                room,
+                bps: 20_000,
+                loss_pct: 0,
+            });
+            assert_eq!(b.e.media.rate_cap(), cap);
+        }
+    }
+    #[tokio::test]
+    async fn a_file_sent_again_does_not_replace_the_first() {
+        let mut b = Bench::new("same-file");
+        let id = random();
+        for (from, blob) in [(PEER, [1; 16]), (PEER, [2; 16]), (*OTHER, [3; 16])] {
+            let file = FileRef {
+                blob,
+                key: random(),
+                size: 1,
+                name: "notes.txt".into(),
+                mime: "text/plain".into(),
+                dims: None,
+                duration_ms: None,
+            };
+            let content = DirectContent::File {
+                id,
+                caption: String::new(),
+                ts: 0,
+                file,
+            };
+            b.e.direct(from, 0, content);
+            assert_eq!(b.e.st.files[&id].blob, [1; 16]);
+        }
+    }
 }
