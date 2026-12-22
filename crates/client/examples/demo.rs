@@ -1,6 +1,6 @@
 //! Populates a demo profile: `cargo run -p hearth-client --example demo -- <server> <alice-data-dir> <scratch-dir>`.
 //! Creates headless peers (Bob, Carol, Dave) that exchange E2E messages with
-//! Alice, then stays online so Alice's GUI can be started on her data dir.
+//! Alice, and a stranger (Erin) who writes and invites her to a group, then stays online so Alice's GUI can be started on her data dir.
 
 use hearth_client::*;
 use std::time::Duration;
@@ -29,9 +29,15 @@ async fn main() -> anyhow::Result<()> {
     let bob = start_in_runtime(cfg(server, scratch.join("bob")))?;
     let carol = start_in_runtime(cfg(server, scratch.join("carol")))?;
     let dave = start_in_runtime(cfg(server, scratch.join("dave")))?;
+    let erin = start_in_runtime(cfg(server, scratch.join("erin")))?;
     let alice = start_in_runtime(cfg(server, alice_dir))?;
     settle().await;
-    for (c, n) in [(&bob, "Bob"), (&carol, "Carol"), (&dave, "Dave")] {
+    for (c, n) in [
+        (&bob, "Bob"),
+        (&carol, "Carol"),
+        (&dave, "Dave"),
+        (&erin, "Erin"),
+    ] {
         c.send(Command::SetDisplayName(n.into()));
         c.send(Command::AddContact {
             id: alice.me,
@@ -111,6 +117,12 @@ async fn main() -> anyhow::Result<()> {
         &carol,
         "GPUI renders all of this at 120 fps without breaking a sweat.",
     );
+    settle().await;
+    dm(&erin, &alice, "Hi! We met at the conference.");
+    erin.send(Command::CreateGroup {
+        name: "Conference".into(),
+        members: vec![alice.me],
+    });
     settle().await;
     alice.send(Command::Shutdown);
     println!("demo ready; peers stay online");
