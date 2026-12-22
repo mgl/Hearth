@@ -205,7 +205,17 @@ pub enum Command {
         id: IdentityKey,
         name: String,
     },
+    /// Forget a contact and the conversation with them: also how to refuse
+    /// a stranger, who may ask again.
     RemoveContact(IdentityKey),
+    /// Take a stranger as a contact, or join the group they invited us to
+    /// ([`Command::LeaveGroup`] refuses it).
+    Accept(ConvId),
+    /// Remove someone and hear nothing more from them: messages, calls,
+    /// invitations, nor what they say in our groups. They are not told.
+    /// Adding them as a contact unblocks them.
+    Block(IdentityKey),
+    Unblock(IdentityKey),
     /// `channel` is used for group conversations (defaults to the first channel).
     SendText {
         conv: ConvId,
@@ -329,6 +339,8 @@ pub struct GroupView {
     pub id: GroupId,
     pub name: String,
     pub admin: IdentityKey,
+    /// False for a stranger's invitation until the user takes it.
+    pub accepted: bool,
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
     pub unread: u32,
@@ -528,6 +540,7 @@ pub struct Snapshot {
     pub passphrase: bool,
     pub contacts: Vec<ContactView>,
     pub groups: Vec<GroupView>,
+    pub blocked: Vec<IdentityKey>,
     pub history: Vec<(ConvId, Vec<MessageView>)>,
 }
 
@@ -558,6 +571,8 @@ pub enum Event {
     Passphrase(bool),
     Contact(ContactView),
     ContactRemoved(IdentityKey),
+    /// Everyone blocked, after a change.
+    Blocked(Vec<IdentityKey>),
     Group(GroupView),
     GroupRemoved(GroupId),
     Message(MessageView),

@@ -34,6 +34,9 @@ const SEEN_IDS: usize = 20_000;
 /// this many, and this many bytes.
 pub const PENDING_SEALED_MAX: usize = 256;
 pub const PENDING_SEALED_BYTES: usize = 4 << 20;
+/// Requests of strangers waiting for an answer ([`State::requests`]): IDs
+/// are free, so past this many, those of new strangers are dropped.
+pub const REQUESTS_MAX: usize = 100;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Contact {
@@ -47,6 +50,8 @@ pub struct Contact {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Group {
     pub state: GroupState,
+    /// False for a stranger's invitation until the user takes it.
+    pub accepted: bool,
     pub unread: u32,
     /// The secrets the group had before its last changes, newest first: they
     /// still open envelopes sealed by members who had not heard of a change.
@@ -57,9 +62,10 @@ pub struct Group {
 pub const OLD_SECRETS: usize = 2;
 
 impl Group {
-    pub fn new(state: GroupState) -> Self {
+    pub fn new(state: GroupState, accepted: bool) -> Self {
         Self {
             state,
+            accepted,
             unread: 0,
             old_secrets: Vec::new(),
         }
@@ -167,6 +173,8 @@ pub struct State {
     pub own_keys: HashMap<GroupId, OwnGroupKey>,
     pub contacts: HashMap<IdentityKey, Contact>,
     pub groups: HashMap<GroupId, Group>,
+    /// Who the user wants to hear nothing from; none is a contact.
+    pub blocked: BTreeSet<IdentityKey>,
     pub history: HashMap<ConvId, VecDeque<MessageView>>,
     pub outbox: VecDeque<OutboxItem>,
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
@@ -196,6 +204,7 @@ impl State {
             own_keys: HashMap::new(),
             contacts: HashMap::new(),
             groups: HashMap::new(),
+            blocked: BTreeSet::new(),
             history: HashMap::new(),
             outbox: VecDeque::new(),
             pending_plain: HashMap::new(),
@@ -209,6 +218,34 @@ impl State {
             devices: DeviceChoice::default(),
             files: HashMap::new(),
             tokens: Arc::default(),
+        }
+    }
+
+    /// Whether the user took `id` as a contact.
+    pub fn trusts(&self, id: &IdentityKey) -> bool {
+        self.contacts.get(id).is_some_and(|c| c.accepted)
+    }
+
+    /// Strangers who wrote and groups they invited us to, unanswered.
+    pub fn requests(&self) -> usize {
+        self.contacts.values().filter(|c| !c.accepted).count()
+            + self.groups.values().filter(|g| !g.accepted).count()
+    }
+
+    /// Whether what `from` sent is dropped: they are blocked and it is not
+    /// what keeps a group we share working, or they are one stranger too
+    /// many.
+    pub fn ignores(&self, from: &IdentityKey, content: &DirectContent) -> bool {
+        use DirectContent::*;
+        let blocked = self.blocked.contains(from);
+        match content {
+            GroupLeave { .. } | SenderKey(_) | VoicePresence { .. } => false,
+            GroupState(s) if self.groups.contains_key(&s.id) => false,
+            GroupState(_) => blocked || !self.trusts(from) && self.requests() >= REQUESTS_MAX,
+            Text { .. } | File { .. } | Profile { .. } => {
+                blocked || !self.contacts.contains_key(from) && self.requests() >= REQUESTS_MAX
+            }
+            _ => blocked,
         }
     }
 
@@ -802,7 +839,7 @@ mod tests {
             secret,
             version: 1,
         };
-        st.groups.insert(id, Group::new(state));
+        st.groups.insert(id, Group::new(state, true));
     }
 
     fn group_envelope(g: GroupId, secret: &[u8; 32], body: &[u8]) -> (GroupMessage, Vec<u8>) {

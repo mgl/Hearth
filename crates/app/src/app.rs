@@ -192,6 +192,8 @@ enum Modal {
         error: Option<SharedString>,
     },
     ContactInfo(IdentityKey),
+    /// Everyone blocked.
+    Blocked,
     GroupInfo(GroupId),
 }
 
@@ -203,6 +205,8 @@ enum ModalKind {
     Settings,
     Passphrase,
     ContactInfo(IdentityKey),
+    /// Everyone blocked.
+    Blocked,
     GroupInfo(GroupId),
 }
 
@@ -266,6 +270,7 @@ pub struct HearthApp {
     settings_opened: u32,
     conn: ConnState,
     contacts: BTreeMap<IdentityKey, ContactView>,
+    blocked: BTreeSet<IdentityKey>,
     groups: BTreeMap<GroupId, GroupView>,
     collapsed: BTreeSet<GroupId>,
     history: HashMap<ConvId, Vec<MessageView>>,
@@ -490,6 +495,7 @@ impl HearthApp {
             settings_opened: 0,
             conn: ConnState::Connecting { attempt: 0 },
             contacts: BTreeMap::new(),
+            blocked: BTreeSet::new(),
             groups: BTreeMap::new(),
             collapsed: BTreeSet::new(),
             history: HashMap::new(),
@@ -557,7 +563,9 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(conv) = self.current else { return };
+        let Some(conv) = self.current.filter(|c| !self.is_request(*c)) else {
+            return;
+        };
         let mut caption = self.composer.read(cx).value().trim().to_string();
         if !files.is_empty() && !caption.is_empty() {
             self.composer
@@ -760,6 +768,7 @@ impl HearthApp {
                 self.display_name = s.display_name;
                 self.contacts = s.contacts.into_iter().map(|c| (c.id, c)).collect();
                 self.groups = s.groups.into_iter().map(|g| (g.id, g)).collect();
+                self.blocked = s.blocked.into_iter().collect();
                 self.history = s.history.into_iter().collect();
                 for h in self.history.values_mut() {
                     h.sort_by_key(|m| m.ts);
@@ -799,13 +808,14 @@ impl HearthApp {
             }
             Event::Contact(c) => {
                 let current = self.current == Some(ConvId::Direct(c.id));
-                let renamed = self
+                let changed = self
                     .contacts
                     .get(&c.id)
-                    .is_none_or(|old| old.name != c.name);
+                    .is_none_or(|old| old.name != c.name || old.accepted != c.accepted);
                 self.contacts.insert(c.id, c);
-                if current && renamed {
-                    // refresh the composer placeholder with the contact's name
+                if current && changed {
+                    // refresh the composer: shown once they are accepted,
+                    // with their name in its placeholder
                     let (conv, channel) = (self.current, self.channel.clone());
                     self.select(conv, channel, window, cx);
                 }
@@ -825,8 +835,15 @@ impl HearthApp {
                     self.channel = g.channels.first().cloned();
                     self.rebuild_visible();
                 }
-                self.groups.insert(g.id, g);
+                let id = g.id;
+                let taken = g.accepted && self.is_request(ConvId::Group(id));
+                self.groups.insert(id, g);
+                if taken && self.current == Some(ConvId::Group(id)) {
+                    let channel = self.channel.clone();
+                    self.select(self.current, channel, window, cx);
+                }
             }
+            Event::Blocked(ids) => self.blocked = ids.into_iter().collect(),
             Event::GroupRemoved(g) => {
                 self.groups.remove(&g);
                 self.history.remove(&ConvId::Group(g));
@@ -994,6 +1011,14 @@ impl HearthApp {
             .unwrap_or_else(|| short(id))
     }
 
+    /// Whether a stranger waits there for an answer.
+    fn is_request(&self, conv: ConvId) -> bool {
+        match conv {
+            ConvId::Direct(p) => self.contacts.get(&p).is_some_and(|c| !c.accepted),
+            ConvId::Group(g) => self.groups.get(&g).is_some_and(|g| !g.accepted),
+        }
+    }
+
     fn conv_title(&self, conv: &ConvId) -> String {
         match conv {
             ConvId::Direct(p) => self.name_of(p),
@@ -1051,13 +1076,14 @@ impl HearthApp {
             (Some(ConvId::Group(_)), Some(ch)) => format!("Message #{ch}"),
             _ => "Select a conversation".into(),
         };
+        let writable = conv.is_some_and(|c| !self.is_request(c));
         self.composer.update(cx, |s, cx| {
             s.set_placeholder(placeholder, window, cx);
-            if conv.is_some() {
+            if writable {
                 s.focus(window, cx);
             }
         });
-        if conv.is_none() {
+        if !writable {
             window.focus(&self.focus, cx);
         }
         if let Some(c) = conv {
@@ -1228,6 +1254,7 @@ impl HearthApp {
                 (Modal::Passphrase { new, error: None }, Some(first))
             }
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
+            ModalKind::Blocked => (Modal::Blocked, None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
         };
         // the browser end-to-end test waits for these `ui:` lines
@@ -1383,7 +1410,7 @@ impl HearthApp {
                     true
                 }
             }
-            Modal::ContactInfo(_) | Modal::GroupInfo(_) => true,
+            Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::Blocked => true,
         };
         if close {
             tracing::debug!("ui: dialog done");
@@ -1600,6 +1627,19 @@ impl HearthApp {
                                             .text_color(p.muted_fg)
                                             .child(icon(I::KeyRound, 14., p.muted_fg))
                                             .child(div().flex_1().child("No account: your private key never leaves this device."))
+                                            .when(!self.blocked.is_empty(), |d| {
+                                                d.child(
+                                                    div()
+                                                        .id("blocked-open")
+                                                        .cursor_pointer()
+                                                        .text_color(p.fg)
+                                                        .underline()
+                                                        .child("Blocked…")
+                                                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                            this.open_modal(ModalKind::Blocked, window, cx)
+                                                        })),
+                                                )
+                                            })
                                             .child(
                                                 div()
                                                     .id("passphrase-open")
@@ -1702,6 +1742,51 @@ impl HearthApp {
                     )
                     .footer(footer)
             }
+            Modal::Blocked => {
+                let blocked: Vec<IdentityKey> = self.blocked.iter().copied().collect();
+                dialog
+                    .title("Blocked")
+                    .child(
+                        v_flex()
+                            .gap_2()
+                            .child(div().text_sm().text_color(p.muted_fg).child(
+                                "You receive nothing from them, in your groups either. \
+                                 They are not told.",
+                            ))
+                            .when(blocked.is_empty(), |d| {
+                                d.child(div().text_sm().text_color(p.fg).child("Nobody."))
+                            })
+                            .child(
+                                v_flex()
+                                    .id("blocked")
+                                    .max_h(px(320.))
+                                    .overflow_y_scroll()
+                                    .gap_1()
+                                    .children(blocked.into_iter().enumerate().map(|(i, id)| {
+                                        h_flex()
+                                            .gap_3()
+                                            .child(
+                                                mono_box(identity_to_string(&id), p)
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate(),
+                                            )
+                                            .child(
+                                                Button::new(("unblock", i))
+                                                    .label("Unblock")
+                                                    .outline()
+                                                    .small()
+                                                    .on_click(cx.listener(
+                                                        move |this, _: &ClickEvent, _, _| {
+                                                            this.client.send(Command::Unblock(id))
+                                                        },
+                                                    )),
+                                            )
+                                    })),
+                            ),
+                    )
+                    .footer(self.footer(None, cx))
+            }
             Modal::ContactInfo(id) => {
                 let id = *id;
                 let c = self.contacts.get(&id).cloned();
@@ -1753,7 +1838,18 @@ impl HearthApp {
                             ),
                     )
                     .footer(
-                        self.footer(None, cx).child(
+                        self.footer(None, cx)
+                        .child(
+                            Button::new("block-contact")
+                                .label("Block")
+                                .icon(I::Ban)
+                                .outline()
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.client.send(Command::Block(id));
+                                    this.close_modal(window, cx);
+                                })),
+                        )
+                        .child(
                             Button::new("remove-contact")
                                 .label("Remove contact")
                                 .icon(I::Trash)
@@ -1840,6 +1936,35 @@ impl HearthApp {
                                                         .text_xs()
                                                         .text_color(p.muted_fg)
                                                         .child("Admin"),
+                                                )
+                                            })
+                                            .when(m != self.me, |d| {
+                                                let blocked = self.blocked.contains(&m);
+                                                d.child(
+                                                    Button::new(("block", i))
+                                                        .icon(I::Ban)
+                                                        .map(|b| {
+                                                            if blocked {
+                                                                b.danger()
+                                                            } else {
+                                                                b.ghost()
+                                                            }
+                                                        })
+                                                        .small()
+                                                        .tooltip(if blocked {
+                                                            "Unblock"
+                                                        } else {
+                                                            "Block"
+                                                        })
+                                                        .on_click(cx.listener(
+                                                            move |this, _: &ClickEvent, _, _| {
+                                                                this.client.send(if blocked {
+                                                                    Command::Unblock(m)
+                                                                } else {
+                                                                    Command::Block(m)
+                                                                })
+                                                            },
+                                                        )),
                                                 )
                                             })
                                             .when(is_admin && m != self.me, |d| {
@@ -1972,6 +2097,7 @@ impl HearthApp {
                     .overflow_y_scroll()
                     .px_2()
                     .pb_2()
+                    .children(self.render_requests(p, cx))
                     .child(self.render_dm_section(p, cx))
                     .child(self.render_group_section(p, cx)),
             )
@@ -1979,8 +2105,102 @@ impl HearthApp {
             .child(self.render_user_panel(p, cx))
     }
 
+    /// Strangers who wrote, and the groups they invite us to.
+    fn render_requests(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
+        let people = self.contacts.values().filter(|c| !c.accepted);
+        let groups = self.groups.values().filter(|g| !g.accepted);
+        let mut rows = people
+            .map(|c| (ConvId::Direct(c.id), c.name.clone(), None, c.unread))
+            .chain(groups.map(|g| {
+                let channel = g.channels.first().cloned();
+                (ConvId::Group(g.id), g.name.clone(), channel, g.unread)
+            }))
+            .peekable();
+        rows.peek()?;
+        Some(v_flex().child(section("Requests", p)).children(rows.map(
+            |(conv, name, channel, unread)| {
+                let id = match conv {
+                    ConvId::Direct(id) => hex(&id),
+                    ConvId::Group(id) => hex(&id),
+                };
+                nav_row(
+                    ElementId::Name(format!("r-{id}").into()),
+                    self.current == Some(conv),
+                    p,
+                )
+                .child(match conv {
+                    ConvId::Direct(_) => avatar(&name, 22.).into_any_element(),
+                    ConvId::Group(_) => icon(I::Users, 18., p.muted_fg).into_any_element(),
+                })
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .when(unread > 0, |d| d.child(count_pill(unread, p)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.select(Some(conv), channel.clone(), window, cx);
+                }))
+            },
+        )))
+    }
+
+    /// What a stranger's conversation has in place of the composer.
+    fn render_request(&self, conv: ConvId, p: Pal, cx: &mut Context<Self>) -> Div {
+        let (from, text, refuse) = match conv {
+            ConvId::Direct(id) => (
+                id,
+                format!(
+                    "{} is not one of your contacts. Accept to answer, and to let them call you.",
+                    self.name_of(&id)
+                ),
+                Command::RemoveContact(id),
+            ),
+            ConvId::Group(g) => {
+                let admin = self.groups.get(&g).map_or([0; 32], |g| g.admin);
+                (
+                    admin,
+                    format!(
+                        "{}, who is not one of your contacts, invites you to this group.",
+                        self.name_of(&admin)
+                    ),
+                    Command::LeaveGroup(g),
+                )
+            }
+        };
+        let answer = |b: Button, c: Command| {
+            b.small().on_click(
+                cx.listener(move |this, _: &ClickEvent, _, _| this.client.send(c.clone())),
+            )
+        };
+        h_flex()
+            .flex_1()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(p.fg)
+                    .child(text),
+            )
+            .child(answer(
+                Button::new("block").label("Block").ghost(),
+                Command::Block(from),
+            ))
+            .child(answer(
+                Button::new("refuse").label("Refuse").outline(),
+                refuse,
+            ))
+            .child(answer(
+                Button::new("accept").label("Accept").primary(),
+                Command::Accept(conv),
+            ))
+    }
+
     fn render_dm_section(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut contacts: Vec<ContactView> = self.contacts.values().cloned().collect();
+        let mut contacts: Vec<ContactView> = self
+            .contacts
+            .values()
+            .filter(|c| c.accepted)
+            .cloned()
+            .collect();
         let last = |c: &ContactView| {
             self.history
                 .get(&ConvId::Direct(c.id))
@@ -2030,7 +2250,6 @@ impl HearthApp {
                         .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(c.name.clone()),
                 )
-                .when(!c.accepted, |d| d.child(dot(p.warning, 7.)))
                 .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select(Some(ConvId::Direct(id)), None, window, cx);
@@ -2039,7 +2258,12 @@ impl HearthApp {
     }
 
     fn render_group_section(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
-        let groups: Vec<GroupView> = self.groups.values().cloned().collect();
+        let groups: Vec<GroupView> = self
+            .groups
+            .values()
+            .filter(|g| g.accepted)
+            .cloned()
+            .collect();
         let mut col = v_flex().child(
             section("Groups", p).child(
                 Button::new("add-group")
@@ -2516,7 +2740,9 @@ impl HearthApp {
         }
         let key = hex(&m.id);
         let inline = a.is_image() && a.size <= INLINE_IMAGE && image_format(&a.mime).is_some();
-        if inline && !self.files.contains_key(&m.id) && m.status != MessageStatus::Failed {
+        // a stranger's picture is downloaded and decoded only once asked for
+        let wanted = inline && m.status != MessageStatus::Failed && !self.is_request(m.conv);
+        if wanted && !self.files.contains_key(&m.id) {
             self.fetch(m);
         }
         let slot = self.files.get(&m.id);
@@ -2783,10 +3009,10 @@ impl HearthApp {
         let offline = !matches!(self.conn, ConnState::Connected { .. });
         let recording = self.recording.filter(|r| r.conv == conv).map(|r| r.ms);
         let record_button = self.record_button(conv, cx);
+        let request = self.is_request(conv);
         let header = match conv {
             ConvId::Direct(peer) => {
                 let name = self.name_of(&peer);
-                let pending = self.contacts.get(&peer).is_some_and(|c| !c.accepted);
                 h_flex()
                     .gap_3()
                     .child(avatar(&name, 28.))
@@ -2806,8 +3032,8 @@ impl HearthApp {
                                     .text_xs()
                                     .text_color(p.muted_fg)
                                     .child(icon(I::Lock, 11., p.muted_fg))
-                                    .child(if pending {
-                                        "Contact request · reply to accept"
+                                    .child(if request {
+                                        "Contact request"
                                     } else {
                                         "End-to-end encrypted"
                                     }),
@@ -2818,7 +3044,7 @@ impl HearthApp {
                             .icon(I::Phone)
                             .ghost()
                             .tooltip("Voice call")
-                            .disabled(self.call.is_some())
+                            .disabled(request || self.call.is_some())
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
                                 this.client.send(Command::StartCall(peer))
                             })),
@@ -2866,7 +3092,7 @@ impl HearthApp {
                                     .child(format!("{group_name} · end-to-end encrypted")),
                             ),
                     )
-                    .when(!in_voice, |d| {
+                    .when(!in_voice && !request, |d| {
                         d.child(
                             Button::new("join-voice")
                                 .icon(I::Headphones)
@@ -2959,6 +3185,7 @@ impl HearthApp {
                         .bg(p.bg)
                         .shadow_sm()
                         .map(|row| match recording {
+                            _ if request => row.child(self.render_request(conv, p, cx)),
                             Some(ms) => row.child(self.render_recorder(ms, p, cx)),
                             None => row
                                 .child(

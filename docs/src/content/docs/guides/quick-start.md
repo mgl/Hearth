@@ -68,9 +68,8 @@ the settings.
 Later, an invite link (or a bare ID) goes in **Add contact**:
 <kbd>Ctrl</kbd>+<kbd>N</kbd> (<kbd>Cmd</kbd>+<kbd>N</kbd> on macOS).
 
-Bob sees Alice's message marked **Contact request · reply to accept**. When
-Bob replies, they are contacts: each sees the other's name, and they can call
-each other.
+Bob finds Alice's message under **Requests** and clicks **Accept**. They are
+now contacts: each sees the other's name, and they can call each other.
 
 ## 4. Call
 
