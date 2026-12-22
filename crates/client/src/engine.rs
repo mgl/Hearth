@@ -337,6 +337,7 @@ impl Engine {
             display_name: self.st.display_name.clone(),
             relay: self.st.relay.clone(),
             voice: self.st.voice,
+            updates: self.st.updates,
             devices: self.st.devices.clone(),
             passphrase: self.storage.sealer.has_passphrase(),
             contacts: self
@@ -1700,6 +1701,10 @@ impl Engine {
                     self.media.voice.store(v.to_bits(), Ordering::Relaxed);
                 }
                 self.emit(Event::VoiceSettings(v));
+            }
+            Command::SetUpdates(on) => {
+                self.st.updates = on;
+                self.dirty = true;
             }
             Command::ListAudioDevices => crate::audio::list_devices(self.events.clone()),
             Command::SetAudioDevices(d) => {

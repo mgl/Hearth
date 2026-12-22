@@ -74,6 +74,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Updates: the desktop app looks for a new version once a day, tells of it,
+  and on Windows and macOS installs it when asked to. It accepts only
+  releases signed by the project. A setting turns it off.
 - Voice messages: record one with the microphone button of the composer
   and play it in the conversation, on the desktop and in the browser. A
   message is a standard Ogg Opus file of up to 10 minutes at 16 kb/s,
