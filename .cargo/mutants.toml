@@ -91,6 +91,9 @@ exclude_re = [
     # equivalent: no two clock readings are exactly an interval apart
     "replace < with <= in Progress::report",
     "replace > with >= in Backoff::wait",
+    "replace > with >= in Engine::(maintenance|direct)",
+    # saves are asynchronous in the browser only
+    "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
     # voice messages through sound devices, which CI has none of (the
     # recorder and the player are tested in hearth_voice::note)
     "Engine::(release_note_audio|stop_recording|recorded|end_notes|notes_progress)",
