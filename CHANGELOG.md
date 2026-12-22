@@ -17,6 +17,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Pass), which the relay grants to each identity within its daily limit but
   cannot recognise when they are spent. Each file counts in whole MiB
   against the limit. Protocol version 5; earlier profiles are not read.
+- Installers: a setup program for Windows, which needs no administrator
+  rights and closes the app to update it, and `.deb` and `.rpm` packages for
+  Linux. They replace the Windows `.zip`. Installing
+  registers the `hearth://` links, which the app no longer does itself.
 - Relay: its settings go in a TOML file (`--config`), every one of them
   documented by `hearth-server config --default`, and each can be set from
   the environment (`HEARTH_FILES_MAX_SIZE`) or the command line (`--set
@@ -159,8 +163,6 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   after a restart: they load when you scroll up to them.
 - A message that arrives while Hearth is in the background stays unread, even
   in the open conversation.
-- A client the relay turns away over QUIC, such as one of another version, is
-  told why instead of only losing its connection.
 - A relay whose certificate changed is reachable again as soon as its new
   hash is entered, not only after a restart. In the browser, choosing
   another relay no longer checks it against the previous one's certificates.
