@@ -179,8 +179,8 @@ mod tests {
     fn a_new_key_leaves_those_of_others_and_what_was_received() {
         let mut rx = MediaReceiver::default();
         let mut packets = Vec::new();
-        for member in [[1; 32], [2; 32]] {
-            let key = crate::prims::random();
+        for _ in 0..2 {
+            let (member, key) = (crate::prims::random(), crate::prims::random());
             let mut packet = Vec::new();
             MediaSender::new(&member, 1, &key).seal(b"voice", &mut packet);
             rx.add_key(member, 1, &key);
