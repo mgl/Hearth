@@ -1107,6 +1107,16 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_passing_failure_leaves_the_other_tokens() {
+        let (net, r) = relay(Relay {
+            create_errors: [ErrorCode::RateLimited].into(),
+            ..Default::default()
+        });
+        send(&net).await.0.unwrap();
+        assert_eq!(r.lock().unwrap().granted, TOKEN_BATCH);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_download_resumes_after_a_failure_and_stops_on_a_missing_file() {
         let (net, r) = relay(Relay::default());
         let blob = send(&net).await.0.unwrap();

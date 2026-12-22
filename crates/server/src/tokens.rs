@@ -101,7 +101,9 @@ mod tests {
 
     const ALICE: IdentityKey = [1; 32];
     const BOB: IdentityKey = [2; 32];
-    const T0: u64 = 20_000 * DAY_MS;
+    /// Midnight UTC, and the next.
+    const T0: u64 = 1_728_000_000_000;
+    const TOMORROW: u64 = 1_728_086_400_000;
     const DAILY: u64 = 3 * TOKEN_BYTES + 1;
 
     fn get(tokens: &Tokens, who: IdentityKey, n: usize) -> Result<Vec<Token>, ErrorCode> {
@@ -118,7 +120,7 @@ mod tests {
         assert_eq!(get(&tokens, ALICE, 1), Err(ErrorCode::QuotaExceeded));
         assert_eq!(get(&tokens, BOB, 1).unwrap().len(), 1);
         let blinded = Request::new(1).unwrap().blinded;
-        let tomorrow = tokens.grant(ALICE, &blinded, DAILY, T0 + DAY_MS);
+        let tomorrow = tokens.grant(ALICE, &blinded, DAILY, TOMORROW);
         assert!(tomorrow.is_ok());
     }
 
@@ -133,9 +135,11 @@ mod tests {
         assert_eq!(tokens.spend(&twice, T0), refused);
         assert_eq!(tokens.spend(&twice[..1], T0), refused, "it was spent");
         let key = tokens.key(T0);
-        assert_eq!(tokens.key(T0 + DAY_MS - 1), key);
-        assert_eq!(tokens.spend(&mine[2..], T0 + DAY_MS), refused);
-        assert_ne!(tokens.key(T0 + DAY_MS), key);
+        assert_eq!(tokens.key(TOMORROW - 1), key);
+        assert_eq!(tokens.spend(&mine[2..], TOMORROW), refused);
+        let next = tokens.key(TOMORROW);
+        assert_ne!(next, key);
+        assert_eq!(tokens.key(TOMORROW + 1), next);
     }
 
     #[test]
