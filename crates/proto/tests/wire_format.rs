@@ -4,7 +4,7 @@
 //! `PROTOCOL_VERSION` (or add variants at the end of an enum only), then
 //! re-record with `HEARTH_BLESS=1 cargo test -p hearth-proto --test wire_format`.
 
-use hearth_proto::media::{MediaHeader, sender_tag, stamp, unstamp};
+use hearth_proto::media::{MediaHeader, stamp, unstamp};
 use hearth_proto::*;
 use std::fmt::Write;
 
@@ -94,7 +94,14 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                 ids: vec![1, 128, u64::MAX],
             },
         ),
-        ("client.join_room", ClientMsg::JoinRoom { room: [0xAB; 16] }),
+        (
+            "client.join_room",
+            ClientMsg::JoinRoom {
+                room: [0xAB; 16],
+                member: key(0xC1),
+                seat: [0xC2; 16],
+            },
+        ),
         ("client.leave_room", ClientMsg::LeaveRoom),
         (
             "client.ping",
@@ -355,7 +362,7 @@ fn media_and_framing_layouts_as_recorded() {
     let mut lines = Vec::new();
     let h = MediaHeader {
         epoch: 0x0102_0304,
-        sender: sender_tag(&key(20)),
+        sender: [20; 8],
         counter: 0x1122_3344_5566_7788,
     };
     let mut pkt = Vec::new();

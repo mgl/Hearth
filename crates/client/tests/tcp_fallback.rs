@@ -101,12 +101,12 @@ async fn falls_back_to_tcp_when_udp_is_blocked() {
 
     // a call, media both ways (datagrams carried in the TCP stream)
     a.send(Command::StartCall(b.me));
-    let room = wait(&b, "incoming call", |e| match e {
-        Event::IncomingCall { room, from } if *from == a.me => Some(*room),
+    let call = wait(&b, "incoming call", |e| match e {
+        Event::IncomingCall { call, from } if *from == a.me => Some(*call),
         _ => None,
     })
     .await;
-    b.send(Command::AcceptCall(room));
+    b.send(Command::AcceptCall(call));
     for (h, peer) in [(&a, b.me), (&b, a.me)] {
         wait(h, "call active", |e| match e {
             Event::Call(Some(cv)) if cv.participants.contains(&peer) => Some(()),
