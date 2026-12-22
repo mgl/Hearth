@@ -2283,6 +2283,22 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_old_prekey_is_replaced_once_connected() {
+        let mut b = Bench::new("rotation");
+        let current = |b: &Bench| b.e.st.prekeys.signed_prekey(&b.e.id).id;
+        b.e.st.prekeys.rotate_signed(0);
+        let old = current(&b);
+        b.e.maintenance();
+        assert_eq!(current(&b), old, "nobody would learn the new one");
+        b.e.net_event(connected());
+        b.e.maintenance();
+        let new = current(&b);
+        assert_ne!(new, old);
+        b.e.maintenance();
+        assert_eq!(current(&b), new, "it is recent");
+    }
+
     #[tokio::test]
     async fn the_whole_outbox_is_sent_again_when_the_session_is_back() {
         let mut b = Bench::new("outbox");
@@ -2346,6 +2362,7 @@ mod tests {
         assert!(!to(&b, "one:1", Some(1)), "nor when the pin is learnt");
         b.e.net_event(connected());
         assert!(to(&b, "one:1", Some(1)), "with the pin just learnt");
+        assert!(!to(&b, "one:1", None) && !to(&b, "two:2", Some(1)));
         b.e.net_event(NetEvent::Pins(vec![[2; 32]]));
         assert!(to(&b, "one:1", Some(2)), "renewed certificates");
         b.e.command(Command::SetRelay("two:2".into()));
