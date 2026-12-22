@@ -1705,10 +1705,7 @@ impl HearthApp {
             Modal::ContactInfo(id) => {
                 let id = *id;
                 let c = self.contacts.get(&id).cloned();
-                let safety = c
-                    .as_ref()
-                    .map(|c| c.safety_number.clone())
-                    .unwrap_or_default();
+                let safety = safety_number(&self.me, &id);
                 let blocks: Vec<String> = safety.split_whitespace().map(str::to_string).collect();
                 let name = self.name_of(&id);
                 dialog

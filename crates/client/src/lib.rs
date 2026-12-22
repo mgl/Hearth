@@ -22,11 +22,13 @@ mod web;
 /// Private functions the fuzz targets call (`fuzz/`).
 #[cfg(fuzzing)]
 pub mod fuzz {
-    pub use crate::content::FileRef;
+    pub use crate::content::{DirectContent, FileRef, GroupContent, GroupState};
+    pub use crate::engine::bench::Bench;
     pub use crate::transfer::{accept, clean_name, sniff};
 }
 
 pub use api::*;
+pub use hearth_crypto::safety::safety_number;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};
 pub use hearth_proto::{IdentityKey, RoomId};

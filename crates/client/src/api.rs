@@ -322,7 +322,6 @@ pub struct ContactView {
     /// Added explicitly by the user (vs. someone who messaged us first).
     pub accepted: bool,
     pub unread: u32,
-    pub safety_number: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

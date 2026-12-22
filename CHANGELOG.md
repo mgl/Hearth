@@ -121,6 +121,16 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- What a peer sends can no longer break a group or a conversation:
+  - a message dated in the future stayed the latest of its conversation, and
+    the conversation at the top, for ever. It now has the date at which the
+    relay received it;
+  - a group could list the same member twice, or take the highest version
+    number and never change again;
+  - an administrator who left without naming another left a group that nobody
+    could change.
+- A member who left a group, or was removed from it, stayed shown in its voice
+  channel.
 - A received file whose name starts with several dots and spaces no longer
   keeps some of them (`. .profile` was saved as ` .profile`).
 - Relay: with a port chosen by the system (port 0), the TLS/TCP fallback was

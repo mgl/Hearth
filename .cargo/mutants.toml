@@ -16,6 +16,8 @@ minimum_test_timeout = 120
 # slow, timing-based benchmark: no use as a mutant killer
 additional_cargo_test_args = ["--", "--skip", "voice_over_weak_networks"]
 exclude_globs = [
+    # the engine's tests and fuzz target run in it
+    "crates/client/src/engine/bench.rs",
     # UI layer: views, checked by the end-to-end and screenshot tests
     "crates/app/**",
     # browser-only glue, not compiled natively

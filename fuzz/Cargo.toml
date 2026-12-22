@@ -19,6 +19,7 @@ hearth-crypto = { path = "../crates/crypto" }
 hearth-proto = { path = "../crates/proto" }
 hearth-voice = { path = "../crates/voice" }
 libfuzzer-sys = "0.4"
+tokio = { version = "1", features = ["rt"] }
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -71,5 +72,11 @@ doc = false
 [[bin]]
 name = "file"
 path = "targets/file.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "engine"
+path = "targets/engine.rs"
 test = false
 doc = false

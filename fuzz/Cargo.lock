@@ -768,6 +768,7 @@ dependencies = [
  "hearth-proto",
  "hearth-voice",
  "libfuzzer-sys",
+ "tokio",
 ]
 
 [[package]]
