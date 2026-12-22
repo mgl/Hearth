@@ -76,6 +76,13 @@ exclude_re = [
     "replace < with <= in norm_alpha",
     # equivalent: a band of exactly the minimum width needs no carry-over
     "replace < with <= in erb_bands",
+    # helpers of the tests in modules under `cfg(all(test, ...))`, which
+    # cargo-mutants does not recognise as tests
+    " in tests::",
+    # the defaults of the trait, which only the browser's links use
+    "replace Link::(over_tcp|path) ",
+    # equivalent: the fields packed together have no bit in common
+    "replace \\| with \\^ in MediaShared::",
     # equivalent: the request counter never reaches the top bit it sets
     "replace \\| with \\^ in next_req",
     # equivalent: no two clock readings are exactly an interval apart
