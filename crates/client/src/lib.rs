@@ -210,7 +210,6 @@ fn assemble(
     let anon = Arc::new(net::Net::default());
     if let Some(r) = &st.relay {
         net.set_target(r, Some(identity.clone()));
-        anon.set_target(r, None);
     }
     let media = media::MediaShared::new(net.clone());
     let (events_tx, events_rx) = async_channel::unbounded();
