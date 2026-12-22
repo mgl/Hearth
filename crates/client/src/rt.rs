@@ -8,6 +8,12 @@ use std::time::Duration;
 
 pub use web_time::Instant;
 
+/// The clock [`sleep`] follows, which tests can stop.
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::time::Instant as Clock;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant as Clock;
+
 /// `Send` on native targets, nothing on wasm32 (single-threaded, `!Send` JS handles).
 #[cfg(not(target_arch = "wasm32"))]
 pub trait MaybeSend: Send {}
@@ -88,7 +94,7 @@ pub async fn timeout<F: Future>(d: Duration, f: F) -> Result<F::Output, Elapsed>
 /// Periodic timer; missed ticks are skipped rather than bunched up.
 pub struct Interval {
     period: Duration,
-    next: Instant,
+    next: Clock,
 }
 
 impl Interval {
@@ -96,16 +102,15 @@ impl Interval {
     pub fn new(period: Duration) -> Self {
         Self {
             period,
-            next: Instant::now(),
+            next: Clock::now(),
         }
     }
 
     pub async fn tick(&mut self) {
-        let now = Instant::now();
-        if self.next > now {
-            sleep(self.next - now).await;
+        if let Some(left) = self.next.checked_duration_since(Clock::now()) {
+            sleep(left).await;
         }
-        let now = Instant::now();
+        let now = Clock::now();
         self.next += self.period;
         if self.next <= now {
             self.next = now + self.period;
