@@ -9,14 +9,25 @@ a conversation connects to the same relay.
 
 ## Desktop app
 
-Download the archive for your system from the
-[latest release](https://github.com/mgl/hearth/releases/latest), then:
+Download the file for your system from the
+[latest release](https://github.com/mgl/hearth/releases/latest):
 
-- **macOS**: unzip and open `Hearth.app`. It is signed ad hoc but not
-  notarized: the first time, right-click it and choose *Open*.
-- **Linux**: unpack and run `./install.sh` (installs to `~/.local`; set
-  `PREFIX` for another place). Needs Wayland, PipeWire or ALSA, and Vulkan.
-- **Windows**: unzip and run `hearth.exe`.
+| System | File | Install |
+|---|---|---|
+| Windows 11 | `…-windows-x86_64-setup.exe` | run it; it needs no administrator rights |
+| macOS 27 | `…-macos-arm64.zip` | unzip it and move `Hearth.app` to *Applications* |
+| Debian 13, Ubuntu 24.04 and later | `…-linux-x86_64.deb` | `sudo apt install ./hearth-*.deb` |
+| Fedora | `…-linux-x86_64.rpm` | `sudo dnf install ./hearth-*.rpm` |
+| Other Linux | `…-linux-x86_64.tar.gz` | unpack it and run `./install.sh` (installs to `~/.local`; set `PREFIX` for another place) |
+
+- **Windows** may say that it does not know the publisher, because the
+  installer is not signed: choose *More info*, then *Run anyway*.
+- **macOS**: the app is not notarized. The first time, right-click it and
+  choose *Open*.
+- **Linux** needs Wayland, Vulkan, and PipeWire or ALSA.
+
+To update, install the new version over the old one. Uninstalling keeps your
+profile (`HEARTH_DATA` below).
 
 The first time it starts, it asks for your name and the address of a relay
 (the same one as your contacts), and saves them. An address given on the

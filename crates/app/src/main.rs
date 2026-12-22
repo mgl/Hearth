@@ -52,8 +52,6 @@ fn main() {
         Ok("dark") => Some(ThemeMode::Dark),
         _ => None,
     };
-    #[cfg(windows)]
-    register_url_scheme();
     // Hand the invite to the app already open on this profile, if any.
     let data_dir = cfg.data_dir.clone();
     if instance::forward(&data_dir, &msg) {
@@ -173,24 +171,4 @@ fn main() {
         .detach();
         cx.activate(true);
     });
-}
-
-/// Make `hearth://` links open this app: per user, so without rights, and
-/// again at each start, so the links follow the app when it moves.
-#[cfg(windows)]
-fn register_url_scheme() {
-    use windows_registry::CURRENT_USER;
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let set = || -> windows_registry::Result<()> {
-        let key = CURRENT_USER.create(r"Software\Classes\hearth")?;
-        key.set_string("", "URL:Hearth")?;
-        key.set_string("URL Protocol", "")?;
-        key.create(r"shell\open\command")?
-            .set_string("", format!("\"{}\" \"%1\"", exe.display()))
-    };
-    if let Err(e) = set() {
-        tracing::warn!("could not register hearth:// links: {e}");
-    }
 }

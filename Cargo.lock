@@ -3138,7 +3138,6 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "windows-registry 0.101.0",
  "winresource",
 ]
 

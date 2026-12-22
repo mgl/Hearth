@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Hearth
+GenericName=Encrypted chat and voice
+Comment=End-to-end encrypted chat and voice calls, no account needed
+Exec=hearth %u
+Icon=app.hearth.Hearth
+Terminal=false
+Categories=Network;InstantMessaging;Chat;Telephony;
+Keywords=chat;voice;call;encrypted;
+StartupWMClass=app.hearth.Hearth
+MimeType=x-scheme-handler/hearth;

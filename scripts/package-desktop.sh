@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Package release binaries (cargo build --release) for one platform:
+# Package the binaries of target/release (another folder: BIN) for one platform:
 #   scripts/package-desktop.sh <version> <platform> <out-dir>
 # platform: linux-x86_64 | windows-x86_64 | macos-arm64
 # Writes to <out-dir>:
-#   hearth-<version>-<platform>.tar.gz|.zip        the desktop app
-#     Linux: binary, .desktop entry and icons (install.sh puts them in ~/.local)
-#     macOS: Hearth.app (ad-hoc signed; not notarized)
-#     Windows: hearth.exe
+#   the desktop app, hearth-<version>-<platform>:
+#     Linux: .deb, .rpm (both need nfpm), and .tar.gz for the others, with
+#            install.sh (~/.local)
+#     macOS: .zip of Hearth.app (ad-hoc signed; not notarized)
+#     Windows: -setup.exe, the installer (needs Inno Setup 6)
 #   hearth-relay-<version>-<platform>.tar.gz|.zip  hearth-server and hearth-web
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=${1:?usage: package-desktop.sh <version> <platform> <out-dir>}
 platform=${2:?usage: package-desktop.sh <version> <platform> <out-dir>}
 out=${3:?usage: package-desktop.sh <version> <platform> <out-dir>}
-bin=target/release
+bin=${BIN:-target/release}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 work=$(mktemp -d)
@@ -41,44 +42,14 @@ cp "${docs[@]}" "$work/$relay/"
 case $platform in
   linux-*)
     cp "$bin/hearth" "$work/$app/"
-    mkdir -p "$work/$app/share/applications" "$work/$app/share/icons/hicolor/scalable/apps" \
-      "$work/$app/share/icons/hicolor/1024x1024/apps"
-    cp crates/app/icons/hearth.svg "$work/$app/share/icons/hicolor/scalable/apps/app.hearth.Hearth.svg"
-    cp crates/app/icons/hearth.png "$work/$app/share/icons/hicolor/1024x1024/apps/app.hearth.Hearth.png"
-    cat > "$work/$app/share/applications/app.hearth.Hearth.desktop" <<'DESKTOP'
-[Desktop Entry]
-Type=Application
-Name=Hearth
-GenericName=Encrypted chat and voice
-Comment=End-to-end encrypted chat and voice calls, no account needed
-Exec=hearth %u
-Icon=app.hearth.Hearth
-Terminal=false
-Categories=Network;InstantMessaging;Chat;Telephony;
-Keywords=chat;voice;call;encrypted;
-StartupWMClass=app.hearth.Hearth
-MimeType=x-scheme-handler/hearth;
-DESKTOP
-    cat > "$work/$app/install.sh" <<'INSTALL'
-#!/bin/sh
-# Install Hearth for the current user (~/.local), or elsewhere: PREFIX=/usr/local
-set -eu
-cd "$(dirname "$0")"
-prefix=${PREFIX:-$HOME/.local}
-install -Dm755 hearth "$prefix/bin/hearth"
-install -Dm644 share/applications/app.hearth.Hearth.desktop "$prefix/share/applications/app.hearth.Hearth.desktop"
-install -Dm644 share/icons/hicolor/scalable/apps/app.hearth.Hearth.svg "$prefix/share/icons/hicolor/scalable/apps/app.hearth.Hearth.svg"
-install -Dm644 share/icons/hicolor/1024x1024/apps/app.hearth.Hearth.png "$prefix/share/icons/hicolor/1024x1024/apps/app.hearth.Hearth.png"
-# hearth:// invite links open the app
-if command -v update-desktop-database >/dev/null; then
-  update-desktop-database "$prefix/share/applications" || true
-fi
-if command -v xdg-mime >/dev/null; then
-  xdg-mime default app.hearth.Hearth.desktop x-scheme-handler/hearth || true
-fi
-echo "Hearth installed in $prefix/bin"
-INSTALL
-    chmod 755 "$work/$app/install.sh"
+    share=$work/$app/share
+    install -Dm644 packaging/app.hearth.Hearth.desktop -t "$share/applications"
+    install -Dm644 crates/app/icons/hearth.svg "$share/icons/hicolor/scalable/apps/app.hearth.Hearth.svg"
+    install -Dm644 crates/app/icons/hearth.png "$share/icons/hicolor/1024x1024/apps/app.hearth.Hearth.png"
+    for format in deb rpm; do
+      VERSION=$version BIN=$bin nfpm package -f packaging/nfpm.yaml -p $format -t "$out/$app.$format"
+    done
+    cp packaging/install.sh "$work/$app/"
     cp "$bin/hearth-server" "$bin/hearth-web" "$work/$relay/"
     tgz "$app" "$app.tar.gz"
     tgz "$relay" "$relay.tar.gz"
@@ -134,7 +105,9 @@ PLIST
   windows-*)
     cp "$bin/hearth.exe" "$work/$app/"
     cp "$bin/hearth-server.exe" "$bin/hearth-web.exe" "$work/$relay/"
-    zipdir "$app" "$app.zip"
+    # Windows paths, and options that MSYS must not take for paths
+    MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$version" \
+      "/DApp=$(cygpath -w "$work/$app")" "/O$(cygpath -w "$out")" "/F$app-setup" packaging/hearth.iss
     zipdir "$relay" "$relay.zip"
     ;;
   *) echo "unknown platform $platform" >&2; exit 1 ;;
