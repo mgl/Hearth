@@ -74,6 +74,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Requests: a stranger who writes, or adds you to a group, waits under
+  **Requests** until you accept, refuse or block them. Until now, anyone who
+  had your ID could put you in a group.
+- Block someone: nothing more comes from them, messages, calls, invitations
+  or their voice, in the groups you share either.
 - Updates: the desktop app looks for a new version once a day, tells of it,
   and on Windows and macOS installs it when asked to. It accepts only
   releases signed by the project. A setting turns it off.
