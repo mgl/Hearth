@@ -396,7 +396,7 @@ mod tests {
             version: 1,
         };
         b.e.direct(PEER, 0, DirectContent::GroupState(state));
-        let mut say = |b: &mut Bench, from: IdentityKey, c: GroupContent| {
+        let say = |b: &mut Bench, from: IdentityKey, c: GroupContent| {
             let mut key = OwnSenderKey::generate();
             b.e.direct(from, 0, DirectContent::SenderKey(key.distribution(g)));
             let m = key.encrypt(g, from, &encode(&c).unwrap());
@@ -566,5 +566,45 @@ mod tests {
         });
         let replies: Vec<_> = b.shown().iter().map(|m| m.reply).collect();
         assert_eq!(replies, [None, reply, reply]);
+    }
+
+    #[tokio::test]
+    async fn a_new_message_updates_the_unread_count_shown() {
+        let mut b = Bench::new("count");
+        b.hears(text(1, "hi"));
+        let shown = std::iter::from_fn(|| b.events.try_recv().ok()).filter_map(|e| match e {
+            Event::Contact(c) => Some(c.unread),
+            _ => None,
+        });
+        assert_eq!(shown.last(), Some(1));
+    }
+
+    #[tokio::test]
+    async fn we_do_not_write_to_ourselves() {
+        let mut b = Bench::new("self");
+        let conv = ConvId::Direct(b.e.me());
+        b.e.command(Command::SendText {
+            conv,
+            channel: None,
+            body: "note".into(),
+            reply: None,
+        });
+        assert!(b.e.st.history.is_empty() && b.e.st.contacts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_the_message_being_played_stops_when_deleted() {
+        let mut b = Bench::new("play");
+        for (playing, id, stops) in [(1, 1, true), (1, 2, false)] {
+            for fetching in [false, true] {
+                let what = Some((DIRECT, [playing; 16]));
+                let notes = &mut b.e.notes;
+                (notes.playing, notes.fetching) =
+                    if fetching { (None, what) } else { (what, None) };
+                b.e.delete(DIRECT, [id; 16]);
+                let still = b.e.notes.playing.or(b.e.notes.fetching);
+                assert_eq!(still.is_none(), stops, "{id} {fetching}");
+            }
+        }
     }
 }
