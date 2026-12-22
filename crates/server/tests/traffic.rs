@@ -50,15 +50,24 @@ async fn messages_calls_and_connections_are_counted() {
     }
 
     // a call: the largest packet goes through, one byte more does not
-    for p in [&mut a, &mut b] {
-        p.send(&ClientMsg::JoinRoom { room: [7; 16] }).await;
+    let mut c = Peer::anonymous(server.addr).await;
+    for (i, p) in [&mut anon, &mut c].into_iter().enumerate() {
+        p.send(&ClientMsg::JoinRoom {
+            room: [7; 16],
+            member: [i as u8; 32],
+            seat: [i as u8; 16],
+        })
+        .await;
         p.sync().await;
     }
     for len in [MAX_MEDIA_PACKET + 1, MAX_MEDIA_PACKET, 50] {
-        assert!(a.session.send_datagram(Bytes::from(vec![len as u8; len])));
+        assert!(
+            anon.session
+                .send_datagram(Bytes::from(vec![len as u8; len]))
+        );
     }
     for len in [MAX_MEDIA_PACKET, 50] {
-        let got = tokio::time::timeout(Duration::from_secs(5), b.session.recv_datagram());
+        let got = tokio::time::timeout(Duration::from_secs(5), c.session.recv_datagram());
         let got = got.await.expect("not forwarded").unwrap();
         assert_eq!(got[STAMP_LEN..], vec![len as u8; len]);
     }
@@ -67,7 +76,7 @@ async fn messages_calls_and_connections_are_counted() {
         [("reason=oversize".into(), 1), ("reason=pacing".into(), 0)]
     );
 
-    for p in [a, b, anon] {
+    for p in [a, b, c, anon] {
         p.session.close(0, b"");
     }
     let mut left = Vec::new();

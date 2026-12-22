@@ -53,9 +53,9 @@ against recorded baselines on every change.
 
 Hearth is young. Before you rely on it, know its limits:
 
-- The relay sees **metadata**: who receives messages and when, and who is in
-  a call together. Messages are sent over an anonymous connection, but from
-  the same address as the signed-in one. It cannot read content.
+- The relay sees **metadata**: who receives messages and when, and that a call
+  takes place. Messages, files and calls go over an anonymous connection, but
+  from the same address as the signed-in one. It cannot read content.
 - **One identity is one device.** Your profile lives on the device that made
   it; there is no syncing to a second device yet.
 - **No video or screen sharing** yet.

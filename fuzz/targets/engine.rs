@@ -51,7 +51,7 @@ fn file(n: u8) -> FileRef {
 }
 
 // Four bytes per step, as in `session`: what, by whom and where, and two
-// details. Few peers, groups, messages and rooms, so that steps meet.
+// details. Few peers, groups, messages and calls, so that steps meet.
 fuzz_target!(|steps: &[u8]| -> Corpus {
     // what follows the last step would only take mutations
     if steps.len() > 4 * MAX_STEPS {
@@ -74,7 +74,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 .filter(|i| a >> i & 1 == 1)
                 .map(|i| everyone[i % 4])
                 .collect();
-            let (id, room) = ([a % 4; 16], [a % 2; 16]);
+            let (id, call) = ([a % 4; 16], [a % 2; 32]);
             let (name, ts) = (NAMES[usize::from(b % 4)].to_string(), number(b));
             let mut say = |bench: &mut Bench, c| {
                 let key = keys
@@ -143,12 +143,12 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         },
                     )
                 }
-                9 => bench.direct(from, DirectContent::CallInvite { room }),
-                10 => bench.direct(from, DirectContent::CallCancel { room }),
-                11 => bench.direct(from, DirectContent::CallDecline { room }),
+                9 => bench.direct(from, DirectContent::CallInvite { call }),
+                10 => bench.direct(from, DirectContent::CallCancel { call }),
+                11 => bench.direct(from, DirectContent::CallDecline { call }),
                 12 => {
                     let (epoch, key) = (b.into(), [1; 32]);
-                    bench.direct(from, DirectContent::CallKey { room, epoch, key })
+                    bench.direct(from, DirectContent::CallKey { call, epoch, key })
                 }
                 13 => {
                     let joined = a % 2 == 0;
@@ -184,7 +184,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 21 if a % 2 == 0 => bench.command(Command::AddContact { id: from, name }),
                 21 => bench.command(Command::RemoveContact(from)),
                 22 if a % 4 < 2 => bench.command(Command::JoinVoice(group)),
-                22 => bench.command(Command::AcceptCall(room)),
+                22 => bench.command(Command::AcceptCall(call)),
                 _ => bench.command(Command::LeaveCall),
             }
             bench.check();

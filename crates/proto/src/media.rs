@@ -66,11 +66,6 @@ impl MediaHeader {
     }
 }
 
-/// Short, stable tag for an identity used in media headers.
-pub fn sender_tag(identity: &[u8; 32]) -> [u8; 8] {
-    identity[..8].try_into().unwrap()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

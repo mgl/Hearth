@@ -232,9 +232,9 @@ async fn main() -> anyhow::Result<()> {
                 data: voice_note(),
                 duration_ms: 2500,
             }),
-            Event::IncomingCall { room, .. } => {
+            Event::IncomingCall { call, .. } => {
                 println!("webpeer: incoming call, accepting");
-                c.send(Command::AcceptCall(room));
+                c.send(Command::AcceptCall(call));
             }
             Event::Call(Some(v)) if v.phase == CallPhase::Active && talking.is_none() => {
                 println!("webpeer: call active");
