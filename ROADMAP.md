@@ -35,8 +35,5 @@ What comes next, roughly in this order. What is already there is in the
 
 Smaller:
 
-- Networks behind proxies set by a script (PAC) or that ask for a Windows
-  sign-in (NTLM). See
-  [very bad networks](https://mgl.github.io/hearth/reference/bad-networks/).
 - Post-quantum signatures, sealing and ratchet: the contents of messages are
   already protected.

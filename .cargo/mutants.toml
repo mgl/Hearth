@@ -32,6 +32,10 @@ exclude_globs = [
     "crates/voice/src/web.rs",
     "crates/voice/src/wasm_libc.rs",
     "crates/voice/src/ffi_wasm.rs",
+    # the proxies of the system: calls to the desktop, which CI has none of,
+    # and to Windows and macOS (tested there)
+    "crates/client/src/net/proxy/system/**",
+    "crates/client/src/net/proxy/sspi.rs",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
     # the relay's entry point: arguments, logging, signals (what it

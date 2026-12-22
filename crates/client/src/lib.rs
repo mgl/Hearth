@@ -27,6 +27,7 @@ mod web;
 pub mod fuzz {
     pub use crate::content::{DirectContent, FileRef, GroupContent, GroupState};
     pub use crate::engine::bench::Bench;
+    pub use crate::net::proxy::fuzz_answer as proxy_answer;
     pub use crate::transfer::{accept, clean_name, sniff};
 }
 
