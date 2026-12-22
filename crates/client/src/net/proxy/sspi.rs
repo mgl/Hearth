@@ -171,7 +171,8 @@ mod tests {
         };
         assert_eq!(status, 0, "{status:#x}");
 
-        let mut client = Session::new(package, "proxy.example").unwrap();
+        // Windows denies a sign-in to itself under a name it does not have
+        let mut client = Session::new(package, "localhost").unwrap();
         let mut context: Option<SecHandle> = None;
         let mut challenge: Option<Vec<u8>> = None;
         for _ in 0..4 {
