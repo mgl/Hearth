@@ -232,7 +232,8 @@ impl Engine {
     fn relay_changed(&mut self) {
         if let Some(r) = &self.st.relay {
             self.net.set_target(r, Some(self.id.clone()));
-            self.anon.set_target(r, None);
+            // it follows once the signed-in session is there
+            self.anon.clear_target();
             self.emit(Event::Relay(r.clone()));
             self.dirty = true;
         }
@@ -454,18 +455,11 @@ impl Engine {
             self.emit(Event::Notice("No answer.".into()));
             self.leave_call();
         }
-        if self.connected {
-            // retry sessions that are still waiting for a prekey bundle
-            let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
-            for p in waiting {
-                self.request_bundle(p);
-            }
-            if self.st.prekeys.needs_rotation(now) {
-                self.st.prekeys.rotate_signed(now);
-                self.publish_bundle();
-            }
-            self.resend_outbox();
+        if self.connected && self.st.prekeys.needs_rotation(now) {
+            self.st.prekeys.rotate_signed(now);
+            self.publish_bundle();
         }
+        self.send_waiting();
     }
 
     // -------------------------------------------------------------- network
@@ -494,8 +488,10 @@ impl Engine {
                     r.pins = pins;
                     let r = r.clone();
                     self.dirty = true;
-                    // the anonymous session checks the same certificate
-                    self.anon.set_target(&r, None);
+                    if self.connected {
+                        // the anonymous session checks the same certificates
+                        self.anon.set_target(&r, None);
+                    }
                     self.emit(Event::Relay(r));
                 }
             }
@@ -506,6 +502,13 @@ impl Engine {
             } => {
                 self.connected = true;
                 self.over_tcp = tcp;
+                // Only now: two handshakes at once overflow a slow link, and
+                // the relay's certificate may just have been learnt.
+                if let Some(r) = &self.st.relay
+                    && !self.anon.targets(&r.addr, &r.pins)
+                {
+                    self.anon.set_target(r, None);
+                }
                 if !has_bundle {
                     // fresh server (or it lost its state): our old one-time keys are gone
                     self.st.prekeys.clear_one_time();
@@ -528,15 +531,12 @@ impl Engine {
         match e {
             NetEvent::Connected { .. } => {
                 self.anon_connected = true;
-                self.resend_outbox();
-                let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
-                for p in waiting {
-                    self.request_bundle(p);
-                }
+                self.send_waiting();
             }
             NetEvent::Offline { .. } => {
                 self.anon_connected = false;
                 self.inflight.clear();
+                self.st.outbox.iter_mut().for_each(|o| o.sent = false);
             }
             NetEvent::Msg(m) => self.server_msg(*m),
             NetEvent::Connecting { .. } | NetEvent::Rtt(_) | NetEvent::Pins(_) => {}
@@ -561,15 +561,23 @@ impl Engine {
         self.net.send(ClientMsg::UploadOneTime { keys });
     }
 
-    fn resend_outbox(&mut self) {
-        for o in &self.st.outbox {
-            if !self.anon.send(ClientMsg::Send {
+    /// Send what this connection has not carried yet, and ask again for the
+    /// prekey bundles that messages wait for. A message goes once per
+    /// connection: on a slow link, a copy only delays what comes after.
+    fn send_waiting(&mut self) {
+        if !self.anon_connected {
+            return;
+        }
+        let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
+        for p in waiting {
+            self.request_bundle(p);
+        }
+        for o in self.st.outbox.iter_mut().filter(|o| !o.sent) {
+            o.sent = self.anon.send(ClientMsg::Send {
                 req: o.req,
                 to: o.to.clone(),
                 payload: o.payload.clone(),
-            }) {
-                break;
-            }
+            });
         }
     }
 
@@ -592,7 +600,8 @@ impl Engine {
             ServerMsg::Error { req, code } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     match code {
-                        ErrorCode::RateLimited => {} // retried by maintenance
+                        // tried again by maintenance
+                        ErrorCode::RateLimited => self.st.outbox[pos].sent = false,
                         _ => {
                             self.st.outbox.remove(pos);
                             self.dirty = true;
@@ -1134,7 +1143,7 @@ impl Engine {
             return;
         }
         let req = self.st.alloc_req();
-        self.anon.send(ClientMsg::Send {
+        let sent = self.anon.send(ClientMsg::Send {
             req,
             to: to.clone(),
             payload: payload.clone(),
@@ -1146,6 +1155,7 @@ impl Engine {
             msg,
             created: now_millis(),
             ephemeral,
+            sent,
         });
         self.dirty = true;
     }
@@ -2222,6 +2232,7 @@ mod tests {
     struct Bench {
         e: Engine,
         anon_out: mpsc::UnboundedReceiver<ClientMsg>,
+        events: async_channel::Receiver<Event>,
         dir: std::path::PathBuf,
     }
 
@@ -2235,11 +2246,14 @@ mod tests {
             let (anon, anon_out) = Net::fake();
             let (net, anon) = (Arc::new(net), Arc::new(anon));
             let media = MediaShared::new(net.clone());
-            let (events, _) = async_channel::unbounded();
+            let (events_tx, events) = async_channel::unbounded();
             let (internal, _) = mpsc::unbounded_channel();
             Self {
-                e: Engine::new(st, storage, id, net, anon, media, events, internal, false),
+                e: Engine::new(
+                    st, storage, id, net, anon, media, events_tx, internal, false,
+                ),
                 anon_out,
+                events,
                 dir,
             }
         }
@@ -2274,12 +2288,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_voice_message_plays_once_downloaded_unless_stopped() {
+        let mut b = Bench::new("voice");
+        let (conv, id, blob) = (ConvId::Direct(PEER), MsgId::default(), [1; 16]);
+        let file = FileRef {
+            blob,
+            key: [1; 32],
+            size: 1,
+            name: String::new(),
+            mime: String::new(),
+            dims: None,
+            duration_ms: Some(1),
+        };
+        b.e.st.files.insert(id, file);
+        for stopped in [true, false] {
+            b.e.files = MemoryCache::default();
+            b.e.command(Command::PlayVoice { conv, id });
+            if stopped {
+                b.e.command(Command::StopVoice);
+            }
+            b.e.internal(Internal::Fetched {
+                conv,
+                id,
+                blob,
+                result: Ok(vec![0]),
+                from_disk: true,
+            });
+            let events: Vec<_> = std::iter::from_fn(|| b.events.try_recv().ok()).collect();
+            assert!(events.iter().any(|e| matches!(e, Event::File { .. })));
+            // playing fails here, without sound devices
+            let played = events.iter().any(|e| matches!(e, Event::Error(_)));
+            assert_eq!(played, !stopped, "{events:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_old_prekey_is_replaced_once_connected() {
+        let mut b = Bench::new("rotation");
+        let current = |b: &Bench| b.e.st.prekeys.signed_prekey(&b.e.id).id;
+        b.e.st.prekeys.rotate_signed(0);
+        let old = current(&b);
+        b.e.maintenance();
+        assert_eq!(current(&b), old, "nobody would learn the new one");
+        b.e.net_event(connected());
+        b.e.maintenance();
+        let new = current(&b);
+        assert_ne!(new, old);
+        b.e.maintenance();
+        assert_eq!(current(&b), new, "it is recent");
+    }
+
+    #[tokio::test]
     async fn the_whole_outbox_is_sent_again_when_the_session_is_back() {
         let mut b = Bench::new("outbox");
         for n in 0..3 {
             b.e.enqueue(vec![PEER], vec![n], None, false);
         }
         assert_eq!(b.sent().await.len(), 3);
+        b.e.anon_event(offline());
         b.e.anon_event(connected());
         let again: Vec<_> = b
             .sent()
@@ -2291,6 +2357,58 @@ mod tests {
             })
             .collect();
         assert_eq!(again, [[0], [1], [2]], "all of them, in order");
+    }
+
+    #[tokio::test]
+    async fn a_message_is_sent_once_per_connection_unless_refused() {
+        let mut b = Bench::new("once");
+        // the signed-in session has no part in it
+        for signed_in in [false, true] {
+            b.e.connected = signed_in;
+            b.e.anon_event(connected());
+            b.e.enqueue(vec![PEER], vec![1], None, false);
+            assert_eq!(b.sent().await.len(), 1);
+            b.e.maintenance();
+            assert_eq!(b.sent().await.len(), 0, "on its way");
+            let req = b.e.st.outbox[0].req;
+            b.e.server_msg(ServerMsg::Error {
+                req,
+                code: ErrorCode::RateLimited,
+            });
+            b.e.maintenance();
+            assert_eq!(b.sent().await.len(), 1, "signed in: {signed_in}");
+            b.e.anon_event(offline());
+            b.e.maintenance();
+            assert_eq!(b.sent().await.len(), 0, "offline");
+            b.e.anon_event(connected());
+            assert_eq!(b.sent().await.len(), 1, "a new connection");
+            b.e.server_msg(ServerMsg::Sent { req });
+            b.e.anon_event(offline());
+        }
+    }
+
+    // saving the new one-time keys needs a runtime with threads
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_anonymous_session_follows_the_signed_in_one() {
+        let mut b = Bench::new("order");
+        let to = |b: &Bench, addr, pin: Option<u8>| {
+            let pins: Vec<_> = pin.iter().map(|p| [*p; 32]).collect();
+            b.e.anon.targets(addr, &pins)
+        };
+        b.e.command(Command::SetRelay("one:1".into()));
+        assert!(!to(&b, "one:1", None), "not before");
+        b.e.net_event(NetEvent::Pins(vec![[1; 32]]));
+        assert!(!to(&b, "one:1", Some(1)), "nor when the pin is learnt");
+        b.e.net_event(connected());
+        assert!(to(&b, "one:1", Some(1)), "with the pin just learnt");
+        assert!(!to(&b, "one:1", None) && !to(&b, "two:2", Some(1)));
+        b.e.net_event(NetEvent::Pins(vec![[2; 32]]));
+        assert!(to(&b, "one:1", Some(2)), "renewed certificates");
+        b.e.command(Command::SetRelay("two:2".into()));
+        assert!(!to(&b, "one:1", Some(2)), "still on the previous relay");
+        b.e.net_event(offline());
+        b.e.net_event(connected());
+        assert!(to(&b, "two:2", None));
     }
 
     #[tokio::test]

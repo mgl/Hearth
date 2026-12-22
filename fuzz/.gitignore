@@ -1,0 +1,6 @@
+/target
+/corpus
+/artifacts
+/coverage
+# written by scripts/fuzz.sh from the wire format tests
+/seeds/wire

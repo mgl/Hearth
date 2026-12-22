@@ -216,6 +216,24 @@ impl Net {
             identity,
             pins: relay.pins.clone(),
         });
+        self.leave_session();
+    }
+
+    /// Whether this is the relay to connect to, and the hashes to accept.
+    pub fn targets(&self, server: &str, pins: &[[u8; 32]]) -> bool {
+        self.target
+            .lock()
+            .as_ref()
+            .is_some_and(|t| t.server == server && t.pins == pins)
+    }
+
+    /// Leave the relay, until the next [`Self::set_target`].
+    pub fn clear_target(&self) {
+        *self.target.lock() = None;
+        self.leave_session();
+    }
+
+    fn leave_session(&self) {
         if let Some(c) = self.live.read().as_ref() {
             c.close(0, "relay changed");
         }
@@ -248,6 +266,9 @@ pub fn parse_server(s: &str) -> Result<(String, Vec<[u8; 32]>)> {
     let addr = addr.trim_start_matches("https://").trim_end_matches('/');
     if addr.is_empty() {
         anyhow::bail!("empty server address");
+    }
+    if addr.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        anyhow::bail!("not a server address: {addr:?}");
     }
     let mut pins = Vec::new();
     for f in fps.split(',').map(str::trim).filter(|f| !f.is_empty()) {
@@ -329,7 +350,7 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
             let reason = match rt::timeout(deadline.get(), connector.connect(&cfg, &events)).await {
                 Ok(Ok(c)) => {
                     deadline.connected();
-                    drive(&net, c, &events, &dgram).await
+                    drive(&net, &cfg, c, &events, &dgram).await
                 }
                 Ok(Err(e)) => format!("{e:#}"),
                 Err(_) => {
@@ -366,6 +387,7 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
 /// Run a session until it ends; returns why it ended.
 async fn drive<S: Link>(
     net: &Arc<Net>,
+    cfg: &NetConfig,
     c: Connected<S>,
     events: &mpsc::UnboundedSender<NetEvent>,
     dgram: &DatagramSink,
@@ -377,6 +399,12 @@ async fn drive<S: Link>(
         one_time_remaining,
         has_bundle,
     } = c;
+    *net.live.write() = Some(Box::new(session.clone()));
+    if !net.targets(&cfg.server, &cfg.pins) {
+        // it changed while connecting
+        session.close(0, "relay changed");
+        return "relay changed".into();
+    }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<ClientMsg>();
     let writer = rt::spawn(async move {
@@ -414,7 +442,6 @@ async fn drive<S: Link>(
         })
     };
 
-    *net.live.write() = Some(Box::new(session.clone()));
     *net.out.lock() = Some(tx);
     let _ = events.send(NetEvent::Connected {
         one_time_remaining,

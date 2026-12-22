@@ -128,6 +128,10 @@ pub struct OutboxItem {
     pub msg: Option<(ConvId, MsgId)>,
     pub created: u64,
     pub ephemeral: bool,
+    /// Handed to the present connection, which delivers it unless the relay
+    /// refuses.
+    #[serde(skip)]
+    pub sent: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
