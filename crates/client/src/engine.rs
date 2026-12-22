@@ -2258,7 +2258,8 @@ mod tests {
         }
     }
 
-    const OTHER: IdentityKey = [3; 32];
+    // random as real ones are: CodeQL takes a fixed one for a hard-coded salt
+    static OTHER: std::sync::LazyLock<IdentityKey> = std::sync::LazyLock::new(random);
 
     /// Our group with `PEER`, its admin, and `OTHER`.
     fn group(b: &Bench) -> GroupState {
@@ -2266,7 +2267,7 @@ mod tests {
             id: [1; 16],
             name: "team".into(),
             admin: PEER,
-            members: vec![PEER, OTHER, b.e.me()],
+            members: vec![PEER, *OTHER, b.e.me()],
             channels: vec!["general".into()],
             secret: [1; 32],
             version: 1,
@@ -2304,9 +2305,9 @@ mod tests {
             assert!(b.e.st.groups.is_empty(), "{state:?}");
         }
         state.version = MAX_GROUP_VERSION;
-        state.members.extend([OTHER, PEER]);
+        state.members.extend([*OTHER, PEER]);
         b.e.direct(PEER, 0, DirectContent::GroupState(state));
-        assert_eq!(members(&b), [PEER, OTHER, b.e.me()], "each once");
+        assert_eq!(members(&b), [PEER, *OTHER, b.e.me()], "each once");
     }
 
     #[tokio::test]
@@ -2316,10 +2317,10 @@ mod tests {
         b.e.direct(PEER, 0, DirectContent::GroupState(state.clone()));
         b.e.direct(PEER, 0, DirectContent::GroupLeave { group: [1; 16] });
         assert_eq!(members(&b), state.members);
-        (state.admin, state.version) = (OTHER, 2);
+        (state.admin, state.version) = (*OTHER, 2);
         state.members.remove(0);
         b.e.direct(PEER, 0, DirectContent::GroupState(state));
-        assert_eq!(members(&b), [OTHER, b.e.me()]);
+        assert_eq!(members(&b), [*OTHER, b.e.me()]);
     }
 
     #[tokio::test]
@@ -2333,14 +2334,14 @@ mod tests {
             let mut state = group(&b);
             b.e.direct(PEER, 0, DirectContent::GroupState(state.clone()));
             b.e.direct(
-                OTHER,
+                *OTHER,
                 0,
                 DirectContent::VoicePresence {
                     group: group_id,
                     joined: true,
                 },
             );
-            assert!(b.e.voice[&group_id].contains(&OTHER));
+            assert!(b.e.voice[&group_id].contains(&*OTHER));
             state.version = 2;
             match how {
                 0 => {
@@ -2352,10 +2353,10 @@ mod tests {
                     b.e.direct(PEER, 0, DirectContent::GroupState(state));
                     b.e.command(Command::RemoveGroupMember {
                         group: group_id,
-                        member: OTHER,
+                        member: *OTHER,
                     });
                 }
-                _ => b.e.direct(OTHER, 0, leave.clone()),
+                _ => b.e.direct(*OTHER, 0, leave.clone()),
             }
             assert_eq!(members(&b), [PEER, me]);
             assert!(b.e.voice[&group_id].is_empty(), "case {how}");
