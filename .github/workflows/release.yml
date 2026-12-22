@@ -52,7 +52,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, platform: linux-x86_64 }
+          # its glibc is the oldest the app runs with
+          - { os: ubuntu-24.04, platform: linux-x86_64 }
           - { os: windows-latest, platform: windows-x86_64 }
           - { os: macos-latest, platform: macos-arm64 }
     runs-on: ${{ matrix.os }}
@@ -70,7 +71,9 @@ jobs:
           scripts/ci-run.sh cargo build --release --locked
           -p hearth-app -p hearth-server -p hearth-web --features hearth-server/otel
       - name: Package
-        run: scripts/package-desktop.sh "${{ needs.version.outputs.version }}" "${{ matrix.platform }}" dist
+        run: |
+          [[ $RUNNER_OS != Linux ]] || go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          PATH="$PATH:$HOME/go/bin" scripts/package-desktop.sh "${{ needs.version.outputs.version }}" "${{ matrix.platform }}" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.platform }}
@@ -209,7 +212,7 @@ jobs:
 
           ### Install
 
-          - **Desktop**: download the archive for your system below. macOS: open \`Hearth.app\` (not notarized: right-click, Open, the first time). Linux (Wayland): run \`install.sh\` from the archive.
+          - **Desktop**: Windows: run \`-setup.exe\`. macOS: open \`Hearth.app\` from the archive (not notarized: right-click, Open, the first time). Linux (Wayland): install the \`.deb\` or the \`.rpm\`, or run \`install.sh\` from the archive.
           - **Relay**: \`docker run -p 7443:7443/udp -p 7443:7443/tcp -v hearth:/data ghcr.io/${OWNER,,}/hearth-relay:$VERSION\`, or \`helm install hearth oci://ghcr.io/${OWNER,,}/charts/hearth --version $VERSION\`
           - **Web client**: \`ghcr.io/${OWNER,,}/hearth-web:$VERSION\`, or serve \`hearth-web-client-$VERSION.tar.gz\`
 
