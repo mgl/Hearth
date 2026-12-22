@@ -54,5 +54,6 @@ http = "1"
 [dev-dependencies]
 # paused clock for the rate limiter tests
 tokio = { workspace = true, features = ["test-util"] }
-# in-memory metrics exporter for the telemetry test
+url = "2"
+# in-memory metrics exporter for the telemetry tests
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
