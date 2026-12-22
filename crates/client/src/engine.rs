@@ -3396,8 +3396,14 @@ mod tests {
         b.e.command(Command::StartCall(PEER));
         b.e.command(Command::Block(*OTHER));
         assert!(b.e.call.is_some(), "a call with someone else");
+        b.told();
         b.e.command(Command::Block(PEER));
         assert!(b.e.call.is_none());
+        let told = b.told();
+        assert!(
+            told.iter()
+                .any(|e| matches!(e, Event::Blocked(ids) if ids.len() == 2))
+        );
         assert_eq!(b.e.st.blocked, [PEER, *OTHER].into());
         let name = String::new();
         b.e.command(Command::AddContact { id: PEER, name });

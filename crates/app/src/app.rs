@@ -1626,7 +1626,7 @@ impl HearthApp {
                                             .text_xs()
                                             .text_color(p.muted_fg)
                                             .child(icon(I::KeyRound, 14., p.muted_fg))
-                                            .child(div().flex_1().child("No account: your private key never leaves this device."))
+                                            .child(div().flex_1().min_w_0().child("No account: your private key never leaves this device."))
                                             .when(!self.blocked.is_empty(), |d| {
                                                 d.child(
                                                     div()
