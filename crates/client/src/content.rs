@@ -4,11 +4,12 @@
 //! `DirectMessage` sealed to its recipient, or a `GroupMessage` sealed under
 //! its group's key. Nothing tells the relay which of the two it is.
 
-use crate::api::{CallId, MsgId};
+use crate::api::{CallId, Command, ConvId, MsgId};
 use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
 use hearth_proto::{BlobId, IdentityKey};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupState {
@@ -22,7 +23,8 @@ pub struct GroupState {
     pub secret: [u8; 32],
     /// Seconds after which its messages disappear.
     pub lifetime: Option<u32>,
-    /// Monotonic version; updates with a lower or equal version are ignored.
+    /// Monotonic version; updates with a lower version are ignored, and of
+    /// two with the same, everyone keeps the same one.
     pub version: u64,
 }
 
@@ -110,6 +112,8 @@ pub struct Claim {
 pub struct Direct {
     /// Until the other device has heard it.
     pub claim: Option<Claim>,
+    /// The version of the list of its person's devices this goes to.
+    pub knows: u64,
     pub content: DirectContent,
 }
 
@@ -125,6 +129,8 @@ pub enum DirectContent {
     },
     /// Seconds after which the messages of the conversation now disappear.
     Lifetime(Option<u32>),
+    /// From another of our own devices.
+    Own(Own),
     /// Our devices changed: the claim that comes with it says how.
     Devices,
     /// Our profile came back from a backup: what we were told since is lost,
@@ -154,6 +160,36 @@ pub enum DirectContent {
     VoicePresence {
         group: GroupId,
         joined: bool,
+    },
+}
+
+/// What our devices tell each other (`engine/sync.rs`). A [`DirectContent`]
+/// in it stays encoded: one inside the other without end, from anyone, would
+/// exhaust the stack of who decodes it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Own {
+    /// It said this to `peer`.
+    Sent { peer: IdentityKey, content: Vec<u8> },
+    /// The user did this there, by its clock.
+    Did { command: Box<Command>, at: u64 },
+    /// The user no longer wants this message of someone else.
+    Deleted { conv: ConvId, id: MsgId },
+    /// A group we administer.
+    Group(GroupState),
+    /// It answered, refused or entered this call.
+    Call(CallId),
+    /// It entered or left the voice channel of a group.
+    Voice { group: GroupId, joined: bool },
+    /// What the user calls our devices.
+    Names(HashMap<IdentityKey, String>),
+    /// Its profile came back from a backup.
+    Restored,
+    /// Someone told this to those of our devices they knew.
+    Heard { from: IdentityKey, content: Vec<u8> },
+    HeardGroup {
+        group: GroupId,
+        from: IdentityKey,
+        content: GroupContent,
     },
 }
 

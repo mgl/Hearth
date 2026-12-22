@@ -69,6 +69,8 @@ impl Engine {
             if !gone.is_empty() {
                 self.devices_left(&person, &gone);
             }
+            // they pass on what we say to those we do not know, until then
+            self.send_direct(person, DirectContent::Devices, None);
         }
         self.dirty = true;
         if first {
@@ -105,6 +107,7 @@ impl Engine {
         for d in gone {
             self.st.sessions.forget(d);
             self.st.list_sent.remove(d);
+            self.st.heard.remove(d);
             self.st.pending_plain.remove(d);
         }
         let shared = |g: &&Group| g.state.members.contains(person);
@@ -295,7 +298,7 @@ pub(super) mod tests {
         }
 
         /// The relay gives this one the prekeys of `other`.
-        fn gets_keys_of(&mut self, other: &mut Bench) {
+        pub(in crate::engine) fn gets_keys_of(&mut self, other: &mut Bench) {
             let id = other.e.id.clone();
             let bundle = PrekeyBundle {
                 identity: id.public,
@@ -309,14 +312,14 @@ pub(super) mod tests {
         }
 
         /// The relay gives this one the devices of `other`.
-        fn gets_devices_of(&mut self, other: &Bench) {
+        pub(in crate::engine) fn gets_devices_of(&mut self, other: &Bench) {
             let root = other.e.st.root.as_ref().unwrap();
             let record = root.record(&other.e.st.own_devices).unwrap();
             let data = Some(record.data);
             self.e.internal(Internal::Devices(root.public(), data));
         }
 
-        fn writes(&mut self, conv: ConvId, body: &str) {
+        pub(in crate::engine) fn writes(&mut self, conv: ConvId, body: &str) {
             self.e.command(Command::SendText {
                 conv,
                 channel: None,
@@ -326,7 +329,7 @@ pub(super) mod tests {
         }
 
         /// What was said in `conv`, and by whom.
-        fn heard(&self, conv: ConvId) -> Vec<(IdentityKey, String)> {
+        pub(in crate::engine) fn heard(&self, conv: ConvId) -> Vec<(IdentityKey, String)> {
             let all = self.e.st.history.get(&conv).into_iter().flatten();
             all.map(|m| (m.from, m.body.clone())).collect()
         }
@@ -337,7 +340,7 @@ pub(super) mod tests {
     }
 
     /// The relay carries what each of `all` sent, until nothing is left.
-    async fn carry(all: &mut [&mut Bench]) {
+    pub(in crate::engine) async fn carry(all: &mut [&mut Bench]) {
         loop {
             let mut sent = Vec::new();
             for b in all.iter_mut() {
@@ -354,7 +357,11 @@ pub(super) mod tests {
         }
     }
 
-    fn listed(root: &Root, version: u64, devices: &[&Bench]) -> SignedDevices {
+    pub(in crate::engine) fn listed(
+        root: &Root,
+        version: u64,
+        devices: &[&Bench],
+    ) -> SignedDevices {
         let joined = |b: &&Bench| Device::joining(&b.e.id, &root.public());
         root.sign(version, devices.iter().map(joined).collect())
             .unwrap()
@@ -426,7 +433,10 @@ pub(super) mod tests {
         // they answer from either, without asking the relay who we are
         main.writes(conv, "from the main one");
         second.writes(conv, "from the other");
-        assert!(main.e.st.pending_plain.is_empty() && second.e.st.pending_plain.is_empty());
+        for b in [&main, &second] {
+            assert_eq!(b.waits_for(&alice.device()), 0);
+            assert_eq!(b.waits_for(&us), 0);
+        }
         carry(&mut [&mut alice, &mut main, &mut second]).await;
         let heard = alice.heard(ConvId::Direct(bob));
         assert_eq!(heard.len(), 3);
@@ -678,5 +688,90 @@ pub(super) mod tests {
             let sent = b.relay_asked().await;
             assert_eq!(sent.iter().filter(|m| puts(m)).count(), times);
         }
+    }
+
+    /// To the request of this number.
+    type Answer = fn(u32) -> ServerMsg;
+
+    /// What the relay answers, one after the other, and what it was asked.
+    async fn answered<T>(
+        answers: Vec<Answer>,
+        paid: usize,
+        f: impl AsyncFnOnce(Wallet) -> T,
+    ) -> (T, Vec<bool>) {
+        let (net, _out) = Net::fake();
+        let (anon, mut asked) = Net::fake();
+        let wallet = Wallet::new(Arc::new(net), Arc::new(anon), Arc::default());
+        let token = Token {
+            nonce: random(),
+            mac: random(),
+        };
+        wallet.put_back(vec![token; paid]);
+        let relay = async {
+            let mut tokens = Vec::new();
+            for answer in answers {
+                let (req, token) = match asked.recv().await.unwrap() {
+                    ClientMsg::PutRecord { req, token, .. } => (req, token.is_some()),
+                    ClientMsg::GetRecord { req, .. } => (req, false),
+                    m => panic!("{m:?}"),
+                };
+                tokens.push(token);
+                wallet.anon.answer(req, answer(req));
+            }
+            tokens
+        };
+        tokio::join!(f(wallet.clone()), relay)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_record_only_costs_a_token() {
+        let root = Root::generate();
+        let device = Device::joining(&Identity::generate(), &root.public());
+        let record = root.record(&root.sign(1, vec![device]).unwrap()).unwrap();
+        let stored = |req| ServerMsg::RecordStored { req };
+        let unpaid = |req| ServerMsg::Error {
+            req,
+            code: ErrorCode::BadToken,
+        };
+        let later = |req| ServerMsg::Error {
+            req,
+            code: ErrorCode::BadRequest,
+        };
+        let cases: [(Vec<Answer>, _, &[bool]); 5] = [
+            (vec![stored], Ok(()), &[false]),
+            (vec![unpaid, stored], Ok(()), &[false, true]),
+            (
+                vec![unpaid, unpaid],
+                Err(ErrorCode::BadToken),
+                &[false, true],
+            ),
+            (vec![later], Err(ErrorCode::BadRequest), &[false]),
+            (
+                vec![unpaid, later],
+                Err(ErrorCode::BadRequest),
+                &[false, true],
+            ),
+        ];
+        for (answers, result, tokens) in cases {
+            let put = async |w: Wallet| put_record(&w, record.clone()).await;
+            assert_eq!(answered(answers, 1, put).await, (result, tokens.to_vec()));
+        }
+        // an answer to something else
+        let put = async |w: Wallet| put_record(&w, record.clone()).await;
+        let odd = |req| ServerMsg::Record { req, data: None };
+        let (r, _) = answered(vec![odd], 0, put).await;
+        assert_eq!(r, Err(ErrorCode::Internal));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_record_is_read_from_the_relay() {
+        let get = async |w: Wallet| get_record(&w.anon, &[1; 32]).await;
+        let there = |req| ServerMsg::Record {
+            req,
+            data: Some(vec![7]),
+        };
+        assert_eq!(answered(vec![there], 0, get).await.0, Some(vec![7]));
+        let none = |req| ServerMsg::Record { req, data: None };
+        assert_eq!(answered(vec![none], 0, get).await.0, None);
     }
 }

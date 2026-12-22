@@ -192,8 +192,9 @@ address or per-user message size is ever an attribute.
 - Whoever reads a link code before it is used can ask to join in place of the
   new device: accept a device only when it is yours. A device that is removed
   keeps what it had received.
-- What you send from one of your devices does not show on the others yet, nor
-  what you read or change there.
+- Contacts can see how many devices someone has, and which one wrote.
+- A device that is offline for longer than the relay keeps messages misses
+  them for good, even if your other devices have them.
 - The relay is not told which devices belong together, but it can guess when
   they get the same messages at the same time. It could also give someone who
   has just added you an old list of your devices, until your first message to

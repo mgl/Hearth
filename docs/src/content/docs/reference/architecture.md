@@ -155,6 +155,24 @@ from that list and disconnects. Versions of the list follow the clock, so that
 a main device restored from a backup signs later ones than before; it also
 takes from the relay the list it had signed since.
 
+The devices of a person keep each other up to date over their own sessions
+(`engine/sync.rs`):
+
+- What one sends in a conversation goes to the others too. In a group, they
+  receive it as the members do.
+- Reading, muting, pinning or clearing a conversation, adding, renaming,
+  removing or blocking a contact, leaving a group and changing the name shown
+  are done again on the others. Of two that disagree, the later one wins, by
+  the clock of the device where it was done.
+- An incoming call rings on all of them until one answers or refuses. A person
+  is in a call with one device at a time.
+- Audio devices, volumes, voice settings, alerts, the passphrase and the relay
+  stay those of each device.
+- A contact who has not heard of a new device yet writes to the others. The
+  main one passes it on: each message says which list its sender knows.
+- Two devices of a group's admin may change it at the same time. Of two states
+  with the same version, every member keeps the one with the greater hash.
+
 ### Files
 
 1. The sender draws a random key and seals the file in 64 KiB chunks

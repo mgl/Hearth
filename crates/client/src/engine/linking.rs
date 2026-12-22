@@ -209,8 +209,9 @@ impl Engine {
         let mut all = self.st.own_devices.devices().to_vec();
         let before = all.len();
         all.retain(|d| d.key != key);
-        if all.len() < before && self.sign_devices(all) {
+        if all.len() < before {
             self.st.device_names.remove(&key);
+            self.sign_devices(all);
         }
     }
 
@@ -225,6 +226,7 @@ impl Engine {
         match root.sign(version, all) {
             Ok(list) => {
                 self.own_devices_changed(list);
+                self.tell_own(&Own::Names(self.st.device_names.clone()));
                 self.publish_devices();
                 for p in self.known_people() {
                     self.send_direct(p, DirectContent::Devices, None);
@@ -493,7 +495,7 @@ mod tests {
         assert!(main.e.st.own_devices.version() >= before);
         assert_eq!(main.e.st.list_sent.len(), 0, "no session with either yet");
         assert_eq!(main.waits_for(&friend), 1, "told of it");
-        assert_eq!(main.waits_for(&device), 1);
+        assert_eq!(main.waits_for(&device), 2, "the list, and names");
 
         let copy = main.e.st.copy();
         let file = FileRef {

@@ -39,6 +39,7 @@ mod groups;
 mod lifetime;
 mod linking;
 mod messages;
+mod sync;
 use alerts::{Ring, Told};
 use linking::{Joining, Linking};
 
@@ -177,6 +178,8 @@ pub struct Engine {
     joined: bool,
     /// Our devices may have changed without a word: ask the relay.
     check_devices: bool,
+    /// We do what another of our devices did: nobody is told.
+    mirroring: bool,
 }
 
 /// Voice messages being recorded or played.
@@ -284,6 +287,7 @@ impl Engine {
             joining: None,
             joined: false,
             check_devices: false,
+            mirroring: false,
         }
     }
 
@@ -1231,9 +1235,10 @@ impl Engine {
         content: DirectContent,
         msg: Option<(ConvId, MsgId)>,
     ) {
-        if peer == self.me() {
+        if peer == self.me() || self.mirroring {
             return;
         }
+        self.tell_sent(peer, &content);
         let devices = self.devices_of(&peer).to_vec();
         if devices.is_empty() {
             self.keep_waiting(peer, content, msg);
@@ -1256,7 +1261,15 @@ impl Engine {
         }
         let ephemeral = is_ephemeral(&content);
         let claim = self.claim_for(&device, ephemeral);
-        let Ok(plain) = encode(&Direct { claim, content }) else {
+        let person = self.owner(&device);
+        let person = person.and_then(|p| self.st.people.get(&p));
+        let knows = person.map_or(0, |p| p.devices.version());
+        let direct = Direct {
+            claim,
+            knows,
+            content,
+        };
+        let Ok(plain) = encode(&direct) else {
             return;
         };
         match self.seal_direct(&device, &plain) {
@@ -1386,6 +1399,9 @@ impl Engine {
     }
 
     fn group_send(&mut self, g: GroupId, content: GroupContent, msg: Option<(ConvId, MsgId)>) {
+        if self.mirroring {
+            return;
+        }
         let me = self.me();
         let Some((members, secret)) = self
             .st
@@ -1397,7 +1413,7 @@ impl Engine {
         };
         let others: Vec<IdentityKey> = members.into_iter().filter(|m| *m != me).collect();
         // someone whose devices we do not know yet stands for them
-        let (mut devices, mut unknown) = (Vec::new(), Vec::new());
+        let (mut devices, mut unknown) = (self.other_devices(), Vec::new());
         for m in &others {
             match self.devices_of(m) {
                 [] => unknown.push(*m),
@@ -1422,7 +1438,7 @@ impl Engine {
         let Ok(plain) = encode(&content) else { return };
         let own = self.st.own_keys.get_mut(&g).unwrap();
         let gm = own.key.encrypt(g, self.id.public, &plain);
-        if others.is_empty() {
+        if devices.is_empty() && unknown.is_empty() {
             if let Some((conv, id)) = msg {
                 self.set_status(conv, id, MessageStatus::Sent);
             }
@@ -1462,6 +1478,7 @@ impl Engine {
     // -------------------------------------------------------------- commands
 
     fn command(&mut self, c: Command) {
+        self.tell_did(&c);
         let me = self.me();
         match c {
             Command::LinkDevice => self.link_device(),
@@ -1729,6 +1746,7 @@ impl Engine {
             }
             Command::DeclineCall(call) => {
                 if let Some((from, _)) = self.ringing.remove(&call) {
+                    self.tell_own(&Own::Call(call));
                     self.send_direct(from, DirectContent::CallDecline { call }, None);
                     self.log_call(from, &call, now_millis(), false, CallEnd::Declined);
                 }
@@ -1760,6 +1778,8 @@ impl Engine {
                         None,
                     );
                 }
+                let joined = true;
+                self.tell_own(&Own::Voice { group: g, joined });
                 self.voice.entry(g).or_default().insert(me);
                 self.emit_group(&g);
             }
@@ -1838,6 +1858,7 @@ impl Engine {
         phase: CallPhase,
         allowed: BTreeSet<IdentityKey>,
     ) {
+        self.tell_own(&Own::Call(id));
         self.media.reset();
         self.media.muted.store(false, Ordering::Relaxed);
         self.media.deafened.store(false, Ordering::Relaxed);
@@ -1948,7 +1969,9 @@ impl Engine {
                         None,
                     );
                 }
-                if let Some(v) = self.voice.get_mut(&g) {
+                let joined = false;
+                self.tell_own(&Own::Voice { group: g, joined });
+                if let Some(v) = self.voice.get_mut(&g).filter(|_| !self.mirroring) {
                     v.remove(&self.st.me);
                 }
                 self.emit_group(&g);
@@ -2035,13 +2058,27 @@ impl Engine {
             .decrypt(&self.id, &mut self.st.prekeys, &device, &dm)
         {
             Ok(plain) => {
-                if let Ok(Direct { claim, content }) = decode(&plain) {
+                if let Ok(Direct {
+                    claim,
+                    knows,
+                    content,
+                }) = decode(&plain)
+                {
                     match self.speaker(&device, claim) {
                         // each device writes in groups with its own key
                         Some(_) if let DirectContent::SenderKey(d) = &content => {
                             self.sender_key(device, d);
                         }
-                        Some(from) => self.direct(from, ts, content),
+                        Some(from) if from == self.me() => {
+                            if let DirectContent::Own(own) = content {
+                                self.own(device, ts, own);
+                            }
+                        }
+                        Some(from) => {
+                            self.st.heard.insert(device, knows);
+                            self.pass_on(from, &content, knows);
+                            self.direct(from, ts, content);
+                        }
                         None => tracing::debug!("a device of nobody: {}", short(&device)),
                     }
                 }
@@ -2058,7 +2095,7 @@ impl Engine {
         let from = self.owner(&gm.sender);
         let group = self.st.groups.get(&gm.group);
         let member = |p: &IdentityKey| group.is_some_and(|g| g.state.members.contains(p));
-        let from = from.filter(|p| *p != self.me() && member(p));
+        let from = from.filter(member);
         let (from, result) = match from {
             Some(p) => (p, self.st.group_keys.decrypt(&gm)),
             None => (gm.sender, Err(CryptoError::NoSession)),
@@ -2067,20 +2104,11 @@ impl Engine {
             // read all the same: their key moves on with each message
             Ok(_) if self.st.blocked.contains_key(&from) => {}
             Ok(plain) => {
-                let g = gm.group;
-                let conv = ConvId::Group(g);
-                match decode::<GroupContent>(&plain) {
-                    Ok(GroupContent::Message { channel, message }) => {
-                        let channels = &self.st.groups[&g].state.channels;
-                        let there = channels.contains(&channel);
-                        let channel = there.then_some(channel);
-                        let channel = channel.unwrap_or_else(|| channels[0].clone());
-                        self.incoming(conv, Some(channel), from, ts, message);
+                if let Ok(content) = decode(&plain) {
+                    if from != self.me() {
+                        self.pass_on_group(gm.group, &gm.sender, from, &content);
                     }
-                    Ok(GroupContent::Change { id, change }) => {
-                        self.changed(conv, from, id, &change);
-                    }
-                    Err(_) => {}
+                    self.group_content(gm.group, from, ts, content);
                 }
             }
             Err(CryptoError::NoSession) => {
@@ -2093,6 +2121,28 @@ impl Engine {
                 }
             }
             Err(e) => tracing::debug!("group message rejected: {e}"),
+        }
+    }
+
+    /// `from`, a member, says `content` in `g`: we do too, from another
+    /// device.
+    fn group_content(&mut self, g: GroupId, from: IdentityKey, ts: u64, content: GroupContent) {
+        let conv = ConvId::Group(g);
+        match content {
+            GroupContent::Message { channel, message } => {
+                let channels = &self.st.groups[&g].state.channels;
+                let there = channels.contains(&channel);
+                let channel = there.then_some(channel);
+                let channel = channel.unwrap_or_else(|| channels[0].clone());
+                if from == self.me() {
+                    self.said_elsewhere(conv, Some(channel), message);
+                } else {
+                    self.incoming(conv, Some(channel), from, ts, message);
+                }
+            }
+            GroupContent::Change { id, change } => {
+                self.changed(conv, from, id, &change);
+            }
         }
     }
 
@@ -2136,6 +2186,7 @@ impl Engine {
                 self.emit_contact(&from);
             }
             DirectContent::Devices => {} // the claim was enough
+            DirectContent::Own(_) => {}  // it is not one of ours
             DirectContent::Restored => self.peer_restored(from),
             DirectContent::Lifetime(secs) => self.peer_lifetime(from, secs),
             DirectContent::GroupState(state) => self.group_state(from, state),
@@ -2283,9 +2334,12 @@ impl Engine {
                 if !state.invites(&from, &me) {
                     return;
                 }
-                let accepted = self.st.trusts(&from);
+                let ours = from == me; // made on another of our devices
+                let accepted = ours || self.st.trusts(&from);
                 self.st.groups.insert(g, Group::new(state, accepted));
-                self.alert_invitation(&from, &g);
+                if !ours {
+                    self.alert_invitation(&from, &g);
+                }
             }
         }
         self.dirty = true;

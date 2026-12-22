@@ -41,6 +41,7 @@ impl Engine {
         for p in self.known_people() {
             self.send_direct(p, DirectContent::Restored, None);
         }
+        self.tell_own(&Own::Restored);
     }
 
     /// Our contacts and the members of our groups.

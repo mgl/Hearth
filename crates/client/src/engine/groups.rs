@@ -35,6 +35,7 @@ impl Engine {
         let Some(state) = self.st.groups.get(g).map(|gr| gr.state.clone()) else {
             return;
         };
+        self.tell_own(&Own::Group(state.clone()));
         for m in state.members.clone() {
             self.send_direct(m, DirectContent::GroupState(state.clone()), None);
         }

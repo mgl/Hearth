@@ -18,7 +18,7 @@ use crate::wallet::Stock;
 use anyhow::{Context, Result, bail};
 use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
 use hearth_crypto::identity::{Identity, IdentitySecret};
-use hearth_crypto::prims::{Aead, random};
+use hearth_crypto::prims::{Aead, random, sha256};
 use hearth_crypto::seal::GroupSeal;
 use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey};
 use hearth_crypto::session::SessionStore;
@@ -84,8 +84,11 @@ impl Group {
 
     /// Whether `state`, sent by `from`, may replace this group's: only from
     /// the administrator, who may name another, and only newer (no rollback).
+    /// Two devices of theirs may make the same version: everyone keeps the
+    /// same one of the two.
     pub fn accepts(&self, from: &IdentityKey, state: &GroupState) -> bool {
-        self.state.admin == *from && state.version > self.state.version
+        let rank = |s: &GroupState| (s.version, sha256(&[&postcard::to_allocvec(s).unwrap()]));
+        self.state.admin == *from && rank(state) > rank(&self.state)
     }
 
     /// Leave as its admin: hand the group, without `me` and with a new
@@ -194,6 +197,10 @@ pub struct State {
     pub people: HashMap<IdentityKey, Person>,
     /// The version of our list that each device was told.
     pub list_sent: HashMap<IdentityKey, u64>,
+    /// The version that each device of others writes to.
+    pub heard: HashMap<IdentityKey, u64>,
+    /// When the user last changed something our devices share.
+    pub did: HashMap<(u8, ConvId), u64>,
     pub display_name: String,
     pub prekeys: PrekeyStore,
     pub sessions: SessionStore,
@@ -268,6 +275,8 @@ impl State {
             own_devices,
             people: HashMap::new(),
             list_sent: HashMap::new(),
+            heard: HashMap::new(),
+            did: HashMap::new(),
             display_name: String::new(),
             prekeys: PrekeyStore::new(now),
             sessions: SessionStore::default(),

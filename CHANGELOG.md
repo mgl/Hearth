@@ -11,7 +11,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Identities: an ID now names a person, who can have up to eight devices. Each
   has keys of its own, and a message goes to all of them. The main device adds
   another with a code to type on it, gives it a copy of the profile, and can
-  remove it. The relay keeps the sealed list of someone's devices. It cannot
+  remove it. They keep each other up to date: messages sent, conversations
+  read, contacts, groups and calls. The relay keeps the sealed list of someone's devices. It cannot
   tell whose list it is, nor how many devices are on it. The app has no screen
   for this yet. Protocol version 7; earlier profiles and relay state are not
   read, so everyone gets a new ID.

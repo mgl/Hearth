@@ -150,10 +150,50 @@ async fn a_device_joins_an_identity_and_leaves_it() {
         hears(&main, &bob, text).await;
         hears(&new, &bob, text).await;
     }
+    // and what one of them does shows on the other
     for (conv, text) in [(to_bob, "from the laptop"), (club, "here too")] {
         say(&new, conv, text);
         hears(&bob, &main, text).await;
+        hears(&main, &new, text).await;
+        let text = format!("{text}, from the main one");
+        say(&main, conv, &text);
+        hears(&bob, &main, &text).await;
+        hears(&new, &main, &text).await;
     }
+    let (conv, muted) = (to_bob, true);
+    new.send(Command::MuteConv { conv, muted });
+    wait(&main, "the setting", |e| match e {
+        Event::Contact(c) => c.muted.then_some(()),
+        _ => None,
+    })
+    .await;
+
+    // a call rings on both, until one of them answers
+    bob.send(Command::StartCall(main.me));
+    let mut calls = Vec::new();
+    for h in [&main, &new] {
+        let rings = |e: &Event| match e {
+            Event::IncomingCall { call, from } if *from == bob.me => Some(*call),
+            _ => None,
+        };
+        calls.push(wait(h, "the call", rings).await);
+    }
+    assert_eq!(calls[0], calls[1]);
+    new.send(Command::AcceptCall(calls[0]));
+    wait(&main, "the end of the ringing", |e| {
+        matches!(e, Event::IncomingCallCancelled { .. }).then_some(())
+    })
+    .await;
+    wait(&bob, "the answer", |e| match e {
+        Event::Call(Some(c)) => (c.phase == CallPhase::Active).then_some(()),
+        _ => None,
+    })
+    .await;
+    new.send(Command::LeaveCall);
+    wait(&bob, "the end", |e| {
+        matches!(e, Event::Call(None)).then_some(())
+    })
+    .await;
 
     // it leaves: bob writes to the main device only
     let laptop = snapshot.own_devices[1].key;

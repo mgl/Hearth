@@ -349,6 +349,7 @@ impl Engine {
             return;
         }
         if matches!(change, Change::Delete) && !ours {
+            self.tell_own(&Own::Deleted { conv, id });
             self.delete(conv, id);
             return;
         }

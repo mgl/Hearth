@@ -85,6 +85,11 @@ impl Bench {
         }
     }
 
+    /// Another of our devices says so.
+    pub fn own(&mut self, own: Own) {
+        self.e.own([9; 32], now_millis(), own);
+    }
+
     pub fn group_message(&mut self, m: GroupMessage) {
         self.e.group_message(m, now_millis());
     }

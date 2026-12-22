@@ -4,7 +4,7 @@
 #![no_main]
 
 use hearth_client::fuzz::{
-    Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message,
+    Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
 };
 use hearth_client::{Command, ConvId, GroupId, IdentityKey};
 use hearth_crypto::sender_key::OwnSenderKey;
@@ -130,6 +130,47 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         .map(|i| [from[0] | i << 4; 32])
                         .collect();
                     bench.has_devices(from, (b >> 2).into(), &keys)
+                }
+                5 if b % 4 == 1 => {
+                    let conv = [ConvId::Group(group), ConvId::Direct(other)][usize::from(who >> 7)];
+                    let at = number(b >> 2);
+                    let did = |command| Own::Did {
+                        command: Box::new(command),
+                        at,
+                    };
+                    bench.own(match a >> 2 & 7 {
+                        0 => did(Command::MarkRead(conv)),
+                        1 => did(Command::Block(other)),
+                        2 => did(Command::LeaveGroup(group)),
+                        3 => did(Command::AddContact { id: other, name }),
+                        4 => Own::Call(call),
+                        5 => {
+                            let joined = b & 4 == 0;
+                            Own::Voice { group, joined }
+                        }
+                        6 => Own::HeardGroup {
+                            group,
+                            from: other,
+                            content: GroupContent::Message {
+                                channel: name.clone(),
+                                message: Message::text(id, ts, name),
+                            },
+                        },
+                        _ => {
+                            let message = Message::text(id, ts, name);
+                            let content = encode(&DirectContent::Message(message)).unwrap();
+                            match b & 4 == 0 {
+                                true => Own::Sent {
+                                    peer: other,
+                                    content,
+                                },
+                                false => Own::Heard {
+                                    from: other,
+                                    content,
+                                },
+                            }
+                        }
+                    })
                 }
                 5 => bench.direct(from, DirectContent::GroupLeave { group }),
                 6 => {
