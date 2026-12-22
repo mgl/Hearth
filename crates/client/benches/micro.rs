@@ -13,7 +13,7 @@
 use hearth_crypto::Identity;
 use hearth_crypto::file::{CHUNK, FileCipher};
 use hearth_crypto::media::{MediaReceiver, MediaSender};
-use hearth_crypto::prims::XKeyPair;
+use hearth_crypto::prims::{XKeyPair, random};
 use hearth_crypto::ratchet::Ratchet;
 use hearth_crypto::seal::{GroupSeal, open_direct, seal_direct};
 use hearth_crypto::sender_key::{GroupKeyStore, OwnSenderKey};
@@ -110,7 +110,8 @@ fn encryption() {
     let (voice, text) = ([0xAB; 120], [b'x'; 200]);
 
     const VOICE: usize = 1000;
-    let (me, key) = ([1; 32], [2; 32]);
+    let (from, to) = (Identity::generate(), Identity::generate());
+    let (me, key) = (from.public, random());
     let mut tx = MediaSender::new(&me, 1, &key);
     let mut rx = MediaReceiver::default();
     rx.add_key(me, 1, &key);
@@ -121,9 +122,9 @@ fn encryption() {
     });
 
     const TEXT: usize = 200;
-    let bob_ratchet = XKeyPair::generate();
-    let mut alice = Ratchet::init_initiator([3; 32], bob_ratchet.public, vec![4; 64]).unwrap();
-    let mut bob = Ratchet::init_responder([3; 32], bob_ratchet, vec![4; 64]);
+    let (secret, bob_ratchet) = (random(), XKeyPair::generate());
+    let mut alice = Ratchet::init_initiator(secret, bob_ratchet.public, vec![4; 64]).unwrap();
+    let mut bob = Ratchet::init_responder(secret, bob_ratchet, vec![4; 64]);
     let mut sent = Vec::with_capacity(TEXT + 1);
     case("ratchet_encrypt", TEXT, |_| {
         sent.push(alice.encrypt(&text).unwrap());
@@ -132,7 +133,6 @@ fn encryption() {
         black_box(bob.decrypt(&sent[i]).unwrap());
     });
 
-    let (from, to) = (Identity::generate(), Identity::generate());
     let mut sealed = Vec::with_capacity(TEXT + 1);
     case("direct_seal", TEXT, |_| {
         sealed.push(seal_direct(&from, &to.x.public, &text).unwrap());
