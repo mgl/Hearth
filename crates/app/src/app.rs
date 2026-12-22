@@ -204,6 +204,7 @@ enum Modal {
         voice: VoiceSettings,
         /// Notifications show the text of messages.
         preview: bool,
+        updates: bool,
         mic: Entity<DeviceSelect>,
         speakers: Entity<DeviceSelect>,
     },
@@ -306,6 +307,8 @@ pub struct HearthApp {
     /// Whether a passphrase protects the profile.
     passphrase: bool,
     voice: VoiceSettings,
+    /// Look for updates (desktop).
+    pub(crate) updates: bool,
     devices: DeviceChoice,
     alerts: AlertSettings,
     /// How loud people are in calls, in percent, when not 100.
@@ -475,6 +478,12 @@ fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> Stateful<Div> {
         })
 }
 
+/// Whether this build looks for updates.
+#[cfg(not(target_arch = "wasm32"))]
+const UPDATES: bool = hearth_client::update::ENABLED;
+#[cfg(target_arch = "wasm32")]
+const UPDATES: bool = false;
+
 fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
     v_flex()
         .gap_1p5()
@@ -581,6 +590,7 @@ impl HearthApp {
             relay: None,
             passphrase: false,
             voice: VoiceSettings::default(),
+            updates: true,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
             volumes: HashMap::new(),
@@ -620,6 +630,11 @@ impl HearthApp {
             focus,
             _subs: vec![sub, searching, active],
         }
+    }
+
+    /// Whether the profile has a name and a relay.
+    pub(crate) fn is_set_up(&self) -> bool {
+        !self.display_name.is_empty() && self.relay.is_some()
     }
 
     pub fn shutdown(&self) {
@@ -874,7 +889,10 @@ impl HearthApp {
                 self.volumes = s.volumes.into_iter().collect();
                 self.relay = s.relay;
                 self.passphrase = s.passphrase;
-                if self.display_name.is_empty() || self.relay.is_none() {
+                self.updates = s.updates;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.look_for_updates(window, cx);
+                if !self.is_set_up() {
                     self.open_modal(ModalKind::Settings, window, cx);
                 }
                 tracing::debug!("ui: ready");
@@ -1477,6 +1495,7 @@ impl HearthApp {
                         relay,
                         voice: self.voice,
                         preview: self.alerts.preview,
+                        updates: self.updates,
                         mic,
                         speakers,
                     },
@@ -1609,6 +1628,7 @@ impl HearthApp {
                 relay,
                 voice,
                 preview,
+                updates,
                 mic,
                 speakers,
             } => {
@@ -1643,6 +1663,10 @@ impl HearthApp {
                             preview: *preview,
                             ..self.alerts
                         }));
+                    }
+                    if *updates != self.updates {
+                        self.updates = *updates;
+                        self.client.send(Command::SetUpdates(*updates));
                     }
                     let picked = |s: &Entity<DeviceSelect>, current: &Option<AudioDevice>| {
                         s.read(cx)
@@ -1847,14 +1871,16 @@ impl HearthApp {
                 relay,
                 voice,
                 preview,
+                updates,
                 mic,
                 speakers,
             } => {
-                let (name, relay, voice, preview, mic, speakers) = (
+                let (name, relay, voice, preview, updates, mic, speakers) = (
                     name.clone(),
                     relay.clone(),
                     *voice,
                     *preview,
+                    *updates,
                     mic.clone(),
                     speakers.clone(),
                 );
@@ -1997,7 +2023,22 @@ impl HearthApp {
                                         p,
                                         cx,
                                     )),
-                            ),
+                            )
+                            .when(UPDATES, |d| {
+                                d.child(div().h_px().bg(p.border)).child(self.setting(
+                                    "updates",
+                                    "Look for updates",
+                                    "Asks GitHub once a day for the latest version, which shows it your IP address.",
+                                    updates,
+                                    |m, on| {
+                                        if let Modal::Settings { updates, .. } = m {
+                                            *updates = on;
+                                        }
+                                    },
+                                    p,
+                                    cx,
+                                ))
+                            }),
                     )
                     .footer(self.footer(Some(("Save", false)), cx))
             }

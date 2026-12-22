@@ -98,6 +98,10 @@ exclude_re = [
     "replace < with <= in Engine::alert$",
     # stopping the ringtone, which needs a sound device to have started
     "(replace && with \\|\\||replace == with !=) in Engine::ring$",
+    # updates: the addresses of the real releases, looked up only by a build
+    # that has the key, and what replaces the app on Windows and macOS (the
+    # latter is tested there)
+    "replace (check|Update::download|install|replace_app) -> ",
     # voice messages through sound devices, which CI has none of (the
     # recorder and the player are tested in hearth_voice::note)
     "Engine::(release_note_audio|stop_recording|recorded|end_notes|notes_progress)",
