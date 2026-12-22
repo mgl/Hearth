@@ -175,6 +175,7 @@ pub struct State {
     pub seen_set: HashSet<MsgId>,
     pub next_req: u32,
     pub voice: VoiceSettings,
+    pub updates: bool,
     pub devices: DeviceChoice,
     /// How to fetch the file of a message in the history.
     pub files: HashMap<MsgId, FileRef>,
@@ -201,6 +202,7 @@ impl State {
             seen_set: HashSet::new(),
             next_req: 1,
             voice: VoiceSettings::default(),
+            updates: true,
             devices: DeviceChoice::default(),
             files: HashMap::new(),
         }

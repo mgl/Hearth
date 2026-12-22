@@ -67,6 +67,8 @@ jobs:
         with:
           cache-key: release
       - name: Build (release)
+        env:
+          HEARTH_UPDATE_KEY: ${{ vars.HEARTH_UPDATE_KEY }}
         run: >-
           scripts/ci-run.sh cargo build --release --locked
           -p hearth-app -p hearth-server -p hearth-web --features hearth-server/otel
@@ -196,6 +198,18 @@ jobs:
         run: |
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
+      # what the desktop app checks before it updates itself: signed with the
+      # secret, and checked here with the public key built into the app
+      - name: Sign the checksums
+        if: vars.HEARTH_UPDATE_KEY != ''
+        working-directory: dist
+        env:
+          PRIVATE: ${{ secrets.HEARTH_UPDATE_PRIVATE_KEY }}
+          PUBLIC: ${{ vars.HEARTH_UPDATE_KEY }}
+        run: |
+          openssl pkeyutl -sign -rawin -inkey <(echo "$PRIVATE") -in SHA256SUMS -out SHA256SUMS.sig
+          base64 -d <<< "$PUBLIC" > ../public.der
+          openssl pkeyutl -verify -rawin -pubin -inkey ../public.der -in SHA256SUMS -sigfile SHA256SUMS.sig
       # build provenance (Sigstore); GitHub offers it to public repositories
       # (and to private ones on Enterprise Cloud)
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

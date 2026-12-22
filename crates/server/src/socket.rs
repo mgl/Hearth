@@ -221,8 +221,13 @@ mod tests {
     #[tokio::test]
     async fn a_port_set_by_the_operator_needs_only_udp() {
         let runtime: Arc<dyn Runtime> = Arc::new(quinn::TokioRuntime);
-        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = other.local_addr().unwrap();
+        // free for both: Windows keeps ports for itself, not the same for each
+        let any = "127.0.0.1:0".parse().unwrap();
+        let free = bind(any, &runtime).await.unwrap();
+        let addr = free.udp.local_addr().unwrap();
+        let _other = free.tcp.unwrap();
+        drop(free.udp);
+        free.udp_closed.await.unwrap();
         let b = bind(addr, &runtime).await.unwrap();
         assert_eq!(b.udp.local_addr().unwrap(), addr);
         assert!(b.tcp.is_err(), "held by another service");
