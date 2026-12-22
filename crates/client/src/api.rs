@@ -1,7 +1,7 @@
 //! Public API between the client core and any UI.
 
 use hearth_crypto::sender_key::GroupId;
-use hearth_proto::{IdentityKey, RoomId};
+use hearth_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -278,8 +278,8 @@ pub enum Command {
     MarkRead(ConvId),
     /// 1:1 call (rings the peer).
     StartCall(IdentityKey),
-    AcceptCall(RoomId),
-    DeclineCall(RoomId),
+    AcceptCall(CallId),
+    DeclineCall(CallId),
     /// Join the persistent voice channel of a group.
     JoinVoice(GroupId),
     LeaveCall,
@@ -392,6 +392,10 @@ pub enum MessageStatus {
     Failed,
 }
 
+/// A call, known to those invited only: its room and the names its members go
+/// by there come from it.
+pub type CallId = [u8; 32];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CallPhase {
     /// We are ringing a peer.
@@ -401,7 +405,7 @@ pub enum CallPhase {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CallView {
-    pub room: RoomId,
+    pub id: CallId,
     pub conv: ConvId,
     pub phase: CallPhase,
     /// Participants with verified media keys (excluding ourselves).
@@ -563,11 +567,11 @@ pub enum Event {
         status: MessageStatus,
     },
     IncomingCall {
-        room: RoomId,
+        call: CallId,
         from: IdentityKey,
     },
     IncomingCallCancelled {
-        room: RoomId,
+        call: CallId,
     },
     Call(Option<CallView>),
     /// Link quality of the call in progress (see [`CallQuality`]).

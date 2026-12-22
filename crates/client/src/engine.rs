@@ -4,6 +4,7 @@
 
 use crate::api::*;
 use crate::audio::AudioEngine;
+use crate::calls;
 use crate::content::*;
 use crate::media::MediaShared;
 use crate::net::{Net, NetEvent};
@@ -85,7 +86,10 @@ struct Upload {
 }
 
 struct Call {
+    id: CallId,
     room: RoomId,
+    /// Ours in the room, across connections.
+    seat: [u8; 16],
     conv: ConvId,
     phase: CallPhase,
     allowed: BTreeSet<IdentityKey>,
@@ -104,9 +108,9 @@ pub struct Engine {
     pub st: State,
     pub storage: Storage,
     pub id: Arc<Identity>,
-    /// The signed-in session: receives, publishes prekeys, calls.
+    /// The signed-in session: receives, publishes prekeys.
     pub net: Arc<Net>,
-    /// The anonymous session: sends, fetches bundles, transfers files.
+    /// The anonymous session: sends, fetches bundles, transfers files, calls.
     pub anon: Arc<Net>,
     pub media: Arc<MediaShared>,
     pub events: async_channel::Sender<Event>,
@@ -119,7 +123,7 @@ pub struct Engine {
     to_ack: Vec<u64>,
     inflight: HashSet<IdentityKey>,
     call: Option<Call>,
-    ringing: HashMap<RoomId, (IdentityKey, Instant)>,
+    ringing: HashMap<CallId, (IdentityKey, Instant)>,
     voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
     connected: bool,
     anon_connected: bool,
@@ -164,10 +168,9 @@ fn short(id: &IdentityKey) -> String {
     identity_to_string(id).chars().take(8).collect()
 }
 
-pub fn voice_room(g: &GroupState) -> RoomId {
-    sha256(&[b"hearth-voice-room-v1", &g.secret, &g.id])[..16]
-        .try_into()
-        .unwrap()
+/// A group's calls: one at a time, which changes with the group's secret.
+fn group_call(g: &GroupState) -> CallId {
+    sha256(&[b"hearth-group-call-v1", &g.secret, &g.id])
 }
 
 impl Engine {
@@ -381,7 +384,7 @@ impl Engine {
 
     fn emit_call(&self) {
         let v = self.call.as_ref().map(|c| CallView {
-            room: c.room,
+            id: c.id,
             conv: c.conv,
             phase: c.phase.clone(),
             participants: c.keyed.iter().copied().collect(),
@@ -447,15 +450,15 @@ impl Engine {
             self.dirty = true;
         }
         // ringing timeouts
-        let expired: Vec<RoomId> = self
+        let expired: Vec<CallId> = self
             .ringing
             .iter()
             .filter(|(_, (_, t))| t.elapsed() > RING_TIMEOUT)
             .map(|(r, _)| *r)
             .collect();
-        for r in expired {
-            self.ringing.remove(&r);
-            self.emit(Event::IncomingCallCancelled { room: r });
+        for call in expired {
+            self.ringing.remove(&call);
+            self.emit(Event::IncomingCallCancelled { call });
         }
         if let Some(c) = &self.call
             && c.phase == CallPhase::Outgoing
@@ -533,9 +536,6 @@ impl Engine {
                 if one_time_remaining < MIN_ONE_TIME || !has_bundle {
                     self.upload_one_time();
                 }
-                if let Some(c) = &self.call {
-                    self.net.send(ClientMsg::JoinRoom { room: c.room });
-                }
             }
             NetEvent::Msg(m) => self.server_msg(*m),
         }
@@ -548,6 +548,7 @@ impl Engine {
             NetEvent::Connected { .. } => {
                 self.anon_connected = true;
                 self.stocked = false;
+                self.join_room();
                 self.send_waiting();
             }
             NetEvent::Offline { .. } => {
@@ -1561,7 +1562,7 @@ impl Engine {
                 self.member_left(&group, &member);
                 self.broadcast_group_state(&group, &[]);
                 self.send_direct(member, DirectContent::GroupState(told), None);
-                self.follow_voice_room(group);
+                self.follow_group_call(group);
                 self.emit_group(&group);
             }
             Command::TransferGroupAdmin { group, member } => {
@@ -1626,33 +1627,33 @@ impl Engine {
             Command::StartCall(peer) => {
                 self.leave_call();
                 self.ensure_contact(peer, true);
-                let room: RoomId = random();
+                let call: CallId = random();
                 self.enter_call(
-                    room,
+                    call,
                     ConvId::Direct(peer),
                     CallPhase::Outgoing,
                     [peer].into(),
                 );
-                self.send_direct(peer, DirectContent::CallInvite { room }, None);
+                self.send_direct(peer, DirectContent::CallInvite { call }, None);
             }
-            Command::AcceptCall(room) => {
-                let Some((from, _)) = self.ringing.remove(&room) else {
+            Command::AcceptCall(call) => {
+                let Some((from, _)) = self.ringing.remove(&call) else {
                     return;
                 };
                 self.leave_call();
-                self.enter_call(room, ConvId::Direct(from), CallPhase::Active, [from].into());
+                self.enter_call(call, ConvId::Direct(from), CallPhase::Active, [from].into());
             }
-            Command::DeclineCall(room) => {
-                if let Some((from, _)) = self.ringing.remove(&room) {
-                    self.send_direct(from, DirectContent::CallDecline { room }, None);
+            Command::DeclineCall(call) => {
+                if let Some((from, _)) = self.ringing.remove(&call) {
+                    self.send_direct(from, DirectContent::CallDecline { call }, None);
                 }
             }
             Command::JoinVoice(g) => {
                 let Some(gr) = self.st.groups.get(&g) else {
                     return;
                 };
-                let room = voice_room(&gr.state);
-                if self.call.as_ref().is_some_and(|c| c.room == room) {
+                let call = group_call(&gr.state);
+                if self.call.as_ref().is_some_and(|c| c.id == call) {
                     return;
                 }
                 let members: BTreeSet<IdentityKey> = gr
@@ -1663,7 +1664,7 @@ impl Engine {
                     .filter(|m| *m != me)
                     .collect();
                 self.leave_call();
-                self.enter_call(room, ConvId::Group(g), CallPhase::Active, members.clone());
+                self.enter_call(call, ConvId::Group(g), CallPhase::Active, members.clone());
                 for m in members {
                     self.send_direct(
                         m,
@@ -1715,9 +1716,9 @@ impl Engine {
         }
     }
 
-    /// A group's voice room follows its secret: move to the new room if we
-    /// are in the old one.
-    fn follow_voice_room(&mut self, g: GroupId) {
+    /// A group's call follows its secret: move to the new one if we are in
+    /// the old one.
+    fn follow_group_call(&mut self, g: GroupId) {
         if self
             .call
             .as_ref()
@@ -1742,7 +1743,7 @@ impl Engine {
 
     fn enter_call(
         &mut self,
-        room: RoomId,
+        id: CallId,
         conv: ConvId,
         phase: CallPhase,
         allowed: BTreeSet<IdentityKey>,
@@ -1757,7 +1758,9 @@ impl Engine {
         self.end_notes();
         let (audio, audio_error) = self.start_audio(true);
         self.call = Some(Call {
-            room,
+            id,
+            room: calls::room(&id),
+            seat: random(),
             conv,
             phase,
             allowed,
@@ -1771,8 +1774,20 @@ impl Engine {
             started: Instant::now(),
             peer_seen: false,
         });
-        self.net.send(ClientMsg::JoinRoom { room });
+        self.join_room();
         self.emit_call();
+    }
+
+    /// Enter the room of the call in progress, or enter it again on a new
+    /// connection.
+    fn join_room(&self) {
+        if let Some(c) = &self.call {
+            self.anon.send(ClientMsg::JoinRoom {
+                room: c.room,
+                member: calls::member(&c.id, &self.id.public),
+                seat: c.seat,
+            });
+        }
     }
 
     fn start_audio(&self, mic: bool) -> (Option<AudioEngine>, Option<String>) {
@@ -1811,7 +1826,7 @@ impl Engine {
 
     fn leave_call(&mut self) {
         let Some(c) = self.call.take() else { return };
-        self.net.send(ClientMsg::LeaveRoom);
+        self.anon.send(ClientMsg::LeaveRoom);
         self.media.reset();
         if self.notes.playing.take().is_some() {
             self.emit(Event::Playing(None));
@@ -1819,7 +1834,7 @@ impl Engine {
         drop(c.audio);
         match c.conv {
             ConvId::Direct(peer) if !c.peer_seen => {
-                self.send_direct(peer, DirectContent::CallCancel { room: c.room }, None)
+                self.send_direct(peer, DirectContent::CallCancel { call: c.id }, None)
             }
             ConvId::Group(g) => {
                 for m in c.allowed.iter().copied() {
@@ -1845,15 +1860,13 @@ impl Engine {
     /// The relay told us who is in the room. Only peers we allow (the contact,
     /// or current group members) ever receive our media key: a malicious relay
     /// cannot add an eavesdropper.
-    fn room_peers(&mut self, room: RoomId, peers: Vec<IdentityKey>) {
+    fn room_peers(&mut self, room: RoomId, peers: Vec<MemberId>) {
         let me = self.me();
         let Some(c) = self.call.as_mut().filter(|c| c.room == room) else {
             return;
         };
-        let now_in: BTreeSet<IdentityKey> = peers
-            .into_iter()
-            .filter(|p| *p != me && c.allowed.contains(p))
-            .collect();
+        let here = |id: &IdentityKey| peers.iter().any(|m| calls::is_member(&c.id, m, id));
+        let now_in: BTreeSet<IdentityKey> = c.allowed.iter().copied().filter(here).collect();
         if now_in == c.in_room {
             return;
         }
@@ -1872,13 +1885,13 @@ impl Engine {
         // rotate our key on every membership change: leavers can't listen to the
         // future, joiners can't decrypt the past
         c.epoch = c.epoch.wrapping_add(1);
-        let (epoch, key) = (c.epoch, random::<32>());
+        let (call, epoch, key) = (c.id, c.epoch, random::<32>());
         self.media.set_sender(
             MediaSender::new(&me, epoch, &key),
             Some(Duration::from_millis(150)),
         );
         for p in now_in {
-            self.send_direct(p, DirectContent::CallKey { room, epoch, key }, None);
+            self.send_direct(p, DirectContent::CallKey { call, epoch, key }, None);
         }
         if direct_ended {
             self.emit(Event::Notice("Call ended.".into()));
@@ -2067,7 +2080,7 @@ impl Engine {
                 self.member_left(&group, &from);
                 if admin {
                     self.broadcast_group_state(&group, &[]);
-                    self.follow_voice_room(group);
+                    self.follow_group_call(group);
                 }
                 self.emit_group(&group);
             }
@@ -2076,7 +2089,7 @@ impl Engine {
                 self.dirty = true;
                 self.retry_pending_group();
             }
-            DirectContent::CallInvite { room } => {
+            DirectContent::CallInvite { call } => {
                 let known = self.st.contacts.get(&from).is_some_and(|c| c.accepted);
                 if !known {
                     return; // only accepted contacts may ring us
@@ -2084,30 +2097,30 @@ impl Engine {
                 if now_millis().saturating_sub(ts) > RING_TIMEOUT.as_millis() as u64 {
                     return; // stale invite delivered after being offline
                 }
-                self.ringing.insert(room, (from, Instant::now()));
-                self.emit(Event::IncomingCall { room, from });
+                self.ringing.insert(call, (from, Instant::now()));
+                self.emit(Event::IncomingCall { call, from });
             }
-            DirectContent::CallCancel { room } => {
-                if self.ringing.get(&room).is_some_and(|(f, _)| *f == from) {
-                    self.ringing.remove(&room);
-                    self.emit(Event::IncomingCallCancelled { room });
+            DirectContent::CallCancel { call } => {
+                if self.ringing.get(&call).is_some_and(|(f, _)| *f == from) {
+                    self.ringing.remove(&call);
+                    self.emit(Event::IncomingCallCancelled { call });
                 }
             }
-            DirectContent::CallDecline { room } => {
+            DirectContent::CallDecline { call } => {
                 if self
                     .call
                     .as_ref()
-                    .is_some_and(|c| c.room == room && c.conv == ConvId::Direct(from))
+                    .is_some_and(|c| c.id == call && c.conv == ConvId::Direct(from))
                 {
                     self.emit(Event::Notice("Call declined.".into()));
                     self.leave_call();
                 }
             }
-            DirectContent::CallKey { room, epoch, key } => {
+            DirectContent::CallKey { call, epoch, key } => {
                 let Some(c) = self
                     .call
                     .as_mut()
-                    .filter(|c| c.room == room && c.allowed.contains(&from))
+                    .filter(|c| c.id == call && c.allowed.contains(&from))
                 else {
                     return;
                 };
@@ -2216,7 +2229,7 @@ impl Engine {
                 let rekeyed = state.secret != gr.state.secret;
                 gr.update(state);
                 if rekeyed {
-                    self.follow_voice_room(g);
+                    self.follow_group_call(g);
                 }
                 for r in &removed {
                     self.member_left(&g, r);
@@ -2538,6 +2551,18 @@ mod tests {
             std::mem::take(&mut self.e.dirty)
         }
 
+        /// The names `ids` go by in the call in progress.
+        fn names(&self, ids: &[IdentityKey]) -> Vec<MemberId> {
+            let call = self.e.call.as_ref().unwrap().id;
+            ids.iter().map(|id| calls::member(&call, id)).collect()
+        }
+
+        /// The relay says who is in the room of the call in progress.
+        fn in_room(&mut self, ids: &[IdentityKey]) {
+            let (room, names) = (self.e.call.as_ref().unwrap().room, self.names(ids));
+            self.e.room_peers(room, names);
+        }
+
         /// In [`group`], as its admin if `ours`.
         fn join_group(&mut self, ours: bool) -> GroupId {
             let mut state = group(self);
@@ -2602,12 +2627,12 @@ mod tests {
     #[tokio::test]
     async fn signals_too_old_to_matter_are_dropped_and_messages_kept() {
         let mut b = Bench::new("stale");
-        let room = [1; 16];
+        let call = [1; 32];
         for ephemeral in [true, false] {
             b.e.enqueue(vec![PEER], vec![1], None, ephemeral);
         }
-        b.e.send_direct(PEER, DirectContent::CallInvite { room }, None);
-        b.e.send_direct(*OTHER, DirectContent::CallInvite { room }, None);
+        b.e.send_direct(PEER, DirectContent::CallInvite { call }, None);
+        b.e.send_direct(*OTHER, DirectContent::CallInvite { call }, None);
         let name = "me".into();
         b.e.send_direct(*OTHER, DirectContent::Profile { name }, None);
         b.e.st.outbox.iter_mut().for_each(|o| o.created = 1000);
@@ -2627,28 +2652,26 @@ mod tests {
     async fn a_call_nobody_answers_ends() {
         let mut b = Bench::new("no-answer");
         let long_ago = Instant::now().checked_sub(RING_TIMEOUT).unwrap();
-        let room = [1; 16];
+        let call = [1; 32];
         b.e.ensure_contact(PEER, true);
-        b.e.direct(PEER, now_millis(), DirectContent::CallInvite { room });
+        b.e.direct(PEER, now_millis(), DirectContent::CallInvite { call });
         b.e.command(Command::StartCall(PEER));
         b.told();
         b.e.maintenance(now_millis());
         assert!(b.told().is_empty(), "they still ring");
-        b.e.ringing.get_mut(&room).unwrap().1 = long_ago;
+        b.e.ringing.get_mut(&call).unwrap().1 = long_ago;
         b.e.call.as_mut().unwrap().started = long_ago;
         b.e.maintenance(now_millis());
         let told = b.told();
         assert!(noticed(&told, "No answer."));
         let cancelled =
-            |e: &Event| matches!(e, Event::IncomingCallCancelled { room: r } if *r == room);
+            |e: &Event| matches!(e, Event::IncomingCallCancelled { call: c } if *c == call);
         assert!(told.iter().any(cancelled));
         assert!(b.e.call.is_none() && b.e.ringing.is_empty());
 
         b.e.command(Command::StartCall(PEER));
-        let call = b.e.call.as_mut().unwrap();
-        call.started = long_ago;
-        let room = call.room;
-        b.e.room_peers(room, vec![PEER]);
+        b.e.call.as_mut().unwrap().started = long_ago;
+        b.in_room(&[PEER]);
         b.e.maintenance(now_millis());
         assert!(b.e.call.is_some(), "answered");
     }
@@ -3048,9 +3071,8 @@ mod tests {
         assert_eq!(presence(&mut b), [true]);
         b.e.command(Command::JoinVoice(g));
         assert_eq!(presence(&mut b), [false; 0], "already there");
-        let room = b.e.call.as_ref().unwrap().room;
-        b.e.room_peers(room, vec![PEER]);
-        b.e.room_peers(room, vec![]);
+        b.in_room(&[PEER]);
+        b.in_room(&[]);
         assert!(b.e.call.is_some(), "alone, but still there");
         b.waiting(PEER);
         b.e.command(Command::LeaveCall);
@@ -3067,7 +3089,6 @@ mod tests {
         let mut b = Bench::new("media-keys");
         let me = b.e.me();
         b.e.command(Command::StartCall(PEER));
-        let room = b.e.call.as_ref().unwrap().room;
         b.waiting(PEER);
         let keys = |b: &mut Bench| -> Vec<u32> {
             b.waiting(PEER)
@@ -3078,20 +3099,62 @@ mod tests {
                 })
                 .collect()
         };
-        b.e.room_peers([0; 16], vec![PEER]);
-        b.e.room_peers(room, vec![me, *OTHER]);
+        let names = b.names(&[PEER]);
+        b.e.room_peers([0; 16], names);
+        let room = b.e.call.as_ref().unwrap().room;
+        b.e.room_peers(room, vec![PEER]);
+        b.in_room(&[me, *OTHER]);
         assert_eq!(b.e.call.as_ref().unwrap().phase, CallPhase::Outgoing);
         assert!(b.waiting(*OTHER).is_empty(), "added by the relay");
-        b.e.room_peers(room, vec![me, PEER]);
+        b.in_room(&[me, PEER]);
         assert_eq!(keys(&mut b), [2]);
         assert_eq!(b.e.call.as_ref().unwrap().phase, CallPhase::Active);
-        b.e.room_peers(room, vec![PEER]);
+        b.in_room(&[PEER, PEER]);
         assert_eq!(keys(&mut b), [0; 0], "nobody new");
         b.told();
-        b.e.room_peers(room, vec![]);
+        b.in_room(&[]);
         assert!(noticed(&b.told(), "Call ended."));
         assert!(b.e.call.is_none());
         assert!(b.waiting(PEER).is_empty(), "nothing to cancel");
+    }
+
+    #[tokio::test]
+    async fn a_call_stays_in_its_room_across_connections() {
+        let mut b = Bench::new("rejoin");
+        let me = b.e.me();
+        b.e.anon_event(connected());
+        assert!(b.sent().await.is_empty(), "no call");
+        b.e.command(Command::StartCall(PEER));
+        let c = b.e.call.as_ref().unwrap();
+        let (id, room, seat) = (c.id, c.room, c.seat);
+        for _ in 0..2 {
+            let joined: Vec<_> = b.sent().await;
+            let joined = joined.iter().find_map(|m| match m {
+                ClientMsg::JoinRoom { room, member, seat } => Some((*room, *member, *seat)),
+                _ => None,
+            });
+            let (r, member, s) = joined.expect("not joined");
+            assert_eq!((r, s), (room, seat));
+            assert!(calls::is_member(&id, &member, &me));
+            assert_ne!(room[..], id[..16], "the relay must not learn the id");
+            b.e.anon_event(offline());
+            b.e.anon_event(connected());
+        }
+        while b.out.try_recv().is_ok_and(|m| {
+            let of_a_call = matches!(m, ClientMsg::JoinRoom { .. } | ClientMsg::LeaveRoom);
+            assert!(!of_a_call, "signed in");
+            true
+        }) {}
+    }
+
+    #[tokio::test]
+    async fn each_group_has_its_calls_which_change_with_its_secret() {
+        let g = group(&Bench::new("group-call"));
+        let call = group_call(&g);
+        assert_eq!(call, group_call(&g.clone()));
+        let (id, secret) = (random(), random());
+        assert_ne!(call, group_call(&GroupState { id, ..g.clone() }));
+        assert_ne!(call, group_call(&GroupState { secret, ..g }));
     }
 
     #[tokio::test]
@@ -3103,7 +3166,7 @@ mod tests {
         use DirectContent::{CallCancel, CallInvite};
         assert!(matches!(
             sent[..],
-            [CallInvite { room: a }, CallCancel { room: b }] if a == b
+            [CallInvite { call: a }, CallCancel { call: b }] if a == b
         ));
     }
 
@@ -3111,32 +3174,32 @@ mod tests {
     async fn a_media_key_counts_only_from_who_we_call() {
         let mut b = Bench::new("call-key");
         b.e.command(Command::StartCall(PEER));
-        let room = b.e.call.as_ref().unwrap().room;
+        let call = b.e.call.as_ref().unwrap().id;
         b.told();
-        let key = |room, epoch| DirectContent::CallKey {
-            room,
+        let key = |call, epoch| DirectContent::CallKey {
+            call,
             epoch,
             key: [1; 32],
         };
-        b.e.direct(*OTHER, 0, key(room, 1));
-        b.e.direct(PEER, 0, key([0; 16], 1));
+        b.e.direct(*OTHER, 0, key(call, 1));
+        b.e.direct(PEER, 0, key([0; 32], 1));
         assert!(b.told().is_empty());
-        b.e.direct(PEER, 0, key(room, 1));
+        b.e.direct(PEER, 0, key(call, 1));
         let told = b.told();
         assert!(matches!(
             &told[..],
             [Event::Call(Some(c))]
                 if c.phase == CallPhase::Active && c.participants == [PEER]
         ));
-        b.e.direct(PEER, 0, key(room, 2));
+        b.e.direct(PEER, 0, key(call, 2));
         assert!(b.told().is_empty(), "they are shown already");
     }
 
     #[tokio::test]
     async fn only_a_contact_rings_and_only_they_stop_it() {
         let mut b = Bench::new("ring");
-        let room = [1; 16];
-        let invite = || DirectContent::CallInvite { room };
+        let call = [1; 32];
+        let invite = || DirectContent::CallInvite { call };
         let now = now_millis();
         b.e.direct(PEER, now, invite());
         b.receive_text(PEER);
@@ -3147,17 +3210,17 @@ mod tests {
         b.e.direct(PEER, stale, invite());
         assert!(b.e.ringing.is_empty(), "too late");
         b.e.direct(PEER, now, invite());
-        assert!(b.e.ringing.contains_key(&room));
-        b.e.direct(*OTHER, now, DirectContent::CallCancel { room });
-        assert!(b.e.ringing.contains_key(&room));
-        b.e.direct(PEER, now, DirectContent::CallCancel { room });
+        assert!(b.e.ringing.contains_key(&call));
+        b.e.direct(*OTHER, now, DirectContent::CallCancel { call });
+        assert!(b.e.ringing.contains_key(&call));
+        b.e.direct(PEER, now, DirectContent::CallCancel { call });
         assert!(b.e.ringing.is_empty());
         b.e.direct(PEER, now, invite());
-        b.e.command(Command::DeclineCall(room));
+        b.e.command(Command::DeclineCall(call));
         let sent = b.waiting(PEER);
-        assert!(matches!(sent[..], [DirectContent::CallDecline { room: r }] if r == room));
+        assert!(matches!(sent[..], [DirectContent::CallDecline { call: c }] if c == call));
         b.e.direct(PEER, now, invite());
-        b.e.command(Command::AcceptCall(room));
+        b.e.command(Command::AcceptCall(call));
         assert_eq!(b.e.call.as_ref().unwrap().phase, CallPhase::Active);
     }
 
@@ -3165,12 +3228,12 @@ mod tests {
     async fn only_who_we_call_declines_that_call() {
         let mut b = Bench::new("decline");
         b.e.command(Command::StartCall(PEER));
-        let room = b.e.call.as_ref().unwrap().room;
-        b.e.direct(*OTHER, 0, DirectContent::CallDecline { room });
-        b.e.direct(PEER, 0, DirectContent::CallDecline { room: [0; 16] });
+        let call = b.e.call.as_ref().unwrap().id;
+        b.e.direct(*OTHER, 0, DirectContent::CallDecline { call });
+        b.e.direct(PEER, 0, DirectContent::CallDecline { call: [0; 32] });
         assert!(b.e.call.is_some());
         b.told();
-        b.e.direct(PEER, 0, DirectContent::CallDecline { room });
+        b.e.direct(PEER, 0, DirectContent::CallDecline { call });
         assert!(noticed(&b.told(), "Call declined."));
         assert!(b.e.call.is_none());
     }

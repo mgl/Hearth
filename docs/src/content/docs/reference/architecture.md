@@ -74,12 +74,12 @@ one receives `Replaced`.
 
 Each client also keeps a second, **anonymous** connection: its first frame is
 `Anonymous`, with no identity. The client sends every message over it, and
-fetches prekey bundles and uploads and downloads files through it, so the
-relay cannot tie a `Send` or a file to an identity. `Send`, `FetchBundle`,
-`GetTokenKey` and the `Blob` messages are refused on a signed-in connection,
-and anything but those and `Ping` on an anonymous one (`BadRequest`):
-receiving, publishing prekeys, getting upload tokens and calls go over the
-signed-in connection.
+fetches prekey bundles, uploads and downloads files and makes calls through
+it, so the relay cannot tie any of them to an identity. `Send`,
+`FetchBundle`, `GetTokenKey`, the `Blob` messages and those of calls are
+refused on a signed-in connection, and anything but those and `Ping` on an
+anonymous one (`BadRequest`): receiving, publishing prekeys and getting
+upload tokens go over the signed-in connection.
 
 ### Messages
 
@@ -129,14 +129,20 @@ most); both platforms keep recent ones in memory.
 
 ### Calls
 
-A call is a room with a random, unguessable 16-byte id chosen by the
-clients, and at most 32 members.
+A call has a 32-byte id that only those invited know: random for a call
+between two contacts, derived from the group's secret for a group. On the
+relay it is a room of at most 32 members, whose id is a hash of the call's.
 
+- A member enters under a name made for that call: a nonce, and a hash of the
+  call's id, the nonce and its identity. The others find who it is by trying
+  the identities they expect; the relay, which does not know the call's id,
+  cannot. A random `seat`, which the relay keeps to itself, lets a client that
+  lost its connection take its place back.
 - Each participant draws a random AES-256-GCM media key per epoch and sends
   it end to end to the others. A new epoch starts when members join or
   leave.
-- One datagram is `ver | epoch | sender_tag | counter | ciphertext`. Every
-  header field is authenticated as associated data, and a sliding window
+- One datagram is `ver | epoch | sender_tag | counter | ciphertext`. The tag is
+  derived from the media key, and changes with it. Every header field is authenticated as associated data, and a sliding window
   rejects replays.
 - The relay works as an SFU that never decodes: it forwards each datagram to
   the other members verbatim, behind a 4-byte timestamp of its own, which

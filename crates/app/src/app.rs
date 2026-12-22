@@ -278,7 +278,7 @@ pub struct HearthApp {
     call: Option<CallView>,
     /// Link quality of the call in progress, once it has been measured.
     quality: Option<CallQuality>,
-    incoming: Vec<(RoomId, IdentityKey)>,
+    incoming: Vec<(CallId, IdentityKey)>,
     levels: HashMap<Option<IdentityKey>, f32>,
     files: HashMap<MsgId, FileSlot>,
     /// Files to save as soon as they arrive.
@@ -871,12 +871,12 @@ impl HearthApp {
                     self.list.remeasure_items(ix..ix + 1);
                 }
             }
-            Event::IncomingCall { room, from } => {
-                if !self.incoming.iter().any(|(r, _)| *r == room) {
-                    self.incoming.push((room, from));
+            Event::IncomingCall { call, from } => {
+                if !self.incoming.iter().any(|(c, _)| *c == call) {
+                    self.incoming.push((call, from));
                 }
             }
-            Event::IncomingCallCancelled { room } => self.incoming.retain(|(r, _)| *r != room),
+            Event::IncomingCallCancelled { call } => self.incoming.retain(|(c, _)| *c != call),
             Event::CallQuality(q) => self.quality = Some(q),
             Event::Call(c) => {
                 if c.is_none() {
@@ -3066,7 +3066,7 @@ impl HearthApp {
     }
 
     fn render_incoming(&mut self, p: Pal, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        let (room, from) = *self.incoming.last()?;
+        let (call, from) = *self.incoming.last()?;
         let name = self.name_of(&from);
         Some(
             h_flex()
@@ -3112,8 +3112,8 @@ impl HearthApp {
                                 .danger()
                                 .tooltip("Decline")
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.client.send(Command::DeclineCall(room));
-                                    this.incoming.retain(|(r, _)| *r != room);
+                                    this.client.send(Command::DeclineCall(call));
+                                    this.incoming.retain(|(c, _)| *c != call);
                                     cx.notify();
                                 })),
                         )
@@ -3123,8 +3123,8 @@ impl HearthApp {
                                 .success()
                                 .tooltip("Answer")
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.client.send(Command::AcceptCall(room));
-                                    this.incoming.retain(|(r, _)| *r != room);
+                                    this.client.send(Command::AcceptCall(call));
+                                    this.incoming.retain(|(c, _)| *c != call);
                                     cx.notify();
                                 })),
                         ),

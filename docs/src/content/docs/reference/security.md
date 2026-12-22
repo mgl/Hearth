@@ -79,8 +79,8 @@ above, so the relay never sees their headers:
   member find the group without trying each key; the relay cannot link two
   envelopes of the same group by it.
   When a member leaves or is removed, the administrator draws a new group
-  secret, which the member who left does not get: it can open neither the
-  group's later envelopes nor find its new voice room. Members keep the last
+  secret, which the member who left does not get: it can neither open the
+  group's later envelopes nor find its calls. Members keep the last
   two secrets to open envelopes sent before they heard of the change.
 - Both look like random bytes: the relay cannot tell a direct message from a
   group message, except by the number of recipients.
@@ -89,8 +89,8 @@ above, so the relay never sees their headers:
   sizes, times and ciphertext.
 - Clients send over a second, **anonymous connection**, which carries no
   identity: the relay learns recipients, not the sender. They also fetch
-  prekey bundles (who is about to write to whom) and upload and download
-  files over it. Both connections come from the same address, so a relay that records
+  prekey bundles (who is about to write to whom), upload and download files
+  and make calls over it. Both connections come from the same address, so a relay that records
   addresses and times can still guess that they belong together; sending
   through a different network path (Tor, a VPN) would prevent that.
 
@@ -104,7 +104,8 @@ What the relay can still see:
 | Which identity sends a message | No: it comes over an anonymous connection |
 | Who fetches whose prekey bundle, who downloads a blob | No: anonymous connection |
 | Recipients, sizes (padded) and times of messages | **Yes** |
-| Who shares a voice room | **Yes**, but not which group or contact it belongs to |
+| Who is in a call | No: anonymous connections, under names made for that call |
+| That a call takes place, how many are in it, when each one talks | **Yes** |
 | Who uploads a blob | No: anonymous connection, paid with [tokens](#upload-tokens) |
 | Size of a blob | **Yes** |
 | IP addresses | **Yes**, like any server: the signed-in and the anonymous connection of a client share one |
@@ -169,11 +170,12 @@ address or per-user message size is ever an attribute.
 ## Known limits
 
 - The relay sees **metadata** while it runs: the recipients, sizes and
-  times of messages, who shares a voice room (without being able to tie it
-  to a group), and the addresses connections come from. A client's
-  anonymous connection, which sends, shares its address with its signed-in
-  one: a relay that correlates addresses and times can guess the sender.
-  See [sealed envelopes](#sealed-envelopes).
+  times of messages, that a call takes place between so many members, and
+  the addresses connections come from. A client's anonymous connection shares
+  its address with its signed-in one: a relay that correlates addresses and
+  times can guess whose it is. It can also guess who is in a call from the
+  messages that members send each other as they enter it: each one's media key
+  goes to the others over the same anonymous connection. See [sealed envelopes](#sealed-envelopes).
 - For files, the relay also sees each blob's **size** (16 bytes more than the
   file per 64 KiB chunk). Anyone who
   learns a blob id can download the ciphertext, but not open it without the
