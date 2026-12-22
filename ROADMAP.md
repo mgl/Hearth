@@ -5,18 +5,23 @@ What comes next, roughly in this order. What is already there is in the
 
 1. **Installers and updates**: a Windows installer, Linux packages, and an
    in-app updater that installs signed releases.
-2. **Detailed performance analysis**: input latency, frame rate, memory, CPU
+2. **What people expect of a chat and call app**. First, strangers: message
+   requests to accept or refuse, blocked IDs, and who may call or add you to
+   a group. Then notifications and a ringtone, replies, reactions, edits and
+   deletions, search, muted and pinned conversations, missed calls, push to
+   talk, a volume for each person, and a profile you can back up and move.
+3. **Detailed performance analysis**: input latency, frame rate, memory, CPU
    and system calls of the desktop app and the browser client, idle, in a
    chat and in a call, tracked in CI; and micro-benchmarks of the hot paths
    (encryption, framing, the jitter buffer), compared with `main` on every
    pull request.
-3. **Video calls and screen sharing**, 1:1 and in groups, end-to-end
+4. **Video calls and screen sharing**, 1:1 and in groups, end-to-end
    encrypted, with hardware encoding and decoding where the platform has it.
-4. **Several relays**, for capacity and availability: messages, prekeys,
+5. **Several relays**, for capacity and availability: messages, prekeys,
    offline queues and voice rooms routed or shared across them, and a Helm
    chart that scales out.
-5. **Several devices per identity**.
-6. **Formal verification** of the design and of the code. For the protocols,
+6. **Several devices per identity**.
+7. **Formal verification** of the design and of the code. For the protocols,
    a model in ProVerif or Tamarin: secrecy and authentication of PQXDH and
    the Double Ratchet, integrity of files and sender keys. For the code,
    [Aeneas](https://github.com/AeneasVerif/aeneas), which translates safe
