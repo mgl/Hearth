@@ -252,6 +252,7 @@ impl MediaShared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hearth_crypto::prims::random;
 
     #[test]
     fn the_encoder_covers_the_worst_known_loss() {
@@ -278,5 +279,105 @@ mod tests {
         m.set_rate_cap(40_000, 12);
         m.reset();
         assert_eq!((m.rate_cap(), loss(&m)), (None, 5));
+    }
+
+    /// A sender, with its identity and the key to receive from it.
+    fn sender(epoch: u32) -> (MediaSender, IdentityKey, [u8; 32]) {
+        let (peer, key) = (random(), random());
+        (MediaSender::new(&peer, epoch, &key), peer, key)
+    }
+
+    #[test]
+    fn received_media_is_counted_and_timed_against_the_relays_clock() {
+        let m = MediaShared::default();
+        let (mut s, peer, key) = sender(1);
+        m.receiver.lock().add_key(peer, 1, &key);
+        let mut packet = Vec::new();
+        let mut datagram = |relay_ms| {
+            s.seal(b"opus", &mut packet);
+            Bytes::from(hearth_proto::media::stamp(relay_ms, &packet))
+        };
+        m.on_datagram(datagram(0));
+        assert_eq!(m.frames_received.load(Ordering::Relaxed), 0, "no call");
+        m.active.store(true, Ordering::Release);
+        assert_eq!(m.one_way_delay(), None);
+        let d = datagram(7000);
+        let len = d.len() as u64;
+        m.on_datagram(d);
+        let first = m.one_way_delay().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        m.on_datagram(datagram(7000));
+        let later = m.one_way_delay().unwrap().wrapping_sub(first);
+        assert!((30..5000).contains(&later), "{later} ms later");
+        m.on_datagram(datagram(17_000));
+        let ahead = first.wrapping_sub(m.one_way_delay().unwrap());
+        assert!((5000..=10_000).contains(&ahead), "stamped 10 s later");
+        assert_eq!(m.bytes_received.load(Ordering::Relaxed), 3 * len);
+        assert_eq!(m.frames_received.load(Ordering::Relaxed), 3);
+        assert_eq!(m.inbox.lock()[0].payload, b"opus");
+        // a delay of zero is a delay
+        m.owd.store(1 << 32, Ordering::Relaxed);
+        assert_eq!(m.one_way_delay(), Some(0));
+    }
+
+    #[test]
+    fn a_new_key_waits_for_the_peers_only_when_one_is_in_use() {
+        let m = MediaShared::default();
+        let epoch = |m: &MediaShared| m.sender.lock().as_ref().map(|s| s.epoch);
+        let delay = std::time::Duration::from_secs(60);
+        m.set_sender(sender(1).0, Some(delay));
+        assert_eq!(epoch(&m), Some(1), "the first key: at once");
+        assert!(m.next_sender.lock().is_none());
+        let t = Instant::now();
+        m.set_sender(sender(2).0, Some(delay));
+        assert_eq!(epoch(&m), Some(1), "the peers may not have the next yet");
+        assert!(m.next_sender.lock().as_ref().unwrap().0 >= t + delay);
+        m.active.store(true, Ordering::Release);
+        m.send_frame(b"opus", 1, &mut Vec::new());
+        assert_eq!(epoch(&m), Some(1), "still too early");
+        m.next_sender.lock().as_mut().unwrap().0 = Instant::now();
+        m.send_frame(b"opus", 1, &mut Vec::new());
+        assert_eq!(epoch(&m), Some(2), "in use from its time on");
+        m.set_sender(sender(4).0, Some(delay));
+        m.set_sender(sender(3).0, None);
+        assert_eq!(epoch(&m), Some(3));
+        assert!(m.next_sender.lock().is_none(), "the pending one is dropped");
+    }
+
+    #[test]
+    fn rebuilt_frames_are_reported_by_means() {
+        let m = MediaShared::default();
+        m.set_recovered(1, 2, 3);
+        let n = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        assert_eq!(
+            (n(&m.frames_fec), n(&m.frames_dred), n(&m.frames_concealed)),
+            (1, 2, 3)
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn frames_past_the_queue_budget_are_refused() {
+        let [(link, _send, _recv), _peer] = crate::net::link::tcp_pair(16);
+        let (net, _out) = Net::fake();
+        net.go_live(link);
+        let net = Arc::new(net);
+        let m = MediaShared::new(net.clone());
+        m.active.store(true, Ordering::Release);
+        m.set_sender(sender(1).0, None);
+        let max_queued = 1000;
+        m.set_tuning(Tuning {
+            max_queued,
+            ..Tuning::default()
+        });
+        let mut scratch = Vec::new();
+        // the session's tasks do not run meanwhile: nothing leaves
+        let sent = (0..100)
+            .filter(|_| m.send_frame(&[0; 80], 1, &mut scratch))
+            .count();
+        assert_eq!(sent, max_queued as usize / scratch.len());
+        assert_eq!(net.path().queued, sent * scratch.len());
+        assert_eq!(m.frames_sent.load(Ordering::Relaxed), sent as u64);
+        assert_eq!(m.frames_refused.load(Ordering::Relaxed), 100 - sent as u64);
     }
 }
