@@ -37,6 +37,11 @@ impl Engine {
         known.map_or_else(|| short(id), |c| c.name.clone())
     }
 
+    /// Whether a message names us.
+    fn mentioned(&self, m: &MessageView) -> bool {
+        !crate::mentions::mentions(&m.body, &self.st.display_name).is_empty()
+    }
+
     /// Tell of a message that just arrived. Of a stranger's, only that they
     /// wrote, once: they choose what they write.
     pub(super) fn alert_message(&mut self, m: &MessageView) {
@@ -47,7 +52,9 @@ impl Engine {
                 _ => return,
             },
             ConvId::Group(g) => match self.st.groups.get(g) {
-                Some(g) if !g.muted && g.accepted => (format!("{name} · {}", g.state.name), false),
+                Some(g) if g.accepted && (!g.muted || self.mentioned(m)) => {
+                    (format!("{name} · {}", g.state.name), false)
+                }
                 _ => return,
             },
         };
@@ -358,17 +365,18 @@ mod tests {
         assert_eq!(b.alerts(), [], "a contact's group is no request");
         let mut key = OwnSenderKey::generate();
         b.e.direct(PEER, 0, DirectContent::SenderKey(key.distribution(g)));
-        for muted in [false, true] {
+        b.e.st.display_name = "Zoe".into();
+        for (muted, body) in [(false, "hello"), (true, "hello"), (true, "hi @zoe")] {
             let conv = ConvId::Group(g);
             b.e.command(Command::MuteConv { conv, muted });
             assert_eq!(b.e.group_view(&g).unwrap().muted, muted);
             let text = GroupContent::Message {
                 channel: "general".into(),
-                message: Message::text(random(), 0, "hello".into()),
+                message: Message::text(random(), 0, body.into()),
             };
             let m = key.encrypt(g, PEER, &encode(&text).unwrap());
             b.e.group_message(m, 0);
-            let told = (!muted).then(|| alert("Ann · Club", "hello"));
+            let told = (!muted || body != "hello").then(|| alert("Ann · Club", body));
             assert_eq!(b.alerts(), Vec::from_iter(told));
         }
     }
