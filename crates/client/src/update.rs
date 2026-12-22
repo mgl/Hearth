@@ -88,7 +88,7 @@ fn public_key(base64: &str) -> Option<[u8; 32]> {
     let mut bytes = Vec::with_capacity(45);
     let mut bits = 0u32;
     for (i, c) in digits.chars().enumerate() {
-        bits = bits << 6 | DIGITS.find(c)? as u32;
+        bits = (bits << 6) + DIGITS.find(c)? as u32;
         if i % 4 > 0 {
             bytes.push((bits >> (6 - 2 * (i % 4))) as u8);
         }
