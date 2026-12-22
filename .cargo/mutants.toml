@@ -32,6 +32,9 @@ exclude_globs = [
     "crates/voice/src/ffi_wasm.rs",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
+    # the relay's entry point: arguments, logging, signals (what it
+    # computes lives in the library: BlobLimits::new, Otel::init)
+    "crates/server/src/main.rs",
 ]
 exclude_re = [
     # the browser's links in net/link.rs, not compiled natively
