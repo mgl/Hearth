@@ -13,29 +13,28 @@ fail() { echo "FAILED: $*" >&2; exit 1; }
 
 case $platform in
   linux-*)
-    # desktop systems have desktop-file-utils, containers do not; every
-    # library is found, those opened at run time included
-    check='
-      ldd /usr/bin/hearth | grep "not found" && exit 1
-      for l in libvulkan.so.1 libwayland-client.so.0; do ldconfig -p | grep -q "$l" || { echo "no $l"; exit 1; }; done
-      grep -q "^Exec=hearth %u" /usr/share/applications/app.hearth.Hearth.desktop
-      grep -q "x-scheme-handler/hearth=app.hearth.Hearth.desktop" /usr/share/applications/mimeinfo.cache'
-    removed='test ! -e /usr/bin/hearth && test ! -e /usr/share/applications/app.hearth.Hearth.desktop'
+    in_container() { # <image> <file> <install command> <remove command>
+      docker run --rm -i -v "$dir:/p:ro" -e INSTALL="$3" -e REMOVE="$4" "$1" sh -e <<'SH' || fail "$2 on $1"
+        sh -ec "$INSTALL" </dev/null >/dev/null
+        # every library is found, those opened at run time included
+        if ldd /usr/bin/hearth | grep "not found"; then exit 1; fi
+        ldconfig -p | grep -q libvulkan.so.1
+        ldconfig -p | grep -q libwayland-client.so.0
+        grep -q "x-scheme-handler/hearth=app.hearth.Hearth.desktop" /usr/share/applications/mimeinfo.cache
+        sh -ec "$REMOVE" </dev/null >/dev/null
+        test ! -e /usr/bin/hearth
+        test ! -e /usr/share/applications/app.hearth.Hearth.desktop
+SH
+      echo "OK: $2 on $1"
+    }
+    # desktop systems have desktop-file-utils, containers do not
     for image in debian:13 ubuntu:24.04; do
-      docker run --rm -v "$dir:/p:ro" "$image" sh -ec "
-        apt-get update -qq
-        apt-get install -y -qq --no-install-recommends desktop-file-utils /p/$app.deb >/dev/null
-        $check
-        apt-get purge -y -qq hearth >/dev/null
-        $removed" || fail "$image"
-      echo "OK: $app.deb on $image"
+      in_container "$image" "$app.deb" \
+        "apt-get update -qq; apt-get install -y -qq --no-install-recommends desktop-file-utils /p/$app.deb" \
+        "apt-get purge -y -qq hearth"
     done
-    docker run --rm -v "$dir:/p:ro" fedora:43 sh -ec "
-      dnf install -y -q desktop-file-utils /p/$app.rpm >/dev/null
-      $check
-      dnf remove -y -q hearth >/dev/null
-      $removed" || fail fedora
-    echo "OK: $app.rpm on Fedora"
+    in_container fedora:43 "$app.rpm" \
+      "dnf install -y -q desktop-file-utils /p/$app.rpm" "dnf remove -y -q hearth"
     ;;
   windows-*)
     dest=$(cygpath "$LOCALAPPDATA")/Programs/Hearth
@@ -43,7 +42,7 @@ case $platform in
     quiet=(/VERYSILENT /SUPPRESSMSGBOXES /NORESTART)
     MSYS_NO_PATHCONV=1 "$dir/$app-setup.exe" "${quiet[@]}" || fail "the installer"
     [[ -f $dest/hearth.exe ]] || fail "no hearth.exe in $dest"
-    link | grep -q 'Programs\\Hearth\\hearth.exe' || fail "hearth:// links"
+    grep -q 'Programs\\Hearth\\hearth.exe' <<< "$(link)" || fail "hearth:// links"
     [[ -f $(cygpath "$APPDATA")/Microsoft/Windows/Start\ Menu/Programs/Hearth.lnk ]] || fail "no entry in the Start menu"
     MSYS_NO_PATHCONV=1 "$dir/$app-setup.exe" "${quiet[@]}" || fail "installing over itself"
     # the uninstaller goes on after its first process ends

@@ -9,8 +9,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Installers: a setup program for Windows, which needs no administrator
-  rights and closes and restarts the app when it updates it, and `.deb` and
-  `.rpm` packages for Linux. They replace the Windows `.zip`. Installing
+  rights and closes the app to update it, and `.deb` and `.rpm` packages for
+  Linux. They replace the Windows `.zip`. Installing
   registers the `hearth://` links, which the app no longer does itself.
 - Relay: its settings go in a TOML file (`--config`), every one of them
   documented by `hearth-server config --default`, and each can be set from

@@ -27,9 +27,9 @@ UninstallDisplayIcon={app}\hearth.exe
 UninstallDisplayName=Hearth
 Compression=lzma2/ultra64
 SolidCompression=yes
-; an update closes the app, and starts it again
+; an update closes the app, and offers to start it at the end
 CloseApplications=yes
-RestartApplications=yes
+RestartApplications=no
 
 [Files]
 Source: "{#App}\hearth.exe"; DestDir: "{app}"; Flags: ignoreversion
