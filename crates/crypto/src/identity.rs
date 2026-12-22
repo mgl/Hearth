@@ -31,7 +31,7 @@ impl Identity {
         Self::from_parts(seed, XKeyPair::generate()).expect("fresh identity")
     }
 
-    fn from_parts(seed: [u8; 32], x: XKeyPair) -> Result<Self> {
+    pub(crate) fn from_parts(seed: [u8; 32], x: XKeyPair) -> Result<Self> {
         let signing = Signer::from_seed(&seed)?;
         let public: IdentityKey = signing.public();
         let x_sig = sig64(&signing, &[X_SIG_CONTEXT, &x.public].concat());
