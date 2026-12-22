@@ -347,10 +347,7 @@ impl Answer {
     async fn skip_body(&self, s: &mut TcpStream) -> Result<()> {
         let len = self.body.filter(|&l| l <= MAX_BODY);
         let len = len.context("proxy: refusal of unknown or excessive length")?;
-        let read = tokio::io::copy(&mut s.take(len), &mut tokio::io::sink()).await?;
-        if read < len {
-            bail!("proxy closed the connection while signing in");
-        }
+        tokio::io::copy(&mut s.take(len), &mut tokio::io::sink()).await?;
         Ok(())
     }
 }

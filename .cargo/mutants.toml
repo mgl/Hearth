@@ -99,8 +99,8 @@ exclude_re = [
     "replace > with >= in Engine::(maintenance|direct)",
     # saves are asynchronous in the browser only
     "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
-    # signing in as the Windows user, not compiled elsewhere
-    "delete match arm (Login|\\(Signer)::Session.* in (Proxy|Method)::",
+    # called by the fuzz target only
+    "replace fuzz_answer with",
     # updates: the addresses of the real releases, looked up only by a build
     # that has the key, and what replaces the app on Windows and macOS (the
     # latter is tested there)
