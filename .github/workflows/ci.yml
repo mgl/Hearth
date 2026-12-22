@@ -76,7 +76,6 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         include:
-          - { os: ubuntu-latest, platform: linux-x86_64 }
           - { os: macos-latest, platform: macos-arm64 }
           - { os: windows-latest, platform: windows-x86_64 }
     runs-on: ${{ matrix.os }}
@@ -102,9 +101,8 @@ jobs:
           --features hearth-server/otel -- --skip voice_over_weak_networks
       # the release's packages, installed then removed as a user would
       - name: Packages
+        if: runner.os != 'Linux'
         run: |
-          [[ $RUNNER_OS != Linux ]] || go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
-          export PATH="$PATH:$HOME/go/bin"
           BIN=target/ci scripts/ci-run.sh scripts/package-desktop.sh 0.0.1 "${{ matrix.platform }}" target/packages
           scripts/ci-run.sh scripts/package-smoke.sh 0.0.1 "${{ matrix.platform }}" target/packages
       # benchmarks: on one reference platform, compared run to run
@@ -128,6 +126,29 @@ jobs:
           name: perf-native
           path: target/perf/
           if-no-files-found: ignore
+
+  # apart from the tests: built as the release is, on the oldest system the
+  # packages are for (its glibc is the oldest they run with)
+  linux-packages:
+    name: Linux packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+        with:
+          cache-key: linux-packages
+      - name: Build
+        run: >-
+          scripts/ci-run.sh cargo build --profile ci --locked
+          -p hearth-app -p hearth-server -p hearth-web --features hearth-server/otel
+      - name: Package
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          export PATH="$PATH:$HOME/go/bin"
+          BIN=target/ci scripts/ci-run.sh scripts/package-desktop.sh 0.0.1 linux-x86_64 target/packages
+      - name: Install and remove (Debian, Ubuntu, Fedora)
+        run: scripts/ci-run.sh scripts/package-smoke.sh 0.0.1 linux-x86_64 target/packages
 
   coverage:
     name: Coverage

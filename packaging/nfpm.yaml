@@ -27,7 +27,8 @@ contents:
     dst: /usr/share/icons/hicolor/1024x1024/apps/app.hearth.Hearth.png
   - src: LICENSE
     dst: /usr/share/doc/hearth/copyright
-# the last two of each are opened at run time; glibc is the build machine's
+# the last two of each are opened at run time; glibc is that of the release's
+# build machine
 overrides:
   deb:
     depends:
