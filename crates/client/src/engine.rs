@@ -2232,6 +2232,7 @@ mod tests {
     struct Bench {
         e: Engine,
         anon_out: mpsc::UnboundedReceiver<ClientMsg>,
+        events: async_channel::Receiver<Event>,
         dir: std::path::PathBuf,
     }
 
@@ -2245,11 +2246,14 @@ mod tests {
             let (anon, anon_out) = Net::fake();
             let (net, anon) = (Arc::new(net), Arc::new(anon));
             let media = MediaShared::new(net.clone());
-            let (events, _) = async_channel::unbounded();
+            let (events_tx, events) = async_channel::unbounded();
             let (internal, _) = mpsc::unbounded_channel();
             Self {
-                e: Engine::new(st, storage, id, net, anon, media, events, internal, false),
+                e: Engine::new(
+                    st, storage, id, net, anon, media, events_tx, internal, false,
+                ),
                 anon_out,
+                events,
                 dir,
             }
         }
@@ -2280,6 +2284,41 @@ mod tests {
         NetEvent::Offline {
             retry_in_ms: 0,
             reason: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_voice_message_plays_once_downloaded_unless_stopped() {
+        let mut b = Bench::new("voice");
+        let (conv, id, blob) = (ConvId::Direct(PEER), MsgId::default(), [1; 16]);
+        let file = FileRef {
+            blob,
+            key: [1; 32],
+            size: 1,
+            name: String::new(),
+            mime: String::new(),
+            dims: None,
+            duration_ms: Some(1),
+        };
+        b.e.st.files.insert(id, file);
+        for stopped in [true, false] {
+            b.e.files = MemoryCache::default();
+            b.e.command(Command::PlayVoice { conv, id });
+            if stopped {
+                b.e.command(Command::StopVoice);
+            }
+            b.e.internal(Internal::Fetched {
+                conv,
+                id,
+                blob,
+                result: Ok(vec![0]),
+                from_disk: true,
+            });
+            let events: Vec<_> = std::iter::from_fn(|| b.events.try_recv().ok()).collect();
+            assert!(events.iter().any(|e| matches!(e, Event::File { .. })));
+            // playing fails here, without sound devices
+            let played = events.iter().any(|e| matches!(e, Event::Error(_)));
+            assert_eq!(played, !stopped, "{events:?}");
         }
     }
 
