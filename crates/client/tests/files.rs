@@ -196,6 +196,7 @@ async fn files_end_to_end() {
         name: "../reports/q3.pdf".into(),
         data: doc.clone(),
         caption: "the report".into(),
+        reply: None,
     });
     let mine = wait(&a, "own message", |e| match e {
         Event::Message(m) if m.outgoing && m.attachment.is_some() => Some(m.clone()),
@@ -226,6 +227,7 @@ async fn files_end_to_end() {
         name: "dot.png".into(),
         data: image.clone(),
         caption: String::new(),
+        reply: None,
     });
     let m = attachment(&a, "dot.png").await;
     let att = m.attachment.clone().unwrap();
@@ -258,6 +260,7 @@ async fn files_end_to_end() {
         name: "video.bin".into(),
         data: big.clone(),
         caption: "for the team".into(),
+        reply: None,
     });
     let mb = attachment(&b, "video.bin").await;
     let mc = attachment(&c, "video.bin").await;
@@ -305,6 +308,7 @@ async fn files_end_to_end() {
         name: "huge".into(),
         data: vec![0; MAX_FILE as usize + 1],
         caption: String::new(),
+        reply: None,
     });
     wait(&a, "size error", |e| match e {
         Event::Error(s) if s.contains("limited") => Some(()),

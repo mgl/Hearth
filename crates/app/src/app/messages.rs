@@ -1,0 +1,505 @@
+//! Messages of the open conversation, and what is done with one: answer it,
+//! react to it, edit it, delete it.
+
+use super::*;
+use gpui::Anchor;
+use gpui_component::{Selectable as _, popover::Popover};
+
+/// Reactions offered, six in a row.
+const REACTIONS: [&str; 12] = [
+    "👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "🔥", "👀", "✅", "👎", "😡",
+];
+
+/// What the composer is for, other than a new message.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Composing {
+    Reply(MsgId),
+    Edit(MsgId),
+}
+
+/// Take what the font lacks from the emoji font.
+pub(super) fn with_emojis<E: Styled>(mut e: E) -> E {
+    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+    {
+        let fonts = vec![crate::assets::EMOJI_FONT.to_string()];
+        e.text_style().font_fallbacks = Some(gpui::FontFallbacks::from_fonts(fonts));
+    }
+    e
+}
+
+/// An emoji, in color even if the font has one in black and white.
+fn emoji(text: &str) -> Div {
+    let e = div().child(text.to_string());
+    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+    let e = e.font_family(crate::assets::EMOJI_FONT);
+    e
+}
+
+/// The first line of a message, or the name of its file.
+fn excerpt(m: &MessageView) -> String {
+    match (&m.attachment, m.body.lines().next()) {
+        (_, Some(line)) => line.chars().take(200).collect(),
+        (Some(a), None) if a.is_voice() => "Voice message".into(),
+        (Some(a), None) => a.name.clone(),
+        (None, None) => String::new(),
+    }
+}
+
+impl HearthApp {
+    pub(super) fn update_message(
+        &mut self,
+        conv: ConvId,
+        id: MsgId,
+        change: impl Fn(&mut MessageView),
+    ) {
+        for messages in self
+            .history
+            .get_mut(&conv)
+            .into_iter()
+            .chain([&mut self.visible])
+        {
+            if let Some(m) = messages.iter_mut().rev().find(|m| m.id == id) {
+                change(m);
+            }
+        }
+        self.remeasure(id);
+    }
+
+    pub(super) fn remove_message(
+        &mut self,
+        conv: ConvId,
+        id: MsgId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(h) = self.history.get_mut(&conv) {
+            h.retain(|m| m.id != id);
+        }
+        self.files.remove(&id);
+        if let Some(ix) = self.visible.iter().rposition(|m| m.id == id) {
+            self.visible.remove(ix);
+            self.list.splice(ix..ix + 1, 0);
+            // the next one may now have to name its author
+            if ix < self.visible.len() {
+                self.list.remeasure_items(ix..ix + 1);
+            }
+        }
+        if [Composing::Reply(id), Composing::Edit(id)]
+            .map(Some)
+            .contains(&self.composing)
+        {
+            self.stop_composing(window, cx);
+        }
+    }
+
+    fn find(&self, id: MsgId) -> Option<&MessageView> {
+        self.visible.iter().rev().find(|m| m.id == id)
+    }
+
+    pub(super) fn reply_to(&mut self) -> Option<MsgId> {
+        match self
+            .composing
+            .take_if(|c| matches!(c, Composing::Reply(_)))?
+        {
+            Composing::Reply(id) | Composing::Edit(id) => Some(id),
+        }
+    }
+
+    pub(super) fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(conv) = self.current else { return };
+        let text = self.composer.read(cx).value();
+        let body = text.trim().to_string();
+        let captioned = match self.composing {
+            Some(Composing::Edit(id)) => self.find(id).is_some_and(|m| m.attachment.is_some()),
+            _ => false,
+        };
+        if body.is_empty() && !captioned {
+            return;
+        }
+        if body.chars().count() > MAX_MESSAGE_CHARS {
+            window.push_notification(
+                Notification::warning(format!(
+                    "Message too long (at most {MAX_MESSAGE_CHARS} characters)."
+                )),
+                cx,
+            );
+            return;
+        }
+        if let Some(Composing::Edit(id)) = self.composing {
+            self.client.send(Command::EditMessage { conv, id, body });
+            self.stop_composing(window, cx);
+            return;
+        }
+        let reply = self.reply_to();
+        self.client.send(Command::SendText {
+            conv,
+            channel: self.channel.clone(),
+            body,
+            reply,
+        });
+        // they now wait for an answer
+        crate::notify::ask();
+        self.composer
+            .update(cx, |s, cx| s.set_value("", window, cx));
+    }
+
+    /// Keep what is being written here for when we come back, and take up
+    /// what was left in the conversation about to open.
+    pub(super) fn switch_draft(
+        &mut self,
+        (conv, channel): (Option<ConvId>, &Option<String>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current == conv && self.channel == *channel {
+            return;
+        }
+        self.stop_composing(window, cx);
+        self.keep_draft(cx);
+        let draft = conv.and_then(|c| self.drafts.remove(&(c, channel.clone())));
+        self.fill(draft.unwrap_or_default(), window, cx);
+    }
+
+    /// Put a text in the composer, and the cursor after it.
+    fn fill(&mut self, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.insert(text, window, cx);
+        });
+    }
+
+    fn keep_draft(&mut self, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value();
+        if let Some(conv) = self.current.filter(|_| !text.trim().is_empty()) {
+            self.drafts.insert((conv, self.channel.clone()), text);
+        }
+    }
+
+    /// Answer or edit a message in the composer.
+    fn compose(&mut self, what: Composing, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_composing(window, cx);
+        if let Composing::Edit(id) = what {
+            let Some(body) = self.find(id).map(|m| m.body.clone()) else {
+                return;
+            };
+            self.keep_draft(cx);
+            self.fill(body.into(), window, cx);
+        }
+        self.composing = Some(what);
+        self.composer.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Back to a new message, as it was before editing another.
+    pub(super) fn stop_composing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Composing::Edit(_)) = self.composing.take()
+            && let Some(conv) = self.current
+        {
+            let draft = self.drafts.remove(&(conv, self.channel.clone()));
+            self.fill(draft.unwrap_or_default(), window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Edit our last message, when nothing is being written. Whether it is.
+    pub(super) fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.composing.is_some() || !self.composer.read(cx).value().is_empty() {
+            return false;
+        }
+        let editable = |m: &&MessageView| m.outgoing && !m.body.is_empty();
+        let Some(id) = self.visible.iter().rev().find(editable).map(|m| m.id) else {
+            return false;
+        };
+        self.compose(Composing::Edit(id), window, cx);
+        true
+    }
+
+    fn react(&mut self, m: &MessageView, emoji: &str) {
+        let ours = |(e, who): &(String, Vec<_>)| e == emoji && who.contains(&self.me);
+        self.client.send(Command::React {
+            conv: m.conv,
+            id: m.id,
+            emoji: emoji.into(),
+            on: !m.reactions.iter().any(ours),
+        });
+    }
+
+    /// Above the composer: what is being answered or edited.
+    pub(super) fn render_composing(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
+        let (what, title, id) = match self.composing? {
+            Composing::Reply(id) => (I::Reply, "Replying to", id),
+            Composing::Edit(id) => (I::Pencil, "Editing", id),
+        };
+        let m = self.find(id)?;
+        let title = match self.composing? {
+            Composing::Reply(_) => format!("{title} {}", self.name_of(&m.from)),
+            Composing::Edit(_) => title.into(),
+        };
+        Some(
+            h_flex()
+                .flex_none()
+                .mx_5()
+                .mb_1()
+                .px_3()
+                .gap_2()
+                .text_xs()
+                .text_color(p.muted_fg)
+                .child(icon(what, 13., p.muted_fg))
+                .child(div().flex_none().text_color(p.fg).child(title))
+                .child(div().flex_1().min_w_0().truncate().child(excerpt(m)))
+                .child(
+                    Button::new("stop-composing")
+                        .icon(I::X)
+                        .ghost()
+                        .xsmall()
+                        .tooltip("Cancel (Esc)")
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.stop_composing(window, cx)
+                        })),
+                ),
+        )
+    }
+
+    pub(super) fn render_message(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+        let p = Pal::of(cx);
+        let Some(m) = self.visible.get(ix).cloned() else {
+            return div().into_any_element();
+        };
+        let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
+        let grouped = m.reply.is_none()
+            && prev.is_some_and(|q| q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000);
+        let pending = m.status == MessageStatus::Pending;
+        let failed = m.status == MessageStatus::Failed;
+        let hover = p.muted.opacity(0.45);
+        let attachment = m
+            .attachment
+            .clone()
+            .map(|a| self.render_attachment(&m, &a, p, cx));
+        let body = h_flex()
+            .items_start()
+            .gap_2()
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .when(!m.body.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_color(if pending { p.muted_fg } else { p.fg })
+                                .child(m.body.clone()),
+                        )
+                    })
+                    .children(attachment)
+                    .when(m.edited, |d| {
+                        d.child(div().text_xs().text_color(p.muted_fg).child("Edited"))
+                    })
+                    .when(!m.reactions.is_empty(), |d| {
+                        d.child(self.render_reactions(&m, p, cx))
+                    })
+                    .when(failed, |d| {
+                        d.child(
+                            h_flex()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(p.danger)
+                                .child(icon(I::CircleAlert, 12., p.danger))
+                                .child("Not sent"),
+                        )
+                    }),
+            )
+            .when(pending, |d| {
+                d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg)))
+            });
+        let row = h_flex()
+            .w_full()
+            .items_start()
+            .gap_3()
+            .px_5()
+            .relative()
+            .group(MESSAGE)
+            .hover(move |s| s.bg(hover));
+        let row = if grouped {
+            row.py_0p5()
+                .child(div().w(px(32.)).flex_none())
+                .child(div().flex_1().min_w_0().child(body))
+        } else {
+            let name = self.name_of(&m.from);
+            row.pt_3()
+                .pb_0p5()
+                .child(div().pt_0p5().child(avatar(&name, 32.)))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.fg)
+                                        .child(name),
+                                )
+                                .child(
+                                    div().text_xs().text_color(p.muted_fg).child(fmt_time(m.ts)),
+                                ),
+                        )
+                        .children(m.reply.map(|to| self.render_quote(ix, to, p, cx)))
+                        .child(body),
+                )
+        };
+        let writable = !self.is_request(m.conv);
+        row.when(writable, |d| d.child(self.render_actions(m, p, cx)))
+            .into_any_element()
+    }
+
+    /// The message answered by the one at `ix`; a click goes to it.
+    fn render_quote(&self, ix: usize, to: MsgId, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+        let quote = h_flex()
+            .id(("quote", ix))
+            .gap_1p5()
+            .pl_2()
+            .border_l_2()
+            .border_color(p.border)
+            .text_xs()
+            .text_color(p.muted_fg);
+        let Some(m) = self.find(to) else {
+            return quote.child("A message no longer here").into_any_element();
+        };
+        quote
+            .cursor_pointer()
+            .hover(move |s| s.text_color(p.fg))
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.name_of(&m.from)),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(excerpt(m)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let Some(ix) = this.visible.iter().rposition(|m| m.id == to) {
+                    this.list.scroll_to_reveal_item(ix);
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
+    fn render_reactions(&self, m: &MessageView, p: Pal, cx: &mut Context<Self>) -> Div {
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .py_0p5()
+            .children(m.reactions.iter().enumerate().map(|(i, (emoji, who))| {
+                let ours = who.contains(&self.me);
+                let names: Vec<_> = who.iter().map(|w| self.name_of(w)).collect();
+                let (m, what) = (m.clone(), emoji.clone());
+                Button::new(format!("reaction-{}-{i}", hex(&m.id)))
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(self::emoji(emoji))
+                            .child(who.len().to_string()),
+                    )
+                    .xsmall()
+                    .outline()
+                    .selected(ours)
+                    .when(ours, |b| b.border_color(p.primary))
+                    .tooltip(names.join(", "))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.react(&m, &what)))
+            }))
+    }
+
+    /// What can be done with a message, shown under the pointer.
+    fn render_actions(&self, m: MessageView, p: Pal, cx: &mut Context<Self>) -> Div {
+        let (id, outgoing) = (m.id, m.outgoing);
+        let button = |name: &str, what: I, tip: &'static str| {
+            Button::new(format!("{name}-{}", hex(&id)))
+                .icon(what)
+                .ghost()
+                .small()
+                .tooltip(tip)
+        };
+        let compose = |b: Button, what| {
+            b.on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| this.compose(what, window, cx)),
+            )
+        };
+        let (view, picked) = (cx.entity(), m.clone());
+        let reactions = Popover::new(format!("react-{}", hex(&id)))
+            .anchor(Anchor::TopRight)
+            .open(self.reacting == Some(id))
+            .on_open_change(cx.listener(move |this, open: &bool, _, cx| {
+                this.reacting = open.then_some(id);
+                cx.notify();
+            }))
+            .trigger(button("add-reaction", I::FaceSlightlySmilingPlus, "React"))
+            .content(move |_, _, _| {
+                v_flex().gap_1().children(REACTIONS.chunks(6).map(|line| {
+                    h_flex().gap_1().children(line.iter().map(|what| {
+                        let (view, m) = (view.clone(), picked.clone());
+                        Button::new(*what)
+                            .child(emoji(what))
+                            .ghost()
+                            .small()
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.react(&m, what);
+                                    this.reacting = None;
+                                    cx.notify();
+                                })
+                            })
+                    }))
+                }))
+            });
+        let copy = (!m.body.is_empty()).then(|| {
+            let body = m.body.clone();
+            button("copy", I::Copy, "Copy the text").on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
+            })
+        });
+        let delete = button(
+            "delete",
+            I::Trash,
+            if outgoing { "Delete" } else { "Delete for me" },
+        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            let (conv, id) = (m.conv, m.id);
+            if m.outgoing {
+                this.open_modal(ModalKind::DeleteMessage(conv, id), window, cx);
+            } else {
+                this.client.send(Command::DeleteMessage { conv, id });
+            }
+        }));
+        h_flex()
+            .absolute()
+            .top_0()
+            .right(px(20.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.bg)
+            .when(self.reacting != Some(id), |d| {
+                d.invisible().group_hover(MESSAGE, |s| s.visible())
+            })
+            .child(reactions)
+            .child(compose(
+                button("reply", I::Reply, "Reply"),
+                Composing::Reply(id),
+            ))
+            .children(copy)
+            .when(outgoing, |d| {
+                d.child(compose(
+                    button("edit", I::Pencil, "Edit"),
+                    Composing::Edit(id),
+                ))
+            })
+            .child(delete)
+    }
+}
+
+/// Group of a message's row: what shows when the pointer is over it.
+const MESSAGE: &str = "message";

@@ -1,0 +1,570 @@
+//! Messages: sent, received, and changed after that (edited, deleted, reacted
+//! to).
+
+use super::*;
+use crate::content::{Change, Message};
+
+/// Different reactions a message may have, and how long one may be, in
+/// characters: an emoji can take several.
+pub(super) const MAX_REACTIONS: usize = 20;
+const MAX_EMOJI: usize = 12;
+
+/// Apply what `from` did to `m`. Whether that changed it: only its author
+/// edits a message, and [`Change::Delete`] is not for here.
+fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
+    match change {
+        Change::Edit(body) => {
+            let body = clean(body, MAX_BODY, true);
+            let allowed = m.from == from && (m.attachment.is_some() || !body.is_empty());
+            if !allowed || m.body == body {
+                return false;
+            }
+            (m.body, m.edited) = (body, true);
+        }
+        Change::React { emoji, on: true } => {
+            let i = match m.reactions.iter().position(|(e, _)| e == emoji) {
+                Some(i) => i,
+                None if m.reactions.len() == MAX_REACTIONS || !is_emoji(emoji) => return false,
+                None => {
+                    m.reactions.push((emoji.clone(), Vec::new()));
+                    m.reactions.len() - 1
+                }
+            };
+            let who = &mut m.reactions[i].1;
+            if who.contains(&from) {
+                return false;
+            }
+            who.push(from);
+        }
+        Change::React { emoji, on: false } => {
+            let there = |r: &(String, Vec<_>)| r.0 == *emoji && r.1.contains(&from);
+            if !m.reactions.iter().any(there) {
+                return false;
+            }
+            for (_, who) in m.reactions.iter_mut().filter(|(e, _)| e == emoji) {
+                who.retain(|w| *w != from);
+            }
+            m.reactions.retain(|(_, who)| !who.is_empty());
+        }
+        Change::Delete => return false,
+    }
+    true
+}
+
+/// Short, and no text: a reaction is no way around the limits of messages.
+fn is_emoji(s: &str) -> bool {
+    let n = s.chars().count();
+    let text = |c: char| c.is_alphanumeric() && !c.is_ascii_digit() || c.is_whitespace();
+    (1..=MAX_EMOJI).contains(&n) && !s.is_ascii() && !s.chars().any(|c| text(c) || c.is_control())
+}
+
+impl Engine {
+    fn message(&mut self, conv: &ConvId, id: &MsgId) -> Option<&mut MessageView> {
+        let h = self.st.history.get_mut(conv)?;
+        h.iter_mut().rev().find(|m| m.id == *id)
+    }
+
+    /// Where a message of ours goes: the conversation must be there, and a
+    /// group's channel too, or its first one is taken.
+    pub(super) fn channel_for(
+        &mut self,
+        conv: &ConvId,
+        channel: Option<String>,
+    ) -> Option<Option<String>> {
+        match conv {
+            ConvId::Direct(peer) if *peer == self.me() => None,
+            ConvId::Direct(peer) => {
+                self.ensure_contact(*peer, true);
+                self.send_profile_if_needed(*peer);
+                Some(None)
+            }
+            ConvId::Group(g) => {
+                let channels = &self.st.groups.get(g)?.state.channels;
+                let channel = channel.filter(|c| channels.contains(c));
+                Some(Some(channel.unwrap_or_else(|| channels[0].clone())))
+            }
+        }
+    }
+
+    /// Show a message of ours, not sent yet.
+    pub(super) fn show_outgoing(
+        &mut self,
+        conv: ConvId,
+        channel: Option<String>,
+        m: &Message,
+        attachment: Option<AttachmentView>,
+    ) {
+        let view = MessageView {
+            id: m.id,
+            conv,
+            channel,
+            from: self.me(),
+            body: m.body.clone(),
+            ts: m.ts,
+            outgoing: true,
+            status: MessageStatus::Pending,
+            attachment,
+            reply: m.reply,
+            edited: false,
+            reactions: Vec::new(),
+        };
+        self.st.mark_seen(m.id);
+        self.st.push_history(view.clone());
+        self.dirty = true;
+        self.emit(Event::Message(view));
+    }
+
+    pub(super) fn send_text(
+        &mut self,
+        conv: ConvId,
+        channel: Option<String>,
+        body: &str,
+        reply: Option<MsgId>,
+    ) {
+        let body = clean(body, MAX_BODY, true);
+        if body.is_empty() {
+            return;
+        }
+        let Some(channel) = self.channel_for(&conv, channel) else {
+            return;
+        };
+        let m = Message {
+            reply,
+            ..Message::text(random(), now_millis(), body)
+        };
+        self.show_outgoing(conv, channel.clone(), &m, None);
+        self.send_message(conv, channel, m);
+    }
+
+    pub(super) fn send_message(&mut self, conv: ConvId, channel: Option<String>, message: Message) {
+        let msg = Some((conv, message.id));
+        match (conv, channel) {
+            (ConvId::Direct(peer), _) => {
+                self.send_direct(peer, DirectContent::Message(message), msg)
+            }
+            (ConvId::Group(g), Some(channel)) => {
+                self.group_send(g, GroupContent::Message { channel, message }, msg)
+            }
+            (ConvId::Group(_), None) => {}
+        }
+    }
+
+    /// A message from `from`, which the relay got at `ts`.
+    pub(super) fn incoming(
+        &mut self,
+        conv: ConvId,
+        channel: Option<String>,
+        from: IdentityKey,
+        ts: u64,
+        m: Message,
+    ) {
+        let attachment = match m.file {
+            None => None,
+            Some(file) => {
+                let Some((file, view)) = transfer::accept(file) else {
+                    return;
+                };
+                if !self.st.seen_set.contains(&m.id) {
+                    self.st.files.insert(m.id, file);
+                }
+                Some(view)
+            }
+        };
+        if !self.st.mark_seen(m.id) {
+            return;
+        }
+        if let ConvId::Direct(peer) = conv {
+            self.ensure_contact(peer, false);
+            self.send_profile_if_needed(peer);
+        }
+        if let Some(unread) = self.unread(&conv) {
+            *unread += 1;
+        }
+        let view = MessageView {
+            id: m.id,
+            conv,
+            channel,
+            from,
+            body: clean(&m.body, MAX_BODY, true),
+            ts: m.ts.min(ts), // a clock ahead would keep it last
+            outgoing: false,
+            status: MessageStatus::Received,
+            attachment,
+            reply: m.reply,
+            edited: false,
+            reactions: Vec::new(),
+        };
+        self.st.push_history(view.clone());
+        self.alert_message(&view);
+        self.emit(Event::Message(view));
+        self.emit_conv(&conv);
+    }
+
+    fn unread(&mut self, conv: &ConvId) -> Option<&mut u32> {
+        match conv {
+            ConvId::Direct(p) => self.st.contacts.get_mut(p).map(|c| &mut c.unread),
+            ConvId::Group(g) => self.st.groups.get_mut(g).map(|g| &mut g.unread),
+        }
+    }
+
+    pub(super) fn emit_conv(&self, conv: &ConvId) {
+        match conv {
+            ConvId::Direct(p) => self.emit_contact(p),
+            ConvId::Group(g) => self.emit_group(g),
+        }
+    }
+
+    /// `from` changed a message of `conv`. Whether something changed: it may
+    /// be gone, or not theirs to change.
+    pub(super) fn changed(
+        &mut self,
+        conv: ConvId,
+        from: IdentityKey,
+        id: MsgId,
+        change: &Change,
+    ) -> bool {
+        let Some(m) = self.message(&conv, &id) else {
+            return false;
+        };
+        if matches!(change, Change::Delete) {
+            if m.from != from {
+                return false;
+            }
+            self.delete(conv, id);
+            return true;
+        }
+        if !apply(m, from, change) {
+            return false;
+        }
+        let view = m.clone();
+        self.dirty = true;
+        self.emit(Event::MessageChanged(view));
+        true
+    }
+
+    /// Forget a message here, with its file.
+    fn delete(&mut self, conv: ConvId, id: MsgId) {
+        if self.notes.playing == Some((conv, id)) || self.notes.fetching == Some((conv, id)) {
+            self.stop_voice();
+        }
+        self.uploads.remove(&id);
+        self.downloads.remove(&id);
+        self.st.files.remove(&id);
+        let Some(h) = self.st.history.get_mut(&conv) else {
+            return;
+        };
+        let Some(at) = h.iter().rposition(|m| m.id == id) else {
+            return;
+        };
+        let after = h.range(at + 1..).filter(|m| !m.outgoing).count();
+        let incoming = h.remove(at).is_some_and(|m| !m.outgoing);
+        self.dirty = true;
+        self.emit(Event::MessageDeleted { conv, id });
+        if incoming && let Some(unread) = self.unread(&conv).filter(|n| (**n as usize) > after) {
+            *unread -= 1;
+            self.emit_conv(&conv);
+        }
+    }
+
+    /// Change a message: ours, or with a reaction. Deleting that of someone
+    /// else only removes it here.
+    pub(super) fn change(&mut self, conv: ConvId, id: MsgId, change: Change) {
+        let me = self.me();
+        let Some(m) = self.message(&conv, &id) else {
+            return;
+        };
+        let (ours, unsent) = (m.from == me, m.status == MessageStatus::Failed);
+        // what is still being uploaded goes out as it is by then
+        if let Some(u) = self.uploads.get_mut(&id) {
+            match &change {
+                Change::Edit(body) => u.message.body = clean(body, MAX_BODY, true),
+                Change::Delete => {}
+                Change::React { .. } => return,
+            }
+            self.changed(conv, me, id, &change);
+            return;
+        }
+        if matches!(change, Change::Delete) && !ours {
+            self.delete(conv, id);
+            return;
+        }
+        if !self.changed(conv, me, id, &change) || unsent {
+            return;
+        }
+        match conv {
+            ConvId::Direct(p) => self.send_direct(p, DirectContent::Change { id, change }, None),
+            ConvId::Group(g) => self.group_send(g, GroupContent::Change { id, change }, None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::bench::Bench;
+    use super::*;
+
+    const PEER: IdentityKey = [2; 32];
+    const DIRECT: ConvId = ConvId::Direct(PEER);
+
+    impl Bench {
+        fn hears(&mut self, m: Message) {
+            self.e.direct(PEER, 9, DirectContent::Message(m));
+        }
+
+        fn hears_change(&mut self, from: IdentityKey, id: MsgId, change: Change) {
+            self.e.direct(from, 9, DirectContent::Change { id, change });
+        }
+
+        fn shown(&self) -> Vec<MessageView> {
+            let h = self.e.st.history.get(&DIRECT);
+            h.into_iter().flatten().cloned().collect()
+        }
+
+        fn say(&mut self, body: &str) -> MsgId {
+            let (conv, body) = (DIRECT, body.into());
+            self.e.command(Command::SendText {
+                conv,
+                channel: None,
+                body,
+                reply: None,
+            });
+            self.shown().last().unwrap().id
+        }
+
+        /// Changes of messages waiting for the peer's keys.
+        fn sent_changes(&self) -> usize {
+            let waiting = self.e.st.pending_plain.values().flatten();
+            waiting
+                .filter(|p| matches!(p.content, DirectContent::Change { .. }))
+                .count()
+        }
+
+        fn changes(&mut self) -> usize {
+            std::iter::from_fn(|| self.events.try_recv().ok())
+                .filter(|e| matches!(e, Event::MessageChanged(_) | Event::MessageDeleted { .. }))
+                .count()
+        }
+    }
+
+    fn text(id: u8, body: &str) -> Message {
+        Message::text([id; 16], 0, body.into())
+    }
+
+    fn react(emoji: &str, on: bool) -> Change {
+        let emoji = emoji.into();
+        Change::React { emoji, on }
+    }
+
+    #[tokio::test]
+    async fn only_its_author_edits_or_takes_back_a_message() {
+        let mut b = Bench::new("author");
+        b.hears(text(1, "helo"));
+        let other: IdentityKey = random();
+        b.hears_change(other, [1; 16], Change::Edit("no".into()));
+        b.hears_change(PEER, [9; 16], Change::Edit("no".into()));
+        for same in ["helo", " ", ""] {
+            b.hears_change(PEER, [1; 16], Change::Edit(same.into()));
+        }
+        assert_eq!(b.changes(), 0);
+        assert!(!b.shown()[0].edited);
+        b.hears_change(PEER, [1; 16], Change::Edit(" hello ".into()));
+        assert_eq!((b.changes(), b.shown()[0].body.as_str()), (1, "hello"));
+        assert!(b.shown()[0].edited);
+
+        let ours = b.say("ours");
+        for change in [Change::Edit("no".into()), Change::Delete] {
+            b.hears_change(PEER, ours, change);
+        }
+        assert_eq!(b.shown()[1].body, "ours");
+        b.hears_change(PEER, [1; 16], Change::Delete);
+        assert_eq!(b.shown().len(), 1);
+        b.hears(text(1, "again"));
+        assert_eq!(b.shown().len(), 1, "not twice");
+    }
+
+    #[tokio::test]
+    async fn a_member_of_a_group_changes_their_own_messages_only() {
+        let mut b = Bench::new("group-changes");
+        let (g, me, other) = (random(), b.e.me(), random());
+        let state = GroupState {
+            id: g,
+            name: "Club".into(),
+            admin: PEER,
+            members: vec![PEER, other, me],
+            channels: vec!["general".into()],
+            secret: random(),
+            version: 1,
+        };
+        b.e.direct(PEER, 0, DirectContent::GroupState(state));
+        let mut say = |b: &mut Bench, from: IdentityKey, c: GroupContent| {
+            let mut key = OwnSenderKey::generate();
+            b.e.direct(from, 0, DirectContent::SenderKey(key.distribution(g)));
+            let m = key.encrypt(g, from, &encode(&c).unwrap());
+            b.e.group_message(m, 0);
+        };
+        let (channel, message) = ("general".into(), text(1, "hello"));
+        say(&mut b, PEER, GroupContent::Message { channel, message });
+        let id = [1; 16];
+        for (from, change) in [
+            (other, Change::Edit("no".into())),
+            (other, Change::Delete),
+            (other, react("👍", true)),
+            (PEER, Change::Edit("hi".into())),
+        ] {
+            say(&mut b, from, GroupContent::Change { id, change });
+        }
+        let m = b.e.st.history[&ConvId::Group(g)][0].clone();
+        assert_eq!(m.body, "hi");
+        assert_eq!(m.reactions, [("👍".to_string(), vec![other])]);
+    }
+
+    #[tokio::test]
+    async fn a_reaction_counts_once_for_each_person() {
+        let mut b = Bench::new("reactions");
+        b.hears(text(1, "hello"));
+        let (id, me) = ([1; 16], b.e.me());
+        for _ in 0..2 {
+            b.hears_change(PEER, id, react("👍", true));
+        }
+        let ours = |on| Command::React {
+            conv: DIRECT,
+            id,
+            emoji: "👍".into(),
+            on,
+        };
+        b.e.command(ours(true));
+        assert_eq!(b.shown()[0].reactions, [("👍".to_string(), vec![PEER, me])]);
+        b.hears_change(PEER, id, react("❤️", false));
+        assert_eq!((b.changes(), b.sent_changes()), (2, 1));
+        b.hears_change(PEER, id, react("👍", false));
+        b.hears_change(PEER, id, react("👍", false));
+        assert_eq!(b.shown()[0].reactions, [("👍".to_string(), vec![me])]);
+        b.e.command(ours(false));
+        assert!(b.shown()[0].reactions.is_empty());
+        assert_eq!((b.changes(), b.sent_changes()), (2, 2));
+
+        for bad in ["", "ok", "évident", "👍 👍", &"👍".repeat(MAX_EMOJI + 1)] {
+            b.hears_change(PEER, id, react(bad, true));
+        }
+        assert!(b.shown()[0].reactions.is_empty());
+        for fine in ["1️⃣", "👩‍👩‍👧‍👦", &"👍".repeat(MAX_EMOJI)] {
+            b.hears_change(PEER, id, react(fine, true));
+        }
+        assert_eq!(b.shown()[0].reactions.len(), 3);
+        for c in '😀'..'😺' {
+            b.hears_change(PEER, id, react(&c.to_string(), true));
+        }
+        assert_eq!(b.shown()[0].reactions.len(), MAX_REACTIONS);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_message_goes_with_its_file_and_is_no_longer_unread() {
+        let mut b = Bench::new("delete");
+        b.hears(text(1, "read"));
+        b.e.command(Command::MarkRead(DIRECT));
+        let file = FileRef {
+            blob: random(),
+            key: random(),
+            size: 1,
+            name: "a.bin".into(),
+            mime: "a/b".into(),
+            dims: None,
+            duration_ms: None,
+        };
+        b.hears(Message {
+            file: Some(file),
+            ..text(2, "")
+        });
+        b.say("ours");
+        b.hears(text(3, "last"));
+        let unread = |b: &Bench| b.e.st.contacts[&PEER].unread;
+        assert_eq!((unread(&b), b.e.st.files.len()), (2, 1));
+        b.hears_change(PEER, [1; 16], Change::Delete);
+        assert_eq!(unread(&b), 2, "it was read");
+        b.hears_change(PEER, [2; 16], Change::Delete);
+        assert_eq!((unread(&b), b.e.st.files.len()), (1, 0));
+        // theirs goes here only, ours everywhere
+        let delete = |id| Command::DeleteMessage { conv: DIRECT, id };
+        b.e.command(delete([3; 16]));
+        assert_eq!((unread(&b), b.sent_changes()), (0, 0));
+        let ours = b.shown()[0].id;
+        b.e.command(delete(ours));
+        assert_eq!((b.shown().len(), b.sent_changes()), (0, 1));
+    }
+
+    #[tokio::test]
+    async fn our_messages_change_here_and_there() {
+        let mut b = Bench::new("edit");
+        let id = b.say("helo");
+        let edit = |id, body: &str| Command::EditMessage {
+            conv: DIRECT,
+            id,
+            body: body.into(),
+        };
+        b.e.command(edit(id, "hello"));
+        b.e.command(edit(id, "hello"));
+        b.e.command(edit(random(), "hello"));
+        assert_eq!((b.changes(), b.sent_changes()), (1, 1));
+        assert_eq!(b.shown()[0].body, "hello");
+        b.hears(text(1, "theirs"));
+        b.e.command(edit([1; 16], "no"));
+        assert_eq!(b.shown()[1].body, "theirs");
+        // what never left changes here only
+        b.e.set_status(DIRECT, id, MessageStatus::Failed);
+        b.e.command(edit(id, "hi"));
+        assert_eq!((b.shown()[0].body.as_str(), b.sent_changes()), ("hi", 1));
+    }
+
+    #[tokio::test]
+    async fn a_file_being_uploaded_leaves_as_it_was_changed() {
+        let mut b = Bench::new("upload-changes");
+        let send = |b: &mut Bench| {
+            b.e.command(Command::SendFile {
+                conv: DIRECT,
+                channel: None,
+                name: "a.bin".into(),
+                data: vec![1],
+                caption: "helo".into(),
+                reply: None,
+            });
+            b.shown().last().unwrap().id
+        };
+        let id = send(&mut b);
+        for change in [Change::Edit("hello".into()), react("👍", true)] {
+            b.e.change(DIRECT, id, change);
+        }
+        assert_eq!(b.shown()[0].body, "hello");
+        assert!(b.shown()[0].reactions.is_empty(), "nobody has it yet");
+        b.e.uploaded(id, Ok([1; 16]));
+        let waiting: Vec<_> = b.e.st.pending_plain[&PEER].iter().collect();
+        let sent = waiting.iter().find_map(|p| match &p.content {
+            DirectContent::Message(m) => Some(m.body.as_str()),
+            _ => None,
+        });
+        assert_eq!((sent, b.sent_changes()), (Some("hello"), 0));
+
+        let id = send(&mut b);
+        b.e.command(Command::DeleteMessage { conv: DIRECT, id });
+        assert!(b.e.uploads.is_empty() && b.shown().len() == 1);
+        assert_eq!(b.sent_changes(), 0, "nobody had it");
+    }
+
+    #[tokio::test]
+    async fn a_reply_names_the_message_it_answers() {
+        let mut b = Bench::new("reply");
+        b.hears(text(1, "hello?"));
+        let reply = Some([1; 16]);
+        b.e.command(Command::SendText {
+            conv: DIRECT,
+            channel: None,
+            body: "yes".into(),
+            reply,
+        });
+        b.hears(Message {
+            reply,
+            ..text(2, "good")
+        });
+        let replies: Vec<_> = b.shown().iter().map(|m| m.reply).collect();
+        assert_eq!(replies, [None, reply, reply]);
+    }
+}

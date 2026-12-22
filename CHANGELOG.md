@@ -70,6 +70,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Messages: reply to one, react to it with an emoji, copy its text. Edit
+  yours (<kbd>↑</kbd> takes the last one), and delete them for everyone, or
+  someone else's for you. They show under the pointer.
+- What you were writing in a conversation is still there when you come back
+  to it.
+- Emojis show in color in the browser, which had none, and on any Linux.
 - Notifications: messages, requests and calls show as system notifications
   while you look elsewhere, and a click opens the conversation or answers
   the call. Messages that come close together make one. The text of messages

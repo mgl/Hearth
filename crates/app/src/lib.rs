@@ -18,8 +18,8 @@ use gpui_component::Root;
 
 /// Global UI setup (components, fonts, key bindings).
 pub fn init(cx: &mut App) {
-    #[cfg(target_arch = "wasm32")]
-    if let Err(e) = cx.text_system().add_fonts(assets::web_fonts()) {
+    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+    if let Err(e) = cx.text_system().add_fonts(assets::fonts()) {
         tracing::error!("fonts: {e:#}");
     }
     gpui_component::init(cx);

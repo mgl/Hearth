@@ -221,6 +221,27 @@ pub enum Command {
         conv: ConvId,
         channel: Option<String>,
         body: String,
+        /// The message this one answers.
+        reply: Option<MsgId>,
+    },
+    /// Change the text of a message we sent, or the caption of its file.
+    EditMessage {
+        conv: ConvId,
+        id: MsgId,
+        body: String,
+    },
+    /// Delete a message: everywhere if we sent it, else only here. Those who
+    /// have read it may have kept a copy.
+    DeleteMessage {
+        conv: ConvId,
+        id: MsgId,
+    },
+    /// Add a reaction to a message, or take ours back.
+    React {
+        conv: ConvId,
+        id: MsgId,
+        emoji: String,
+        on: bool,
     },
     /// Send a file (at most [`MAX_FILE`] bytes) with an optional caption.
     /// Progress comes as [`Event::Transfer`].
@@ -230,6 +251,7 @@ pub enum Command {
         name: String,
         data: Vec<u8>,
         caption: String,
+        reply: Option<MsgId>,
     },
     /// Record a voice message for a conversation (not during a call):
     /// [`Event::Recording`] tells how long it is so far.
@@ -369,6 +391,11 @@ pub struct MessageView {
     pub outgoing: bool,
     pub status: MessageStatus,
     pub attachment: Option<AttachmentView>,
+    /// The message it answers, which may no longer be there.
+    pub reply: Option<MsgId>,
+    pub edited: bool,
+    /// Each reaction and who had it, oldest first.
+    pub reactions: Vec<(String, Vec<IdentityKey>)>,
 }
 
 /// A file sent with a message. Its content comes with [`Event::File`], after
@@ -615,6 +642,12 @@ pub enum Event {
     Group(GroupView),
     GroupRemoved(GroupId),
     Message(MessageView),
+    /// A message was edited, or its reactions changed.
+    MessageChanged(MessageView),
+    MessageDeleted {
+        conv: ConvId,
+        id: MsgId,
+    },
     /// A message or a request worth a notification: none for a muted
     /// conversation, and one at a time for each.
     Alert(Alert),

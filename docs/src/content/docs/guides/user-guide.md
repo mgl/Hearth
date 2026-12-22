@@ -106,6 +106,14 @@ connect. If you are offline yourself, Hearth says so at the top of the
 conversation and sends your messages when you reconnect; a message that
 could not be sent is marked **Not sent**.
 
+Point at a message to react to it, reply to it or copy its text. A reply
+shows the message it answers: click that to go to it. Click a reaction to
+add yours, or to take it back.
+
+You can edit your own messages, which then say **Edited**, and delete them:
+they go from everyone's conversation, but those who have read them may have
+kept a copy. Someone else's message is deleted for you only.
+
 ## Notifications
 
 While you look at something else, Hearth shows new messages, requests and
@@ -208,6 +216,8 @@ Changes to the voice settings apply to the call in progress too.
 | Shortcut | Action |
 |---|---|
 | <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> | send / new line |
+| <kbd>↑</kbd> in an empty composer | edit your last message |
+| <kbd>Esc</kbd> | stop replying or editing |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | add a contact |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | new group |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | conversation details: safety number, members |
