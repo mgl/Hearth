@@ -16,12 +16,13 @@ relay:
   # The relay keeps calls and offline queues in memory and on its volume:
   # it runs as a single instance (clients would otherwise not meet).
   port: 7443
-  # Connections open at once, in total and from one address.
-  maxConnections: 50000
-  maxConnectionsPerIp: 32
-  # RUST_LOG filter, and log format (json for collectors, or text).
-  logLevel: info
-  logFormat: json
+  # The relay's settings, as the text of its configuration file; the defaults
+  # are in crates/server/relay.toml (`hearth-server config --default`). A
+  # change applies without restarting the relay. The chart sets `listen`,
+  # `data`, `log.format` (json) and, with webCertificate, [browsers].
+  config: |
+    [files]
+    storage = "10 GiB" # keep it below persistence.size
 
   service:
     # UDP (QUIC, WebTransport) and TCP (fallback) on the same port: a
@@ -42,13 +43,6 @@ relay:
     secretName: ""
     # Host names browsers use to reach the relay.
     hostNames: []
-
-  # End-to-end encrypted files, stored as opaque blobs in the data volume.
-  blobs:
-    maxFileMb: 100        # largest file
-    storageGb: 10         # all files together; keep it below persistence.size
-    dailyMbPerIdentity: 1024
-    retentionDays: 30
 
   persistence:
     # TLS identity (desktop clients pin it), offline message queues and files.

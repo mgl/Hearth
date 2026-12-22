@@ -1,4 +1,4 @@
-//! The relay's startup log. Its own test binary: tracing decides once per
+//! What the relay logs for its operator. Its own test binary: tracing decides once per
 //! log statement, for the whole process, whether anyone listens, so a test
 //! running alongside could hide these lines.
 
@@ -19,7 +19,7 @@ impl std::io::Write for Capture {
 /// scripts/web-e2e.sh and the deployment docs read the hashes to pin from
 /// this line.
 #[tokio::test]
-async fn the_hashes_to_pin_are_logged() {
+async fn the_hashes_to_pin_and_needed_restarts_are_logged() {
     let log = Capture::default();
     let writer = log.clone();
     let _guard = tracing::subscriber::set_default(
@@ -28,18 +28,24 @@ async fn the_hashes_to_pin_are_logged() {
             .with_writer(move || writer.clone())
             .finish(),
     );
-    let server = hearth_server::start(hearth_server::Config {
+    let mut config = hearth_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         ..Default::default()
-    })
-    .await
-    .unwrap();
+    };
+    let server = hearth_server::start(config.clone()).await.unwrap();
     let hashes: Vec<String> = server
         .web_hashes()
         .iter()
         .map(|h| hearth_server::hex(h))
         .collect();
-    let out = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let out = || String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    config.connections.max = 5;
+    server.reload(&config).unwrap();
+    assert!(!out().contains("restarts"), "{}", out());
+    config.data = Some("elsewhere".into());
+    server.reload(&config).unwrap();
+    assert!(out().contains("only change when the relay restarts"));
+    let out = out();
     assert!(
         out.contains(&format!("browser certificate hashes: {}", hashes.join(","))),
         "{out}"

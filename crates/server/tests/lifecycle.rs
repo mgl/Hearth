@@ -1,12 +1,14 @@
 //! The relay's life cycle: start, certificates handed to browsers, shutdown
 //! with its state saved, and a restart on the same data.
 
+mod common;
+
 use std::time::Duration;
 
 fn config(dir: &std::path::Path) -> hearth_server::Config {
     hearth_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
-        data_dir: Some(dir.to_path_buf()),
+        data: Some(dir.to_path_buf()),
         ..Default::default()
     }
 }
@@ -43,22 +45,10 @@ async fn restart_keeps_identity_certificates_and_state() {
 async fn ca_certificate_means_nothing_to_pin() {
     let dir = std::env::temp_dir().join(format!("hearth-lifecycle-ca-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
-    let cert = rcgen::CertificateParams::new(vec!["chat.example.org".into()])
-        .unwrap()
-        .self_signed(&key)
-        .unwrap();
-    let web = hearth_server::WebPki {
-        cert_pem: dir.join("cert.pem"),
-        key_pem: dir.join("key.pem"),
-        names: vec!["chat.example.org".into()],
-    };
-    std::fs::write(&web.cert_pem, cert.pem()).unwrap();
-    std::fs::write(&web.key_pem, key.serialize_pem()).unwrap();
+    let (browsers, _) = common::certificate(&dir, "chat.example.org");
     let server = hearth_server::start(hearth_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
-        web: Some(web),
+        browsers,
         ..Default::default()
     })
     .await

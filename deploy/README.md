@@ -33,6 +33,7 @@ reverse proxy in front: browsers only allow the microphone on HTTPS).
 | `HEARTH_RELAY_IMAGE` / `HEARTH_WEB_IMAGE` | `ghcr.io/mgl/hearth-{relay,web}:latest` | Images to run |
 | `HEARTH_ENVIRONMENT` | `production` | `deployment.environment` label on the metrics |
 | `HEARTH_WEB_RELAY` | page host, port 7443 | Relay address the web client uses |
+| `HEARTH_FILES_STORAGE`, `HEARTH_LOG_LEVEL`, … | see [`relay.toml`](../crates/server/relay.toml) | Settings of the relay; `compose.yaml` lists those it passes on |
 | `PROMETHEUS_RETENTION` | `30d` | How long Prometheus keeps metrics |
 
 To try the dashboard with traffic, run the load generator against the relay:
@@ -52,11 +53,16 @@ helm install hearth deploy/helm/hearth \
 
 The relay runs as a single-replica StatefulSet (its TLS identity, the
 offline message queues and the encrypted files live on a persistent volume,
-12 GiB by default, with `relay.blobs.*` for the file limits) behind a `LoadBalancer`
+12 GiB by default) behind a `LoadBalancer`
 service with `externalTrafficPolicy: Local`, so the relay sees client
 addresses (needed for per-address limits). To serve the web client too, set
 `web.enabled=true` and `web.ingress.*`. Every option is documented in
 [`values.yaml`](helm/hearth/values.yaml).
+
+`relay.config` holds the relay's own settings, as the text of its
+[configuration file](../crates/server/relay.toml). After a `helm upgrade`
+that changes them, the relay applies them without a restart, once Kubernetes
+has updated the file (about a minute).
 
 Browsers check the relay's certificate. Without a CA certificate, the relay
 uses short-lived self-signed certificates that the page must pin

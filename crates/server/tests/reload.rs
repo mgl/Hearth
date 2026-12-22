@@ -1,0 +1,99 @@
+//! Settings and certificates that change while the relay runs.
+
+mod common;
+
+use hearth_server::{Config, config::Connections};
+use std::time::Duration;
+
+fn config(max: usize, per_ip: usize) -> Config {
+    Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        connections: Connections { max, per_ip },
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn new_limits_apply_without_closing_connections() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let server = hearth_server::start(config(9, 1)).await.unwrap();
+        let first = common::quic(server.addr).await.expect("the first");
+        assert!(common::quic(server.addr).await.is_err(), "over per_ip");
+        assert!(server.reload(&config(9, 9)).unwrap());
+        assert!(!server.reload(&config(9, 9)).unwrap(), "nothing changed");
+        let second = common::quic(server.addr).await.expect("the second");
+        // as many as allowed, over both transports
+        assert!(server.reload(&config(2, 9)).unwrap());
+        assert!(common::quic(server.addr).await.is_err(), "QUIC over max");
+        assert!(common::tcp(server.addr).await.is_err(), "TCP over max");
+        server.reload(&config(3, 9)).unwrap();
+        common::tcp(server.addr).await.expect("a third");
+        for c in [first, second] {
+            assert!(c.close_reason().is_none(), "closed by a reload");
+        }
+        server.shutdown().await;
+    })
+    .await
+    .expect("timed out");
+}
+
+#[tokio::test]
+async fn file_limits_follow_the_settings() {
+    use hearth_proto::{ClientMsg, ErrorCode, ServerMsg};
+    let server = hearth_server::start(config(9, 9)).await.unwrap();
+    let mut new = config(9, 9);
+    new.files.max_size = 1000;
+    server.reload(&new).unwrap();
+    let mut peer = common::Peer::new(server.addr).await;
+    for (size, fits) in [(1016, true), (1017, false)] {
+        peer.send(&ClientMsg::BlobCreate { req: 1, size }).await;
+        let refused = matches!(
+            peer.next().await,
+            ServerMsg::Error {
+                code: ErrorCode::TooLarge,
+                ..
+            }
+        );
+        assert_eq!(refused, !fits, "{size} bytes, sealed");
+    }
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_renewed_certificate_is_served() {
+    let dir = std::env::temp_dir().join(format!("hearth-renewal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let served = |addr| async move { common::browser_certificate(addr).await };
+    let server = hearth_server::start(config(9, 9)).await.unwrap();
+    assert_eq!(served(server.addr).await, None, "no CA certificate");
+
+    let (browsers, first) = common::certificate(&dir, "relay.example");
+    let new = Config {
+        browsers,
+        ..config(9, 9)
+    };
+    assert!(server.reload(&new).unwrap());
+    assert!(server.web_hashes().is_empty(), "nothing to pin");
+    assert_eq!(served(server.addr).await, Some(first.clone()));
+    assert!(!server.reload(&new).unwrap(), "the same files");
+
+    // renewed: the certificate is there before its key
+    let key = std::fs::read(dir.join("key.pem")).unwrap();
+    let (_, second) = common::certificate(&dir, "relay.example");
+    let new_key = std::fs::read(dir.join("key.pem")).unwrap();
+    std::fs::write(dir.join("key.pem"), key).unwrap();
+    assert!(server.reload(&new).is_err(), "not the certificate's key");
+    assert_eq!(served(server.addr).await, Some(first));
+    std::fs::write(dir.join("key.pem"), new_key).unwrap();
+    assert!(server.reload(&new).unwrap());
+    assert_eq!(served(server.addr).await, Some(second));
+
+    // another host name alone, then the relay's own certificates again
+    let mut renamed = new.clone();
+    renamed.browsers.hosts = vec!["other.example".into()];
+    assert!(server.reload(&renamed).unwrap());
+    assert!(server.reload(&config(9, 9)).unwrap());
+    assert_eq!(server.web_hashes().len(), 2);
+    server.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

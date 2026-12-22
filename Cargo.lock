@@ -995,6 +995,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "bytesize"
+version = "2.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "91f31660ea130ce1816a0025f078cc9805aa40e6d4bf9e6f464effaea7c4c6fc"
+
+[[package]]
 name = "calloop"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3254,6 +3260,7 @@ dependencies = [
  "anyhow",
  "aws-lc-rs",
  "bytes",
+ "bytesize",
  "clap",
  "futures-util",
  "hearth-crypto",
@@ -3275,6 +3282,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
