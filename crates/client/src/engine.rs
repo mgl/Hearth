@@ -272,7 +272,7 @@ impl Engine {
                     self.notes_progress();
                     self.flush();
                 }
-                _ = maint.tick() => self.maintenance(),
+                _ = maint.tick() => self.maintenance(now_millis()),
             }
         }
         self.leave_call();
@@ -424,8 +424,7 @@ impl Engine {
         }
     }
 
-    fn maintenance(&mut self) {
-        let now = now_millis();
+    fn maintenance(&mut self, now: u64) {
         // drop stale real-time signalling
         let before = self.st.outbox.len();
         self.st
@@ -453,7 +452,6 @@ impl Engine {
         }
         if let Some(c) = &self.call
             && c.phase == CallPhase::Outgoing
-            && !c.peer_seen
             && c.started.elapsed() > RING_TIMEOUT
         {
             self.emit(Event::Notice("No answer.".into()));
@@ -847,18 +845,17 @@ impl Engine {
         transfer::disk::write(self.files_dir.clone(), file.clone(), u.data);
         let msg = Some((u.conv, id));
         match (u.conv, u.channel) {
-            (ConvId::Group(g), Some(channel)) if self.st.groups.contains_key(&g) => self
-                .group_send(
-                    g,
-                    GroupContent::File {
-                        id,
-                        channel,
-                        caption: u.caption,
-                        ts: u.ts,
-                        file,
-                    },
-                    msg,
-                ),
+            (ConvId::Group(g), Some(channel)) => self.group_send(
+                g,
+                GroupContent::File {
+                    id,
+                    channel,
+                    caption: u.caption,
+                    ts: u.ts,
+                    file,
+                },
+                msg,
+            ),
             (ConvId::Direct(peer), _) => self.send_direct(
                 peer,
                 DirectContent::File {
@@ -1218,24 +1215,19 @@ impl Engine {
             unread: 0,
             profile_sent: false,
         });
-        if accepted && !c.accepted {
-            c.accepted = true;
-        }
+        c.accepted |= accepted;
         self.dirty = true;
     }
 
     fn send_profile_if_needed(&mut self, peer: IdentityKey) {
-        let needs = self
-            .st
-            .contacts
-            .get(&peer)
-            .is_some_and(|c| c.accepted && !c.profile_sent);
-        if needs && !self.st.display_name.is_empty() {
-            let name = self.st.display_name.clone();
+        let name = self.st.display_name.clone();
+        if !name.is_empty()
+            && let Some(c) = self.st.contacts.get_mut(&peer)
+            && c.accepted
+            && !c.profile_sent
+        {
+            c.profile_sent = true;
             self.send_direct(peer, DirectContent::Profile { name }, None);
-            if let Some(c) = self.st.contacts.get_mut(&peer) {
-                c.profile_sent = true;
-            }
         }
     }
 
@@ -1886,7 +1878,7 @@ impl Engine {
     /// a direct message to us.
     fn deliver(&mut self, ts: u64, payload: Vec<u8>) {
         if let Some(gm) = self.st.open_group(&payload) {
-            self.group_message(gm, ts, true);
+            self.group_message(gm, ts);
             return;
         }
         match open_direct(&self.id, &payload) {
@@ -1922,7 +1914,7 @@ impl Engine {
         }
     }
 
-    fn group_message(&mut self, gm: GroupMessage, ts: u64, queue_if_unknown: bool) {
+    fn group_message(&mut self, gm: GroupMessage, ts: u64) {
         let member = self
             .st
             .groups
@@ -1985,7 +1977,7 @@ impl Engine {
                 self.emit(Event::Message(view));
                 self.emit_group(&g);
             }
-            Err(CryptoError::NoSession) if queue_if_unknown => {
+            Err(CryptoError::NoSession) => {
                 // the sender key (or group invite) has not arrived yet
                 self.st
                     .pending_group
@@ -2000,11 +1992,11 @@ impl Engine {
 
     fn retry_pending_group(&mut self) {
         for (ts, gm) in self.st.take_openable() {
-            self.group_message(gm, ts, true);
+            self.group_message(gm, ts);
         }
         let pending: Vec<PendingGroup> = self.st.pending_group.drain(..).collect();
         for p in pending {
-            self.group_message(p.msg, p.ts, true);
+            self.group_message(p.msg, p.ts);
         }
     }
 
@@ -2404,13 +2396,13 @@ mod tests {
         let current = |b: &Bench| b.e.st.prekeys.signed_prekey(&b.e.id).id;
         b.e.st.prekeys.rotate_signed(0);
         let old = current(&b);
-        b.e.maintenance();
+        b.e.maintenance(now_millis());
         assert_eq!(current(&b), old, "nobody would learn the new one");
         b.e.net_event(connected());
-        b.e.maintenance();
+        b.e.maintenance(now_millis());
         let new = current(&b);
         assert_ne!(new, old);
-        b.e.maintenance();
+        b.e.maintenance(now_millis());
         assert_eq!(current(&b), new, "it is recent");
     }
 
@@ -2444,17 +2436,17 @@ mod tests {
             b.e.anon_event(connected());
             b.e.enqueue(vec![PEER], vec![1], None, false);
             assert_eq!(b.sent().await.len(), 1);
-            b.e.maintenance();
+            b.e.maintenance(now_millis());
             assert_eq!(b.sent().await.len(), 0, "on its way");
             let req = b.e.st.outbox[0].req;
             b.e.server_msg(ServerMsg::Error {
                 req,
                 code: ErrorCode::RateLimited,
             });
-            b.e.maintenance();
+            b.e.maintenance(now_millis());
             assert_eq!(b.sent().await.len(), 1, "signed in: {signed_in}");
             b.e.anon_event(offline());
-            b.e.maintenance();
+            b.e.maintenance(now_millis());
             assert_eq!(b.sent().await.len(), 0, "offline");
             b.e.anon_event(connected());
             assert_eq!(b.sent().await.len(), 1, "a new connection");
@@ -2507,5 +2499,686 @@ mod tests {
         b.e.anon_event(connected());
         b.e.request_bundle(PEER);
         assert_eq!(fetches(b.sent().await), 1, "the lost request is repeated");
+    }
+    impl Bench {
+        /// What the user was told since the last call.
+        fn told(&mut self) -> Vec<Event> {
+            std::iter::from_fn(|| self.events.try_recv().ok()).collect()
+        }
+
+        /// What `peer`, whose keys we do not have, is to be sent since the
+        /// last call.
+        fn waiting(&mut self, peer: IdentityKey) -> Vec<DirectContent> {
+            let queue = self.e.st.pending_plain.remove(&peer);
+            queue.into_iter().flatten().map(|p| p.content).collect()
+        }
+
+        /// Whether the profile was to be saved.
+        fn changed(&mut self) -> bool {
+            std::mem::take(&mut self.e.dirty)
+        }
+
+        /// In [`group`], as its admin if `ours`.
+        fn join_group(&mut self, ours: bool) -> GroupId {
+            let mut state = group(self);
+            if ours {
+                state.admin = self.e.me();
+            }
+            let id = state.id;
+            self.e.st.groups.insert(id, Group::new(state));
+            id
+        }
+
+        fn state(&self) -> &GroupState {
+            &self.e.st.groups[&[1; 16]].state
+        }
+
+        fn contact(&self, id: IdentityKey) -> &Contact {
+            &self.e.st.contacts[&id]
+        }
+
+        fn send_text(&mut self, conv: ConvId, body: &str) {
+            self.e.command(Command::SendText {
+                conv,
+                channel: None,
+                body: body.into(),
+            });
+        }
+
+        fn receive_text(&mut self, from: IdentityKey) {
+            let (id, body) = (random(), "hello".into());
+            let text = DirectContent::Text { id, body, ts: 0 };
+            self.e.direct(from, 0, text);
+        }
+
+        fn statuses(&self, conv: ConvId) -> Vec<MessageStatus> {
+            self.e.st.history[&conv].iter().map(|m| m.status).collect()
+        }
+    }
+
+    fn failed(events: &[Event]) -> bool {
+        events.iter().any(|e| matches!(e, Event::Error(_)))
+    }
+
+    fn noticed(events: &[Event], what: &str) -> bool {
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Notice(n) if n == what))
+    }
+
+    fn profiles(sent: &[DirectContent]) -> usize {
+        sent.iter()
+            .filter(|c| matches!(c, DirectContent::Profile { .. }))
+            .count()
+    }
+
+    #[test]
+    fn text_keeps_its_line_breaks_only_where_there_are_lines() {
+        assert_eq!(clean(" a\n\tb\u{7} ", 10, true), "a\n\tb");
+        assert_eq!(clean(" a\n\tb\u{7} ", 10, false), "ab");
+        assert_eq!(clean("abc", 2, true), "ab");
+    }
+
+    #[tokio::test]
+    async fn signals_too_old_to_matter_are_dropped_and_messages_kept() {
+        let mut b = Bench::new("stale");
+        let room = [1; 16];
+        for ephemeral in [true, false] {
+            b.e.enqueue(vec![PEER], vec![1], None, ephemeral);
+        }
+        b.e.send_direct(PEER, DirectContent::CallInvite { room }, None);
+        b.e.send_direct(*OTHER, DirectContent::CallInvite { room }, None);
+        let name = "me".into();
+        b.e.send_direct(*OTHER, DirectContent::Profile { name }, None);
+        b.e.st.outbox.iter_mut().for_each(|o| o.created = 1000);
+        let waiting = b.e.st.pending_plain.values_mut().flatten();
+        waiting.for_each(|p| p.created = 1000);
+        let left = |b: &Bench| (b.e.st.outbox.len(), b.e.st.pending_plain.len());
+        b.changed();
+        b.e.maintenance(1000 + EPHEMERAL_TTL_MS - 1);
+        assert_eq!((left(&b), b.changed()), ((2, 2), false));
+        b.e.maintenance(1000 + EPHEMERAL_TTL_MS);
+        assert_eq!((left(&b), b.changed()), ((1, 1), true));
+        assert!(!b.e.st.outbox[0].ephemeral);
+        assert_eq!(profiles(&b.waiting(*OTHER)), 1);
+    }
+
+    #[tokio::test]
+    async fn a_call_nobody_answers_ends() {
+        let mut b = Bench::new("no-answer");
+        let long_ago = Instant::now().checked_sub(RING_TIMEOUT).unwrap();
+        let room = [1; 16];
+        b.e.ensure_contact(PEER, true);
+        b.e.direct(PEER, now_millis(), DirectContent::CallInvite { room });
+        b.e.command(Command::StartCall(PEER));
+        b.told();
+        b.e.maintenance(now_millis());
+        assert!(b.told().is_empty(), "they still ring");
+        b.e.ringing.get_mut(&room).unwrap().1 = long_ago;
+        b.e.call.as_mut().unwrap().started = long_ago;
+        b.e.maintenance(now_millis());
+        let told = b.told();
+        assert!(noticed(&told, "No answer."));
+        let cancelled =
+            |e: &Event| matches!(e, Event::IncomingCallCancelled { room: r } if *r == room);
+        assert!(told.iter().any(cancelled));
+        assert!(b.e.call.is_none() && b.e.ringing.is_empty());
+
+        b.e.command(Command::StartCall(PEER));
+        let call = b.e.call.as_mut().unwrap();
+        call.started = long_ago;
+        let room = call.room;
+        b.e.room_peers(room, vec![PEER]);
+        b.e.maintenance(now_millis());
+        assert!(b.e.call.is_some(), "answered");
+    }
+
+    // saving the new one-time keys needs a runtime with threads
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_relay_gets_one_time_keys_when_it_runs_low() {
+        let mut b = Bench::new("one-time");
+        let cases = [
+            (MIN_ONE_TIME, true, 0),
+            (MIN_ONE_TIME - 1, true, ONE_TIME_BATCH),
+            // it lost them: those we had are of no use
+            (MIN_ONE_TIME, false, ONE_TIME_BATCH),
+        ];
+        for (one_time_remaining, has_bundle, sent) in cases {
+            b.e.st.prekeys.clear_one_time();
+            b.e.st.prekeys.generate_one_time(1);
+            b.e.net_event(NetEvent::Connected {
+                one_time_remaining,
+                has_bundle,
+                tcp: false,
+            });
+            let kept = usize::from(has_bundle);
+            assert_eq!(b.e.st.prekeys.one_time_count(), kept + sent);
+            let uploads = std::iter::from_fn(|| b.out.try_recv().ok())
+                .filter(|m| matches!(m, ClientMsg::UploadOneTime { .. }));
+            assert_eq!(uploads.count(), sent / ONE_TIME_BATCH);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_relay_s_answer_is_for_the_message_it_names() {
+        let mut b = Bench::new("answers");
+        let conv = ConvId::Direct(PEER);
+        for _ in 0..3 {
+            b.send_text(conv, "hello");
+        }
+        let ids: Vec<_> = b.e.st.history[&conv].iter().map(|m| m.id).collect();
+        for id in ids {
+            b.e.enqueue(vec![PEER], vec![1], Some((conv, id)), false);
+        }
+        let reqs: Vec<_> = b.e.st.outbox.iter().map(|o| o.req).collect();
+        b.told();
+        b.e.server_msg(ServerMsg::Sent { req: reqs[1] });
+        use MessageStatus::{Pending, Sent};
+        assert_eq!(b.statuses(conv), [Pending, Sent, Pending]);
+        let code = ErrorCode::BadRequest;
+        b.e.server_msg(ServerMsg::Error { req: reqs[2], code });
+        assert!(failed(&b.told()));
+        assert_eq!(b.e.st.outbox.len(), 1);
+        assert_eq!(b.e.st.outbox[0].req, reqs[0]);
+    }
+
+    #[tokio::test]
+    async fn a_full_voice_channel_ends_the_call() {
+        let mut b = Bench::new("full");
+        b.e.command(Command::StartCall(PEER));
+        b.told();
+        let code = ErrorCode::BadRequest;
+        b.e.server_msg(ServerMsg::Error { req: 0, code });
+        assert!(b.e.call.is_some() && b.told().is_empty());
+        let code = ErrorCode::RoomFull;
+        b.e.server_msg(ServerMsg::Error { req: 0, code });
+        assert!(b.e.call.is_none() && failed(&b.told()));
+    }
+
+    #[tokio::test]
+    async fn the_keys_of_someone_else_are_not_used() {
+        let mut b = Bench::new("keys");
+        let id = Identity::generate();
+        let bundle = PrekeyBundle {
+            identity: id.public,
+            identity_x: id.x.public,
+            identity_x_sig: id.x_sig,
+            signed_prekey: State::new(id.to_secret(), now_millis())
+                .prekeys
+                .signed_prekey(&id),
+            one_time: None,
+        };
+        let bundle = Some(Box::new(bundle));
+        b.e.internal(Internal::Bundle(PEER, bundle.clone()));
+        assert!(!b.e.st.sessions.has_session(&id.public));
+        b.send_text(ConvId::Direct(id.public), "hello");
+        b.e.internal(Internal::Bundle(id.public, bundle));
+        assert!(b.e.st.sessions.has_session(&id.public));
+        assert_eq!(b.sent().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_file_of_the_maximum_size_is_sent() {
+        let mut b = Bench::new("size");
+        for (more, uploads) in [(1, 0), (0, 1)] {
+            b.e.command(Command::SendFile {
+                conv: ConvId::Direct(PEER),
+                channel: None,
+                name: String::new(),
+                data: vec![0; MAX_FILE as usize + more],
+                caption: String::new(),
+            });
+            assert_eq!(b.e.uploads.len(), uploads);
+            assert_eq!(failed(&b.told()), uploads == 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_who_we_write_to_gets_our_name_and_once() {
+        let mut b = Bench::new("profile");
+        b.send_text(ConvId::Direct(PEER), "hello");
+        assert_eq!(profiles(&b.waiting(PEER)), 0, "we have no name");
+        b.e.command(Command::SetDisplayName("me".into()));
+        assert_eq!(profiles(&b.waiting(PEER)), 1);
+        b.send_text(ConvId::Direct(PEER), "hello");
+        assert_eq!(profiles(&b.waiting(PEER)), 0, "they have it");
+        b.receive_text(*OTHER);
+        assert!(!b.contact(*OTHER).accepted);
+        b.e.command(Command::SetDisplayName("still me".into()));
+        assert!(b.waiting(*OTHER).is_empty(), "a stranger");
+        assert_eq!(profiles(&b.waiting(PEER)), 1, "the new name");
+        b.send_text(ConvId::Direct(*OTHER), "hello");
+        assert_eq!(profiles(&b.waiting(*OTHER)), 1);
+        b.receive_text(*OTHER);
+        assert!(b.contact(*OTHER).accepted, "for good");
+    }
+
+    #[tokio::test]
+    async fn a_stranger_is_shown_under_the_name_they_give_with_a_doubt() {
+        let mut b = Bench::new("names");
+        let id = identity_to_string(&PEER);
+        let profile = |name: &str| DirectContent::Profile { name: name.into() };
+        b.e.direct(PEER, 0, profile(""));
+        assert_eq!(b.contact(PEER).name, id[..8]);
+        assert_eq!(b.contact(PEER).announced, None);
+        b.e.direct(PEER, 0, profile("Ann"));
+        assert_eq!(b.contact(PEER).name, "Ann (?)");
+        assert_eq!(b.contact(PEER).announced.as_deref(), Some("Ann"));
+        b.e.direct(PEER, 0, profile("Bob"));
+        assert_eq!(b.contact(PEER).name, "Ann (?)", "no second chance");
+        // a contact keeps the name we know them by
+        b.e.ensure_contact(*OTHER, true);
+        b.e.direct(*OTHER, 0, profile("Ann"));
+        assert_eq!(b.contact(*OTHER).name, short(&OTHER));
+    }
+
+    #[tokio::test]
+    async fn an_invite_gives_a_first_relay_and_warns_of_another() {
+        let mut b = Bench::new("invite");
+        let relay = |addr: &str| {
+            let (addr, pins) = (addr.into(), vec![]);
+            Some(Relay { addr, pins })
+        };
+        let accept = |b: &mut Bench, relay| {
+            let (id, name) = (PEER, "Ann".into());
+            b.e.command(Command::AcceptInvite(Invite { id, name, relay }));
+            failed(&b.told())
+        };
+        assert!(!accept(&mut b, None) && b.e.st.relay.is_none());
+        assert!(!accept(&mut b, relay("one:1")));
+        assert!(!accept(&mut b, relay("one:1")), "ours");
+        assert!(accept(&mut b, relay("two:2")));
+        assert_eq!(b.e.st.relay, relay("one:1"));
+        assert_eq!(b.contact(PEER).name, "Ann");
+    }
+
+    #[tokio::test]
+    async fn a_contact_is_named_and_renamed_but_never_left_without_a_name() {
+        let mut b = Bench::new("rename");
+        let me = b.e.me();
+        let add = |id, name: &str| Command::AddContact {
+            id,
+            name: name.into(),
+        };
+        let rename = |name: &str| Command::RenameContact {
+            id: PEER,
+            name: name.into(),
+        };
+        b.e.command(add(me, "me"));
+        assert!(failed(&b.told()) && b.e.st.contacts.is_empty());
+        for (command, name) in [
+            (add(PEER, ""), short(&PEER)),
+            (add(PEER, "Ann"), "Ann".into()),
+            (add(PEER, " "), "Ann".into()),
+            (rename("Bob"), "Bob".into()),
+            (rename(" "), "Bob".into()),
+        ] {
+            b.e.command(command);
+            assert!(!failed(&b.told()));
+            assert_eq!(b.contact(PEER).name, name);
+        }
+    }
+
+    #[tokio::test]
+    async fn reading_a_conversation_is_told_once() {
+        let mut b = Bench::new("read");
+        let g = b.join_group(false);
+        let mut key = OwnSenderKey::generate();
+        b.e.direct(PEER, 0, DirectContent::SenderKey(key.distribution(g)));
+        for _ in 0..2 {
+            b.receive_text(PEER);
+            let text = GroupContent::Text {
+                id: random(),
+                channel: "nowhere".into(),
+                body: "hello".into(),
+                ts: 0,
+            };
+            let m = key.encrypt(g, PEER, &encode(&text).unwrap());
+            b.e.group_message(m, 0);
+        }
+        assert_eq!(b.contact(PEER).unread, 2);
+        assert_eq!(b.e.st.groups[&g].unread, 2);
+        let channel = b.e.st.history[&ConvId::Group(g)][0].channel.clone();
+        assert_eq!(channel.as_deref(), Some("general"), "one there is");
+        for conv in [ConvId::Direct(PEER), ConvId::Group(g)] {
+            b.told();
+            b.changed();
+            b.e.command(Command::MarkRead(conv));
+            assert_eq!((b.told().len(), b.changed()), (1, true));
+            b.e.command(Command::MarkRead(conv));
+            assert_eq!((b.told().len(), b.changed()), (0, false));
+        }
+        assert_eq!(b.contact(PEER).unread, 0);
+        assert_eq!(b.e.st.groups[&g].unread, 0);
+    }
+
+    #[tokio::test]
+    async fn a_group_holds_each_member_once_and_no_more_than_the_relay_serves() {
+        let mut b = Bench::new("create");
+        let me = b.e.me();
+        let crowd = || (0..MAX_RECIPIENTS).map(|_| random()).collect::<Vec<_>>();
+        let create = |b: &mut Bench, members| {
+            b.e.st.groups.clear();
+            let name = String::new();
+            b.e.command(Command::CreateGroup { name, members });
+            let gr = b.e.st.groups.values().next().unwrap();
+            (gr.state.id, gr.state.members.clone())
+        };
+        let (_, members) = create(&mut b, crowd());
+        assert_eq!(members.len(), MAX_RECIPIENTS);
+        let (group, members) = create(&mut b, vec![me, PEER, PEER]);
+        assert_eq!(members, [me, PEER]);
+        let add = |members| Command::AddGroupMembers { group, members };
+        b.e.command(add(vec![PEER, *OTHER, *OTHER]));
+        let state = &b.e.st.groups[&group].state;
+        assert_eq!(state.members, [me, PEER, *OTHER]);
+        assert_eq!(state.version, 2);
+        b.e.command(add(crowd()));
+        let state = &b.e.st.groups[&group].state;
+        assert_eq!(state.members.len(), MAX_RECIPIENTS);
+    }
+
+    #[tokio::test]
+    async fn only_the_admin_changes_a_group() {
+        let mut b = Bench::new("rights");
+        let me = b.e.me();
+        let group = b.join_group(false);
+        let before = b.state().clone();
+        for command in [
+            Command::AddGroupMembers {
+                group,
+                members: vec![[9; 32]],
+            },
+            Command::RemoveGroupMember {
+                group,
+                member: *OTHER,
+            },
+            Command::TransferGroupAdmin { group, member: me },
+            Command::AddChannel {
+                group,
+                name: "new".into(),
+            },
+        ] {
+            b.e.command(command);
+            assert!(failed(&b.told()));
+            assert_eq!(*b.state(), before);
+        }
+        b.join_group(true);
+        b.e.command(Command::RemoveGroupMember { group, member: me });
+        assert!(failed(&b.told()), "the admin leaves, and is not removed");
+        assert!(b.state().members.contains(&me));
+        b.e.command(Command::TransferGroupAdmin {
+            group,
+            member: PEER,
+        });
+        assert_eq!((b.state().admin, b.state().version), (PEER, 2));
+    }
+
+    #[tokio::test]
+    async fn a_removed_member_is_told_and_the_secret_changes() {
+        let mut b = Bench::new("removed");
+        let group = b.join_group(true);
+        let secret = b.state().secret;
+        b.e.command(Command::RemoveGroupMember {
+            group,
+            member: PEER,
+        });
+        assert_eq!(b.state().version, 2);
+        assert_ne!(b.state().secret, secret);
+        for (peer, kept) in [(PEER, false), (*OTHER, true)] {
+            let told = b.waiting(peer);
+            let [DirectContent::GroupState(state)] = &told[..] else {
+                panic!("{told:?}");
+            };
+            assert_eq!(state.members.contains(&peer), kept);
+            assert_eq!(state.secret == b.state().secret, kept);
+        }
+    }
+
+    #[tokio::test]
+    async fn who_leaves_our_group_does_not_get_its_new_secret() {
+        let mut b = Bench::new("left");
+        for ours in [false, true] {
+            let group = b.join_group(ours);
+            let before = b.state().clone();
+            let leaver = *OTHER;
+            b.e.direct([9; 32], 0, DirectContent::GroupLeave { group });
+            assert_eq!(*b.state(), before, "not a member");
+            b.e.direct(leaver, 0, DirectContent::GroupLeave { group });
+            assert!(!b.state().members.contains(&leaver));
+            assert_eq!(b.state().version, before.version + u64::from(ours));
+            assert_eq!(b.state().secret != before.secret, ours);
+            assert_eq!(b.waiting(PEER).len(), usize::from(ours));
+            assert!(b.waiting(leaver).is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_group_has_at_most_fifty_channels_each_once() {
+        let mut b = Bench::new("channels");
+        let group = b.join_group(true);
+        let add = |b: &mut Bench, name: &str| {
+            let name = name.into();
+            b.e.command(Command::AddChannel { group, name });
+            b.state().channels.len()
+        };
+        assert_eq!(add(&mut b, "New Room"), 2);
+        assert_eq!(b.state().channels[1], "new-room");
+        assert_eq!(b.state().version, 2);
+        assert_eq!(add(&mut b, "new room"), 2);
+        assert_eq!(add(&mut b, " "), 2);
+        for n in 3..=50 {
+            assert_eq!(add(&mut b, &n.to_string()), n);
+        }
+        assert_eq!(add(&mut b, "one more"), 50);
+    }
+
+    #[tokio::test]
+    async fn a_group_left_is_forgotten_and_the_others_kept() {
+        let mut b = Bench::new("forget");
+        let group = b.join_group(false);
+        let mut key = OwnSenderKey::generate();
+        for g in [group, [2; 16]] {
+            b.e.group_message(key.encrypt(g, PEER, &[]), 0);
+        }
+        b.e.command(Command::StartCall(PEER));
+        b.waiting(PEER);
+        b.e.command(Command::LeaveGroup(group));
+        assert!(b.e.call.is_some(), "a call of its own");
+        let told = b.waiting(PEER);
+        assert!(matches!(told[..], [DirectContent::GroupLeave { group: g }] if g == group));
+        let left: Vec<_> = b.e.st.pending_group.iter().map(|p| p.msg.group).collect();
+        assert_eq!(left, [[2; 16]]);
+        assert!(b.e.st.groups.is_empty());
+
+        b.join_group(false);
+        b.e.command(Command::JoinVoice(group));
+        b.e.command(Command::LeaveGroup(group));
+        assert!(b.e.call.is_none(), "its voice channel");
+    }
+
+    #[tokio::test]
+    async fn messages_that_cannot_be_read_yet_are_kept_up_to_a_limit() {
+        let mut b = Bench::new("early");
+        let mut key = OwnSenderKey::generate();
+        for ts in 0..=PENDING_GROUP_MAX as u64 {
+            b.e.group_message(key.encrypt([1; 16], PEER, &[]), ts);
+        }
+        assert_eq!(b.e.st.pending_group.len(), PENDING_GROUP_MAX);
+        assert_eq!(b.e.st.pending_group[0].ts, 1, "the oldest goes");
+    }
+
+    #[tokio::test]
+    async fn a_voice_channel_is_joined_once_and_left_aloud() {
+        let mut b = Bench::new("channel");
+        let me = b.e.me();
+        let g = b.join_group(false);
+        let presence = |b: &mut Bench| -> Vec<bool> {
+            b.waiting(PEER)
+                .iter()
+                .filter_map(|c| match c {
+                    DirectContent::VoicePresence { joined, .. } => Some(*joined),
+                    _ => None,
+                })
+                .collect()
+        };
+        b.e.command(Command::JoinVoice(g));
+        assert_eq!(b.e.call.as_ref().unwrap().allowed, [PEER, *OTHER].into());
+        assert!(b.e.voice[&g].contains(&me));
+        assert_eq!(presence(&mut b), [true]);
+        b.e.command(Command::JoinVoice(g));
+        assert_eq!(presence(&mut b), [false; 0], "already there");
+        let room = b.e.call.as_ref().unwrap().room;
+        b.e.room_peers(room, vec![PEER]);
+        b.e.room_peers(room, vec![]);
+        assert!(b.e.call.is_some(), "alone, but still there");
+        b.waiting(PEER);
+        b.e.command(Command::LeaveCall);
+        assert_eq!(presence(&mut b), [false]);
+        assert!(!b.e.voice[&g].contains(&me));
+        b.e.st.groups.get_mut(&g).unwrap().rotate_secret();
+        b.e.command(Command::StartCall(PEER));
+        b.e.command(Command::JoinVoice(g));
+        assert_eq!(b.e.call.as_ref().unwrap().conv, ConvId::Group(g));
+    }
+
+    #[tokio::test]
+    async fn who_comes_or_goes_in_a_call_changes_our_media_key() {
+        let mut b = Bench::new("media-keys");
+        let me = b.e.me();
+        b.e.command(Command::StartCall(PEER));
+        let room = b.e.call.as_ref().unwrap().room;
+        b.waiting(PEER);
+        let keys = |b: &mut Bench| -> Vec<u32> {
+            b.waiting(PEER)
+                .iter()
+                .filter_map(|c| match c {
+                    DirectContent::CallKey { epoch, .. } => Some(*epoch),
+                    _ => None,
+                })
+                .collect()
+        };
+        b.e.room_peers([0; 16], vec![PEER]);
+        b.e.room_peers(room, vec![me, *OTHER]);
+        assert_eq!(b.e.call.as_ref().unwrap().phase, CallPhase::Outgoing);
+        assert!(b.waiting(*OTHER).is_empty(), "added by the relay");
+        b.e.room_peers(room, vec![me, PEER]);
+        assert_eq!(keys(&mut b), [2]);
+        assert_eq!(b.e.call.as_ref().unwrap().phase, CallPhase::Active);
+        b.e.room_peers(room, vec![PEER]);
+        assert_eq!(keys(&mut b), [0; 0], "nobody new");
+        b.told();
+        b.e.room_peers(room, vec![]);
+        assert!(noticed(&b.told(), "Call ended."));
+        assert!(b.e.call.is_none());
+        assert!(b.waiting(PEER).is_empty(), "nothing to cancel");
+    }
+
+    #[tokio::test]
+    async fn a_call_given_up_stops_ringing_there() {
+        let mut b = Bench::new("give-up");
+        b.e.command(Command::StartCall(PEER));
+        b.e.command(Command::LeaveCall);
+        let sent = b.waiting(PEER);
+        use DirectContent::{CallCancel, CallInvite};
+        assert!(matches!(
+            sent[..],
+            [CallInvite { room: a }, CallCancel { room: b }] if a == b
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_media_key_counts_only_from_who_we_call() {
+        let mut b = Bench::new("call-key");
+        b.e.command(Command::StartCall(PEER));
+        let room = b.e.call.as_ref().unwrap().room;
+        b.told();
+        let key = |room, epoch| DirectContent::CallKey {
+            room,
+            epoch,
+            key: [1; 32],
+        };
+        b.e.direct(*OTHER, 0, key(room, 1));
+        b.e.direct(PEER, 0, key([0; 16], 1));
+        assert!(b.told().is_empty());
+        b.e.direct(PEER, 0, key(room, 1));
+        let told = b.told();
+        assert!(matches!(
+            &told[..],
+            [Event::Call(Some(c))]
+                if c.phase == CallPhase::Active && c.participants == [PEER]
+        ));
+        b.e.direct(PEER, 0, key(room, 2));
+        assert!(b.told().is_empty(), "they are shown already");
+    }
+
+    #[tokio::test]
+    async fn only_a_contact_rings_and_only_they_stop_it() {
+        let mut b = Bench::new("ring");
+        let room = [1; 16];
+        let invite = || DirectContent::CallInvite { room };
+        let now = now_millis();
+        b.e.direct(PEER, now, invite());
+        b.receive_text(PEER);
+        b.e.direct(PEER, now, invite());
+        assert!(b.e.ringing.is_empty(), "a stranger");
+        b.e.ensure_contact(PEER, true);
+        let stale = now - RING_TIMEOUT.as_millis() as u64 - 1;
+        b.e.direct(PEER, stale, invite());
+        assert!(b.e.ringing.is_empty(), "too late");
+        b.e.direct(PEER, now, invite());
+        assert!(b.e.ringing.contains_key(&room));
+        b.e.direct(*OTHER, now, DirectContent::CallCancel { room });
+        assert!(b.e.ringing.contains_key(&room));
+        b.e.direct(PEER, now, DirectContent::CallCancel { room });
+        assert!(b.e.ringing.is_empty());
+        b.e.direct(PEER, now, invite());
+        b.e.command(Command::DeclineCall(room));
+        let sent = b.waiting(PEER);
+        assert!(matches!(sent[..], [DirectContent::CallDecline { room: r }] if r == room));
+        b.e.direct(PEER, now, invite());
+        b.e.command(Command::AcceptCall(room));
+        assert_eq!(b.e.call.as_ref().unwrap().phase, CallPhase::Active);
+    }
+
+    #[tokio::test]
+    async fn only_who_we_call_declines_that_call() {
+        let mut b = Bench::new("decline");
+        b.e.command(Command::StartCall(PEER));
+        let room = b.e.call.as_ref().unwrap().room;
+        b.e.direct(*OTHER, 0, DirectContent::CallDecline { room });
+        b.e.direct(PEER, 0, DirectContent::CallDecline { room: [0; 16] });
+        assert!(b.e.call.is_some());
+        b.told();
+        b.e.direct(PEER, 0, DirectContent::CallDecline { room });
+        assert!(noticed(&b.told(), "Call declined."));
+        assert!(b.e.call.is_none());
+    }
+
+    #[tokio::test]
+    async fn settings_are_saved_when_they_change() {
+        let mut b = Bench::new("settings");
+        let voice = VoiceSettings {
+            auto_gain: false,
+            ..b.e.st.voice
+        };
+        let devices = DeviceChoice {
+            input: Some(AudioDevice {
+                id: "mic".into(),
+                name: "mic".into(),
+            }),
+            output: None,
+        };
+        for changed in [true, false] {
+            for command in [
+                Command::SetVoiceSettings(voice),
+                Command::SetAudioDevices(devices.clone()),
+            ] {
+                b.changed();
+                b.e.command(command);
+                assert_eq!(b.changed(), changed);
+            }
+        }
+        assert_eq!((b.e.st.voice, &b.e.st.devices), (voice, &devices));
     }
 }
