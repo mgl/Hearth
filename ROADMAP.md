@@ -5,8 +5,8 @@ What comes next, roughly in this order. What is already there is in the
 
 1. **Installers and updates**: a Windows installer, Linux packages, and an
    in-app updater that installs signed releases.
-2. **What people expect of a chat and call app**: search, links, mentions,
-   disappearing messages, pinned conversations, missed calls, push to talk, a
+2. **What people expect of a chat and call app**: mentions, disappearing
+   messages, pinned conversations, missed calls, push to talk, a
    volume for each person, and a profile you can back up and move.
 3. **Detailed performance analysis**: input latency, frame rate, memory, CPU
    and system calls of the desktop app and the browser client, idle, in a

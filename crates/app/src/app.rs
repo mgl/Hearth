@@ -31,11 +31,19 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 mod messages;
-use messages::Composing;
+mod search;
+use messages::{Composing, Pasted};
 
 actions!(
     hearth,
-    [Quit, OpenSettings, AddContact, NewGroup, ConversationInfo]
+    [
+        Quit,
+        OpenSettings,
+        AddContact,
+        NewGroup,
+        ConversationInfo,
+        Search
+    ]
 );
 
 /// Longest message the composer accepts (the protocol caps payloads anyway).
@@ -114,6 +122,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k!("n"), AddContact, Some("HearthApp")),
         KeyBinding::new(k!("shift-n"), NewGroup, Some("HearthApp")),
         KeyBinding::new(k!("i"), ConversationInfo, Some("HearthApp")),
+        KeyBinding::new(k!("f"), Search, Some("HearthApp")),
     ]);
 }
 
@@ -203,10 +212,13 @@ enum Modal {
     GroupInfo(GroupId),
     /// Take back a message we sent.
     DeleteMessage(ConvId, MsgId),
+    /// Send what was pasted.
+    Paste(Pasted),
 }
 
 enum ModalKind {
-    AddContact,
+    /// Filled in from an invite.
+    AddContact(Option<Invite>),
     CreateGroup,
     AddMembers(GroupId),
     AddChannel(GroupId),
@@ -218,6 +230,8 @@ enum ModalKind {
     GroupInfo(GroupId),
     /// Take back a message we sent.
     DeleteMessage(ConvId, MsgId),
+    /// Send what was pasted.
+    Paste(Pasted),
 }
 
 /// An entry of the microphone or speaker list; `None` is the system default.
@@ -307,6 +321,13 @@ pub struct HearthApp {
     current: Option<ConvId>,
     channel: Option<String>,
     visible: Vec<MessageView>,
+    /// Conversations asked for in full ([`Command::LoadHistory`]).
+    whole: HashSet<ConvId>,
+    /// The message we went to, by a search or an answer.
+    marked: Option<MsgId>,
+    search: Entity<InputState>,
+    /// Messages that match the search.
+    found: Vec<MessageView>,
     list: ListState,
     composer: Entity<TextareaState>,
     /// What the composer is for, other than a new message.
@@ -315,6 +336,8 @@ pub struct HearthApp {
     drafts: HashMap<(ConvId, Option<String>), SharedString>,
     /// The message whose reactions are being picked.
     reacting: Option<MsgId>,
+    /// Whether an emoji is being picked for the composer.
+    picking: bool,
     modal: Option<Modal>,
     call: Option<CallView>,
     /// Link quality of the call in progress, once it has been measured.
@@ -490,6 +513,12 @@ impl HearthApp {
                 this.send_composer(window, cx);
             }
         });
+        let search = Self::text_input("Search", None, window, cx);
+        let searching = cx.subscribe_in(&search, window, |this, _, ev, window, cx| match ev {
+            InputEvent::Change => this.search_changed(cx),
+            InputEvent::PressEnter { .. } => this.open_first(window, cx),
+            _ => {}
+        });
         // Event pump: everything pending is applied in one update and one frame.
         let events = client.events.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -557,11 +586,16 @@ impl HearthApp {
             current: None,
             channel: None,
             visible: Vec::new(),
+            whole: HashSet::new(),
+            marked: None,
+            search,
+            found: Vec::new(),
             list,
             composer,
             composing: None,
             drafts: HashMap::new(),
             reacting: None,
+            picking: false,
             modal: None,
             call: None,
             recording: None,
@@ -572,7 +606,7 @@ impl HearthApp {
             files: HashMap::new(),
             save_when_ready: HashSet::new(),
             focus,
-            _subs: vec![sub, active],
+            _subs: vec![sub, searching, active],
         }
     }
 
@@ -915,6 +949,8 @@ impl HearthApp {
             }
             Event::MessageChanged(m) => self.update_message(m.conv, m.id, |old| *old = m.clone()),
             Event::MessageDeleted { conv, id } => self.remove_message(conv, id, window, cx),
+            Event::Found { text, messages } => self.on_found(&text, messages, cx),
+            Event::History { conv, messages } => self.on_history(conv, messages, cx),
             Event::IncomingCall { call, from } => {
                 if !self.incoming.iter().any(|(c, _)| *c == call) {
                     self.incoming.push((call, from));
@@ -1231,20 +1267,14 @@ impl HearthApp {
         .unwrap_or(0.0)
     }
 
+    fn open_messages(&self) -> Vec<MessageView> {
+        let all = self.current.and_then(|c| self.history.get(&c));
+        let here = |m: &&MessageView| m.channel.is_none() || m.channel == self.channel;
+        all.into_iter().flatten().filter(here).cloned().collect()
+    }
+
     fn rebuild_visible(&mut self) {
-        self.visible = match self.current {
-            Some(conv) => self
-                .history
-                .get(&conv)
-                .map(|h| {
-                    h.iter()
-                        .filter(|m| m.channel.is_none() || m.channel == self.channel)
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default(),
-            None => Vec::new(),
-        };
+        self.visible = self.open_messages();
         self.list.reset(self.visible.len());
         self.list.scroll_to_end();
     }
@@ -1259,10 +1289,14 @@ impl HearthApp {
         self.switch_draft((conv, &channel), window, cx);
         self.current = conv;
         self.channel = channel;
+        self.marked = None;
         if let Some(ConvId::Group(g)) = conv {
             self.collapsed.remove(&g);
         }
         self.rebuild_visible();
+        if self.visible.is_empty() {
+            self.load_older();
+        }
         let placeholder = match (&conv, &self.channel) {
             (Some(ConvId::Direct(p)), _) => format!("Message {}", self.name_of(p)),
             (Some(ConvId::Group(_)), Some(ch)) => format!("Message #{ch}"),
@@ -1333,9 +1367,10 @@ impl HearthApp {
     fn open_modal(&mut self, kind: ModalKind, window: &mut Window, cx: &mut Context<Self>) {
         window.close_all_dialogs(cx);
         let (modal, focus) = match kind {
-            ModalKind::AddContact => {
-                let id = Self::text_input("hearth://add/… or 7Hq3…", None, window, cx);
-                let name = Self::text_input("Display name", None, window, cx);
+            ModalKind::AddContact(invite) => {
+                let (link, name) = invite.map(|i| (i.link(), i.name)).unzip();
+                let id = Self::text_input("hearth://add/… or 7Hq3…", link, window, cx);
+                let name = Self::text_input("Display name", name, window, cx);
                 (
                     Modal::AddContact {
                         id: id.clone(),
@@ -1450,6 +1485,7 @@ impl HearthApp {
             ModalKind::Blocked => (Modal::Blocked, None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
             ModalKind::DeleteMessage(conv, id) => (Modal::DeleteMessage(conv, id), None),
+            ModalKind::Paste(pasted) => (Modal::Paste(pasted), None),
         };
         // the browser end-to-end test waits for these `ui:` lines
         tracing::debug!("ui: dialog open");
@@ -1617,6 +1653,20 @@ impl HearthApp {
                 self.client.send(Command::DeleteMessage { conv, id });
                 true
             }
+            Modal::Paste(pasted) => {
+                match pasted.clone() {
+                    Pasted::Image(i) => {
+                        let kind = i.format.mime_type().trim_start_matches("image/");
+                        let name = format!("image.{}", kind.trim_end_matches("+xml"));
+                        self.send_files(vec![(name, i.bytes.clone())], window, cx);
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Pasted::Files(paths) => self.send_paths(paths, window, cx),
+                    #[cfg(target_arch = "wasm32")]
+                    Pasted::Files(_) => {}
+                }
+                true
+            }
         };
         if close {
             tracing::debug!("ui: dialog done");
@@ -1650,6 +1700,8 @@ impl HearthApp {
             Button::new("dlg-cancel")
                 .label(if primary.is_some() { "Cancel" } else { "Close" })
                 .outline()
+                // Enter does what was asked for, unless it destroys something
+                .tab_index(primary.is_some_and(|(_, danger)| !danger).into())
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, window, cx| this.close_modal(window, cx)),
                 ),
@@ -1975,6 +2027,39 @@ impl HearthApp {
                     "It goes from everyone's conversation. Those who have read it may have kept a copy.",
                 ))
                 .footer(self.footer(Some(("Delete", true)), cx)),
+            Modal::Paste(pasted) => {
+                let (title, what) = match pasted {
+                    Pasted::Image(i) => (
+                        "Send this picture?".to_string(),
+                        gpui::img(i.clone())
+                            .max_w_full()
+                            .max_h(px(PREVIEW_H))
+                            .object_fit(gpui::ObjectFit::Contain)
+                            .into_any_element(),
+                    ),
+                    Pasted::Files(paths) => {
+                        let names = paths.iter().filter_map(|p| p.file_name());
+                        let names = names.map(|n| n.to_string_lossy().into_owned());
+                        (
+                            match paths.len() {
+                                1 => "Send this file?".into(),
+                                n => format!("Send these {n} files?"),
+                            },
+                            v_flex()
+                                .id("pasted")
+                                .max_h(px(PREVIEW_H))
+                                .overflow_y_scroll()
+                                .text_sm()
+                                .children(names)
+                                .into_any_element(),
+                        )
+                    }
+                };
+                dialog
+                    .title(title)
+                    .child(what)
+                    .footer(self.footer(Some(("Send", false)), cx))
+            }
             Modal::Blocked => {
                 let blocked = self.blocked.clone();
                 dialog
@@ -2334,6 +2419,7 @@ impl HearthApp {
                             .child("Hearth"),
                     ),
             )
+            .child(self.render_search(cx))
             .child(
                 v_flex()
                     .id("nav")
@@ -2342,9 +2428,13 @@ impl HearthApp {
                     .overflow_y_scroll()
                     .px_2()
                     .pb_2()
-                    .children(self.render_requests(p, cx))
-                    .child(self.render_dm_section(p, cx))
-                    .child(self.render_group_section(p, cx)),
+                    .map(|d| match self.render_found(p, cx) {
+                        Some(found) => d.child(found),
+                        None => d
+                            .children(self.render_requests(p, cx))
+                            .child(self.render_dm_section(p, cx))
+                            .child(self.render_group_section(p, cx)),
+                    }),
             )
             .children(self.call.is_some().then(|| self.render_call_panel(p, cx)))
             .child(self.render_user_panel(p, cx))
@@ -2464,7 +2554,7 @@ impl HearthApp {
                         .xsmall()
                         .tooltip_with_action("Add contact", &AddContact, Some("HearthApp"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.open_modal(ModalKind::AddContact, window, cx)
+                            this.open_modal(ModalKind::AddContact(None), window, cx)
                         })),
                 ),
             )
@@ -3191,6 +3281,7 @@ impl HearthApp {
         let offline = !matches!(self.conn, ConnState::Connected { .. });
         let recording = self.recording.filter(|r| r.conv == conv).map(|r| r.ms);
         let record_button = self.record_button(conv, cx);
+        let (view, emoji_button) = (cx.entity(), self.emoji_button(cx));
         let request = self.is_request(conv);
         let header = match conv {
             ConvId::Direct(peer) => {
@@ -3396,13 +3487,14 @@ impl HearthApp {
                                             },
                                         )),
                                 )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .py_0p5()
-                                        .child(Textarea::new(&self.composer).appearance(false)),
-                                )
+                                .child(div().flex_1().min_w_0().py_0p5().child(
+                                    Textarea::new(&self.composer).appearance(false).on_paste(
+                                        move |item, window, cx| {
+                                            view.update(cx, |this, cx| this.paste(item, window, cx))
+                                        },
+                                    ),
+                                ))
+                                .child(emoji_button)
                                 .child(record_button)
                                 .child(
                                     Button::new("send")
@@ -3479,7 +3571,7 @@ impl HearthApp {
                         h_flex()
                             .gap_2()
                             .child(Button::new("add-first").icon(I::UserPlus).label("Add contact").primary().on_click(
-                                cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::AddContact, window, cx)),
+                                cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::AddContact(None), window, cx)),
                             ))
                             .child(Button::new("group-first").icon(I::Users).label("Create group").outline().on_click(
                                 cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::CreateGroup, window, cx)),
@@ -3563,7 +3655,7 @@ impl Render for HearthApp {
                 this.open_modal(ModalKind::Settings, window, cx)
             }))
             .on_action(cx.listener(|this, _: &AddContact, window, cx| {
-                this.open_modal(ModalKind::AddContact, window, cx)
+                this.open_modal(ModalKind::AddContact(None), window, cx)
             }))
             .on_action(cx.listener(|this, _: &NewGroup, window, cx| {
                 this.open_modal(ModalKind::CreateGroup, window, cx)
@@ -3577,6 +3669,9 @@ impl Render for HearthApp {
                     None => {}
                 },
             ))
+            .on_action(cx.listener(|this, _: &Search, window, cx| {
+                this.search.update(cx, |s, cx| s.focus(window, cx))
+            }))
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 this.shutdown();
                 cx.quit();

@@ -39,18 +39,8 @@ SHA-256 hash: `host:port#<sha256>`.
 | `HEARTH_NO_AUDIO` | no audio devices |
 | `HEARTH_THEME` | `light` or `dark` (default: follow the system) |
 
-### Keyboard shortcuts
-
-Cmd on macOS, Ctrl elsewhere.
-
-| Shortcut | Action |
-|---|---|
-| Enter / Shift+Enter | send / new line |
-| Ctrl+N | add a contact |
-| Ctrl+Shift+N | new group |
-| Ctrl+I | conversation details (safety number, members) |
-| Ctrl+, | settings |
-| Ctrl+Q | quit |
+The [keyboard shortcuts](../user-guide/#keyboard-shortcuts) are in
+the user guide.
 
 ## Relay
 

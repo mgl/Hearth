@@ -36,7 +36,6 @@ use alerts::{Ring, Told};
 const MAX_BODY: usize = 8000;
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
-const SNAPSHOT_HISTORY: usize = 500;
 const PENDING_GROUP_MAX: usize = 1000;
 /// No group changes this often: a higher version would leave its next admin
 /// none to give.
@@ -381,15 +380,8 @@ impl Engine {
                 .history
                 .iter()
                 .map(|(c, h)| {
-                    (
-                        *c,
-                        h.iter()
-                            .rev()
-                            .take(SNAPSHOT_HISTORY)
-                            .rev()
-                            .cloned()
-                            .collect(),
-                    )
+                    let older = h.len().saturating_sub(SNAPSHOT_HISTORY);
+                    (*c, h.range(older..).cloned().collect())
                 })
                 .collect(),
         }
@@ -1477,6 +1469,12 @@ impl Engine {
             } => self.send_text(conv, channel, &body, reply),
             Command::EditMessage { conv, id, body } => self.change(conv, id, Change::Edit(body)),
             Command::DeleteMessage { conv, id } => self.change(conv, id, Change::Delete),
+            Command::Search(text) => self.search(text),
+            Command::LoadHistory(conv) => {
+                let messages = self.st.history.get(&conv).into_iter().flatten();
+                let messages = messages.cloned().collect();
+                self.emit(Event::History { conv, messages });
+            }
             Command::React {
                 conv,
                 id,

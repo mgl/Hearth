@@ -2,12 +2,25 @@
 //! react to it, edit it, delete it.
 
 use super::*;
-use gpui::Anchor;
+use gpui::{Anchor, ClipboardEntry, HighlightStyle, InteractiveText, StyledText, UnderlineStyle};
 use gpui_component::{Selectable as _, popover::Popover};
+use std::ops::Range;
 
 /// Reactions offered, six in a row.
 const REACTIONS: [&str; 12] = [
     "👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "🔥", "👀", "✅", "👎", "😡",
+];
+
+/// Emojis offered in the composer, eight in a row; the system has the others.
+const EMOJIS: [&str; 64] = [
+    "😀", "😄", "😂", "🤣", "😊", "😉", "😍", "😘", //
+    "😜", "🤔", "🤨", "😐", "🙄", "😏", "😴", "😎", //
+    "😮", "😢", "😭", "😱", "😡", "🤯", "🥳", "🤗", //
+    "👍", "👎", "👌", "👋", "👏", "🙌", "🙏", "💪", //
+    "🤝", "🤞", "👀", "🤷", "🤦", "❤️", "💔", "🔥", //
+    "✨", "🎉", "🎂", "🎁", "🏆", "✅", "❌", "❓", //
+    "⚠️", "💡", "🚀", "🐛", "🐱", "🐶", "🌞", "🌙", //
+    "🌧️", "❄️", "☕", "🍺", "🍕", "🎵", "🎮", "💤",
 ];
 
 /// What the composer is for, other than a new message.
@@ -15,6 +28,13 @@ const REACTIONS: [&str; 12] = [
 pub(super) enum Composing {
     Reply(MsgId),
     Edit(MsgId),
+}
+
+/// What the clipboard has besides text.
+#[derive(Clone)]
+pub(super) enum Pasted {
+    Image(Arc<gpui::Image>),
+    Files(Vec<std::path::PathBuf>),
 }
 
 /// Take what the font lacks from the emoji font.
@@ -35,9 +55,66 @@ fn emoji(text: &str) -> Div {
     e
 }
 
-/// The first line of a message, or the name of its file.
-fn excerpt(m: &MessageView) -> String {
-    match (&m.attachment, m.body.lines().next()) {
+/// `emojis` in lines of `width`, each of which calls `pick`.
+fn emoji_grid(
+    emojis: &'static [&str],
+    width: usize,
+    pick: impl Fn(&'static str, &mut Window, &mut App) + Clone + 'static,
+) -> Div {
+    v_flex().gap_1().children(emojis.chunks(width).map(|line| {
+        h_flex().gap_1().children(line.iter().map(|&what| {
+            let pick = pick.clone();
+            Button::new(what)
+                .child(emoji(what))
+                .ghost()
+                .small()
+                .on_click(move |_, window, cx| pick(what, window, cx))
+        }))
+    }))
+}
+
+/// Where the links of a text are: web pages, and invites to Hearth.
+fn links(text: &str) -> Vec<Range<usize>> {
+    let mut links: Vec<Range<usize>> = Vec::new();
+    for (start, _) in text.match_indices("://") {
+        let Some(scheme) = ["https", "http", "hearth"]
+            .into_iter()
+            .find(|s| text[..start].ends_with(s))
+        else {
+            continue;
+        };
+        let from = start - scheme.len();
+        let inside = links.last().is_some_and(|l| from < l.end);
+        if inside || text[..from].ends_with(char::is_alphanumeric) {
+            continue;
+        }
+        let rest = &text[from..];
+        let end = rest.find(|c: char| c.is_whitespace() || "<>\"".contains(c));
+        let mut link = &rest[..end.unwrap_or(rest.len())];
+        // what ends the sentence is not the link's, nor a parenthesis it does
+        // not open
+        while let Some(shorter) = link
+            .strip_suffix(|c| ".,;:!?'*_…»".contains(c))
+            .or_else(|| {
+                let open = |c| link.matches(c).count();
+                link.strip_suffix(')').filter(|_| open('(') < open(')'))
+            })
+        {
+            link = shorter;
+        }
+        if link.len() > scheme.len() + 3 {
+            links.push(from..from + link.len());
+        }
+    }
+    links
+}
+
+/// The first line of a message with one of `words`, or else its first line,
+/// or the name of its file.
+pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
+    let holds = |l: &&str| words.iter().any(|w| l.to_lowercase().contains(w));
+    let line = m.body.lines().find(holds).or(m.body.lines().next());
+    match (&m.attachment, line) {
         (_, Some(line)) => line.chars().take(200).collect(),
         (Some(a), None) if a.is_voice() => "Voice message".into(),
         (Some(a), None) => a.name.clone(),
@@ -246,7 +323,7 @@ impl HearthApp {
                 .text_color(p.muted_fg)
                 .child(icon(what, 13., p.muted_fg))
                 .child(div().flex_none().text_color(p.fg).child(title))
-                .child(div().flex_1().min_w_0().truncate().child(excerpt(m)))
+                .child(div().flex_1().min_w_0().truncate().child(excerpt(m, &[])))
                 .child(
                     Button::new("stop-composing")
                         .icon(I::X)
@@ -262,6 +339,9 @@ impl HearthApp {
 
     pub(super) fn render_message(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = Pal::of(cx);
+        if ix == 0 {
+            self.load_older();
+        }
         let Some(m) = self.visible.get(ix).cloned() else {
             return div().into_any_element();
         };
@@ -287,7 +367,7 @@ impl HearthApp {
                         d.child(
                             div()
                                 .text_color(if pending { p.muted_fg } else { p.fg })
-                                .child(m.body.clone()),
+                                .child(self.render_text(&m, cx)),
                         )
                     })
                     .children(attachment)
@@ -318,6 +398,7 @@ impl HearthApp {
             .px_5()
             .relative()
             .group(MESSAGE)
+            .when(self.marked == Some(m.id), |d| d.bg(p.warning.opacity(0.12)))
             .hover(move |s| s.bg(hover));
         let row = if grouped {
             row.py_0p5()
@@ -356,6 +437,97 @@ impl HearthApp {
             .into_any_element()
     }
 
+    /// A message's text, whose links open.
+    fn render_text(&self, m: &MessageView, cx: &mut Context<Self>) -> AnyElement {
+        let links = links(&m.body);
+        if links.is_empty() {
+            return m.body.clone().into_any_element();
+        }
+        let style = HighlightStyle {
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let text = StyledText::new(m.body.clone())
+            .with_highlights(links.iter().map(|l| (l.clone(), style)));
+        let urls: Vec<_> = links
+            .iter()
+            .map(|l| m.body[l.clone()].to_string())
+            .collect();
+        let view = cx.entity();
+        InteractiveText::new(format!("text-{}", hex(&m.id)), text)
+            .on_click(links, move |i, window, cx| match Invite::parse(&urls[i]) {
+                Some(invite) => view.update(cx, |this, cx| {
+                    this.open_modal(ModalKind::AddContact(Some(invite)), window, cx)
+                }),
+                None if urls[i].starts_with("hearth") => {}
+                None => cx.open_url(&urls[i]),
+            })
+            .into_any_element()
+    }
+
+    /// Picks an emoji for the composer.
+    pub(super) fn emoji_button(&self, cx: &mut Context<Self>) -> Popover {
+        let view = cx.entity();
+        Popover::new("emojis")
+            .anchor(Anchor::BottomRight)
+            .open(self.picking)
+            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                this.picking = *open;
+                cx.notify();
+            }))
+            .trigger(
+                Button::new("emoji")
+                    .icon(I::FaceSlightlySmilingPlus)
+                    .ghost()
+                    .small()
+                    .tooltip("Emoji"),
+            )
+            .content(move |_, _, _| {
+                let view = view.clone();
+                emoji_grid(&EMOJIS, 8, move |what, window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.picking = false;
+                        this.composer.update(cx, |s, cx| {
+                            s.insert(what, window, cx);
+                            s.focus(window, cx);
+                        });
+                        cx.notify();
+                    })
+                })
+            })
+    }
+
+    /// Offer to send the picture or the files of the clipboard. Whether it
+    /// has some: a text comes first.
+    pub(super) fn paste(
+        &mut self,
+        item: &ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let entries = item.entries();
+        if entries
+            .iter()
+            .any(|e| matches!(e, ClipboardEntry::String(_)))
+        {
+            return false;
+        }
+        let pasted = entries.iter().find_map(|e| match e {
+            ClipboardEntry::Image(i) => Some(Pasted::Image(Arc::new(i.clone()))),
+            ClipboardEntry::ExternalPaths(p) => Some(Pasted::Files(p.paths().to_vec())),
+            ClipboardEntry::String(_) => None,
+        });
+        let Some(pasted) = pasted else { return false };
+        // once the paste is over: the dialog takes the focus
+        cx.defer_in(window, |this, window, cx| {
+            this.open_modal(ModalKind::Paste(pasted), window, cx)
+        });
+        true
+    }
+
     /// The message answered by the one at `ix`; a click goes to it.
     fn render_quote(&self, ix: usize, to: MsgId, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let quote = h_flex()
@@ -366,8 +538,17 @@ impl HearthApp {
             .border_color(p.border)
             .text_xs()
             .text_color(p.muted_fg);
+        let go = cx.listener(move |this, _: &ClickEvent, _, cx| this.show_message(to, cx));
         let Some(m) = self.find(to) else {
-            return quote.child("A message no longer here").into_any_element();
+            return if self.has_older() {
+                quote
+                    .cursor_pointer()
+                    .child("An older message")
+                    .on_click(go)
+            } else {
+                quote.child("A message no longer here")
+            }
+            .into_any_element();
         };
         quote
             .cursor_pointer()
@@ -378,13 +559,8 @@ impl HearthApp {
                     .font_weight(FontWeight::MEDIUM)
                     .child(self.name_of(&m.from)),
             )
-            .child(div().flex_1().min_w_0().truncate().child(excerpt(m)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if let Some(ix) = this.visible.iter().rposition(|m| m.id == to) {
-                    this.list.scroll_to_reveal_item(ix);
-                    cx.notify();
-                }
-            }))
+            .child(div().flex_1().min_w_0().truncate().child(excerpt(m, &[])))
+            .on_click(go)
             .into_any_element()
     }
 
@@ -438,22 +614,14 @@ impl HearthApp {
             }))
             .trigger(button("add-reaction", I::FaceSlightlySmilingPlus, "React"))
             .content(move |_, _, _| {
-                v_flex().gap_1().children(REACTIONS.chunks(6).map(|line| {
-                    h_flex().gap_1().children(line.iter().map(|what| {
-                        let (view, m) = (view.clone(), picked.clone());
-                        Button::new(*what)
-                            .child(emoji(what))
-                            .ghost()
-                            .small()
-                            .on_click(move |_, _, cx| {
-                                view.update(cx, |this, cx| {
-                                    this.react(&m, what);
-                                    this.reacting = None;
-                                    cx.notify();
-                                })
-                            })
-                    }))
-                }))
+                let (view, m) = (view.clone(), picked.clone());
+                emoji_grid(&REACTIONS, 6, move |what, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.react(&m, what);
+                        this.reacting = None;
+                        cx.notify();
+                    })
+                })
             });
         let copy = (!m.body.is_empty()).then(|| {
             let body = m.body.clone();
@@ -503,3 +671,33 @@ impl HearthApp {
 
 /// Group of a message's row: what shows when the pointer is over it.
 const MESSAGE: &str = "message";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_end_where_people_expect() {
+        for (text, expected) in [
+            ("see https://a.b/c?d=e#f.", &["https://a.b/c?d=e#f"][..]),
+            (
+                "(http://a.b) and https://w/X_(y)",
+                &["http://a.b", "https://w/X_(y)"],
+            ),
+            (
+                "<https://é.fr/ü>, «https://a.b»",
+                &["https://é.fr/ü", "https://a.b"],
+            ),
+            ("hearth://add/7Hq?name=Bob!", &["hearth://add/7Hq?name=Bob"]),
+            (
+                "https://a.b/?u=https://c.d",
+                &["https://a.b/?u=https://c.d"],
+            ),
+            ("ftp://a xhttp://b https:// http://...", &[]),
+            ("://", &[]),
+        ] {
+            let found: Vec<_> = links(text).into_iter().map(|l| &text[l]).collect();
+            assert_eq!(found, expected, "{text}");
+        }
+    }
+}

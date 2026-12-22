@@ -9,6 +9,9 @@ use crate::content::{Change, Message};
 pub(super) const MAX_REACTIONS: usize = 20;
 const MAX_EMOJI: usize = 12;
 
+/// Messages a search finds at most.
+const MAX_FOUND: usize = 100;
+
 /// Apply what `from` did to `m`. Whether that changed it: only its author
 /// edits a message, and [`Change::Delete`] is not for here.
 fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
@@ -51,6 +54,13 @@ fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
     true
 }
 
+/// Whether every word is in the text of a message or the name of its file.
+fn holds(m: &MessageView, words: &[&str]) -> bool {
+    let file = m.attachment.as_ref().map_or("", |a| &a.name);
+    let text = format!("{}\n{file}", m.body).to_lowercase();
+    words.iter().all(|w| text.contains(w))
+}
+
 /// Short, and no text: a reaction is no way around the limits of messages.
 fn is_emoji(s: &str) -> bool {
     let n = s.chars().count();
@@ -59,6 +69,18 @@ fn is_emoji(s: &str) -> bool {
 }
 
 impl Engine {
+    pub(super) fn search(&self, text: String) {
+        let lower = text.to_lowercase();
+        let words: Vec<&str> = lower.split_whitespace().collect();
+        let all = self.st.history.values().flatten();
+        let mut found: Vec<_> = all
+            .filter(|m| !words.is_empty() && holds(m, &words))
+            .collect();
+        found.sort_by_key(|m| std::cmp::Reverse(m.ts));
+        let messages = found.into_iter().take(MAX_FOUND).cloned().collect();
+        self.emit(Event::Found { text, messages });
+    }
+
     fn message(&mut self, conv: &ConvId, id: &MsgId) -> Option<&mut MessageView> {
         let h = self.st.history.get_mut(conv)?;
         h.iter_mut().rev().find(|m| m.id == *id)
@@ -566,5 +588,60 @@ mod tests {
         });
         let replies: Vec<_> = b.shown().iter().map(|m| m.reply).collect();
         assert_eq!(replies, [None, reply, reply]);
+    }
+
+    #[tokio::test]
+    async fn a_search_finds_every_word_in_texts_and_file_names() {
+        let mut b = Bench::new("search");
+        let mut at = |id: u8, ts, body: &str, file: Option<&str>| {
+            let mut m = Message::text([id; 16], ts, body.into());
+            m.file = file.map(|name| FileRef {
+                blob: random(),
+                key: random(),
+                size: 1,
+                name: name.into(),
+                mime: "application/pdf".into(),
+                dims: None,
+                duration_ms: None,
+            });
+            b.hears(m);
+        };
+        at(1, 1, "Dinner on FRIDAY?", None);
+        at(2, 3, "friday, dinner at eight", None);
+        at(3, 2, "the menu", Some("Friday dinner.pdf"));
+        at(4, 4, "see you on Friday", None);
+        let mut search = |text: &str| {
+            b.e.command(Command::Search(text.into()));
+            std::iter::from_fn(|| b.events.try_recv().ok())
+                .find_map(|e| match e {
+                    Event::Found { text: of, messages } if of == text => Some(messages),
+                    _ => None,
+                })
+                .unwrap()
+                .iter()
+                .map(|m| m.id[0])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(search(" dinner  Fri"), [2, 3, 1]);
+        assert_eq!(search("menu friday"), [3]);
+        for nothing in ["", "  ", "saturday"] {
+            assert!(search(nothing).is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn older_messages_come_on_demand() {
+        let mut b = Bench::new("older");
+        for i in 0..SNAPSHOT_HISTORY as u64 + 2 {
+            b.say(&i.to_string());
+        }
+        let first = b.e.snapshot().history[0].1[0].body.clone();
+        assert_eq!(first, "2");
+        b.e.command(Command::LoadHistory(DIRECT));
+        let whole = std::iter::from_fn(|| b.events.try_recv().ok()).find_map(|e| match e {
+            Event::History { conv, messages } if conv == DIRECT => Some(messages),
+            _ => None,
+        });
+        assert_eq!(whole.unwrap(), b.shown());
     }
 }
