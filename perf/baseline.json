@@ -116,6 +116,82 @@
   "web/interaction/main_busy_ms": {
    "ref": 2840,
    "max": 10000
+  },
+  "micro/media_seal/instructions": {
+   "ref": 2370,
+   "max": 3600
+  },
+  "micro/media_open/instructions": {
+   "ref": 2165,
+   "max": 3300
+  },
+  "micro/ratchet_encrypt/instructions": {
+   "ref": 51674,
+   "max": 78000
+  },
+  "micro/ratchet_decrypt/instructions": {
+   "ref": 52216,
+   "max": 79000
+  },
+  "micro/direct_seal/instructions": {
+   "ref": 1008970,
+   "max": 1600000
+  },
+  "micro/direct_open/instructions": {
+   "ref": 1393868,
+   "max": 2100000
+  },
+  "micro/group_encrypt/instructions": {
+   "ref": 269515,
+   "max": 410000
+  },
+  "micro/group_decrypt/instructions": {
+   "ref": 538819,
+   "max": 810000
+  },
+  "micro/group_seal/instructions": {
+   "ref": 17164,
+   "max": 26000
+  },
+  "micro/group_open/instructions": {
+   "ref": 14013,
+   "max": 22000
+  },
+  "micro/file_seal/instructions": {
+   "ref": 234367,
+   "max": 360000
+  },
+  "micro/file_open/instructions": {
+   "ref": 234587,
+   "max": 360000
+  },
+  "micro/frame_write/instructions": {
+   "ref": 9449,
+   "max": 15000
+  },
+  "micro/frame_read/instructions": {
+   "ref": 8990,
+   "max": 14000
+  },
+  "micro/records_encode/instructions": {
+   "ref": 830,
+   "max": 1300
+  },
+  "micro/records_parse/instructions": {
+   "ref": 2747,
+   "max": 4200
+  },
+  "micro/jitter_push/instructions": {
+   "ref": 993,
+   "max": 1500
+  },
+  "micro/jitter_play/instructions": {
+   "ref": 1271910,
+   "max": 2000000
+  },
+  "micro/jitter_recover/instructions": {
+   "ref": 1851586,
+   "max": 2800000
   }
  }
 }
