@@ -4,10 +4,9 @@
 
 use super::link::{NativeLink, NativeRecv, NativeSend};
 use super::proxy::Proxy;
-use super::{Connected, NetConfig, NetEvent, read_msg, write_msg};
+use super::{Connected, NetConfig, Pins, read_msg, write_msg};
 use anyhow::{Context, Result, anyhow, bail};
 use hearth_proto::*;
-use parking_lot::Mutex;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -19,7 +18,6 @@ use std::sync::Arc;
 /// the media path (see `congestion::Tuning::max_queued`).
 pub const DATAGRAM_SEND_BUFFER: usize = 64 * 1024;
 use std::time::Duration;
-use tokio::sync::mpsc;
 use web_transport_quinn::Session;
 
 /// How long QUIC has alone before TCP joins the race (happy eyeballs).
@@ -28,9 +26,8 @@ const TCP_DELAY: Duration = Duration::from_millis(1500);
 /// ping every 10 s; during calls, every second).
 const TCP_IDLE: Duration = Duration::from_secs(30);
 
+#[derive(Default)]
 pub struct Connector {
-    /// Shared with the TLS verifier: learned on first use, enforced afterwards.
-    pins: Arc<Mutex<Vec<[u8; 32]>>>,
     endpoints: HashMap<bool, quinn::Endpoint>,
     /// QUIC failed and TCP worked last time: race both at once.
     udp_blocked: bool,
@@ -41,25 +38,8 @@ pub struct Connector {
 type Opened = (NativeLink, NativeSend, NativeRecv, [u8; 32]);
 
 impl Connector {
-    pub fn new(cfg: &NetConfig) -> Self {
-        Self {
-            pins: Arc::new(Mutex::new(cfg.pins.clone())),
-            endpoints: HashMap::new(),
-            udp_blocked: false,
-        }
-    }
-
-    pub async fn connect(
-        &mut self,
-        cfg: &NetConfig,
-        events: &mpsc::UnboundedSender<NetEvent>,
-    ) -> Result<Connected<NativeLink>> {
-        let had_pin = !self.pins.lock().is_empty();
-        let (session, mut send, mut recv, binding) = self.open(&cfg.server).await?;
-        if !had_pin {
-            let pins = self.pins.lock().clone();
-            let _ = events.send(NetEvent::Pins(pins));
-        }
+    pub async fn connect(&mut self, cfg: &NetConfig) -> Result<Connected<NativeLink>> {
+        let (session, mut send, mut recv, binding) = self.open(cfg).await?;
 
         let hello = match &cfg.identity {
             Some(id) => ClientMsg::Hello {
@@ -94,7 +74,7 @@ impl Connector {
     /// once; the next attempts start both at once. TCP goes through the
     /// HTTP proxy the environment names, if any, which also resolves the
     /// relay's name when we cannot.
-    async fn open(&mut self, server: &str) -> Result<Opened> {
+    async fn open(&mut self, NetConfig { server, pins, .. }: &NetConfig) -> Result<Opened> {
         let proxy = Proxy::for_relay(server);
         let addr = tokio::net::lookup_host(server)
             .await
@@ -104,7 +84,7 @@ impl Connector {
             (Ok(addr), _) => addr,
             (Err(e), Some(p)) => {
                 tracing::info!("net: {e:#}, trying through the proxy");
-                return open_tcp(Dial::Proxy(p.clone(), server.into()), self.pins.clone()).await;
+                return open_tcp(Dial::Proxy(p.clone(), server.into()), pins.clone()).await;
             }
             (Err(e), None) => return Err(e),
         };
@@ -112,8 +92,8 @@ impl Connector {
             Some(p) => Dial::Proxy(p, server.into()),
             None => Dial::Direct(addr),
         };
-        let quic = self.open_quic(addr);
-        let tcp = open_tcp(dial, self.pins.clone());
+        let quic = self.open_quic(addr, pins.clone());
+        let tcp = open_tcp(dial, pins.clone());
         tokio::pin!(quic, tcp);
         let delay = if self.udp_blocked {
             Duration::ZERO
@@ -152,7 +132,11 @@ impl Connector {
         Ok(opened)
     }
 
-    fn open_quic(&mut self, addr: SocketAddr) -> impl Future<Output = Result<Opened>> + use<> {
+    fn open_quic(
+        &mut self,
+        addr: SocketAddr,
+        pins: Pins,
+    ) -> impl Future<Output = Result<Opened>> + use<> {
         let endpoint = match self.endpoints.get(&addr.is_ipv6()) {
             Some(e) => Ok(e.clone()),
             None => {
@@ -166,7 +150,7 @@ impl Connector {
                 })
             }
         };
-        let config = quic_config(self.pins.clone());
+        let config = quic_config(pins);
         async move {
             let conn = endpoint?
                 .connect_with(config?, addr, "hearth")?
@@ -193,7 +177,7 @@ enum Dial {
     Proxy(Proxy, String),
 }
 
-async fn open_tcp(dial: Dial, pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<Opened> {
+async fn open_tcp(dial: Dial, pins: Pins) -> Result<Opened> {
     let stream = match dial {
         Dial::Direct(addr) => tokio::net::TcpStream::connect(addr)
             .await
@@ -221,7 +205,7 @@ async fn open_tcp(dial: Dial, pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<Opened>
 }
 
 /// TLS 1.3 with the relay's certificate pinned (trust on first use).
-fn tls_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<rustls::ClientConfig> {
+fn tls_config(pins: Pins) -> Result<rustls::ClientConfig> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = Arc::new(PinVerifier {
         pins,
@@ -237,7 +221,7 @@ fn tls_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<rustls::ClientConfig> {
     Ok(tls)
 }
 
-fn quic_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<quinn::ClientConfig> {
+fn quic_config(pins: Pins) -> Result<quinn::ClientConfig> {
     let qc = quinn::crypto::rustls::QuicClientConfig::try_from(tls_config(pins)?)?;
     let mut cc = quinn::ClientConfig::new(Arc::new(qc));
     let mut t = quinn::TransportConfig::default();
@@ -254,7 +238,8 @@ fn quic_config(pins: Arc<Mutex<Vec<[u8; 32]>>>) -> Result<quinn::ClientConfig> {
 
 #[derive(Debug)]
 struct PinVerifier {
-    pins: Arc<Mutex<Vec<[u8; 32]>>>,
+    /// Learned on first use, enforced afterwards.
+    pins: Pins,
     provider: Arc<rustls::crypto::CryptoProvider>,
 }
 

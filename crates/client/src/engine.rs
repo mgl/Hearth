@@ -485,7 +485,9 @@ impl Engine {
                 rtt_ms,
                 tcp: self.over_tcp,
             })),
-            NetEvent::Pins(pins) => {
+            NetEvent::Pins => {
+                // not those of a relay left since
+                let pins = self.net.pins();
                 if let Some(r) = self.st.relay.as_mut().filter(|r| r.pins != pins) {
                     r.pins = pins;
                     let r = r.clone();
@@ -541,7 +543,7 @@ impl Engine {
                 self.st.outbox.iter_mut().for_each(|o| o.sent = false);
             }
             NetEvent::Msg(m) => self.server_msg(*m),
-            NetEvent::Connecting { .. } | NetEvent::Rtt(_) | NetEvent::Pins(_) => {}
+            NetEvent::Connecting { .. } | NetEvent::Rtt(_) | NetEvent::Pins => {}
         }
     }
 
@@ -2465,15 +2467,18 @@ mod tests {
         };
         b.e.command(Command::SetRelay("one:1".into()));
         assert!(!to(&b, "one:1", None), "not before");
-        b.e.net_event(NetEvent::Pins(vec![[1; 32]]));
+        b.e.net.learn(vec![[1; 32]]);
+        b.e.net_event(NetEvent::Pins);
         assert!(!to(&b, "one:1", Some(1)), "nor when the pin is learnt");
         b.e.net_event(connected());
         assert!(to(&b, "one:1", Some(1)), "with the pin just learnt");
         assert!(!to(&b, "one:1", None) && !to(&b, "two:2", Some(1)));
-        b.e.net_event(NetEvent::Pins(vec![[2; 32]]));
+        b.e.net.learn(vec![[2; 32]]);
+        b.e.net_event(NetEvent::Pins);
         assert!(to(&b, "one:1", Some(2)), "renewed certificates");
         b.e.command(Command::SetRelay("two:2".into()));
         assert!(!to(&b, "one:1", Some(2)), "still on the previous relay");
+        b.e.net_event(NetEvent::Pins); // sent by the connection just left
         b.e.net_event(offline());
         b.e.net_event(connected());
         assert!(to(&b, "two:2", None));
