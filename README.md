@@ -21,10 +21,12 @@
 
 ## Features
 
-- **Direct messages and group channels**, several text channels per group
+- **Direct messages and group channels**, several text channels and
+  administrators per group, joined by invite link
 - **Files and images** up to 100 MB, end-to-end encrypted, with inline image
   previews, drag and drop, and resumable transfers
-- **Voice calls**: 1:1 (ring, accept, decline) and persistent group voice rooms
+- **Voice calls**: 1:1 (ring, accept, decline) and persistent group voice
+  rooms, with push-to-talk
 - **No sign-up**: your identity is an Ed25519 key pair generated on your device,
   shared as a base58 ID
 - **End-to-end encryption** for messages, group state and voice: PQXDH
