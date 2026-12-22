@@ -31,6 +31,7 @@ pub mod bench;
 
 mod alerts;
 mod calllog;
+mod groups;
 mod messages;
 use alerts::{Ring, Told};
 
@@ -1326,17 +1327,6 @@ impl Engine {
         self.enqueue(others, sealed, msg, false);
     }
 
-    fn broadcast_group_state(&mut self, g: &GroupId, extra: &[IdentityKey]) {
-        let Some(state) = self.st.groups.get(g).map(|gr| gr.state.clone()) else {
-            return;
-        };
-        let mut targets: BTreeSet<IdentityKey> = state.members.iter().copied().collect();
-        targets.extend(extra.iter().copied());
-        for m in targets {
-            self.send_direct(m, DirectContent::GroupState(state.clone()), None);
-        }
-    }
-
     /// `member` is out of the group: they are heard and shown no more, and
     /// our next message there takes a new key, which they do not get.
     fn member_left(&mut self, g: &GroupId, member: &IdentityKey) {
@@ -1533,27 +1523,14 @@ impl Engine {
                 let g = state.id;
                 self.st.groups.insert(g, Group::new(state, true));
                 self.dirty = true;
-                self.broadcast_group_state(&g, &[]);
+                self.broadcast_group(&g);
                 self.emit_group(&g);
             }
-            Command::AddGroupMembers { group, members } => {
-                let Some(gr) = self.st.groups.get_mut(&group) else {
-                    return;
-                };
-                if gr.state.admin != me {
-                    self.error("Only the admin can change the group.");
-                    return;
-                }
-                for m in members {
-                    if !gr.state.members.contains(&m) && gr.state.members.len() < MAX_RECIPIENTS {
-                        gr.state.members.push(m);
-                    }
-                }
-                gr.state.version += 1;
-                self.dirty = true;
-                self.broadcast_group_state(&group, &[]);
-                self.emit_group(&group);
-            }
+            Command::RenameGroup { group, name } => self.rename_group(group, &name),
+            Command::AddGroupMembers { group, members } => self.add_members(group, members),
+            Command::TransferGroupAdmin { group, member } => self.transfer_admin(group, member),
+            Command::AddChannel { group, name } => self.add_channel(group, &name),
+            Command::RemoveChannel { group, name } => self.remove_channel(group, &name),
             Command::RemoveGroupMember { group, member } => {
                 let Some(gr) = self.st.groups.get_mut(&group) else {
                     return;
@@ -1567,44 +1544,9 @@ impl Engine {
                 gr.rotate_secret();
                 let told = gr.state.for_removed();
                 self.member_left(&group, &member);
-                self.broadcast_group_state(&group, &[]);
+                self.broadcast_group(&group);
                 self.send_direct(member, DirectContent::GroupState(told), None);
                 self.follow_group_call(group);
-                self.emit_group(&group);
-            }
-            Command::TransferGroupAdmin { group, member } => {
-                let Some(gr) = self.st.groups.get_mut(&group) else {
-                    return;
-                };
-                if !gr.can_hand_admin(&me, &member) {
-                    self.error("Only the admin can do that.");
-                    return;
-                }
-                gr.state.admin = member;
-                gr.state.version += 1;
-                self.dirty = true;
-                self.broadcast_group_state(&group, &[]);
-                self.emit_group(&group);
-            }
-            Command::AddChannel { group, name } => {
-                let name = clean(&name, 32, false).to_lowercase().replace(' ', "-");
-                let Some(gr) = self.st.groups.get_mut(&group) else {
-                    return;
-                };
-                if gr.state.admin != me {
-                    self.error("Only the admin can create channels.");
-                    return;
-                }
-                if name.is_empty()
-                    || gr.state.channels.contains(&name)
-                    || gr.state.channels.len() >= 50
-                {
-                    return;
-                }
-                gr.state.channels.push(name);
-                gr.state.version += 1;
-                self.dirty = true;
-                self.broadcast_group_state(&group, &[]);
                 self.emit_group(&group);
             }
             Command::LeaveGroup(g) => {
@@ -1623,7 +1565,7 @@ impl Engine {
                     .get_mut(&g)
                     .is_some_and(|gr| gr.hand_over(&me));
                 if handed {
-                    self.broadcast_group_state(&g, &[]);
+                    self.broadcast_group(&g);
                 } else if let Some(gr) = self.st.groups.get(&g) {
                     for m in gr.state.members.clone() {
                         self.send_direct(m, DirectContent::GroupLeave { group: g }, None);
@@ -2060,7 +2002,7 @@ impl Engine {
                 }
                 self.member_left(&group, &from);
                 if admin {
-                    self.broadcast_group_state(&group, &[]);
+                    self.broadcast_group(&group);
                     self.follow_group_call(group);
                 }
                 self.emit_group(&group);
@@ -2146,7 +2088,7 @@ impl Engine {
             .iter()
             .map(|c| clean(c, 32, false))
             .filter(|c| !c.is_empty())
-            .take(50)
+            .take(groups::MAX_CHANNELS)
             .collect();
         let mut once = HashSet::new();
         state.members.retain(|m| once.insert(*m));
@@ -2184,6 +2126,7 @@ impl Engine {
                 for r in &removed {
                     self.member_left(&g, r);
                 }
+                self.forget_channels(&g);
             }
             None => {
                 if !state.invites(&from, &me) {
@@ -2893,6 +2836,14 @@ mod tests {
                 group,
                 name: "new".into(),
             },
+            Command::RemoveChannel {
+                group,
+                name: "general".into(),
+            },
+            Command::RenameGroup {
+                group,
+                name: "new".into(),
+            },
         ] {
             b.e.command(command);
             assert!(failed(&b.told()));
@@ -2966,6 +2917,81 @@ mod tests {
             assert_eq!(add(&mut b, &n.to_string()), n);
         }
         assert_eq!(add(&mut b, "one more"), 50);
+    }
+
+    #[tokio::test]
+    async fn changing_nothing_in_a_group_is_told_to_nobody() {
+        let mut b = Bench::new("nothing");
+        let group = b.join_group(true);
+        let (before, me) = (b.state().clone(), b.e.me());
+        let name = |s: &str| s.to_string();
+        for command in [
+            Command::RenameGroup {
+                group,
+                name: name(" "),
+            },
+            Command::RenameGroup {
+                group,
+                name: before.name.clone(),
+            },
+            Command::AddGroupMembers {
+                group,
+                members: vec![PEER, me],
+            },
+            Command::TransferGroupAdmin { group, member: me },
+            Command::TransferGroupAdmin {
+                group,
+                member: random(),
+            },
+            Command::RemoveChannel {
+                group,
+                name: name("general"),
+            },
+        ] {
+            b.e.command(command);
+            assert_eq!(*b.state(), before);
+        }
+        assert!(b.waiting(PEER).is_empty());
+        let name = name("Crew");
+        b.e.command(Command::RenameGroup { group, name });
+        assert_eq!((&b.state().name[..], b.state().version), ("Crew", 2));
+        assert_eq!(b.waiting(PEER).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_channel_goes_with_its_messages() {
+        for ours in [true, false] {
+            let mut b = Bench::new("channel-gone");
+            let group = b.join_group(ours);
+            let conv = ConvId::Group(group);
+            let mut state = b.state().clone();
+            state.channels.push("side".into());
+            b.e.st.groups.get_mut(&group).unwrap().state = state.clone();
+            for channel in ["general", "side"] {
+                b.e.command(Command::SendText {
+                    conv,
+                    channel: Some(channel.into()),
+                    body: channel.into(),
+                    reply: None,
+                });
+            }
+            let name = || "side".to_string();
+            for gone in ["none", "side"] {
+                if ours {
+                    let name = gone.into();
+                    b.e.command(Command::RemoveChannel { group, name });
+                } else {
+                    state.version += 1;
+                    state.channels.retain(|c| c != gone);
+                    b.e.direct(PEER, 0, DirectContent::GroupState(state.clone()));
+                }
+                let left = b.e.st.history[&conv].iter().map(|m| m.body.clone());
+                let mut there = vec!["general".to_string()];
+                there.extend((gone == "none").then(name));
+                assert_eq!(left.collect::<Vec<_>>(), there);
+                assert_eq!(b.state().channels, there);
+            }
+        }
     }
 
     #[tokio::test]
