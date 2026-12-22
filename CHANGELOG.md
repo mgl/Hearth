@@ -8,6 +8,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Privacy: the relay no longer learns who uploads a file. Clients upload over
+  their anonymous connection and pay with tokens (RFC 9497, as in Privacy
+  Pass), which the relay grants to each identity within its daily limit but
+  cannot recognise when they are spent. Each file counts in whole MiB
+  against the limit. Protocol version 5; earlier profiles are not read.
 - Installers: a setup program for Windows, which needs no administrator
   rights and closes the app to update it, and `.deb` and `.rpm` packages for
   Linux. They replace the Windows `.zip`. Installing

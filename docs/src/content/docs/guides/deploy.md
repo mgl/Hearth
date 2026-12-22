@@ -91,7 +91,7 @@ hearth-server --config relay.toml
 | `files.max_size` | `100 MiB` | largest file (at most 100 MiB) |
 | `files.storage` | `10 GiB` | space for all files |
 | `files.keep` | `30 days` | how long a file waits for its recipients |
-| `files.daily_upload` | `1 GiB` | what one identity may upload per day |
+| `files.daily_upload` | `1 GiB` | what one identity may upload per day; each file counts in whole MiB |
 | `browsers.certificate`, `.key`, `.hosts` | | a CA certificate for browsers (below) |
 | `log.level` | `info` | a level, or one per module: `info,quinn=warn` |
 | `log.format` | `text` | `text` or `json` |

@@ -31,7 +31,7 @@ max_size = "100 MiB"
 storage = "10 GiB"
 # How long a file waits for its recipients, in days, hours or minutes.
 keep = "30 days"
-# What one person may upload per day.
+# What one person may upload per day. Each file counts in whole MiB.
 daily_upload = "1 GiB"
 
 [browsers]

@@ -1,12 +1,12 @@
-//! Anonymous connections: they send, fetch bundles and download blobs
+//! Anonymous connections: they send, fetch bundles, upload and download blobs
 //! without an identity, and may do nothing that would act as one. A
-//! signed-in connection may do none of those three.
+//! signed-in connection may do none of those.
 
 mod common;
 
 use common::Peer;
 use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::{ClientMsg, ErrorCode, PROTOCOL_VERSION, ServerMsg};
+use hearth_proto::{ClientMsg, ErrorCode, PROTOCOL_VERSION, ServerMsg, TOKEN_BYTES};
 
 async fn relay() -> hearth_server::ServerHandle {
     hearth_server::start(hearth_server::Config {
@@ -18,7 +18,7 @@ async fn relay() -> hearth_server::ServerHandle {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_anonymous_connection_sends_fetches_and_downloads() {
+async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
     let mut anon = Peer::anonymous(server.addr).await;
@@ -66,20 +66,26 @@ async fn an_anonymous_connection_sends_fetches_and_downloads() {
     // its owner, who uploaded no one-time prekey, hears of the fetch
     assert_eq!(a.sync().await, vec![ServerMsg::OneTimeLow { remaining: 0 }]);
 
-    // a blob a uploaded
-    a.send(&ClientMsg::BlobCreate { req: 3, size: 100 }).await;
-    let blob = match a.next().await {
+    // a blob, paid with a token granted to a
+    let tokens = common::tokens(&mut a, &mut anon, 1).await;
+    let create = ClientMsg::BlobCreate {
+        req: 3,
+        size: 100,
+        tokens,
+    };
+    anon.send(&create).await;
+    let blob = match anon.next().await {
         ServerMsg::BlobCreated { req: 3, blob } => blob,
         m => panic!("{m:?}"),
     };
-    a.send(&ClientMsg::BlobPut {
+    anon.send(&ClientMsg::BlobPut {
         req: 4,
         blob,
         index: 0,
         data: vec![9; 100],
     })
     .await;
-    assert_eq!(a.next().await, ServerMsg::BlobStored { req: 4 });
+    assert_eq!(anon.next().await, ServerMsg::BlobStored { req: 4 });
     anon.send(&ClientMsg::BlobGet {
         req: 5,
         blob,
@@ -93,6 +99,65 @@ async fn an_anonymous_connection_sends_fetches_and_downloads() {
             data: vec![9; 100]
         }
     );
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_upload_is_paid_once_and_in_full() {
+    let server = hearth_server::start(hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        files: hearth_server::config::Files {
+            storage: 2 * TOKEN_BYTES,
+            daily_upload: 5 * TOKEN_BYTES,
+            ..hearth_server::Config::default().files
+        },
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let mut a = Peer::new(server.addr).await;
+    let mut anon = Peer::anonymous(server.addr).await;
+    let mut tokens = common::tokens(&mut a, &mut anon, 9).await;
+    assert_eq!(tokens.len(), 5, "its share of the day");
+    let mut last = tokens.split_off(4);
+    let two = tokens.split_off(2);
+    let size = TOKEN_BYTES + 1;
+    for (size, tokens, refusal) in [
+        (size, &two[..1], Some(ErrorCode::BadRequest)),
+        (1, &two[..], Some(ErrorCode::BadRequest)),
+        (size, &two[..], None),
+        (1, &two[..1], Some(ErrorCode::BadToken)),
+        // no room for it: its tokens stay good
+        (size, &tokens[..], Some(ErrorCode::QuotaExceeded)),
+        (1, &tokens[..1], None),
+    ] {
+        let tokens = tokens.to_vec();
+        let create = ClientMsg::BlobCreate {
+            req: 1,
+            size,
+            tokens,
+        };
+        anon.send(&create).await;
+        let code = match anon.next().await {
+            ServerMsg::BlobCreated { req: 1, .. } => None,
+            ServerMsg::Error { req: 1, code } => Some(code),
+            m => panic!("{m:?}"),
+        };
+        assert_eq!(code, refusal, "{size} bytes");
+    }
+    last[0].mac[0] ^= 1;
+    let forged = ClientMsg::BlobCreate {
+        req: 2,
+        size: 1,
+        tokens: last,
+    };
+    anon.send(&forged).await;
+    let code = ErrorCode::BadToken;
+    assert_eq!(anon.next().await, ServerMsg::Error { req: 2, code });
+    let blinded = vec![[0; 32]];
+    a.send(&ClientMsg::GetTokens { req: 3, blinded }).await;
+    let code = ErrorCode::QuotaExceeded;
+    assert_eq!(a.next().await, ServerMsg::Error { req: 3, code });
     server.shutdown().await;
 }
 
@@ -112,12 +177,9 @@ async fn an_anonymous_connection_cannot_act_as_an_identity() {
         ClientMsg::JoinRoom { room: [1; 16] },
         ClientMsg::LeaveRoom,
         ClientMsg::DownlinkBudget { bps: 1000 },
-        ClientMsg::BlobCreate { req: 1, size: 100 },
-        ClientMsg::BlobPut {
-            req: 2,
-            blob: [1; 16],
-            index: 0,
-            data: vec![0; 100],
+        ClientMsg::GetTokens {
+            req: 1,
+            blinded: vec![[0; 32]],
         },
     ];
     for m in refused {
@@ -161,7 +223,7 @@ async fn an_anonymous_connection_cannot_sign_in_later() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_signed_in_connection_cannot_send_fetch_or_download() {
+async fn a_signed_in_connection_cannot_send_fetch_or_transfer_files() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
     let b = Peer::new(server.addr).await.id.public;
@@ -179,6 +241,18 @@ async fn a_signed_in_connection_cannot_send_fetch_or_download() {
             req: 3,
             blob: [1; 16],
             index: 0,
+        },
+        ClientMsg::GetTokenKey { req: 4 },
+        ClientMsg::BlobCreate {
+            req: 5,
+            size: 100,
+            tokens: vec![],
+        },
+        ClientMsg::BlobPut {
+            req: 6,
+            blob: [1; 16],
+            index: 0,
+            data: vec![0; 100],
         },
     ];
     for m in refused {

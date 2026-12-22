@@ -89,8 +89,8 @@ above, so the relay never sees their headers:
   sizes, times and ciphertext.
 - Clients send over a second, **anonymous connection**, which carries no
   identity: the relay learns recipients, not the sender. They also fetch
-  prekey bundles (who is about to write to whom) and download files over
-  it. Both connections come from the same address, so a relay that records
+  prekey bundles (who is about to write to whom) and upload and download
+  files over it. Both connections come from the same address, so a relay that records
   addresses and times can still guess that they belong together; sending
   through a different network path (Tor, a VPN) would prevent that.
 
@@ -105,8 +105,31 @@ What the relay can still see:
 | Who fetches whose prekey bundle, who downloads a blob | No: anonymous connection |
 | Recipients, sizes (padded) and times of messages | **Yes** |
 | Who shares a voice room | **Yes**, but not which group or contact it belongs to |
-| Who uploads a blob, its size | **Yes** |
+| Who uploads a blob | No: anonymous connection, paid with [tokens](#upload-tokens) |
+| Size of a blob | **Yes** |
 | IP addresses | **Yes**, like any server: the signed-in and the anonymous connection of a client share one |
+
+## Upload tokens
+
+The relay limits what each identity uploads in a day, without knowing which
+uploads are whose:
+
+- A signed-in client asks for tokens worth 1 MiB each, by sending blinded
+  random numbers. The relay counts them against the identity and evaluates
+  them with its key: a verifiable oblivious pseudorandom function
+  ([RFC 9497](https://www.rfc-editor.org/rfc/rfc9497), over ristretto255),
+  as in Privacy Pass.
+- The client unblinds the answers and spends the tokens over its anonymous
+  connection. The relay checks that it made each one, and that it was not
+  spent before, but cannot tell to whom it gave it.
+- A relay could mark a client by using a key of its own for it. So clients
+  ask for the key over the anonymous connection, and check the proof that
+  their tokens were made with that same key.
+- The key changes every day at midnight UTC, and tokens with it.
+
+Clients ask for 128 tokens at a time, more than the largest file takes, and
+those who send files fill up in the background when they connect: most
+uploads do not follow a request for tokens. The first one does.
 
 ## Authentication to the relay
 
@@ -151,8 +174,8 @@ address or per-user message size is ever an attribute.
   anonymous connection, which sends, shares its address with its signed-in
   one: a relay that correlates addresses and times can guess the sender.
   See [sealed envelopes](#sealed-envelopes).
-- For files, the relay also sees each blob's **size** (rounded up to 16 bytes
-  per 64 KiB chunk) and who uploaded it. Anyone who
+- For files, the relay also sees each blob's **size** (16 bytes more than the
+  file per 64 KiB chunk). Anyone who
   learns a blob id can download the ciphertext, but not open it without the
   key. Blobs expire after the relay's retention period (30 days by default).
 - **Post-quantum** protection covers the confidentiality of contents only.

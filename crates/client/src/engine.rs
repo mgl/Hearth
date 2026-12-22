@@ -10,6 +10,7 @@ use crate::net::{Net, NetEvent};
 use crate::rt::{self, Instant};
 use crate::store::*;
 use crate::transfer::{self, MemoryCache};
+use crate::wallet::Wallet;
 use hearth_crypto::Identity;
 use hearth_crypto::media::MediaSender;
 use hearth_crypto::prims::{random, sha256};
@@ -103,9 +104,9 @@ pub struct Engine {
     pub st: State,
     pub storage: Storage,
     pub id: Arc<Identity>,
-    /// The signed-in session: receives, publishes prekeys, uploads, calls.
+    /// The signed-in session: receives, publishes prekeys, calls.
     pub net: Arc<Net>,
-    /// The anonymous session: sends, fetches bundles, downloads.
+    /// The anonymous session: sends, fetches bundles, transfers files.
     pub anon: Arc<Net>,
     pub media: Arc<MediaShared>,
     pub events: async_channel::Sender<Event>,
@@ -125,6 +126,9 @@ pub struct Engine {
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
     uploads: HashMap<MsgId, Upload>,
+    wallet: Wallet,
+    /// The wallet was filled for this anonymous session.
+    stocked: bool,
     downloads: HashMap<MsgId, rt::Task>,
     files: MemoryCache,
     files_dir: Option<std::path::PathBuf>,
@@ -179,6 +183,7 @@ impl Engine {
         internal_tx: mpsc::UnboundedSender<Internal>,
         audio_enabled: bool,
     ) -> Self {
+        let wallet = Wallet::new(net.clone(), anon.clone(), st.tokens.clone());
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
         let files_dir = storage.files_dir();
         let mut st = st;
@@ -214,6 +219,8 @@ impl Engine {
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
+            wallet,
+            stocked: false,
             downloads: HashMap::new(),
             files: MemoryCache::default(),
             files_dir,
@@ -463,6 +470,11 @@ impl Engine {
             self.publish_bundle();
         }
         self.send_waiting();
+        if self.connected && self.anon_connected && self.wallet.used() && !self.stocked {
+            self.stocked = true;
+            let wallet = self.wallet.clone();
+            rt::spawn(async move { wallet.stock_up().await });
+        }
     }
 
     // -------------------------------------------------------------- network
@@ -536,6 +548,7 @@ impl Engine {
         match e {
             NetEvent::Connected { .. } => {
                 self.anon_connected = true;
+                self.stocked = false;
                 self.send_waiting();
             }
             NetEvent::Offline { .. } => {
@@ -637,7 +650,9 @@ impl Engine {
             | ServerMsg::WebCerts { .. }
             | ServerMsg::BlobCreated { .. }
             | ServerMsg::BlobStored { .. }
-            | ServerMsg::BlobData { .. } => {}
+            | ServerMsg::BlobData { .. }
+            | ServerMsg::Tokens { .. }
+            | ServerMsg::TokenKey { .. } => {}
         }
     }
 
@@ -785,7 +800,7 @@ impl Engine {
         self.emit(Event::Message(m));
         let data = Arc::new(data);
         let task = transfer::spawn_upload(
-            self.net.clone(),
+            self.wallet.clone(),
             self.events.clone(),
             self.internal_tx.clone(),
             conv,
@@ -3191,6 +3206,49 @@ mod tests {
         }
         assert_eq!((b.e.st.voice, &b.e.st.devices), (voice, &devices));
     }
+    #[tokio::test]
+    async fn who_sends_files_gets_tokens_ahead_once_per_connection() {
+        let mut b = Bench::new("tokens");
+        // how often the relay was asked for its key, which it gives, but
+        // no tokens
+        async fn asked(b: &mut Bench) -> usize {
+            b.e.maintenance(now_millis());
+            let mut asked = 0;
+            for m in b.sent().await {
+                if let ClientMsg::GetTokenKey { req } = m {
+                    asked += 1;
+                    let key = [1; 32];
+                    b.e.anon.answer(req, ServerMsg::TokenKey { req, key });
+                }
+            }
+            tokio::task::yield_now().await;
+            while let Ok(m) = b.out.try_recv() {
+                if let ClientMsg::GetTokens { req, .. } = m {
+                    let code = ErrorCode::QuotaExceeded;
+                    b.e.net.answer(req, ServerMsg::Error { req, code });
+                }
+            }
+            tokio::task::yield_now().await;
+            asked
+        }
+        b.e.connected = true;
+        b.e.anon_event(connected());
+        assert_eq!(asked(&mut b).await, 0, "no file was ever sent");
+        let wallet = b.e.wallet.clone();
+        let first = tokio::spawn(async move { wallet.take(1).await });
+        assert_eq!(asked(&mut b).await, 1, "for that file");
+        assert_eq!(first.await.unwrap(), Err(crate::wallet::Short::Today));
+        for _ in 0..2 {
+            assert_eq!(asked(&mut b).await, 1);
+            assert_eq!(asked(&mut b).await, 0, "once");
+            b.e.anon_event(offline());
+            assert_eq!(asked(&mut b).await, 0);
+            b.e.anon_event(connected());
+        }
+        b.e.connected = false;
+        assert_eq!(asked(&mut b).await, 0, "it could not grant them");
+    }
+
     #[tokio::test]
     async fn a_rate_cap_holds_for_the_call_it_names() {
         let mut b = Bench::new("cap");

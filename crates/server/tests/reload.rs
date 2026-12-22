@@ -44,9 +44,15 @@ async fn file_limits_follow_the_settings() {
     let mut new = config(9, 9);
     new.files.max_size = 1000;
     server.reload(&new).unwrap();
-    let mut peer = common::Peer::new(server.addr).await;
+    let mut peer = common::Peer::anonymous(server.addr).await;
     for (size, fits) in [(1016, true), (1017, false)] {
-        peer.send(&ClientMsg::BlobCreate { req: 1, size }).await;
+        let tokens = vec![];
+        let create = ClientMsg::BlobCreate {
+            req: 1,
+            size,
+            tokens,
+        };
+        peer.send(&create).await;
         let refused = matches!(
             peer.next().await,
             ServerMsg::Error {

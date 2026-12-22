@@ -10,9 +10,9 @@ pub use web_time::Instant;
 
 /// The clock [`sleep`] follows, which tests can stop.
 #[cfg(not(target_arch = "wasm32"))]
-use tokio::time::Instant as Clock;
+pub use tokio::time::Instant as Clock;
 #[cfg(target_arch = "wasm32")]
-use web_time::Instant as Clock;
+pub use web_time::Instant as Clock;
 
 /// `Send` on native targets, nothing on wasm32 (single-threaded, `!Send` JS handles).
 #[cfg(not(target_arch = "wasm32"))]

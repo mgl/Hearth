@@ -6,6 +6,7 @@ use crate::store::{OTK_LOW_WATERMARK, StoredBundle};
 use crate::wire::Wire;
 use crate::{Online, Shared};
 use hearth_crypto::identity::{verify, verify_identity_x};
+use hearth_crypto::token::Grant;
 use hearth_crypto::x3dh::verify_signed_prekey;
 use hearth_proto::frame::{read_frame, write_frame};
 use hearth_proto::*;
@@ -435,7 +436,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
             continue;
         }
         // `me`: the identity of a signed-in connection, None on an anonymous
-        // one. Sending, fetching bundles and downloading are for anonymous
+        // one. Sending, fetching bundles and files are for anonymous
         // connections only, so that clients never tell the relay who does
         // them; the rest acts as the connection's identity.
         match (msg, me) {
@@ -548,6 +549,55 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     Err(code) => reply(tx, ServerMsg::Error { req, code })?,
                 }
             }
+            (ClientMsg::GetTokens { req, blinded }, Some(me)) => {
+                let (shared, now) = (shared.clone(), now_millis());
+                let grant = tokio::task::spawn_blocking(move || {
+                    let daily = shared.blobs.limits.read().daily_upload;
+                    shared.tokens.grant(me, &blinded, daily, now)
+                });
+                let m = match grant.await? {
+                    Ok(Grant { evaluated, proof }) => ServerMsg::Tokens {
+                        req,
+                        evaluated,
+                        proof,
+                    },
+                    Err(code) => ServerMsg::Error { req, code },
+                };
+                reply(tx, m)?;
+            }
+            (ClientMsg::GetTokenKey { req }, None) => {
+                let key = shared.tokens.key(now_millis());
+                reply(tx, ServerMsg::TokenKey { req, key })?;
+            }
+            (ClientMsg::BlobCreate { req, size, tokens }, None) => {
+                let m = match create_blob(shared, size, tokens, now_millis()).await? {
+                    Ok(blob) => ServerMsg::BlobCreated { req, blob },
+                    Err(code) => ServerMsg::Error { req, code },
+                };
+                reply(tx, m)?;
+            }
+            (
+                ClientMsg::BlobPut {
+                    req,
+                    blob,
+                    index,
+                    data,
+                },
+                None,
+            ) => {
+                let len = data.len().min(BLOB_CHUNK);
+                blob_bytes.take_when_ready(len.max(1024) as f64).await;
+                let m = match shared.blobs.put(blob, index, data, now_millis()).await {
+                    Ok(()) => {
+                        crate::telemetry::METRICS
+                            .blob_bytes
+                            .add(len as u64, &[KeyValue::new("direction", "upload")]);
+                        ServerMsg::BlobStored { req }
+                    }
+                    Err(code) => ServerMsg::Error { req, code },
+                };
+                reply(tx, m)?;
+            }
             (
                 ClientMsg::PublishBundle {
                     identity_x,
@@ -627,35 +677,6 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     r.set_downlink(conn_id, bps);
                 }
             }
-            (ClientMsg::BlobCreate { req, size }, Some(me)) => {
-                let m = match shared.blobs.create(me, size, now_millis()) {
-                    Ok(blob) => ServerMsg::BlobCreated { req, blob },
-                    Err(code) => ServerMsg::Error { req, code },
-                };
-                reply(tx, m)?;
-            }
-            (
-                ClientMsg::BlobPut {
-                    req,
-                    blob,
-                    index,
-                    data,
-                },
-                Some(me),
-            ) => {
-                let len = data.len().min(BLOB_CHUNK);
-                blob_bytes.take_when_ready(len.max(1024) as f64).await;
-                let m = match shared.blobs.put(me, blob, index, data, now_millis()).await {
-                    Ok(()) => {
-                        crate::telemetry::METRICS
-                            .blob_bytes
-                            .add(len as u64, &[KeyValue::new("direction", "upload")]);
-                        ServerMsg::BlobStored { req }
-                    }
-                    Err(code) => ServerMsg::Error { req, code },
-                };
-                reply(tx, m)?;
-            }
             // on the wrong kind of connection
             (_, _) => reply(
                 tx,
@@ -666,6 +687,34 @@ async fn control_loop<R: AsyncRead + Unpin>(
             )?,
         }
     }
+}
+
+/// Reserve a blob of `size` bytes, paid with `tokens`: spent only if there is
+/// room for it.
+async fn create_blob(
+    shared: &Arc<Shared>,
+    size: u64,
+    tokens: Vec<Token>,
+    now: u64,
+) -> anyhow::Result<Result<BlobId, ErrorCode>> {
+    let blob = match shared.blobs.create(size, now) {
+        Ok(blob) => blob,
+        Err(code) => return Ok(Err(code)),
+    };
+    let paid = tokens.len() == blob_tokens(size);
+    let spending = shared.clone();
+    let spent = tokio::task::spawn_blocking(move || {
+        if paid {
+            spending.tokens.spend(&tokens, now)
+        } else {
+            Err(ErrorCode::BadRequest)
+        }
+    });
+    let spent = spent.await?;
+    if spent.is_err() {
+        shared.blobs.cancel(blob);
+    }
+    Ok(spent.map(|()| blob))
 }
 
 fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> anyhow::Result<()> {

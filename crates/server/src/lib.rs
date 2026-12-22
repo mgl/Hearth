@@ -16,6 +16,7 @@ mod socket;
 mod store;
 mod telemetry;
 mod tls;
+mod tokens;
 mod websocket;
 mod wire;
 
@@ -52,6 +53,7 @@ pub(crate) struct Shared {
     pub data: Option<PathBuf>,
     pub certs: Arc<tls::Certs>,
     pub blobs: blobs::Blobs,
+    pub tokens: tokens::Tokens,
     /// Cancelled when the relay shuts down: connections close.
     pub closing: tokio_util::sync::CancellationToken,
     /// Every connection's task, waited for at shutdown.
@@ -199,6 +201,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         data: config.data.clone(),
         certs,
         blobs,
+        tokens: tokens::Tokens::new(hearth_proto::now_millis()),
         closing: Default::default(),
         conns: Default::default(),
     });

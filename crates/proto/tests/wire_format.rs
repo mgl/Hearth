@@ -130,6 +130,10 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             ClientMsg::BlobCreate {
                 req: 20,
                 size: 200_000,
+                tokens: vec![Token {
+                    nonce: [0xB2; 32],
+                    mac: [0xB3; 32],
+                }],
             },
         ),
         (
@@ -155,6 +159,14 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                 version: PROTOCOL_VERSION,
             },
         ),
+        (
+            "client.get_tokens",
+            ClientMsg::GetTokens {
+                req: 23,
+                blinded: vec![[0xB4; 32]],
+            },
+        ),
+        ("client.get_token_key", ClientMsg::GetTokenKey { req: 24 }),
     ]
 }
 
@@ -252,6 +264,28 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 code: ErrorCode::QuotaExceeded,
             },
         ),
+        (
+            "server.error.token",
+            ServerMsg::Error {
+                req: 20,
+                code: ErrorCode::BadToken,
+            },
+        ),
+        (
+            "server.tokens",
+            ServerMsg::Tokens {
+                req: 23,
+                evaluated: vec![[0xB5; 32]],
+                proof: [0xB6; 64],
+            },
+        ),
+        (
+            "server.token_key",
+            ServerMsg::TokenKey {
+                req: 24,
+                key: [0xB7; 32],
+            },
+        ),
     ]
 }
 
@@ -310,9 +344,9 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 16);
+    assert_eq!(c.len(), 18);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
-    assert_eq!(s.len(), 15);
+    assert_eq!(s.len(), 17);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
 }
 

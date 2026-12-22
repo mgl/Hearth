@@ -15,7 +15,10 @@ zeroize.workspace = true
 bs58.workspace = true
 # ML-KEM-768 for the hybrid key agreement, on every target (see prims::KemSecret)
 ml-kem = { version = "0.3.8", features = ["zeroize", "hazmat"] }
-
+# RFC 9497, for upload tokens (see `token`). A pre-release: the first version
+# on the same curve25519-dalek and digest as the rest.
+voprf = { version = "=0.6.0-pre.2", default-features = false, features = ["ristretto255-ciphersuite", "alloc"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 aws-lc-rs.workspace = true

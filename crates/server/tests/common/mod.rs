@@ -233,3 +233,25 @@ pub fn certificate(
     };
     (browsers, cert.der().clone())
 }
+
+/// Upload tokens granted to `peer`: `count`, or fewer if that is all it may
+/// have.
+pub async fn tokens(peer: &mut Peer, anon: &mut Peer, count: usize) -> Vec<hearth_proto::Token> {
+    use hearth_crypto::token::{Grant, Request};
+    use hearth_proto::{ClientMsg, ServerMsg};
+    anon.send(&ClientMsg::GetTokenKey { req: 1 }).await;
+    let ServerMsg::TokenKey { req: 1, key } = anon.next().await else {
+        panic!("no key");
+    };
+    let request = Request::new(count).unwrap();
+    let blinded = request.blinded.clone();
+    peer.send(&ClientMsg::GetTokens { req: 1, blinded }).await;
+    let m = peer.next().await;
+    let ServerMsg::Tokens {
+        evaluated, proof, ..
+    } = m
+    else {
+        panic!("{m:?}");
+    };
+    request.finish(&key, &Grant { evaluated, proof }).unwrap()
+}

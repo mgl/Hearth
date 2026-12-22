@@ -12,7 +12,7 @@ hearth-proto = { path = "crates/proto" }
 hearth-crypto = { path = "crates/crypto" }
 
 aws-lc-rs = "1.20"
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde-big-array = "0.5"
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 thiserror = "2"
@@ -24,7 +24,7 @@ quinn = { version = "0.11", default-features = false, features = ["runtime-tokio
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "logging", "prefer-post-quantum"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 bytes = "1"
-parking_lot = "0.13"
+parking_lot = { version = "0.13", features = ["serde"] }
 async-channel = "2"
 zeroize = { version = "1", features = ["derive"] }
 bs58 = "0.5"

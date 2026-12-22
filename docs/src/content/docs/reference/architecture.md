@@ -74,11 +74,12 @@ one receives `Replaced`.
 
 Each client also keeps a second, **anonymous** connection: its first frame is
 `Anonymous`, with no identity. The client sends every message over it, and
-fetches prekey bundles and downloads files through it, so the relay cannot
-tie a `Send` to the identity that sent it. `Send`, `FetchBundle` and
-`BlobGet` are refused on a signed-in connection, and anything but those and
-`Ping` on an anonymous one (`BadRequest`): receiving, publishing prekeys,
-uploading files and calls go over the signed-in connection.
+fetches prekey bundles and uploads and downloads files through it, so the
+relay cannot tie a `Send` or a file to an identity. `Send`, `FetchBundle`,
+`GetTokenKey` and the `Blob` messages are refused on a signed-in connection,
+and anything but those and `Ping` on an anonymous one (`BadRequest`):
+receiving, publishing prekeys, getting upload tokens and calls go over the
+signed-in connection.
 
 ### Messages
 
@@ -108,7 +109,10 @@ uploading files and calls go over the signed-in connection.
 
 1. The sender draws a random key and seals the file in 64 KiB chunks
    (`crypto::file`).
-2. `BlobCreate` reserves a blob of the sealed size and returns its random id.
+2. `BlobCreate` reserves a blob of the sealed size, paid with one
+   [token](../security/#upload-tokens) per MiB, and returns its random id.
+   `GetTokenKey` (anonymous) and `GetTokens` (signed in) bring 128 tokens when
+   the client runs short.
    `BlobPut` uploads chunks strictly in order, up to 8 in flight; an upload
    resumes after a reconnection at the first chunk the relay has not
    acknowledged, and starts over if the relay forgot it.
@@ -158,7 +162,7 @@ clients, and at most 32 members.
 - State: prekeys and offline queues are snapshotted to the data directory.
   Everything stored is public key material or end-to-end ciphertext.
 - Blobs (files) live in `blobs/` in the data directory, or in memory without
-  one. Limits: size per file, total storage, uploads per identity per day,
+  one. Limits: size per file, total storage, tokens per identity per day,
   bytes per second per connection, and a retention period.
 - Telemetry: OpenTelemetry metrics and traces over OTLP (`otel` feature),
   with aggregate counts only. No identity, room, address or per-user size is
