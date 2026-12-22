@@ -183,6 +183,7 @@ enum Modal {
         relay: Entity<InputState>,
         /// Edited copy, applied on save.
         voice: VoiceSettings,
+        updates: bool,
         mic: Entity<DeviceSelect>,
         speakers: Entity<DeviceSelect>,
     },
@@ -261,6 +262,8 @@ pub struct HearthApp {
     /// Whether a passphrase protects the profile.
     passphrase: bool,
     voice: VoiceSettings,
+    /// Look for updates (desktop).
+    pub(crate) updates: bool,
     devices: DeviceChoice,
     /// Devices last shown in the open settings dialog, to redraw its lists
     /// only when something was plugged or unplugged.
@@ -406,6 +409,20 @@ fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> Stateful<Div> {
         })
 }
 
+/// Whether this build looks for updates.
+#[cfg(not(target_arch = "wasm32"))]
+const UPDATES: bool = hearth_client::update::ENABLED;
+#[cfg(target_arch = "wasm32")]
+const UPDATES: bool = false;
+
+fn voice_setting(set: fn(&mut VoiceSettings, bool)) -> impl Fn(&mut Modal, bool) {
+    move |modal, on| {
+        if let Modal::Settings { voice, .. } = modal {
+            set(voice, on);
+        }
+    }
+}
+
 fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
     v_flex()
         .gap_1p5()
@@ -490,6 +507,7 @@ impl HearthApp {
             relay: None,
             passphrase: false,
             voice: VoiceSettings::default(),
+            updates: true,
             devices: DeviceChoice::default(),
             device_lists: None,
             settings_opened: 0,
@@ -516,6 +534,11 @@ impl HearthApp {
             focus,
             _subs: vec![sub],
         }
+    }
+
+    /// Whether the profile has a name and a relay.
+    pub(crate) fn is_set_up(&self) -> bool {
+        !self.display_name.is_empty() && self.relay.is_some()
     }
 
     pub fn shutdown(&self) {
@@ -786,7 +809,10 @@ impl HearthApp {
                 self.devices = s.devices;
                 self.relay = s.relay;
                 self.passphrase = s.passphrase;
-                if self.display_name.is_empty() || self.relay.is_none() {
+                self.updates = s.updates;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.look_for_updates(window, cx);
+                if !self.is_set_up() {
                     self.open_modal(ModalKind::Settings, window, cx);
                 }
                 tracing::debug!("ui: ready");
@@ -1238,6 +1264,7 @@ impl HearthApp {
                         name: name.clone(),
                         relay,
                         voice: self.voice,
+                        updates: self.updates,
                         mic,
                         speakers,
                     },
@@ -1367,6 +1394,7 @@ impl HearthApp {
                 name,
                 relay,
                 voice,
+                updates,
                 mic,
                 speakers,
             } => {
@@ -1395,6 +1423,10 @@ impl HearthApp {
                     }
                     if *voice != self.voice {
                         self.client.send(Command::SetVoiceSettings(*voice));
+                    }
+                    if *updates != self.updates {
+                        self.updates = *updates;
+                        self.client.send(Command::SetUpdates(*updates));
                     }
                     let picked = |s: &Entity<DeviceSelect>, current: &Option<AudioDevice>| {
                         s.read(cx)
@@ -1466,13 +1498,13 @@ impl HearthApp {
     /// One microphone processing option: title, explanation and its switch,
     /// editing the dialog's copy of the settings.
     #[allow(clippy::too_many_arguments)]
-    fn voice_switch(
+    fn setting(
         &self,
         id: &'static str,
         title: &'static str,
         help: &'static str,
         on: bool,
-        set: fn(&mut VoiceSettings, bool),
+        set: impl Fn(&mut Modal, bool) + 'static,
         p: Pal,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -1499,8 +1531,8 @@ impl HearthApp {
                         .checked(on)
                         .accessibility_label(title)
                         .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                            if let Some(Modal::Settings { voice, .. }) = this.modal.as_mut() {
-                                set(voice, *checked);
+                            if let Some(modal) = this.modal.as_mut() {
+                                set(modal, *checked);
                             }
                             cx.notify();
                         })),
@@ -1577,13 +1609,15 @@ impl HearthApp {
                 name,
                 relay,
                 voice,
+                updates,
                 mic,
                 speakers,
             } => {
-                let (name, relay, voice, mic, speakers) = (
+                let (name, relay, voice, updates, mic, speakers) = (
                     name.clone(),
                     relay.clone(),
                     *voice,
+                    *updates,
                     mic.clone(),
                     speakers.clone(),
                 );
@@ -1674,30 +1708,30 @@ impl HearthApp {
                                                     .min_w_0(),
                                             ),
                                     )
-                                    .child(self.voice_switch(
+                                    .child(self.setting(
                                         "voice-echo",
                                         "Echo cancellation",
                                         "Removes your speakers' sound from the microphone. Not needed with a headset.",
                                         voice.echo_cancellation,
-                                        |v, on| v.echo_cancellation = on,
+                                        voice_setting(|v, on| v.echo_cancellation = on),
                                         p,
                                         cx,
                                     ))
-                                    .child(self.voice_switch(
+                                    .child(self.setting(
                                         "voice-noise",
                                         "Noise suppression",
                                         "Neural denoising: keyboard, fans, street. Turn off to share music.",
                                         voice.noise_suppression,
-                                        |v, on| v.noise_suppression = on,
+                                        voice_setting(|v, on| v.noise_suppression = on),
                                         p,
                                         cx,
                                     ))
-                                    .child(self.voice_switch(
+                                    .child(self.setting(
                                         "voice-gain",
                                         "Automatic gain",
                                         "Keeps your voice at a steady level, near or far from the microphone.",
                                         voice.auto_gain,
-                                        |v, on| v.auto_gain = on,
+                                        voice_setting(|v, on| v.auto_gain = on),
                                         p,
                                         cx,
                                     ))
@@ -1707,7 +1741,22 @@ impl HearthApp {
                                             .text_color(p.muted_fg)
                                             .child("Also applies to the current call."),
                                     ),
-                            ),
+                            )
+                            .when(UPDATES, |d| {
+                                d.child(div().h_px().bg(p.border)).child(self.setting(
+                                    "updates",
+                                    "Look for updates",
+                                    "Asks GitHub once a day for the latest version, which shows it your IP address.",
+                                    updates,
+                                    |m, on| {
+                                        if let Modal::Settings { updates, .. } = m {
+                                            *updates = on;
+                                        }
+                                    },
+                                    p,
+                                    cx,
+                                ))
+                            }),
                     )
                     .footer(self.footer(Some(("Save", false)), cx))
             }

@@ -133,7 +133,23 @@ tag matches both versions. It runs the full CI, then publishes:
 - the relay binaries and the browser client archive;
 - the multi-architecture `hearth-relay` and `hearth-web` images on GHCR;
 - the Helm chart as an OCI artifact;
-- a GitHub release with the changelog section and `SHA256SUMS`.
+- a GitHub release with the changelog section, `SHA256SUMS` and its signature.
 
 A tag with a suffix such as `v0.2.0-rc.1` is published as a pre-release and
 does not move the `latest` image tag.
+
+### The update key
+
+The desktop app updates itself only with files listed in a `SHA256SUMS` that
+the project signed. Create the key once, on a machine you trust:
+
+```bash
+openssl genpkey -algorithm ed25519 -out hearth-update.pem
+openssl pkey -in hearth-update.pem -pubout | sed '1d;$d'
+```
+
+In the repository's settings, under *Secrets and variables*, *Actions*, save
+the file as the secret `HEARTH_UPDATE_PRIVATE_KEY`, and what the second
+command prints as the variable `HEARTH_UPDATE_KEY`. Keep a copy of the file
+offline: without it, the apps already installed accept no update. Builds
+without the variable never look for updates.
