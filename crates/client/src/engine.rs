@@ -3201,4 +3201,46 @@ mod tests {
         }
         assert_eq!((b.e.st.voice, &b.e.st.devices), (voice, &devices));
     }
+    #[tokio::test]
+    async fn who_sends_files_gets_tokens_ahead_once_per_connection() {
+        let mut b = Bench::new("tokens");
+        // how often the relay was asked for its key, which it gives, but
+        // no tokens
+        async fn asked(b: &mut Bench) -> usize {
+            b.e.maintenance(now_millis());
+            let mut asked = 0;
+            for m in b.sent().await {
+                if let ClientMsg::GetTokenKey { req } = m {
+                    asked += 1;
+                    let key = [1; 32];
+                    b.e.anon.answer(req, ServerMsg::TokenKey { req, key });
+                }
+            }
+            tokio::task::yield_now().await;
+            while let Ok(m) = b.out.try_recv() {
+                if let ClientMsg::GetTokens { req, .. } = m {
+                    let code = ErrorCode::QuotaExceeded;
+                    b.e.net.answer(req, ServerMsg::Error { req, code });
+                }
+            }
+            tokio::task::yield_now().await;
+            asked
+        }
+        b.e.connected = true;
+        b.e.anon_event(connected());
+        assert_eq!(asked(&mut b).await, 0, "no file was ever sent");
+        let wallet = b.e.wallet.clone();
+        let first = tokio::spawn(async move { wallet.take(1).await });
+        assert_eq!(asked(&mut b).await, 1, "for that file");
+        assert_eq!(first.await.unwrap(), Err(crate::wallet::Short::Today));
+        for _ in 0..2 {
+            assert_eq!(asked(&mut b).await, 1);
+            assert_eq!(asked(&mut b).await, 0, "once");
+            b.e.anon_event(offline());
+            assert_eq!(asked(&mut b).await, 0);
+            b.e.anon_event(connected());
+        }
+        b.e.connected = false;
+        assert_eq!(asked(&mut b).await, 0, "it could not grant them");
+    }
 }
