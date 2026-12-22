@@ -193,6 +193,7 @@ pub struct State {
     pub seen_set: HashSet<MsgId>,
     pub next_req: u32,
     pub voice: VoiceSettings,
+    pub updates: bool,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// How loud people are in calls, in percent, when not 100.
@@ -225,6 +226,7 @@ impl State {
             seen_set: HashSet::new(),
             next_req: 1,
             voice: VoiceSettings::default(),
+            updates: true,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
             volumes: HashMap::new(),

@@ -45,4 +45,12 @@ Root: HKCU; Subkey: "Software\Classes\hearth"; ValueType: string; ValueName: "UR
 Root: HKCU; Subkey: "Software\Classes\hearth\shell\open\command"; ValueType: string; ValueData: """{app}\hearth.exe"" ""%1"""
 
 [Run]
+; the app updating itself: it quits, and comes back
+Filename: "{app}\hearth.exe"; Flags: nowait; Check: Updating
 Filename: "{app}\hearth.exe"; Description: "{cm:LaunchProgram,Hearth}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function Updating: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|no}') = 'yes';
+end;
