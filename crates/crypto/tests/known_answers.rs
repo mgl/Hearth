@@ -116,6 +116,8 @@ fn known_answers() {
     l.push(("devices.list", hex(&postcard::to_allocvec(&list).unwrap())));
     l.push(("devices.slot", hex(&record_slot(&id))));
 
+    l.push(("devices.writer", hex(&root.record(&list).unwrap().writer)));
+
     // the code typed on a new device, and where the two meet
     let code = LinkCode::parse("008J4-CT4AN-K7F24-SNAXW-SQFEZ-Y").unwrap();
     l.push(("link.address", hex(&code.address().unwrap().public)));

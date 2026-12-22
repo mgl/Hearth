@@ -693,7 +693,9 @@ impl Engine {
             | ServerMsg::BlobStored { .. }
             | ServerMsg::BlobData { .. }
             | ServerMsg::Tokens { .. }
-            | ServerMsg::TokenKey { .. } => {}
+            | ServerMsg::TokenKey { .. }
+            | ServerMsg::RecordStored { .. }
+            | ServerMsg::Record { .. } => {}
         }
     }
 

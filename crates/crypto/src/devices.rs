@@ -11,27 +11,30 @@
 //! * Lists are numbered, and whoever knows one takes only a later one: a
 //!   device removed does not come back with an old list.
 //! * The relay keeps the list for those who only have the ID, sealed under a
-//!   key made from it ([`seal_record`]). The relay is never given the ID: it
+//!   key made from it ([`Root::record`]). The relay is never given the ID: it
 //!   sees neither whose list it is nor how many devices are on it.
 
-use crate::identity::{Identity, IdentityKey, ed25519_generate, ed25519_sign, verify};
+use crate::identity::{
+    Identity, IdentityKey, ed25519_generate, ed25519_public, ed25519_sign, verify,
+};
 use crate::prims::{Aead, hmac256, pad, random, unpad};
 use crate::{CryptoError, Result};
+use hearth_proto::{RECORD_LEN, Record, RecordSlot};
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
+use zeroize::Zeroizing;
 
 const LIST_CONTEXT: &[u8] = b"hearth-device-list-v1";
 const MEMBER_CONTEXT: &[u8] = b"hearth-device-member-v1";
 const RECORD_SLOT_INFO: &[u8] = b"hearth-device-record-v1 slot";
+const RECORD_WRITER_INFO: &[u8] = b"hearth-device-record-v1 writer";
 const RECORD_KEY_INFO: &[u8] = b"hearth-device-record-v1 key";
 /// Most devices of one identity: a message is encrypted once for each.
 pub const MAX_DEVICES: usize = 8;
 /// Every record has this many bytes before it is sealed, whatever the number
 /// of devices: 101 for a full version number and the signature, 96 for each.
-const RECORD_PLAIN: usize = 1024;
+const RECORD_PLAIN: usize = RECORD_LEN - NONCE - 16;
 const NONCE: usize = 12;
-/// Bytes of a sealed record.
-pub const RECORD_LEN: usize = NONCE + RECORD_PLAIN + 16;
 
 /// The key behind an ID. Whoever holds it chooses the devices.
 #[derive(Clone, Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
@@ -64,6 +67,31 @@ impl Root {
         signed.verify(&self.public)?;
         Ok(signed)
     }
+
+    /// `list`, for the relay to keep: only who has the ID opens it. A key
+    /// made for that signs it, so that the relay takes a later one from us
+    /// alone, without learning who we are.
+    pub fn record(&self, list: &SignedDevices) -> Result<Record> {
+        let data = seal_record(&self.public, list)?;
+        let seed = Zeroizing::new(hmac256(&self.seed, RECORD_WRITER_INFO));
+        let mut record = Record {
+            slot: record_slot(&self.public),
+            writer: ed25519_public(&seed),
+            version: list.version,
+            data,
+            sig: [0; 64],
+        };
+        record.sig = ed25519_sign(&seed, &record.message());
+        Ok(record)
+    }
+}
+
+/// Whether the writer of `record` signed it, and it has the size of all.
+pub fn verify_record(record: &Record) -> Result<()> {
+    if record.data.len() != RECORD_LEN {
+        return Err(CryptoError::Malformed);
+    }
+    verify(&record.writer, &record.message(), &record.sig)
 }
 
 /// A device, and its word that it belongs to a root.
@@ -162,7 +190,7 @@ impl Devices {
 }
 
 /// Where the relay keeps the list of `root`.
-pub fn record_slot(root: &IdentityKey) -> [u8; 32] {
+pub fn record_slot(root: &IdentityKey) -> RecordSlot {
     hmac256(root, RECORD_SLOT_INFO)
 }
 
@@ -170,8 +198,7 @@ fn record_key(root: &IdentityKey) -> Aead {
     Aead::new(&hmac256(root, RECORD_KEY_INFO))
 }
 
-/// The list of `root` for the relay to keep: only who has the ID opens it.
-pub fn seal_record(root: &IdentityKey, list: &SignedDevices) -> Result<Vec<u8>> {
+fn seal_record(root: &IdentityKey, list: &SignedDevices) -> Result<Vec<u8>> {
     list.verify(root)?;
     let plain = postcard::to_allocvec(list).map_err(|_| CryptoError::Internal)?;
     let nonce = random::<NONCE>();
@@ -301,6 +328,36 @@ mod tests {
             bad[NONCE + 3] ^= 1;
             assert_eq!(open_record(&id, &bad), Err(CryptoError::Decrypt));
         }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_record_is_signed_by_a_key_that_is_not_the_id() {
+        let root = Root::generate();
+        let first = root.sign(1, joined(&root, 1)).unwrap();
+        let second = root.sign(2, joined(&root, 2)).unwrap();
+        let record = root.record(&first).unwrap();
+        assert_eq!(verify_record(&record), Ok(()));
+        assert_eq!(
+            (record.version, record.slot),
+            (1, record_slot(&root.public()))
+        );
+        assert_eq!(open_record(&root.public(), &record.data).unwrap().0, first);
+        assert_ne!(record.writer, root.public());
+        assert_eq!(root.record(&second).unwrap().writer, record.writer);
+        let other = Root::generate();
+        let theirs = other.sign(1, joined(&other, 1)).unwrap();
+        assert_ne!(other.record(&theirs).unwrap().writer, record.writer);
+
+        let bad = |change: fn(&mut Record)| {
+            let mut r = record.clone();
+            change(&mut r);
+            verify_record(&r).unwrap_err()
+        };
+        assert_eq!(bad(|r| r.version += 1), CryptoError::BadSignature);
+        assert_eq!(bad(|r| r.slot[0] ^= 1), CryptoError::BadSignature);
+        assert_eq!(bad(|r| r.data[0] ^= 1), CryptoError::BadSignature);
+        assert_eq!(bad(|r| r.data.push(0)), CryptoError::Malformed);
     }
 
     #[test]

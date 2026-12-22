@@ -76,7 +76,7 @@ Each client also keeps a second, **anonymous** connection: its first frame is
 `Anonymous`, with no identity. The client sends every message over it, and
 fetches prekey bundles, uploads and downloads files and makes calls through
 it, so the relay cannot tie any of them to an identity. `Send`,
-`FetchBundle`, `GetTokenKey`, the `Blob` messages and those of calls are
+`FetchBundle`, `GetTokenKey`, records, the `Blob` messages and those of calls are
 refused on a signed-in connection, and anything but those and `Ping` on an
 anonymous one (`BadRequest`): receiving, publishing prekeys and getting
 upload tokens go over the signed-in connection.
@@ -104,6 +104,20 @@ upload tokens go over the signed-in connection.
    ones. A recipient acknowledges with `Ack`, and only then does the relay
    drop it. The relay snapshots its queues and prekeys to disk and restores
    them when it restarts.
+
+### Device lists
+
+The relay can keep a **record** for an identity: the signed list of its
+devices, for those who only have its ID (`hearth_crypto::devices`). Clients do
+not publish one yet.
+
+- It is sealed under a key made from the ID, always at the same size, in a slot
+  that is a hash of the ID. The relay is never given the ID, so it knows
+  neither whose list it is nor how many devices are on it.
+- `PutRecord` and `GetRecord` go over the anonymous connection. The first
+  record of a slot takes an upload token. A later one must have a higher
+  version and the signature of the same writer, a key made for that alone.
+- A record that nobody reads or writes for 180 days goes.
 
 ### Files
 

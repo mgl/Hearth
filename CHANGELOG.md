@@ -8,6 +8,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Relay: it can keep the sealed list of the devices of an identity, to prepare
+  for one identity on several devices. It cannot tell whose list it is, nor how
+  many devices are on it. Apps do not use it yet. Protocol version 7; relay
+  state of earlier versions is not read.
 - Privacy: the relay no longer learns who is in a call. Clients enter a
   call's room over their anonymous connection, under a name made for that
   call that only its members can recognise, and audio packets no longer

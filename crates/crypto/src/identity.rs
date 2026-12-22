@@ -84,6 +84,10 @@ pub fn ed25519_generate() -> ([u8; 32], IdentityKey) {
     (seed, kp.public())
 }
 
+pub fn ed25519_public(seed: &[u8; 32]) -> IdentityKey {
+    Signer::from_seed(seed).expect("seed").public()
+}
+
 pub fn ed25519_sign(seed: &[u8; 32], msg: &[u8]) -> [u8; 64] {
     let kp = Signer::from_seed(seed).expect("seed");
     sig64(&kp, msg)
