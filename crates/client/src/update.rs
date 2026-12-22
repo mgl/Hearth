@@ -26,8 +26,9 @@ const SUFFIX: &str = if cfg!(windows) {
 } else {
     "-linux-x86_64.tar.gz"
 };
-const MAX_LIST: u64 = 64 * 1024;
-const MAX_FILE: u64 = 512 * 1024 * 1024;
+/// 64 KiB and 512 MiB.
+const MAX_LIST: u64 = 65_536;
+const MAX_FILE: u64 = 536_870_912;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Update {
@@ -190,16 +191,12 @@ fn get(url: &str, max: u64) -> Result<Vec<u8>> {
         .https_only(!cfg!(test))
         .user_agent("hearth")
         .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_global(Some(Duration::from_secs(30 * 60)))
+        .timeout_global(Some(Duration::from_mins(30)))
         .build()
         .into();
     let mut response = agent.get(url).call()?;
     // the limit is an error, not a cut
-    Ok(response
-        .body_mut()
-        .with_config()
-        .limit(max + 1)
-        .read_to_vec()?)
+    Ok(response.body_mut().with_config().limit(max).read_to_vec()?)
 }
 
 #[cfg(test)]
@@ -286,9 +283,14 @@ mod tests {
         let mut unsigned = release(&key);
         unsigned.remove("SHA256SUMS.sig");
         refused(unsigned);
-        let mut long = release(&key);
-        long.insert("SHA256SUMS".into(), vec![b'0'; MAX_LIST as usize + 1]);
-        refused(long);
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_refused_not_cut() {
+        let at = site(HashMap::from([("ten".into(), vec![b'0'; 10])]));
+        let ten = format!("{at}/ten");
+        assert_eq!(get(&ten, 10).unwrap().len(), 10);
+        get(&ten, 9).unwrap_err();
     }
 
     #[test]
