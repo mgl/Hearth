@@ -89,22 +89,24 @@ impl LinkCode {
         (count == CHARS && Self::check(&code.0) == last & 3).then_some(code)
     }
 
+    /// One of the keys that the code gives, named by `info`. The code is
+    /// random enough to need no salt.
     fn derive(&self, info: &[u8]) -> Zeroizing<[u8; 32]> {
         let mut out = Zeroizing::new([0; 32]);
-        hkdf(b"hearth-link-v1", &self.0, info, out.as_mut());
+        hkdf(&[], &self.0, info, out.as_mut());
         out
     }
 
     /// Who receives what the new device says, while the code is shown.
     pub fn address(&self) -> Result<Identity> {
-        let x = XKeyPair::from_secret(*self.derive(b"address x25519"))?;
-        Identity::from_parts(*self.derive(b"address ed25519"), x)
+        let x = XKeyPair::from_secret(*self.derive(b"hearth-link-v1 address x25519"))?;
+        Identity::from_parts(*self.derive(b"hearth-link-v1 address ed25519"), x)
     }
 
     fn key(&self, way: Way) -> Aead {
         Aead::new(&self.derive(match way {
-            Way::Ask => b"ask",
-            Way::Answer => b"answer",
+            Way::Ask => b"hearth-link-v1 ask",
+            Way::Answer => b"hearth-link-v1 answer",
         }))
     }
 
