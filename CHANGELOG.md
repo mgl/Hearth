@@ -74,6 +74,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Pin conversations before the others, and clear one from this device.
 - Calls stay in the conversation: missed, declined, without an answer, or how
   long they were. A missed one is unread and raises a notification.
 - A volume for each person in a call: click them.

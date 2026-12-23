@@ -219,6 +219,7 @@ enum Modal {
     GroupInfo(GroupId),
     /// Take back a message we sent.
     DeleteMessage(ConvId, MsgId),
+    ClearHistory(ConvId),
     /// Send what was pasted.
     Paste(Pasted),
 }
@@ -237,6 +238,7 @@ enum ModalKind {
     GroupInfo(GroupId),
     /// Take back a message we sent.
     DeleteMessage(ConvId, MsgId),
+    ClearHistory(ConvId),
     /// Send what was pasted.
     Paste(Pasted),
 }
@@ -982,6 +984,7 @@ impl HearthApp {
             Event::MessageDeleted { conv, id } => self.remove_message(conv, id, window, cx),
             Event::Found { text, messages } => self.on_found(&text, messages, cx),
             Event::History { conv, messages } => self.on_history(conv, messages, cx),
+            Event::HistoryCleared(conv) => self.on_history_cleared(conv, window, cx),
             Event::IncomingCall { call, from } => {
                 if !self.incoming.iter().any(|(c, _)| *c == call) {
                     self.incoming.push((call, from));
@@ -1251,6 +1254,39 @@ impl HearthApp {
             }))
     }
 
+    fn is_pinned(&self, conv: &ConvId) -> bool {
+        match conv {
+            ConvId::Direct(p) => self.contacts.get(p).is_some_and(|c| c.pinned),
+            ConvId::Group(g) => self.groups.get(g).is_some_and(|g| g.pinned),
+        }
+    }
+
+    fn pin_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
+        let pinned = self.is_pinned(&conv);
+        let (icon, tip) = match pinned {
+            false => (I::Pin, "Keep this conversation first"),
+            true => (I::PinOff, "Unpin this conversation"),
+        };
+        Button::new("pin-conv")
+            .icon(icon)
+            .ghost()
+            .tooltip(tip)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                let pinned = !pinned;
+                this.client.send(Command::PinConv { conv, pinned })
+            }))
+    }
+
+    fn clear_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
+        Button::new("clear-history")
+            .icon(I::Eraser)
+            .outline()
+            .tooltip("Clear the conversation")
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_modal(ModalKind::ClearHistory(conv), window, cx)
+            }))
+    }
+
     // ---------------------------------------------------------- navigation
 
     fn name_of(&self, id: &IdentityKey) -> String {
@@ -1517,6 +1553,7 @@ impl HearthApp {
             ModalKind::Blocked => (Modal::Blocked, None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
             ModalKind::DeleteMessage(conv, id) => (Modal::DeleteMessage(conv, id), None),
+            ModalKind::ClearHistory(conv) => (Modal::ClearHistory(conv), None),
             ModalKind::Paste(pasted) => (Modal::Paste(pasted), None),
         };
         // the browser end-to-end test waits for these `ui:` lines
@@ -1688,6 +1725,10 @@ impl HearthApp {
             Modal::DeleteMessage(conv, id) => {
                 let (conv, id) = (*conv, *id);
                 self.client.send(Command::DeleteMessage { conv, id });
+                true
+            }
+            Modal::ClearHistory(conv) => {
+                self.client.send(Command::ClearHistory(*conv));
                 true
             }
             Modal::Paste(pasted) => {
@@ -2081,6 +2122,13 @@ impl HearthApp {
                     "It goes from everyone's conversation. Those who have read it may have kept a copy.",
                 ))
                 .footer(self.footer(Some(("Delete", true)), cx)),
+            Modal::ClearHistory(conv) => dialog
+                .title("Clear this conversation?")
+                .child(div().text_sm().text_color(p.muted_fg).child(format!(
+                    "Every message with {} goes from this device, and only from it.",
+                    self.conv_title(conv)
+                )))
+                .footer(self.footer(Some(("Clear", true)), cx)),
             Modal::Paste(pasted) => {
                 let (title, what) = match pasted {
                     Pasted::Image(i) => (
@@ -2215,7 +2263,7 @@ impl HearthApp {
                                     .text_xs()
                                     .text_color(p.muted_fg)
                                     .child(icon(I::ShieldCheck, 14., p.muted_fg))
-                                    .child(div().flex_1().child(
+                                    .child(div().flex_1().min_w_0().child(
                                         "Compare this number with your contact, out loud or in person. \
                                          If it matches on both sides, nobody is in the middle.",
                                     )),
@@ -2223,6 +2271,7 @@ impl HearthApp {
                     )
                     .footer(
                         self.footer(None, cx)
+                        .child(self.clear_button(ConvId::Direct(id), cx))
                         .child(
                             Button::new("block-contact")
                                 .label("Block")
@@ -2251,7 +2300,8 @@ impl HearthApp {
                     return dialog.title("Group");
                 };
                 let is_admin = group.admin == self.me;
-                let mut footer = self.footer(None, cx);
+                let clear = self.clear_button(ConvId::Group(g), cx);
+                let mut footer = self.footer(None, cx).child(clear);
                 if is_admin {
                     footer = footer
                         .child(
@@ -2597,7 +2647,11 @@ impl HearthApp {
                 .map(|m| m.ts)
                 .unwrap_or(0)
         };
-        contacts.sort_by(|a, b| last(b).cmp(&last(a)).then_with(|| a.name.cmp(&b.name)));
+        contacts.sort_by(|a, b| {
+            (b.pinned, last(b))
+                .cmp(&(a.pinned, last(a)))
+                .then_with(|| a.name.cmp(&b.name))
+        });
         let current = self.current;
         v_flex()
             .child(
@@ -2639,6 +2693,7 @@ impl HearthApp {
                         .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(c.name.clone()),
                 )
+                .when(c.pinned, |d| d.child(icon(I::Pin, 12., p.muted_fg)))
                 .when(c.muted, |d| d.child(icon(I::BellOff, 12., p.muted_fg)))
                 .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -2648,12 +2703,13 @@ impl HearthApp {
     }
 
     fn render_group_section(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
-        let groups: Vec<GroupView> = self
+        let mut groups: Vec<GroupView> = self
             .groups
             .values()
             .filter(|g| g.accepted)
             .cloned()
             .collect();
+        groups.sort_by_key(|g| !g.pinned);
         let mut col = v_flex().child(
             section("Groups", p).child(
                 Button::new("add-group")
@@ -2727,6 +2783,7 @@ impl HearthApp {
                             .truncate()
                             .child(group.name.clone()),
                     )
+                    .when(group.pinned, |d| d.child(icon(I::Pin, 12., p.muted_fg)))
                     .when(group.muted, |d| d.child(icon(I::BellOff, 12., p.muted_fg)))
                     .when(!open && group.unread > 0, |d| {
                         d.child(count_pill(group.unread, p))
@@ -3443,7 +3500,10 @@ impl HearthApp {
                                 this.client.send(Command::StartCall(peer))
                             })),
                     )
-                    .when(!request, |d| d.child(self.mute_button(conv, cx)))
+                    .when(!request, |d| {
+                        d.child(self.pin_button(conv, cx))
+                            .child(self.mute_button(conv, cx))
+                    })
                     .child(
                         Button::new("info")
                             .icon(I::Info)
@@ -3500,7 +3560,10 @@ impl HearthApp {
                                 })),
                         )
                     })
-                    .when(!request, |d| d.child(self.mute_button(conv, cx)))
+                    .when(!request, |d| {
+                        d.child(self.pin_button(conv, cx))
+                            .child(self.mute_button(conv, cx))
+                    })
                     .child(
                         Button::new("group-info")
                             .icon(I::Users)

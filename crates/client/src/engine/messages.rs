@@ -266,6 +266,42 @@ impl Engine {
         true
     }
 
+    pub(super) fn pin_conv(&mut self, conv: ConvId, pinned: bool) {
+        let was = match &conv {
+            ConvId::Direct(p) => self.st.contacts.get_mut(p).map(|c| &mut c.pinned),
+            ConvId::Group(g) => self.st.groups.get_mut(g).map(|g| &mut g.pinned),
+        };
+        let Some(was) = was else { return };
+        *was = pinned;
+        self.dirty = true;
+        self.emit_conv(&conv);
+    }
+
+    pub(super) fn clear_history(&mut self, conv: ConvId) {
+        let Some(unread) = self.unread(&conv) else {
+            return;
+        };
+        *unread = 0;
+        self.forget(&conv);
+        self.dirty = true;
+        self.emit(Event::HistoryCleared(conv));
+        self.emit_conv(&conv);
+    }
+
+    /// Forget every message of a conversation here, and stop what is under
+    /// way for them.
+    pub(super) fn forget(&mut self, conv: &ConvId) {
+        if (self.notes.playing.iter().chain(&self.notes.fetching)).any(|(c, _)| c == conv) {
+            self.stop_voice();
+        }
+        for m in self.st.history.get(conv).into_iter().flatten() {
+            self.downloads.remove(&m.id);
+        }
+        self.uploads.retain(|_, u| u.conv != *conv);
+        self.told.remove(&Some(*conv));
+        self.st.forget(conv);
+    }
+
     /// Forget a message here, with its file.
     fn delete(&mut self, conv: ConvId, id: MsgId) {
         if self.notes.playing == Some((conv, id)) || self.notes.fetching == Some((conv, id)) {
@@ -329,6 +365,13 @@ mod tests {
     use super::*;
 
     impl Bench {
+        fn group(&mut self) -> GroupId {
+            let members = vec![*PEER];
+            let name = "Club".into();
+            self.e.command(Command::CreateGroup { name, members });
+            *self.e.st.groups.keys().next().unwrap()
+        }
+
         fn hears(&mut self, m: Message) {
             self.e.direct(*PEER, 9, DirectContent::Message(m));
         }
@@ -689,5 +732,70 @@ mod tests {
                 assert_eq!(still.is_none(), stops, "{id} {fetching}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn conversations_are_pinned() {
+        let mut b = Bench::new("pin");
+        b.hears(text(1, "hi"));
+        let g = b.group();
+        for conv in [*DIRECT, ConvId::Group(g)] {
+            for pinned in [true, false] {
+                b.e.dirty = false;
+                b.e.command(Command::PinConv { conv, pinned });
+                let shown = match conv {
+                    ConvId::Direct(p) => b.e.contact_view(&p).unwrap().pinned,
+                    ConvId::Group(g) => b.e.group_view(&g).unwrap().pinned,
+                };
+                assert_eq!((shown, b.e.dirty), (pinned, true));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn clearing_a_conversation_forgets_what_goes_with_it() {
+        let mut b = Bench::new("clear");
+        let other = ConvId::Group(b.group());
+        b.hears(text(1, "hi"));
+        b.say("hello");
+        b.e.command(Command::SendText {
+            conv: other,
+            channel: None,
+            body: "kept".into(),
+            reply: None,
+        });
+        for conv in [*DIRECT, other] {
+            b.e.command(Command::SendFile {
+                conv,
+                channel: None,
+                name: "a.bin".into(),
+                data: vec![1],
+                caption: String::new(),
+                reply: None,
+            });
+        }
+        for (conv, playing) in [(*DIRECT, true), (other, false)] {
+            for fetching in [false, true] {
+                let what = Some((conv, [1; 16]));
+                let notes = &mut b.e.notes;
+                (notes.playing, notes.fetching) =
+                    if fetching { (None, what) } else { (what, None) };
+                b.e.dirty = false;
+                b.e.command(Command::ClearHistory(*DIRECT));
+                assert!(b.e.dirty);
+                let still = b.e.notes.playing.or(b.e.notes.fetching);
+                assert_eq!(still.is_none(), playing);
+            }
+        }
+        assert_eq!(b.e.contact_view(&PEER).unwrap().unread, 0);
+        assert!(!b.e.st.history.contains_key(&*DIRECT));
+        assert_eq!(b.e.st.history[&other].len(), 2);
+        assert!(b.e.uploads.len() == 1 && b.e.uploads.values().all(|u| u.conv == other));
+        let told = std::iter::from_fn(|| b.events.try_recv().ok());
+        let cleared = told.filter(|e| matches!(e, Event::HistoryCleared(c) if *c == *DIRECT));
+        assert_eq!(cleared.count(), 4);
+        // unknown: nothing to say
+        b.e.command(Command::ClearHistory(ConvId::Direct(random())));
+        assert!(b.events.try_recv().is_err());
     }
 }

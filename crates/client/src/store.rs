@@ -45,6 +45,7 @@ pub struct Contact {
     pub accepted: bool,
     pub unread: u32,
     pub muted: bool,
+    pub pinned: bool,
     pub profile_sent: bool,
 }
 
@@ -55,6 +56,7 @@ pub struct Group {
     pub accepted: bool,
     pub unread: u32,
     pub muted: bool,
+    pub pinned: bool,
     /// The secrets the group had before its last changes, newest first: they
     /// still open envelopes sealed by members who had not heard of a change.
     pub old_secrets: Vec<[u8; 32]>,
@@ -70,6 +72,7 @@ impl Group {
             accepted,
             unread: 0,
             muted: false,
+            pinned: false,
             old_secrets: Vec::new(),
         }
     }

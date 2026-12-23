@@ -64,6 +64,21 @@ async fn connected(h: &ClientHandle) {
     .await;
 }
 
+/// The lowest count, over one second, of descriptors, threads and tasks: a
+/// client that saves its profile holds one more thread meanwhile, for as long
+/// as the disk takes, while a leak never leaves the count.
+#[cfg(target_os = "linux")]
+async fn held() -> (usize, usize, usize) {
+    let mut low = (fds(), threads(), tasks());
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        low.0 = low.0.min(fds());
+        low.1 = low.1.min(threads());
+        low.2 = low.2.min(tasks());
+    }
+    low
+}
+
 /// One client life: start, talk to `peer`, stop.
 #[cfg(target_os = "linux")]
 async fn life(addr: &str, dir: &Path, peer: &ClientHandle, i: usize) {
@@ -138,13 +153,11 @@ async fn give_back() {
     for i in 0..3 {
         life(&addr, &dir, &peer, i).await;
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let before = (fds(), threads(), tasks());
+    let before = held().await;
     for i in 3..23 {
         life(&addr, &dir, &peer, i).await;
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let after = (fds(), threads(), tasks());
+    let after = held().await;
     eprintln!("fds, threads, tasks: before {before:?}, after 20 lives {after:?}");
     assert!(
         after.0 <= before.0,
@@ -154,7 +167,7 @@ async fn give_back() {
     assert!(after.2 <= before.2, "tasks: {before:?} -> {after:?}");
 
     // the desktop's way: each client on a runtime of its own
-    let before = (fds(), threads());
+    let before = (after.0, after.1);
     for i in 23..28 {
         let h = start(ClientConfig {
             server: Some(addr.clone()),
