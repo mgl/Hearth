@@ -74,6 +74,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Name someone in a group with `@`: Hearth completes the name, and tells them
+  even if they muted the group.
 - Pin conversations before the others, and clear one from this device.
 - Calls stay in the conversation: missed, declined, without an answer, or how
   long they were. A missed one is unread and raises a notification.

@@ -13,6 +13,7 @@ mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod instance;
 mod media;
+pub mod mentions;
 mod net;
 mod rt;
 mod store;

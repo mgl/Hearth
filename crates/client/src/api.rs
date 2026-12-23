@@ -320,8 +320,9 @@ pub enum Command {
     },
     LeaveGroup(GroupId),
     MarkRead(ConvId),
-    /// Whether a conversation's messages raise no [`Event::Alert`]; they are
-    /// still counted as unread, and its calls still ring.
+    /// Whether a conversation's messages raise no [`Event::Alert`], but those
+    /// of a group that name us; they are still counted as unread, and its
+    /// calls still ring.
     MuteConv {
         conv: ConvId,
         muted: bool,
