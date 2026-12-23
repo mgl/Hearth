@@ -98,14 +98,14 @@ What the relay can still see:
 
 | What | Visible to the relay? |
 | --- | --- |
-| Message content, file content, call audio | No |
+| Message content, file content, call audio and video | No |
 | Ratchet and X3DH headers, group id, group sender and counters | No (sealed) |
 | Sender of a queued message, on disk | No |
 | Which identity sends a message | No: it comes over an anonymous connection |
 | Who fetches whose prekey bundle, who downloads a blob | No: anonymous connection |
 | Recipients, sizes (padded) and times of messages | **Yes** |
 | Who is in a call | No: anonymous connections, under names made for that call |
-| That a call takes place, how many are in it, when each one talks | **Yes** |
+| That a call takes place, how many are in it, when each one talks or shows a video, and how much it sends | **Yes** |
 | Who uploads a blob | No: anonymous connection, paid with [tokens](#upload-tokens) |
 | Size of a blob | **Yes** |
 | IP addresses | **Yes**, like any server: the signed-in and the anonymous connection of a client share one |

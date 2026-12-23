@@ -1,0 +1,119 @@
+---
+title: Video
+description: How cameras and screens are captured, encoded, sent and shown in calls.
+---
+
+In any call, each member can show a camera and a screen (or a window) at the
+same time. Video is AV1, end-to-end encrypted like voice, and always comes
+after it: a call that has no room for video keeps its sound.
+
+```
+camera, screen ─▶ latest picture ─▶ AV1 encode ─▶ pieces ─▶ seal ─▶ datagrams, paced
+datagrams ─▶ open ─▶ frames back in order ─▶ AV1 decode ─▶ latest picture ─▶ window
+```
+
+Nothing queues on the way. Between two stages there is at most one picture,
+the latest: a slow encoder or a slow window skips pictures instead of falling
+behind.
+
+## Codec
+
+AV1 is free of royalties, looks good at the rates calls have, and has tools
+made for screens (palettes, copies within a picture), which keep text sharp.
+
+- **Desktop**: libaom encodes, with the settings WebRTC uses for calls.
+  [rav1d](https://github.com/memorysafety/rav1d), the Rust port of dav1d,
+  decodes: what comes from others is better read by Rust. Both run on the
+  processor. Hearth does not use the graphics card's encoder yet.
+- **Browser**: WebCodecs, in a worker of its own. The browser decides whether
+  the hardware does the work.
+
+Pictures of more than 4096 × 2304 pixels are refused.
+
+## Size and rate
+
+The bit rate decides the size and the frame rate:
+
+| Camera | | Screen | |
+|---|---|---|---|
+| under 180 kb/s | 320 × 180, 15 per second | under 250 kb/s | 1280 × 720, 5 per second |
+| 180 kb/s | 640 × 360, 24 | 250 kb/s | 1920 × 1080, 8 |
+| 450 kb/s | 960 × 540, 30 | 700 kb/s | 1920 × 1080, 15 |
+| 900 kb/s | 1280 × 720, 30 | 1.8 Mb/s | 2560 × 1440, 24 |
+
+A step down is taken at once. A step up waits for 4 s of comfortable rate,
+since each change costs a key frame. A machine too slow for a step stays
+below it. A screen that stops changing is sent again a few times, so that
+what was encoded in haste gets sharp.
+
+A camera takes at most 1.5 Mb/s, or 400 kb/s next to a screen, and a member
+sends at most 4 Mb/s of video.
+
+## Voice first
+
+- The send budget (see [Voice](../voice/#resilience)) covers voice and video.
+  Voice takes its full quality first, and video gets the rest. Under
+  100 kb/s, video stops.
+- On a path that never showed a limit, a video starts at once at 250 kb/s,
+  then grows by 25 % per second, or 5 % close to the rate that last proved
+  too high. When delay builds up, it gives way before voice does. A path
+  that could not take video is tried again after 5 s, then 10, up to 80.
+- Packets leave every 5 ms at the budget's rate, not a frame at a time, so
+  that voice never waits behind a large frame.
+- The relay reads the kind of each packet, voice or video, and nothing else.
+  Video may fill half of a member's queue at most. A member whose downlink
+  has no room for video gets none, and does not lower what the others get.
+  Otherwise the relay caps senders at what the slowest viewer can take.
+
+## Losses
+
+An AV1 frame needs those before it. A receiver asks for the pieces it misses
+15 ms after it sees the gap, then every 60 ms at most, and the sender has them
+at hand for 1.5 s. After 900 ms, or when the sender no longer has them, it
+makes a key frame, at most one every 700 ms whatever the number of viewers.
+
+Members also tell each other, every second, which videos they show: a video
+that stops coming is marked as paused after 3 s, and disappears
+when its sender stops it or has been silent for 5 s.
+
+## Encryption
+
+Each member's media key gives one key for voice and one for video, with their
+own counters. The header, with the kind of the packet, is authenticated. A
+video packet is accepted up to 1024 packets late, once. See
+[Security](../security/).
+
+## Capture
+
+| | Camera | Screen |
+|---|---|---|
+| Linux | PipeWire | Desktop portal, then PipeWire: the system asks what to show |
+| Windows | Media Foundation | Windows Graphics Capture |
+| macOS | AVFoundation | The system's screen capture. macOS asks for the *Screen Recording* permission. |
+| Browser | `getUserMedia` | `getDisplayMedia`: the browser asks what to show |
+
+The sound of the shared screen is not sent.
+
+## Measured
+
+The test `voice_over_weak_networks_beside_a_camera` runs a call with a moving
+640 × 360 pattern, hard to compress, through emulated links:
+
+| Link | Video received | Voice |
+|---|---|---|
+| Clean | 29.5 pictures per second | intact |
+| 5 Mb/s, 3 % loss | 17.5 per second | intact |
+| Uplink 800 kb/s | 29 per second | p50 47 ms, 2.1 % concealed |
+| Uplink 100 kb/s | none: video stops | intact |
+| Uplink 2 Mb/s, then 300 kb/s | stops after the change | 10.4 % concealed over the change, then p50 50 ms |
+
+```bash
+cargo test --release -p hearth-client --test weak_network beside_a_camera -- --nocapture
+```
+
+## Known limits
+
+- Capture on Windows and macOS compiles, and was never run on a real machine.
+- The desktop app encodes on the processor.
+- The sender makes one version of each video, at the rate of the slowest
+  viewer that has room for it.

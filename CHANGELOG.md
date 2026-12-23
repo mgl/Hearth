@@ -74,6 +74,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Calls: show your camera and your screen, or a window, in calls between two
+  and in groups, on the desktop and in the browser. Video is AV1, end-to-end
+  encrypted under keys of its own, and goes after voice: it takes what the
+  network has left, lowers its size and rate, and stops before the voice
+  suffers. The settings choose the camera, and Ctrl+Shift+E turns it on or
+  off. Protocol version 7. Building needs nasm on x86-64.
 - Back up a profile to a file sealed with a passphrase, and restore it on
   another device. The device it replaces stays offline.
 - Disappearing messages: from an hour to 30 days, chosen for each conversation.

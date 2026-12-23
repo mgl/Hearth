@@ -209,7 +209,19 @@ During a call, the call bar at the bottom left shows:
 - **who is there**: click someone to change how loud you hear them, from
   nothing to twice as loud. Hearth remembers it;
 - **Mute** (your microphone) and **Deafen** (your speakers too);
+- **camera** and **screen** buttons, to show them;
 - **Hang up**.
+
+**Show your camera or your screen**: click the camera or the screen button of
+the call bar, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> for the
+camera. For a screen, choose the whole screen or one window. Click again to
+stop. The sound of what you share is not sent.
+
+Everyone's videos appear above the conversation, yours too. Click one to see
+it large, and click it again to go back. The button in the
+corner hides the conversation to give them more room. Hearth lowers the size of the videos when the
+network is slow, and stops them before the voice suffers: a video marked as
+paused comes back by itself.
 
 A call stays in the conversation once it is over: how long it was, or that
 nobody answered. One you missed counts as unread.
@@ -266,6 +278,7 @@ To use it for something else, delete its profile folder.
 |---|---|
 | **Display name** | the name your contacts see |
 | **Microphone**, **Speakers** | the devices for calls, or the system's default. Hearth switches back on its own when a device you chose is unplugged and plugged in again. |
+| **Camera** | the camera for calls, or the first one there is. |
 | **Echo cancellation** | removes your speakers' sound from the microphone. Not needed with a headset. |
 | **Noise suppression** | neural denoising: keyboard, fans, street. Turn it off to share music. |
 | **Automatic gain** | keeps your voice at a steady level, near or far from the microphone. |
@@ -283,6 +296,7 @@ Changes to the voice settings apply to the call in progress too.
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | search |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | mute or unmute your microphone, in a call |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | stop hearing the call, or hear it again |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> | turn your camera on or off, in a call |
 | <kbd>Ctrl</kbd>+<kbd>V</kbd> | paste text, a picture or files |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | add a contact |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | new group |
