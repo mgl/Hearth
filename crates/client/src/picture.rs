@@ -1,0 +1,144 @@
+//! Pictures of people and groups: small enough to go inside messages, so
+//! that the relay learns nothing of them and nobody has to fetch them.
+
+use anyhow::{Context, Result, ensure};
+use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
+use image::{DynamicImage, GenericImageView, ImageReader, Limits, Rgba, RgbaImage};
+use std::io::Cursor;
+
+/// Pixels on each side.
+pub const PICTURE_SIDE: u32 = 128;
+/// Bytes, at most.
+pub const PICTURE_MAX: usize = 12 << 10;
+/// Pixels on each side of the image a picture is made from, at most: enough
+/// for any photo, and it bounds the memory it takes.
+const SOURCE_SIDE: u32 = 16_384;
+const SOURCE_BYTES: u64 = 512 << 20;
+
+/// Make a picture of the middle of an image. It takes a moment: not for the
+/// UI thread.
+pub fn make_picture(image: &[u8]) -> Result<Vec<u8>> {
+    let mut reader = ImageReader::new(Cursor::new(image))
+        .with_guessed_format()
+        .context("this is not an image")?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(SOURCE_SIDE);
+    limits.max_image_height = Some(SOURCE_SIDE);
+    limits.max_alloc = Some(SOURCE_BYTES);
+    reader.limits(limits);
+    let mut decoder = reader
+        .into_decoder()
+        .context("this image is not supported")?;
+    // photos of phones say in their metadata which side is up
+    let orientation = image::ImageDecoder::orientation(&mut decoder);
+    let mut image = DynamicImage::from_decoder(decoder).context("this image cannot be read")?;
+    if let Ok(o) = orientation {
+        image.apply_orientation(o);
+    }
+    let (w, h) = image.dimensions();
+    let side = w.min(h);
+    ensure!(side > 0, "this image is empty");
+    let square = image.crop_imm((w - side) / 2, (h - side) / 2, side, side);
+    let small = square.resize_exact(PICTURE_SIDE, PICTURE_SIDE, FilterType::Triangle);
+    // JPEG has no transparency: over white
+    let white = Rgba([255; 4]);
+    let mut flat = RgbaImage::from_pixel(PICTURE_SIDE, PICTURE_SIDE, white);
+    image::imageops::overlay(&mut flat, &small.to_rgba8(), 0, 0);
+    let flat = DynamicImage::from(flat).to_rgb8();
+    for quality in [85, 70, 50, 30, 10] {
+        let mut out = Vec::new();
+        flat.write_with_encoder(JpegEncoder::new_with_quality(&mut out, quality))?;
+        if out.len() <= PICTURE_MAX {
+            return Ok(out);
+        }
+    }
+    anyhow::bail!("this image does not fit")
+}
+
+/// Whether this may be shown as a picture: what [`make_picture`] makes, and
+/// nothing else that a peer could send.
+pub(crate) fn is_picture(data: &[u8]) -> bool {
+    data.len() <= PICTURE_MAX
+        && matches!(imagesize::image_type(data), Ok(imagesize::ImageType::Jpeg))
+        && imagesize::blob_size(data).is_ok_and(|s| s.width.max(s.height) <= PICTURE_SIDE as usize)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use image::ImageFormat;
+
+    fn encoded(image: RgbaImage, format: ImageFormat) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        image.write_to(&mut out, format).unwrap();
+        out.into_inner()
+    }
+
+    /// A picture of one color.
+    pub fn picture(shade: u8) -> Vec<u8> {
+        let image = RgbaImage::from_pixel(200, 200, Rgba([shade, shade, shade, 255]));
+        make_picture(&encoded(image, ImageFormat::Png)).unwrap()
+    }
+
+    #[test]
+    fn a_picture_is_the_middle_of_an_image() {
+        // red, but for a blue square in the middle
+        let color = |along| match along {
+            200..400 => Rgba([0, 0, 255, 255]),
+            _ => Rgba([255, 0, 0, 255]),
+        };
+        let wide = RgbaImage::from_fn(600, 200, |x, _| color(x));
+        let tall = RgbaImage::from_fn(200, 600, |_, y| color(y));
+        for image in [wide, tall] {
+            let made = make_picture(&encoded(image, ImageFormat::Png)).unwrap();
+            assert!(is_picture(&made));
+            let made = image::load_from_memory(&made).unwrap().to_rgb8();
+            assert_eq!(made.dimensions(), (PICTURE_SIDE, PICTURE_SIDE));
+            for at in [(2, 2), (64, 64), (125, 125)] {
+                let [r, _, b] = made.get_pixel(at.0, at.1).0;
+                assert!(r < 20 && b > 230, "{at:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_transparent_is_white() {
+        let made = make_picture(&encoded(RgbaImage::new(64, 64), ImageFormat::Png)).unwrap();
+        let made = image::load_from_memory(&made).unwrap().to_rgb8();
+        assert!(made.get_pixel(64, 64).0.iter().all(|c| *c > 250));
+    }
+
+    #[test]
+    fn the_busiest_image_fits() {
+        let mut n = 1u32;
+        let noise = RgbaImage::from_fn(PICTURE_SIDE, PICTURE_SIDE, |_, _| {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let [r, g, b, _] = n.to_be_bytes();
+            Rgba([r, g, b, 255])
+        });
+        let made = make_picture(&encoded(noise, ImageFormat::Png)).unwrap();
+        assert!(is_picture(&made), "{} bytes", made.len());
+    }
+
+    #[test]
+    fn only_a_small_jpeg_is_a_picture() {
+        assert!(make_picture(b"not an image").is_err());
+        assert!(!is_picture(b"not an image") && !is_picture(&[]));
+        let small = RgbaImage::new(8, 8);
+        assert!(!is_picture(&encoded(small, ImageFormat::Png)));
+        let jpeg = |side| {
+            let image = DynamicImage::from(RgbaImage::new(side, side)).to_rgb8();
+            let mut out = Cursor::new(Vec::new());
+            image.write_to(&mut out, ImageFormat::Jpeg).unwrap();
+            out.into_inner()
+        };
+        assert!(is_picture(&jpeg(PICTURE_SIDE)));
+        assert!(!is_picture(&jpeg(PICTURE_SIDE + 1)));
+        let mut long = jpeg(PICTURE_SIDE);
+        long.resize(PICTURE_MAX, 0);
+        assert!(is_picture(&long));
+        long.push(0);
+        assert!(!is_picture(&long));
+    }
+}

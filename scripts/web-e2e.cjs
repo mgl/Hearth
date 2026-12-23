@@ -5,7 +5,8 @@
 // second tab on the same profile is refused. Then a call: voice both
 // ways, and a voice setting and the devices changed mid-call (microphone
 // reopened on the chosen device, output moved, the chosen microphone
-// unplugged and plugged back, all kept across a reload). Last, a passphrase
+// unplugged and plugged back, all kept across a reload), then push-to-talk,
+// a picture and a group with an invite link. Last, a passphrase
 // set in the settings, asked for after a reload, and a backup restored in
 // another profile. Screenshots go to OUT.
 const { chromium } = require('playwright');
@@ -191,20 +192,20 @@ const { chromium } = require('playwright');
   at = mark();
   await press('Control+Comma');
   await waitLog(/ui: device lists \(2 inputs, 2 outputs\)/, 'the lists of devices', at);
-  await click(795, 467); // "Noise suppression" switch
+  await click(795, 530); // "Noise suppression" switch
   await page.waitForTimeout(300);
-  await click(708, 362); // "Speakers" list
+  await click(708, 426); // "Speakers" list
   await page.waitForTimeout(600);
-  await click(680, 446); // its third entry: "Fake Audio Output 2"
+  await click(680, 510); // its third entry: "Fake Audio Output 2"
   await page.waitForTimeout(300);
-  await click(490, 362); // "Microphone" list
+  await click(490, 426); // "Microphone" list
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-devices.png`);
-  await click(453, 446); // "Fake Audio Input 2"
+  await click(453, 510); // "Fake Audio Input 2"
   await page.waitForTimeout(300);
   await shot(page, `${out}/web-settings.png`);
   let before = mark();
-  await click(792, 712); // "Save"
+  await click(787, 711); // "Save"
   await waitLog(/ui: dialog done/, 'the settings to be saved', before);
   await waitLog(reopened, 'the microphone to reopen with the new settings', before);
   await waitLog(/speakers set to/, 'the call to move to the chosen speakers', before);
@@ -223,7 +224,7 @@ const { chromium } = require('playwright');
   at = mark();
   await press('Control+Comma');
   await waitLog(/ui: device lists \(1 inputs, 2 outputs\)/, 'the lists of devices', at);
-  await click(490, 362); // "Microphone" list: the chosen one is "(absent)"
+  await click(490, 426); // "Microphone" list: the chosen one is "(absent)"
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-unplugged.png`);
   // plugged back while the list is open: it redraws itself
@@ -243,6 +244,65 @@ const { chromium } = require('playwright');
   await shot(page, `${out}/web-call.png`);
   await press('Escape');
 
+  // Push-to-talk: once it is on, nothing is sent until its key is held.
+  const sent = async () => {
+    const from = mark();
+    await waitLog(/voice: mic .*, sent \d+/, 'the voice statistics', from);
+    return +/, sent (\d+)/.exec(pageLog.slice(from).filter((l) => /voice: mic/.test(l)).pop())[1];
+  };
+  at = mark();
+  await press('Control+Comma');
+  await waitLog(/ui: dialog open/, 'the settings', at);
+  await click(795, 634); // "Push to talk" switch
+  at = mark();
+  await click(787, 711); // "Save"
+  await waitLog(/ui: dialog done/, 'the settings to be saved', at);
+  await page.waitForTimeout(1000);
+  const silent = await sent();
+  if ((await sent()) !== silent) {
+    console.error('push-to-talk check failed: the microphone is heard with no key held');
+    process.exit(1);
+  }
+  await page.keyboard.down('F8');
+  await page.waitForTimeout(1500);
+  await shot(page, `${out}/web-push-to-talk.png`);
+  const spoken = await sent();
+  await page.keyboard.up('F8');
+  if (spoken <= silent) {
+    console.error('push-to-talk check failed: nothing is heard with the key held');
+    process.exit(1);
+  }
+  console.log(`push-to-talk: ${silent} packets sent before the key, ${spoken} with it`);
+
+  // A picture for the profile, then a group with one and with an invite link.
+  at = mark();
+  await press('Control+Comma');
+  await waitLog(/ui: dialog open/, 'the settings', at);
+  at = mark();
+  await click(510, 115); // "Add a picture…"
+  await (await picker()).setFiles(`${out}/web-chat.png`);
+  await waitLog(/ui: picture chosen/, 'the picture to be made', at);
+  await shot(page, `${out}/web-picture.png`);
+  await press('Escape');
+  at = mark();
+  await press('Control+Shift+N');
+  await waitLog(/ui: dialog open/, 'the new-group dialog', at);
+  await type('Friends');
+  await click(394, 232); // the peer
+  at = mark();
+  await click(782, 278); // "Create"
+  await waitLog(/ui: dialog done/, 'the group to be created', at);
+  at = mark();
+  await click(70, 225); // its first channel
+  await waitLog(/ui: conversation open/, 'the group', at);
+  at = mark();
+  await press('Control+i');
+  await waitLog(/ui: dialog open/, 'the details of the group', at);
+  await click(442, 193); // "Create a link"
+  await page.waitForTimeout(500);
+  await shot(page, `${out}/web-group.png`);
+  await press('Escape');
+
   // the setting is part of the profile: still off after a reload
   at = mark();
   await page.reload();
@@ -255,7 +315,7 @@ const { chromium } = require('playwright');
   await waitLog(/ui: dialog open/, 'the settings', at);
   await shot(page, `${out}/web-settings-profile.png`);
   at = mark();
-  await click(760, 249); // "Set a passphrase…", under "Your ID"
+  await click(760, 312); // "Set a passphrase…", under "Your ID"
   await waitLog(/ui: dialog open/, 'the passphrase dialog', at);
   await type('correct horse');
   await press('Tab'); // "Repeat it" (the eye buttons take no focus)
@@ -284,7 +344,7 @@ const { chromium } = require('playwright');
   await press('Control+Comma');
   await waitLog(/ui: dialog open/, 'the settings', at);
   at = mark();
-  await click(703, 249); // "Back up…"
+  await click(703, 312); // "Back up…"
   await waitLog(/ui: dialog open/, 'the backup dialog', at);
   await type('battery staple');
   await press('Tab');
@@ -299,7 +359,7 @@ const { chromium } = require('playwright');
   await waitLog(/ui: dialog open/, 'the first-run dialog', at, 60000);
   await shot(page, `${out}/web-new-profile.png`);
   at = mark();
-  await click(650, 249); // "Restore a backup…"
+  await click(650, 312); // "Restore a backup…"
   await (await picker()).setFiles(backup);
   await waitLog(/ui: dialog open/, 'the restore dialog', at);
   await type('battery staple');

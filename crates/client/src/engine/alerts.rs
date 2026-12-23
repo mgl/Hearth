@@ -45,7 +45,7 @@ impl Engine {
     /// Tell of a message that just arrived. Of a stranger's, only that they
     /// wrote, once: they choose what they write.
     pub(super) fn alert_message(&mut self, m: &MessageView) {
-        let name = self.name_of(&m.from);
+        let mut name = self.name_of(&m.from);
         let (title, asks) = match &m.conv {
             ConvId::Direct(p) => match self.st.contacts.get(p) {
                 Some(c) if !c.muted => (name, !c.accepted),
@@ -53,6 +53,10 @@ impl Engine {
             },
             ConvId::Group(g) => match self.st.groups.get(g) {
                 Some(g) if g.accepted && (!g.muted || self.mentioned(m)) => {
+                    let says = g.people.get(&m.from).filter(|p| !p.name.is_empty());
+                    if let Some(p) = says.filter(|_| !self.st.contacts.contains_key(&m.from)) {
+                        name = format!("{} (?)", p.name); // no one vouches for it
+                    }
                     (format!("{name} · {}", g.state.name), false)
                 }
                 _ => return,
@@ -348,16 +352,7 @@ mod tests {
         let mut b = Bench::new("group-alerts");
         b.friend();
         let me = b.e.me();
-        let state = GroupState {
-            id: random(),
-            name: "Club".into(),
-            admin: *PEER,
-            members: vec![*PEER, me],
-            channels: vec!["general".into()],
-            secret: random(),
-            lifetime: None,
-            version: 1,
-        };
+        let state = GroupState::new("Club".into(), *PEER, vec![*PEER, me]);
         let g = state.id;
         b.e.direct(*PEER, 0, DirectContent::GroupState(state));
         assert_eq!(b.alerts(), [], "a contact's group is no request");
@@ -380,6 +375,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_member_who_is_no_contact_is_named_with_a_doubt() {
+        let mut b = Bench::new("member-alerts");
+        b.friend();
+        let (other, me) = (random(), b.e.me());
+        let state = GroupState::new("Club".into(), *PEER, vec![*PEER, other, me]);
+        let group = state.id;
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
+        for (from, name, shown) in [
+            (other, "", short(&other)),
+            (other, "Eve", "Eve (?)".into()),
+            (*PEER, "Eve", "Ann".into()),
+        ] {
+            let member = DirectContent::Member {
+                group,
+                name: name.into(),
+                picture: None,
+                hello: false,
+            };
+            b.e.direct(from, 0, member);
+            let mut key = OwnSenderKey::generate();
+            b.e.direct(from, 0, DirectContent::SenderKey(key.distribution(group)));
+            let text = GroupContent::Message {
+                channel: "general".into(),
+                message: Message::text(random(), 0, "hello".into()),
+            };
+            let m = key.encrypt(group, from, &encode(&text).unwrap());
+            b.e.group_message(m, 0);
+            b.later();
+            assert_eq!(b.alerts(), [alert(&format!("{shown} · Club"), "hello")]);
+        }
+    }
+
+    #[tokio::test]
     async fn strangers_share_one_alert_and_choose_none_of_its_text() {
         let mut b = Bench::new("stranger-alerts");
         b.text(*PEER, "buy this");
@@ -389,16 +417,7 @@ mod tests {
         assert_eq!(b.alerts(), [], "once");
 
         let (from, me) = (random(), b.e.me());
-        let invitation = GroupState {
-            id: random(),
-            name: "Club".into(),
-            admin: from,
-            members: vec![from, me],
-            channels: vec!["general".into()],
-            secret: random(),
-            lifetime: None,
-            version: 1,
-        };
+        let invitation = GroupState::new("Club".into(), from, vec![from, me]);
         b.e.direct(from, 0, DirectContent::GroupState(invitation));
         assert_eq!(b.alerts(), [alert(&short(&from), "Invites you to “Club”.")]);
         for _ in 0..3 {
