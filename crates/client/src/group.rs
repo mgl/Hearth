@@ -242,15 +242,16 @@ impl Group {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+    use std::sync::LazyLock;
 
-    const ANN: IdentityKey = [2; 32];
-    const BOB: IdentityKey = [3; 32];
-    const EVE: IdentityKey = [4; 32];
+    static ANN: LazyLock<IdentityKey> = LazyLock::new(random);
+    static BOB: LazyLock<IdentityKey> = LazyLock::new(random);
+    static EVE: LazyLock<IdentityKey> = LazyLock::new(random);
 
     /// Ann's group of the three.
     fn group() -> Group {
-        let state = GroupState::new("team".into(), ANN, vec![ANN, BOB, EVE]);
-        Group::new(state, ANN, true)
+        let state = GroupState::new("team".into(), *ANN, vec![*ANN, *BOB, *EVE]);
+        Group::new(state, *ANN, true)
     }
 
     fn name(s: &str) -> GroupEdit {
@@ -270,11 +271,11 @@ mod tests {
         let mut anns = g.clone();
         assert!(anns.edit(&ANN, name("crew")));
         let new = anns.state;
-        assert!(!g.receive(&EVE, BOB, new.clone()), "from a member");
+        assert!(!g.receive(&EVE, *BOB, new.clone()), "from a member");
         assert_eq!(g.state.name, "team");
-        assert!(g.receive(&EVE, ANN, new.clone()));
-        assert!(!g.receive(&EVE, ANN, new), "again");
-        assert!(!g.receive(&EVE, ANN, old), "rollback");
+        assert!(g.receive(&EVE, *ANN, new.clone()));
+        assert!(!g.receive(&EVE, *ANN, new), "again");
+        assert!(!g.receive(&EVE, *ANN, old), "rollback");
         assert_eq!(g.state.name, "crew");
         assert_eq!(g.state.changes_of(&ANN), 2);
     }
@@ -283,24 +284,24 @@ mod tests {
     fn administrators_do_what_their_rank_lets_them() {
         let mut g = group();
         for (by, edit, done) in [
-            (ANN, admin(ANN, false), false),    // the only one
-            (ANN, admin([9; 32], true), false), // not a member
-            (ANN, admin(BOB, true), true),
-            (ANN, admin(BOB, true), false),
-            (BOB, admin(ANN, false), false),
-            (BOB, GroupEdit::Remove(ANN), false),
-            (BOB, GroupEdit::Remove(BOB), false),
-            (BOB, admin(EVE, true), true),
-            (EVE, admin(BOB, false), false),
-            (EVE, admin(EVE, false), true),
-            (BOB, GroupEdit::Remove(EVE), true),
-            (ANN, admin(ANN, false), true),
-            (BOB, GroupEdit::Remove(ANN), true),
+            (*ANN, admin(*ANN, false), false),   // the only one
+            (*ANN, admin([9; 32], true), false), // not a member
+            (*ANN, admin(*BOB, true), true),
+            (*ANN, admin(*BOB, true), false),
+            (*BOB, admin(*ANN, false), false),
+            (*BOB, GroupEdit::Remove(*ANN), false),
+            (*BOB, GroupEdit::Remove(*BOB), false),
+            (*BOB, admin(*EVE, true), true),
+            (*EVE, admin(*BOB, false), false),
+            (*EVE, admin(*EVE, false), true),
+            (*BOB, GroupEdit::Remove(*EVE), true),
+            (*ANN, admin(*ANN, false), true),
+            (*BOB, GroupEdit::Remove(*ANN), true),
         ] {
             assert_eq!(g.edit(&by, edit.clone()), done, "{edit:?}");
         }
-        assert_eq!(g.state.members, [BOB]);
-        assert_eq!(g.state.active().collect::<Vec<_>>(), [&BOB]);
+        assert_eq!(g.state.members, [*BOB]);
+        assert_eq!(g.state.active().collect::<Vec<_>>(), [&*BOB]);
     }
 
     #[test]
@@ -308,35 +309,35 @@ mod tests {
         let mut g = group();
         assert!(g.edit(&ANN, GroupEdit::Link(Some([7; 16]))));
         let mut secrets = vec![g.state.secret];
-        assert!(g.edit(&ANN, GroupEdit::Left(EVE)));
+        assert!(g.edit(&ANN, GroupEdit::Left(*EVE)));
         assert_eq!(g.state.link, Some([7; 16]), "they may come back");
         secrets.insert(0, g.state.secret);
-        assert!(!g.edit(&ANN, GroupEdit::Left(EVE)));
-        assert!(g.edit(&ANN, GroupEdit::Remove(BOB)));
-        assert!(!g.edit(&ANN, GroupEdit::Remove(BOB)));
+        assert!(!g.edit(&ANN, GroupEdit::Left(*EVE)));
+        assert!(g.edit(&ANN, GroupEdit::Remove(*BOB)));
+        assert!(!g.edit(&ANN, GroupEdit::Remove(*BOB)));
         assert!(g.state.link.is_some_and(|l| l != [7; 16]));
         assert_eq!(g.old_secrets, secrets);
         assert_eq!(g.secrets().count(), 3);
         assert!(g.edit(&ANN, GroupEdit::Link(None)));
-        assert!(g.edit(&ANN, GroupEdit::Add(vec![EVE, EVE])));
-        assert!(g.edit(&ANN, GroupEdit::Remove(EVE)));
-        assert_eq!((g.state.link, &g.state.members[..]), (None, &[ANN][..]));
+        assert!(g.edit(&ANN, GroupEdit::Add(vec![*EVE, *EVE])));
+        assert!(g.edit(&ANN, GroupEdit::Remove(*EVE)));
+        assert_eq!((g.state.link, &g.state.members[..]), (None, &[*ANN][..]));
         assert_eq!(g.old_secrets.len(), OLD_SECRETS);
     }
 
     #[test]
     fn a_state_waits_for_the_one_it_was_made_from() {
         let (mut anns, mut eves) = (group(), group());
-        anns.edit(&ANN, admin(BOB, true));
+        anns.edit(&ANN, admin(*BOB, true));
         let first = anns.state.clone();
         let mut bobs = group();
-        assert!(bobs.receive(&BOB, ANN, first.clone()));
+        assert!(bobs.receive(&BOB, *ANN, first.clone()));
         bobs.edit(&BOB, name("crew"));
-        assert!(!eves.receive(&EVE, BOB, bobs.state.clone()), "is he one?");
+        assert!(!eves.receive(&EVE, *BOB, bobs.state.clone()), "is he one?");
         bobs.edit(&BOB, name("band"));
-        assert!(!eves.receive(&EVE, BOB, bobs.state.clone()));
+        assert!(!eves.receive(&EVE, *BOB, bobs.state.clone()));
         assert_eq!(eves.early.len(), 1, "his last");
-        assert!(eves.receive(&EVE, ANN, first));
+        assert!(eves.receive(&EVE, *ANN, first));
         assert_eq!(eves.state, bobs.state);
         assert!(eves.early.is_empty());
         for n in 0..=EARLY_MAX as u8 {
@@ -351,25 +352,25 @@ mod tests {
     #[test]
     fn a_change_lost_to_another_is_made_again() {
         let mut anns = group();
-        anns.edit(&ANN, admin(BOB, true));
+        anns.edit(&ANN, admin(*BOB, true));
         let mut bobs = group();
-        bobs.receive(&BOB, ANN, anns.state.clone());
+        bobs.receive(&BOB, *ANN, anns.state.clone());
         assert!(!bobs.lost());
         // both at once
         anns.edit(&ANN, name("crew"));
         bobs.edit(&BOB, GroupEdit::AddChannel("side".into()));
         bobs.edit(&BOB, name("band"));
-        assert!(!anns.receive(&ANN, BOB, bobs.state.clone()));
-        assert!(bobs.receive(&BOB, ANN, anns.state.clone()));
+        assert!(!anns.receive(&ANN, *BOB, bobs.state.clone()));
+        assert!(bobs.receive(&BOB, *ANN, anns.state.clone()));
         assert_eq!(bobs.state.name, "crew");
         assert!(bobs.lost() && bobs.redo(&BOB));
-        assert!(anns.receive(&ANN, BOB, bobs.state.clone()));
+        assert!(anns.receive(&ANN, *BOB, bobs.state.clone()));
         assert_eq!(anns.state, bobs.state);
         assert_eq!(anns.state.name, "band");
         assert_eq!(anns.state.channels, ["general", "side"]);
         // what Bob did before is not done again over what Ann does next
         anns.edit(&ANN, name("team"));
-        bobs.receive(&BOB, ANN, anns.state.clone());
+        bobs.receive(&BOB, *ANN, anns.state.clone());
         assert!(!bobs.lost() && !bobs.redo(&BOB));
         assert_eq!(bobs.state.name, "team");
     }

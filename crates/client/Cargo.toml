@@ -44,6 +44,11 @@ web-transport-quinn = "0.13"
 # The proxy settings: the environment, then the system's (Windows, macOS).
 hyper-util = { version = "0.1.22", default-features = false, features = ["client-proxy", "client-proxy-system"] }
 http = "1"
+base64 = "0.23"
+# NTLM is built on these: some corporate proxies take nothing better
+hmac = "0.13"
+md-5 = "0.11"
+md4 = "0.11"
 dirs = "7"
 # updates of the desktop app: the system's root certificates, and aws-lc-rs as
 # everywhere else
@@ -59,6 +64,22 @@ rtrb = { version = "0.4", optional = true }
 # PipeWire daemon is not running.
 [target.'cfg(target_os = "linux")'.dependencies]
 cpal = { version = "0.18", optional = true, features = ["pipewire"] }
+# the desktop portal, which knows the system's proxies and runs their scripts
+zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
+
+# WinHTTP runs the proxies' scripts, SSPI signs in to them as the user
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation", "Win32_Networking_WinHttp",
+    "Win32_Security_Authentication_Identity", "Win32_Security_Credentials",
+] }
+
+# CFNetwork runs the proxies' scripts
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std", "CFArray", "CFDate", "CFDictionary", "CFError", "CFNumber", "CFRunLoop", "CFStream", "CFString", "CFURL",
+] }
+objc2-cf-network = { version = "0.3", default-features = false, features = ["std", "CFProxySupport"] }
 
 # Browser build (stable web-sys only: GPUI's web platform breaks under
 # web_sys_unstable_apis, so WebTransport and Web Locks are bound directly).
@@ -93,6 +114,10 @@ tracing-subscriber.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # paused time for retry delays
 tokio = { workspace = true, features = ["test-util"] }
+
+[[bench]]
+name = "micro"
+harness = false
 
 [lints.rust]
 # set by cargo-fuzz (fuzz/)

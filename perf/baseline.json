@@ -1,5 +1,5 @@
 {
- "_comment": "Reference values measured on a developer machine (x86-64, 2026-12, release profile; the ci profile measures the same); limits leave room for slower, noisier CI runners. Update with scripts/perf-report.cjs output when a change moves a metric on purpose.",
+ "_comment": "Reference values measured on a developer machine (x86-64, 2026-12, release profile; the ci profile measures the same), the instruction counts (micro) on the CI runner; limits leave room for slower, noisier CI runners. Update with scripts/perf-report.cjs output when a change moves a metric on purpose.",
  "metrics": {
   "network/clean/delivered_pct": {
    "ref": 100.0,
@@ -116,6 +116,82 @@
   "web/interaction/main_busy_ms": {
    "ref": 2840,
    "max": 10000
+  },
+  "micro/media_seal/instructions": {
+   "ref": 2198,
+   "max": 3300
+  },
+  "micro/media_open/instructions": {
+   "ref": 2064,
+   "max": 3100
+  },
+  "micro/ratchet_encrypt/instructions": {
+   "ref": 50198,
+   "max": 76000
+  },
+  "micro/ratchet_decrypt/instructions": {
+   "ref": 50616,
+   "max": 76000
+  },
+  "micro/direct_seal/instructions": {
+   "ref": 1005478,
+   "max": 1600000
+  },
+  "micro/direct_open/instructions": {
+   "ref": 1390218,
+   "max": 2100000
+  },
+  "micro/group_encrypt/instructions": {
+   "ref": 267093,
+   "max": 410000
+  },
+  "micro/group_decrypt/instructions": {
+   "ref": 536879,
+   "max": 810000
+  },
+  "micro/group_seal/instructions": {
+   "ref": 16623,
+   "max": 25000
+  },
+  "micro/group_open/instructions": {
+   "ref": 13574,
+   "max": 21000
+  },
+  "micro/file_seal/instructions": {
+   "ref": 234302,
+   "max": 360000
+  },
+  "micro/file_open/instructions": {
+   "ref": 234472,
+   "max": 360000
+  },
+  "micro/frame_write/instructions": {
+   "ref": 9623,
+   "max": 15000
+  },
+  "micro/frame_read/instructions": {
+   "ref": 8923,
+   "max": 14000
+  },
+  "micro/records_encode/instructions": {
+   "ref": 830,
+   "max": 1300
+  },
+  "micro/records_parse/instructions": {
+   "ref": 2077,
+   "max": 3200
+  },
+  "micro/jitter_push/instructions": {
+   "ref": 1051,
+   "max": 1600
+  },
+  "micro/jitter_play/instructions": {
+   "ref": 1274553,
+   "max": 2000000
+  },
+  "micro/jitter_recover/instructions": {
+   "ref": 1862749,
+   "max": 2800000
   }
  }
 }

@@ -367,12 +367,12 @@ fn sensible(s: &mut GroupState) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::bench::Bench;
+    use super::super::bench::{Bench, PEER};
     use super::*;
     use crate::picture::tests::picture;
+    use std::sync::LazyLock;
 
-    const PEER: IdentityKey = [2; 32];
-    const LINK: [u8; 16] = [7; 16];
+    static LINK: LazyLock<[u8; 16]> = LazyLock::new(random);
 
     fn waiting(b: &mut Bench, peer: IdentityKey) -> Vec<DirectContent> {
         let waiting = b.e.st.pending_plain.remove(&peer);
@@ -407,42 +407,42 @@ mod tests {
         let me = b.e.me();
         let g = group(&mut b, me, &[]);
         let refused = |b: &mut Bench, link| {
-            b.e.direct(PEER, 0, join(g, link));
-            match &waiting(b, PEER)[..] {
+            b.e.direct(*PEER, 0, join(g, link));
+            match &waiting(b, *PEER)[..] {
                 [DirectContent::JoinRefused { group }] => *group == g,
                 [DirectContent::GroupState(s)] => !s.members.contains(&PEER),
                 other => panic!("{other:?}"),
             }
         };
-        assert!(refused(&mut b, LINK), "there is no link");
+        assert!(refused(&mut b, *LINK), "there is no link");
         b.e.command(Command::SetGroupLink { group: g, on: true });
         let link = b.e.group_view(&g).unwrap().link.unwrap();
-        assert!(refused(&mut b, LINK), "another");
+        assert!(refused(&mut b, *LINK), "another");
         assert!(!refused(&mut b, link));
-        assert_eq!(members(&b, g), [me, PEER]);
-        assert!(!b.e.st.contacts.contains_key(&PEER), "still a stranger");
-        assert!(!refused(&mut b, LINK), "a member is told again");
+        assert_eq!(members(&b, g), [me, *PEER]);
+        assert!(!b.e.st.contacts.contains_key(&*PEER), "still a stranger");
+        assert!(!refused(&mut b, *LINK), "a member is told again");
         // removed, they need a new link
         b.e.command(Command::RemoveGroupMember {
             group: g,
-            member: PEER,
+            member: *PEER,
         });
-        waiting(&mut b, PEER);
+        waiting(&mut b, *PEER);
         assert!(refused(&mut b, link));
         b.e.command(Command::SetGroupLink {
             group: g,
             on: false,
         });
         assert_eq!(b.e.group_view(&g).unwrap().link, None);
-        b.e.direct(PEER, 0, join([9; 16], link));
+        b.e.direct(*PEER, 0, join([9; 16], link));
         assert!(matches!(
-            waiting(&mut b, PEER)[..],
+            waiting(&mut b, *PEER)[..],
             [DirectContent::JoinRefused { .. }]
         ));
         // a member who is no administrator lets nobody in
         let theirs = group(&mut b, random(), &[me]);
-        b.e.st.groups.get_mut(&theirs).unwrap().state.link = Some(LINK);
-        b.e.direct(PEER, 0, join(theirs, LINK));
+        b.e.st.groups.get_mut(&theirs).unwrap().state.link = Some(*LINK);
+        b.e.direct(*PEER, 0, join(theirs, *LINK));
         assert_eq!(members(&b, theirs).len(), 2);
     }
 
@@ -450,24 +450,24 @@ mod tests {
     async fn a_group_we_asked_to_join_needs_no_answer() {
         let mut b = Bench::new("join");
         let (me, other) = (b.e.me(), random());
-        let state = GroupState::new("team".into(), PEER, vec![PEER, me]);
+        let state = GroupState::new("team".into(), *PEER, vec![*PEER, me]);
         let relay = Relay {
             addr: "one:1".into(),
             pins: vec![],
         };
         let invite = GroupInvite {
             group: state.id,
-            link: LINK,
+            link: *LINK,
             name: "team".into(),
-            admins: vec![PEER, other, me],
+            admins: vec![*PEER, other, me],
             relay: Some(relay.clone()),
         };
         b.e.command(Command::JoinGroup(invite.clone()));
         assert_eq!(b.e.st.relay, Some(relay));
-        for p in [PEER, other] {
+        for p in [*PEER, other] {
             let asked = waiting(&mut b, p);
             assert!(
-                matches!(asked[..], [DirectContent::Join { group, link: LINK }] if group == state.id)
+                matches!(asked[..], [DirectContent::Join { group, link }] if group == state.id && link == *LINK)
             );
         }
         // one refuses, not the other
@@ -475,23 +475,23 @@ mod tests {
         b.e.direct(other, 0, DirectContent::JoinRefused { group });
         assert!(!failed(&b) && b.e.st.joining.contains_key(&group));
         b.e.st.display_name = "Zoe".into();
-        b.e.direct(PEER, 0, DirectContent::GroupState(state));
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
         assert!(b.e.st.groups[&group].accepted && b.e.st.joining.is_empty());
         assert!(matches!(
-            &waiting(&mut b, PEER)[..],
+            &waiting(&mut b, *PEER)[..],
             [DirectContent::Member { name, hello: true, .. }] if name == "Zoe"
         ));
         b.e.command(Command::JoinGroup(invite.clone()));
-        assert!(waiting(&mut b, PEER).is_empty(), "already there");
+        assert!(waiting(&mut b, *PEER).is_empty(), "already there");
 
         b.e.command(Command::LeaveGroup(group));
         b.e.command(Command::JoinGroup(invite));
         failed(&b);
         for (from, over) in [
             (random(), false),
-            (PEER, false),
+            (*PEER, false),
             (other, true),
-            (PEER, false),
+            (*PEER, false),
         ] {
             b.e.direct(from, 0, DirectContent::JoinRefused { group });
             assert_eq!(failed(&b), over);
@@ -503,7 +503,7 @@ mod tests {
     async fn the_members_of_a_group_say_who_they_are() {
         let mut b = Bench::new("people");
         let me = b.e.me();
-        let g = group(&mut b, PEER, &[me]);
+        let g = group(&mut b, *PEER, &[me]);
         b.e.st.display_name = "Zoe".into();
         let shown = Arc::new(picture(9));
         let says = |name: &str, picture: &Arc<Vec<u8>>, hello| DirectContent::Member {
@@ -513,38 +513,38 @@ mod tests {
             hello,
         };
         b.e.direct(random(), 0, says("Eve", &shown, true));
-        b.e.direct(PEER, 0, says("Ann", &Arc::new(vec![1]), false));
-        assert!(waiting(&mut b, PEER).is_empty());
+        b.e.direct(*PEER, 0, says("Ann", &Arc::new(vec![1]), false));
+        assert!(waiting(&mut b, *PEER).is_empty());
         let person = |picture| Person {
             name: "Ann".into(),
             picture,
         };
         let people = |b: &Bench| b.e.group_view(&g).unwrap().people;
-        assert_eq!(people(&b), [(PEER, person(None))], "not a picture");
-        b.e.direct(PEER, 0, says("Ann", &shown, true));
-        assert_eq!(people(&b), [(PEER, person(Some(shown.clone())))]);
+        assert_eq!(people(&b), [(*PEER, person(None))], "not a picture");
+        b.e.direct(*PEER, 0, says("Ann", &shown, true));
+        assert_eq!(people(&b), [(*PEER, person(Some(shown.clone())))]);
         assert!(matches!(
-            &waiting(&mut b, PEER)[..],
+            &waiting(&mut b, *PEER)[..],
             [DirectContent::Member { name, hello: false, .. }] if name == "Zoe"
         ));
         assert!(b.e.st.contacts.is_empty(), "no request");
 
         // nobody learns who we are from a group we have not accepted
         b.e.st.groups.get_mut(&g).unwrap().accepted = false;
-        b.e.direct(PEER, 0, says("Ann", &shown, true));
+        b.e.direct(*PEER, 0, says("Ann", &shown, true));
         b.e.command(Command::SetDisplayName("Zoé".into()));
-        assert!(waiting(&mut b, PEER).is_empty());
+        assert!(waiting(&mut b, *PEER).is_empty());
         b.e.command(Command::Accept(ConvId::Group(g)));
         assert!(matches!(
-            &waiting(&mut b, PEER)[..],
+            &waiting(&mut b, *PEER)[..],
             [DirectContent::Member { name, hello: true, .. }] if name == "Zoé"
         ));
-        b.e.direct(PEER, 0, DirectContent::GroupLeave { group: g });
+        b.e.direct(*PEER, 0, DirectContent::GroupLeave { group: g });
         assert!(people(&b).is_empty(), "gone with them");
 
         let other = random();
         // also when it is up to another to change the group
-        let g = group(&mut b, PEER, &[me, other]);
+        let g = group(&mut b, *PEER, &[me, other]);
         let member = DirectContent::Member {
             group: g,
             name: "Eve".into(),
@@ -563,7 +563,7 @@ mod tests {
         let (me, friend) = (b.e.me(), random());
         b.e.command(Command::SetDisplayName("Zoe".into()));
         b.e.ensure_contact(friend, true);
-        let g = group(&mut b, me, &[PEER]);
+        let g = group(&mut b, me, &[*PEER]);
         b.e.command(Command::SetPicture(Some(vec![1])));
         assert!(failed(&b) && b.e.st.picture.is_none());
         let mine = Arc::new(picture(1));
@@ -574,12 +574,12 @@ mod tests {
             [DirectContent::Profile { picture: Some(p), .. }] if *p == mine
         ));
         assert!(matches!(
-            &waiting(&mut b, PEER)[..],
+            &waiting(&mut b, *PEER)[..],
             [DirectContent::Member { picture: Some(p), hello: false, .. }] if *p == mine
         ));
 
         // theirs is shown once we know them
-        for (peer, known) in [(friend, true), (PEER, false)] {
+        for (peer, known) in [(friend, true), (*PEER, false)] {
             for (p, kept) in [(vec![1], None), (mine.to_vec(), Some(mine.clone()))] {
                 let (name, picture) = ("Ann".into(), Some(Arc::new(p)));
                 b.e.direct(peer, 0, DirectContent::Profile { name, picture });
@@ -600,27 +600,27 @@ mod tests {
         let mut b = Bench::new("at-once");
         let (me, new) = (b.e.me(), random());
         let other = random();
-        let g = group(&mut b, PEER, &[me, other]);
+        let g = group(&mut b, *PEER, &[me, other]);
         let mut theirs = b.e.st.groups[&g].clone();
         let on = true;
         theirs.edit(&PEER, GroupEdit::Admin { member: me, on });
         let state = theirs.state.clone();
-        b.e.direct(PEER, 0, DirectContent::GroupState(state));
-        assert_eq!(b.e.group_view(&g).unwrap().admins, [PEER, me]);
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
+        assert_eq!(b.e.group_view(&g).unwrap().admins, [*PEER, me]);
         // we let someone in while they remove someone
         b.e.command(Command::AddGroupMembers {
             group: g,
             members: vec![new],
         });
         theirs.edit(&PEER, GroupEdit::Remove(other));
-        waiting(&mut b, PEER);
+        waiting(&mut b, *PEER);
         waiting(&mut b, new);
         let state = theirs.state.clone();
         let secret = state.secret;
-        b.e.direct(PEER, 0, DirectContent::GroupState(state));
-        assert_eq!(members(&b, g), [PEER, me, new]);
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
+        assert_eq!(members(&b, g), [*PEER, me, new]);
         assert_eq!(b.e.st.groups[&g].state.secret, secret);
-        for p in [PEER, new] {
+        for p in [*PEER, new] {
             let [DirectContent::GroupState(s)] = &waiting(&mut b, p)[..] else {
                 panic!("not told");
             };
@@ -628,7 +628,7 @@ mod tests {
         }
         // we are not to remove who made us one
         failed(&b);
-        let member = PEER;
+        let member = *PEER;
         b.e.command(Command::RemoveGroupMember { group: g, member });
         assert!(failed(&b));
 
@@ -647,8 +647,8 @@ mod tests {
             },
         );
         let state = theirs.state.clone();
-        b.e.direct(PEER, 0, DirectContent::GroupState(state));
-        assert_eq!(members(&b, g), [PEER, me]);
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
+        assert_eq!(members(&b, g), [*PEER, me]);
         assert!(matches!(
             &waiting(&mut b, other)[..],
             [.., DirectContent::GroupState(s)]
@@ -662,8 +662,8 @@ mod tests {
         let me = b.e.me();
         let g = group(&mut b, me, &[]);
         b.e.command(Command::JoinVoice(g));
-        let members = vec![PEER];
+        let members = vec![*PEER];
         b.e.command(Command::AddGroupMembers { group: g, members });
-        assert_eq!(b.e.call.as_ref().unwrap().allowed, [PEER].into());
+        assert_eq!(b.e.call.as_ref().unwrap().allowed, [*PEER].into());
     }
 }

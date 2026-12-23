@@ -306,10 +306,11 @@ pub fn is_ephemeral(c: &DirectContent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::LazyLock;
 
-    const ANN: IdentityKey = [2; 32];
-    const BOB: IdentityKey = [3; 32];
-    const EVE: IdentityKey = [4; 32];
+    static ANN: LazyLock<IdentityKey> = LazyLock::new(random);
+    static BOB: LazyLock<IdentityKey> = LazyLock::new(random);
+    static EVE: LazyLock<IdentityKey> = LazyLock::new(random);
 
     fn admin(id: IdentityKey, changes: u64, active: bool) -> Admin {
         Admin {
@@ -323,7 +324,7 @@ mod tests {
     fn state(admins: &[Admin]) -> GroupState {
         GroupState {
             admins: admins.to_vec(),
-            ..GroupState::new("team".into(), ANN, vec![ANN, BOB, EVE])
+            ..GroupState::new("team".into(), *ANN, vec![*ANN, *BOB, *EVE])
         }
     }
 
@@ -331,7 +332,7 @@ mod tests {
     fn a_removed_member_learns_the_state_but_not_the_secret() {
         let state = GroupState {
             link: Some([5; 16]),
-            ..state(&[admin(ANN, 7, true)])
+            ..state(&[admin(*ANN, 7, true)])
         };
         let told = state.for_removed();
         assert_eq!((told.secret, told.link), ([0; 32], None));
@@ -347,7 +348,7 @@ mod tests {
 
     #[test]
     fn only_an_administrator_adds_us_to_a_group() {
-        let state = state(&[admin(ANN, 1, true), admin(BOB, 1, false)]);
+        let state = state(&[admin(*ANN, 1, true), admin(*BOB, 1, false)]);
         assert!(state.invites(&ANN, &EVE));
         assert!(!state.invites(&EVE, &EVE), "a member");
         assert!(!state.invites(&BOB, &EVE), "no longer one");
@@ -357,8 +358,8 @@ mod tests {
     #[test]
     fn the_changes_of_the_first_administrators_count_first() {
         let of = |ann, bob: Option<u64>| {
-            let bob = bob.map(|n| admin(BOB, n, true));
-            state(&[vec![admin(ANN, ann, true)], bob.into_iter().collect()].concat())
+            let bob = bob.map(|n| admin(*BOB, n, true));
+            state(&[vec![admin(*ANN, ann, true)], bob.into_iter().collect()].concat())
         };
         let order = [of(1, None), of(1, Some(0)), of(1, Some(9)), of(2, None)];
         for (i, a) in order.iter().enumerate() {
@@ -375,53 +376,53 @@ mod tests {
     #[test]
     fn an_administrator_overrules_those_named_after_them() {
         let s = state(&[
-            admin(ANN, 1, true),
-            admin(EVE, 1, false),
-            admin(BOB, 1, true),
+            admin(*ANN, 1, true),
+            admin(*EVE, 1, false),
+            admin(*BOB, 1, true),
         ]);
         assert!(s.overrules(&ANN, &BOB) && !s.overrules(&BOB, &ANN));
         assert!(s.overrules(&BOB, &EVE) && !s.overrules(&EVE, &BOB));
         assert!(!s.overrules(&ANN, &ANN));
-        assert_eq!(s.active().collect::<Vec<_>>(), [&ANN, &BOB]);
+        assert_eq!(s.active().collect::<Vec<_>>(), [&*ANN, &*BOB]);
     }
 
     #[test]
     fn those_named_before_go_only_by_their_own_doing() {
-        let old = state(&[admin(ANN, 4, true), admin(BOB, 1, true)]);
-        let new = |ann: Admin| state(&[ann, admin(BOB, 2, true)]);
-        assert!(new(admin(ANN, 4, true)).respects(&old, &BOB));
-        assert!(new(admin(ANN, 5, false)).respects(&old, &BOB), "she left");
-        assert!(!new(admin(ANN, 4, false)).respects(&old, &BOB));
-        assert!(!new(admin(EVE, 9, true)).respects(&old, &BOB));
+        let old = state(&[admin(*ANN, 4, true), admin(*BOB, 1, true)]);
+        let new = |ann: Admin| state(&[ann, admin(*BOB, 2, true)]);
+        assert!(new(admin(*ANN, 4, true)).respects(&old, &BOB));
+        assert!(new(admin(*ANN, 5, false)).respects(&old, &BOB), "she left");
+        assert!(!new(admin(*ANN, 4, false)).respects(&old, &BOB));
+        assert!(!new(admin(*EVE, 9, true)).respects(&old, &BOB));
         assert!(!state(&[]).respects(&old, &BOB));
         assert!(!old.respects(&old, &EVE), "a member");
         let demoted = state(&[
-            admin(ANN, 5, true),
-            admin(EVE, 1, false),
-            admin(BOB, 2, true),
+            admin(*ANN, 5, true),
+            admin(*EVE, 1, false),
+            admin(*BOB, 2, true),
         ]);
         let old = state(&[
-            admin(ANN, 4, true),
-            admin(EVE, 1, true),
-            admin(BOB, 1, true),
+            admin(*ANN, 4, true),
+            admin(*EVE, 1, true),
+            admin(*BOB, 1, true),
         ]);
         assert!(demoted.respects(&old, &BOB), "by Ann, before Bob's change");
-        let without = state(&[admin(ANN, 4, false), admin(BOB, 1, true)]);
-        assert!(new(admin(ANN, 4, true)).respects(&without, &BOB), "again");
-        let alone = state(&[admin(ANN, 5, true)]);
+        let without = state(&[admin(*ANN, 4, false), admin(*BOB, 1, true)]);
+        assert!(new(admin(*ANN, 4, true)).respects(&without, &BOB), "again");
+        let alone = state(&[admin(*ANN, 5, true)]);
         assert!(alone.respects(&old, &ANN));
     }
 
     #[test]
     fn a_group_always_has_an_administrator() {
-        let mut s = state(&[admin(ANN, 4, true)]);
-        assert!(!s.depart(&[9; 32]) && s.admins == [admin(ANN, 4, true)]);
-        assert!(s.depart(&EVE) && s.members == [ANN, BOB]);
+        let mut s = state(&[admin(*ANN, 4, true)]);
+        assert!(!s.depart(&[9; 32]) && s.admins == [admin(*ANN, 4, true)]);
+        assert!(s.depart(&EVE) && s.members == [*ANN, *BOB]);
         assert!(s.depart(&ANN));
-        assert_eq!(s.admins, [admin(ANN, 5, false), admin(BOB, 0, true)]);
+        assert_eq!(s.admins, [admin(*ANN, 5, false), admin(*BOB, 0, true)]);
         assert!(s.depart(&BOB) && s.members.is_empty());
-        let mut s = state(&[admin(ANN, 4, true), admin(BOB, 1, true)]);
-        assert!(s.depart(&BOB) && s.admins[1] == admin(BOB, 2, false));
+        let mut s = state(&[admin(*ANN, 4, true), admin(*BOB, 1, true)]);
+        assert!(s.depart(&BOB) && s.admins[1] == admin(*BOB, 2, false));
         assert_eq!(s.active().count(), 1);
     }
 }
