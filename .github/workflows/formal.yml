@@ -1,0 +1,51 @@
+name: Formal verification
+
+# The ProVerif models of the protocol (formal/README.md): on pull requests
+# that touch them or the cryptography, and every week.
+on:
+  pull_request:
+    paths: ["formal/**", "crates/crypto/**", "scripts/formal.sh", ".github/workflows/formal.yml"]
+  push:
+    branches: [main]
+    paths: ["formal/**", "crates/crypto/**", "scripts/formal.sh", ".github/workflows/formal.yml"]
+  schedule:
+    - cron: "17 4 * * 2"
+  workflow_dispatch:
+
+concurrency:
+  group: formal-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  PROVERIF_VERSION: "2.05"
+  PROVERIF_SHA256: 4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4
+
+jobs:
+  proverif:
+    name: ProVerif models
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ~/.local/proverif
+          key: proverif-${{ env.PROVERIF_VERSION }}-${{ env.PROVERIF_SHA256 }}
+      - name: Build ProVerif
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ocaml-nox
+          curl -sSfL -o proverif.tar.gz \
+            "https://bblanche.gitlabpages.inria.fr/proverif/proverif$PROVERIF_VERSION.tar.gz"
+          echo "$PROVERIF_SHA256  proverif.tar.gz" | sha256sum -c -
+          tar -xzf proverif.tar.gz
+          (cd "proverif$PROVERIF_VERSION" && ./build -nointeract)
+          mkdir -p ~/.local/proverif
+          cp "proverif$PROVERIF_VERSION/proverif" ~/.local/proverif/
+      - name: Prove
+        run: PROVERIF="$HOME/.local/proverif/proverif" scripts/formal.sh

@@ -1,0 +1,83 @@
+(* Signing in to the relay, without account or password.
+
+   Code: crates/client/src/net/native.rs and net/web.rs (the signature),
+   crates/server/src/conn.rs (its check), crates/proto/src/lib.rs
+   (AUTH_EXPORTER_LABEL, AUTH_SIGN_CONTEXT, web_auth_message).
+
+   Native clients sign a value exported from their TLS session with the
+   relay; browsers, which have no exporter, sign a fresh nonce of the relay
+   with the certificate hashes (or host name) that they accepted. TLS is
+   modelled as a signed Diffie-Hellman exchange whose key gives the
+   exporter. Alice signs in to whatever relay she is pointed at, the
+   honest one or Mallory's (whose certificate key the attacker holds).
+
+   Property: the honest relay lets Alice in only on a connection that she
+   opened to it: Mallory cannot pass on to the honest relay what Alice
+   signed for her (and then receive Alice's messages, or her place in a
+   call).
+
+   Mutants: m-no-exporter (native clients sign without the exporter),
+   m-no-cert-hash (browsers sign the nonce alone). *)
+
+free ikA: sigkey [private].
+free sH: sigkey [private].         (* the honest relay's certificate key *)
+free sM: sigkey.                   (* Mallory's relay: the attacker has its key *)
+const ctx_tls, exporter_label, ctx_auth, ctx_web: bitstring.
+
+event Signed(verkey, verkey, bitstring).
+event LetIn(verkey, verkey, bitstring).
+
+query relay: verkey, x: bitstring;
+  event(LetIn(vk(ikA), vk(sH), x)) ==> event(Signed(vk(ikA), vk(sH), x));
+  event(LetIn(vk(ikA), vk(sH), x)).
+
+(* TLS 1.3 derives the exporter from the transcript up to the server's
+   Finished: the certificate is in it. *)
+letfun exporter(k: G, gx: G, gy: G, cert: verkey) = hkdf((gx, gy, cert), g2b(k), exporter_label).
+letfun auth_message(ex: key) = (ctx_auth, ex).  (*-m-no-exporter*)
+(*+m-no-exporter
+letfun auth_message(ex: key) = ctx_auth.
+*)
+letfun web_message(nonce: bitstring, cert: verkey) = (ctx_web, nonce, cert).  (*-m-no-cert-hash*)
+(*+m-no-cert-hash
+letfun web_message(nonce: bitstring, cert: verkey) = (ctx_web, nonce).
+*)
+
+(* Alice, natively: a TLS handshake with a relay whose certificate she has
+   pinned, then her signature over the exporter. *)
+let NativeAlice =
+  ! new x: exponent;
+    in(c, pinned: verkey);
+    out(c, exp(g, x));
+    in(c, (gy: G, certsig: bitstring));
+    if checksig(pinned, (ctx_tls, exp(g, x), gy, pinned), certsig) = true then
+    let ex = exporter(exp(gy, x), exp(g, x), gy, pinned) in
+    event Signed(vk(ikA), pinned, k2b(ex));
+    out(c, (vk(ikA), sign(ikA, auth_message(ex)))).
+
+let NativeRelay =
+  ! new y: exponent;
+    in(c, gx: G);
+    out(c, (exp(g, y), sign(sH, (ctx_tls, gx, exp(g, y), vk(sH)))));
+    let ex = exporter(exp(gx, y), gx, exp(g, y), vk(sH)) in
+    in(c, (id: verkey, sig: bitstring));
+    if checksig(id, auth_message(ex), sig) = true then
+    event LetIn(id, vk(sH), k2b(ex)).
+
+(* Alice in a browser: the relay's nonce, and the certificate she
+   accepted (its hash, in the code). *)
+let WebAlice =
+  ! in(c, (accepted: verkey, nonce: bitstring));
+    event Signed(vk(ikA), accepted, nonce);
+    out(c, sign(ikA, web_message(nonce, accepted))).
+
+let WebRelay =
+  ! new nonce: bitstring;
+    out(c, nonce);
+    in(c, (id: verkey, sig: bitstring));
+    if checksig(id, web_message(nonce, vk(sH)), sig) = true then
+    event LetIn(id, vk(sH), nonce).
+
+process
+  out(c, (vk(ikA), vk(sH)));
+  (NativeAlice | NativeRelay | WebAlice | WebRelay)

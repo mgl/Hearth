@@ -1,0 +1,6 @@
+RESULT event(Accepted(vk(rA[]),d)) ==> event(RootSigned(vk(rA[]),d)) is true.
+RESULT event(Accepted(r,vk(dA2[]))) ==> event(Joins(r,vk(dA2[]))) is true.
+RESULT event(Adds(vk(rA[]),d)) ==> event(Joins(vk(rA[]),d)) is true.
+RESULT event(Takes(vk(dA2[]),r,p)) ==> event(Answers(vk(dA2[]),r,p)) is true.
+RESULT not (event(Answers(d,r,p)) && attacker(p)) is true.
+RESULT not event(Takes(vk(dA2[]),r,p)) is false.

@@ -1,0 +1,82 @@
+(* Sealed direct envelopes: the outer layer of every direct message.
+
+   Code: crates/crypto/src/seal.rs (seal_direct, open_direct, sender_key,
+   content_key), the check of the sender in crates/client/src/engine.rs
+   (deliver, open_session).
+
+   An envelope from Alice to Bob:
+     EPH                        a fresh X25519 key
+     aead(k1, EPH, sender)      Alice's identity, her X25519 key and the
+                                signature that binds the two
+     aead(k2, head, inner)      the content
+   with k1 and a chain key from DH(EPH, Bob), and k2 from that chain and
+   DH(Alice, Bob). Alice, Bob and Carol seal to anyone and open what
+   comes; Carol's keys are the attacker's.
+
+   Scenario: kci (Bob's keys leak: anyone can then seal "from Alice" to
+   him, which the X3DH and ratchet layers inside still catch);
+   mutants m-no-x-sig, m-no-static (drop the signature check, or the
+   static exchange that authenticates the sender). *)
+
+free ikA, ikB, ikC: sigkey [private].
+free ixA, ixB, ixC: exponent [private].
+free secretAB: bitstring [private].
+
+event Sealed(verkey, G, bitstring).
+event Opened(verkey, G, bitstring).
+
+query attacker(secretAB).
+(* Bob takes an envelope as Alice's only if she sealed it, for him. *)
+query rx: G, m: bitstring;
+  event(Opened(vk(ikA), rx, m)) ==> event(Sealed(vk(ikA), rx, m)).
+query a: verkey, rx: G, m: bitstring; event(Opened(a, rx, m)).
+
+const ctx_x, info_sender, info_direct: bitstring.
+
+noselect x: G, k: sigkey; attacker(sign(k, (ctx_x, x))).
+
+
+letfun seal_direct(ik: sigkey, ix: exponent, RX: G, eph: exponent, inner: bitstring) =
+  let EPH = exp(g, eph) in
+  let k1 = hkdf((EPH, RX), g2b(exp(RX, eph)), info_sender) in
+  let chain = hkdf2((EPH, RX), g2b(exp(RX, eph)), info_sender) in
+  let sender = aead(k1, g2b(EPH), (vk(ik), exp(g, ix), sign(ik, (ctx_x, exp(g, ix))))) in
+  let k2 = hkdf(k2b(chain), g2b(exp(RX, ix)), info_direct) in
+  (*+m-no-static
+  let k2 = hkdf(k2b(chain), g2b(EPH), info_direct) in
+  *)
+  (EPH, sender, aead(k2, (EPH, sender), inner)).
+
+let Sender(ik: sigkey, ix: exponent) =
+  new eph: exponent; new n: bitstring;
+  in(c, RX: G);
+  let inner = if RX = exp(g, ixB) then (secretAB, n) else (n, n) in
+  event Sealed(vk(ik), RX, inner);
+  out(c, seal_direct(ik, ix, RX, eph, inner)).
+
+let Recipient(rx: exponent) =
+  let RX = exp(g, rx) in
+  in(c, (EPH: G, sender: bitstring, body: bitstring));
+  let k1 = hkdf((EPH, RX), g2b(exp(EPH, rx)), info_sender) in
+  let chain = hkdf2((EPH, RX), g2b(exp(EPH, rx)), info_sender) in
+  let (IK: verkey, IX: G, xsig: bitstring) = open(k1, g2b(EPH), sender) in
+  if checksig(IK, (ctx_x, IX), xsig) = true then  (*-m-no-x-sig*)
+  let k2 = hkdf(k2b(chain), g2b(exp(IX, rx)), info_direct) in
+  (*+m-no-static
+  let k2 = hkdf(k2b(chain), g2b(EPH), info_direct) in
+  *)
+  let inner = open(k2, (EPH, sender), body) in
+  event Opened(IK, RX, inner).
+
+process
+  (* identities and their signed X25519 keys are public (prekey bundles) *)
+  out(c, (vk(ikA), exp(g, ixA), sign(ikA, (ctx_x, exp(g, ixA)))));
+  out(c, (vk(ikB), exp(g, ixB), sign(ikB, (ctx_x, exp(g, ixB)))));
+  out(c, (vk(ikC), exp(g, ixC), sign(ikC, (ctx_x, exp(g, ixC)))));
+  (  (! Sender(ikA, ixA)) | (! Sender(ikB, ixB))
+   | (! Recipient(ixA)) | (! Recipient(ixB))
+   | (event Compromised(vk(ikC)); out(c, (ikC, ixC)))
+(*+kci
+   | (event Compromised(vk(ikB)); out(c, (ikB, ixB)))
+*)
+  )

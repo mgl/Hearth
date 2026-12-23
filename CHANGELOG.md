@@ -74,6 +74,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Formal verification: ProVerif models of PQXDH, the Double Ratchet, sealed
+  envelopes, groups, files, calls, several devices and signing in to the
+  relay, proved in CI with a mutant for each check of the code
+  (`formal/README.md`).
 - Back up a profile to a file sealed with a passphrase, and restore it on
   another device. The device it replaces stays offline.
 - Disappearing messages: from an hour to 30 days, chosen for each conversation.
@@ -179,6 +183,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Security: a first message that the relay replays is refused, also once
+  the session it opened has made way for newer ones. It could open that
+  session again, and the conversation then went on in a session that the
+  other side may no longer have. Earlier profiles are not read.
 - Messages older than the last 500 of a conversation could no longer be seen
   after a restart: they load when you scroll up to them.
 - A message that arrives while Hearth is in the background stays unread, even

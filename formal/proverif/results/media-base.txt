@@ -1,0 +1,4 @@
+RESULT event(Heard(e,n,v)) ==> event(Spoke(e,n,v)) is false.
+RESULT event(Heard(e2,n,v)) ==> event(Spoke(e2,n,v)) is true.
+RESULT not attacker(v3[]) is true.
+RESULT not event(Heard(e,n,v)) is false.

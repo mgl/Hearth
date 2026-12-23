@@ -1,0 +1,77 @@
+(* Call media: one key per participant and epoch, frames numbered.
+
+   Code: crates/crypto/src/media.rs (derive, nonce, MediaSender::seal,
+   MediaReceiver::open), the key exchange in crates/client/src/media.rs
+   and engine (a new key for every epoch, sent end to end to the
+   participants entitled to it).
+
+   Alice talks in a call with Bob and Carol, then Carol leaves: Alice draws
+   the key of the next epoch and gives it to Bob alone. Carol is
+   malicious. Keys travel end to end (private channels here). Frames are
+   numbered by a counter in the header, which is the associated data; the
+   nonce holds the epoch and the counter. The 128-packet replay window is
+   checked in the code (media.rs tests), not here.
+
+   Properties: Bob takes a frame as Alice's, at that epoch and position,
+   only if she sent it there, once Carol is gone; Carol hears nothing of
+   the next epoch. While Carol is in the call, she can make frames that
+   Bob takes as Alice's: a key per participant tells participants apart
+   only if none of them lies.
+
+   Mutant: m-no-header (header out of the associated data): the relay
+   moves a frame to another position. *)
+
+free toBob, toCarol: channel [private].
+free alice: verkey.
+free v3: bitstring [private].
+const e1, e2, k1, k2, info_media: bitstring.
+
+event Spoke(bitstring, bitstring, bitstring).
+event Heard(bitstring, bitstring, bitstring).
+
+query e: bitstring, n: bitstring, v: bitstring;
+  (* false, as expected: Carol holds Alice's key of the first epoch, and
+     can make frames that Bob takes as Alice's (see formal/README.md) *)
+  event(Heard(e, n, v)) ==> event(Spoke(e, n, v));
+  (* once Carol is gone, only Alice *)
+  event(Heard(e2, n, v)) ==> event(Spoke(e2, n, v));
+  attacker(v3);
+  event(Heard(e, n, v)).
+
+(* derive: the AES key (and the tag that names it) from the identity, the
+   epoch and the random key; the nonce, epoch and counter, folded in. *)
+letfun frame_key(key0: key, e: bitstring, n: bitstring) =  (*-m-no-header*)
+  hkdf(v2b(alice), k2b(key0), (info_media, e, n)).          (*-m-no-header*)
+(*+m-no-header
+letfun frame_key(key0: key, e: bitstring, n: bitstring) =
+  hkdf(v2b(alice), k2b(key0), (info_media, e)).
+*)
+letfun frame_ad(e: bitstring, n: bitstring) = (e, n).  (*-m-no-header*)
+(*+m-no-header
+letfun frame_ad(e: bitstring, n: bitstring) = e.
+*)
+
+let Alice =
+  new key1: key; new key2: key;
+  new v1: bitstring; new v2: bitstring;
+  out(toBob, (e1, key1)); out(toCarol, key1);
+  (* two frames of the first epoch *)
+  event Spoke(e1, k1, v1);
+  out(c, (e1, k1, aead(frame_key(key1, e1, k1), frame_ad(e1, k1), v1)));
+  event Spoke(e1, k2, v2);
+  out(c, (e1, k2, aead(frame_key(key1, e1, k2), frame_ad(e1, k2), v2)));
+  (* Carol leaves *)
+  out(toBob, (e2, key2));
+  event Spoke(e2, k1, v3);
+  out(c, (e2, k1, aead(frame_key(key2, e2, k1), frame_ad(e2, k1), v3))).
+
+let Bob =
+  in(toBob, (=e1, key1: key));
+  in(toBob, (=e2, key2: key));
+  ! in(c, (e: bitstring, n: bitstring, sealed: bitstring));
+    let key0 = if e = e1 then key1 else key2 in
+    let v = open(frame_key(key0, e, n), frame_ad(e, n), sealed) in
+    event Heard(e, n, v).
+
+process
+  Alice | Bob | (in(toCarol, x: key); out(c, x))

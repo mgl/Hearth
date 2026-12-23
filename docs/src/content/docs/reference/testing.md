@@ -23,6 +23,7 @@ Valgrind and Miri on changes to the crates
 | Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates, compared with `main` |
 | Coverage | Lines, functions and regions per crate | `perf/coverage.json` floors |
 | Mutation | Every surviving mutant is a missing test | `cargo mutants` |
+| Formal | The protocols, proved in ProVerif, with a mutant per check of the code | `scripts/formal.sh` |
 | Deployment | Container images, Helm chart, alert rules, dashboard | `scripts/image-smoke.sh` |
 
 ## Running the tests
@@ -173,6 +174,22 @@ fuzz/target/x86_64-unknown-linux-gnu/release/note fuzz/artifacts/note/crash-…
 
 Once the bug is fixed, add a unit test, and move the input to
 `fuzz/seeds/<target>`: every run starts from those files.
+
+## Formal verification
+
+[formal/](https://github.com/mgl/hearth/blob/main/formal/README.md) models the
+protocols in ProVerif: PQXDH, the Double Ratchet, sealed envelopes, groups,
+files, calls, devices and signing in to the relay. `scripts/formal.sh` proves
+each model, its scenarios and its mutants, and compares what ProVerif answers
+with `formal/proverif/results`; `HEARTH_BLESS=1` records them again. A mutant
+drops one check that the code makes, and must break a property. CI
+([formal.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/formal.yml))
+runs them on changes to `crates/crypto` or to the models, and every week.
+
+```bash
+scripts/formal.sh            # all of them, a few minutes on four cores
+scripts/formal.sh ratchet    # one model, its scenarios and mutants
+```
 
 ## Regression
 
