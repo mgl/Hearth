@@ -1,9 +1,12 @@
 //! Public API between the client core and any UI.
 
+use crate::group::Person;
 use hearth_crypto::sender_key::GroupId;
+use hearth_crypto::{identity_to_string, parse_identity};
 use hearth_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub type MsgId = [u8; 16];
 
@@ -57,7 +60,7 @@ pub struct Relay {
 /// `host:port#pin,pin`, as [`Command::SetRelay`] takes it.
 impl std::fmt::Display for Relay {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let pins: Vec<String> = self.pins.iter().map(hex).collect();
+        let pins: Vec<String> = self.pins.iter().map(|p| hex(p)).collect();
         match pins.is_empty() {
             true => f.write_str(&self.addr),
             false => write!(f, "{}#{}", self.addr, pins.join(",")),
@@ -80,50 +83,154 @@ impl Invite {
     const PREFIX: &str = "hearth://add/";
 
     pub fn link(&self) -> String {
-        let mut s = format!(
-            "{}{}",
-            Self::PREFIX,
-            hearth_crypto::identity_to_string(&self.id)
-        );
-        let mut sep = '?';
-        let mut param = |k: &str, v: &str| {
-            s.push(sep);
-            s.push_str(k);
-            s.push('=');
-            s.push_str(&encode(v));
-            sep = '&';
-        };
-        if let Some(r) = &self.relay {
-            param("relay", &r.addr);
-            for p in &r.pins {
-                param("pin", &hex(p));
-            }
-        }
-        if !self.name.is_empty() {
-            param("name", &self.name);
-        }
-        s
+        let mut q = Query::new(Self::PREFIX, &identity_to_string(&self.id));
+        q.relay(self.relay.as_ref());
+        q.name(&self.name);
+        q.link
     }
 
     /// An invite link, or a bare ID (an invite without a relay or a name).
     pub fn parse(s: &str) -> Option<Invite> {
         let s = s.trim();
         let Some(rest) = s.strip_prefix(Self::PREFIX) else {
-            return hearth_crypto::parse_identity(s).map(|id| Invite {
+            return parse_identity(s).map(|id| Invite {
                 id,
                 name: String::new(),
                 relay: None,
             });
         };
-        let (id, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let id = hearth_crypto::parse_identity(id)?;
-        let (mut name, mut addr, mut pins) = (String::new(), None, Vec::new());
+        let (id, params) = Params::parse(rest)?;
+        Some(Invite {
+            id: parse_identity(id)?,
+            name: params.name,
+            relay: params.relay,
+        })
+    }
+}
+
+/// What it takes to join a group, shared as a link:
+/// `hearth://join/<group>/<secret>?admin=<ID>&relay=…&pin=…&name=…`. The
+/// administrators it names are asked ([`Command::JoinGroup`]), and any of
+/// them lets in whoever has the secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupInvite {
+    pub group: GroupId,
+    pub link: [u8; 16],
+    pub name: String,
+    pub admins: Vec<IdentityKey>,
+    pub relay: Option<Relay>,
+}
+
+impl GroupInvite {
+    const PREFIX: &str = "hearth://join/";
+    /// Administrators named in a link: enough for one to be online, and few
+    /// enough for the link to stay short.
+    pub const ADMINS: usize = 3;
+
+    pub fn link(&self) -> String {
+        let path = format!("{}/{}", hex(&self.group), hex(&self.link));
+        let mut q = Query::new(Self::PREFIX, &path);
+        for a in self.admins.iter().take(Self::ADMINS) {
+            q.param("admin", &identity_to_string(a));
+        }
+        q.relay(self.relay.as_ref());
+        q.name(&self.name);
+        q.link
+    }
+
+    pub fn parse(s: &str) -> Option<GroupInvite> {
+        let (path, params) = Params::parse(s.trim().strip_prefix(Self::PREFIX)?)?;
+        let (group, link) = path.split_once('/')?;
+        if !(1..=Self::ADMINS).contains(&params.admins.len()) {
+            return None;
+        }
+        Some(GroupInvite {
+            group: unhex(group)?,
+            link: unhex(link)?,
+            name: params.name,
+            admins: params.admins,
+            relay: params.relay,
+        })
+    }
+}
+
+/// Any link that Hearth opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    Contact(Invite),
+    Group(GroupInvite),
+}
+
+impl Link {
+    pub fn parse(s: &str) -> Option<Link> {
+        let contact = || Invite::parse(s).map(Link::Contact);
+        GroupInvite::parse(s).map(Link::Group).or_else(contact)
+    }
+
+    pub fn open(self) -> Command {
+        match self {
+            Link::Contact(i) => Command::AcceptInvite(i),
+            Link::Group(i) => Command::JoinGroup(i),
+        }
+    }
+}
+
+/// A link being written.
+struct Query {
+    link: String,
+    sep: char,
+}
+
+impl Query {
+    fn new(prefix: &str, path: &str) -> Self {
+        let link = format!("{prefix}{path}");
+        Self { link, sep: '?' }
+    }
+
+    fn param(&mut self, key: &str, value: &str) {
+        self.link.push(self.sep);
+        self.link.push_str(key);
+        self.link.push('=');
+        self.link.push_str(&encode(value));
+        self.sep = '&';
+    }
+
+    fn relay(&mut self, relay: Option<&Relay>) {
+        if let Some(r) = relay {
+            self.param("relay", &r.addr);
+            for p in &r.pins {
+                self.param("pin", &hex(p));
+            }
+        }
+    }
+
+    fn name(&mut self, name: &str) {
+        if !name.is_empty() {
+            self.param("name", name);
+        }
+    }
+}
+
+/// What follows the `?` of a link.
+struct Params {
+    name: String,
+    relay: Option<Relay>,
+    admins: Vec<IdentityKey>,
+}
+
+impl Params {
+    /// The path of a link without its prefix, and its parameters.
+    fn parse(rest: &str) -> Option<(&str, Params)> {
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let (mut name, mut addr) = (String::new(), None);
+        let (mut pins, mut admins) = (Vec::new(), Vec::new());
         for (k, v) in query.split('&').filter_map(|kv| kv.split_once('=')) {
             let v = decode(v)?;
             match k {
                 "name" => name = v,
                 "relay" => addr = Some(v),
                 "pin" => pins.push(v),
+                "admin" => admins.push(parse_identity(&v)?),
                 _ => {}
             }
         }
@@ -136,12 +243,25 @@ impl Invite {
             None if pins.is_empty() => None,
             None => return None,
         };
-        Some(Invite { id, name, relay })
+        let params = Params {
+            name,
+            relay,
+            admins,
+        };
+        Some((path, params))
     }
 }
 
-fn hex(pin: &[u8; 32]) -> String {
-    pin.iter().map(|b| format!("{b:02x}")).collect()
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<[u8; 16]> {
+    if s.len() != 32 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u128::from_str_radix(s, 16).ok()?;
+    Some(n.to_be_bytes())
 }
 
 /// Percent-encodes all but the URL's unreserved characters.
@@ -191,6 +311,9 @@ impl Drop for Passphrase {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Command {
     SetDisplayName(String),
+    /// Our picture, made by [`crate::make_picture`], for our contacts and
+    /// the members of our groups.
+    SetPicture(Option<Vec<u8>>),
     /// Protect the profile with a passphrase, asked for at each start, or
     /// with `None` (or an empty one) keep its key in a file beside it, as a
     /// new profile does. Answered by [`Event::Passphrase`].
@@ -310,11 +433,26 @@ pub enum Command {
         name: String,
         members: Vec<IdentityKey>,
     },
-    /// Only its administrator changes a group: its name, members, channels.
+    /// Only its administrators change a group: its name, members, channels.
     RenameGroup {
         group: GroupId,
         name: String,
     },
+    /// Its picture, made by [`crate::make_picture`].
+    SetGroupPicture {
+        group: GroupId,
+        picture: Option<Vec<u8>>,
+    },
+    /// Give the group an invite link, in place of the one it had if any, or
+    /// take it back: whoever has the link joins the group.
+    SetGroupLink {
+        group: GroupId,
+        on: bool,
+    },
+    /// Ask to join a group, with its link; [`Event::Group`] comes once one of
+    /// its administrators is online. The relay goes as for
+    /// [`Command::AcceptInvite`].
+    JoinGroup(GroupInvite),
     AddGroupMembers {
         group: GroupId,
         members: Vec<IdentityKey>,
@@ -323,11 +461,13 @@ pub enum Command {
         group: GroupId,
         member: IdentityKey,
     },
-    /// Make `member` the group's administrator (the admin only). The admin
-    /// who leaves hands the role to the next member on their own.
-    TransferGroupAdmin {
+    /// Make `member` an administrator, or no longer one: only of those named
+    /// after us, or ourselves if there is another. The last one who leaves
+    /// names the next member.
+    SetGroupAdmin {
         group: GroupId,
         member: IdentityKey,
+        admin: bool,
     },
     AddChannel {
         group: GroupId,
@@ -354,7 +494,7 @@ pub enum Command {
     },
     /// Have the messages of a conversation disappear this many seconds after
     /// each device gets them: those sent from now on, by anyone in it. In a
-    /// group, only its administrator chooses.
+    /// group, only its administrators choose.
     SetLifetime {
         conv: ConvId,
         secs: Option<u32>,
@@ -381,6 +521,11 @@ pub enum Command {
     /// Microphone processing; applies at once, including to a call in
     /// progress, and is saved with the profile.
     SetVoiceSettings(VoiceSettings),
+    /// Whether the microphone is heard only while a key is held, saved with
+    /// the profile.
+    SetPushToTalk(PushToTalk),
+    /// The key of [`Command::SetPushToTalk`] is pressed or released.
+    Talk(bool),
     /// Whether the desktop app looks for updates (`update`), saved with the
     /// profile.
     SetUpdates(bool),
@@ -417,6 +562,8 @@ pub struct ContactView {
     pub name: String,
     /// Name the peer announced for itself (untrusted, display only).
     pub announced_name: Option<String>,
+    /// Once we know them.
+    pub picture: Option<Arc<Vec<u8>>>,
     /// Added explicitly by the user (vs. someone who messaged us first).
     pub accepted: bool,
     pub unread: u32,
@@ -430,7 +577,16 @@ pub struct ContactView {
 pub struct GroupView {
     pub id: GroupId,
     pub name: String,
-    pub admin: IdentityKey,
+    pub picture: Option<Arc<Vec<u8>>>,
+    /// Those who may change it, from the first named to the last: none
+    /// overrules those before them.
+    pub admins: Vec<IdentityKey>,
+    /// Who told us of it.
+    pub by: IdentityKey,
+    /// What its invite link has to show, if it has one ([`GroupInvite`]).
+    pub link: Option<[u8; 16]>,
+    /// What its members say of themselves (untrusted, display only).
+    pub people: Vec<(IdentityKey, Person)>,
     /// False for a stranger's invitation until the user takes it.
     pub accepted: bool,
     pub members: Vec<IdentityKey>,
@@ -619,6 +775,23 @@ impl Default for VoiceSettings {
     }
 }
 
+/// The microphone is heard only while a key is held.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushToTalk {
+    pub on: bool,
+    /// The key, as the UI writes it.
+    pub key: String,
+}
+
+impl Default for PushToTalk {
+    fn default() -> Self {
+        Self {
+            on: false,
+            key: "f8".into(),
+        }
+    }
+}
+
 impl VoiceSettings {
     pub fn to_bits(self) -> u8 {
         self.echo_cancellation as u8
@@ -683,9 +856,11 @@ pub struct DeviceChoice {
 pub struct Snapshot {
     pub me: IdentityKey,
     pub display_name: String,
+    pub picture: Option<Arc<Vec<u8>>>,
     /// `None` until one is set.
     pub relay: Option<Relay>,
     pub voice: VoiceSettings,
+    pub push_to_talk: PushToTalk,
     /// Whether the desktop app looks for updates.
     pub updates: bool,
     pub devices: DeviceChoice,
@@ -722,6 +897,7 @@ pub enum Event {
     Relay(Relay),
     Profile {
         display_name: String,
+        picture: Option<Arc<Vec<u8>>>,
     },
     /// Whether a passphrase now protects the profile (it is saved with it).
     Passphrase(bool),
@@ -775,6 +951,7 @@ pub enum Event {
     /// Smoothed audio levels 0..1 (`None` = local microphone).
     Levels(Vec<(Option<IdentityKey>, f32)>),
     VoiceSettings(VoiceSettings),
+    PushToTalk(PushToTalk),
     /// Devices present now, in the platform's order (default device excluded:
     /// "system default" is [`DeviceChoice`]'s `None`).
     AudioDevices {
@@ -886,6 +1063,58 @@ mod tests {
             format!("hearth://add/{id}?relay="),
         ] {
             assert_eq!(Invite::parse(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_group_link_round_trips() {
+        let id = || hearth_crypto::Identity::generate().public;
+        let full = GroupInvite {
+            group: [0xab; 16],
+            link: [1; 16],
+            name: "Zoé & co".into(),
+            admins: vec![id(), id()],
+            relay: Some(Relay {
+                addr: "r.example:7443".into(),
+                pins: vec![[7; 32]],
+            }),
+        };
+        let link = full.link();
+        let start = format!(
+            "hearth://join/{}/{}?admin=",
+            "ab".repeat(16),
+            "01".repeat(16)
+        );
+        assert!(link.starts_with(&start), "{link}");
+        assert_eq!(
+            GroupInvite::parse(&format!(" {link}\n")),
+            Some(full.clone())
+        );
+        assert_eq!(Link::parse(&link), Some(Link::Group(full.clone())));
+        let crowd = GroupInvite {
+            admins: (0..9).map(|_| id()).collect(),
+            relay: None,
+            ..full
+        };
+        let kept = GroupInvite::parse(&crowd.link()).unwrap().admins;
+        assert_eq!(kept, crowd.admins[..GroupInvite::ADMINS]);
+        let contact = Invite::parse(&identity_to_string(&kept[0])).unwrap();
+        assert_eq!(Link::parse(&contact.link()), Some(Link::Contact(contact)));
+
+        let (g, admin) = ("ab".repeat(16), identity_to_string(&kept[0]));
+        for bad in [
+            format!("hearth://join/{g}/{g}"),
+            format!("hearth://join/{g}?admin={admin}"),
+            format!("hearth://join/{g}/{}?admin={admin}", &g[1..]),
+            format!("hearth://join/{g}/+{}?admin={admin}", &g[1..]),
+            format!("hearth://join/{g}/{g}?admin=nobody"),
+            format!(
+                "hearth://join/{g}/{g}?{}",
+                format!("admin={admin}&").repeat(4)
+            ),
+            format!("hearth://add/{g}/{g}?admin={admin}"),
+        ] {
+            assert_eq!(Link::parse(&bad), None, "{bad}");
         }
     }
 

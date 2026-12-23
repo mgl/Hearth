@@ -456,13 +456,7 @@ mod tests {
         let (g, me, other) = (random(), b.e.me(), random());
         let state = GroupState {
             id: g,
-            name: "Club".into(),
-            admin: *PEER,
-            members: vec![*PEER, other, me],
-            channels: vec!["general".into()],
-            secret: random(),
-            lifetime: None,
-            version: 1,
+            ..GroupState::new("Club".into(), *PEER, vec![*PEER, other, me])
         };
         b.e.direct(*PEER, 0, DirectContent::GroupState(state));
         let say = |b: &mut Bench, from: IdentityKey, c: GroupContent| {

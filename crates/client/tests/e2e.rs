@@ -407,27 +407,55 @@ async fn full_scenario() {
         }
     }
 
-    // ---- admin transfer: B runs the group, then leaves it to A
-    a.h.send(Command::TransferGroupAdmin {
+    // ---- a link: C comes back with it, B lets them in as an administrator
+    a.h.send(Command::SetGroupAdmin {
         group: g,
         member: b.h.me,
+        admin: true,
     });
+    let both = [a.h.me, b.h.me];
     wait(&b, "admin role", |e| {
-        matches!(e, Event::Group(gv) if gv.id == g && gv.admin == b.h.me).then_some(())
+        matches!(e, Event::Group(gv) if gv.id == g && gv.admins == both).then_some(())
     })
     .await;
-    b.h.send(Command::AddChannel {
+    b.h.send(Command::SetGroupLink { group: g, on: true });
+    let link = wait(&b, "the link", |e| match e {
+        Event::Group(gv) if gv.id == g => gv.link,
+        _ => None,
+    })
+    .await;
+    let invite = GroupInvite {
         group: g,
-        name: "handed over".into(),
+        link,
+        name: "back".into(),
+        admins: vec![b.h.me],
+        relay: None,
+    };
+    let invite = GroupInvite::parse(&invite.link()).unwrap();
+    c.h.send(Command::JoinGroup(invite));
+    for p in [&a, &b, &c] {
+        wait(p, "three again", |e| {
+            matches!(e, Event::Group(gv) if gv.id == g && gv.accepted && gv.members.len() == 3)
+                .then_some(())
+        })
+        .await;
+    }
+    c.h.send(Command::SendText {
+        conv: ConvId::Group(g),
+        channel: None,
+        body: "back by the link".into(),
+        reply: None,
     });
-    wait(&a, "state from the new admin", |e| {
-        matches!(e, Event::Group(gv) if gv.channels.iter().any(|c| c == "handed-over"))
-            .then_some(())
-    })
-    .await;
-    b.h.send(Command::LeaveGroup(g));
-    wait(&a, "admin role back", |e| {
-        matches!(e, Event::Group(gv) if gv.id == g && gv.admin == a.h.me && gv.members == [a.h.me])
+    for p in [&a, &b] {
+        text(p, "back by the link").await;
+    }
+
+    // ---- both administrators go: the group is C's
+    for p in [&a, &b] {
+        p.h.send(Command::LeaveGroup(g));
+    }
+    wait(&c, "admin role", |e| {
+        matches!(e, Event::Group(gv) if gv.id == g && gv.admins == [c.h.me] && gv.members == [c.h.me])
             .then_some(())
     })
     .await;

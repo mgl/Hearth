@@ -4,9 +4,9 @@
 #![no_main]
 
 use hearth_client::fuzz::{
-    Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message,
+    Admin, Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message,
 };
-use hearth_client::{Command, ConvId, GroupId, IdentityKey};
+use hearth_client::{Command, ConvId, GroupId, GroupInvite, IdentityKey};
 use hearth_crypto::sender_key::OwnSenderKey;
 use hearth_proto::encode;
 use libfuzzer_sys::{Corpus, fuzz_target};
@@ -107,20 +107,53 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     };
                     bench.direct(from, DirectContent::Message(message))
                 }
-                2 if a % 2 == 0 => bench.direct(from, DirectContent::Profile { name }),
+                2 if a % 2 == 0 => bench.direct(
+                    from,
+                    DirectContent::Profile {
+                        name,
+                        picture: None,
+                    },
+                ),
+                2 if b % 4 == 1 => bench.direct(
+                    from,
+                    DirectContent::Member {
+                        group,
+                        name,
+                        picture: Some(vec![b; 4].into()),
+                        hello: a & 2 == 0,
+                    },
+                ),
+                2 if b % 8 == 3 => bench.direct(
+                    from,
+                    DirectContent::Join {
+                        group,
+                        link: [a; 16],
+                    },
+                ),
+                2 if b % 8 == 7 => bench.direct(from, DirectContent::JoinRefused { group }),
                 2 if b % 4 == 0 => bench.direct(from, DirectContent::Restored),
                 2 => bench.direct(from, DirectContent::Lifetime((b > 0).then_some(b.into()))),
                 3 | 4 => {
                     let state = GroupState {
                         id: group,
-                        // theirs, or handed to anyone
-                        admin: if who & 16 == 0 { from } else { other },
+                        // theirs, and anyone's
+                        admins: [(from, true), (other, who & 16 == 0)]
+                            .map(|(id, active)| Admin {
+                                id,
+                                changes: ts,
+                                active,
+                            })
+                            .into_iter()
+                            .rev()
+                            .skip(usize::from(who >> 5 & 1))
+                            .collect(),
+                        picture: None,
+                        link: (b % 5 == 0).then_some([a; 16]),
                         members: some,
                         channels: vec![name.clone(); 1 + usize::from(b % 2)],
                         name,
                         secret: [who >> 6; 32],
                         lifetime: (b % 3 == 0).then_some(b.into()),
-                        version: ts,
                     };
                     bench.direct(from, DirectContent::GroupState(state))
                 }
@@ -176,9 +209,20 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     group,
                     member: other,
                 }),
-                17 => bench.command(Command::TransferGroupAdmin {
-                    group,
-                    member: other,
+                17 => bench.command(match b % 4 {
+                    0 => Command::SetGroupLink { group, on: a < 128 },
+                    1 => Command::JoinGroup(GroupInvite {
+                        group,
+                        link: [a; 16],
+                        name,
+                        admins: vec![from],
+                        relay: None,
+                    }),
+                    _ => Command::SetGroupAdmin {
+                        group,
+                        member: other,
+                        admin: b < 128,
+                    },
                 }),
                 18 => bench.command(match b % 3 {
                     0 => Command::AddChannel { group, name },

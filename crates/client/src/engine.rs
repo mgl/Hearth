@@ -6,8 +6,10 @@ use crate::api::*;
 use crate::audio::AudioEngine;
 use crate::calls;
 use crate::content::*;
+use crate::group::{Group, GroupEdit, Person};
 use crate::media::MediaShared;
 use crate::net::{Net, NetEvent};
+use crate::picture::is_picture;
 use crate::rt::{self, Instant};
 use crate::store::*;
 use crate::transfer::{self, MemoryCache};
@@ -39,11 +41,11 @@ use alerts::{Ring, Told};
 
 const MAX_BODY: usize = 8000;
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long the microphone is still heard once the key of push-to-talk is
+/// released.
+const TALK_TAIL: Duration = Duration::from_millis(200);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
 const PENDING_GROUP_MAX: usize = 1000;
-/// No group changes this often: a higher version would leave its next admin
-/// none to give.
-const MAX_GROUP_VERSION: u64 = u64::MAX / 2;
 const MIN_ONE_TIME: u32 = 40;
 const ONE_TIME_BATCH: usize = 100;
 /// Shorter recordings are a slip of the finger: dropped.
@@ -149,6 +151,17 @@ pub struct Engine {
     notes: Notes,
     /// Alerts given lately, by conversation; those of strangers share one.
     told: HashMap<Option<ConvId>, Told>,
+    talk: Talk,
+}
+
+/// The key of push-to-talk.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Talk {
+    #[default]
+    Up,
+    Down,
+    /// Released a moment ago: the end of the last word is still heard.
+    Released(Instant),
 }
 
 /// Voice messages being recorded or played.
@@ -252,6 +265,7 @@ impl Engine {
             files_dir,
             notes: Notes::default(),
             told: HashMap::new(),
+            talk: Talk::default(),
         }
     }
 
@@ -312,6 +326,7 @@ impl Engine {
                     self.notes_progress();
                     self.ring();
                     self.alert_more();
+                    self.talk_ends();
                     self.flush();
                 }
                 _ = maint.tick() => self.maintenance(now_millis()),
@@ -346,6 +361,7 @@ impl Engine {
             id: *id,
             name: c.name.clone(),
             announced_name: c.announced.clone(),
+            picture: c.picture.clone().filter(|_| c.accepted),
             accepted: c.accepted,
             unread: c.unread,
             muted: c.muted,
@@ -359,7 +375,11 @@ impl Engine {
         Some(GroupView {
             id: *g,
             name: gr.state.name.clone(),
-            admin: gr.state.admin,
+            picture: gr.state.picture.clone(),
+            admins: gr.state.active().copied().collect(),
+            by: gr.by,
+            link: gr.state.link,
+            people: gr.people.iter().map(|(p, who)| (*p, who.clone())).collect(),
             accepted: gr.accepted,
             members: gr.state.members.clone(),
             channels: gr.state.channels.clone(),
@@ -379,8 +399,10 @@ impl Engine {
         Snapshot {
             me: self.me(),
             display_name: self.st.display_name.clone(),
+            picture: self.st.picture.clone(),
             relay: self.st.relay.clone(),
             voice: self.st.voice,
+            push_to_talk: self.st.push_to_talk.clone(),
             updates: self.st.updates,
             devices: self.st.devices.clone(),
             alerts: self.st.alerts,
@@ -1223,6 +1245,7 @@ impl Engine {
         let c = self.st.contacts.entry(id).or_insert_with(|| Contact {
             name: short(&id),
             announced: None,
+            picture: None,
             accepted,
             unread: 0,
             muted: false,
@@ -1269,7 +1292,7 @@ impl Engine {
             .st
             .groups
             .iter()
-            .filter(|(_, g)| !g.accepted && g.state.admin == id)
+            .filter(|(_, g)| !g.accepted && g.by == id)
             .map(|(g, _)| *g)
             .collect();
         for g in invitations {
@@ -1295,14 +1318,57 @@ impl Engine {
     }
 
     fn send_profile_if_needed(&mut self, peer: IdentityKey) {
-        let name = self.st.display_name.clone();
+        let (name, picture) = (self.st.display_name.clone(), self.st.picture.clone());
         if !name.is_empty()
             && let Some(c) = self.st.contacts.get_mut(&peer)
             && c.accepted
             && !c.profile_sent
         {
             c.profile_sent = true;
-            self.send_direct(peer, DirectContent::Profile { name }, None);
+            self.send_direct(peer, DirectContent::Profile { name, picture }, None);
+        }
+    }
+
+    /// Our name or picture is another: tell our contacts and our groups.
+    fn profile_changed(&mut self) {
+        self.dirty = true;
+        let contacts = self.st.contacts.iter_mut().filter(|(_, c)| c.accepted);
+        let peers: Vec<IdentityKey> = contacts
+            .map(|(id, c)| {
+                c.profile_sent = false;
+                *id
+            })
+            .collect();
+        for p in peers {
+            self.send_profile_if_needed(p);
+        }
+        let groups = self.st.groups.iter().filter(|(_, g)| g.accepted);
+        let members = groups.flat_map(|(g, gr)| gr.state.members.iter().map(|m| (*m, *g)));
+        for (m, g) in members.collect::<Vec<_>>() {
+            self.tell_member(m, g, false);
+        }
+        self.emit(Event::Profile {
+            display_name: self.st.display_name.clone(),
+            picture: self.st.picture.clone(),
+        });
+    }
+
+    /// Someone gave us a link: take their relay if we have none yet, or say
+    /// that `who` cannot be reached from ours.
+    fn use_relay_of(&mut self, theirs: Option<Relay>, who: &str) {
+        match (theirs, &self.st.relay) {
+            (Some(theirs), None) => {
+                self.st.relay = Some(theirs);
+                self.relay_changed();
+            }
+            (Some(theirs), Some(mine)) if theirs.addr != mine.addr => {
+                self.error(format!(
+                    "{who} uses the relay {}, and you use {}: you cannot reach each other \
+                     until you use the same one (Settings).",
+                    theirs.addr, mine.addr
+                ));
+            }
+            _ => {}
         }
     }
 
@@ -1366,20 +1432,7 @@ impl Engine {
                 Err(e) => self.error(format!("relay: {e:#}")),
             },
             Command::AcceptInvite(Invite { id, name, relay }) => {
-                match (relay, &self.st.relay) {
-                    (Some(theirs), None) => {
-                        self.st.relay = Some(theirs);
-                        self.relay_changed();
-                    }
-                    (Some(theirs), Some(mine)) if theirs.addr != mine.addr => {
-                        self.error(format!(
-                            "This contact uses the relay {}, and you use {}: you cannot reach \
-                             each other until you use the same one (Settings).",
-                            theirs.addr, mine.addr
-                        ));
-                    }
-                    _ => {}
-                }
+                self.use_relay_of(relay, "This contact");
                 self.command(Command::AddContact { id, name });
             }
             Command::Backup(p) => match self.st.backup(&p.0) {
@@ -1399,23 +1452,16 @@ impl Engine {
                 }
             }
             Command::SetDisplayName(n) => {
-                let n = clean(&n, 48, false);
-                self.st.display_name = n.clone();
-                self.dirty = true;
-                let peers: Vec<IdentityKey> = self
-                    .st
-                    .contacts
-                    .iter()
-                    .filter(|(_, c)| c.accepted)
-                    .map(|(k, _)| *k)
-                    .collect();
-                for p in peers {
-                    if let Some(c) = self.st.contacts.get_mut(&p) {
-                        c.profile_sent = false;
-                    }
-                    self.send_profile_if_needed(p);
+                self.st.display_name = clean(&n, 48, false);
+                self.profile_changed();
+            }
+            Command::SetPicture(p) => {
+                if p.as_ref().is_some_and(|p| !is_picture(p)) {
+                    self.error("This picture cannot be used.");
+                    return;
                 }
-                self.emit(Event::Profile { display_name: n });
+                self.st.picture = p.map(Arc::new);
+                self.profile_changed();
             }
             Command::AddContact { id, name } => {
                 if id == me {
@@ -1455,6 +1501,7 @@ impl Engine {
                     gr.accepted = true;
                     self.dirty = true;
                     self.emit_group(&g);
+                    self.introduce(&g);
                 }
             }
             Command::Block(id) => self.block(id),
@@ -1522,81 +1569,25 @@ impl Engine {
             Command::PlayVoice { conv, id } => self.play_voice(conv, id),
             Command::StopVoice => self.stop_voice(),
             Command::FetchFile { conv, id } => self.fetch_file(conv, id),
-            Command::CreateGroup { name, members } => {
-                let name = clean(&name, 64, false);
-                let mut ms: Vec<IdentityKey> = vec![me];
-                for m in members {
-                    if !ms.contains(&m) && ms.len() < MAX_RECIPIENTS {
-                        ms.push(m);
-                    }
-                }
-                let state = GroupState {
-                    id: random(),
-                    name: if name.is_empty() {
-                        "Group".into()
-                    } else {
-                        name
-                    },
-                    admin: me,
-                    members: ms,
-                    channels: vec!["general".into()],
-                    secret: random(),
-                    lifetime: None,
-                    version: 1,
-                };
-                let g = state.id;
-                self.st.groups.insert(g, Group::new(state, true));
-                self.dirty = true;
-                self.broadcast_group(&g);
-                self.emit_group(&g);
-            }
+            Command::CreateGroup { name, members } => self.create_group(&name, members),
             Command::RenameGroup { group, name } => self.rename_group(group, &name),
-            Command::AddGroupMembers { group, members } => self.add_members(group, members),
-            Command::TransferGroupAdmin { group, member } => self.transfer_admin(group, member),
+            Command::SetGroupPicture { group, picture } => self.set_group_picture(group, picture),
+            Command::SetGroupLink { group, on } => self.set_group_link(group, on),
+            Command::JoinGroup(invite) => self.join_group(invite),
+            Command::AddGroupMembers { group, members } => {
+                self.edit_group(group, GroupEdit::Add(members));
+            }
+            Command::SetGroupAdmin {
+                group,
+                member,
+                admin,
+            } => self.set_group_admin(group, member, admin),
             Command::AddChannel { group, name } => self.add_channel(group, &name),
-            Command::RemoveChannel { group, name } => self.remove_channel(group, &name),
-            Command::RemoveGroupMember { group, member } => {
-                let Some(gr) = self.st.groups.get_mut(&group) else {
-                    return;
-                };
-                if gr.state.admin != me || member == me {
-                    self.error("Only the admin can do that.");
-                    return;
-                }
-                gr.state.members.retain(|m| *m != member);
-                gr.state.version += 1;
-                gr.rotate_secret();
-                let told = gr.state.for_removed();
-                self.member_left(&group, &member);
-                self.broadcast_group(&group);
-                self.send_direct(member, DirectContent::GroupState(told), None);
-                self.follow_group_call(group);
-                self.emit_group(&group);
+            Command::RemoveChannel { group, name } => {
+                self.edit_group(group, GroupEdit::RemoveChannel(name));
             }
-            Command::LeaveGroup(g) => {
-                if self
-                    .call
-                    .as_ref()
-                    .is_some_and(|c| c.conv == ConvId::Group(g))
-                {
-                    self.leave_call();
-                }
-                // the admin leaves by handing the group, without them and
-                // with a new secret, to the next member
-                let handed = self
-                    .st
-                    .groups
-                    .get_mut(&g)
-                    .is_some_and(|gr| gr.hand_over(&me));
-                if handed {
-                    self.broadcast_group(&g);
-                } else if let Some(gr) = self.st.groups.get(&g) {
-                    for m in gr.state.members.clone() {
-                        self.send_direct(m, DirectContent::GroupLeave { group: g }, None);
-                    }
-                }
-                self.drop_group(&g);
-            }
+            Command::RemoveGroupMember { group, member } => self.remove_member(group, member),
+            Command::LeaveGroup(g) => self.leave_group(g),
             Command::StartCall(peer) => {
                 self.leave_call();
                 self.ensure_contact(peer, true);
@@ -1654,10 +1645,10 @@ impl Engine {
             }
             Command::LeaveCall => self.leave_call(),
             Command::SetMuted(m) => {
-                self.media.muted.store(m, Ordering::Relaxed);
                 if let Some(c) = self.call.as_mut() {
                     c.muted = m;
                 }
+                self.set_mic();
                 self.emit_call();
             }
             Command::SetDeafened(d) => {
@@ -1675,6 +1666,20 @@ impl Engine {
                     self.media.voice.store(v.to_bits(), Ordering::Relaxed);
                 }
                 self.emit(Event::VoiceSettings(v));
+            }
+            Command::SetPushToTalk(p) => {
+                self.st.push_to_talk = p.clone();
+                self.dirty = true;
+                self.set_mic();
+                self.emit(Event::PushToTalk(p));
+            }
+            Command::Talk(down) => {
+                self.talk = match self.talk {
+                    _ if down => Talk::Down,
+                    Talk::Down => Talk::Released(Instant::now()),
+                    before => before,
+                };
+                self.set_mic();
             }
             Command::SetUpdates(on) => {
                 self.st.updates = on;
@@ -1728,7 +1733,6 @@ impl Engine {
         allowed: BTreeSet<IdentityKey>,
     ) {
         self.media.reset();
-        self.media.muted.store(false, Ordering::Relaxed);
         self.media.deafened.store(false, Ordering::Relaxed);
         // initial own key, (re)distributed as peers show up in the room
         self.media
@@ -1754,8 +1758,23 @@ impl Engine {
             started: Instant::now(),
             talking: None,
         });
+        self.set_mic();
         self.join_room();
         self.emit_call();
+    }
+
+    /// Whether the microphone is heard in the call in progress.
+    fn set_mic(&self) {
+        let silent = self.st.push_to_talk.on && self.talk == Talk::Up;
+        let muted = self.call.as_ref().is_some_and(|c| c.muted || silent);
+        self.media.muted.store(muted, Ordering::Relaxed);
+    }
+
+    fn talk_ends(&mut self) {
+        if matches!(self.talk, Talk::Released(at) if at.elapsed() >= TALK_TAIL) {
+            self.talk = Talk::Up;
+            self.set_mic();
+        }
     }
 
     /// Enter the room of the call in progress, or enter it again on a new
@@ -1807,6 +1826,7 @@ impl Engine {
 
     fn leave_call(&mut self) {
         let Some(c) = self.call.take() else { return };
+        self.set_mic();
         self.anon.send(ClientMsg::LeaveRoom);
         self.media.reset();
         if self.notes.playing.take().is_some() {
@@ -1988,7 +2008,6 @@ impl Engine {
     }
 
     fn direct(&mut self, from: IdentityKey, ts: u64, c: DirectContent) {
-        let me = self.me();
         if self.st.ignores(&from, &c) {
             return;
         }
@@ -1997,7 +2016,7 @@ impl Engine {
             DirectContent::Change { id, change } => {
                 self.changed(ConvId::Direct(from), from, id, &change);
             }
-            DirectContent::Profile { name } => {
+            DirectContent::Profile { name, picture } => {
                 self.ensure_contact(from, false);
                 let name = clean(&name, 48, false);
                 if let Some(c) = self.st.contacts.get_mut(&from) {
@@ -2005,34 +2024,23 @@ impl Engine {
                         c.name = format!("{name} (?)");
                     }
                     c.announced = (!name.is_empty()).then_some(name);
+                    c.picture = picture.filter(|p| is_picture(p));
                 }
                 self.send_profile_if_needed(from);
                 self.emit_contact(&from);
             }
+            DirectContent::Member {
+                group,
+                name,
+                picture,
+                hello,
+            } => self.member(from, group, Person { name, picture }, hello),
             DirectContent::Restored => self.peer_restored(from),
             DirectContent::Lifetime(secs) => self.peer_lifetime(from, secs),
             DirectContent::GroupState(state) => self.group_state(from, state),
-            DirectContent::GroupLeave { group } => {
-                let Some(gr) = self.st.groups.get_mut(&group) else {
-                    return;
-                };
-                // the admin leaves by naming another ([`Group::hand_over`])
-                if !gr.state.members.contains(&from) || gr.state.admin == from {
-                    return;
-                }
-                gr.state.members.retain(|m| *m != from);
-                let admin = gr.state.admin == me;
-                if admin {
-                    gr.state.version += 1;
-                    gr.rotate_secret();
-                }
-                self.member_left(&group, &from);
-                if admin {
-                    self.broadcast_group(&group);
-                    self.follow_group_call(group);
-                }
-                self.emit_group(&group);
-            }
+            DirectContent::GroupLeave { group } => self.left_group(from, group),
+            DirectContent::Join { group, link } => self.asked_to_join(from, group, link),
+            DirectContent::JoinRefused { group } => self.join_refused(from, group),
             DirectContent::SenderKey(d) => {
                 self.st.group_keys.add(from, &d);
                 self.dirty = true;
@@ -2101,73 +2109,6 @@ impl Engine {
             }
         }
     }
-
-    fn group_state(&mut self, from: IdentityKey, state: GroupState) {
-        let me = self.me();
-        // the admin may hand the role to another member, so `from` is checked
-        // against the admin we know ([`Group::accepts`]), or for a group new
-        // to us, against the one it names
-        let mut state = state;
-        state.name = clean(&state.name, 64, false);
-        state.lifetime = lifetime::bounded(state.lifetime);
-        state.channels = state
-            .channels
-            .iter()
-            .map(|c| clean(c, 32, false))
-            .filter(|c| !c.is_empty())
-            .take(groups::MAX_CHANNELS)
-            .collect();
-        let mut once = HashSet::new();
-        state.members.retain(|m| once.insert(*m));
-        state.members.truncate(MAX_RECIPIENTS);
-        if state.channels.is_empty()
-            || !state.members.contains(&state.admin)
-            || state.version > MAX_GROUP_VERSION
-        {
-            return;
-        }
-        let g = state.id;
-        match self.st.groups.get_mut(&g) {
-            Some(gr) => {
-                if !gr.accepts(&from, &state) {
-                    return;
-                }
-                if !state.members.contains(&me) {
-                    let name = gr.state.name.clone();
-                    self.emit(Event::Notice(format!("You were removed from “{name}”.")));
-                    self.drop_group(&g);
-                    return;
-                }
-                let removed: Vec<IdentityKey> = gr
-                    .state
-                    .members
-                    .iter()
-                    .filter(|m| !state.members.contains(m))
-                    .copied()
-                    .collect();
-                let rekeyed = state.secret != gr.state.secret;
-                gr.update(state);
-                if rekeyed {
-                    self.follow_group_call(g);
-                }
-                for r in &removed {
-                    self.member_left(&g, r);
-                }
-                self.forget_channels(&g);
-            }
-            None => {
-                if !state.invites(&from, &me) {
-                    return;
-                }
-                let accepted = self.st.trusts(&from);
-                self.st.groups.insert(g, Group::new(state, accepted));
-                self.alert_invitation(&from, &g);
-            }
-        }
-        self.dirty = true;
-        self.emit_group(&g);
-        self.retry_pending_group();
-    }
 }
 
 #[cfg(test)]
@@ -2204,17 +2145,16 @@ mod tests {
     // random as real ones are: CodeQL takes a fixed one for a hard-coded salt
     static OTHER: std::sync::LazyLock<IdentityKey> = std::sync::LazyLock::new(random);
 
-    /// Our group with `PEER`, its admin, and `OTHER`.
+    /// Our group with `PEER`, its administrator, and `OTHER`.
     fn group(b: &Bench) -> GroupState {
+        group_of(b, PEER)
+    }
+
+    fn group_of(b: &Bench, admin: IdentityKey) -> GroupState {
         GroupState {
             id: [1; 16],
-            name: "team".into(),
-            admin: PEER,
-            members: vec![PEER, *OTHER, b.e.me()],
-            channels: vec!["general".into()],
             secret: [1; 32],
-            lifetime: None,
-            version: 1,
+            ..GroupState::new("team".into(), admin, vec![PEER, *OTHER, b.e.me()])
         }
     }
 
@@ -2238,10 +2178,12 @@ mod tests {
     async fn a_group_state_that_makes_no_sense_is_refused_or_repaired() {
         let mut b = Bench::new("state");
         let mut state = group(&b);
-        let refused: [fn(&mut GroupState); 3] = [
-            |s| s.version = MAX_GROUP_VERSION + 1,
+        let refused: [fn(&mut GroupState); 5] = [
+            |s| s.admins[0].changes = now_millis() + 25 * 3600 * 1000,
             |s| s.channels = vec![" ".into()],
             |s| s.members.retain(|m| *m != PEER),
+            |s| s.admins[0].active = false,
+            |s| s.admins.push(s.admins[0].clone()),
         ];
         for change in refused {
             let mut state = state.clone();
@@ -2249,23 +2191,46 @@ mod tests {
             b.e.direct(PEER, 0, DirectContent::GroupState(state.clone()));
             assert!(b.e.st.groups.is_empty(), "{state:?}");
         }
-        state.version = MAX_GROUP_VERSION;
+        state.admins[0].changes = now_millis();
+        state.picture = Some(Arc::new(vec![0; 9]));
         state.members.extend([*OTHER, PEER]);
         b.e.direct(PEER, 0, DirectContent::GroupState(state));
         assert_eq!(members(&b), [PEER, *OTHER, b.e.me()], "each once");
+        assert_eq!(b.state().picture, None, "not a picture");
     }
 
     #[tokio::test]
-    async fn the_admin_leaves_only_by_naming_another() {
-        let mut b = Bench::new("admin");
-        let mut state = group(&b);
-        b.e.direct(PEER, 0, DirectContent::GroupState(state.clone()));
-        b.e.direct(PEER, 0, DirectContent::GroupLeave { group: [1; 16] });
-        assert_eq!(members(&b), state.members);
-        (state.admin, state.version) = (*OTHER, 2);
-        state.members.remove(0);
-        b.e.direct(PEER, 0, DirectContent::GroupState(state));
-        assert_eq!(members(&b), [*OTHER, b.e.me()]);
+    async fn the_last_administrator_who_leaves_names_another() {
+        let mut b = Bench::new("last-admin");
+        let me = b.e.me();
+        let group = b.join_group(true);
+        b.e.command(Command::LeaveGroup(group));
+        let told = b.waiting(PEER);
+        let [
+            DirectContent::GroupState(s),
+            DirectContent::GroupLeave { .. },
+        ] = &told[..]
+        else {
+            panic!("{told:?}");
+        };
+        assert_eq!(s.active().collect::<Vec<_>>(), [&me, &PEER]);
+        assert!(b.e.st.groups.is_empty());
+        b.waiting(*OTHER);
+
+        // the other side of it, where they named nobody: it falls to us
+        for ours in [false, true] {
+            let mut state = group_of(&b, PEER);
+            if ours {
+                state.members = vec![PEER, me, *OTHER];
+            }
+            let g = Group::new(state, PEER, true);
+            b.e.st.groups.insert(group, g);
+            b.e.direct(PEER, 0, DirectContent::GroupLeave { group });
+            let first = if ours { me } else { *OTHER };
+            assert_eq!(b.state().active().collect::<Vec<_>>(), [&first]);
+            assert_eq!(b.state().secret != [1; 32], ours, "ours to renew");
+            assert_eq!(b.waiting(*OTHER).len(), usize::from(ours));
+        }
     }
 
     #[tokio::test]
@@ -2287,14 +2252,14 @@ mod tests {
                 },
             );
             assert!(b.e.voice[&group_id].contains(&*OTHER));
-            state.version = 2;
+            state.admins[0].changes = 2;
             match how {
                 0 => {
                     state.members.remove(1);
                     b.e.direct(PEER, 0, DirectContent::GroupState(state));
                 }
                 1 => {
-                    state.admin = me;
+                    state.set_admin(me, true);
                     b.e.direct(PEER, 0, DirectContent::GroupState(state));
                     b.e.command(Command::RemoveGroupMember {
                         group: group_id,
@@ -2488,17 +2453,20 @@ mod tests {
 
         /// In [`group`], as its admin if `ours`.
         fn join_group(&mut self, ours: bool) -> GroupId {
-            let mut state = group(self);
-            if ours {
-                state.admin = self.e.me();
-            }
+            let admin = if ours { self.e.me() } else { PEER };
+            let state = group_of(self, admin);
             let id = state.id;
-            self.e.st.groups.insert(id, Group::new(state, true));
+            self.e.st.groups.insert(id, Group::new(state, admin, true));
             id
         }
 
         fn state(&self) -> &GroupState {
             &self.e.st.groups[&[1; 16]].state
+        }
+
+        /// How many times we changed the group.
+        fn our_changes(&self) -> u64 {
+            self.state().changes_of(&self.e.me())
         }
 
         fn contact(&self, id: IdentityKey) -> &Contact {
@@ -2557,8 +2525,8 @@ mod tests {
         }
         b.e.send_direct(PEER, DirectContent::CallInvite { call }, None);
         b.e.send_direct(*OTHER, DirectContent::CallInvite { call }, None);
-        let name = "me".into();
-        b.e.send_direct(*OTHER, DirectContent::Profile { name }, None);
+        let (name, picture) = ("me".into(), None);
+        b.e.send_direct(*OTHER, DirectContent::Profile { name, picture }, None);
         b.e.st.outbox.iter_mut().for_each(|o| o.created = 1000);
         let waiting = b.e.st.pending_plain.values_mut().flatten();
         waiting.for_each(|p| p.created = 1000);
@@ -2725,7 +2693,10 @@ mod tests {
     async fn a_stranger_is_shown_under_the_name_they_give_with_a_doubt() {
         let mut b = Bench::new("names");
         let id = identity_to_string(&PEER);
-        let profile = |name: &str| DirectContent::Profile { name: name.into() };
+        let profile = |name: &str| DirectContent::Profile {
+            name: name.into(),
+            picture: None,
+        };
         b.e.direct(PEER, 0, profile(""));
         assert_eq!(b.contact(PEER).name, id[..8]);
         assert_eq!(b.contact(PEER).announced, None);
@@ -2838,14 +2809,14 @@ mod tests {
         b.e.command(add(vec![PEER, *OTHER, *OTHER]));
         let state = &b.e.st.groups[&group].state;
         assert_eq!(state.members, [me, PEER, *OTHER]);
-        assert_eq!(state.version, 2);
+        assert_eq!(state.changes_of(&me), 2);
         b.e.command(add(crowd()));
         let state = &b.e.st.groups[&group].state;
         assert_eq!(state.members.len(), MAX_RECIPIENTS);
     }
 
     #[tokio::test]
-    async fn only_the_admin_changes_a_group() {
+    async fn only_an_administrator_changes_a_group() {
         let mut b = Bench::new("rights");
         let me = b.e.me();
         let group = b.join_group(false);
@@ -2859,7 +2830,16 @@ mod tests {
                 group,
                 member: *OTHER,
             },
-            Command::TransferGroupAdmin { group, member: me },
+            Command::SetGroupAdmin {
+                group,
+                member: me,
+                admin: true,
+            },
+            Command::SetGroupLink { group, on: true },
+            Command::SetGroupPicture {
+                group,
+                picture: None,
+            },
             Command::AddChannel {
                 group,
                 name: "new".into(),
@@ -2879,13 +2859,16 @@ mod tests {
         }
         b.join_group(true);
         b.e.command(Command::RemoveGroupMember { group, member: me });
-        assert!(failed(&b.told()), "the admin leaves, and is not removed");
+        assert!(failed(&b.told()), "an admin leaves, and is not removed");
         assert!(b.state().members.contains(&me));
-        b.e.command(Command::TransferGroupAdmin {
+        b.e.command(Command::SetGroupAdmin {
             group,
             member: PEER,
+            admin: true,
         });
-        assert_eq!((b.state().admin, b.state().version), (PEER, 2));
+        let admins: Vec<_> = b.state().active().copied().collect();
+        assert_eq!((admins, b.our_changes()), (vec![me, PEER], 2));
+        assert_eq!(b.e.group_view(&group).unwrap().admins, [me, PEER]);
     }
 
     #[tokio::test]
@@ -2897,7 +2880,7 @@ mod tests {
             group,
             member: PEER,
         });
-        assert_eq!(b.state().version, 2);
+        assert_eq!(b.our_changes(), 2);
         assert_ne!(b.state().secret, secret);
         for (peer, kept) in [(PEER, false), (*OTHER, true)] {
             let told = b.waiting(peer);
@@ -2920,7 +2903,8 @@ mod tests {
             assert_eq!(*b.state(), before, "not a member");
             b.e.direct(leaver, 0, DirectContent::GroupLeave { group });
             assert!(!b.state().members.contains(&leaver));
-            assert_eq!(b.state().version, before.version + u64::from(ours));
+            let before_us = before.changes_of(&b.e.me());
+            assert_eq!(b.our_changes(), before_us + u64::from(ours));
             assert_eq!(b.state().secret != before.secret, ours);
             assert_eq!(b.waiting(PEER).len(), usize::from(ours));
             assert!(b.waiting(leaver).is_empty());
@@ -2938,7 +2922,7 @@ mod tests {
         };
         assert_eq!(add(&mut b, "New Room"), 2);
         assert_eq!(b.state().channels[1], "new-room");
-        assert_eq!(b.state().version, 2);
+        assert_eq!(b.our_changes(), 2);
         assert_eq!(add(&mut b, "new room"), 2);
         assert_eq!(add(&mut b, " "), 2);
         for n in 3..=50 {
@@ -2966,10 +2950,15 @@ mod tests {
                 group,
                 members: vec![PEER, me],
             },
-            Command::TransferGroupAdmin { group, member: me },
-            Command::TransferGroupAdmin {
+            Command::SetGroupAdmin {
+                group,
+                member: me,
+                admin: false,
+            },
+            Command::SetGroupAdmin {
                 group,
                 member: random(),
+                admin: true,
             },
             Command::RemoveChannel {
                 group,
@@ -2982,7 +2971,7 @@ mod tests {
         assert!(b.waiting(PEER).is_empty());
         let name = name("Crew");
         b.e.command(Command::RenameGroup { group, name });
-        assert_eq!((&b.state().name[..], b.state().version), ("Crew", 2));
+        assert_eq!((&b.state().name[..], b.our_changes()), ("Crew", 2));
         assert_eq!(b.waiting(PEER).len(), 1);
     }
 
@@ -3009,7 +2998,7 @@ mod tests {
                     let name = gone.into();
                     b.e.command(Command::RemoveChannel { group, name });
                 } else {
-                    state.version += 1;
+                    state.admins[0].changes += 1;
                     state.channels.retain(|c| c != gone);
                     b.e.direct(PEER, 0, DirectContent::GroupState(state.clone()));
                 }
@@ -3084,7 +3073,7 @@ mod tests {
         b.e.command(Command::LeaveCall);
         assert_eq!(presence(&mut b), [false]);
         assert!(!b.e.voice[&g].contains(&me));
-        b.e.st.groups.get_mut(&g).unwrap().rotate_secret();
+        b.e.st.groups.get_mut(&g).unwrap().state.secret = random();
         b.e.command(Command::StartCall(PEER));
         b.e.command(Command::JoinVoice(g));
         assert_eq!(b.e.call.as_ref().unwrap().conv, ConvId::Group(g));
@@ -3164,6 +3153,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn push_to_talk_opens_the_microphone_while_the_key_is_held() {
+        let mut b = Bench::new("talk");
+        let muted = |b: &Bench| b.e.media.muted.load(Ordering::Relaxed);
+        let mut key = PushToTalk {
+            on: true,
+            ..PushToTalk::default()
+        };
+        b.e.command(Command::SetPushToTalk(key.clone()));
+        assert_eq!(b.e.snapshot().push_to_talk, key);
+        assert!(!muted(&b), "a voice message is still recorded");
+        b.e.command(Command::StartCall(PEER));
+        assert!(muted(&b));
+        b.e.command(Command::Talk(false));
+        assert!(muted(&b), "it was not held");
+        b.e.command(Command::Talk(true));
+        assert!(!muted(&b));
+        b.e.command(Command::SetMuted(true));
+        assert!(muted(&b), "muted all the same");
+        b.e.command(Command::SetMuted(false));
+        b.e.command(Command::Talk(false));
+        assert!(matches!(b.e.talk, Talk::Released(_)));
+        b.e.talk_ends();
+        assert!(!muted(&b), "the end of the word");
+        b.e.talk = Talk::Released(Instant::now().checked_sub(TALK_TAIL).unwrap());
+        b.e.talk_ends();
+        assert!(muted(&b));
+        key.on = false;
+        b.e.command(Command::SetPushToTalk(key));
+        assert!(!muted(&b));
+        b.e.command(Command::SetMuted(true));
+        b.e.command(Command::LeaveCall);
+        assert!(!muted(&b));
+    }
+
+    #[tokio::test]
     async fn a_call_given_up_stops_ringing_there() {
         let mut b = Bench::new("give-up");
         b.e.command(Command::StartCall(PEER));
@@ -3240,13 +3264,8 @@ mod tests {
         }
         assert_eq!(b.e.st.requests(), REQUESTS_MAX);
         let invitation = |b: &Bench, admin| {
-            let (id, members) = (random(), vec![admin, b.e.me()]);
-            DirectContent::GroupState(GroupState {
-                id,
-                admin,
-                members,
-                ..group(b)
-            })
+            let members = vec![admin, b.e.me()];
+            DirectContent::GroupState(GroupState::new("team".into(), admin, members))
         };
         let c = invitation(&b, *OTHER);
         b.e.direct(*OTHER, 0, c);
@@ -3285,7 +3304,7 @@ mod tests {
         };
         b.e.st
             .groups
-            .insert([9; 16], Group::new(invitation.clone(), false));
+            .insert([9; 16], Group::new(invitation.clone(), PEER, false));
 
         b.e.command(Command::Block(b.e.me()));
         assert!(b.e.st.blocked.is_empty(), "not ourselves");
@@ -3303,7 +3322,7 @@ mod tests {
 
         // the group they manage goes on, without what they say in it
         let mut state = b.state().clone();
-        state.version += 1;
+        state.admins[0].changes += 1;
         state.name = "Renamed".into();
         b.e.direct(PEER, 0, DirectContent::GroupState(state));
         assert_eq!(b.state().name, "Renamed");

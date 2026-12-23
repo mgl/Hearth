@@ -4,6 +4,7 @@
 mod app;
 mod assets;
 mod boot;
+mod hotkey;
 mod notify;
 mod theme;
 #[cfg(not(target_arch = "wasm32"))]

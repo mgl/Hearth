@@ -2,7 +2,7 @@
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use hearth_app::ThemeMode;
-use hearth_client::{ClientConfig, ClientHandle, Command, Invite, Locked, instance};
+use hearth_client::{ClientConfig, ClientHandle, Command, Link, Locked, instance};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -17,14 +17,14 @@ fn main() {
                 .unwrap_or_else(|_| "warn,hearth=info".into()),
         )
         .init();
-    // The argument: an invite link (`hearth://add/...`), accepted once the
+    // The argument: an invite link (`hearth://add/...`, `hearth://join/...`), accepted once the
     // profile is open, or a relay, which replaces the one saved in the
     // profile. Without either, the app asks for one.
     let arg = std::env::args().nth(1);
     let invite = arg
         .as_deref()
         .filter(|a| a.starts_with("hearth:"))
-        .map(|a| Invite::parse(a).ok_or("not a valid invite link"));
+        .map(|a| Link::parse(a).ok_or("not a valid invite link"));
     let invite = match invite.transpose() {
         Ok(i) => i,
         Err(e) => {
@@ -106,7 +106,7 @@ fn main() {
                     return;
                 };
                 if let Some(i) = invite {
-                    c.send(Command::AcceptInvite(i));
+                    c.send(i.open());
                 }
                 if let Err(e) = instance::serve(&data_dir, move |m| {
                     let _ = links.try_send(m);
@@ -117,10 +117,10 @@ fn main() {
                 cx.spawn(async move |cx| {
                     while let Ok(link) = opened.recv().await {
                         if !link.is_empty() {
-                            match Invite::parse(&link) {
+                            match Link::parse(&link) {
                                 Some(i) => {
                                     if let Some(c) = &*client.borrow() {
-                                        c.send(Command::AcceptInvite(i));
+                                        c.send(i.open());
                                     }
                                 }
                                 None => tracing::warn!("not a valid invite link: {link}"),
