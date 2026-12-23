@@ -329,7 +329,7 @@ mod tests {
             "max_idle_timeout: Some(30000)",
             "keep_alive_interval: Some(5s)",
             "datagram_receive_buffer_size: Some(262144)",
-            "datagram_send_buffer_size: 65536",
+            "datagram_send_buffer_size: 262144",
         ] {
             assert!(config.contains(field), "{field} not in {config}");
         }
