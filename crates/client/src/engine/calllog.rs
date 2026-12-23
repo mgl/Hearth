@@ -83,30 +83,29 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::bench::Bench;
-    use super::super::tests::PEER;
+    use super::super::bench::{Bench, PEER};
     use super::*;
 
     impl Bench {
         fn with_bob(name: &str) -> Self {
             let mut b = Bench::new(name);
             b.e.command(Command::AddContact {
-                id: PEER,
+                id: *PEER,
                 name: "Bob".into(),
             });
             b
         }
 
         fn peer_says(&mut self, ts: u64, c: DirectContent) {
-            self.e.direct(PEER, ts, c);
+            self.e.direct(*PEER, ts, c);
         }
 
         /// How the calls of the conversation went, and what is unread.
         fn log(&self) -> (Vec<(bool, CallEnd)>, u32) {
-            let h = self.e.st.history.get(&ConvId::Direct(PEER));
+            let h = self.e.st.history.get(&ConvId::Direct(*PEER));
             let calls = h.into_iter().flatten();
             let calls = calls.filter_map(|m| Some((m.outgoing, m.call?)));
-            (calls.collect(), self.e.st.contacts[&PEER].unread)
+            (calls.collect(), self.e.st.contacts[&*PEER].unread)
         }
     }
 
@@ -134,7 +133,7 @@ mod tests {
         }
         b.peer_says(now, DirectContent::CallCancel { call: offline });
         assert_eq!(b.log(), (vec![(false, CallEnd::Missed); 3], 3));
-        let h = &b.e.st.history[&ConvId::Direct(PEER)];
+        let h = &b.e.st.history[&ConvId::Direct(*PEER)];
         assert_eq!(h.back().unwrap().ts, stale);
     }
 
@@ -165,16 +164,16 @@ mod tests {
     #[tokio::test]
     async fn our_calls_say_how_they_ended() {
         let mut b = Bench::with_bob("ours");
-        b.e.command(Command::StartCall(PEER));
+        b.e.command(Command::StartCall(*PEER));
         b.e.command(Command::LeaveCall);
-        b.e.command(Command::StartCall(PEER));
+        b.e.command(Command::StartCall(*PEER));
         let call = b.e.call.as_ref().unwrap().id;
         b.peer_says(now_millis(), DirectContent::CallDecline { call });
         let log = vec![(true, CallEnd::Missed), (true, CallEnd::Declined)];
         assert_eq!(b.log(), (log, 0));
         // blocked in the middle of a call: nothing stays
-        b.e.command(Command::StartCall(PEER));
-        b.e.command(Command::Block(PEER));
+        b.e.command(Command::StartCall(*PEER));
+        b.e.command(Command::Block(*PEER));
         assert!(b.e.st.history.is_empty());
     }
 
@@ -184,7 +183,7 @@ mod tests {
         let call: CallId = random();
         b.peer_says(now_millis(), DirectContent::CallInvite { call });
         b.peer_says(now_millis(), DirectContent::CallCancel { call });
-        let (conv, id) = (ConvId::Direct(PEER), *call.first_chunk().unwrap());
+        let (conv, id) = (ConvId::Direct(*PEER), *call.first_chunk().unwrap());
         for change in [Change::Edit("hi".into()), Change::Delete] {
             b.peer_says(1, DirectContent::Change { id, change });
         }
@@ -206,17 +205,17 @@ mod tests {
         let mut b = Bench::with_bob("volume");
         let gains = |b: &Bench| b.e.media.gains.lock().take().unwrap();
         for (percent, gain) in [(50, Some(0.5)), (250, Some(2.0)), (100, None)] {
-            let id = PEER;
+            let id = *PEER;
             b.e.command(Command::SetVolume { id, percent });
-            assert_eq!(gains(&b).get(&PEER).copied(), gain);
+            assert_eq!(gains(&b).get(&*PEER).copied(), gain);
         }
         b.e.command(Command::SetVolume {
-            id: PEER,
+            id: *PEER,
             percent: 0,
         });
         gains(&b);
-        assert_eq!(b.e.snapshot().volumes, [(PEER, 0)]);
-        b.e.command(Command::StartCall(PEER));
-        assert_eq!(gains(&b)[&PEER], 0.0, "in each call");
+        assert_eq!(b.e.snapshot().volumes, [(*PEER, 0)]);
+        b.e.command(Command::StartCall(*PEER));
+        assert_eq!(gains(&b)[&*PEER], 0.0, "in each call");
     }
 }
