@@ -1,0 +1,326 @@
+//! In the client worker: the videos of the call, between the network and the
+//! video worker (`web/video-worker.js`), which has the browser's codec. The
+//! page opens cameras and screens ([`crate::web`]).
+
+use super::{Decode, DecoderFactory, Pictures, What};
+use crate::api::Event;
+use crate::engine::Internal;
+use crate::media::MediaShared;
+use crate::rt::{self, Instant};
+use crate::web::{Slot, get, kind, msg, post_ui};
+use hearth_proto::IdentityKey;
+use hearth_video::Source;
+use hearth_video::ladder::Ladder;
+use hearth_video::receive::Frame;
+use js_sys::{Array, Uint8Array};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
+use wasm_bindgen::prelude::*;
+use web_sys::{MessageEvent, MessagePort};
+
+/// How often the video worker is told what to encode.
+const GO_EVERY: Duration = Duration::from_millis(30);
+
+thread_local! {
+    static WORKER: VideoWorker = VideoWorker::default();
+}
+
+/// The video worker, which the page starts when a first video needs it.
+#[derive(Default)]
+struct VideoWorker {
+    asked: Cell<bool>,
+    port: RefCell<Option<MessagePort>>,
+    /// Sent once its port is here.
+    early: RefCell<Vec<(js_sys::Object, Array)>>,
+    core: RefCell<Option<Rc<Core>>>,
+    on_message: Slot<MessageEvent>,
+}
+
+impl VideoWorker {
+    fn post(&self, m: js_sys::Object, transfer: Array) {
+        if let Some(p) = &*self.port.borrow() {
+            let _ = p.post_message_with_transferable(&m, &transfer);
+            return;
+        }
+        self.early.borrow_mut().push((m, transfer));
+        if !self.asked.replace(true) {
+            post_ui(&msg("video-worker", &[]), &[]);
+        }
+    }
+}
+
+struct Core {
+    media: Arc<MediaShared>,
+    internal: UnboundedSender<Internal>,
+    /// The current run of each of our videos, by [`Source`], and whether
+    /// pictures come.
+    runs: [Cell<Option<(u32, bool)>>; 2],
+    ladders: [RefCell<Option<Ladder>>; 2],
+    next: Cell<u32>,
+    pacing: Cell<bool>,
+    started: Instant,
+}
+
+pub(crate) fn name(s: Source) -> &'static str {
+    match s {
+        Source::Camera => "camera",
+        Source::Screen => "screen",
+    }
+}
+
+pub(crate) fn source(m: &JsValue) -> Option<Source> {
+    let n = get(m, "source").as_string()?;
+    Source::ALL.into_iter().find(|s| name(*s) == n)
+}
+
+fn number(m: &JsValue, k: &str) -> u32 {
+    get(m, k).as_f64().unwrap_or(0.0) as u32
+}
+
+fn hex(id: &IdentityKey) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub(crate) fn unhex(s: &str) -> Option<IdentityKey> {
+    let digits: Vec<u8> = (s.chars())
+        .map(|c| c.to_digit(16).map(|d| d as u8))
+        .collect::<Option<_>>()?;
+    let bytes: Vec<u8> = (digits.as_chunks::<2>().0.iter())
+        .map(|[a, b]| a << 4 | b)
+        .collect();
+    bytes.try_into().ok()
+}
+
+impl Core {
+    fn run(&self, s: Source) -> Option<u32> {
+        self.runs[s as usize].get().map(|(run, _)| run)
+    }
+
+    fn ended(&self, m: &JsValue) {
+        let Some(source) = source(m) else { return };
+        let _ = self.internal.send(Internal::VideoEnded {
+            source,
+            run: number(m, "run"),
+            error: get(m, "message").as_string(),
+        });
+    }
+
+    /// Pictures come from the page.
+    fn shown(self: &Rc<Self>, m: &JsValue) {
+        let Some(s) = source(m) else { return };
+        let run = number(m, "run");
+        if self.run(s) != Some(run) {
+            return;
+        }
+        self.runs[s as usize].set(Some((run, true)));
+        self.ladders[s as usize].take();
+        self.media.video.show(s, true);
+        if !self.pacing.replace(true) {
+            let this = self.clone();
+            rt::spawn(async move {
+                while Source::ALL.iter().any(|s| this.run(*s).is_some()) {
+                    this.go();
+                    rt::sleep(GO_EVERY).await;
+                }
+                this.pacing.set(false);
+            });
+        }
+    }
+
+    /// Say what to encode now.
+    fn go(&self) {
+        let video = &self.media.video;
+        for s in Source::ALL {
+            if !matches!(self.runs[s as usize].get(), Some((_, true))) {
+                continue;
+            }
+            let bps = video.encoder_rate(s);
+            let mut fields = vec![("source", name(s).into()), ("bps", bps.unwrap_or(0).into())];
+            if let Some(bps) = bps {
+                let mut ladder = self.ladders[s as usize].borrow_mut();
+                let ladder = ladder.get_or_insert_with(|| Ladder::new(s, bps));
+                ladder.rate(bps, Instant::now());
+                let f = ladder.format();
+                fields.extend([
+                    ("width", f.width.into()),
+                    ("height", f.height.into()),
+                    ("fps", f.fps.into()),
+                    ("key", video.take_key_wanted(s).into()),
+                ]);
+            }
+            WORKER.with(|w| w.post(msg("go", &fields), Array::new()));
+        }
+    }
+
+    fn timed(&self, s: Source, late: bool) {
+        if let Some(l) = &mut *self.ladders[s as usize].borrow_mut() {
+            let interval = Duration::from_secs(1) / l.format().fps;
+            l.encoded(if late { interval } else { Duration::ZERO });
+        }
+    }
+
+    fn on_worker(&self, m: &JsValue) {
+        match (kind(m).as_str(), source(m)) {
+            ("chunk", Some(s)) => {
+                let data = Uint8Array::new(&get(m, "data")).to_vec();
+                let key = get(m, "key").as_bool().unwrap_or(false);
+                let time = self.started.elapsed().as_millis() as u32;
+                self.media.video.send(s, key, time, data.into());
+                self.timed(s, false);
+            }
+            ("late", Some(s)) => self.timed(s, true),
+            ("broken", Some(s)) => {
+                if let Some(who) = get(m, "who").as_string().and_then(|w| unhex(&w)) {
+                    self.media.video.start_over(who, s);
+                }
+            }
+            ("ended", _) => self.ended(m),
+            (other, _) => tracing::warn!("video worker: unknown message {other:?}"),
+        }
+    }
+}
+
+/// A message from the page: `video-port`, `video-shown` or `video-ended`.
+pub fn on_page(m: &JsValue) {
+    WORKER.with(|w| {
+        let Some(core) = w.core.borrow().clone() else {
+            return;
+        };
+        match kind(m).as_str() {
+            "video-shown" => core.shown(m),
+            "video-ended" => core.ended(m),
+            _ => {
+                let Ok(port) = get(m, "port").dyn_into::<MessagePort>() else {
+                    return;
+                };
+                let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
+                    core.on_worker(&e.data());
+                });
+                port.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+                *w.on_message.borrow_mut() = Some(on_message);
+                for (m, t) in w.early.take() {
+                    let _ = port.post_message_with_transferable(&m, &t);
+                }
+                *w.port.borrow_mut() = Some(port);
+            }
+        }
+    });
+}
+
+pub struct Devices {
+    core: Rc<Core>,
+}
+
+impl Devices {
+    pub fn new(
+        media: Arc<MediaShared>,
+        _pictures: Arc<Pictures>,
+        internal: UnboundedSender<Internal>,
+        _real: bool,
+    ) -> Self {
+        let core = Rc::new(Core {
+            media,
+            internal,
+            runs: Default::default(),
+            ladders: Default::default(),
+            next: Cell::new(0),
+            pacing: Cell::new(false),
+            started: Instant::now(),
+        });
+        // the first one is the engine's
+        WORKER.with(|w| {
+            w.core.borrow_mut().get_or_insert_with(|| core.clone());
+        });
+        Self { core }
+    }
+
+    pub fn on(&self, s: Source) -> bool {
+        self.core.run(s).is_some()
+    }
+
+    /// The page asks for the camera (the one chosen), or what to show.
+    pub fn start(&mut self, what: What) {
+        let source = what.source();
+        self.stop(source);
+        let run = self.core.next.get() + 1;
+        self.core.next.set(run);
+        self.core.runs[source as usize].set(Some((run, false)));
+        let device = match what {
+            What::Camera(Some(d)) => d.id.into(),
+            _ => JsValue::NULL,
+        };
+        let fields = [
+            ("source", name(source).into()),
+            ("run", run.into()),
+            ("device", device),
+        ];
+        post_ui(&msg("video-start", &fields), &[]);
+    }
+
+    pub fn stop(&mut self, s: Source) {
+        if self.core.runs[s as usize].take().is_some() {
+            self.core.media.video.show(s, false);
+            post_ui(&msg("video-stop", &[("source", name(s).into())]), &[]);
+        }
+    }
+
+    pub fn ended(&mut self, s: Source, run: u32) -> bool {
+        let current = self.core.run(s) == Some(run);
+        if current {
+            self.stop(s);
+        }
+        current
+    }
+}
+
+/// The pictures go from the video worker to the page.
+pub struct Decoders(#[allow(dead_code)] pub Arc<Pictures>);
+
+impl DecoderFactory for Decoders {
+    fn open(&self, of: IdentityKey, source: Source) -> Box<dyn Decode> {
+        Box::new(Decoding {
+            who: hex(&of),
+            source,
+        })
+    }
+}
+
+struct Decoding {
+    who: String,
+    source: Source,
+}
+
+impl Decoding {
+    fn post(&self, t: &str, mut fields: Vec<(&str, JsValue)>, transfer: Array) {
+        fields.push(("who", self.who.as_str().into()));
+        fields.push(("source", name(self.source).into()));
+        WORKER.with(|w| w.post(msg(t, &fields), transfer));
+    }
+}
+
+impl Decode for Decoding {
+    fn frame(&mut self, f: Frame) -> bool {
+        let data = Uint8Array::from(&f.data[..]);
+        let buffer = data.buffer();
+        let fields = vec![
+            ("key", f.key.into()),
+            ("time", f.time_ms.into()),
+            ("data", data.into()),
+        ];
+        self.post("frame", fields, Array::of1(&buffer));
+        true
+    }
+}
+
+impl Drop for Decoding {
+    fn drop(&mut self) {
+        self.post("gone", Vec::new(), Array::new());
+    }
+}
+
+/// The page answers these before they get here.
+pub fn list_cameras(_events: async_channel::Sender<Event>) {}
+pub fn list_screens(_events: async_channel::Sender<Event>) {}

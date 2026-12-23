@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
-    ActiveTheme, Disableable, Icon, Sizable, WindowExt,
+    ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt,
     avatar::Avatar,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
@@ -35,6 +35,7 @@ use std::sync::Arc;
 mod mention;
 mod messages;
 mod search;
+mod stage;
 use messages::{Composing, Pasted};
 
 actions!(
@@ -47,7 +48,8 @@ actions!(
         ConversationInfo,
         Search,
         ToggleMute,
-        ToggleDeafen
+        ToggleDeafen,
+        ToggleCamera
     ]
 );
 
@@ -130,6 +132,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k!("f"), Search, Some("HearthApp")),
         KeyBinding::new(k!("shift-m"), ToggleMute, Some("HearthApp")),
         KeyBinding::new(k!("shift-d"), ToggleDeafen, Some("HearthApp")),
+        KeyBinding::new(k!("shift-e"), ToggleCamera, Some("HearthApp")),
     ]);
 }
 
@@ -214,7 +217,10 @@ enum Modal {
         updates: bool,
         mic: Entity<DeviceSelect>,
         speakers: Entity<DeviceSelect>,
+        camera: Entity<DeviceSelect>,
     },
+    /// Choose the screen or the window to show.
+    ShareScreen,
     /// The passphrase of a backup, to restore it.
     Restore {
         backup: Vec<u8>,
@@ -248,6 +254,7 @@ enum ModalKind {
     /// Remove a channel, for everyone.
     RemoveChannel(GroupId, String),
     Settings,
+    ShareScreen,
     Passphrase,
     /// Its own passphrase, for a backup to make.
     Backup,
@@ -344,6 +351,9 @@ pub struct HearthApp {
     /// Devices last shown in the open settings dialog, to redraw its lists
     /// only when something was plugged or unplugged.
     device_lists: Option<(Vec<AudioDevice>, Vec<AudioDevice>)>,
+    cameras: Option<Vec<AudioDevice>>,
+    /// What can be shown, once known, in the dialog that asks.
+    screens: Option<Vec<ScreenView>>,
     /// Bumped each time the settings dialog opens: ends the previous
     /// dialog's device polling.
     settings_opened: u32,
@@ -378,6 +388,7 @@ pub struct HearthApp {
     mention: Option<usize>,
     modal: Option<Modal>,
     call: Option<CallView>,
+    stage: stage::Stage,
     /// Link quality of the call in progress, once it has been measured.
     quality: Option<CallQuality>,
     incoming: Vec<(CallId, IdentityKey)>,
@@ -612,6 +623,7 @@ impl HearthApp {
             }
         })
         .detach();
+        Self::follow_pictures(&client, window, cx);
         let clicks = crate::notify::responses(cx);
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(r) = clicks.recv().await {
@@ -648,6 +660,8 @@ impl HearthApp {
             notified: Vec::new(),
             badge: 0,
             device_lists: None,
+            cameras: None,
+            screens: None,
             settings_opened: 0,
             conn: ConnState::Connecting { attempt: 0 },
             contacts: BTreeMap::new(),
@@ -671,6 +685,7 @@ impl HearthApp {
             mention: None,
             modal: None,
             call: None,
+            stage: stage::Stage::default(),
             recording: None,
             playing: None,
             quality: None,
@@ -1121,7 +1136,7 @@ impl HearthApp {
                         cx,
                     );
                 }
-                self.call = c;
+                self.set_call(c, window);
             }
             Event::Levels(l) => self.levels.extend(l),
             Event::VoiceSettings(v) => self.voice = v,
@@ -1147,6 +1162,19 @@ impl HearthApp {
                     }
                 }
             }
+            Event::Cameras(list) => {
+                if let Some(Modal::Settings { camera, .. }) = &self.modal
+                    && self.cameras.as_ref() != Some(&list)
+                {
+                    camera.clone().update(cx, |s, cx| {
+                        let picked = s.selected_value().cloned().flatten();
+                        s.set_items(device_items(&list, picked.as_ref()), window, cx);
+                        s.set_selected_value(&picked, window, cx);
+                    });
+                    self.cameras = Some(list);
+                }
+            }
+            Event::Screens(list) => self.screens = Some(list),
             Event::Transfer {
                 id, done, total, ..
             } => {
@@ -1647,8 +1675,11 @@ impl HearthApp {
                 };
                 let mic = select(&self.devices.input, window, cx);
                 let speakers = select(&self.devices.output, window, cx);
+                let camera = select(&self.devices.camera, window, cx);
                 self.device_lists = None;
+                self.cameras = None;
                 self.client.send(Command::ListAudioDevices);
+                self.client.send(Command::ListCameras);
                 self.settings_opened = self.settings_opened.wrapping_add(1);
                 // The desktop has no plug notification common to all
                 // backends: list again every 2 s while the dialog is open.
@@ -1667,6 +1698,7 @@ impl HearthApp {
                                     && matches!(this.modal, Some(Modal::Settings { .. }));
                                 if open {
                                     this.client.send(Command::ListAudioDevices);
+                                    this.client.send(Command::ListCameras);
                                 }
                                 open
                             });
@@ -1686,6 +1718,7 @@ impl HearthApp {
                         updates: self.updates,
                         mic,
                         speakers,
+                        camera,
                     },
                     Some(name),
                 )
@@ -1717,6 +1750,11 @@ impl HearthApp {
                 (modal, Some(first))
             }
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
+            ModalKind::ShareScreen => {
+                self.screens = None;
+                self.client.send(Command::ListScreens);
+                (Modal::ShareScreen, None)
+            }
             ModalKind::Blocked => (Modal::Blocked, None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
             ModalKind::DeleteMessage(conv, id) => (Modal::DeleteMessage(conv, id), None),
@@ -1857,6 +1895,7 @@ impl HearthApp {
                 updates,
                 mic,
                 speakers,
+                camera,
             } => {
                 let n = name.read(cx).value().trim().to_string();
                 let r = relay.read(cx).value().trim().to_string();
@@ -1903,6 +1942,7 @@ impl HearthApp {
                     let devices = DeviceChoice {
                         input: picked(mic, &self.devices.input),
                         output: picked(speakers, &self.devices.output),
+                        camera: picked(camera, &self.devices.camera),
                     };
                     if devices != self.devices {
                         self.client.send(Command::SetAudioDevices(devices));
@@ -1910,7 +1950,9 @@ impl HearthApp {
                     true
                 }
             }
-            Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::Blocked => true,
+            Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::Blocked | Modal::ShareScreen => {
+                true
+            }
             Modal::DeleteMessage(conv, id) => {
                 let (conv, id) = (*conv, *id);
                 self.client.send(Command::DeleteMessage { conv, id });
@@ -2117,8 +2159,9 @@ impl HearthApp {
                 updates,
                 mic,
                 speakers,
+                camera,
             } => {
-                let (name, relay, voice, preview, updates, mic, speakers) = (
+                let (name, relay, voice, preview, updates, mic, speakers, camera) = (
                     name.clone(),
                     relay.clone(),
                     *voice,
@@ -2126,6 +2169,7 @@ impl HearthApp {
                     *updates,
                     mic.clone(),
                     speakers.clone(),
+                    camera.clone(),
                 );
                 dialog
                     .title("Settings")
@@ -2214,7 +2258,7 @@ impl HearthApp {
                             .child(
                                 v_flex()
                                     .gap_3()
-                                    .child(section_title("Voice", p))
+                                    .child(section_title("Voice and video", p))
                                     .child(
                                         h_flex()
                                             .gap_3()
@@ -2256,6 +2300,7 @@ impl HearthApp {
                                         p,
                                         cx,
                                     ))
+                                    .child(field("Camera", Select::new(&camera).small(), p))
                                     .child(
                                         div()
                                             .text_xs()
@@ -2402,6 +2447,10 @@ impl HearthApp {
                     .child(what)
                     .footer(self.footer(Some(("Send", false)), cx))
             }
+            Modal::ShareScreen => dialog
+                .title("Share a screen or a window")
+                .child(self.render_screens(p, cx))
+                .footer(self.footer(None, cx)),
             Modal::Blocked => {
                 let blocked = self.blocked.clone();
                 dialog
@@ -3296,6 +3345,44 @@ impl HearthApp {
                             })),
                     )
                     .child(
+                        Button::new("camera")
+                            .icon(if call.camera { I::Video } else { I::VideoOff })
+                            .small()
+                            .flex_1()
+                            .selected(call.camera)
+                            .tooltip_with_action(
+                                if call.camera {
+                                    "Turn the camera off"
+                                } else {
+                                    "Turn the camera on"
+                                },
+                                &ToggleCamera,
+                                Some("HearthApp"),
+                            )
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, _| this.toggle_camera()),
+                            ),
+                    )
+                    .child(
+                        Button::new("share-screen")
+                            .icon(if call.screen {
+                                I::ScreenShareOff
+                            } else {
+                                I::ScreenShare
+                            })
+                            .small()
+                            .flex_1()
+                            .selected(call.screen)
+                            .tooltip(if call.screen {
+                                "Stop sharing the screen"
+                            } else {
+                                "Share the screen"
+                            })
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.toggle_screen(window, cx)
+                            })),
+                    )
+                    .child(
                         Button::new("hangup")
                             .icon(I::PhoneOff)
                             .small()
@@ -3760,6 +3847,20 @@ impl HearthApp {
             )
     }
 
+    /// Beside the sidebar: the videos of the call and the conversation.
+    fn render_beside(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let whole = self.stage_is_whole();
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .children(self.render_stage(p, cx))
+            .when(!whole, |d| {
+                let main = self.render_main(p, window, cx);
+                d.child(div().flex().flex_1().min_h_0().w_full().child(main))
+            })
+    }
+
     fn render_main(&mut self, p: Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(conv) = self.current else {
             return self.render_welcome(p, cx).into_any_element();
@@ -4184,6 +4285,7 @@ impl Render for HearthApp {
                     this.client.send(Command::SetDeafened(!c.deafened));
                 }
             }))
+            .on_action(cx.listener(|this, _: &ToggleCamera, _, _| this.toggle_camera()))
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 this.shutdown();
                 cx.quit();
@@ -4194,7 +4296,7 @@ impl Render for HearthApp {
             .bg(p.bg)
             .text_color(p.fg)
             .child(self.render_sidebar(p, cx))
-            .child(self.render_main(p, window, cx))
+            .child(self.render_beside(p, window, cx))
             .children(incoming)
     }
 }
@@ -4221,6 +4323,9 @@ fn quality_details(q: &CallQuality, label: &str) -> Vec<String> {
             "Congested downlink: {} ms queued",
             q.downlink_queue_ms
         ));
+    }
+    if q.video_bps > 0 {
+        lines.push(format!("Video: {} kb/s", q.video_bps / 1000));
     }
     if q.capped {
         lines.push("Bitrate lowered for a participant on a slow connection".into());

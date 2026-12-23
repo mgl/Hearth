@@ -268,6 +268,11 @@ struct Report {
     underruns: u64,
     /// Seconds until both clients were connected to the relay.
     connect_s: f64,
+    /// Pictures of the caller's camera shown per second over the last 4 s,
+    /// and the longest the callee went without a new one after the first
+    /// 4 s, ms.
+    pictures: f64,
+    freeze_ms: f64,
 }
 
 impl Report {
@@ -433,7 +438,8 @@ impl Call {
 }
 
 /// Run one 1:1 call over the emulated uplink `up` (changed at the given
-/// times) and report what the callee got.
+/// times) and report what the callee got. With a `name` that starts with
+/// "camera", the caller shows one.
 async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>) -> Report {
     let call = Call::start(schedule[0].1, callee_down).await;
     let Call {
@@ -488,6 +494,12 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
         })
     };
 
+    let camera = name.starts_with("camera");
+    if camera {
+        a.send(Command::ShowCamera(true));
+    }
+    let mut shown = Vec::new();
+
     // callee: take frames as they arrive, play 20 ms every 20 ms
     let mut mixer = Mixer::<u8>::new(|_| 5).unwrap();
     let mut arrived = vec![None::<Instant>; frames];
@@ -501,6 +513,10 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
                 arrived[seq] = Some(Instant::now());
             }
             mixer.push(0, counter, p[4..].to_vec());
+        }
+        for ((who, _), p) in b.pictures().take() {
+            assert!(who == Some(a.me) && p.width > 0);
+            shown.push(start.elapsed().as_secs_f64());
         }
         if Instant::now() >= next_mix {
             mixer.mix(&mut out, false);
@@ -535,6 +551,19 @@ async fn call(name: &str, schedule: Vec<(u64, Path)>, callee_down: Option<Path>)
                 ));
             }
         }
+    }
+    if camera {
+        let end = SECONDS as f64;
+        let recent = shown.iter().filter(|t| (end - 4.0..end).contains(*t));
+        r.pictures = recent.count() as f64 / 4.0;
+        let settled = shown.iter().copied().filter(|t| (4.0..end).contains(t));
+        let times: Vec<f64> = [4.0].into_iter().chain(settled).chain([end]).collect();
+        let gaps = times.windows(2).map(|w| (w[1] - w[0]) * 1000.0);
+        r.freeze_ms = gaps.fold(0.0, f64::max);
+        println!(
+            "{name:<30} {:>4.1} pictures/s, longest freeze {:.0} ms",
+            r.pictures, r.freeze_ms
+        );
     }
     println!(
         "{name:<30} opus {:>2.0} kb/s ({:>2}-{:>2}) {:>2}-{:>2} ms | wire {:>3.0} kb/s | delivered {:>5.1}% | latency p50 {:>5.0} p95 {:>5.0} (last 4 s {:>4.0}) ms | fec {:>3} dred {:>3} | concealed {:>4.1}% ({:>3} underruns) | connect {:>4.1} s",
@@ -691,6 +720,73 @@ async fn voice_over_weak_networks() {
             assert!(r.pct_from(8.0, 0.95) < 400.0, "{n}: {r:?}");
         }
     }
+}
+
+/// The same with a camera beside the voice, which must not suffer from it.
+#[cfg(feature = "video")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn voice_over_weak_networks_beside_a_camera() {
+    let link = |kbps, loss| Path {
+        delay_ms: 30,
+        jitter_ms: 10,
+        loss,
+        rate_kbps: Some(kbps),
+        queue_ms: 1000,
+        ..CLEAN
+    };
+    // name, uplink, callee's downlink, least pictures per second at the end
+    let scenarios: Vec<(&str, Vec<(u64, Path)>, Option<Path>, f64)> = vec![
+        ("camera, clean", vec![(0, CLEAN)], None, 15.0),
+        (
+            "camera, 5 Mb/s, 3% loss",
+            vec![(0, link(5000, 0.03))],
+            None,
+            10.0,
+        ),
+        (
+            "camera, uplink 800 kb/s",
+            vec![(0, link(800, 0.0))],
+            None,
+            8.0,
+        ),
+        // no room for a video: it stops
+        (
+            "camera, uplink 100 kb/s",
+            vec![(0, link(100, 0.0))],
+            None,
+            0.0,
+        ),
+        (
+            "camera, 2 Mb/s to 300 kb/s at 5 s",
+            vec![(0, link(2000, 0.0)), (5, link(300, 0.0))],
+            None,
+            0.0,
+        ),
+        (
+            "camera, callee downlink 800 kb/s",
+            vec![(0, CLEAN)],
+            Some(link(800, 0.0)),
+            8.0,
+        ),
+    ];
+    let only = std::env::var("HEARTH_SCENARIO").ok();
+    let mut failed = Vec::new();
+    for (name, up, down, pictures) in scenarios {
+        // a second of video is in the queue when the link narrows
+        let concealed = if up.len() > 1 { 15.0 } else { 8.0 };
+        if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {
+            continue;
+        }
+        let r = call(name, up, down).await;
+        let sound = r.delivery() > 90.0
+            && r.pct(0.5) < 200.0
+            && r.pct_from(8.0, 0.95) < 400.0
+            && r.concealed_pct() < concealed;
+        if !sound || r.pictures < pictures {
+            failed.push(format!("{name}: {r:?}"));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
 }
 
 /// The caller cannot see what the callee loses on its downlink: the relay

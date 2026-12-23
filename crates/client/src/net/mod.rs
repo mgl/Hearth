@@ -580,8 +580,31 @@ impl Net {
     }
 }
 
+/// In place of a session: keeps the datagrams, as if they had left.
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct Tap(pub Arc<Mutex<Vec<Bytes>>>);
+
+#[cfg(test)]
+impl LiveSession for Tap {
+    fn send_datagram(&self, d: Bytes) -> bool {
+        self.0.lock().push(d);
+        true
+    }
+    fn close(&self, _code: u32, _reason: &str) {}
+    fn path(&self) -> PathStats {
+        PathStats::default()
+    }
+}
+
 #[cfg(test)]
 impl Net {
+    pub(crate) fn tap(&self) -> Tap {
+        let tap = Tap::default();
+        *self.live.write() = Some(Box::new(tap.clone()));
+        tap
+    }
+
     /// Send datagrams on `session` from now on.
     pub(crate) fn go_live(&self, session: impl Link) {
         *self.live.write() = Some(Box::new(session));

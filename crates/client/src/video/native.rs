@@ -279,8 +279,11 @@ impl Job {
     }
 }
 
-/// Made up pictures: a square that crosses a plain background.
+/// Made up pictures: a square of noise, which takes all the bits there are,
+/// crosses a plain background.
 struct Pattern(Arc<AtomicBool>);
+
+const SIDE: usize = 160;
 
 impl Drop for Pattern {
     fn drop(&mut self) {
@@ -297,14 +300,31 @@ impl Pattern {
             Source::Screen => (1280, 720, [30, 60, 160, 255]),
         };
         thread::spawn(move || {
-            for n in 0.. {
+            let mut noise = 1u32;
+            for n in 0usize.. {
                 if stopped.load(Ordering::Relaxed) {
                     return;
                 }
                 let mut rgba = color.repeat(w * h);
-                let x = n * 8 % (w - 64);
-                for row in rgba.chunks_exact_mut(w * 4).skip(h / 2).take(64) {
-                    row[x * 4..][..64 * 4].fill(255);
+                let tiles: Vec<[u8; 4]> = (0..w * h / 64)
+                    .map(|_| {
+                        noise ^= noise << 13;
+                        noise ^= noise >> 17;
+                        noise ^= noise << 5;
+                        noise.to_le_bytes()
+                    })
+                    .collect();
+                let x = n * 8 % (w - SIDE);
+                for (y, row) in rgba
+                    .chunks_exact_mut(w * 4)
+                    .skip(h / 2)
+                    .take(SIDE)
+                    .enumerate()
+                {
+                    let square = &mut row[x * 4..][..SIDE * 4];
+                    for (i, px) in square.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        *px = tiles[y / 8 * (w / 8) + i / 8];
+                    }
                 }
                 let px = Pixels::new(&rgba, w as u32, h as u32, w * 4, Order::Rgba);
                 to.put(px.expect("whole"));

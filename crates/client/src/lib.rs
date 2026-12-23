@@ -18,9 +18,9 @@ mod net;
 mod rt;
 mod store;
 mod transfer;
-mod video;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod update;
+mod video;
 mod wallet;
 #[cfg(target_arch = "wasm32")]
 mod web;

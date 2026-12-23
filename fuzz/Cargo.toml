@@ -17,6 +17,7 @@ arbitrary = { version = "1", features = ["derive"] }
 hearth-client = { path = "../crates/client", default-features = false }
 hearth-crypto = { path = "../crates/crypto" }
 hearth-proto = { path = "../crates/proto" }
+hearth-video = { path = "../crates/video", features = ["codec"] }
 hearth-voice = { path = "../crates/voice" }
 libfuzzer-sys = "0.4"
 tokio = { version = "1", features = ["rt"] }
@@ -84,5 +85,17 @@ doc = false
 [[bin]]
 name = "proxy"
 path = "targets/proxy.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "video"
+path = "targets/video.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "picture"
+path = "targets/picture.rs"
 test = false
 doc = false

@@ -1,0 +1,332 @@
+//! The videos of the call, above the conversation: cameras and screens, side
+//! by side or one of them large.
+
+use super::*;
+use gpui::{ObjectFit, RenderImage, img, relative};
+
+/// Height of the others when one is large.
+const STRIP_H: f32 = 96.;
+
+#[derive(Default)]
+pub(super) struct Stage {
+    pictures: HashMap<Shown, Arc<RenderImage>>,
+    /// The one shown large: chosen, or a screen that just appeared.
+    large: Option<Shown>,
+    /// It takes the place of the conversation.
+    whole: bool,
+}
+
+/// As many columns as rows, or one more: `n` tiles in rows of this many.
+fn columns(n: usize) -> usize {
+    (1..).find(|c| c * c >= n).unwrap_or(1)
+}
+
+fn to_image(p: Picture) -> Option<Arc<RenderImage>> {
+    // GPUI takes BGRA in these
+    let buffer = image::RgbaImage::from_raw(p.width, p.height, p.bgra)?;
+    Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+}
+
+impl HearthApp {
+    /// Show the pictures as they come.
+    pub(super) fn follow_pictures(client: &ClientHandle, window: &Window, cx: &mut Context<Self>) {
+        let pictures = client.pictures();
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                pictures.wait().await;
+                let new: Vec<_> = (pictures.take().into_iter())
+                    .filter_map(|(of, p)| Some((of, to_image(p)?)))
+                    .collect();
+                let shown = this.update_in(cx, |this, window, cx| {
+                    let on_stage = this.on_stage();
+                    for (of, p) in new {
+                        // one may still come after its video ended
+                        if on_stage.iter().any(|(s, _)| *s == of) {
+                            let size = p.size(0);
+                            match this.stage.pictures.insert(of, p) {
+                                Some(old) => drop(window.drop_image(old)),
+                                None => tracing::debug!(
+                                    "ui: {:?} of {}: {} x {}",
+                                    of.1,
+                                    if of.0.is_some() { "theirs" } else { "ours" },
+                                    size.width.0,
+                                    size.height.0
+                                ),
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The videos of the call and whether they are interrupted, ours last.
+    fn on_stage(&self) -> Vec<(Shown, bool)> {
+        let Some(c) = &self.call else {
+            return Vec::new();
+        };
+        let theirs = (c.videos.iter()).map(|v| ((Some(v.who), v.source), v.stalled));
+        let ours = [(c.camera, Source::Camera), (c.screen, Source::Screen)];
+        let ours = ours.into_iter().filter(|(on, _)| *on);
+        theirs
+            .chain(ours.map(|(_, s)| ((None, s), false)))
+            .collect()
+    }
+
+    /// The call changed: forget the videos that ended, and bring forward a
+    /// screen that someone starts to show.
+    pub(super) fn set_stage(&mut self, before: &[(Shown, bool)], window: &mut Window) {
+        let now = self.on_stage();
+        let there = |list: &[(Shown, bool)], of: &Shown| list.iter().any(|(s, _)| s == of);
+        let gone: Vec<_> = (self.stage.pictures.keys().copied())
+            .filter(|of| !there(&now, of))
+            .collect();
+        for of in gone {
+            if let Some(p) = self.stage.pictures.remove(&of) {
+                let _ = window.drop_image(p);
+            }
+        }
+        self.stage.large = self.stage.large.filter(|of| there(&now, of));
+        let screen = now
+            .iter()
+            .map(|(of, _)| *of)
+            .find(|of| matches!(of, (Some(_), Source::Screen)) && !there(before, of));
+        if screen.is_some() {
+            self.stage.large = screen;
+        }
+        self.stage.whole &= !now.is_empty();
+    }
+
+    /// Handles [`Event::Call`].
+    pub(super) fn set_call(&mut self, call: Option<CallView>, window: &mut Window) {
+        let before = self.on_stage();
+        self.call = call;
+        self.set_stage(&before, window);
+    }
+
+    pub(super) fn toggle_camera(&mut self) {
+        if let Some(c) = &self.call {
+            self.client.send(Command::ShowCamera(!c.camera));
+        }
+    }
+
+    pub(super) fn toggle_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = &self.call else { return };
+        if c.screen {
+            self.client.send(Command::ShowScreen(None));
+        } else if SYSTEM_PICKS_SCREEN {
+            let ask = Command::ShowScreen(Some(ScreenChoice::Ask));
+            self.client.send(ask);
+        } else {
+            self.open_modal(ModalKind::ShareScreen, window, cx);
+        }
+    }
+
+    /// Whether the stage hides the conversation.
+    pub(super) fn stage_is_whole(&self) -> bool {
+        self.stage.whole
+    }
+
+    pub(super) fn render_stage(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
+        let all = self.on_stage();
+        if all.is_empty() {
+            return None;
+        }
+        let whole = self.stage.whole;
+        let large = self.stage.large;
+        let tile = |of: Shown, stalled, cx: &mut Context<Self>| self.tile(of, stalled, p, cx);
+        let tiles = match all.iter().find(|(of, _)| Some(*of) == large) {
+            Some((of, stalled)) => {
+                let others: Vec<_> = all.iter().filter(|(o, _)| o != of).collect();
+                v_flex()
+                    .child(h_flex().flex_1().min_h_0().child(tile(*of, *stalled, cx)))
+                    .when(!others.is_empty(), |d| {
+                        d.child(
+                            h_flex()
+                                .flex_none()
+                                .h(px(STRIP_H))
+                                .gap_2()
+                                .justify_center()
+                                .children(others.into_iter().map(|(of, stalled)| {
+                                    div()
+                                        .w(px(STRIP_H * 16. / 9.))
+                                        .h_full()
+                                        .flex()
+                                        .child(tile(*of, *stalled, cx))
+                                })),
+                        )
+                    })
+            }
+            None => v_flex().children(all.chunks(columns(all.len())).map(|row| {
+                h_flex().flex_1().min_h_0().gap_2().children(
+                    row.iter()
+                        .map(|(of, stalled)| tile(*of, *stalled, cx))
+                        .collect::<Vec<_>>(),
+                )
+            })),
+        };
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .w_full()
+                .when(whole, |d| d.flex_1().min_h_0())
+                .when(!whole, |d| d.h(relative(0.45)).border_b_1())
+                .border_color(p.border)
+                .p_2()
+                .child(tiles.size_full().gap_2())
+                .child(
+                    div().absolute().top_4().right_4().child(
+                        Button::new("whole-stage")
+                            .icon(if whole { I::Minimize } else { I::Maximize })
+                            .small()
+                            .tooltip(if whole {
+                                "Show the conversation"
+                            } else {
+                                "Hide the conversation"
+                            })
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.stage.whole = !this.stage.whole;
+                                cx.notify();
+                            })),
+                    ),
+                ),
+        )
+    }
+
+    fn tile(&self, of: Shown, stalled: bool, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (who, source) = of;
+        let name = match (who, source) {
+            (Some(id), Source::Camera) => self.name_of(&id),
+            (Some(id), Source::Screen) => format!("{} · Screen", self.name_of(&id)),
+            (None, Source::Camera) => "You".into(),
+            (None, Source::Screen) => "Your screen".into(),
+        };
+        let id = who.map_or("me".into(), |id| hex(&id));
+        let speaking =
+            source == Source::Camera && self.level_of(&who.unwrap_or(self.me)) > SPEAKING;
+        let picture = self.stage.pictures.get(&of).cloned();
+        let white = gpui::white();
+        // what to say in place of a picture, or over the last one
+        let note = match (&picture, of) {
+            _ if stalled => Some("Paused: the connection is too weak"),
+            (_, (None, Source::Screen)) => Some("You are sharing your screen"),
+            (None, _) => Some("Starting…"),
+            _ => None,
+        };
+        div()
+            .id(ElementId::Name(format!("tile-{source:?}-{id}").into()))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .rounded(p.radius)
+            .overflow_hidden()
+            .bg(gpui::black())
+            .border_2()
+            .border_color(if speaking {
+                p.success
+            } else {
+                gpui::transparent_black()
+            })
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.stage.large = Some(of).filter(|_| this.stage.large != Some(of));
+                cx.notify();
+            }))
+            .children(picture.map(|i| {
+                img(i)
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .when(stalled, |d| d.opacity(0.4))
+            }))
+            .children(note.map(|note| {
+                v_flex()
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_center()
+                    .p_2()
+                    .text_sm()
+                    .text_center()
+                    .text_color(white)
+                    .child(note)
+            }))
+            .child(
+                h_flex()
+                    .absolute()
+                    .bottom_1()
+                    .left_1()
+                    .max_w(relative(0.9))
+                    .gap_1()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded(p.radius)
+                    .bg(gpui::black().opacity(0.6))
+                    .text_xs()
+                    .text_color(white)
+                    .when(source == Source::Screen, |d| {
+                        d.child(icon(I::Monitor, 12., white))
+                    })
+                    .child(div().truncate().child(name)),
+            )
+    }
+
+    /// The screens and windows to choose from, where the system has no
+    /// dialog of its own.
+    pub(super) fn render_screens(&self, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
+        let list = v_flex()
+            .id("screens")
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .gap_1();
+        let Some(screens) = &self.screens else {
+            return list.text_sm().text_color(p.muted_fg).child("Looking…");
+        };
+        if screens.is_empty() {
+            return list.text_sm().child("There is nothing to share.");
+        }
+        list.children(screens.iter().enumerate().map(|(i, s)| {
+            let id = s.id.clone();
+            Button::new(("screen", i))
+                .icon(if s.window { I::AppWindow } else { I::Monitor })
+                .label(s.name.chars().take(60).collect::<String>())
+                .ghost()
+                .w_full()
+                .justify_start()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    let choice = ScreenChoice::This(id.clone());
+                    this.client.send(Command::ShowScreen(Some(choice)));
+                    this.close_modal(window, cx);
+                }))
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_are_laid_out_in_a_square() {
+        let got: Vec<_> = (1..=10).map(columns).collect();
+        assert_eq!(got, [1, 2, 2, 2, 3, 3, 3, 3, 3, 4]);
+    }
+
+    #[test]
+    fn a_picture_becomes_an_image() {
+        let p = |len| Picture {
+            width: 2,
+            height: 1,
+            bgra: vec![7; len],
+        };
+        let i = to_image(p(8)).unwrap();
+        assert_eq!(i.as_bytes(0), Some(&[7; 8][..]));
+        assert!(to_image(p(7)).is_none());
+    }
+}

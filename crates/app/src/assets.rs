@@ -10,6 +10,7 @@ use std::borrow::Cow;
 gpui_kit_assets::icon_assets!(
     AppIcons,
     [
+        AppWindow,
         ArchiveRestore,
         AtSign,
         AudioLines,
@@ -34,9 +35,12 @@ gpui_kit_assets::icon_assets!(
         KeyRound,
         Lock,
         LogOut,
+        Maximize,
         MessageSquarePlus,
         Mic,
         MicOff,
+        Minimize,
+        Monitor,
         Paperclip,
         Pencil,
         Phone,
@@ -48,6 +52,8 @@ gpui_kit_assets::icon_assets!(
         Plus,
         RefreshCw,
         Reply,
+        ScreenShare,
+        ScreenShareOff,
         Search,
         SendHorizontal,
         Settings,
@@ -61,6 +67,8 @@ gpui_kit_assets::icon_assets!(
         UserPlus,
         Users,
         UsersRound,
+        Video,
+        VideoOff,
         WifiOff,
         X
     ]

@@ -1,5 +1,6 @@
 //! On the page: start the client worker and stand in for the core.
 
+use super::video_host::{self, VideoHost};
 use super::{Slot, audio_host, decode, encode, get, js_err, kind, msg};
 use crate::api::{DeviceChoice, VoiceSettings};
 use crate::{Backend, ClientConfig, ClientHandle, Command, Event, IdentityKey};
@@ -22,6 +23,7 @@ pub struct Bridge {
     started: RefCell<Option<futures_channel::oneshot::Sender<Result<IdentityKey, String>>>>,
     /// Audio of the current call, set up on the worker's request.
     audio: RefCell<HashMap<u32, audio_host::Live>>,
+    video: Rc<VideoHost>,
     /// Calls that ended while their audio was still being set up.
     cancelled: RefCell<HashSet<u32>>,
     /// Microphone settings, as last reported by the core.
@@ -42,6 +44,10 @@ pub struct Bridge {
 impl Bridge {
     pub(crate) fn reconnect_now(&self) {
         let _ = self.worker.post_message(&msg("reconnect", &[]));
+    }
+
+    pub(crate) fn pictures(&self) -> std::sync::Arc<crate::Pictures> {
+        self.video.pictures.clone()
     }
 
     fn post(&self, m: &JsValue, transfer: &[JsValue]) {
@@ -120,6 +126,7 @@ impl Bridge {
                     self.cancelled.borrow_mut().insert(id);
                 }
             }
+            "video-worker" | "video-start" | "video-stop" => self.video.on_client(&data),
             other => tracing::warn!("page: unknown message {other:?} from the client worker"),
         }
     }
@@ -172,6 +179,18 @@ impl Bridge {
         });
     }
 
+    /// Answers [`Command::ListCameras`].
+    fn list_cameras(self: &Rc<Self>) {
+        let events = self.events.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let cameras = video_host::list_cameras().await.unwrap_or_else(|e| {
+                tracing::warn!("cameras: {e:#}");
+                Vec::new()
+            });
+            let _ = events.try_send(Event::Cameras(cameras));
+        });
+    }
+
     /// Something was plugged in or unplugged: refresh the lists (the
     /// settings dialog redraws them if they changed), then move calls in
     /// progress off a device that went away, or back to a chosen device that
@@ -182,6 +201,7 @@ impl Bridge {
             let Ok((inputs, outputs)) = audio_host::list_devices(false).await else {
                 return;
             };
+            this.list_cameras();
             let _ = this.events.try_send(Event::AudioDevices {
                 inputs: inputs.clone(),
                 outputs: outputs.clone(),
@@ -340,6 +360,7 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
         events: events_tx,
         started: RefCell::new(Some(started_tx)),
         audio: RefCell::new(HashMap::new()),
+        video: VideoHost::new(worker.clone()),
         cancelled: RefCell::new(HashSet::new()),
         voice: Cell::new(VoiceSettings::default()),
         devices: RefCell::new(DeviceChoice::default()),
@@ -412,6 +433,10 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
         while let Some(c) = cmd_rx.recv().await {
             if matches!(c, Command::ListAudioDevices) {
                 fwd.list_devices();
+                continue;
+            }
+            if matches!(c, Command::ListCameras) {
+                fwd.list_cameras();
                 continue;
             }
             if let Some(b) = encode(&c) {
