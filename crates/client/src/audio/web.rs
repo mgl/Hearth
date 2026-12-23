@@ -233,6 +233,16 @@ impl Inner {
                 &[("send", send.into()), ("deaf", deaf.into())],
             ));
         }
+        if let Some(gains) = m.gains.lock().take() {
+            let (ids, gains): (Vec<_>, Vec<f32>) = gains.into_iter().unzip();
+            let _ = worker.post_message(&msg(
+                "gains",
+                &[
+                    ("ids", Uint8Array::from(ids.as_flattened()).into()),
+                    ("gains", Float32Array::from(&gains[..]).into()),
+                ],
+            ));
+        }
         let t = m.tuning();
         let tuned = (t.bitrate, t.frames, t.loss_pct);
         if self.tuned.get() != Some(tuned) {

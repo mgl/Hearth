@@ -545,6 +545,8 @@ pub struct Recovered {
 /// Every talker's stream, mixed into one output frame at a time.
 pub struct Mixer<K> {
     streams: HashMap<K, Stream>,
+    /// How much louder or quieter to play each talker, when not as sent.
+    pub gains: HashMap<K, f32>,
     dred_dec: DredDecoder,
     tmp: [f32; FRAME],
     /// Decoder complexity for a call of `n` talkers.
@@ -576,6 +578,7 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
     pub fn new(complexity: fn(usize) -> i32) -> codec::Result<Self> {
         Ok(Self {
             streams: HashMap::new(),
+            gains: HashMap::new(),
             dred_dec: DredDecoder::new()?,
             tmp: [0.0; FRAME],
             complexity,
@@ -616,7 +619,7 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
 
     fn mix_at(&mut self, now: Instant, out: &mut [f32; FRAME], deaf: bool) {
         out.fill(0.0);
-        for s in self.streams.values_mut() {
+        for (k, s) in &mut self.streams {
             let outcome = s.pull(now, &mut self.dred_dec, &mut self.tmp);
             match outcome {
                 Some(Outcome::Fec) => self.recovered.fec += 1,
@@ -631,8 +634,9 @@ impl<K: Hash + Eq + Copy> Mixer<K> {
             if outcome.is_some() {
                 s.level = s.level * 0.6 + rms(&self.tmp) * 0.4;
                 if !deaf {
+                    let gain = self.gains.get(k).copied().unwrap_or(1.0);
                     for (m, t) in out.iter_mut().zip(self.tmp.iter()) {
-                        *m += *t;
+                        *m += gain * *t;
                     }
                 }
             } else {
@@ -685,6 +689,29 @@ mod tests {
             let t = (t0 + i) as f32 / RATE as f32;
             0.3 * (2.0 * std::f32::consts::PI * 220.0 * t).sin()
         })
+    }
+
+    #[test]
+    fn each_talker_has_their_volume() {
+        let (mut enc, _) = VoiceEncoder::new().unwrap();
+        let mut mixer = Mixer::<u8>::new(desktop_complexity).unwrap();
+        mixer.gains = HashMap::from([(1, 0.5), (2, 0.0)]);
+        let mut loudness = |talker: u8| {
+            let (mut out, mut sum) = ([0.0; FRAME], 0.0);
+            for i in 0..50 {
+                let packet = enc.process(&tone(i * FRAME), true, 0).unwrap();
+                if let Some((p, _)) = packet {
+                    mixer.push(talker, i as u64, p.to_vec());
+                }
+                mixer.mix(&mut out, false);
+                sum += rms(&out);
+            }
+            mixer.streams.clear();
+            sum
+        };
+        let (half, none, full) = (loudness(1), loudness(2), loudness(3));
+        assert!((0.4..0.6).contains(&(half / full)), "{half} {full}");
+        assert_eq!(none, 0.0);
     }
 
     /// Encoder -> mixer round trip with a lost packet in the middle: audio

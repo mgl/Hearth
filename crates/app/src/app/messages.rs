@@ -73,6 +73,15 @@ fn emoji_grid(
     }))
 }
 
+/// How long a call was: `42 s`, `3 min`, `1 h 05`.
+fn fmt_length(secs: u32) -> String {
+    match secs {
+        0..60 => format!("{secs} s"),
+        60..3600 => format!("{} min", secs / 60),
+        _ => format!("{} h {:02}", secs / 3600, secs / 60 % 60),
+    }
+}
+
 /// Where the links of a text are: web pages, and invites to Hearth.
 fn links(text: &str) -> Vec<Range<usize>> {
     let mut links: Vec<Range<usize>> = Vec::new();
@@ -345,9 +354,14 @@ impl HearthApp {
         let Some(m) = self.visible.get(ix).cloned() else {
             return div().into_any_element();
         };
+        if let Some(end) = m.call {
+            return self.render_call_line(&m, end, p, cx).into_any_element();
+        }
         let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
         let grouped = m.reply.is_none()
-            && prev.is_some_and(|q| q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000);
+            && prev.is_some_and(|q| {
+                q.call.is_none() && q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000
+            });
         let pending = m.status == MessageStatus::Pending;
         let failed = m.status == MessageStatus::Failed;
         let hover = p.muted.opacity(0.45);
@@ -435,6 +449,54 @@ impl HearthApp {
         let writable = !self.is_request(m.conv);
         row.when(writable, |d| d.child(self.render_actions(m, p, cx)))
             .into_any_element()
+    }
+
+    /// A call, among the messages.
+    fn render_call_line(
+        &self,
+        m: &MessageView,
+        end: CallEnd,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (what, color) = match (end, m.outgoing) {
+            (CallEnd::Missed, false) => ("Missed call".into(), p.danger),
+            (CallEnd::Missed, true) => ("Call, no answer".into(), p.muted_fg),
+            (CallEnd::Declined, false) => ("Call, which you declined".into(), p.muted_fg),
+            (CallEnd::Declined, true) => ("Call, declined".into(), p.muted_fg),
+            (CallEnd::Ended { secs }, _) => (format!("Call, {}", fmt_length(secs)), p.muted_fg),
+        };
+        let (conv, id) = (m.conv, m.id);
+        h_flex()
+            .id(format!("call-{}", hex(&id)))
+            .group(MESSAGE)
+            .px_5()
+            .py_1p5()
+            .gap_3()
+            .text_sm()
+            .text_color(p.muted_fg)
+            .child(h_flex().w(px(32.)).flex_none().justify_center().child(icon(
+                I::Phone,
+                14.,
+                color,
+            )))
+            .child(div().text_color(color).child(what))
+            .child(div().text_xs().child(fmt_time(m.ts)))
+            .child(
+                div()
+                    .invisible()
+                    .group_hover(MESSAGE, |s| s.visible())
+                    .child(
+                        Button::new(format!("forget-{}", hex(&id)))
+                            .icon(I::Trash)
+                            .ghost()
+                            .xsmall()
+                            .tooltip("Delete for me")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                                this.client.send(Command::DeleteMessage { conv, id })
+                            })),
+                    ),
+            )
     }
 
     /// A message's text, whose links open.
@@ -675,6 +737,19 @@ const MESSAGE: &str = "message";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calls_have_a_readable_length() {
+        for (secs, expected) in [
+            (0, "0 s"),
+            (59, "59 s"),
+            (60, "1 min"),
+            (3599, "59 min"),
+            (3900, "1 h 05"),
+        ] {
+            assert_eq!(fmt_length(secs), expected);
+        }
+    }
 
     #[test]
     fn links_end_where_people_expect() {
