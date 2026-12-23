@@ -173,7 +173,7 @@ pub struct Video {
     budget: AtomicU32,
     /// What the relay says the others can take.
     cap: AtomicU32,
-    said: Mutex<Option<Instant>>,
+    said: Mutex<Said>,
     on_change: Mutex<Option<OnChange>>,
     pub packets_sent: AtomicU64,
     pub packets_resent: AtomicU64,
@@ -212,7 +212,7 @@ impl Video {
         drop(i);
         self.budget.store(0, Ordering::Relaxed);
         self.cap.store(MAX_VIDEO, Ordering::Relaxed);
-        *self.said.lock() = None;
+        *self.said.lock() = Said::default();
     }
 
     /// Our new key, in use after `delay` like the voice's
@@ -247,7 +247,7 @@ impl Video {
             out.sent.retain(|(of, _), _| *of != s);
         }
         self.share_budget();
-        *self.said.lock() = None; // tell the others now
+        self.said.lock().changed = true; // tell the others now
     }
 
     pub fn shows(&self, s: Source) -> bool {
@@ -523,10 +523,7 @@ impl Video {
         let shown = self.showing();
         let mut said = self.said.lock();
         // once more after the last video stopped, then nothing
-        let due = match *said {
-            None => true,
-            Some(t) => shown && now.duration_since(t) >= SAY_EVERY,
-        };
+        let due = said.changed || shown && now.duration_since(said.at.unwrap_or(now)) >= SAY_EVERY;
         if due {
             let last = |s: Source| {
                 let next = self.ours(s).next.load(Ordering::Relaxed);
@@ -537,7 +534,10 @@ impl Video {
                 screen: last(Source::Screen),
             };
             if self.say(media, &c) {
-                *said = Some(now);
+                *said = Said {
+                    changed: false,
+                    at: Some(now),
+                };
             }
         }
     }
@@ -631,6 +631,14 @@ impl Video {
         }
         media.send_sealed(sealed.into(), usize::MAX)
     }
+}
+
+/// What the others were told about our videos.
+#[derive(Default)]
+struct Said {
+    /// Something else is true since.
+    changed: bool,
+    at: Option<Instant>,
 }
 
 impl Incoming {
@@ -825,8 +833,7 @@ mod tests {
     #[test]
     fn frames_get_there_in_pieces_and_at_the_rate() {
         let (mut a, b) = pair();
-        assert_eq!(kinds(&a.tick(5)), [MediaKind::Control], "nothing to show");
-        assert!(a.tick(5000).is_empty(), "said once");
+        assert!(a.tick(5000).is_empty(), "nothing shown, nothing to say");
         a.video().show(CAMERA, true);
         a.video().set_budget(MAX_WIRE + 800_000);
         a.frame(SCREEN, true, 100); // not shown
@@ -854,6 +861,7 @@ mod tests {
         b.get(&a.tick(5));
         assert!(b.video().theirs().is_empty());
         assert_eq!(b.changes.load(Ordering::Relaxed), 2);
+        assert!(a.tick(5000).is_empty(), "said once");
     }
 
     #[test]
@@ -909,7 +917,7 @@ mod tests {
         b.get(&a.tick(5));
         assert_eq!(b.seen(), [(CAMERA, 0, 100)]);
         let ask = b.tick(5);
-        assert_eq!(ask.len(), 2, "its videos (none), and its request");
+        assert_eq!(kinds(&ask), [MediaKind::Control]);
         a.get(&ask);
         assert!(!wanted(&a), "one was just made");
         a.video().camera.last_key.lock().take();
