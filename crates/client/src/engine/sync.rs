@@ -395,9 +395,25 @@ mod tests {
             .insert(g, Group::new(state.clone(), false));
         second.e.own(main.device(), now_millis(), Own::Group(state));
         assert!(second.e.st.groups[&g].accepted);
-        main.e.command(Command::LeaveGroup(g));
-        carry(&mut [&mut bob, &mut main, &mut second]).await;
-        assert!(!second.e.st.groups.contains_key(&g));
+
+        // one that Bob runs, who has yet to say that we left
+        let (id, admin, version) = (random(), id, 1);
+        let state = GroupState {
+            id,
+            admin,
+            version,
+            ..second.e.st.groups[&g].state.clone()
+        };
+        for b in [&mut main, &mut second] {
+            b.e.st.groups.insert(id, Group::new(state.clone(), true));
+        }
+        main.e.command(Command::LeaveGroup(id));
+        for (to, payload) in main.envelopes().await {
+            if to == [second.device()] {
+                second.e.deliver(0, payload);
+            }
+        }
+        assert!(!second.e.st.groups.contains_key(&id));
     }
 
     #[tokio::test]

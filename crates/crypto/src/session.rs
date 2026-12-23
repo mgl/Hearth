@@ -310,6 +310,22 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_session_is_unanswered_until_they_write_in_it() {
+        let (mut a, mut b) = (Party::new(), Party::new());
+        let (a_id, b_id) = (a.id.public, b.id.public);
+        assert!(!a.sess.unanswered(&b_id), "there is none");
+        a.sess.start(&a.id, &b.bundle(true)).unwrap();
+        assert!(a.sess.unanswered(&b_id));
+        let m = a.sess.encrypt(&b_id, b"one").unwrap();
+        b.recv(&a_id, &m).unwrap();
+        assert!(a.sess.unanswered(&b_id) && !b.sess.unanswered(&a_id));
+        let m = b.sess.encrypt(&a_id, b"back").unwrap();
+        a.recv(&b_id, &m).unwrap();
+        assert!(!a.sess.unanswered(&b_id));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn sessions_exist_until_forgotten() {
         let mut a = Party::new();
         let mut b = Party::new();

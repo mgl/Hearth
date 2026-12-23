@@ -260,6 +260,8 @@ mod tests {
             assert_eq!(checked.version(), 3);
             let keys: Vec<_> = devices.iter().map(|d| d.key).collect();
             assert_eq!(checked.keys(), keys);
+            assert_eq!((list.version(), list.devices()), (3, &devices[..]));
+            assert!(list.keys().eq(keys));
         }
         let other = Root::generate();
         let list = root.sign(3, joined(&root, 2)).unwrap();

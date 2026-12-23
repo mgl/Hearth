@@ -173,6 +173,7 @@ fn record(root: &Root, version: u64) -> Record {
 async fn a_device_list_is_kept_for_who_has_the_id() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
+    assert_eq!(server.records(), 0);
     let mut anon = Peer::anonymous(server.addr).await;
     let root = Root::generate();
     let (first, second) = (record(&root, 1), record(&root, 2));
@@ -210,6 +211,7 @@ async fn a_device_list_is_kept_for_who_has_the_id() {
     };
     let (_, devices) = open_record(&root.public(), &data.unwrap()).unwrap();
     assert_eq!(devices.version(), 2);
+    assert_eq!(server.records(), 1);
     let slot = [0; 32];
     anon.send(&ClientMsg::GetRecord { req: 4, slot }).await;
     let none = ServerMsg::Record { req: 4, data: None };
