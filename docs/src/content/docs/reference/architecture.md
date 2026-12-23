@@ -96,7 +96,10 @@ upload tokens go over the signed-in connection.
 3. **Groups** use **Sender Keys**: each member has one hash chain and one
    Ed25519 signing key per group, sent to the other members over the pairwise
    sessions. The keys rotate whenever membership changes, so a removed member
-   cannot read later messages.
+   cannot read later messages. The group itself (name, members, channels,
+   administrators) is a state that administrators send to everyone, ordered so
+   that members agree without the relay's help
+   ([how](../security/#group-administrators)).
 4. The client seals the result ([sealed envelopes](../security/#sealed-envelopes)):
    a direct message to the recipient's X25519 identity key, a group message
    under a key derived from the group secret. The relay sees neither the

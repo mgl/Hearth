@@ -448,7 +448,7 @@ impl HearthApp {
             let name = self.name_of(&m.from);
             row.pt_3()
                 .pb_0p5()
-                .child(div().pt_0p5().child(avatar(&name, 32.)))
+                .child(div().pt_0p5().child(self.face(&m.from, 32.)))
                 .child(
                     v_flex()
                         .flex_1()
@@ -561,7 +561,7 @@ impl HearthApp {
             .collect();
         let view = cx.entity();
         InteractiveText::new(format!("text-{}", hex(&m.id)), text)
-            .on_click(links, move |i, window, cx| match Invite::parse(&urls[i]) {
+            .on_click(links, move |i, window, cx| match Link::parse(&urls[i]) {
                 Some(invite) => view.update(cx, |this, cx| {
                     this.open_modal(ModalKind::AddContact(Some(invite)), window, cx)
                 }),
