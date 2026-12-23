@@ -176,7 +176,11 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     group,
                     member: other,
                 }),
-                18 => bench.command(Command::AddChannel { group, name }),
+                18 => bench.command(match b % 3 {
+                    0 => Command::AddChannel { group, name },
+                    1 => Command::RemoveChannel { group, name },
+                    _ => Command::RenameGroup { group, name },
+                }),
                 19 => bench.command(Command::LeaveGroup(group)),
                 20 if b % 4 == 0 => {
                     let conv = [ConvId::Group(group), ConvId::Direct(from)][usize::from(who >> 7)];
