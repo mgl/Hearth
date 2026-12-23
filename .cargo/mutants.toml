@@ -97,6 +97,9 @@ exclude_re = [
     "replace > with >= in Backoff::wait",
     "replace < with <= in Proxy::tunnel",
     "replace > with >= in Engine::(maintenance|direct|expire_linking)",
+    # equivalent: which of two hashes wins does not matter, as long as it is
+    # the same for everyone (the other comparisons there are tested)
+    "replace > with < in GroupState::follows",
     # saves are asynchronous in the browser only
     "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
     # signing in as the Windows user, not compiled elsewhere (tested there)

@@ -723,7 +723,10 @@ pub(super) mod tests {
             }
             tokens
         };
-        tokio::join!(f(wallet.clone()), relay)
+        let both = async { tokio::join!(f(wallet.clone()), relay) };
+        // an answer nobody asks for would be waited for without end
+        let limit = Duration::from_secs(600);
+        tokio::time::timeout(limit, both).await.expect("asked less")
     }
 
     #[tokio::test(start_paused = true)]
