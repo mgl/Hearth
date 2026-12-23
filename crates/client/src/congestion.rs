@@ -206,5 +206,8 @@ mod tests {
         let t = Tuning::for_budget(10_000 + overhead_bps(3) - 1, 0);
         assert_eq!(t.frames, 6);
         assert_eq!(t.bitrate, 10_000 + overhead_bps(3) - 1 - overhead_bps(6));
+        // 100 ms of the budget may wait to be sent, or one packet at least
+        assert_eq!(Tuning::for_budget(80_000, 0).max_queued, 1000);
+        assert_eq!(Tuning::for_budget(MIN_WIRE, 0).max_queued, 400);
     }
 }
