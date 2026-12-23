@@ -176,7 +176,7 @@ const { chromium } = require('playwright');
   // Voice: call the native peer (it picks up, talks, and decodes us).
   await page.bringToFront();
   at = mark();
-  await click(1084, 27); // call button in the conversation header
+  await click(1043, 27); // call button in the conversation header
   await waitLog(/audio_host: audio: microphone /, 'the call to open the microphone', at);
   await page.waitForTimeout(2000);
   // Settings during the call: turn noise suppression off, pick the second

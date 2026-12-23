@@ -207,8 +207,12 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 23 if a % 4 == 2 => bench.command(Command::Accept(ConvId::Group(group))),
                 23 => {
                     let conv = [ConvId::Group(group), ConvId::Direct(from)][usize::from(a % 8 / 4)];
-                    let muted = a % 16 < 8;
-                    bench.command(Command::MuteConv { conv, muted });
+                    let on = a % 16 < 8;
+                    bench.command(match a / 16 % 3 {
+                        0 => Command::MuteConv { conv, muted: on },
+                        1 => Command::PinConv { conv, pinned: on },
+                        _ => Command::ClearHistory(conv),
+                    });
                 }
                 22 if a % 4 < 2 => bench.command(Command::JoinVoice(group)),
                 22 => bench.command(Command::AcceptCall(call)),

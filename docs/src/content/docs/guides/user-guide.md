@@ -114,6 +114,13 @@ You can edit your own messages, which then say **Edited**, and delete them:
 they go from everyone's conversation, but those who have read them may have
 kept a copy. Someone else's message is deleted for you only.
 
+### Pin or clear a conversation
+
+The pin at the top right of a conversation keeps it before the others.
+
+To clear one, open its details and click the eraser: its messages and their
+files go from your device, and only from it.
+
 ### Search
 
 The field at the top of the sidebar finds people, channels and messages: those

@@ -335,6 +335,7 @@ impl Engine {
             accepted: c.accepted,
             unread: c.unread,
             muted: c.muted,
+            pinned: c.pinned,
         })
     }
 
@@ -349,6 +350,7 @@ impl Engine {
             channels: gr.state.channels.clone(),
             unread: gr.unread,
             muted: gr.muted,
+            pinned: gr.pinned,
             voice: self
                 .voice
                 .get(g)
@@ -1206,6 +1208,7 @@ impl Engine {
             accepted,
             unread: 0,
             muted: false,
+            pinned: false,
             profile_sent: false,
         });
         c.accepted |= accepted;
@@ -1217,8 +1220,7 @@ impl Engine {
 
     fn remove_contact(&mut self, id: IdentityKey) {
         self.st.contacts.remove(&id);
-        self.told.remove(&Some(ConvId::Direct(id)));
-        self.st.forget(&ConvId::Direct(id));
+        self.forget(&ConvId::Direct(id));
         self.st.pending_plain.remove(&id);
         self.dirty = true;
         self.emit(Event::ContactRemoved(id));
@@ -1446,6 +1448,8 @@ impl Engine {
             Command::Block(id) => self.block(id),
             Command::Unblock(id) => self.unblock(&id),
             Command::MuteConv { conv, muted } => self.mute_conv(conv, muted),
+            Command::PinConv { conv, pinned } => self.pin_conv(conv, pinned),
+            Command::ClearHistory(conv) => self.clear_history(conv),
             Command::SetAlerts(a) => self.set_alerts(a),
             Command::MarkRead(conv) => {
                 self.told.remove(&Some(conv));
@@ -1739,10 +1743,9 @@ impl Engine {
 
     fn drop_group(&mut self, g: &GroupId) {
         self.st.groups.remove(g);
-        self.told.remove(&Some(ConvId::Group(*g)));
         self.st.own_keys.remove(g);
         self.st.group_keys.remove_group(g);
-        self.st.forget(&ConvId::Group(*g));
+        self.forget(&ConvId::Group(*g));
         self.st.pending_group.retain(|p| &p.msg.group != g);
         self.voice.remove(g);
         self.dirty = true;

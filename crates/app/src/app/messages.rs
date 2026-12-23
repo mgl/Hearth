@@ -151,6 +151,23 @@ impl HearthApp {
         self.remeasure(id);
     }
 
+    pub(super) fn on_history_cleared(
+        &mut self,
+        conv: ConvId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for m in self.history.remove(&conv).into_iter().flatten() {
+            self.files.remove(&m.id);
+        }
+        if self.current == Some(conv) {
+            if self.composing.is_some() {
+                self.stop_composing(window, cx);
+            }
+            self.rebuild_visible();
+        }
+    }
+
     pub(super) fn remove_message(
         &mut self,
         conv: ConvId,
