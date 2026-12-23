@@ -459,6 +459,27 @@ mod tests {
         assert!(b.e.notes.audio.is_none(), "the devices are closed");
     }
 
+    #[tokio::test]
+    #[cfg(native_audio)]
+    async fn another_call_rings_once_over_the_one_in_progress() {
+        let mut b = Bench::new("ring-once");
+        b.friend();
+        b.e.command(Command::StartCall(*PEER));
+        let audio = AudioEngine::without_devices(b.e.events.clone(), b.e.internal_tx.clone());
+        b.e.call.as_mut().unwrap().audio = Some(audio);
+        let (id, name) = (random(), "Bob".into());
+        b.e.command(Command::AddContact { id, name });
+        let call = random();
+        b.e.direct(id, now_millis(), DirectContent::CallInvite { call });
+        assert_eq!(b.e.notes.ring, Ring::On);
+        let playing = |b: &Bench| b.e.note_player().unwrap().playing().is_some();
+        assert!(playing(&b));
+        b.e.stop_playing(); // as when it ends
+        b.e.ring();
+        assert!(!playing(&b));
+        assert_eq!(b.e.notes.ring, Ring::On);
+    }
+
     #[test]
     #[cfg(native_audio)]
     fn the_ringtone_plays() {
