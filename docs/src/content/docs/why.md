@@ -56,8 +56,8 @@ Hearth is young. Before you rely on it, know its limits:
 - The relay sees **metadata**: who receives messages and when, and that a call
   takes place. Messages, files and calls go over an anonymous connection, but
   from the same address as the signed-in one. It cannot read content.
-- **One identity is one device.** Your profile lives on the device that made
-  it; there is no syncing to a second device yet.
+- **One device is the main one.** Your profile lives on your devices only, and
+  only the main one can add or remove others. Keep a backup of its profile.
 - **One relay per conversation**: everyone in a conversation uses the same
   relay. Relays do not talk to each other.
 - The cryptography has **not been independently audited**.

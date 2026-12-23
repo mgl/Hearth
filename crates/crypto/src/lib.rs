@@ -13,14 +13,18 @@
 //!   distributed over the pairwise Double Ratchet sessions.
 //! * Everything the relay carries is sealed again (`seal`), hiding the sender
 //!   and the session and group headers from the relay.
+//! * Several devices: each has its own keys, and the identity signs the list of
+//!   them (`devices`). A code typed on a new device adds it (`link`).
 //! * Uploads: the relay grants an identity tokens it cannot recognise when they
 //!   are spent, over a connection without identity (`token`).
 //! * Calls: each participant has its own media key per epoch (rotated on every
 //!   membership change), distributed E2E; frames are sealed with AES-256-GCM.
 
 mod backend;
+pub mod devices;
 pub mod file;
 pub mod identity;
+pub mod link;
 pub mod media;
 pub mod prims;
 pub mod ratchet;

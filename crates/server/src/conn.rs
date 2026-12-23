@@ -6,6 +6,7 @@ use crate::store::{OTK_LOW_WATERMARK, StoredBundle};
 use crate::wire::Wire;
 use crate::{Online, Shared};
 use bytes::Bytes;
+use hearth_crypto::devices::verify_record;
 use hearth_crypto::identity::{verify, verify_identity_x};
 use hearth_crypto::token::Grant;
 use hearth_crypto::x3dh::verify_signed_prekey;
@@ -579,6 +580,17 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 };
                 reply(tx, m)?;
             }
+            (ClientMsg::PutRecord { req, record, token }, None) => {
+                let m = match put_record(shared, *record, token, now_millis()).await? {
+                    Ok(()) => ServerMsg::RecordStored { req },
+                    Err(code) => ServerMsg::Error { req, code },
+                };
+                reply(tx, m)?;
+            }
+            (ClientMsg::GetRecord { req, slot }, None) => {
+                let data = shared.store.lock().record(&slot, now_millis());
+                reply(tx, ServerMsg::Record { req, data })?;
+            }
             (
                 ClientMsg::BlobPut {
                     req,
@@ -726,6 +738,37 @@ async fn create_blob(
         shared.blobs.cancel(blob);
     }
     Ok(spent.map(|()| blob))
+}
+
+/// Keep `record`. A slot not used yet is paid with `token`, spent only if
+/// there is room for it.
+async fn put_record(
+    shared: &Arc<Shared>,
+    record: Record,
+    token: Option<Token>,
+    now: u64,
+) -> anyhow::Result<Result<(), ErrorCode>> {
+    if verify_record(&record).is_err() {
+        return Ok(Err(ErrorCode::BadRequest));
+    }
+    let (new, room) = {
+        let st = shared.store.lock();
+        (!st.has_record(&record.slot), st.has_room_for_records())
+    };
+    if new {
+        if !room {
+            return Ok(Err(ErrorCode::QuotaExceeded));
+        }
+        let spending = shared.clone();
+        let spent = tokio::task::spawn_blocking(move || match token {
+            Some(t) => spending.tokens.spend(&[t], now),
+            None => Err(ErrorCode::BadToken),
+        });
+        if let Err(code) = spent.await? {
+            return Ok(Err(code));
+        }
+    }
+    Ok(shared.store.lock().put_record(record, now))
 }
 
 fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> anyhow::Result<()> {

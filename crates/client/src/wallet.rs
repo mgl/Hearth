@@ -67,7 +67,7 @@ impl Wallet {
         self.stock.lock().tokens.clear();
     }
 
-    /// Whether we ever sent a file: others need no tokens.
+    /// Whether we ever needed one.
     pub fn used(&self) -> bool {
         self.stock.lock().key != [0; 32]
     }

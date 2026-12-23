@@ -52,6 +52,18 @@ impl Bench {
             dir,
         }
     }
+
+    /// We know that `person` has these devices, as of this `version`.
+    pub fn has_devices(&mut self, person: IdentityKey, version: u64, keys: &[IdentityKey]) {
+        // as serialized: only a signed list gives one otherwise
+        let list = encode(&(person, version, keys)).unwrap();
+        self.e.learn(decode(&list).unwrap());
+    }
+
+    /// `person` has one device, with the same key.
+    pub fn knows(&mut self, person: IdentityKey) {
+        self.has_devices(person, 1, &[person]);
+    }
 }
 
 impl Drop for Bench {
@@ -84,7 +96,16 @@ impl Bench {
 
     /// `c` arrives now from `from`, decrypted.
     pub fn direct(&mut self, from: IdentityKey, c: DirectContent) {
-        self.e.direct(from, now_millis(), c);
+        self.knows(from);
+        match c {
+            DirectContent::SenderKey(d) => self.e.sender_key(from, &d),
+            c => self.e.direct(from, now_millis(), c),
+        }
+    }
+
+    /// Another of our devices says so.
+    pub fn own(&mut self, own: Own) {
+        self.e.own([9; 32], now_millis(), own);
     }
 
     pub fn group_message(&mut self, m: GroupMessage) {

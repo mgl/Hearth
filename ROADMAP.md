@@ -15,7 +15,6 @@ What comes next, roughly in this order. What is already there is in the
 4. **Several relays**, for capacity and availability: messages, prekeys,
    offline queues and voice rooms routed or shared across them, and a Helm
    chart that scales out.
-5. **Several devices per identity**.
 6. **Formal verification** of the design and of the code. For the protocols,
    a model in ProVerif or Tamarin: secrecy and authentication of PQXDH and
    the Double Ratchet, integrity of files and sender keys. For the code,

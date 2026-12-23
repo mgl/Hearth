@@ -79,10 +79,13 @@ const QUEUE_LOW_MS: u32 = 50;
 const MIN_RTT_WINDOW: Duration = Duration::from_secs(30);
 /// While a controller is young, the minimum of its RTT samples may still be
 /// inflated (a connection set up through the very queue to measure, a
-/// smoothed RTT still converging): for its first [`PRIOR_PERIOD`] the base is
-/// at most the transport's own minimum RTT, or else [`PRIOR_BASE_MS`], above
-/// what any terrestrial path needs (a geostationary satellite path is then
-/// held at a low rate for that time only).
+/// smoothed RTT still converging). The base is then at most the transport's
+/// own minimum RTT, measured since the connection opened, for as long as one
+/// of our samples would count ([`MIN_RTT_WINDOW`]): what a new contact takes
+/// can fill a narrow uplink until the call starts. Without such a minimum, it
+/// is at most [`PRIOR_BASE_MS`] for the first [`PRIOR_PERIOD`], above what any
+/// terrestrial path needs (a geostationary satellite path is then held at a
+/// low rate for that time only).
 const PRIOR_BASE_MS: u32 = 200;
 const PRIOR_PERIOD: Duration = Duration::from_secs(10);
 /// Spacing of decreases (the RTT needs time to reflect the previous one) and
@@ -268,8 +271,12 @@ impl RateControl {
         self.rtts.push_back((now, rtt));
         let mut base = self.rtts.iter().map(|(_, r)| *r).min().unwrap_or(rtt);
         let born = *self.born.get_or_insert(now);
-        if self.prior && now.duration_since(born) < PRIOR_PERIOD {
-            base = base.min(min_rtt.unwrap_or(PRIOR_BASE_MS));
+        let (prior, period) = match min_rtt {
+            Some(min) => (min, MIN_RTT_WINDOW),
+            None => (PRIOR_BASE_MS, PRIOR_PERIOD),
+        };
+        if self.prior && now.duration_since(born) < period {
+            base = base.min(prior);
         }
         rtt.saturating_sub(base)
     }
@@ -893,6 +900,23 @@ mod tests {
         rc.update(t0 + PRIOR_PERIOD - Duration::from_millis(1), s);
         assert_eq!(rc.queue_ms(), 300 - PRIOR_BASE_MS);
         rc.update(t0 + PRIOR_PERIOD, s);
+        assert_eq!(rc.queue_ms(), 0);
+    }
+
+    #[test]
+    fn transport_minimum_counts_as_long_as_a_sample() {
+        let mut rc = RateControl::new(START_WIRE);
+        let t0 = Instant::now();
+        // the uplink is full from the start until the call
+        rc.observe(t0, Some(1900));
+        let s = Sample {
+            rtt_ms: Some(1900),
+            min_rtt_ms: Some(700),
+            ..Default::default()
+        };
+        rc.update(t0 + MIN_RTT_WINDOW - Duration::from_millis(1), s);
+        assert_eq!(rc.queue_ms(), 1200);
+        rc.update(t0 + MIN_RTT_WINDOW, s);
         assert_eq!(rc.queue_ms(), 0);
     }
 

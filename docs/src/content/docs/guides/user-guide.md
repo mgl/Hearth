@@ -291,6 +291,29 @@ Each conversation has a 60-digit **safety number**, shown in the details
 if nobody, the relay included, has put their own keys between you. Compare it
 in person, or over a call where you recognize each other's voice.
 
+## Use Hearth on several devices
+
+One person can use up to eight devices. All of them get your messages and
+calls, and show what you send, read or change on the others.
+
+1. On the device you already use, open the settings, **Devices…**, then **Add a
+   device**. It shows a code, which serves once and for ten minutes.
+2. On the new device, start Hearth. If it asks for a relay, give the same one.
+   Before you add anyone, choose **Link to my other device** and type the code.
+3. On the first device, check that the new one is yours and choose **Add it**.
+
+The new device then gets your contacts, groups and messages. A file opens on it
+as long as the relay keeps it.
+
+The device you started with is the **main device**. It alone adds and removes
+the others, and does not have to be on for them to work. If you lose it, only a
+backup of its profile gives you this back, so make one. To remove a device you
+lost or no longer use, choose **Remove** beside it: it gets nothing more, but
+what it had received stays on it.
+
+Audio devices, volumes, push-to-talk, notifications and the passphrase are set
+on each device. Set a passphrase on those that others could open.
+
 ## Back up and move your profile
 
 In the settings, **Back up…** makes a file with your identity, contacts,
@@ -304,8 +327,8 @@ settings it opens with, before you add anyone. The profile then opens with the
 passphrase of the backup, which you can change or remove in the settings.
 Your contacts have nothing to do.
 
-One identity is used on one device at a time: the one you had says **In use
-on another device** and stays offline. Reconnecting it cuts off the new one.
+A backup is for a device that takes the place of another: the one you had says
+**In use on another device** and stays offline. Reconnecting it cuts off the new one.
 To use it for something else, delete its profile folder.
 
 ## Settings

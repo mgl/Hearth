@@ -5,8 +5,10 @@
 mod common;
 
 use common::Peer;
+use hearth_crypto::devices::{Device, Root, open_record};
+use hearth_crypto::identity::Identity;
 use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::{ClientMsg, ErrorCode, PROTOCOL_VERSION, ServerMsg, TOKEN_BYTES};
+use hearth_proto::{ClientMsg, ErrorCode, PROTOCOL_VERSION, Record, ServerMsg, TOKEN_BYTES};
 
 async fn relay() -> hearth_server::ServerHandle {
     hearth_server::start(hearth_server::Config {
@@ -161,6 +163,62 @@ async fn an_upload_is_paid_once_and_in_full() {
     server.shutdown().await;
 }
 
+fn record(root: &Root, version: u64) -> Record {
+    let device = Device::joining(&Identity::generate(), &root.public());
+    root.record(&root.sign(version, vec![device]).unwrap())
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_list_is_kept_for_who_has_the_id() {
+    let server = relay().await;
+    let mut a = Peer::new(server.addr).await;
+    assert_eq!(server.records(), 0);
+    let mut anon = Peer::anonymous(server.addr).await;
+    let root = Root::generate();
+    let (first, second) = (record(&root, 1), record(&root, 2));
+    let slot = first.slot;
+    let mut forged = second.clone();
+    forged.version = 3;
+    let mut stolen = record(&Root::generate(), 9);
+    stolen.slot = slot; // no longer what its writer signed
+
+    let paid = common::tokens(&mut a, &mut anon, 1).await.pop();
+    let bad = |code| ServerMsg::Error { req: 2, code };
+    let stored = ServerMsg::RecordStored { req: 2 };
+    for (record, token, answer) in [
+        (&first, None, bad(ErrorCode::BadToken)),
+        (&first, paid.clone(), stored.clone()),
+        (&second, None, stored.clone()), // a slot is paid once
+        (&first, None, bad(ErrorCode::BadRequest)),
+        (&forged, None, bad(ErrorCode::BadRequest)),
+        (&stolen, None, bad(ErrorCode::BadRequest)),
+        (
+            &record(&Root::generate(), 1),
+            paid,
+            bad(ErrorCode::BadToken),
+        ),
+    ] {
+        let record = Box::new(record.clone());
+        let req = 2;
+        anon.send(&ClientMsg::PutRecord { req, record, token })
+            .await;
+        assert_eq!(anon.next().await, answer);
+    }
+    anon.send(&ClientMsg::GetRecord { req: 3, slot }).await;
+    let ServerMsg::Record { req: 3, data } = anon.next().await else {
+        panic!("no answer");
+    };
+    let (_, devices) = open_record(&root.public(), &data.unwrap()).unwrap();
+    assert_eq!(devices.version(), 2);
+    assert_eq!(server.records(), 1);
+    let slot = [0; 32];
+    anon.send(&ClientMsg::GetRecord { req: 4, slot }).await;
+    let none = ServerMsg::Record { req: 4, data: None };
+    assert_eq!(anon.next().await, none);
+    server.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_anonymous_connection_cannot_act_as_an_identity() {
     let server = relay().await;
@@ -257,6 +315,15 @@ async fn a_signed_in_connection_cannot_send_fetch_transfer_files_or_call() {
             seat: [3; 16],
         },
         ClientMsg::LeaveRoom,
+        ClientMsg::GetRecord {
+            req: 7,
+            slot: [1; 32],
+        },
+        ClientMsg::PutRecord {
+            req: 8,
+            record: Box::new(record(&Root::generate(), 1)),
+            token: None,
+        },
         ClientMsg::DownlinkBudget { bps: 1000 },
     ];
     for m in refused {
