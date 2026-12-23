@@ -303,7 +303,7 @@ impl Engine {
     }
 
     /// Forget a message here, with its file.
-    fn delete(&mut self, conv: ConvId, id: MsgId) {
+    pub(super) fn delete(&mut self, conv: ConvId, id: MsgId) {
         if self.notes.playing == Some((conv, id)) || self.notes.fetching == Some((conv, id)) {
             self.stop_voice();
         }

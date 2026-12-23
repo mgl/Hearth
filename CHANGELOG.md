@@ -74,6 +74,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Rename a group, and remove a channel with its messages, for everyone.
 - Name someone in a group with `@`: Hearth completes the name, and tells them
   even if they muted the group.
 - Pin conversations before the others, and clear one from this device.

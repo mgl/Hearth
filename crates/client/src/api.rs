@@ -300,6 +300,11 @@ pub enum Command {
         name: String,
         members: Vec<IdentityKey>,
     },
+    /// Only its administrator changes a group: its name, members, channels.
+    RenameGroup {
+        group: GroupId,
+        name: String,
+    },
     AddGroupMembers {
         group: GroupId,
         members: Vec<IdentityKey>,
@@ -315,6 +320,11 @@ pub enum Command {
         member: IdentityKey,
     },
     AddChannel {
+        group: GroupId,
+        name: String,
+    },
+    /// Remove a channel and its messages, for everyone; a group keeps one.
+    RemoveChannel {
         group: GroupId,
         name: String,
     },

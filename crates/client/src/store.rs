@@ -83,12 +83,6 @@ impl Group {
         self.state.admin == *from && state.version > self.state.version
     }
 
-    /// Whether `me` may hand the admin role to `member`: only the admin, to
-    /// another member.
-    pub fn can_hand_admin(&self, me: &IdentityKey, member: &IdentityKey) -> bool {
-        self.state.admin == *me && member != me && self.state.members.contains(member)
-    }
-
     /// Leave as its admin: hand the group, without `me` and with a new
     /// secret, to the next member. Whether there was one to take it (the
     /// state to tell the others); a member who is not the admin just goes.
@@ -911,19 +905,6 @@ mod tests {
             gr.accepts(&admin, &next(2, member)),
             "the admin hands the role over"
         );
-    }
-
-    #[test]
-    fn only_the_admin_hands_the_role_to_another_member() {
-        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
-        let (g, _) = group(&mut st, "g");
-        let gr = &st.groups[&g];
-        let (admin, member, stranger) = ([1; 32], [2; 32], [3; 32]);
-        assert!(gr.can_hand_admin(&admin, &member));
-        assert!(!gr.can_hand_admin(&admin, &admin), "to themselves");
-        assert!(!gr.can_hand_admin(&admin, &stranger), "to a non-member");
-        assert!(!gr.can_hand_admin(&member, &admin), "a member");
-        assert!(!gr.can_hand_admin(&member, &member));
     }
 
     #[test]

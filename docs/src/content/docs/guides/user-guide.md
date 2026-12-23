@@ -174,7 +174,9 @@ offline. Click **Play** on a voice message to hear it.
 **Create a group**: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>, name it, and
 pick members among your contacts. You are its **admin**.
 
-A group has text channels. The admin creates them with **New channel**.
+A group has text channels. The admin creates them with **New channel** in
+**Members and settings**, and removes them there: the messages of a channel
+go with it, for everyone. The admin can also rename the group.
 
 Open **Members and settings** to see who is in the group. The admin can
 **Add members**, **Make admin** and **Remove from group**; anyone can
