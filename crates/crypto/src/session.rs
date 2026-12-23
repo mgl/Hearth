@@ -120,9 +120,7 @@ impl SessionStore {
         let r = x3dh::respond(me, prekeys, h)?;
         let mut ratchet = Ratchet::init_responder(r.sk, r.spk, r.ad);
         let pt = ratchet.decrypt(&m.msg)?;
-        if let Some(id) = r.consumed_opk {
-            prekeys.consume_one_time(id);
-        }
+        prekeys.consume(h);
         self.peer_x.insert(*from, h.identity_x);
         self.insert(
             *from,
@@ -319,6 +317,27 @@ mod tests {
         assert!(!a.sess.has_session(&b.id.public));
         assert_eq!(a.sess.peer_x(&b.id.public), None);
         assert!(a.sess.encrypt(&b.id.public, b"x").is_err());
+    }
+
+    /// A first message is taken once, even after its session has made
+    /// way for newer ones: without a one-time prekey, nothing else in it
+    /// is used up (formal/proverif/pqxdh.pv, formal/README.md).
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_first_message_is_never_taken_twice() {
+        let mut a = Party::new();
+        let mut b = Party::new();
+        let bundle = b.bundle(false);
+        a.sess.start(&a.id, &bundle).unwrap();
+        let first = a.sess.encrypt(&b.id.public, b"hello").unwrap();
+        assert_eq!(b.recv(&a.id.public, &first).unwrap(), b"hello");
+        // newer sessions push the first one out of Bob's store
+        for _ in 0..MAX_SESSIONS_PER_PEER {
+            a.sess.start(&a.id, &b.bundle(false)).unwrap();
+            let m = a.sess.encrypt(&b.id.public, b"again").unwrap();
+            assert_eq!(b.recv(&a.id.public, &m).unwrap(), b"again");
+        }
+        assert_eq!(b.recv(&a.id.public, &first), Err(CryptoError::Duplicate));
     }
 
     #[test]
