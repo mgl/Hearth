@@ -32,6 +32,10 @@ exclude_globs = [
     "crates/voice/src/web.rs",
     "crates/voice/src/wasm_libc.rs",
     "crates/voice/src/ffi_wasm.rs",
+    # the proxies of the system: calls to the desktop, which CI has none of,
+    # and to Windows and macOS (tested there)
+    "crates/client/src/net/proxy/system/**",
+    "crates/client/src/net/proxy/sspi.rs",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
     # the relay's entry point: arguments, logging, signals (what it
@@ -91,9 +95,14 @@ exclude_re = [
     # equivalent: no two clock readings are exactly an interval apart
     "replace < with <= in Progress::report",
     "replace > with >= in Backoff::wait",
+    "replace < with <= in Proxy::tunnel",
     "replace > with >= in Engine::(maintenance|direct)",
     # saves are asynchronous in the browser only
     "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
+    # signing in as the Windows user, not compiled elsewhere (tested there)
+    "delete match arm Login::Session in Proxy::method",
+    # called by the fuzz target only
+    "replace fuzz_answer with",
     # equivalent: no alert comes exactly when the gap since the last one ends
     "replace < with <= in Engine::alert$",
     # stopping the ringtone, which needs a sound device to have started
