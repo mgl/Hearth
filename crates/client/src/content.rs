@@ -19,6 +19,8 @@ pub struct GroupState {
     /// Shared secret of the members: the key of the group's envelopes and of
     /// its calls, so the relay can link neither to the group.
     pub secret: [u8; 32],
+    /// Seconds after which its messages disappear.
+    pub lifetime: Option<u32>,
     /// Monotonic version; updates with a lower or equal version are ignored.
     pub version: u64,
 }
@@ -65,6 +67,8 @@ pub struct Message {
     /// The message it answers, in the same conversation.
     pub reply: Option<MsgId>,
     pub file: Option<FileRef>,
+    /// Seconds after which whoever has it forgets it.
+    pub lifetime: Option<u32>,
 }
 
 impl Message {
@@ -75,6 +79,7 @@ impl Message {
             body,
             reply: None,
             file: None,
+            lifetime: None,
         }
     }
 }
@@ -102,6 +107,8 @@ pub enum DirectContent {
     Profile {
         name: String,
     },
+    /// Seconds after which the messages of the conversation now disappear.
+    Lifetime(Option<u32>),
     /// Full group state, only accepted from the group admin.
     GroupState(GroupState),
     GroupLeave {
@@ -160,6 +167,7 @@ mod tests {
             members: vec![[2; 32]],
             channels: vec!["general".into()],
             secret: [3; 32],
+            lifetime: None,
             version: 7,
         };
         let told = state.for_removed();
@@ -182,6 +190,7 @@ mod tests {
             members: vec![[2; 32], [4; 32]],
             channels: vec!["general".into()],
             secret: [3; 32],
+            lifetime: None,
             version: 1,
         };
         assert!(state.invites(&[2; 32], &[4; 32]));

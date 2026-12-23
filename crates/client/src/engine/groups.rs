@@ -8,7 +8,11 @@ pub(super) const MAX_CHANNELS: usize = 50;
 impl Engine {
     /// Change a group we administer and tell its members, unless `change`
     /// has nothing to change. Whether it did.
-    fn edit_group(&mut self, g: GroupId, change: impl FnOnce(&mut GroupState) -> bool) -> bool {
+    pub(super) fn edit_group(
+        &mut self,
+        g: GroupId,
+        change: impl FnOnce(&mut GroupState) -> bool,
+    ) -> bool {
         let me = self.me();
         let Some(gr) = self.st.groups.get_mut(&g) else {
             return false;

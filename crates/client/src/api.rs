@@ -342,6 +342,13 @@ pub enum Command {
         conv: ConvId,
         pinned: bool,
     },
+    /// Have the messages of a conversation disappear this many seconds after
+    /// each device gets them: those sent from now on, by anyone in it. In a
+    /// group, only its administrator chooses.
+    SetLifetime {
+        conv: ConvId,
+        secs: Option<u32>,
+    },
     /// Forget the messages of a conversation and their files, here and
     /// nowhere else: answered by [`Event::HistoryCleared`].
     ClearHistory(ConvId),
@@ -403,6 +410,8 @@ pub struct ContactView {
     pub unread: u32,
     pub muted: bool,
     pub pinned: bool,
+    /// Seconds after which its new messages disappear.
+    pub lifetime: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -417,6 +426,8 @@ pub struct GroupView {
     pub unread: u32,
     pub muted: bool,
     pub pinned: bool,
+    /// Seconds after which its new messages disappear.
+    pub lifetime: Option<u32>,
     /// Members currently in the group's voice channel (as announced, E2E).
     pub voice: Vec<IdentityKey>,
 }
@@ -438,6 +449,8 @@ pub struct MessageView {
     pub edited: bool,
     /// Each reaction and who had it, oldest first.
     pub reactions: Vec<(String, Vec<IdentityKey>)>,
+    /// When it disappears, in the same unit as `ts`.
+    pub expires: Option<u64>,
     /// Not a message but a call, and how it went.
     pub call: Option<CallEnd>,
 }

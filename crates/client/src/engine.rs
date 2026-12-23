@@ -32,6 +32,7 @@ pub mod bench;
 mod alerts;
 mod calllog;
 mod groups;
+mod lifetime;
 mod messages;
 use alerts::{Ring, Told};
 
@@ -337,6 +338,7 @@ impl Engine {
             unread: c.unread,
             muted: c.muted,
             pinned: c.pinned,
+            lifetime: c.lifetime,
         })
     }
 
@@ -352,6 +354,7 @@ impl Engine {
             unread: gr.unread,
             muted: gr.muted,
             pinned: gr.pinned,
+            lifetime: gr.state.lifetime,
             voice: self
                 .voice
                 .get(g)
@@ -475,6 +478,7 @@ impl Engine {
         if before != self.st.outbox.len() {
             self.dirty = true;
         }
+        self.expire(now);
         // ringing timeouts
         let expired: Vec<CallId> = self
             .ringing
@@ -792,6 +796,7 @@ impl Engine {
         let (id, key): (MsgId, [u8; 32]) = (random(), random());
         let message = Message {
             reply,
+            lifetime: self.lifetime(&conv),
             ..Message::text(id, now_millis(), clean(&caption, MAX_BODY, true))
         };
         self.show_outgoing(conv, channel.clone(), &message, Some(view.clone()));
@@ -1210,6 +1215,7 @@ impl Engine {
             unread: 0,
             muted: false,
             pinned: false,
+            lifetime: None,
             profile_sent: false,
         });
         c.accepted |= accepted;
@@ -1439,6 +1445,7 @@ impl Engine {
             Command::Unblock(id) => self.unblock(&id),
             Command::MuteConv { conv, muted } => self.mute_conv(conv, muted),
             Command::PinConv { conv, pinned } => self.pin_conv(conv, pinned),
+            Command::SetLifetime { conv, secs } => self.set_lifetime(conv, secs),
             Command::ClearHistory(conv) => self.clear_history(conv),
             Command::SetAlerts(a) => self.set_alerts(a),
             Command::MarkRead(conv) => {
@@ -1518,6 +1525,7 @@ impl Engine {
                     members: ms,
                     channels: vec!["general".into()],
                     secret: random(),
+                    lifetime: None,
                     version: 1,
                 };
                 let g = state.id;
@@ -1985,6 +1993,7 @@ impl Engine {
                 self.send_profile_if_needed(from);
                 self.emit_contact(&from);
             }
+            DirectContent::Lifetime(secs) => self.peer_lifetime(from, secs),
             DirectContent::GroupState(state) => self.group_state(from, state),
             DirectContent::GroupLeave { group } => {
                 let Some(gr) = self.st.groups.get_mut(&group) else {
@@ -2083,6 +2092,7 @@ impl Engine {
         // to us, against the one it names
         let mut state = state;
         state.name = clean(&state.name, 64, false);
+        state.lifetime = lifetime::bounded(state.lifetime);
         state.channels = state
             .channels
             .iter()
@@ -2186,6 +2196,7 @@ mod tests {
             members: vec![PEER, *OTHER, b.e.me()],
             channels: vec!["general".into()],
             secret: [1; 32],
+            lifetime: None,
             version: 1,
         }
     }
