@@ -6,7 +6,7 @@ use crate::Source;
 use crate::picture::{Colors, I420, Planes};
 use libaom_sys as aom;
 use rav1d::include::dav1d::data::Dav1dData;
-use rav1d::include::dav1d::dav1d::{Dav1dContext, Dav1dSettings};
+use rav1d::include::dav1d::dav1d::{Dav1dContext, Dav1dLogger, Dav1dSettings};
 use rav1d::include::dav1d::headers::{DAV1D_MC_BT470BG, DAV1D_MC_BT601, DAV1D_PIXEL_LAYOUT_I420};
 use rav1d::include::dav1d::picture::Dav1dPicture;
 use rav1d::src::lib as dav1d;
@@ -167,7 +167,7 @@ impl Encoder {
                 if pkt.kind == aom::AOM_CODEC_CX_FRAME_PKT {
                     let f = pkt.data.frame;
                     is_key |= f.flags & aom::AOM_FRAME_IS_KEY != 0;
-                    let data = std::slice::from_raw_parts(f.buf.cast::<u8>(), f.sz as usize);
+                    let data = std::slice::from_raw_parts(f.buf.cast::<u8>(), f.sz);
                     out.extend_from_slice(data);
                 }
             }
@@ -203,6 +203,8 @@ impl Decoder {
             // each frame out as soon as it is in
             s.max_frame_delay = 1;
             s.frame_size_limit = MAX_PIXELS;
+            // or a member could fill our error output
+            s.logger = Dav1dLogger::new(None, None);
             dav1d::dav1d_open(Some(NonNull::from(&mut ctx)), Some(NonNull::from(&mut s)))
         };
         if r.0 != 0 || ctx.is_none() {
@@ -235,9 +237,11 @@ impl Decoder {
                     result = Err(format!("AV1 decoder: error {r}"));
                     break;
                 }
-                let got = self.pictures(&mut show, again)?;
-                if r == again && got == 0 {
-                    result = Err("AV1 decoder: stuck".into());
+                result = match self.pictures(&mut show, again) {
+                    Ok(0) if r == again => Err("AV1 decoder: stuck".into()),
+                    got => got.map(drop),
+                };
+                if result.is_err() {
                     break;
                 }
             }
@@ -255,17 +259,23 @@ impl Decoder {
             let mut pic = Dav1dPicture::default();
             // SAFETY: the context is open, and `pic` empty as it must be.
             let r = unsafe { dav1d::dav1d_get_picture(self.ctx, Some(NonNull::from(&mut pic))).0 };
-            if r == again {
-                return Ok(n);
+            // SAFETY: a picture is whole, and valid until released below.
+            let shown = (r == 0).then(|| unsafe { planes(&pic).map(&mut *show) });
+            // SAFETY: given by `dav1d_get_picture`, even without a picture,
+            // and not used after. What the first call leaves in `pic` is an
+            // empty picture of its own, with one allocation, which nothing
+            // else would release: 48 bytes for each.
+            unsafe {
+                dav1d::dav1d_picture_unref(Some(NonNull::from(&mut pic)));
+                drop(pic.itut_t35_ref.take().map(|r| r.into_arc()));
             }
-            if r != 0 {
-                return Err(format!("AV1 decoder: picture: error {r}"));
-            }
+            let Some(shown) = shown else {
+                return match r == again {
+                    true => Ok(n),
+                    false => Err(format!("AV1 decoder: picture: error {r}")),
+                };
+            };
             n += 1;
-            // SAFETY: the picture is whole, and valid until released below.
-            let shown = unsafe { planes(&pic).map(&mut *show) };
-            // SAFETY: given by `dav1d_get_picture`, and not used after.
-            unsafe { dav1d::dav1d_picture_unref(Some(NonNull::from(&mut pic))) };
             shown.ok_or("AV1 decoder: only 8 bit 4:2:0 is expected")?;
         }
     }

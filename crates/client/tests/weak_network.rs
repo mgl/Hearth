@@ -735,43 +735,41 @@ async fn voice_over_weak_networks_beside_a_camera() {
         ..CLEAN
     };
     // name, uplink, callee's downlink, least pictures per second at the end
-    let scenarios: Vec<(&str, Vec<(u64, Path)>, Option<Path>, f64)> = vec![
-        ("camera, clean", vec![(0, CLEAN)], None, 15.0),
+    let scenarios: [(Scenario, f64); 6] = [
+        (("camera, clean", vec![(0, CLEAN)], None), 15.0),
         (
-            "camera, 5 Mb/s, 3% loss",
-            vec![(0, link(5000, 0.03))],
-            None,
+            ("camera, 5 Mb/s, 3% loss", vec![(0, link(5000, 0.03))], None),
             10.0,
         ),
         (
-            "camera, uplink 800 kb/s",
-            vec![(0, link(800, 0.0))],
-            None,
+            ("camera, uplink 800 kb/s", vec![(0, link(800, 0.0))], None),
             8.0,
         ),
         // no room for a video: it stops
         (
-            "camera, uplink 100 kb/s",
-            vec![(0, link(100, 0.0))],
-            None,
+            ("camera, uplink 100 kb/s", vec![(0, link(100, 0.0))], None),
             0.0,
         ),
         (
-            "camera, 2 Mb/s to 300 kb/s at 5 s",
-            vec![(0, link(2000, 0.0)), (5, link(300, 0.0))],
-            None,
+            (
+                "camera, 2 Mb/s to 300 kb/s at 5 s",
+                vec![(0, link(2000, 0.0)), (5, link(300, 0.0))],
+                None,
+            ),
             0.0,
         ),
         (
-            "camera, callee downlink 800 kb/s",
-            vec![(0, CLEAN)],
-            Some(link(800, 0.0)),
+            (
+                "camera, callee downlink 800 kb/s",
+                vec![(0, CLEAN)],
+                Some(link(800, 0.0)),
+            ),
             8.0,
         ),
     ];
     let only = std::env::var("HEARTH_SCENARIO").ok();
     let mut failed = Vec::new();
-    for (name, up, down, pictures) in scenarios {
+    for ((name, up, down), pictures) in scenarios {
         // a second of video is in the queue when the link narrows
         let concealed = if up.len() > 1 { 15.0 } else { 8.0 };
         if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) {

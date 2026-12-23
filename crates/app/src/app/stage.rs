@@ -236,7 +236,7 @@ impl HearthApp {
             })
             .cursor_pointer()
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.stage.large = Some(of).filter(|_| this.stage.large != Some(of));
+                this.stage.large = (this.stage.large != Some(of)).then_some(of);
                 cx.notify();
             }))
             .children(picture.map(|i| {

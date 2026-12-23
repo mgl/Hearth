@@ -116,6 +116,7 @@ async fn main() -> anyhow::Result<()> {
             DeviceChoice {
                 input: Some(i.clone()),
                 output: None,
+                ..DeviceChoice::default()
             },
         )
         .await;
@@ -128,6 +129,7 @@ async fn main() -> anyhow::Result<()> {
             DeviceChoice {
                 input: None,
                 output: Some(o.clone()),
+                ..DeviceChoice::default()
             },
         )
         .await;
@@ -146,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
         DeviceChoice {
             input: Some(late),
             output: None,
+            ..DeviceChoice::default()
         },
     )
     .await;
