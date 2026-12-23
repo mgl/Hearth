@@ -85,9 +85,8 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::super::bench::Bench;
+    use super::super::tests::PEER;
     use super::*;
-
-    const PEER: IdentityKey = [2; 32];
 
     impl Bench {
         fn with_bob(name: &str) -> Self {
