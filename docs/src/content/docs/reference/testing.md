@@ -16,6 +16,7 @@ Valgrind and Miri on changes to the crates
 | End to end, native | A real relay and real clients over local QUIC and TLS/TCP | `crates/client/tests/` |
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
 | Relay | Admission, the control protocol's checks and limits, as a client sees them | `crates/server/tests/` |
+| Several relays | Clients on different relays of a cluster; relays that crash, restart, come back empty | `crates/server/tests/cluster.rs`, `crates/client/tests/e2e.rs` |
 | Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
 | Memory | Invalid accesses, uninitialised reads, leaks across C (Valgrind); undefined behaviour (Miri) | `memory.yml` |
 | Fuzzing | Everything that reads bytes from the network or from a peer | `scripts/fuzz.sh` |
@@ -43,6 +44,14 @@ QUIC, and covers:
 - offline delivery across a client restart, with persisted state;
 - a 1:1 call with end-to-end encrypted media, and a three-way group call;
 - that a member removed from a group can no longer decrypt.
+
+It then runs the same with each client on another relay of a cluster.
+
+`crates/server/tests/cluster.rs` covers what only shows with several relays,
+each in a runtime that a test can end at once, as a crash does: no message or
+file is lost when one of three crashes, nor when it comes back empty and
+another crashes; no copy reaches a client twice; no one-time prekey is handed
+out twice and no upload token spent twice; a call goes on across relays.
 
 `crates/client/tests/files.rs` covers files: a multi-chunk file and an image
 in a 1:1 conversation, a 1 MB file in a group, a relay restart (stored blobs

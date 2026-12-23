@@ -1,0 +1,341 @@
+//! The clients signed in at this relay, and what reaches them from the owners
+//! of their identity (`cluster`).
+
+use crate::cluster::Node;
+use crate::store::{MAX_QUEUE_MSGS, Queued};
+use crate::wire::Wire;
+use hearth_proto::{IdentityKey, ServerMsg};
+use parking_lot::Mutex;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+/// Messages remembered per client, to tell the copies of its two owners apart:
+/// more than both queues hold.
+const REMEMBERED: usize = 3 * MAX_QUEUE_MSGS;
+
+impl From<Queued> for ServerMsg {
+    fn from(Queued { id, ts, payload }: Queued) -> Self {
+        ServerMsg::Deliver { id, ts, payload }
+    }
+}
+
+/// What became of a message for a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivered {
+    Sent,
+    /// It has it already.
+    Again,
+    /// And it said so.
+    Acknowledged,
+}
+
+#[derive(Default)]
+struct Inbox {
+    /// Messages that arrive while those of the queue are being sent, which
+    /// go first. `None`: they are sent at once.
+    held: Option<Vec<Queued>>,
+    /// Messages sent, and whether they were acknowledged. Empty in a relay
+    /// that is alone, whose store sends each one once.
+    seen: HashMap<u64, bool>,
+    order: VecDeque<u64>,
+    /// The owners that know where the client is.
+    attached: Vec<Node>,
+}
+
+pub struct Session {
+    pub identity: IdentityKey,
+    pub conn_id: u64,
+    /// When it signed in, ms.
+    pub since: u64,
+    tx: mpsc::Sender<ServerMsg>,
+    conn: Wire,
+    /// Whether two owners send each message.
+    twice: bool,
+    inbox: Mutex<Inbox>,
+}
+
+impl Session {
+    pub fn new(
+        identity: IdentityKey,
+        conn_id: u64,
+        since: u64,
+        tx: mpsc::Sender<ServerMsg>,
+        conn: Wire,
+        twice: bool,
+    ) -> Arc<Self> {
+        let inbox = Inbox {
+            held: Some(Vec::new()),
+            ..Default::default()
+        };
+        Arc::new(Self {
+            identity,
+            conn_id,
+            since,
+            tx,
+            conn,
+            twice,
+            inbox: Mutex::new(inbox),
+        })
+    }
+
+    /// Note that `id` is being sent, unless it was.
+    fn see(&self, inbox: &mut Inbox, id: u64) -> Delivered {
+        if !self.twice {
+            return Delivered::Sent;
+        }
+        match inbox.seen.get(&id) {
+            Some(true) => return Delivered::Acknowledged,
+            Some(false) => return Delivered::Again,
+            None => {}
+        }
+        inbox.seen.insert(id, false);
+        inbox.order.push_back(id);
+        if inbox.order.len() > REMEMBERED
+            && let Some(old) = inbox.order.pop_front()
+        {
+            inbox.seen.remove(&old);
+        }
+        Delivered::Sent
+    }
+
+    /// Send a message, if the client has not got it. `None`: it does not
+    /// read, and is cut off.
+    pub fn deliver(&self, message: Queued) -> Option<Delivered> {
+        let mut inbox = self.inbox.lock();
+        let r = self.see(&mut inbox, message.id);
+        if r == Delivered::Sent {
+            match &mut inbox.held {
+                Some(held) if held.len() < MAX_QUEUE_MSGS => held.push(message),
+                None if self.tx.try_send(message.into()).is_ok() => {}
+                // stuck reader: the message stays queued
+                _ => {
+                    self.conn.close(3, b"backpressure");
+                    return None;
+                }
+            }
+        }
+        Some(r)
+    }
+
+    /// Send what the queue held at sign-in, then what came meanwhile.
+    pub async fn catch_up(&self, mut pending: Vec<Queued>) -> anyhow::Result<()> {
+        {
+            // what arrived meanwhile may be in the queue too
+            let mut inbox = self.inbox.lock();
+            let held = inbox.held.replace(Vec::new()).unwrap_or_default();
+            let early: HashSet<u64> = held.iter().map(|m| m.id).collect();
+            let mut queued = HashSet::new();
+            pending.retain(|m| {
+                let new = self.see(&mut inbox, m.id) == Delivered::Sent;
+                queued.insert(m.id) && (new || early.contains(&m.id))
+            });
+            let rest = held.into_iter().filter(|m| !queued.contains(&m.id));
+            inbox.held = Some(rest.collect());
+        }
+        loop {
+            for m in pending {
+                self.tx.send(m.into()).await?;
+            }
+            let mut inbox = self.inbox.lock();
+            pending = inbox.held.take().unwrap_or_default();
+            if pending.is_empty() {
+                return Ok(());
+            }
+            inbox.held = Some(Vec::new());
+        }
+    }
+
+    /// The client has these messages.
+    pub fn acknowledged(&self, ids: &[u64]) {
+        let mut inbox = self.inbox.lock();
+        for id in ids {
+            if let Some(acknowledged) = inbox.seen.get_mut(id) {
+                *acknowledged = true;
+            }
+        }
+    }
+
+    pub fn attached(&self) -> Vec<Node> {
+        self.inbox.lock().attached.clone()
+    }
+
+    /// These owners know where the client is.
+    pub fn attach(&self, owners: Vec<Node>) {
+        let mut inbox = self.inbox.lock();
+        inbox.attached.retain(|n| !owners.contains(n));
+        inbox.attached.extend(owners);
+    }
+
+    /// Those that `owned` rejects no longer do.
+    pub fn detach(&self, owned: impl Fn(&Node) -> bool) {
+        self.inbox.lock().attached.retain(owned);
+    }
+
+    /// The identity signed in elsewhere: say so, and close.
+    pub fn replaced(&self) {
+        let _ = self.tx.try_send(ServerMsg::Replaced);
+        let conn = self.conn.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            conn.close(2, b"replaced");
+        });
+    }
+
+    pub fn one_time_low(&self, remaining: u32) {
+        let _ = self.tx.try_send(ServerMsg::OneTimeLow { remaining });
+    }
+}
+
+#[derive(Default)]
+pub struct Sessions(Mutex<HashMap<IdentityKey, Arc<Session>>>);
+
+impl Sessions {
+    /// Add `session`, in place of any other of the same identity.
+    pub fn open(&self, session: &Arc<Session>) {
+        let old = self.0.lock().insert(session.identity, session.clone());
+        if let Some(old) = old {
+            old.replaced();
+        }
+    }
+
+    pub fn close(&self, session: &Session) {
+        let mut all = self.0.lock();
+        let current = all.get(&session.identity);
+        if current.is_some_and(|s| s.conn_id == session.conn_id) {
+            all.remove(&session.identity);
+        }
+    }
+
+    pub fn all(&self) -> Vec<Arc<Session>> {
+        self.0.lock().values().cloned().collect()
+    }
+
+    /// The session of `identity`, if it is still connection `conn`.
+    fn get(&self, identity: &IdentityKey, conn: u64) -> Option<Arc<Session>> {
+        let s = self.0.lock().get(identity).cloned();
+        s.filter(|s| s.conn_id == conn)
+    }
+
+    /// `None` if it is gone, or was cut off.
+    pub fn deliver(&self, who: &IdentityKey, conn: u64, m: Queued) -> Option<Delivered> {
+        self.get(who, conn)?.deliver(m)
+    }
+
+    pub fn replaced(&self, identity: &IdentityKey, conn: u64) {
+        if let Some(s) = self.get(identity, conn) {
+            s.replaced();
+        }
+    }
+
+    pub fn one_time_low(&self, identity: &IdentityKey, conn: u64, remaining: u32) {
+        if let Some(s) = self.get(identity, conn) {
+            s.one_time_low(remaining);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(id: u64) -> Queued {
+        Queued {
+            id,
+            ts: 0,
+            payload: vec![],
+        }
+    }
+
+    fn session(room: usize, twice: bool) -> (Arc<Session>, mpsc::Receiver<ServerMsg>) {
+        let (tx, rx) = mpsc::channel(room);
+        let (end, _) = tokio::io::duplex(64);
+        let (conn, ..) = hearth_proto::tcp::start(end, 64, Duration::from_secs(60));
+        let who = hearth_crypto::prims::random();
+        (Session::new(who, 1, 0, tx, Wire::Tcp(conn), twice), rx)
+    }
+
+    fn got(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<u64> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|m| match m {
+                ServerMsg::Deliver { id, .. } => id,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_queue_goes_before_what_arrives_meanwhile() {
+        let (s, mut rx) = session(10, true);
+        assert_eq!(s.deliver(message(3)), Some(Delivered::Sent));
+        assert_eq!(s.deliver(message(4)), Some(Delivered::Sent));
+        assert!(got(&mut rx).is_empty(), "held back");
+        // the queues of both owners, one of which has 3 already
+        let pending = [1, 2, 3, 1, 2].map(message).to_vec();
+        s.catch_up(pending).await.unwrap();
+        assert_eq!(got(&mut rx), [1, 2, 3, 4]);
+        assert_eq!(s.deliver(message(5)), Some(Delivered::Sent));
+        assert_eq!(got(&mut rx), [5], "at once");
+    }
+
+    #[tokio::test]
+    async fn a_message_from_both_owners_is_sent_once() {
+        let (s, mut rx) = session(10, true);
+        s.catch_up(vec![]).await.unwrap();
+        assert_eq!(s.deliver(message(1)), Some(Delivered::Sent));
+        assert_eq!(s.deliver(message(1)), Some(Delivered::Again));
+        s.acknowledged(&[1, 2]);
+        assert_eq!(s.deliver(message(1)), Some(Delivered::Acknowledged));
+        assert_eq!(got(&mut rx), [1]);
+        for id in 2..=REMEMBERED as u64 {
+            s.see(&mut s.inbox.lock(), id);
+        }
+        assert_eq!(s.deliver(message(1)), Some(Delivered::Acknowledged));
+        s.see(&mut s.inbox.lock(), 0);
+        assert_eq!(s.inbox.lock().seen.len(), REMEMBERED);
+        assert_eq!(s.deliver(message(1)), Some(Delivered::Sent), "forgotten");
+    }
+
+    #[tokio::test]
+    async fn a_relay_alone_remembers_nothing() {
+        let (s, mut rx) = session(10, false);
+        s.deliver(message(2));
+        s.catch_up(vec![message(1)]).await.unwrap();
+        assert_eq!(got(&mut rx), [1, 2]);
+        assert!(s.inbox.lock().seen.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_client_that_does_not_read_is_cut_off() {
+        let (s, mut rx) = session(1, true);
+        s.catch_up(vec![]).await.unwrap();
+        assert!(s.deliver(message(1)).is_some());
+        assert_eq!(s.deliver(message(2)), None);
+        assert_eq!(s.conn.read_datagram().await, None, "closed");
+        assert_eq!(got(&mut rx), [1]);
+    }
+
+    #[tokio::test]
+    async fn only_the_present_connection_is_reached() {
+        let all = Sessions::default();
+        let (old, mut old_rx) = session(10, false);
+        all.open(&old);
+        let who = old.identity;
+        let (tx, mut rx) = mpsc::channel(10);
+        let new = Session::new(who, 2, 0, tx, old.conn.clone(), false);
+        all.open(&new);
+        assert_eq!(old_rx.recv().await, Some(ServerMsg::Replaced));
+        assert_eq!(all.deliver(&who, 1, message(1)), None);
+        all.close(&old);
+        all.one_time_low(&who, 1, 4);
+        all.one_time_low(&who, 2, 5);
+        let low = ServerMsg::OneTimeLow { remaining: 5 };
+        assert_eq!(rx.recv().await, Some(low));
+        all.replaced(&who, 1);
+        assert!(rx.try_recv().is_err());
+        assert_eq!(all.all().len(), 1);
+        all.close(&new);
+        assert!(all.all().is_empty());
+    }
+}

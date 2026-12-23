@@ -44,6 +44,13 @@ impl Issuer {
             .map_err(|_| CryptoError::Internal)
     }
 
+    /// The issuer that `seed` always gives.
+    pub fn from_seed(seed: &[u8; 32]) -> Result<Self> {
+        VoprfServer::new_from_seed(seed, b"hearth-tokens")
+            .map(Self)
+            .map_err(|_| CryptoError::Internal)
+    }
+
     pub fn public(&self) -> [u8; 32] {
         Ristretto255::serialize_elem(self.0.get_public_key()).into()
     }
@@ -139,6 +146,15 @@ mod tests {
             forged.nonce[0] ^= 1;
             assert!(!issuer.granted(&forged));
         }
+    }
+
+    #[test]
+    fn a_seed_always_gives_the_same_issuer() {
+        let seed = random();
+        let [a, b] = [(); 2].map(|_| Issuer::from_seed(&seed).unwrap());
+        assert_eq!(a.public(), b.public());
+        let other = Issuer::from_seed(&random()).unwrap();
+        assert_ne!(a.public(), other.public());
     }
 
     #[test]

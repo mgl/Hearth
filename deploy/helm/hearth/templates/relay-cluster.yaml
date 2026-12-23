@@ -1,0 +1,59 @@
+{{- if .Values.relay.enabled }}
+{{- $r := .Values.relay }}
+{{- $name := printf "%s-relay" (include "hearth.fullname" .) }}
+# the addresses of the relays, for each other; there with one relay too, as a
+# StatefulSet cannot change its service later
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-nodes
+  labels:
+    {{- include "hearth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+spec:
+  clusterIP: None
+  # a relay that starts looks for the others before it is ready
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 4 }}
+  ports:
+    - name: quic
+      port: {{ $r.port }}
+      targetPort: quic
+      protocol: UDP
+{{- if gt (int $r.replicas) 1 }}
+{{- if not $r.cluster.secretName }}
+{{- $secret := include "hearth.clusterSecretName" . }}
+{{- $old := lookup "v1" "Secret" .Release.Namespace $secret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  labels:
+    {{- include "hearth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+  annotations:
+    # clients pin the certificate it gives: keep it, like the volumes
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  secret: {{ if and $old $old.data }}{{ index $old.data "secret" }}{{ else }}{{ randAlphaNum 64 | b64enc }}{{ end }}
+{{- end }}
+{{- if $r.podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "hearth.labels" . | nindent 4 }}
+    app.kubernetes.io/component: relay
+spec:
+  maxUnavailable: {{ $r.podDisruptionBudget.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- end }}

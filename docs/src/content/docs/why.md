@@ -59,8 +59,9 @@ Hearth is young. Before you rely on it, know its limits:
 - **One identity is one device.** Your profile lives on the device that made
   it; there is no syncing to a second device yet.
 - **No video or screen sharing** yet.
-- **One relay per conversation**: everyone in a conversation uses the same
-  relay. Relays do not talk to each other.
+- **One service per conversation**: everyone in a conversation uses the same
+  relay, or [several run together](../guides/deploy/#several-relays) by the
+  same people. Relays run by different people do not talk to each other.
 - The cryptography has **not been independently audited**.
 
 The full list is in [known limits](../reference/security/#known-limits), and

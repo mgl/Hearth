@@ -10,7 +10,11 @@
 //!   their validity at 14 days). They rotate on fixed slots and the hashes of the
 //!   current and next one are handed to connected browsers, so a browser that
 //!   comes back at least every ~12 days never loses its pin.
+//!
+//! The relays of a cluster derive both from their secret: a client may reach
+//! any of them, and pins them as one.
 
+use crate::cluster::Secret;
 use crate::config::Browsers;
 use anyhow::{Context, Result, ensure};
 use hearth_proto::{ALPN, WEB_ALPN, WebBinding};
@@ -51,6 +55,48 @@ pub fn load_or_create(dir: Option<&Path>) -> Result<(Vec<u8>, Vec<u8>)> {
         std::fs::write(dir.join("tls.cert.der"), &cert_der)?;
     }
     Ok((cert_der, key_der))
+}
+
+/// The same for a relay of a cluster: every one makes the same.
+fn shared_native(secret: &Secret) -> Result<(Vec<u8>, Vec<u8>)> {
+    let seed = secret.key("native certificate", 0);
+    let key = aws_lc_rs::signature::Ed25519KeyPair::from_seed_unchecked(&seed)?.to_pkcs8()?;
+    let key = rcgen::KeyPair::try_from(key.as_ref())?;
+    let params = rcgen::CertificateParams::new(vec!["hearth".to_string()])?;
+    let cert = params.self_signed(&key)?;
+    Ok((cert.der().to_vec(), key.serialize_der()))
+}
+
+/// A P-256 key that signs the same bytes the same way each time (RFC 6979).
+struct SharedKey {
+    key: p256::ecdsa::SigningKey,
+    public: Vec<u8>,
+}
+
+impl SharedKey {
+    fn new(secret: &Secret, slot: i64) -> Result<Self> {
+        let key = secret.key("browser certificate", slot);
+        let key = p256::ecdsa::SigningKey::from_slice(&key)?;
+        let public = key.verifying_key().to_sec1_point(false).as_bytes().to_vec();
+        Ok(Self { key, public })
+    }
+}
+
+impl rcgen::PublicKeyData for SharedKey {
+    fn der_bytes(&self) -> &[u8] {
+        &self.public
+    }
+    fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
+        &rcgen::PKCS_ECDSA_P256_SHA256
+    }
+}
+
+impl rcgen::SigningKey for SharedKey {
+    fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
+        use p256::ecdsa::signature::Signer;
+        let sig: p256::ecdsa::DerSignature = self.key.sign(msg);
+        Ok(sig.as_bytes().to_vec())
+    }
 }
 
 pub fn sha256(der: &[u8]) -> [u8; 32] {
@@ -112,9 +158,24 @@ pub struct Certs {
     provider: Arc<CryptoProvider>,
     native: Arc<CertifiedKey>,
     pub native_der: Vec<u8>,
-    /// Folder of the browsers' certificates, without the operator's.
-    dir: Option<PathBuf>,
+    source: Source,
     web: RwLock<Web>,
+}
+
+/// Where the browsers' certificates come from, without the operator's.
+enum Source {
+    /// Made here, and kept in this folder.
+    Own(Option<PathBuf>),
+    Cluster(Secret),
+}
+
+impl Source {
+    fn dir(&self) -> Option<&Path> {
+        match self {
+            Source::Own(dir) => dir.as_deref(),
+            Source::Cluster(_) => None,
+        }
+    }
 }
 
 impl std::fmt::Debug for Certs {
@@ -128,29 +189,34 @@ fn now_secs() -> i64 {
 }
 
 impl Certs {
-    pub fn new(data_dir: Option<&Path>, browsers: &Browsers) -> Result<Arc<Self>> {
+    pub fn new(
+        data_dir: Option<&Path>,
+        browsers: &Browsers,
+        secret: Option<Secret>,
+    ) -> Result<Arc<Self>> {
         let provider = provider();
-        let (cert_der, key_der) = load_or_create(data_dir)?;
+        let (cert_der, key_der) = match &secret {
+            Some(secret) => shared_native(secret)?,
+            None => load_or_create(data_dir)?,
+        };
         let native = certified(
             &provider,
             vec![CertificateDer::from(cert_der.clone())],
             PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_der)),
         )?;
-        let dir = data_dir.map(|d| d.join("webtransport"));
+        let source = match secret {
+            Some(secret) => Source::Cluster(secret),
+            None => Source::Own(data_dir.map(|d| d.join("webtransport"))),
+        };
         let web = match pki(&provider, browsers)? {
             Some(w) => w,
-            None => Web::Auto(auto(
-                &provider,
-                dir.as_deref(),
-                now_secs(),
-                BTreeMap::new(),
-            )?),
+            None => Web::Auto(auto(&provider, &source, now_secs(), BTreeMap::new())?),
         };
         Ok(Arc::new(Self {
             provider,
             native,
             native_der: cert_der,
-            dir,
+            source,
             web: RwLock::new(web),
         }))
     }
@@ -170,7 +236,7 @@ impl Certs {
             (_, Some(new)) => new,
             (_, None) => Web::Auto(auto(
                 &self.provider,
-                self.dir.as_deref(),
+                &self.source,
                 now_secs(),
                 BTreeMap::new(),
             )?),
@@ -191,7 +257,7 @@ impl Certs {
         let mut web = self.web.write();
         if let Web::Auto(a) = &mut *web {
             let mem = std::mem::take(&mut a.mem);
-            *a = auto(&self.provider, self.dir.as_deref(), now, mem)?;
+            *a = auto(&self.provider, &self.source, now, mem)?;
         }
         Ok(())
     }
@@ -238,12 +304,12 @@ fn pki(provider: &CryptoProvider, browsers: &Browsers) -> Result<Option<Web>> {
 /// The relay's own certificates at `now`. `mem` holds those already made.
 fn auto(
     provider: &CryptoProvider,
-    dir: Option<&Path>,
+    source: &Source,
     now: i64,
     mut mem: BTreeMap<i64, (Vec<u8>, Vec<u8>)>,
 ) -> Result<AutoState> {
     let slot = now.div_euclid(SLOT_SECS);
-    let mut get = |k| slot_cert(dir, &mut mem, k);
+    let mut get = |k| slot_cert(source, &mut mem, k);
     let (prev, cur, next) = (get(slot - 1)?, get(slot)?, get(slot + 1)?);
     let serving = certified(
         provider,
@@ -252,7 +318,7 @@ fn auto(
     )?;
     let (hp, hc, hn) = (sha256(&prev.0), sha256(&cur.0), sha256(&next.0));
     mem.retain(|k, _| *k >= slot - 1);
-    if let Some(dir) = dir {
+    if let Some(dir) = source.dir() {
         prune_slots(dir, slot - 1);
     }
     tracing::info!("browser certificate slot {slot}: {}", hex(&hc));
@@ -280,14 +346,14 @@ impl ResolvesServerCert for Certs {
 }
 
 fn slot_cert(
-    dir: Option<&Path>,
+    source: &Source,
     mem: &mut BTreeMap<i64, (Vec<u8>, Vec<u8>)>,
     k: i64,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
     if let Some(c) = mem.get(&k) {
         return Ok(c.clone());
     }
-    let paths = dir.map(|d| {
+    let paths = source.dir().map(|d| {
         (
             d.join(format!("{k}.cert.der")),
             d.join(format!("{k}.key.der")),
@@ -299,14 +365,25 @@ fn slot_cert(
         mem.insert(k, (c.clone(), kd.clone()));
         return Ok((c, kd));
     }
-    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
     let mut params =
         rcgen::CertificateParams::new(vec!["localhost".to_string(), "hearth".to_string()])?;
     let start = k * SLOT_SECS - SKEW_SECS;
     params.not_before = time::OffsetDateTime::from_unix_timestamp(start)?;
     params.not_after = time::OffsetDateTime::from_unix_timestamp(start + VALIDITY_SECS)?;
-    let cert = params.self_signed(&key)?;
-    let pair = (cert.der().to_vec(), key.serialize_der());
+    let pair = match source {
+        Source::Own(_) => {
+            let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+            let cert = params.self_signed(&key)?;
+            (cert.der().to_vec(), key.serialize_der())
+        }
+        Source::Cluster(secret) => {
+            use p256::pkcs8::EncodePrivateKey;
+            let key = SharedKey::new(secret, k)?;
+            let cert = params.self_signed(&key)?;
+            let pkcs8 = key.key.to_pkcs8_der().map_err(|e| anyhow::anyhow!("{e}"))?;
+            (cert.der().to_vec(), pkcs8.as_bytes().to_vec())
+        }
+    };
     if let Some((c, kp)) = &paths {
         std::fs::create_dir_all(c.parent().unwrap())?;
         crate::store::write_private(kp, &pair.1)?;
@@ -335,12 +412,15 @@ fn prune_slots(dir: &Path, keep_from: i64) {
     }
 }
 
-pub fn server_config(certs: Arc<Certs>) -> Result<quinn::ServerConfig> {
+pub fn server_config(certs: Arc<Certs>, cluster: bool) -> Result<quinn::ServerConfig> {
     let mut tls = rustls::ServerConfig::builder_with_provider(certs.provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])?
         .with_no_client_auth()
         .with_cert_resolver(certs);
     tls.alpn_protocols = vec![ALPN.to_vec(), WEB_ALPN.to_vec()];
+    if cluster {
+        tls.alpn_protocols.push(crate::cluster::ALPN.to_vec());
+    }
     tls.max_early_data_size = 0; // no 0-RTT: nothing replayable
     let qsc = quinn::crypto::rustls::QuicServerConfig::try_from(tls)?;
     let mut sc = quinn::ServerConfig::with_crypto(Arc::new(qsc));
@@ -387,7 +467,7 @@ mod tests {
     fn browser_certs_respect_the_web_limit_and_rotate() {
         let dir = std::env::temp_dir().join(format!("hearth-tls-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let certs = Certs::new(Some(&dir), &Browsers::default()).unwrap();
+        let certs = Certs::new(Some(&dir), &Browsers::default(), None).unwrap();
         let h = certs.web_hashes();
         assert_eq!(h.len(), 2);
         assert_ne!(h[0], h[1]);
@@ -395,12 +475,32 @@ mod tests {
         assert!(!certs.binding_ok(&WebBinding::CertHashes(vec![[7; 32]])));
         assert!(!certs.binding_ok(&WebBinding::Host("localhost".into())));
         // persisted: a restart serves the same certificates
-        let again = Certs::new(Some(&dir), &Browsers::default()).unwrap();
+        let again = Certs::new(Some(&dir), &Browsers::default(), None).unwrap();
         assert_eq!(again.web_hashes(), h);
         let _ = std::fs::remove_dir_all(&dir);
         const _: () = assert!(VALIDITY_SECS <= 14 * 86_400);
         // the next slot is still valid when advertised
         const _: () = assert!(SLOT_SECS * 2 <= VALIDITY_SECS);
+    }
+
+    #[test]
+    fn the_relays_of_a_cluster_have_the_same_certificates() {
+        let secret = |s: [u8; 32]| Some(Secret::new(&s).unwrap());
+        let shared: [u8; 32] = hearth_crypto::prims::random();
+        let certs = |s| Certs::new(None, &Browsers::default(), secret(s)).unwrap();
+        let (a, b) = (certs(shared), certs(shared));
+        assert_eq!(a.native_der, b.native_der);
+        assert_eq!(a.web_hashes(), b.web_hashes());
+        assert!(a.binding_ok(&WebBinding::CertHashes(b.web_hashes())));
+        let later = now_secs() + SLOT_SECS;
+        let next = a.web_hashes()[1];
+        for c in [&a, &b] {
+            c.rotate_at(later).unwrap();
+            assert_eq!(c.web_hashes()[0], next);
+        }
+        let other = certs(hearth_crypto::prims::random());
+        assert_ne!(other.native_der, a.native_der);
+        assert_ne!(other.web_hashes(), a.web_hashes());
     }
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -468,7 +568,7 @@ mod tests {
     #[test]
     fn slots_move_forward_and_old_ones_are_pruned() {
         let dir = temp_dir("slots");
-        let certs = Certs::new(Some(&dir), &Browsers::default()).unwrap();
+        let certs = Certs::new(Some(&dir), &Browsers::default(), None).unwrap();
         let web = dir.join("webtransport");
         // a few slots ahead: everything from now is pruned, and the dates
         // still fit the certificates' two-digit years
@@ -517,7 +617,7 @@ mod tests {
 
     #[test]
     fn memory_mode_keeps_three_slots() {
-        let certs = Certs::new(None, &Browsers::default()).unwrap();
+        let certs = Certs::new(None, &Browsers::default(), None).unwrap();
         let s = now_secs() / SLOT_SECS + 5;
         certs.rotate_at(s * SLOT_SECS).unwrap();
         let first = certs.web_hashes();
@@ -568,7 +668,7 @@ mod tests {
             key: Some(dir.join("key.pem")),
             hosts: vec!["Chat.Example.org".into()],
         };
-        let certs = Certs::new(None, &browsers).unwrap();
+        let certs = Certs::new(None, &browsers, None).unwrap();
         assert!(certs.web_hashes().is_empty());
         assert!(certs.binding_ok(&WebBinding::Host("chat.example.org".into())));
         assert!(certs.binding_ok(&WebBinding::Host("CHAT.example.org".into())));
@@ -653,7 +753,7 @@ mod tests {
 
     #[test]
     fn certificate_follows_the_protocol() {
-        let certs = Certs::new(None, &Browsers::default()).unwrap();
+        let certs = Certs::new(None, &Browsers::default(), None).unwrap();
         let web = state(&certs, |a| a.serving.cert[0].to_vec());
         assert_eq!(served(&certs, &[ALPN]), certs.native_der);
         assert_eq!(served(&certs, &[WEB_ALPN]), web);

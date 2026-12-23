@@ -32,6 +32,44 @@ pub struct Connector {
     endpoints: HashMap<bool, quinn::Endpoint>,
     /// QUIC failed and TCP worked last time: race both at once.
     udp_blocked: bool,
+    addresses: Addresses,
+}
+
+/// Which address to try, when the relay's name has several: those of the
+/// relays that make one service. Each attempt goes to the next one, from any
+/// to start with: the clients of a relay that stops spread over the others.
+struct Addresses {
+    turn: usize,
+    /// Attempts since the last that worked.
+    failed: usize,
+}
+
+impl Default for Addresses {
+    fn default() -> Self {
+        Self {
+            turn: u16::from_be_bytes(hearth_crypto::prims::random()).into(),
+            failed: 0,
+        }
+    }
+}
+
+impl Addresses {
+    /// The system puts first the kind of address (IPv4 or IPv6) that works
+    /// best here: the other kind has its turn once all of these failed.
+    fn next(&mut self, all: impl Iterator<Item = SocketAddr>) -> Option<SocketAddr> {
+        let mut all = all.peekable();
+        let v6 = all.peek()?.is_ipv6();
+        let (mut some, mut others): (Vec<_>, Vec<_>) = all.partition(|a| a.is_ipv6() == v6);
+        if !others.is_empty() && (self.failed / some.len()) % 2 == 1 {
+            std::mem::swap(&mut some, &mut others);
+        }
+        // in an order that lasts: name servers change it with each answer
+        some.sort_unstable();
+        let addr = some[self.turn % some.len()];
+        self.turn = self.turn.wrapping_add(1);
+        self.failed += 1;
+        Some(addr)
+    }
 }
 
 /// A session with its control stream, and the TLS exporter value the hello
@@ -41,6 +79,7 @@ type Opened = (NativeLink, NativeSend, NativeRecv, [u8; 32]);
 impl Connector {
     pub async fn connect(&mut self, cfg: &NetConfig) -> Result<Connected<NativeLink>> {
         let (session, mut send, mut recv, binding) = self.open(cfg).await?;
+        self.addresses.failed = 0;
 
         let hello = match &cfg.identity {
             Some(id) => ClientMsg::Hello {
@@ -85,7 +124,10 @@ impl Connector {
         let addr = tokio::net::lookup_host(server)
             .await
             .with_context(|| format!("resolve {server}"))
-            .and_then(|mut a| a.next().ok_or_else(|| anyhow!("no address for {server}")));
+            .and_then(|all| {
+                let addr = self.addresses.next(all);
+                addr.ok_or_else(|| anyhow!("no address for {server}"))
+            });
         let addr = match addr {
             Ok(addr) => addr,
             Err(e) => {
@@ -314,5 +356,50 @@ impl ServerCertVerifier for PinVerifier {
         self.provider
             .signature_verification_algorithms
             .supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn next(a: &mut Addresses, all: &[&str]) -> String {
+        let all = all.iter().map(|a| a.parse().unwrap());
+        a.next(all).unwrap().to_string()
+    }
+
+    #[test]
+    fn each_attempt_goes_to_the_next_address() {
+        let mut a = Addresses { turn: 5, failed: 0 };
+        let (x, y, z) = ("10.0.0.1:1", "10.0.0.2:1", "10.0.0.3:1");
+        assert_eq!(next(&mut a, &[x, y, z]), z);
+        // whatever the order of the answer
+        assert_eq!(next(&mut a, &[z, x, y]), x);
+        a.failed = 0;
+        assert_eq!(next(&mut a, &[y, z, x]), y);
+        assert_eq!(next(&mut a, &[x]), x);
+        assert_eq!(a.next(std::iter::empty()), None);
+        a.turn = usize::MAX;
+        next(&mut a, &[x]);
+        assert_eq!(a.turn, 0);
+    }
+
+    #[test]
+    fn the_other_kind_of_address_comes_once_the_first_failed() {
+        let mut a = Addresses { turn: 0, failed: 0 };
+        let all = ["[::1]:1", "10.0.0.1:1", "[::2]:1"];
+        let tried: Vec<_> = (0..5).map(|_| next(&mut a, &all)).collect();
+        let v4 = "10.0.0.1:1";
+        assert_eq!(tried, ["[::1]:1", "[::2]:1", v4, v4, "[::1]:1"]);
+        // one that works is not left for the other kind
+        a.failed = 0;
+        assert_eq!(next(&mut a, &all), "[::2]:1");
+    }
+
+    #[test]
+    fn clients_start_anywhere() {
+        let turns = (0..20).map(|_| Addresses::default().turn);
+        let distinct: std::collections::HashSet<_> = turns.collect();
+        assert!(distinct.len() > 1);
     }
 }

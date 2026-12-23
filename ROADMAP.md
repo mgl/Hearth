@@ -14,11 +14,8 @@ What comes next, roughly in this order. What is already there is in the
    pull request.
 4. **Video calls and screen sharing**, 1:1 and in groups, end-to-end
    encrypted, with hardware encoding and decoding where the platform has it.
-5. **Several relays**, for capacity and availability: messages, prekeys,
-   offline queues and voice rooms routed or shared across them, and a Helm
-   chart that scales out.
-6. **Several devices per identity**.
-7. **Formal verification** of the design and of the code. For the protocols,
+5. **Several devices per identity**.
+6. **Formal verification** of the design and of the code. For the protocols,
    a model in ProVerif or Tamarin: secrecy and authentication of PQXDH and
    the Double Ratchet, integrity of files and sender keys. For the code,
    [Aeneas](https://github.com/AeneasVerif/aeneas), which translates safe

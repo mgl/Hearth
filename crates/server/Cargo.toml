@@ -47,6 +47,9 @@ serde-big-array.workspace = true
 clap.workspace = true
 toml = "1"
 bytesize = "2"
+# certificates for browsers that every relay of a cluster makes alike:
+# aws-lc-rs has no deterministic ECDSA
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
 web-transport-quinn = "0.13"
 time = "0.3"
 http = "1"

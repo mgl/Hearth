@@ -5,13 +5,16 @@
 //! bundles, queues opaque E2E payloads for offline recipients and forwards
 //! encrypted call media between members of a room (SFU without decoding).
 //! Clients send over a second, anonymous connection, so the relay does not
-//! learn who sends a message.
+//! learn who sends a message. Several relays can make one service
+//! (`cluster`).
 
 mod blobs;
+mod cluster;
 pub mod config;
 mod conn;
 mod limits;
 mod rooms;
+mod sessions;
 mod socket;
 mod store;
 mod telemetry;
@@ -31,20 +34,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
-use tokio::sync::mpsc;
 
 pub use config::Config;
 pub use tls::{cert_fingerprint, hex};
 
-pub(crate) struct Online {
-    pub conn_id: u64,
-    pub tx: mpsc::Sender<hearth_proto::ServerMsg>,
-    pub conn: wire::Wire,
-}
-
 pub(crate) struct Shared {
     pub store: Mutex<store::Store>,
-    pub online: Mutex<HashMap<hearth_proto::IdentityKey, Online>>,
+    /// The clients signed in here.
+    pub sessions: sessions::Sessions,
+    /// Where the identities this relay owns are signed in. Locked after
+    /// `store`.
+    pub attached: Mutex<HashMap<hearth_proto::IdentityKey, cluster::owner::Attached>>,
+    pub cluster: cluster::Cluster,
     pub rooms: rooms::Rooms,
     pub per_ip: Mutex<HashMap<std::net::IpAddr, usize>>,
     pub next_conn_id: AtomicU64,
@@ -73,6 +74,8 @@ pub struct ServerHandle {
     endpoint: quinn::Endpoint,
     shared: Arc<Shared>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// Ends quinn's tasks.
+    quic: tokio_util::sync::CancellationToken,
     /// Completes once the UDP socket is closed.
     udp_closed: tokio::sync::oneshot::Receiver<()>,
 }
@@ -87,6 +90,17 @@ impl ServerHandle {
     /// Messages waiting in one recipient's queue.
     pub fn queued_for(&self, to: &hearth_proto::IdentityKey) -> usize {
         self.shared.store.lock().queued_for(to)
+    }
+
+    /// Complete files stored here, and their bytes.
+    pub fn files(&self) -> (u64, u64) {
+        self.shared.blobs.stored()
+    }
+
+    /// Relays of the cluster, and how many of them can be reached, this one
+    /// included.
+    pub fn relays(&self) -> (usize, usize) {
+        self.shared.cluster.counts()
     }
 
     /// SHA-256 hashes of the browser certificates to pin (current, next).
@@ -104,8 +118,8 @@ impl ServerHandle {
         if *config == *new {
             return Ok(certificate);
         }
-        if (config.listen, &config.data) != (new.listen, &new.data) {
-            tracing::warn!("`listen` and `data` only change when the relay restarts");
+        if (config.listen, &config.data, &config.cluster) != (new.listen, &new.data, &new.cluster) {
+            tracing::warn!("`listen`, `data` and [cluster] only change when the relay restarts");
         }
         *self.shared.blobs.limits.write() = new.files.clone();
         *config = new.clone();
@@ -120,6 +134,7 @@ impl ServerHandle {
             endpoint,
             shared,
             tasks,
+            quic,
             udp_closed,
             ..
         } = self;
@@ -146,8 +161,10 @@ impl ServerHandle {
                 tracing::error!("final snapshot failed: {e:#}");
             }
         }
-        endpoint.wait_idle().await;
+        // time for the clients to hear of it
+        let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.wait_idle()).await;
         drop(endpoint);
+        quic.cancel();
         if tokio::time::timeout(Duration::from_secs(5), udp_closed)
             .await
             .is_err()
@@ -159,10 +176,13 @@ impl ServerHandle {
 
 pub async fn start(config: Config) -> Result<ServerHandle> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let certs = tls::Certs::new(config.data.as_deref(), &config.browsers)?;
+    let cluster = cluster::Cluster::new(&config.cluster)?;
+    let secret = cluster.secret().cloned();
+    let certs = tls::Certs::new(config.data.as_deref(), &config.browsers, secret.clone())?;
     let cert_der = certs.native_der.clone();
-    let server_config = tls::server_config(certs.clone())?;
-    let runtime: Arc<dyn quinn::Runtime> = Arc::new(quinn::TokioRuntime);
+    let server_config = tls::server_config(certs.clone(), !cluster.alone())?;
+    let quic = tokio_util::sync::CancellationToken::new();
+    let runtime: Arc<dyn quinn::Runtime> = Arc::new(socket::Tasks(quic.clone()));
     let socket::Bound {
         udp,
         udp_closed,
@@ -193,7 +213,9 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     };
     let shared = Arc::new(Shared {
         store: Mutex::new(initial),
-        online: Mutex::new(HashMap::new()),
+        sessions: Default::default(),
+        attached: Default::default(),
+        cluster,
         rooms: rooms::Rooms::default(),
         per_ip: Mutex::new(HashMap::new()),
         next_conn_id: AtomicU64::new(1),
@@ -201,7 +223,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         data: config.data.clone(),
         certs,
         blobs,
-        tokens: tokens::Tokens::new(hearth_proto::now_millis()),
+        tokens: tokens::Tokens::new(hearth_proto::now_millis(), secret),
         closing: Default::default(),
         conns: Default::default(),
     });
@@ -214,27 +236,34 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         let shared = shared.clone();
         tasks.push(tokio::spawn(async move {
             while let Some(incoming) = endpoint.accept().await {
-                if shared.full() {
-                    telemetry::rejected("quic", "limit");
-                    incoming.refuse();
-                    continue;
-                }
                 let ip = incoming.remote_address().ip();
-                if !conn::ip_admit(&shared, ip) {
-                    telemetry::rejected("quic", "ip_limit");
+                let peer = shared.cluster.is_peer(ip.to_canonical());
+                let full = shared.full();
+                let admitted = !full && conn::ip_admit(&shared, ip);
+                let over = match (full, admitted) {
+                    (true, _) => Some("limit"),
+                    (_, false) => Some("ip_limit"),
+                    _ => None,
+                };
+                if let Some(limit) = over
+                    && !peer
+                {
+                    telemetry::rejected("quic", limit);
                     incoming.refuse();
                     continue;
                 }
                 let shared = shared.clone();
                 shared.conns.clone().spawn(async move {
                     match incoming.await {
-                        Ok(c) => conn::handle(shared.clone(), c).await,
+                        Ok(c) => conn::handle(shared.clone(), c, over).await,
                         Err(e) => {
                             telemetry::rejected("quic", "tls");
                             tracing::debug!("handshake failed: {e}");
                         }
                     }
-                    conn::ip_release(&shared, ip);
+                    if admitted {
+                        conn::ip_release(&shared, ip);
+                    }
                 });
             }
         }));
@@ -246,9 +275,18 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
             let mut tick = tokio::time::interval(hearth_proto::rate::TICK);
             loop {
                 tick.tick().await;
-                shared.rooms.adapt_rates();
+                cluster::front::adapt_rates(&shared);
             }
         }));
+    }
+    if !shared.cluster.alone() {
+        let (links, endpoint) = (shared.clone(), endpoint.clone());
+        tasks.push(tokio::spawn(async move {
+            if let Err(e) = cluster::link::run(links, endpoint).await {
+                tracing::error!("links with the other relays: {e:#}");
+            }
+        }));
+        tasks.push(tokio::spawn(cluster::repair::run(shared.clone())));
     }
     // the same service over TLS/TCP, on the same port, for clients whose
     // network blocks UDP
@@ -341,6 +379,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         endpoint,
         shared,
         tasks,
+        quic,
         udp_closed,
     })
 }

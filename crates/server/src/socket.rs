@@ -2,7 +2,7 @@
 //! wrapped so that shutdown can wait until it is closed. quinn closes it from
 //! its own driver task once the last handle to the endpoint is gone, some time
 //! after `Endpoint` is dropped; a relay that restarts in place needs the port
-//! back before it binds again.
+//! back before it binds again. And its tasks can be ended ([`Tasks`]).
 
 use hearth_crypto::prims::random;
 use quinn::udp::{RecvMeta, Transmit};
@@ -15,11 +15,32 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 /// Attempts to bind: a port may be free for one protocol only.
 const PORT_TRIES: usize = 100;
 /// The first of the ports for anyone's use, which go up to the last.
 const DYNAMIC_PORTS: u16 = 49152;
+
+/// Runs quinn's tasks until the token is cancelled. quinn has no other way to
+/// end them, and keeps for 30 s a connection whose first packet to arrive
+/// closes it: its client gave up, and the packets before were lost.
+#[derive(Debug)]
+pub struct Tasks(pub CancellationToken);
+
+impl Runtime for Tasks {
+    fn new_timer(&self, i: std::time::Instant) -> Pin<Box<dyn quinn::AsyncTimer>> {
+        quinn::TokioRuntime.new_timer(i)
+    }
+
+    fn spawn(&self, task: Pin<Box<dyn Future<Output = ()> + Send>>) {
+        tokio::spawn(self.0.clone().run_until_cancelled_owned(task));
+    }
+
+    fn wrap_udp_socket(&self, t: std::net::UdpSocket) -> io::Result<Arc<dyn AsyncUdpSocket>> {
+        quinn::TokioRuntime.wrap_udp_socket(t)
+    }
+}
 
 pub struct Bound {
     /// The UDP socket, for quinn.

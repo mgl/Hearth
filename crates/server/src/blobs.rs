@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// An upload with no chunk for this long is abandoned.
 const UPLOAD_IDLE_MS: u64 = 10 * 60 * 1000;
@@ -29,6 +30,8 @@ struct Stored {
 
 struct Upload {
     size: u64,
+    /// Before now when the blob is copied from another relay.
+    created: u64,
     next: u32,
     touched: u64,
     /// A chunk is being written (no second one meanwhile).
@@ -137,30 +140,33 @@ impl Blobs {
         self.dir.as_ref().map(|d| d.join(name))
     }
 
-    /// Reserve a blob of `size` bytes, or free it with [`Self::cancel`].
-    pub fn create(&self, size: u64, now: u64) -> Result<BlobId, ErrorCode> {
+    /// Reserve `size` bytes for the blob `id`, or free them with
+    /// [`Self::cancel`].
+    pub fn create(&self, id: BlobId, size: u64, created: u64, now: u64) -> Result<(), ErrorCode> {
         let limits = self.limits.read().clone();
         if size == 0 || size > limits.max_blob() {
             return Err(ErrorCode::TooLarge);
         }
         let mut st = self.st.lock();
+        if st.stored.contains_key(&id) || st.uploads.contains_key(&id) {
+            return Err(ErrorCode::BadRequest);
+        }
         if st.used + size > limits.storage {
             return Err(ErrorCode::QuotaExceeded);
         }
         st.used += size;
-        let mut id: BlobId = [0; 16];
-        aws_lc_rs::rand::fill(&mut id).map_err(|_| ErrorCode::Internal)?;
         st.uploads.insert(
             id,
             Upload {
                 size,
+                created,
                 next: 0,
                 touched: now,
                 writing: false,
                 data: Vec::new(),
             },
         );
-        Ok(id)
+        Ok(())
     }
 
     /// Forget an upload that has not started.
@@ -223,7 +229,9 @@ impl Blobs {
         let last = {
             let mut st = self.st.lock();
             let u = st.uploads.get_mut(&id);
-            let last = u.as_ref().map(|u| index + 1 == blob_chunks(u.size));
+            let last = u
+                .as_ref()
+                .map(|u| (index + 1 == blob_chunks(u.size)).then_some(u.created));
             if let Some(u) = u {
                 u.writing = false;
             }
@@ -232,11 +240,17 @@ impl Blobs {
         written?;
         // expired meanwhile
         let last = last.ok_or(ErrorCode::NotFound)?;
-        if last {
+        if let Some(created) = last {
             // under its final name before anyone can ask for it
             let (part, full) = (self.path(&id, true), self.path(&id, false));
             if let (Some(part), Some(full)) = (part, full) {
-                blocking(move || std::fs::rename(part, full)).await?;
+                blocking(move || {
+                    let created = Duration::from_millis(created);
+                    let f = std::fs::OpenOptions::new().write(true).open(&part)?;
+                    f.set_modified(std::time::UNIX_EPOCH + created)?;
+                    std::fs::rename(part, full)
+                })
+                .await?;
             }
         }
         self.advance(&mut self.st.lock(), id, now)
@@ -253,7 +267,7 @@ impl Blobs {
                 id,
                 Stored {
                     size: u.size,
-                    created: now,
+                    created: u.created,
                     data: self.dir.is_none().then(|| Arc::new(u.data)),
                 },
             );
@@ -329,6 +343,32 @@ impl Blobs {
         }
     }
 
+    /// The complete blobs, with their size and when they were created.
+    pub fn list(&self) -> Vec<(BlobId, u64, u64)> {
+        let st = self.st.lock();
+        let all = st.stored.iter().map(|(id, s)| (*id, s.size, s.created));
+        all.collect()
+    }
+
+    /// Whether blob `id` is here, complete.
+    pub fn has(&self, id: &BlobId) -> bool {
+        self.st.lock().stored.contains_key(id)
+    }
+
+    /// Delete the complete blob `id`.
+    pub async fn remove(&self, id: BlobId) {
+        {
+            let mut st = self.st.lock();
+            let Some(s) = st.stored.remove(&id) else {
+                return;
+            };
+            st.used -= s.size;
+        }
+        if let Some(f) = self.path(&id, false) {
+            let _ = blocking(move || std::fs::remove_file(f)).await;
+        }
+    }
+
     /// Complete blobs: how many, and their bytes.
     pub fn stored(&self) -> (u64, u64) {
         let st = self.st.lock();
@@ -354,8 +394,13 @@ mod tests {
         crate::Config::default().files
     }
 
+    fn create(b: &Blobs, size: u64, now: u64) -> Result<BlobId, ErrorCode> {
+        let id = hearth_crypto::prims::random();
+        b.create(id, size, now, now).map(|()| id)
+    }
+
     async fn upload(b: &Blobs, data: &[u8], now: u64) -> BlobId {
-        let id = b.create(data.len() as u64, now).unwrap();
+        let id = create(b, data.len() as u64, now).unwrap();
         for (i, c) in data.chunks(BLOB_CHUNK).enumerate() {
             b.put(id, i as u32, c.to_vec(), now).await.unwrap();
         }
@@ -391,7 +436,7 @@ mod tests {
         let b = Blobs::open(&dir, limits()).unwrap();
         round_trip(&b).await;
         // an unfinished upload is not kept across a restart
-        let unfinished = b.create(2 * BLOB_CHUNK as u64, T0).unwrap();
+        let unfinished = create(&b, 2 * BLOB_CHUNK as u64, T0).unwrap();
         b.put(unfinished, 0, vec![0; BLOB_CHUNK], T0).await.unwrap();
         let data = content(2 * BLOB_CHUNK + 10);
         let reopened = Blobs::open(&dir, limits()).unwrap();
@@ -400,9 +445,7 @@ mod tests {
         assert_eq!(download(&reopened, ids[0], data.len()).await, data);
         assert_eq!(std::fs::read_dir(dir.join("blobs")).unwrap().count(), 1);
         // expiry deletes the file
-        reopened
-            .expire(hearth_proto::now_millis() + 31 * 24 * 3600 * 1000)
-            .await;
+        reopened.expire(T0 + 31 * 24 * 3600 * 1000).await;
         assert_eq!(reopened.stored(), (0, 0));
         assert_eq!(std::fs::read_dir(dir.join("blobs")).unwrap().count(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -411,13 +454,13 @@ mod tests {
     #[tokio::test]
     async fn uploads_are_checked() {
         let b = Blobs::memory(limits());
-        assert_eq!(b.create(0, T0), Err(ErrorCode::TooLarge));
+        assert_eq!(create(&b, 0, T0), Err(ErrorCode::TooLarge));
         assert_eq!(
-            b.create(limits().max_blob() + 1, T0),
+            create(&b, limits().max_blob() + 1, T0),
             Err(ErrorCode::TooLarge)
         );
-        assert!(b.create(limits().max_blob(), T0).is_ok());
-        let id = b.create(BLOB_CHUNK as u64 + 1, T0).unwrap();
+        assert!(create(&b, limits().max_blob(), T0).is_ok());
+        let id = create(&b, BLOB_CHUNK as u64 + 1, T0).unwrap();
         // out of order, or the wrong length
         assert_eq!(
             b.put(id, 1, vec![0; 1], T0).await,
@@ -449,9 +492,9 @@ mod tests {
             storage: 1500,
             ..limits()
         });
-        let abandoned = b.create(1000, T0).unwrap();
-        assert_eq!(b.create(501, T0), Err(ErrorCode::QuotaExceeded));
-        let cancelled = b.create(500, T0).unwrap();
+        let abandoned = create(&b, 1000, T0).unwrap();
+        assert_eq!(create(&b, 501, T0), Err(ErrorCode::QuotaExceeded));
+        let cancelled = create(&b, 500, T0).unwrap();
         b.cancel(cancelled);
         assert_eq!(b.st.lock().used, 1000);
         b.expire(T0 + UPLOAD_IDLE_MS + 1).await;
@@ -478,14 +521,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_copy_is_as_old_as_the_original() {
+        let dir = std::env::temp_dir().join(format!("hearth-copies-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let on_disk = Blobs::open(&dir, limits()).unwrap();
+        let in_memory = Blobs::memory(limits());
+        let id = hearth_crypto::prims::random();
+        for b in [&on_disk, &in_memory] {
+            b.create(id, 3, T0 - 5000, T0).unwrap();
+            let again = b.create(id, 3, T0, T0);
+            assert_eq!(again, Err(ErrorCode::BadRequest), "being uploaded");
+            assert!(!b.has(&id) && b.list().is_empty());
+            b.put(id, 0, vec![1, 2, 3], T0).await.unwrap();
+            assert!(b.has(&id));
+            assert_eq!(b.list(), [(id, 3, T0 - 5000)]);
+            let again = b.create(id, 3, T0, T0);
+            assert_eq!(again, Err(ErrorCode::BadRequest), "complete");
+        }
+        let reopened = Blobs::open(&dir, limits()).unwrap();
+        assert_eq!(reopened.list(), [(id, 3, T0 - 5000)]);
+        for b in [&reopened, &in_memory] {
+            b.remove(id).await;
+            b.remove(id).await;
+            assert!(!b.has(&id));
+            assert_eq!(b.st.lock().used, 0);
+        }
+        assert_eq!(std::fs::read_dir(dir.join("blobs")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn idle_uploads_are_dropped() {
         let b = Blobs::memory(limits());
         let kept = upload(&b, &[1, 2, 3], T0).await;
-        let idle = b.create(700, T0).unwrap();
+        let idle = create(&b, 700, T0).unwrap();
         // ten minutes without a chunk: still there, then dropped
         b.expire(T0 + 600_000).await;
         assert!(b.st.lock().uploads.contains_key(&idle));
-        let fresh = b.create(100, T0 + 600_000).unwrap();
+        let fresh = create(&b, 100, T0 + 600_000).unwrap();
         b.expire(T0 + 600_001).await;
         {
             let st = b.st.lock();

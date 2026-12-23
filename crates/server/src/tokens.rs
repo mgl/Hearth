@@ -5,7 +5,13 @@
 //! Tokens last until midnight UTC, when the key changes, so only the day's
 //! need remembering. Nothing is saved: after a restart, clients whose tokens
 //! are refused ask for others.
+//!
+//! The relays of a cluster have the same key each day. One of them counts what
+//! an identity is granted, and one remembers that a token was spent
+//! (`cluster::View::owners`). When it stops, another starts from nothing: until
+//! midnight, an identity may get its share again, and a token be spent again.
 
+use crate::cluster::Secret;
 use hearth_crypto::token::{Grant, Issuer};
 use hearth_proto::{ErrorCode, IdentityKey, TOKEN_BATCH, TOKEN_BYTES, Token};
 use parking_lot::Mutex;
@@ -22,27 +28,38 @@ struct Day {
 }
 
 impl Day {
-    fn new(number: u64) -> Self {
+    fn new(number: u64, secret: Option<&Secret>) -> Self {
+        let issuer = match secret {
+            Some(s) => Issuer::from_seed(&s.key("upload tokens", number as i64)),
+            None => Issuer::generate(),
+        };
         Self {
             number,
-            issuer: Arc::new(Issuer::generate().expect("random numbers")),
+            issuer: Arc::new(issuer.expect("random numbers")),
             granted: HashMap::new(),
             spent: HashSet::new(),
         }
     }
 }
 
-pub struct Tokens(Mutex<Day>);
+pub struct Tokens {
+    day: Mutex<Day>,
+    secret: Option<Secret>,
+}
 
 impl Tokens {
-    pub fn new(now: u64) -> Self {
-        Self(Mutex::new(Day::new(now / DAY_MS)))
+    /// `secret`: the cluster's, if the relay is in one.
+    pub fn new(now: u64, secret: Option<Secret>) -> Self {
+        Self {
+            day: Mutex::new(Day::new(now / DAY_MS, secret.as_ref())),
+            secret,
+        }
     }
 
     fn today<T>(&self, now: u64, f: impl FnOnce(&mut Day) -> T) -> T {
-        let mut day = self.0.lock();
+        let mut day = self.day.lock();
         if day.number != now / DAY_MS {
-            *day = Day::new(now / DAY_MS);
+            *day = Day::new(now / DAY_MS, self.secret.as_ref());
         }
         f(&mut day)
     }
@@ -80,17 +97,21 @@ impl Tokens {
             .map_err(|_| ErrorCode::BadRequest)
     }
 
-    /// Spend `tokens`. Those before a bad one are spent too, so that checking
-    /// them again cannot be asked for.
-    pub fn spend(&self, tokens: &[Token], now: u64) -> Result<(), ErrorCode> {
+    /// The nonces of `tokens` up to the first that is not ours of today, to
+    /// [`Self::spend`]: all of them if all are good. Takes milliseconds.
+    pub fn check(&self, tokens: &[Token], now: u64) -> Vec<[u8; 32]> {
         let issuer = self.today(now, |day| day.issuer.clone());
-        for t in tokens {
-            let good = issuer.granted(t) && self.today(now, |day| day.spent.insert(t.nonce));
-            if !good {
-                return Err(ErrorCode::BadToken);
-            }
-        }
-        Ok(())
+        let good = tokens.iter().take_while(|t| issuer.granted(t));
+        good.map(|t| t.nonce).collect()
+    }
+
+    /// Spend checked tokens; false if one was spent before.
+    pub fn spend(&self, nonces: &[[u8; 32]], now: u64) -> bool {
+        self.today(now, |day| {
+            // all of them, whatever the first ones say
+            let new = nonces.iter().filter(|n| day.spent.insert(**n)).count();
+            new == nonces.len()
+        })
     }
 }
 
@@ -112,9 +133,15 @@ mod tests {
         Ok(request.finish(&tokens.key(T0), &grant).unwrap())
     }
 
+    /// What the relay does with the tokens of an upload.
+    fn spend(tokens: &Tokens, mine: &[Token], now: u64) -> bool {
+        let good = tokens.check(mine, now);
+        tokens.spend(&good, now) && good.len() == mine.len()
+    }
+
     #[test]
     fn an_identity_gets_its_share_each_day() {
-        let tokens = Tokens::new(T0);
+        let tokens = Tokens::new(T0, None);
         assert_eq!(get(&tokens, ALICE, 2).unwrap().len(), 2);
         assert_eq!(get(&tokens, ALICE, 2).unwrap().len(), 1, "what is left");
         assert_eq!(get(&tokens, ALICE, 1), Err(ErrorCode::QuotaExceeded));
@@ -126,25 +153,39 @@ mod tests {
 
     #[test]
     fn a_token_is_spent_once_and_the_day_it_was_granted() {
-        let tokens = Tokens::new(T0);
+        let tokens = Tokens::new(T0, None);
         let mine = get(&tokens, ALICE, 3).unwrap();
-        let refused = Err(ErrorCode::BadToken);
-        assert_eq!(tokens.spend(&mine[..1], T0), Ok(()));
-        assert_eq!(tokens.spend(&mine[..1], T0), refused);
+        assert!(spend(&tokens, &mine[..1], T0));
+        assert!(!spend(&tokens, &mine[..1], T0));
         let twice = [mine[1].clone(), mine[1].clone()];
-        assert_eq!(tokens.spend(&twice, T0), refused);
-        assert_eq!(tokens.spend(&twice[..1], T0), refused, "it was spent");
+        assert!(!spend(&tokens, &twice, T0));
+        assert!(!spend(&tokens, &twice[..1], T0), "it was spent");
+        let mut forged = mine[2].clone();
+        forged.mac[0] ^= 1;
+        let mixed = [mine[2].clone(), forged, mine[0].clone()];
+        assert_eq!(tokens.check(&mixed, T0), [mine[2].nonce]);
         let key = tokens.key(T0);
         assert_eq!(tokens.key(TOMORROW - 1), key);
-        assert_eq!(tokens.spend(&mine[2..], TOMORROW), refused);
+        assert!(!spend(&tokens, &mine[2..], TOMORROW));
         let next = tokens.key(TOMORROW);
         assert_ne!(next, key);
         assert_eq!(tokens.key(TOMORROW + 1), next);
     }
 
     #[test]
+    fn a_token_is_good_at_every_relay_of_a_cluster() {
+        let secret = Secret::new(&hearth_crypto::prims::random::<32>()).unwrap();
+        let [a, b] = [(); 2].map(|_| Tokens::new(T0, Some(secret.clone())));
+        let mine = get(&a, ALICE, 1).unwrap();
+        assert_eq!(b.check(&mine, T0), [mine[0].nonce]);
+        assert_eq!(a.key(TOMORROW), b.key(TOMORROW));
+        assert_ne!(a.key(TOMORROW), a.key(TOMORROW + DAY_MS));
+        assert!(Tokens::new(T0, None).check(&mine, T0).is_empty());
+    }
+
+    #[test]
     fn a_request_is_of_a_batch_at_most() {
-        let tokens = Tokens::new(T0);
+        let tokens = Tokens::new(T0, None);
         for n in [0, TOKEN_BATCH + 1] {
             let blinded = vec![[0; 32]; n];
             let refused = tokens.grant(ALICE, &blinded, u64::MAX, T0);

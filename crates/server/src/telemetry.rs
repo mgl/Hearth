@@ -106,6 +106,30 @@ pub(crate) fn register_gauges(shared: &Arc<crate::Shared>) {
             }
         })
         .build();
+    type Count = fn((usize, usize)) -> usize;
+    let relays: [(_, _, Count); 2] = [
+        (
+            "hearth.relay.cluster.relays",
+            "Relays of the cluster, this one included",
+            |(all, _)| all,
+        ),
+        (
+            "hearth.relay.cluster.reachable",
+            "Relays of the cluster that this one reaches, itself included",
+            |(_, reached)| reached,
+        ),
+    ];
+    for (name, description, count) in relays {
+        let s: Weak<crate::Shared> = Arc::downgrade(shared);
+        m.u64_observable_gauge(name)
+            .with_description(description)
+            .with_callback(move |o| {
+                if let Some(s) = s.upgrade() {
+                    o.observe(count(s.cluster.counts()) as u64, &[]);
+                }
+            })
+            .build();
+    }
     let s: Weak<crate::Shared> = Arc::downgrade(shared);
     m.u64_observable_gauge("hearth.relay.room_members")
         .with_description("Members of all call rooms")

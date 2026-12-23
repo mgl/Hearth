@@ -74,6 +74,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Several relays that make one service (`[cluster]`, or `relay.replicas` in
+  the Helm chart), for more people than one takes, and to go on when one
+  stops: queues, prekeys and files are each on two of them, and calls cross
+  them. When a relay's name has several addresses, the desktop app tries them
+  in turn.
 - Back up a profile to a file sealed with a passphrase, and restore it on
   another device. The device it replaces stays offline.
 - Disappearing messages: from an hour to 30 days, chosen for each conversation.
@@ -179,6 +184,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A relay stops within seconds even when a client gave up connecting to it
+  just before: it could take 35 s.
 - Messages older than the last 500 of a conversation could no longer be seen
   after a restart: they load when you scroll up to them.
 - A message that arrives while Hearth is in the background stays unread, even
