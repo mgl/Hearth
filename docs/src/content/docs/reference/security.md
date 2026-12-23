@@ -187,6 +187,8 @@ address or per-user message size is ever an attribute.
   attackers. ML-DSA signatures, hybrid sealing and a post-quantum ratchet
   (Signal's SPQR) would close these.
 - One identity is one device (no multi-device).
+- A message that disappears, or that its author deletes, goes from the devices
+  that run Hearth unmodified: someone who wants to keep it can.
 - The cryptography has not been independently audited.
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.

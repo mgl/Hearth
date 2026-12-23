@@ -46,6 +46,8 @@ pub struct Contact {
     pub unread: u32,
     pub muted: bool,
     pub pinned: bool,
+    /// Seconds after which our messages with them disappear.
+    pub lifetime: Option<u32>,
     pub profile_sent: bool,
 }
 
@@ -845,6 +847,7 @@ mod tests {
             members: vec![[1; 32], [2; 32]],
             channels: vec!["general".into()],
             secret,
+            lifetime: None,
             version: 1,
         };
         st.groups.insert(id, Group::new(state, true));
@@ -1174,6 +1177,7 @@ mod tests {
             reply: None,
             edited: false,
             reactions: Vec::new(),
+            expires: None,
             call: None,
         }
     }

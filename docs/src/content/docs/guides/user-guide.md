@@ -127,6 +127,14 @@ The pin at the top right of a conversation keeps it before the others.
 To clear one, open its details and click the eraser: its messages and their
 files go from your device, and only from it.
 
+### Disappearing messages
+
+Open the details of a conversation and choose how long its new messages live,
+from an hour to 30 days. Either of you can change it, and the header says so;
+in a group, the admin chooses. Each device counts from when it gets the
+message, read or not. This keeps conversations short, it does not bind
+anyone: whoever reads a message can keep a copy.
+
 ### Search
 
 The field at the top of the sidebar finds people, channels and messages: those

@@ -102,11 +102,13 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     let message = Message {
                         reply: (b % 2 == 0).then_some([a >> 2 & 3; 16]),
                         file: (what % 24 == 1).then(|| file(b)),
+                        lifetime: (b % 3 == 0).then_some(b.into()),
                         ..Message::text(id, ts, name)
                     };
                     bench.direct(from, DirectContent::Message(message))
                 }
-                2 => bench.direct(from, DirectContent::Profile { name }),
+                2 if a % 2 == 0 => bench.direct(from, DirectContent::Profile { name }),
+                2 => bench.direct(from, DirectContent::Lifetime((b > 0).then_some(b.into()))),
                 3 | 4 => {
                     let state = GroupState {
                         id: group,
@@ -116,6 +118,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         channels: vec![name.clone(); 1 + usize::from(b % 2)],
                         name,
                         secret: [who >> 6; 32],
+                        lifetime: (b % 3 == 0).then_some(b.into()),
                         version: ts,
                     };
                     bench.direct(from, DirectContent::GroupState(state))
@@ -212,7 +215,11 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 23 => {
                     let conv = [ConvId::Group(group), ConvId::Direct(from)][usize::from(a % 8 / 4)];
                     let on = a % 16 < 8;
-                    bench.command(match a / 16 % 3 {
+                    bench.command(match a / 16 % 4 {
+                        3 => Command::SetLifetime {
+                            conv,
+                            secs: on.then_some(b.into()),
+                        },
                         0 => Command::MuteConv { conv, muted: on },
                         1 => Command::PinConv { conv, pinned: on },
                         _ => Command::ClearHistory(conv),
