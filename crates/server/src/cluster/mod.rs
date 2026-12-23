@@ -400,6 +400,15 @@ pub(crate) mod tests {
 
     /// `count` relays in one process, linked.
     pub async fn relays(count: usize) -> Vec<ServerHandle> {
+        loop {
+            if let Ok(relays) = start(count).await {
+                return relays;
+            }
+            // another process took one of the ports
+        }
+    }
+
+    async fn start(count: usize) -> Result<Vec<ServerHandle>> {
         let path = std::env::temp_dir().join(format!("hearth-{}", crate::hex(&random::<16>())));
         std::fs::write(&path, crate::hex(&random::<32>())).unwrap();
         // free for both protocols, and below those the system gives to the
@@ -424,13 +433,13 @@ pub(crate) mod tests {
             c.cluster.nodes = addrs.iter().map(ToString::to_string).collect();
             c.cluster.node = addr.to_string();
             c.cluster.secret = Some(path.clone());
-            relays.push(crate::start(c).await.unwrap());
+            relays.push(crate::start(c).await?);
         }
         std::fs::remove_file(&path).unwrap();
         for r in &relays {
             until(|| r.relays() == (count, count)).await;
         }
-        relays
+        Ok(relays)
     }
 
     pub async fn until(done: impl Fn() -> bool) {
