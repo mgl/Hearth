@@ -195,11 +195,20 @@ lost packets are rebuilt, and if your network blocks UDP, Hearth switches to
 TLS over TCP.
 
 On a network that only lets traffic out through an HTTP proxy, the desktop
-app tunnels to the relay through the proxy set in Windows or macOS. On
-Linux, or to use another one, set `HTTPS_PROXY` before starting the app (for
-example `http://proxy.example.com:3128`, with `user:password@` before the
-host if it asks for one); `NO_PROXY` lists the hosts to reach directly. The
-proxy sees the relay's address, not what you send.
+app tunnels to the relay through the proxy set in Windows, macOS or your
+Linux desktop, chosen by a script (PAC) or not. On Windows, it signs in to
+the proxy with your Windows session if asked to, unless the network
+announced the proxy by itself (*Automatically detect settings*): anyone on
+the network could have.
+
+To use another proxy, or one that asks for a password, set `HTTPS_PROXY`
+before starting the app, for example
+`http://user:password@proxy.example.com:3128`. Write a Windows account as
+`DOMAIN%5Cuser`, and other special characters
+[percent-encoded](https://developer.mozilla.org/en-US/docs/Glossary/Percent-encoding)
+too. `NO_PROXY` lists the hosts to reach directly. A password the proxy
+refuses is not sent again for 15 minutes, so that your account does not get
+locked. The proxy sees the relay's address, not what you send.
 
 ## Verify a contact
 
