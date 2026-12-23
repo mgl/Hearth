@@ -39,7 +39,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q ocaml-nox
+          sudo apt-get install -y -q ocaml
           curl -sSfL -o proverif.tar.gz \
             "https://bblanche.gitlabpages.inria.fr/proverif/proverif$PROVERIF_VERSION.tar.gz"
           echo "$PROVERIF_SHA256  proverif.tar.gz" | sha256sum -c -

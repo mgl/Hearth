@@ -21,7 +21,7 @@ ProVerif 2.05, the version CI uses:
 
 ```bash
 opam install proverif                       # or, from the sources:
-sudo apt install ocaml-nox
+sudo apt install ocaml
 curl -LO https://bblanche.gitlabpages.inria.fr/proverif/proverif2.05.tar.gz
 tar xzf proverif2.05.tar.gz && (cd proverif2.05 && ./build -nointeract)
 PROVERIF=$PWD/proverif2.05/proverif scripts/formal.sh
