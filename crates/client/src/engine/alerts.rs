@@ -438,6 +438,27 @@ mod tests {
         assert_eq!(b.e.notes.ring, Ring::Failed, "it rings again");
     }
 
+    #[tokio::test]
+    #[cfg(native_audio)]
+    async fn the_ringtone_stops_with_the_call() {
+        let mut b = Bench::new("ring-stops");
+        b.friend();
+        let audio = AudioEngine::without_devices(b.e.events.clone(), b.e.internal_tx.clone());
+        b.e.notes.audio = Some(audio);
+        let playing = |b: &Bench| b.e.note_player().is_some_and(|a| a.playing().is_some());
+        assert!(!playing(&b));
+        let call = random();
+        b.e.direct(*PEER, now_millis(), DirectContent::CallInvite { call });
+        assert_eq!(b.e.notes.ring, Ring::On);
+        assert!(playing(&b));
+        b.e.stop_playing();
+        assert!(!playing(&b));
+        b.e.direct(*PEER, 0, DirectContent::CallCancel { call });
+        b.e.ring();
+        assert_eq!(b.e.notes.ring, Ring::Off);
+        assert!(b.e.notes.audio.is_none(), "the devices are closed");
+    }
+
     #[test]
     #[cfg(native_audio)]
     fn the_ringtone_plays() {
