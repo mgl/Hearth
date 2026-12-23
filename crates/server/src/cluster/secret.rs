@@ -27,9 +27,10 @@ impl Secret {
 
     /// The key for `purpose`; `number` tells apart those of the same purpose.
     pub fn key(&self, purpose: &str, number: i64) -> [u8; 32] {
-        let info = [purpose.as_bytes(), &number.to_be_bytes()].concat();
+        let label = b"hearth-cluster-v1 ";
+        let info = [label, purpose.as_bytes(), &number.to_be_bytes()].concat();
         let mut key = [0; 32];
-        hkdf(b"hearth-cluster-v1", &self.0, &info, &mut key);
+        hkdf(&[], &self.0, &info, &mut key);
         key
     }
 }
