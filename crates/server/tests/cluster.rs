@@ -508,6 +508,8 @@ async fn files_and_tokens_are_good_at_every_relay() {
     }
     let stored = |c: &Cluster| c.running().map(|h| h.files().0).sum::<u64>();
     assert_eq!(stored(&c), 6, "two copies of each");
+    let second = |c: &Cluster| c.relays[1].as_ref().unwrap().1.files().0;
+    let had = second(&c);
     c.crash(1);
     c.linked(2).await;
     for b in &blobs {
@@ -518,10 +520,7 @@ async fn files_and_tokens_are_good_at_every_relay() {
     std::fs::remove_dir_all(c.configs[1].data.as_ref().unwrap()).unwrap();
     c.start(1).await;
     c.linked(3).await;
-    until("given back", || {
-        stored(&c) == 6 && c.relays[1].as_ref().unwrap().1.files().0 > 0
-    })
-    .await;
+    until("given back", || stored(&c) == 6 && second(&c) == had).await;
     c.crash(0);
     c.linked(2).await;
     for b in &blobs {
