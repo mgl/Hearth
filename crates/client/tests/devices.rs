@@ -216,5 +216,17 @@ async fn a_device_joins_an_identity_and_leaves_it() {
         hears(&main, &bob, text).await;
     }
     assert_eq!(relay.queued_for(&laptop), queued, "nothing more for it");
+
+    // and stays offline once started again
+    assert!(new.stop(Duration::from_secs(30)));
+    drop(new);
+    let new = start(config("new")).unwrap();
+    let removed = wait(&new, "its profile", |e| match e {
+        Event::Ready(s) => Some(s.removed),
+        _ => None,
+    });
+    assert!(removed.await);
+    let back = tokio::time::timeout(Duration::from_secs(2), connected(&new));
+    assert!(back.await.is_err(), "it reached the relay");
     let _ = std::fs::remove_dir_all(dirs);
 }

@@ -12,10 +12,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   has keys of its own, and a message goes to all of them. The main device adds
   another with a code to type on it, gives it a copy of the profile, and can
   remove it. They keep each other up to date: messages sent, conversations
-  read, contacts, groups and calls. The relay keeps the sealed list of someone's devices. It cannot
-  tell whose list it is, nor how many devices are on it. The app has no screen
-  for this yet. Protocol version 7; earlier profiles and relay state are not
-  read, so everyone gets a new ID.
+  read, contacts, groups and calls. See **Devices…** in the settings. The relay
+  keeps the sealed list of someone's devices: it cannot tell whose list it is,
+  nor how many devices are on it. Protocol version 7; earlier profiles and
+  relay state are not read, so everyone gets a new ID.
 - Privacy: the relay no longer learns who is in a call. Clients enter a
   call's room over their anonymous connection, under a name made for that
   call that only its members can recognise, and audio packets no longer

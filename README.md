@@ -175,8 +175,7 @@ Contributing, tests and the release process: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Hearth is young. Read [known limits](https://mgl.github.io/hearth/reference/security/#known-limits) before
 relying on it: the relay sees metadata (who receives messages and when, from
-which addresses), one identity is one device, and the cryptography has
-not been independently audited. Report vulnerabilities privately:
+which addresses), and the cryptography has not been independently audited. Report vulnerabilities privately:
 [SECURITY.md](SECURITY.md). Next on the [roadmap](ROADMAP.md): installers,
 then video calls and screen sharing.
 
