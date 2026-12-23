@@ -112,7 +112,7 @@ jobs:
           HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: >-
           scripts/ci-run.sh cargo test --profile ci --locked -p hearth-client
-          --test weak_network -- --nocapture
+          --test weak_network -- --nocapture --test-threads 1
       - name: CPU benchmarks (voice pipeline, capture chain)
         if: runner.os == 'Linux'
         env:

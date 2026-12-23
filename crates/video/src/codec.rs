@@ -12,6 +12,7 @@ use rav1d::include::dav1d::picture::Dav1dPicture;
 use rav1d::src::lib as dav1d;
 use std::ffi::CString;
 use std::mem::MaybeUninit;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{NonNull, null};
 
 /// Largest picture decoded: 4K, and then some for other proportions.
@@ -184,6 +185,7 @@ impl Drop for Encoder {
 }
 
 pub struct Decoder {
+    /// `None` once rav1d panicked.
     ctx: Option<Dav1dContext>,
 }
 
@@ -199,7 +201,8 @@ impl Decoder {
             let mut s = MaybeUninit::<Dav1dSettings>::uninit();
             dav1d::dav1d_default_settings(NonNull::new_unchecked(s.as_mut_ptr()));
             let mut s = s.assume_init();
-            s.n_threads = 2;
+            // a panic can be caught in our thread, not in its own
+            s.n_threads = 1;
             // each frame out as soon as it is in
             s.max_frame_delay = 1;
             s.frame_size_limit = MAX_PIXELS;
@@ -219,46 +222,48 @@ impl Decoder {
         if frame.is_empty() {
             return Err("AV1 decoder: empty frame".into());
         }
-        let ctx = self.ctx;
-        let again = -EAGAIN;
-        // SAFETY: `data` is created by rav1d, as long as the frame copied to
-        // it, and released by the calls that take it, or below.
+        let mut data = Dav1dData::default();
+        // SAFETY: `data` is empty, and gets as many bytes as are copied to it.
         unsafe {
-            let mut data = Dav1dData::default();
             let to = dav1d::dav1d_data_create(Some(NonNull::from(&mut data)), frame.len());
             if to.is_null() {
                 return Err("AV1 decoder: out of memory".into());
             }
             std::ptr::copy_nonoverlapping(frame.as_ptr(), to, frame.len());
-            let mut result = Ok(());
-            while data.sz > 0 {
-                let r = dav1d::dav1d_send_data(ctx, Some(NonNull::from(&mut data))).0;
-                if r < 0 && r != again {
-                    result = Err(format!("AV1 decoder: error {r}"));
-                    break;
-                }
-                result = match self.pictures(&mut show, again) {
-                    Ok(0) if r == again => Err("AV1 decoder: stuck".into()),
-                    got => got.map(drop),
-                };
-                if result.is_err() {
-                    break;
-                }
-            }
-            dav1d::dav1d_data_unref(Some(NonNull::from(&mut data)));
-            if result.is_err() {
-                dav1d::dav1d_flush(ctx.expect("open until dropped"));
-            }
-            result
         }
+        let result = self.send(&mut data, &mut show);
+        // SAFETY: what `send` left of it, maybe nothing.
+        unsafe { dav1d::dav1d_data_unref(Some(NonNull::from(&mut data))) };
+        if result.is_err() {
+            // SAFETY: the context is open.
+            let _ = self.call(|ctx| unsafe { dav1d::dav1d_flush(ctx) });
+        }
+        result
     }
 
-    fn pictures(&mut self, show: &mut impl FnMut(Planes), again: i32) -> Result<usize, String> {
+    fn send(&mut self, data: &mut Dav1dData, show: &mut impl FnMut(Planes)) -> Result<(), String> {
+        while data.sz > 0 {
+            let to = NonNull::from(&mut *data);
+            // SAFETY: the context is open, and `data` was made by rav1d,
+            // which takes what it reads of it.
+            let r = self.call(|ctx| unsafe { dav1d::dav1d_send_data(Some(ctx), Some(to)).0 })?;
+            if r < 0 && r != -EAGAIN {
+                return Err(format!("AV1 decoder: error {r}"));
+            }
+            if self.pictures(show)? == 0 && r == -EAGAIN {
+                return Err("AV1 decoder: stuck".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn pictures(&mut self, show: &mut impl FnMut(Planes)) -> Result<usize, String> {
         let mut n = 0;
         loop {
             let mut pic = Dav1dPicture::default();
+            let to = NonNull::from(&mut pic);
             // SAFETY: the context is open, and `pic` empty as it must be.
-            let r = unsafe { dav1d::dav1d_get_picture(self.ctx, Some(NonNull::from(&mut pic))).0 };
+            let r = self.call(|ctx| unsafe { dav1d::dav1d_get_picture(Some(ctx), Some(to)).0 })?;
             // SAFETY: a picture is whole, and valid until released below.
             let shown = (r == 0).then(|| unsafe { planes(&pic).map(&mut *show) });
             // SAFETY: given by `dav1d_get_picture`, even without a picture,
@@ -269,15 +274,24 @@ impl Decoder {
                 dav1d::dav1d_picture_unref(Some(NonNull::from(&mut pic)));
                 drop(pic.itut_t35_ref.take().map(|r| r.into_arc()));
             }
-            let Some(shown) = shown else {
-                return match r == again {
-                    true => Ok(n),
-                    false => Err(format!("AV1 decoder: picture: error {r}")),
-                };
-            };
+            match shown {
+                Some(shown) => shown.ok_or("AV1 decoder: only 8 bit 4:2:0 is expected")?,
+                None if r == -EAGAIN => return Ok(n),
+                None => return Err(format!("AV1 decoder: picture: error {r}")),
+            }
             n += 1;
-            shown.ok_or("AV1 decoder: only 8 bit 4:2:0 is expected")?;
         }
+    }
+
+    /// Call rav1d. When it panics, on a frame its authors did not think of,
+    /// this decoder is over but the program is not. Its memory stays: who
+    /// knows what is locked in there.
+    fn call<T>(&mut self, f: impl FnOnce(Dav1dContext) -> T) -> Result<T, String> {
+        let ctx = self.ctx.ok_or("AV1 decoder: it failed earlier")?;
+        catch_unwind(AssertUnwindSafe(|| f(ctx))).map_err(|_| {
+            self.ctx = None;
+            "AV1 decoder: panic".into()
+        })
     }
 }
 
@@ -322,8 +336,10 @@ unsafe fn planes(pic: &Dav1dPicture) -> Option<Planes<'_>> {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
-        // SAFETY: opened by `new`, and not used after.
-        unsafe { dav1d::dav1d_close(Some(NonNull::from(&mut self.ctx))) };
+        if self.ctx.is_some() {
+            // SAFETY: opened by `new`, and not used after.
+            unsafe { dav1d::dav1d_close(Some(NonNull::from(&mut self.ctx))) };
+        }
     }
 }
 
@@ -440,6 +456,35 @@ mod tests {
                 .unwrap();
             assert_eq!(sizes, [(w, h)]);
         }
+    }
+
+    /// Found by fuzzing: rav1d 1.1.0 aborted on it.
+    #[test]
+    fn a_torn_frame_is_an_error() {
+        let mut left = &include_bytes!("../../../fuzz/seeds/picture/torn")[..];
+        let mut dec = Decoder::new().unwrap();
+        let mut errors = 0;
+        while let [a, b, rest @ ..] = left {
+            let len = usize::from(u16::from_be_bytes([*a, *b])).min(rest.len());
+            errors += dec.decode(&rest[..len], |_| ()).is_err() as u32;
+            left = &rest[len..];
+        }
+        assert!(errors > 0);
+        let mut enc = Encoder::new(config(Source::Camera, 320, 180)).unwrap();
+        let (frame, _) = enc.encode(&scene(320, 180, 0), true).unwrap().unwrap();
+        let mut n = 0;
+        dec.decode(&frame, |_| n += 1).unwrap();
+        assert_eq!(n, 1, "the decoder still works");
+    }
+
+    #[test]
+    fn a_panic_of_the_decoder_ends_it_and_nothing_else() {
+        let mut dec = Decoder::new().unwrap();
+        assert_eq!(dec.call(|_| 7), Ok(7));
+        let r: Result<(), _> = dec.call(|_| panic!("as rav1d would"));
+        assert_eq!(r, Err("AV1 decoder: panic".into()));
+        let r = dec.decode(&[1], |_| ());
+        assert_eq!(r, Err("AV1 decoder: it failed earlier".into()));
     }
 
     #[test]

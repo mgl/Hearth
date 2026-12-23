@@ -23,8 +23,11 @@ made for screens (palettes, copies within a picture), which keep text sharp.
 
 - **Desktop**: libaom encodes, with the settings WebRTC uses for calls.
   [rav1d](https://github.com/memorysafety/rav1d), the Rust port of dav1d,
-  decodes: what comes from others is better read by Rust. Both run on the
-  processor. Hearth does not use the graphics card's encoder yet.
+  decodes: what comes from others is better read by Rust. The last release of
+  rav1d, 1.1.0, stops the program on some malformed frames, so Hearth uses
+  `turbo-dom-rav1d`, the same code with that fixed. If the decoder panics on
+  a frame, that video ends and nothing else does. Both run on the processor.
+  Hearth does not use the graphics card's encoder yet.
 - **Browser**: WebCodecs, in a worker of its own. The browser decides whether
   the hardware does the work.
 
