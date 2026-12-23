@@ -222,6 +222,9 @@ impl Decoder {
         if frame.is_empty() {
             return Err("AV1 decoder: empty frame".into());
         }
+        if self.ctx.is_none() {
+            return Err(OVER.into());
+        }
         let mut data = Dav1dData::default();
         // SAFETY: `data` is empty, and gets as many bytes as are copied to it.
         unsafe {
@@ -232,8 +235,12 @@ impl Decoder {
             std::ptr::copy_nonoverlapping(frame.as_ptr(), to, frame.len());
         }
         let result = self.send(&mut data, &mut show);
-        // SAFETY: what `send` left of it, maybe nothing.
-        unsafe { dav1d::dav1d_data_unref(Some(NonNull::from(&mut data))) };
+        // rav1d takes the frame, and gives back what it left of it, unless it
+        // panics: the frame is released by then, and `data` still names it
+        if self.ctx.is_some() {
+            // SAFETY: what rav1d left of it, maybe nothing.
+            unsafe { dav1d::dav1d_data_unref(Some(NonNull::from(&mut data))) };
+        }
         if result.is_err() {
             // SAFETY: the context is open.
             let _ = self.call(|ctx| unsafe { dav1d::dav1d_flush(ctx) });
@@ -287,13 +294,16 @@ impl Decoder {
     /// this decoder is over but the program is not. Its memory stays: who
     /// knows what is locked in there.
     fn call<T>(&mut self, f: impl FnOnce(Dav1dContext) -> T) -> Result<T, String> {
-        let ctx = self.ctx.ok_or("AV1 decoder: it failed earlier")?;
+        let ctx = self.ctx.ok_or(OVER)?;
         catch_unwind(AssertUnwindSafe(|| f(ctx))).map_err(|_| {
             self.ctx = None;
             "AV1 decoder: panic".into()
         })
     }
 }
+
+/// The error of a decoder that panicked.
+const OVER: &str = "AV1 decoder: it failed earlier";
 
 /// The platform's, as rav1d has it.
 const EAGAIN: i32 = if cfg!(any(target_os = "macos", target_os = "freebsd")) {
@@ -484,7 +494,17 @@ mod tests {
         let r: Result<(), _> = dec.call(|_| panic!("as rav1d would"));
         assert_eq!(r, Err("AV1 decoder: panic".into()));
         let r = dec.decode(&[1], |_| ());
-        assert_eq!(r, Err("AV1 decoder: it failed earlier".into()));
+        assert_eq!(r, Err(OVER.into()));
+    }
+
+    /// The frame was released twice. Fuzzing sees it, with the same frame.
+    #[test]
+    fn a_frame_that_makes_the_decoder_panic_is_released_once() {
+        let seed = include_bytes!("../../../fuzz/seeds/picture/panic");
+        for _ in 0..100 {
+            let mut dec = Decoder::new().unwrap();
+            assert!(dec.decode(&seed[2..], |_| ()).is_err());
+        }
     }
 
     #[test]
