@@ -397,5 +397,14 @@ mod tests {
         assert_eq!(net.path().queued, sent * scratch.len());
         assert_eq!(m.frames_sent.load(Ordering::Relaxed), sent as u64);
         assert_eq!(m.frames_refused.load(Ordering::Relaxed), 100 - sent as u64);
+        // behind what a video may have there: 40 ms at 1.6 Mb/s
+        m.video.reset();
+        m.video.show(hearth_video::Source::Camera, true);
+        m.video.set_budget(crate::congestion::MAX_WIRE + 1_600_000);
+        assert_eq!(m.video.queue_room(), 8000);
+        while m.send_frame(&[0; 80], 1, &mut scratch) {
+            assert!(net.path().queued <= 9000);
+        }
+        assert!(net.path().queued > 9000 - scratch.len());
     }
 }

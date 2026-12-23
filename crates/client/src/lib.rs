@@ -301,6 +301,16 @@ fn assemble(
     ))
 }
 
+/// What to tell the relay of our downlink: [`congestion::MAX_WIRE`] is how it
+/// knows that nothing limits it, also when videos have more than that.
+fn budget_to_report(unlimited: bool, measured: u32) -> u32 {
+    match measured {
+        _ if unlimited => congestion::MAX_WIRE,
+        congestion::MAX_WIRE => congestion::MAX_WIRE - 1,
+        b => b,
+    }
+}
+
 /// Rate adaptation loop: during calls, turn the transport's statistics into
 /// encoder settings ([`congestion`]).
 async fn adapt_rate(
@@ -372,12 +382,7 @@ async fn adapt_rate(
                 ..Sample::default()
             },
         );
-        let down_budget = match down.unlimited() {
-            // which is how the relay knows that nothing limits it
-            true => MAX_WIRE,
-            false if down_measured == MAX_WIRE => MAX_WIRE - 1,
-            false => down_measured,
-        };
+        let down_budget = budget_to_report(down.unlimited(), down_measured);
         if congestion::worth_reporting(down_budget, reported)
             && net.send(hearth_proto::ClientMsg::DownlinkBudget { bps: down_budget })
         {
@@ -546,6 +551,15 @@ mod tests {
     use hearth_crypto::prims::random;
     use hearth_proto::ClientMsg;
     use std::time::Duration;
+
+    #[test]
+    fn a_downlink_at_the_limit_of_voice_is_still_a_limit() {
+        let max = congestion::MAX_WIRE;
+        assert_eq!(budget_to_report(true, 5 * max), max);
+        assert_eq!(budget_to_report(true, max), max);
+        assert_eq!(budget_to_report(false, max), max - 1);
+        assert_eq!(budget_to_report(false, max + 1), max + 1);
+    }
 
     /// A call in progress, with its rate adaptation running.
     struct Call {

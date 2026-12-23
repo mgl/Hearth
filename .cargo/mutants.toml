@@ -94,6 +94,16 @@ exclude_re = [
     "replace < with <= in norm_alpha",
     # equivalent: a band of exactly the minimum width needs no carry-over
     "replace < with <= in erb_bands",
+    # diagnostics only: what the log says of videos
+    "Stats::decoded",
+    "replace \\+= with .= in decode$",
+    "replace \\|\\| with && in adapt_rate",
+    # the picture that stands for a camera or a screen in the tests
+    " in Pattern::start",
+    # cameras and screens, which CI has none of
+    "replace list_(cameras|screens) with",
+    # the browser's decoder, not compiled natively
+    "replace Video::start_over with",
     # helpers of the tests in modules under `cfg(all(test, ...))`, which
     # cargo-mutants does not recognise as tests
     " in tests::",

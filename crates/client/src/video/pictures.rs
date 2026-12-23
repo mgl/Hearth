@@ -53,6 +53,8 @@ impl Pictures {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::pin::pin;
+    use std::task::{Context, Waker};
 
     #[test]
     fn only_the_latest_picture_of_each_video_is_kept() {
@@ -72,5 +74,20 @@ mod tests {
         let got: Vec<_> = got.iter().map(|(s, p)| (*s, p.bgra[0])).collect();
         assert_eq!(got, [((None, Source::Camera), 1), (them, 3)]);
         assert!(p.take().is_empty());
+    }
+
+    #[test]
+    fn waits_until_there_is_a_picture() {
+        let p = Pictures::default();
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut wait = pin!(p.wait());
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        let picture = Picture {
+            width: 1,
+            height: 1,
+            bgra: vec![0; 4],
+        };
+        p.put((None, Source::Camera), picture);
+        assert!(wait.as_mut().poll(&mut cx).is_ready());
     }
 }

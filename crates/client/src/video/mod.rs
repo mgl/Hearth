@@ -821,7 +821,10 @@ mod tests {
         a.video().set_budget(MAX_WIRE + MAX_VIDEO);
         let len = |sent: &[Bytes]| sent.iter().map(|p| p.len()).sum::<usize>();
         // 20 ms at 4 Mb/s and a half, and the packet it ends with
-        let sent = len(&videos(&a.tick(5000)));
+        let sent = videos(&a.tick(5000));
+        let wire = len(&sent) + sent.len() * TRANSPORT_OVERHEAD_BYTES as usize;
+        assert_eq!(a.video().bytes_sent.load(Ordering::Relaxed), wire as u64);
+        let sent = len(&sent);
         assert!((14_000..17_000).contains(&sent), "{sent}");
         assert_eq!(a.video().waiting(), all - sent);
     }
@@ -975,6 +978,27 @@ mod tests {
         assert_eq!(a.video().packets_resent.load(Ordering::Relaxed), 1);
         b.get(&again);
         assert_eq!(b.seen(), [(CAMERA, 1, 3000), (CAMERA, 2, 200)]);
+    }
+
+    #[test]
+    fn an_answer_goes_through_the_relay_twice() {
+        let (mut a, mut b) = pair();
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + MAX_VIDEO);
+        a.frame(CAMERA, true, 100);
+        b.get(&a.tick(5));
+        a.frame(CAMERA, false, 100);
+        a.tick(5); // lost
+        a.frame(CAMERA, false, 100);
+        b.get(&a.tick(5));
+        let mut asks = |ms| {
+            b.now += Duration::from_millis(ms);
+            let dt = Duration::ZERO;
+            // 100 ms to the relay and back: 200 to them, and a quarter more
+            (b.media.video).tick(&b.media, b.now, dt, Duration::from_millis(100));
+            std::mem::take(&mut *b.tap.0.lock()).len()
+        };
+        assert_eq!([asks(20), asks(249), asks(1)], [1, 0, 1]);
     }
 
     #[test]

@@ -535,6 +535,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_list_or_why_there_is_none_is_told() {
+        let (tx, rx) = async_channel::bounded(1);
+        list("test", tx.clone(), || Ok(Event::Cameras(Vec::new())));
+        assert!(matches!(rx.recv_blocking(), Ok(Event::Cameras(_))));
+        list("test", tx, || Err("no portal".into()));
+        assert!(matches!(rx.recv_blocking(), Ok(Event::Error(e)) if e == "no portal"));
+    }
+
+    #[test]
     fn frames_are_made_at_their_rate_and_a_still_screen_gets_sharp() {
         let t = Instant::now();
         let at = |ms| t + Duration::from_millis(ms);

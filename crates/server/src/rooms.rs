@@ -281,7 +281,6 @@ impl Room {
                 || (cap == MAX_WIRE) != (st.cap_sent == MAX_WIRE)
                 || video.abs_diff(st.video_sent) >= 20_000
                 || (video == MAX_VIDEO) != (st.video_sent == MAX_VIDEO)
-                || (video == 0) != (st.video_sent == 0)
                 || loss.abs_diff(st.loss_sent) >= 3
                 || (loss == 0) != (st.loss_sent == 0)
             {
@@ -498,8 +497,15 @@ mod tests {
         let limit = |who: usize, bps: u32| {
             r.members.read()[who].rate.lock().reported = Some((bps, t));
         };
+        // two show something: without a limit, there is room for both
+        for m in &r.members.read()[..2] {
+            m.pace.showed_ms.store(9_500, Ordering::Relaxed);
+        }
         r.adapt_rates_at(t, 10_000);
         assert!(video_caps(&mut ra).is_empty(), "no limit, as at first");
+        for m in &r.members.read()[..2] {
+            m.pace.showed_ms.store(9_000, Ordering::Relaxed); // a second ago
+        }
         // C can take 600 kb/s of video, all for A
         limit(2, MAX_WIRE + 600_000);
         r.adapt_rates_at(t, 10_000);
@@ -517,6 +523,17 @@ mod tests {
         }
         r.adapt_rates_at(t, 10_000);
         assert_eq!(video_caps(&mut ra), vec![300_000]);
+        // the last step to no limit is always told
+        limit(2, MAX_WIRE + 2 * MAX_VIDEO - 2);
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO - 1]);
+        limit(2, MAX_WIRE + 2 * MAX_VIDEO);
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO]);
+        // alone, there is nobody to hold back for
+        let (d, _pd, mut rd) = member(4);
+        room(vec![d]).adapt_rates_at(t, 10_000);
+        assert!(video_caps(&mut rd).is_empty());
         // voice is not held back by any of this
         assert!(
             r.members
@@ -552,11 +569,11 @@ mod tests {
             }
         }
         // again only once there is some margin
-        limit(1, MAX_WIRE + RESUME_VIDEO - 1);
+        limit(1, MAX_WIRE + 149_999);
         assert_eq!(r.forward(1, control).0, 2);
         assert!(video_caps(&mut ra).is_empty());
-        limit(1, MAX_WIRE + RESUME_VIDEO);
-        assert_eq!(video_caps(&mut ra), vec![RESUME_VIDEO]);
+        limit(1, MAX_WIRE + 150_000);
+        assert_eq!(video_caps(&mut ra), vec![150_000]);
         // nobody can: the sender stops
         limit(1, 40_000);
         limit(2, 40_000);

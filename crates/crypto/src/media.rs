@@ -269,6 +269,21 @@ mod tests {
     }
 
     #[test]
+    fn another_key_for_the_same_epoch_replaces_the_first() {
+        let mut rx = MediaReceiver::default();
+        let member = crate::prims::random();
+        let packets = [(); 2].map(|_| {
+            let (key, mut packet) = (crate::prims::random(), Vec::new());
+            MediaSender::new(&member, 1, &key).seal(b"voice", &mut packet);
+            rx.add_key(member, 1, &key);
+            packet
+        });
+        assert!(rx.open(&packets[0]).is_err());
+        assert_eq!(rx.open(&packets[1]).unwrap().sender, member);
+        assert_eq!(rx.keys.len(), 2, "for voice and for video");
+    }
+
+    #[test]
     fn media_roundtrip_replay_and_rekey() {
         let me = [9u8; 32];
         let key = crate::prims::random::<32>();
