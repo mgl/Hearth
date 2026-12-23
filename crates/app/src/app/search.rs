@@ -138,7 +138,7 @@ impl HearthApp {
             .map(|(i, (conv, channel, name))| {
                 nav_row(("named", i), false, p)
                     .child(match conv {
-                        ConvId::Direct(_) => avatar(&name, 22.).into_any_element(),
+                        ConvId::Direct(id) => self.face(&id, 22.).into_any_element(),
                         ConvId::Group(_) => icon(I::Hash, 16., p.muted_fg).into_any_element(),
                     })
                     .child(div().flex_1().min_w_0().truncate().child(name))

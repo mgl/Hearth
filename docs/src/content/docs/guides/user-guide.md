@@ -8,8 +8,9 @@ Shortcuts below use <kbd>Ctrl</kbd>; on macOS, use <kbd>Cmd</kbd> instead.
 ## Your profile
 
 The first time Hearth starts, it creates your identity on this device and
-asks for your name and a relay. Your name is only sent to your contacts,
-encrypted, and you can change it in the settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
+asks for your name and a relay. You can change your name and add a picture in
+the settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>). Both are only sent, encrypted, to
+your contacts and to the members of your groups.
 
 The **relay** is the server that carries your encrypted messages and calls:
 `host:port`, for example `relay.example.org:7443`. You and your contacts must
@@ -32,7 +33,7 @@ name. Your friend pastes it:
 - on first launch, in the relay field: they join your relay and have you as
   a contact in one step;
 - later, in **Add contact** (<kbd>Ctrl</kbd>+<kbd>N</kbd>), which also takes
-  a bare ID.
+  a bare ID and [links to groups](#invite-with-a-link).
 
 With the fingerprint, their app accepts your relay only with that
 certificate, from the first connection. If they already use another relay,
@@ -82,7 +83,8 @@ group, it waits under **Requests**, at the top of the sidebar:
   again.
 - **Block** also drops whatever they send from then on.
 
-Until you accept, they cannot call you, their pictures are not downloaded,
+Until you accept, they cannot call you, the pictures they send are not
+downloaded,
 and the name they announce is shown with a **(?)**. At most 100 requests
 wait at once: those of new strangers are dropped until you answer some.
 
@@ -132,7 +134,7 @@ files go from your device, and only from it.
 
 Open the details of a conversation and choose how long its new messages live,
 from an hour to 30 days. Either of you can change it, and the header says so;
-in a group, the admin chooses. Each device counts from when it gets the
+in a group, the admins choose. Each device counts from when it gets the
 message, read or not. This keeps conversations short, it does not bind
 anyone: whoever reads a message can keep a copy.
 
@@ -181,17 +183,40 @@ offline. Click **Play** on a voice message to hear it.
 ## Groups and channels
 
 **Create a group**: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>, name it, and
-pick members among your contacts. You are its **admin**.
+pick members among your contacts. You are its first **admin**.
 
-A group has text channels. The admin creates them with **New channel** in
-**Members and settings**, and removes them there: the messages of a channel
-go with it, for everyone. The admin can also rename the group.
+A group has text channels. Admins create them with **New channel** in
+**Members and settings**, and remove them there: the messages of a channel
+go with it, for everyone. They can also rename the group and give it a
+picture.
 
-Open **Members and settings** to see who is in the group. The admin can
-**Add members**, **Make admin** and **Remove from group**; anyone can
-**Leave**. A removed member no longer receives the group's messages. An
-admin who leaves hands the role to the next member, so a group always has
-one.
+Open **Members and settings** to see who is in the group. Those who are not
+your contacts are shown under the name they gave themselves, with a **(?)**.
+Admins can **Add members** and **Remove from group**; anyone can **Leave**. A
+removed member no longer receives the group's messages.
+
+### Several admins
+
+The crown next to a member makes them an admin, or takes the role back. All
+admins have the same rights over the group and its members, but over each
+other the oldest decides: an admin can remove, or take the role from, only
+those who became admins after them. If two admins change the group at the same
+moment, both changes are kept; where they contradict each other, the one of
+the older admin holds. When the last admin leaves, the next member takes over,
+so a group always has one.
+
+### Invite with a link
+
+In **Members and settings**, **Create a link** makes a `hearth://join/…` link
+to the group. Whoever has it can join: they click it, or paste it in **Add
+contact**. They need not be anyone's contact, and see the group as soon as one
+of its admins is online. They read what is written from then on, not what was
+before.
+
+Anyone who gets hold of the link can use it, so send it as you would a key.
+An admin can replace it, or remove it, and the old one stops working. It also
+changes when an admin removes someone from the group, so that they cannot come
+back with it.
 
 ## Calls
 
@@ -211,6 +236,19 @@ During a call, the call bar at the bottom left shows:
 - **Mute** (your microphone) and **Deafen** (your speakers too);
 - **camera** and **screen** buttons, to show them;
 - **Hang up**.
+
+**Push to talk**: turn it on in the settings to be heard only while you hold a
+key, <kbd>F8</kbd> unless you choose another. The call bar says when you are
+heard. On the desktop the key also works while another app is in front, and
+only during a call:
+
+- on Linux, through the desktop's global shortcuts (GNOME 48 and later, KDE
+  Plasma, Hyprland), which may ask you first. Elsewhere, Hearth must be in
+  front;
+- on Windows and macOS, no other app sees the key during the call. If another
+  one already uses it, Hearth must be in front.
+
+In the browser, the key works while Hearth's tab is in front.
 
 **Show your camera or your screen**: click the camera or the screen button of
 the call bar, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> for the
@@ -276,12 +314,14 @@ To use it for something else, delete its profile folder.
 
 | Setting | |
 |---|---|
-| **Display name** | the name your contacts see |
+| **Picture** | what your contacts and the members of your groups see next to your name. It is cropped to a square and made small on your device. |
+| **Display name** | the name they see |
 | **Microphone**, **Speakers** | the devices for calls, or the system's default. Hearth switches back on its own when a device you chose is unplugged and plugged in again. |
 | **Camera** | the camera for calls, or the first one there is. |
 | **Echo cancellation** | removes your speakers' sound from the microphone. Not needed with a headset. |
 | **Noise suppression** | neural denoising: keyboard, fans, street. Turn it off to share music. |
 | **Automatic gain** | keeps your voice at a steady level, near or far from the microphone. |
+| **Push to talk** | your microphone is heard only while you hold a key. |
 | **Show messages** | notifications show what messages say, not only who wrote. |
 
 Changes to the voice settings apply to the call in progress too.

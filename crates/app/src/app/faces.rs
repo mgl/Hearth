@@ -1,0 +1,161 @@
+//! Pictures of people and groups, and how to choose ours.
+
+use super::*;
+
+/// A picture as it is drawn, kept as long as it does not change.
+struct Face {
+    data: Arc<Vec<u8>>,
+    image: Arc<gpui::Image>,
+}
+
+type Picture = Option<Arc<Vec<u8>>>;
+
+#[derive(Default)]
+pub(super) struct Faces {
+    me: Option<Face>,
+    contacts: HashMap<IdentityKey, Face>,
+    /// Members of our groups, as they show themselves there.
+    members: HashMap<IdentityKey, Face>,
+    groups: HashMap<GroupId, Face>,
+}
+
+fn face(old: Option<Face>, picture: Picture) -> Option<Face> {
+    let data = picture?;
+    if old.as_ref().is_some_and(|f| f.data == data) {
+        return old;
+    }
+    let image = gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, data.to_vec());
+    let image = Arc::new(image);
+    Some(Face { data, image })
+}
+
+fn set<K: std::hash::Hash + Eq>(all: &mut HashMap<K, Face>, key: K, picture: Picture) {
+    if let Some(f) = face(all.remove(&key), picture) {
+        all.insert(key, f);
+    }
+}
+
+impl Faces {
+    pub(super) fn set_me(&mut self, picture: Picture) {
+        self.me = face(self.me.take(), picture);
+    }
+
+    pub(super) fn contact(&mut self, c: &ContactView) {
+        set(&mut self.contacts, c.id, c.picture.clone());
+    }
+
+    pub(super) fn group(&mut self, g: &GroupView) {
+        set(&mut self.groups, g.id, g.picture.clone());
+        for (id, person) in &g.people {
+            set(&mut self.members, *id, person.picture.clone());
+        }
+    }
+}
+
+impl HearthApp {
+    /// Someone's picture, or their initials.
+    pub(super) fn face(&self, id: &IdentityKey, size: f32) -> Avatar {
+        let shown = match *id == self.me {
+            true => self.faces.me.as_ref(),
+            // they are not to be seen any more
+            false if self.blocked.contains_key(id) => None,
+            false => {
+                let contact = self.faces.contacts.get(id);
+                contact.or_else(|| self.faces.members.get(id))
+            }
+        };
+        let avatar = avatar(&self.name_of(id), size);
+        match shown {
+            Some(f) => avatar.src(f.image.clone()),
+            None => avatar,
+        }
+    }
+
+    pub(super) fn voice_face(&self, id: &IdentityKey, size: f32, speaking: bool, p: Pal) -> Div {
+        voice_ring(self.face(id, size), speaking, p)
+    }
+
+    /// A group's picture, or an icon for all of those without.
+    pub(super) fn group_face(&self, g: &GroupId, size: f32, p: Pal) -> AnyElement {
+        match self.faces.groups.get(g) {
+            Some(f) => avatar(&self.conv_title(&ConvId::Group(*g)), size)
+                .src(f.image.clone())
+                .into_any_element(),
+            None => icon(I::Users, size * 0.8, p.muted_fg).into_any_element(),
+        }
+    }
+
+    /// Have the user choose the picture of a group, or theirs.
+    pub(super) fn pick_picture(
+        &mut self,
+        group: Option<GroupId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let picked = Self::pick_file("Choose", cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let made = match picked.await {
+                Ok(Some(image)) => {
+                    let make = async move { make_picture(&image) };
+                    cx.background_spawn(make).await.map_err(|e| e.to_string())
+                }
+                Ok(None) => return,
+                Err(e) => Err(e),
+            };
+            let _ = this.update_in(cx, |this, window, cx| match made {
+                Ok(picture) => {
+                    tracing::debug!("ui: picture chosen");
+                    this.client.send(set_picture(group, Some(picture)));
+                }
+                Err(e) => window.push_notification(
+                    Notification::error(format!("Could not use this picture: {e}")),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    /// Buttons to choose a picture, and to do without.
+    pub(super) fn picture_buttons(&self, group: Option<GroupId>, cx: &mut Context<Self>) -> Div {
+        let has = match &group {
+            Some(g) => self.faces.groups.contains_key(g),
+            None => self.faces.me.is_some(),
+        };
+        h_flex()
+            .gap_2()
+            .child(
+                Button::new("picture-pick")
+                    .label(if has {
+                        "Change picture…"
+                    } else {
+                        "Add a picture…"
+                    })
+                    .icon(I::Image)
+                    .outline()
+                    .small()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.pick_picture(group, window, cx)
+                    })),
+            )
+            .when(has, |d| {
+                d.child(
+                    Button::new("picture-remove")
+                        .icon(I::Trash)
+                        .ghost()
+                        .small()
+                        .tooltip("Remove the picture")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                            this.client.send(set_picture(group, None))
+                        })),
+                )
+            })
+    }
+}
+
+fn set_picture(group: Option<GroupId>, picture: Option<Vec<u8>>) -> Command {
+    match group {
+        Some(group) => Command::SetGroupPicture { group, picture },
+        None => Command::SetPicture(picture),
+    }
+}

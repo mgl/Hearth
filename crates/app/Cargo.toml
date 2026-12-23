@@ -33,6 +33,14 @@ jiff = "1"
 tracing-subscriber.workspace = true
 mimalloc.workspace = true
 
+# push-to-talk while another app has the focus
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+futures-util = { version = "0.3", default-features = false }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+global-hotkey = { version = "0.11", default-features = false }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui_platform = { version = "0.3", default-features = false }
 jiff = { version = "1", features = ["js"] }
