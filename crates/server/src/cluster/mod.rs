@@ -402,17 +402,18 @@ pub(crate) mod tests {
     pub async fn relays(count: usize) -> Vec<ServerHandle> {
         let path = std::env::temp_dir().join(format!("hearth-{}", crate::hex(&random::<16>())));
         std::fs::write(&path, crate::hex(&random::<32>())).unwrap();
-        // free for both protocols; held until all are chosen
-        let mut held = Vec::new();
-        while held.len() < count {
-            let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            if let Ok(udp) = std::net::UdpSocket::bind(tcp.local_addr().unwrap()) {
-                held.push((tcp, udp));
+        // free for both protocols, and below those the system gives to the
+        // connections of the other tests
+        let mut addrs: Vec<std::net::SocketAddr> = Vec::new();
+        while addrs.len() < count {
+            let port = 10_000 + u16::from_be_bytes(random()) % 20_000;
+            let addr = ([127, 0, 0, 1], port).into();
+            let free = std::net::TcpListener::bind(addr).is_ok()
+                && std::net::UdpSocket::bind(addr).is_ok();
+            if free && !addrs.contains(&addr) {
+                addrs.push(addr);
             }
         }
-        let addrs = held.iter().map(|(tcp, _)| tcp.local_addr().unwrap());
-        let addrs: Vec<std::net::SocketAddr> = addrs.collect();
-        drop(held);
         let mut relays = Vec::new();
         for addr in &addrs {
             let mut c = crate::Config {

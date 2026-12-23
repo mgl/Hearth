@@ -21,13 +21,14 @@ struct Cluster {
     dir: PathBuf,
 }
 
-/// A port free for both protocols.
+/// A port free for both protocols, and that stays so: drawn below those the
+/// system gives to the connections of the other tests.
 fn free_port() -> u16 {
     loop {
-        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = tcp.local_addr().unwrap();
-        if UdpSocket::bind(addr).is_ok() {
-            return addr.port();
+        let port = 10_000 + u16::from_be_bytes(random()) % 20_000;
+        let addr = ("127.0.0.1", port);
+        if TcpListener::bind(addr).is_ok() && UdpSocket::bind(addr).is_ok() {
+            return port;
         }
     }
 }
@@ -81,10 +82,12 @@ impl Cluster {
             .build()
             .unwrap();
         // after a crash, the port takes a moment to be free
+        let start = std::time::Instant::now();
         let handle = loop {
-            let start = hearth_server::start(self.configs[i].clone());
-            match runtime.spawn(start).await.unwrap() {
+            let relay = hearth_server::start(self.configs[i].clone());
+            match runtime.spawn(relay).await.unwrap() {
                 Ok(handle) => break handle,
+                Err(e) if start.elapsed() > Duration::from_secs(20) => panic!("{e:#}"),
                 Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
             }
         };
