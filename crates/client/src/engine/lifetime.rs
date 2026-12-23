@@ -1,6 +1,7 @@
 //! Messages that disappear: each says how long it lives once a device has it.
 
 use super::*;
+use crate::group::GroupEdit;
 
 /// The shortest life of a message, in seconds: with less, someone could have
 /// theirs gone before they are read.
@@ -32,7 +33,7 @@ impl Engine {
                 }
             }
             ConvId::Group(g) => {
-                self.edit_group(g, |s| std::mem::replace(&mut s.lifetime, secs) != secs);
+                self.edit_group(g, GroupEdit::Lifetime(secs));
             }
         }
     }
@@ -164,12 +165,12 @@ mod tests {
         for (secs, version) in [(Some(1), 2), (Some(HOUR), 2), (None, 3)] {
             b.e.command(Command::SetLifetime { conv, secs });
             assert_eq!(b.e.group_view(&g).unwrap().lifetime, secs.map(|_| HOUR));
-            assert_eq!(b.e.st.groups[&g].state.version, version);
+            assert_eq!(b.e.st.groups[&g].state.changes_of(&b.e.me()), version);
         }
         let mut state = b.e.st.groups[&g].state.clone();
-        state.admin = peer;
+        state.admins[0].id = peer;
         b.e.st.groups.get_mut(&g).unwrap().state = state.clone();
-        (state.lifetime, state.version) = (Some(3), 9);
+        (state.lifetime, state.admins[0].changes) = (Some(3), 9);
         b.e.direct(peer, 0, DirectContent::GroupState(state));
         assert_eq!(b.e.lifetime(&conv), Some(HOUR), "no less");
     }
