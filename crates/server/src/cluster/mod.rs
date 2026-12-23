@@ -2,7 +2,7 @@
 //!
 //! Clients connect to any of them. Every relay keeps a link to each of the
 //! others ([`link`]), and what one of them alone would keep is spread: each
-//! identity, file and upload token has two *owners*, chosen by hashing among
+//! identity, device list, file and upload token has two *owners*, chosen by hashing among
 //! the relays that can be reached ([`View::owners`]), so that every relay finds
 //! them without asking.
 //!
@@ -10,6 +10,8 @@
 //!   a client signs in to tells them ([`Request::Attach`]), and they push what
 //!   arrives to it. Both do: the client gets a message once, but losing one of
 //!   them loses nothing. ([`front`] is the client's side, [`owner`] the other.)
+//! * Device lists ([`Request::PutRecord`]) are asked of both, and the latest
+//!   counts: one that comes back may still have an old one.
 //! * One-time prekeys are with the first owner only: nobody can hand the same
 //!   one out twice.
 //! * A call's media goes straight from the relay of who talks to those of who
@@ -28,11 +30,13 @@ mod secret;
 use crate::Shared;
 use crate::config;
 use crate::rooms::Elsewhere;
-use crate::store::{Queued, StoredBundle};
+use crate::store::{Queued, StoredBundle, StoredRecord};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use hearth_crypto::prims::sha256;
-use hearth_proto::{BlobId, ErrorCode, IdentityKey, OneTimePrekey, PrekeyBundle, RoomId};
+use hearth_proto::{
+    BlobId, ErrorCode, IdentityKey, OneTimePrekey, PrekeyBundle, RecordSlot, RoomId,
+};
 use link::Link;
 use parking_lot::{Mutex, RwLock};
 pub use secret::Secret;
@@ -316,6 +320,16 @@ pub enum Request {
         one_time: Vec<OneTimePrekey>,
         messages: Vec<Queued>,
     },
+    /// Keep a device list. A slot that is empty must be paid, and the answer
+    /// is [`ErrorCode::BadToken`] if it was not.
+    PutRecord {
+        slot: RecordSlot,
+        record: StoredRecord,
+        paid: bool,
+    },
+    GetRecord {
+        slot: RecordSlot,
+    },
     BlobCreate {
         blob: BlobId,
         size: u64,
@@ -348,6 +362,7 @@ pub enum Reply {
     /// `None`: the identity signed in elsewhere since.
     Attached(Option<Mailbox>),
     Bundle(Option<Box<PrekeyBundle>>),
+    Record(Option<StoredRecord>),
     Granted {
         evaluated: Vec<[u8; 32]>,
         #[serde(with = "BigArray")]

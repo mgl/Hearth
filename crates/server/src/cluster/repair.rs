@@ -6,7 +6,7 @@ use super::{Node, Reply, Request, View, ask, front};
 use crate::Shared;
 use crate::store::Queued;
 use futures_util::StreamExt;
-use hearth_proto::{BLOB_CHUNK, BlobId, IdentityKey, blob_chunks, now_millis};
+use hearth_proto::{BLOB_CHUNK, BlobId, ErrorCode, IdentityKey, blob_chunks, now_millis};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,8 +40,12 @@ pub async fn run(shared: Arc<Shared>) {
         front::attach_again(&shared).await;
         if *view == kept {
             // nothing to copy
-        } else if copy_mailboxes(&shared, before(&kept, &view), &view).await {
-            kept = (*view).clone();
+        } else {
+            let old = before(&kept, &view);
+            let mailboxes = copy_mailboxes(&shared, old, &view).await;
+            if copy_records(&shared, old, &view).await && mailboxes {
+                kept = (*view).clone();
+            }
         }
         // files are large, and most relays that stop come back soon
         if files.due(&view, shared.cluster.copy_files_after, Instant::now()) {
@@ -171,6 +175,34 @@ async fn copy_mailbox(
     ok
 }
 
+/// Copy each device list to the owners that miss it, and drop those that are
+/// not ours. Returns whether all of them answered.
+async fn copy_records(shared: &Arc<Shared>, old: &View, new: &View) -> bool {
+    let all = shared.store.lock().all_records();
+    let copies = all.into_iter().map(|(slot, record)| async move {
+        let (to, ours) = newcomers(shared, old, new, &slot);
+        let version = record.version;
+        let (mut answered, mut kept) = (true, true);
+        for node in to {
+            let record = record.clone();
+            let paid = true;
+            match ask(shared, node, Request::PutRecord { slot, record, paid }).await {
+                // it has one that is as good
+                Some(Reply::Done | Reply::Refused(ErrorCode::BadRequest)) => {}
+                // no room: it stays here, where it is found too
+                Some(_) => kept = false,
+                None => answered = false,
+            }
+        }
+        if answered && kept && !ours {
+            shared.store.lock().forget_record(&slot, version);
+        }
+        answered
+    });
+    let copies = futures_util::stream::iter(copies).buffer_unordered(AT_ONCE);
+    copies.fold(true, |all, ok| async move { all && ok }).await
+}
+
 /// Cut in requests of about [`BATCH`] bytes, at least one.
 fn batches(messages: Vec<Queued>) -> Vec<Vec<Queued>> {
     let mut all = vec![Vec::new()];
@@ -256,7 +288,8 @@ async fn copy_file(
 mod tests {
     use super::*;
     use crate::cluster::tests::{message, owned_by, relays, unreachable};
-    use crate::store::tests::{bundle, otk};
+    use crate::store::tests::{bundle, otk, record};
+    use crate::store::{MAX_RECORDS, StoredRecord};
 
     #[tokio::test]
     async fn files_wait_until_nothing_changes() {
@@ -346,6 +379,57 @@ mod tests {
         assert!(copy_files(old, &view).await);
         assert!(second.blobs.has(&file) && !old.blobs.has(&file));
         assert_eq!(second.blobs.get(file, 0).await, Ok(vec![7; 5]));
+    }
+
+    #[tokio::test]
+    async fn a_device_list_goes_to_the_owners() {
+        let relays = relays(3).await;
+        let [first, second, old] = [0, 1, 2].map(|i| &relays[i].shared);
+        // past what the relays do by themselves once linked
+        tokio::time::sleep(SETTLE * 5).await;
+        let view = old.cluster.view();
+        let slot = owned_by(&relays[0], [0, 1]);
+        let put = |shared: &Shared, version| {
+            let mut record = record(0, version, 1).1;
+            record.last_used = now_millis();
+            shared.store.lock().put_record(slot, record).unwrap();
+        };
+        let versions = || {
+            let at = |s: &Arc<Shared>| {
+                let all = s.store.lock().all_records();
+                let r = all.into_iter().find(|(s, _)| *s == slot);
+                r.map(|(_, r)| r.version)
+            };
+            [at(first), at(second), at(old)]
+        };
+        put(old, 2);
+        let nobody = unreachable(&view);
+        assert!(!copy_records(old, &View::default(), &nobody).await);
+        assert_eq!(versions(), [None, None, Some(2)]);
+
+        // one has no room, and none can be made by trying again
+        let filler: Vec<_> = (0..MAX_RECORDS as u64)
+            .map(|i| {
+                let mut slot = [0; 32];
+                slot[..8].copy_from_slice(&i.to_be_bytes());
+                (slot, record(0, 1, 1).1)
+            })
+            .collect();
+        let fill = |r: (_, StoredRecord)| second.store.lock().put_record(r.0, r.1).unwrap();
+        filler.iter().cloned().for_each(fill);
+        assert!(copy_records(old, &View::default(), &view).await);
+        assert_eq!(versions(), [Some(2), None, Some(2)]);
+        for (slot, _) in &filler {
+            second.store.lock().forget_record(slot, 1);
+        }
+
+        // one has a later one
+        put(first, 3);
+        assert!(copy_records(old, &View::default(), &view).await);
+        assert_eq!(versions(), [Some(3), Some(2), None]);
+        // which it gives to the other
+        assert!(copy_records(first, &View::default(), &first.cluster.view()).await);
+        assert_eq!(versions(), [Some(3), Some(3), None]);
     }
 
     #[test]

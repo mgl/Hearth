@@ -6,7 +6,9 @@
 //! aws-lc-rs. Re-record only for a deliberate, versioned change:
 //! `HEARTH_BLESS=1 cargo test -p hearth-crypto --test known_answers`.
 
+use hearth_crypto::devices::{Device, Root, record_slot};
 use hearth_crypto::identity::{Identity, IdentitySecret, verify};
+use hearth_crypto::link::LinkCode;
 use hearth_crypto::media::{MediaReceiver, MediaSender};
 use hearth_crypto::prims::{
     XKeyPair, hkdf, hmac256, open_with_message_key, pad, seal_with_message_key, sha256, unpad,
@@ -104,6 +106,21 @@ fn known_answers() {
     let opened = rx.open(&pkt).unwrap();
     assert_eq!(opened.payload, b"opus frames 2-4");
     l.push(("media.frame2", hex(&pkt)));
+
+    // an identity on two devices, and where the relay keeps their list
+    let root: Root =
+        postcard::from_bytes(&postcard::to_allocvec(&(bytes32(1), alice.public)).unwrap()).unwrap();
+    let id = root.public();
+    let devices = [&bob, &identity(3)].map(|d| Device::joining(d, &id));
+    let list = root.sign(2, devices.to_vec()).unwrap();
+    l.push(("devices.list", hex(&postcard::to_allocvec(&list).unwrap())));
+    l.push(("devices.slot", hex(&record_slot(&id))));
+
+    l.push(("devices.writer", hex(&root.record(&list).unwrap().writer)));
+
+    // the code typed on a new device, and where the two meet
+    let code = LinkCode::parse("008J4-CT4AN-K7F24-SNAXW-SQFEZ-Y").unwrap();
+    l.push(("link.address", hex(&code.address().unwrap().public)));
 
     golden(&l);
 }

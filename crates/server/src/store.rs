@@ -1,10 +1,11 @@
-//! Server state: prekey bundles, one-time prekeys and offline queues.
+//! Server state: prekey bundles, one-time prekeys, offline queues and records.
 //! Everything stored here is either public key material or E2E ciphertext.
 
 use anyhow::Result;
 use bytes::Bytes;
 use hearth_proto::{
-    ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, SignedPrekey,
+    ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, Record, RecordSlot,
+    SignedPrekey,
 };
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
@@ -15,6 +16,10 @@ pub const MAX_QUEUE_MSGS: usize = 10_000;
 pub const MAX_QUEUE_BYTES: usize = 64 * 1024 * 1024;
 pub const QUEUE_TTL_MS: u64 = 30 * 24 * 3600 * 1000;
 pub const BUNDLE_TTL_MS: u64 = 180 * 24 * 3600 * 1000;
+/// Records kept, about 1.2 kB each.
+pub const MAX_RECORDS: usize = 100_000;
+/// A record nobody has read or written for this long goes.
+pub const RECORD_TTL_MS: u64 = BUNDLE_TTL_MS;
 pub const OTK_LOW_WATERMARK: usize = 20;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -37,12 +42,33 @@ pub struct Queued {
     pub payload: Bytes,
 }
 
+/// A [`Record`] whose signature was checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredRecord {
+    pub writer: [u8; 32],
+    pub version: u64,
+    pub data: Bytes,
+    pub last_used: u64,
+}
+
+impl StoredRecord {
+    pub fn new(r: Record, now: u64) -> Self {
+        Self {
+            writer: r.writer,
+            version: r.version,
+            data: r.data.into(),
+            last_used: now,
+        }
+    }
+}
+
 /// Cloning it copies no payload, so that a snapshot holds the lock briefly.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Store {
     queues: HashMap<IdentityKey, VecDeque<Queued>>,
     bundles: HashMap<IdentityKey, StoredBundle>,
     one_time: HashMap<IdentityKey, VecDeque<OneTimePrekey>>,
+    records: HashMap<RecordSlot, StoredRecord>,
     #[serde(skip)]
     queue_bytes: HashMap<IdentityKey, usize>,
     #[serde(skip)]
@@ -224,8 +250,63 @@ impl Store {
         (Some(bundle), self.one_time_count(target))
     }
 
+    pub fn has_record(&self, slot: &RecordSlot) -> bool {
+        self.records.contains_key(slot)
+    }
+
+    pub fn records(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn has_room_for_records(&self) -> bool {
+        self.records() < MAX_RECORDS
+    }
+
+    /// Keep `r`: in an empty slot, or in place of an older one of the same
+    /// writer. The same one again is fine: each connection of the writer
+    /// sends it, which keeps it from expiring.
+    pub fn put_record(&mut self, slot: RecordSlot, r: StoredRecord) -> Result<(), ErrorCode> {
+        let full = !self.has_room_for_records();
+        match self.records.get_mut(&slot) {
+            None if full => return Err(ErrorCode::QuotaExceeded),
+            Some(old) if old.writer != r.writer => return Err(ErrorCode::BadRequest),
+            Some(old) if old.version == r.version && old.data == r.data => {
+                old.last_used = old.last_used.max(r.last_used);
+                return Ok(());
+            }
+            Some(old) if old.version >= r.version => return Err(ErrorCode::BadRequest),
+            _ => {}
+        }
+        self.records.insert(slot, r);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// What `slot` holds, for a client that asks at `now`.
+    pub fn record(&mut self, slot: &RecordSlot, now: u64) -> Option<StoredRecord> {
+        let r = self.records.get_mut(slot)?;
+        r.last_used = now;
+        Some(r.clone())
+    }
+
+    /// All of them, to copy: that does not count as a use.
+    pub fn all_records(&self) -> Vec<(RecordSlot, StoredRecord)> {
+        self.records.iter().map(|(s, r)| (*s, r.clone())).collect()
+    }
+
+    /// Forget what `slot` holds, unless it is newer than `version`.
+    pub fn forget_record(&mut self, slot: &RecordSlot, version: u64) {
+        if self.records.get(slot).is_some_and(|r| r.version <= version) {
+            self.records.remove(slot);
+            self.dirty = true;
+        }
+    }
+
     pub fn expire(&mut self, now: u64) {
-        let mut changed = false;
+        let before = self.records.len();
+        self.records
+            .retain(|_, r| now.saturating_sub(r.last_used) <= RECORD_TTL_MS);
+        let mut changed = self.records.len() != before;
         for q in self.queues.values_mut() {
             let before = q.len();
             q.retain(|m| now.saturating_sub(m.ts) < QUEUE_TTL_MS);
@@ -546,6 +627,95 @@ pub(crate) mod tests {
         assert!(!s.has_bundle(&A));
     }
 
+    pub fn record(slot: u8, version: u64, data: u8) -> (RecordSlot, StoredRecord) {
+        let r = StoredRecord {
+            writer: [7; 32],
+            version,
+            data: vec![data; 3].into(),
+            last_used: 0,
+        };
+        ([slot; 32], r)
+    }
+
+    fn put(s: &mut Store, (slot, r): (RecordSlot, StoredRecord)) -> Result<(), ErrorCode> {
+        s.put_record(slot, r)
+    }
+
+    fn data(s: &mut Store) -> Option<Bytes> {
+        s.record(&[1; 32], 0).map(|r| r.data)
+    }
+
+    #[test]
+    fn a_record_is_replaced_by_a_later_one_of_its_writer() {
+        let mut s = Store::default();
+        assert_eq!(s.record(&[1; 32], 0), None);
+        assert!(!s.has_record(&[1; 32]));
+        assert_eq!(put(&mut s, record(1, 5, 1)), Ok(()));
+        assert!(s.has_record(&[1; 32]) && !s.has_record(&[2; 32]));
+        assert!(s.take_dirty());
+        let refused = Err(ErrorCode::BadRequest);
+        let mut other = record(1, 6, 2);
+        other.1.writer = [8; 32];
+        assert_eq!(put(&mut s, other), refused, "not theirs");
+        assert_eq!(put(&mut s, record(1, 4, 2)), refused, "older");
+        assert_eq!(put(&mut s, record(1, 4, 1)), refused, "older");
+        assert_eq!(put(&mut s, record(1, 5, 2)), refused, "not newer");
+        assert_eq!(put(&mut s, record(1, 5, 1)), Ok(()), "sent again");
+        assert_eq!(data(&mut s), Some(vec![1; 3].into()));
+        assert!(!s.take_dirty());
+        assert_eq!(put(&mut s, record(1, 6, 2)), Ok(()));
+        assert_eq!(data(&mut s), Some(vec![2; 3].into()));
+        assert!(s.take_dirty());
+    }
+
+    #[test]
+    fn a_record_is_forgotten_unless_a_newer_one_came() {
+        let mut s = Store::default();
+        put(&mut s, record(1, 5, 1)).unwrap();
+        s.take_dirty();
+        s.forget_record(&[1; 32], 4);
+        assert!(s.has_record(&[1; 32]) && !s.take_dirty());
+        assert_eq!(s.all_records(), [record(1, 5, 1)]);
+        s.forget_record(&[1; 32], 5);
+        assert!(!s.has_record(&[1; 32]) && s.take_dirty());
+    }
+
+    #[test]
+    fn records_are_kept_up_to_a_limit() {
+        let mut s = Store::default();
+        for i in 0..MAX_RECORDS {
+            assert!(s.has_room_for_records());
+            let (mut slot, r) = record(0, 1, 1);
+            slot[..8].copy_from_slice(&i.to_be_bytes());
+            s.put_record(slot, r).unwrap();
+        }
+        assert!(!s.has_room_for_records());
+        let full = Err(ErrorCode::QuotaExceeded);
+        assert_eq!(put(&mut s, record(9, 1, 1)), full);
+        assert_eq!(put(&mut s, record(0, 2, 1)), Ok(()), "a later one");
+    }
+
+    #[test]
+    fn a_record_nobody_uses_expires() {
+        assert_eq!(RECORD_TTL_MS, 180 * DAY);
+        let mut s = Store::default();
+        put(&mut s, record(1, 1, 1)).unwrap();
+        put(&mut s, record(2, 1, 1)).unwrap();
+        put(&mut s, record(3, 1, 1)).unwrap();
+        s.record(&[2; 32], DAY);
+        let (slot, mut again) = record(3, 1, 1);
+        again.last_used = DAY;
+        s.put_record(slot, again).unwrap();
+        put(&mut s, record(3, 1, 1)).unwrap();
+        s.take_dirty();
+        s.expire(RECORD_TTL_MS);
+        assert!(!s.take_dirty() && s.has_record(&[1; 32]));
+        s.expire(RECORD_TTL_MS + 1);
+        assert!(s.take_dirty() && !s.has_record(&[1; 32]));
+        assert!(s.has_record(&[2; 32]), "read a day later");
+        assert!(s.has_record(&[3; 32]), "sent again a day later");
+    }
+
     #[tokio::test]
     async fn saved_state_loads_back() {
         let dir = std::env::temp_dir().join(format!("hearth-store-{}", std::process::id()));
@@ -558,11 +728,13 @@ pub(crate) mod tests {
         s.enqueue(A, message(2, 6, b"hello")).unwrap();
         s.publish_bundle(B, bundle(2, 9));
         s.upload_one_time(B, vec![otk(4), otk(5)]);
+        put(&mut s, record(1, 5, 1)).unwrap();
         save(&dir, s.clone()).await.unwrap();
         let mut l = load(&dir).await.unwrap();
         assert_eq!(l.pending(&A), s.pending(&A));
         assert_eq!(l.fetch_bundle(&B), s.fetch_bundle(&B));
         assert_eq!(l.one_time_count(&B), 1);
+        assert_eq!(data(&mut l), Some(vec![1; 3].into()));
         // the byte counts are rebuilt, not saved
         assert_eq!(l.queue_bytes[&A], MAX_QUEUE_BYTES - 5);
         assert_eq!(

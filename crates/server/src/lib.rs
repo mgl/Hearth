@@ -103,6 +103,11 @@ impl ServerHandle {
         self.shared.cluster.counts()
     }
 
+    /// Device lists kept.
+    pub fn records(&self) -> usize {
+        self.shared.store.lock().records()
+    }
+
     /// SHA-256 hashes of the browser certificates to pin (current, next).
     /// Empty when a CA certificate is configured.
     pub fn web_hashes(&self) -> Vec<[u8; 32]> {

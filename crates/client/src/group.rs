@@ -36,6 +36,8 @@ pub enum GroupEdit {
     Remove(IdentityKey),
     /// Someone left on their own: the others get a new secret.
     Left(IdentityKey),
+    /// A member took one of their devices off, which knows this secret.
+    Rekey([u8; 32]),
     Admin {
         member: IdentityKey,
         on: bool,
@@ -84,6 +86,15 @@ impl GroupEdit {
                     s.secret = random();
                 }
                 left
+            }
+            Self::Rekey(old) => {
+                // unless another administrator did
+                let known = s.secret == *old;
+                if known {
+                    s.secret = random();
+                    s.link = s.link.map(|_| random());
+                }
+                known
             }
             Self::Admin { member, on } => {
                 // an administrator may step down, not the last one
@@ -204,7 +215,10 @@ impl Group {
             return false;
         }
         let known = state.changes_of(me);
-        self.ours.retain(|(n, _)| *n > known);
+        // another device of ours made its own change of this number
+        let twice = state.admins == self.state.admins;
+        self.ours
+            .retain(|(n, _)| *n > known || twice && *n == known);
         self.update(state);
         true
     }
@@ -334,6 +348,53 @@ mod tests {
         assert!(g.edit(&ANN, GroupEdit::Remove(*EVE)));
         assert_eq!((g.state.link, &g.state.members[..]), (None, &[*ANN][..]));
         assert_eq!(g.old_secrets.len(), OLD_SECRETS);
+    }
+
+    #[test]
+    fn a_secret_that_a_lost_device_knows_is_changed_once() {
+        let mut g = group();
+        assert!(g.edit(&ANN, GroupEdit::Link(Some([7; 16]))));
+        let old = g.state.secret;
+        assert!(!g.edit(&BOB, GroupEdit::Rekey(old)), "a member");
+        assert!(g.edit(&ANN, GroupEdit::Rekey(old)));
+        let new = g.state.clone();
+        assert!(new.secret != old && new.link != Some([7; 16]));
+        assert!(new.link.is_some());
+        assert!(!g.edit(&ANN, GroupEdit::Rekey(old)));
+        assert_eq!(g.state, new);
+    }
+
+    #[test]
+    fn two_devices_of_an_administrator_agree() {
+        // which of the two gives way is a matter of luck
+        for _ in 0..16 {
+            let mut one = group();
+            let (mut two, mut eves) = (one.clone(), one.clone());
+            assert!(one.edit(&ANN, name("crew")));
+            for g in [&mut two, &mut eves] {
+                assert!(g.receive(&ANN, *ANN, one.state.clone()));
+            }
+            assert!(one.edit(&ANN, GroupEdit::AddChannel("news".into())));
+            assert!(two.edit(&ANN, name("band")));
+            assert_eq!(one.state.admins, two.state.admins);
+            let (a, b) = (one.state.clone(), two.state.clone());
+            assert!(eves.receive(&EVE, *ANN, a.clone()));
+            assert_eq!(eves.receive(&EVE, *ANN, b.clone()), b.follows(&a));
+            let (kept, lost, winner) = match b.follows(&a) {
+                true => (&mut two, &mut one, b),
+                false => (&mut one, &mut two, a),
+            };
+            assert!(!kept.receive(&ANN, *ANN, lost.state.clone()));
+            assert!(lost.receive(&ANN, *ANN, winner.clone()));
+            assert!(!lost.receive(&ANN, *ANN, winner));
+            // it makes its change again, and only that one
+            assert!(lost.lost() && lost.redo(&ANN));
+            for g in [kept, &mut eves] {
+                assert!(g.receive(&ANN, *ANN, lost.state.clone()));
+                assert_eq!(g.state.name, "band");
+                assert_eq!(g.state.channels, ["general", "news"]);
+            }
+        }
     }
 
     #[test]

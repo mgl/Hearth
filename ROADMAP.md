@@ -12,8 +12,7 @@ What comes next, roughly in this order. What is already there is in the
    pull request.
 3. **Video calls and screen sharing**, 1:1 and in groups, end-to-end
    encrypted, with hardware encoding and decoding where the platform has it.
-4. **Several devices per identity**.
-5. **Formal verification** of the design and of the code. For the protocols,
+4. **Formal verification** of the design and of the code. For the protocols,
    a model in ProVerif or Tamarin: secrecy and authentication of PQXDH and
    the Double Ratchet, integrity of files and sender keys. For the code,
    [Aeneas](https://github.com/AeneasVerif/aeneas), which translates safe

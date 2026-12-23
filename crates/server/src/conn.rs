@@ -519,6 +519,17 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 };
                 reply(tx, m)?;
             }
+            (ClientMsg::PutRecord { req, record, token }, None) => {
+                let m = match front::put_record(shared, *record, token).await {
+                    Ok(()) => ServerMsg::RecordStored { req },
+                    Err(code) => ServerMsg::Error { req, code },
+                };
+                reply(tx, m)?;
+            }
+            (ClientMsg::GetRecord { req, slot }, None) => {
+                let data = front::get_record(shared, slot).await;
+                reply(tx, ServerMsg::Record { req, data })?;
+            }
             (
                 ClientMsg::BlobPut {
                     req,

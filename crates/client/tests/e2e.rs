@@ -61,6 +61,17 @@ async fn wait<T>(p: &Peer, what: &str, mut f: impl FnMut(&Event) -> Option<T>) -
         .unwrap_or_else(|_| panic!("timeout waiting for {what}"))
 }
 
+async fn until(f: impl Fn() -> bool) {
+    let fut = async {
+        while !f() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let limit = Duration::from_secs(10);
+    let done = tokio::time::timeout(limit, fut).await;
+    done.expect("the relay is not in the state expected");
+}
+
 async fn connected(p: &Peer) {
     let tcp = wait(p, "connection", |e| match e {
         Event::Connection(ConnState::Connected { tcp, .. }) => Some(*tcp),
@@ -247,6 +258,10 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
     let d = start(addr(1), d_dir.clone());
     connected(&d).await;
     let d_id = d.h.me;
+    // each device list is kept by two relays
+    let copies = relays.len().min(2);
+    let records = || relays.iter().map(|r| r.records()).sum::<usize>();
+    until(|| records() == 4 * copies).await;
     stop(d).await;
     a.h.send(Command::SendText {
         conv: ConvId::Direct(d_id),
@@ -256,11 +271,9 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
     });
     wait(&a, "queued on server", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, conv: ConvId::Direct(x), .. } if *x == d_id).then_some(())).await;
     // the message, and the profile a sends to a new contact before it
-    let held: usize = relays.iter().map(|r| r.queued_for(&d_id)).sum();
-    let copies = relays.len().min(2);
-    assert_eq!(held, 2 * copies, "messages held by the relays");
-    let all: usize = relays.iter().map(|r| r.queued_messages()).sum();
-    assert!(all >= held, "counted with everyone's");
+    // (its queue is under the key of d's device, which only a knows)
+    let queued = || relays.iter().map(|r| r.queued_messages()).sum::<usize>();
+    until(|| queued() == 2 * copies).await;
     let d = start(addr(2), d_dir.clone());
     assert_eq!(d.h.me, d_id, "identity persisted");
     text(&d, "you were offline").await;

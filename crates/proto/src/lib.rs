@@ -35,9 +35,9 @@ pub type MemberId = [u8; 32];
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 6: calls go over the anonymous connection too
-/// ([`ClientMsg::Anonymous`]), so the relay no longer learns who is in one.
-pub const PROTOCOL_VERSION: u16 = 6;
+/// Version 7: the relay keeps the device list of each identity, sealed
+/// ([`Record`]).
+pub const PROTOCOL_VERSION: u16 = 7;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -90,6 +90,37 @@ pub fn blob_chunks(size: u64) -> u32 {
 pub fn blob_chunk_len(size: u64, index: u32) -> usize {
     let start = u64::from(index) * BLOB_CHUNK as u64;
     size.saturating_sub(start).min(BLOB_CHUNK as u64) as usize
+}
+
+/// Where the relay keeps a [`Record`].
+pub type RecordSlot = [u8; 32];
+/// Bytes of a record's data: all have the same size, whatever they hold.
+pub const RECORD_LEN: usize = 1052;
+const RECORD_CONTEXT: &[u8] = b"hearth-record-v1";
+
+/// Something the relay keeps for whoever knows where it is: the sealed list
+/// of the devices of an identity (`hearth_crypto::devices`). The relay can
+/// tell neither what it holds nor whose it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub slot: RecordSlot,
+    /// Ed25519 key of the only one who may replace it, made for that.
+    pub writer: [u8; 32],
+    /// Only a higher one replaces it.
+    pub version: u64,
+    /// [`RECORD_LEN`] bytes.
+    pub data: Vec<u8>,
+    /// By `writer`, over [`Record::message`].
+    #[serde(with = "BigArray")]
+    pub sig: [u8; 64],
+}
+
+impl Record {
+    /// What its writer signs.
+    pub fn message(&self) -> Vec<u8> {
+        let version = self.version.to_be_bytes();
+        [RECORD_CONTEXT, &self.slot, &version, &self.data].concat()
+    }
 }
 
 /// ML-KEM-768 encapsulation key.
@@ -221,8 +252,8 @@ pub enum ClientMsg {
     },
     /// First frame of a connection that stays anonymous: no identity, so
     /// the relay cannot tell who sends what. [`ClientMsg::Send`],
-    /// [`ClientMsg::FetchBundle`], [`ClientMsg::GetTokenKey`], the blob
-    /// messages and calls go over such a connection only, and it carries
+    /// [`ClientMsg::FetchBundle`], [`ClientMsg::GetTokenKey`], records, the
+    /// blob messages and calls go over such a connection only, and it carries
     /// nothing else but [`ClientMsg::Ping`]: anything on the wrong kind of
     /// connection is refused with [`ErrorCode::BadRequest`]. Answered by a
     /// [`ServerMsg::Welcome`] with nothing in it.
@@ -240,6 +271,18 @@ pub enum ClientMsg {
     /// have one for each client.
     GetTokenKey {
         req: u32,
+    },
+    /// Keep `record`, in place of an older one of the same writer; answered
+    /// by [`ServerMsg::RecordStored`]. A slot not used yet takes a token.
+    PutRecord {
+        req: u32,
+        record: Box<Record>,
+        token: Option<Token>,
+    },
+    /// What `slot` holds, answered by [`ServerMsg::Record`].
+    GetRecord {
+        req: u32,
+        slot: RecordSlot,
     },
 }
 
@@ -370,6 +413,14 @@ pub enum ServerMsg {
     TokenKey {
         req: u32,
         key: [u8; 32],
+    },
+    RecordStored {
+        req: u32,
+    },
+    /// The data of a [`Record`], if there is one.
+    Record {
+        req: u32,
+        data: Option<Vec<u8>>,
     },
 }
 

@@ -78,7 +78,7 @@ Each client also keeps a second, **anonymous** connection: its first frame is
 `Anonymous`, with no identity. The client sends every message over it, and
 fetches prekey bundles, uploads and downloads files and makes calls through
 it, so the relay cannot tie any of them to an identity. `Send`,
-`FetchBundle`, `GetTokenKey`, the `Blob` messages and those of calls are
+`FetchBundle`, `GetTokenKey`, records, the `Blob` messages and those of calls are
 refused on a signed-in connection, and anything but those and `Ping` on an
 anonymous one (`BadRequest`): receiving, publishing prekeys and getting
 upload tokens go over the signed-in connection.
@@ -93,8 +93,8 @@ upload tokens go over the signed-in connection.
    KEM key), then uses the **Double Ratchet** for every message. Payloads are
    padded to hide their length. Decryption is transactional: a forged or
    corrupted message never changes the session state.
-3. **Groups** use **Sender Keys**: each member has one hash chain and one
-   Ed25519 signing key per group, sent to the other members over the pairwise
+3. **Groups** use **Sender Keys**: each device of a member has one hash chain
+   and one Ed25519 signing key per group, sent to the others over the pairwise
    sessions. The keys rotate whenever membership changes, so a removed member
    cannot read later messages. The group itself (name, members, channels,
    administrators) is a state that administrators send to everyone, ordered so
@@ -109,6 +109,74 @@ upload tokens go over the signed-in connection.
    ones. A recipient acknowledges with `Ack`, and only then does the relay
    drop it. The relay snapshots its queues and prekeys to disk and restores
    them when it restarts.
+
+### Device lists
+
+An ID is the public half of a key that only signs a numbered list of devices
+(`hearth_crypto::devices`). Each device has keys, prekeys and sessions of its
+own, and it is a device that signs in to the relay. The client adds people and
+devices up (`engine/devices.rs`): a message for someone is encrypted for each
+of their devices, and one from any of them is from that person. Contacts,
+group members and those in a call are people.
+
+A first message, and any other until the device it goes to has answered,
+carries the sender's ID and list. A device is believed only if it is on a list
+signed by the ID, and signed in turn that it belongs to it. It then speaks for
+that person until a later list leaves it out: its sessions are dropped, and
+the groups it was in change their keys.
+
+The relay keeps a **record** of the list for those who only have the ID. The
+client writes it each time it connects, and reads that of a new contact or
+group member before its first message to them.
+
+- It is sealed under a key made from the ID, always at the same size, in a slot
+  that is a hash of the ID. The relay is never given the ID, so it knows
+  neither whose list it is nor how many devices are on it.
+- `PutRecord` and `GetRecord` go over the anonymous connection. The first
+  record of a slot takes an upload token. A later one must have a higher
+  version and the signature of the same writer, a key made for that alone.
+  The same list always gives the same record, which the relay takes again.
+- A record that nobody reads or writes for 180 days goes.
+
+The first device is the main one: it alone has the key of the ID, and adds and
+removes the others (`engine/linking.rs`).
+
+1. It shows a **link code** of 26 characters, which serves one device for ten
+   minutes. From this secret of 128 bits come an address on the relay, where
+   the main device then receives, and the keys that seal what both say
+   (`hearth_crypto::link`).
+2. The new device, still a new profile, uses the same relay. The user types the
+   code there, and it writes to that address: first its key, then, once it
+   knows the ID, its signature that it belongs to it, and its name.
+3. The user accepts it on the main device, which signs the new list, tells
+   everyone it knows, and gives a copy of the profile: contacts, groups,
+   messages and the keys of files, but none of its own keys. The copy goes
+   through the relay as a file does. It has the latest messages that fit in
+   16 MiB.
+4. The new device takes the copy, keeps its own keys, and starts again.
+
+To remove a device, the main one signs a list without it. The device learns it
+from that list and disconnects. Versions of the list follow the clock, so that
+a main device restored from a backup signs later ones than before; it also
+takes from the relay the list it had signed since.
+
+The devices of a person keep each other up to date over their own sessions
+(`engine/sync.rs`):
+
+- What one sends in a conversation goes to the others too. In a group, they
+  receive it as the members do.
+- Reading, muting, pinning or clearing a conversation, adding, renaming,
+  removing or blocking a contact, leaving a group and changing the name shown
+  are done again on the others. Of two that disagree, the later one wins, by
+  the clock of the device where it was done.
+- An incoming call rings on all of them until one answers or refuses. A person
+  is in a call with one device at a time.
+- Audio devices, volumes, voice settings, alerts, the passphrase and the relay
+  stay those of each device.
+- A contact who has not heard of a new device yet writes to the others. The
+  main one passes it on: each message says which list its sender knows.
+- Two devices of a group's administrator may change it at the same time
+  ([what happens then](../security/#group-administrators)).
 
 ### Files
 
@@ -190,7 +258,7 @@ as the only owner of everything.
   secret, so they are the same everywhere; the relay that connects proves that
   it knows the secret with a code bound to the TLS session. A relay silent for
   4 s is gone.
-- **Owners.** Each identity, file and upload token has two owners, the first
+- **Owners.** Each identity, device list, file and upload token has two owners, the first
   two relays of a ranking that every relay computes alike from the key's hash,
   among those it reaches (rendezvous hashing). A relay that comes or goes only
   moves what it owns.
@@ -202,13 +270,15 @@ as the only owner of everything.
 - **Prekeys.** Both owners have the bundle. One-time prekeys are with the first
   one only, so that none is handed out twice, even by relays that lost sight
   of each other; meanwhile sessions start without one.
+- **Device lists** are written to both owners and read from both; the one with
+  the highest version counts, as a relay that comes back may have an old one.
 - **Files** are written to both owners, and read from either.
 - **Calls.** The relays tell each other who is in which room. A talker's relay
   sends each datagram once to every relay with listeners, which stamps it with
   its own clock and forwards it. They also share what each downlink can take
   and loses, so that `RateCap` counts everyone.
 - **Repair.** When the owners change, each relay copies what the new ones miss:
-  messages and bundles at once, files after `cluster.copy_files_after`. A
+  messages, bundles and device lists at once, files after `cluster.copy_files_after`. A
   message may reach a client twice that way, as after a lost
   acknowledgement; the ratchets drop the copy.
 - **Upload tokens** are signed with a key that derives from the secret and the

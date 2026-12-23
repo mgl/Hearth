@@ -6,9 +6,10 @@ use super::{Delivery, Event, Mailbox, Node, Reply, Request, ask, owner};
 use crate::Shared;
 use crate::rooms::{Member, Room};
 use crate::sessions::{Delivered, Session};
-use crate::store::{OTK_LOW_WATERMARK, Queued, StoredBundle};
+use crate::store::{OTK_LOW_WATERMARK, Queued, StoredBundle, StoredRecord};
 use bytes::Bytes;
 use futures_util::future::join_all;
+use hearth_crypto::devices::verify_record;
 use hearth_crypto::prims::random;
 use hearth_crypto::token::Grant;
 use hearth_proto::*;
@@ -380,6 +381,69 @@ fn reason(before: Option<ErrorCode>, code: ErrorCode) -> ErrorCode {
     }
 }
 
+/// Keep `record`. A slot not used yet is paid with `token`, spent only if
+/// there is room for it.
+pub async fn put_record(
+    shared: &Arc<Shared>,
+    record: Record,
+    token: Option<Token>,
+) -> Result<(), ErrorCode> {
+    if verify_record(&record).is_err() {
+        return Err(ErrorCode::BadRequest);
+    }
+    let slot = record.slot;
+    let record = StoredRecord::new(record, now_millis());
+    let put = |paid| {
+        let record = record.clone();
+        both(shared, &slot, Request::PutRecord { slot, record, paid })
+    };
+    let replies = put(false).await;
+    let refused = |code| replies.contains(&Reply::Refused(code));
+    // one of them has a later one, or that of another writer
+    if refused(ErrorCode::BadRequest) {
+        return Err(ErrorCode::BadRequest);
+    }
+    if !refused(ErrorCode::BadToken) {
+        return done(replies);
+    }
+    // if one of them has the slot, or had it before the owners changed, it
+    // was paid already
+    let known = replies.contains(&Reply::Done)
+        || find_record(shared, slot)
+            .await
+            .is_some_and(|r| r.writer == record.writer);
+    if !known {
+        spend(shared, vec![token.ok_or(ErrorCode::BadToken)?]).await?;
+    }
+    done(put(true).await)
+}
+
+/// The data of what `slot` holds.
+pub async fn get_record(shared: &Arc<Shared>, slot: RecordSlot) -> Option<Vec<u8>> {
+    let r = find_record(shared, slot).await?;
+    Some(r.data.into())
+}
+
+/// The latest record that the relays have for `slot`.
+async fn find_record(shared: &Arc<Shared>, slot: RecordSlot) -> Option<StoredRecord> {
+    let latest = |replies: Vec<Reply>| {
+        let records = replies.into_iter().filter_map(|r| match r {
+            Reply::Record(r) => r,
+            _ => None,
+        });
+        records.max_by_key(|r| r.version)
+    };
+    let request = Request::GetRecord { slot };
+    let here = latest(both(shared, &slot, request.clone()).await);
+    if here.is_some() {
+        return here;
+    }
+    // the others may have had it before the owners changed
+    let others = shared.cluster.view().ranking(&slot).into_iter().skip(2);
+    let asked = others.map(|n| ask(shared, n, request.clone()));
+    latest(join_all(asked).await.into_iter().flatten().collect())
+}
+
 pub async fn put_blob(
     shared: &Arc<Shared>,
     blob: BlobId,
@@ -489,6 +553,67 @@ mod tests {
         began.blobs.create(blob, 9, now, now).unwrap();
         assert_eq!(put().await, Ok(()));
         assert_eq!(get_blob(here, blob, 0).await, Ok(vec![7; 9]));
+    }
+
+    #[tokio::test]
+    async fn the_latest_device_list_counts() {
+        use hearth_crypto::devices::{Device, Root};
+        use hearth_crypto::identity::Identity;
+
+        let relays = relays(3).await;
+        let here = &relays[0].shared;
+        let view = here.cluster.view();
+        let root = Root::generate();
+        let list = |version| {
+            let device = Device::joining(&Identity::generate(), &root.public());
+            let list = root.sign(version, vec![device]).unwrap();
+            root.record(&list).unwrap()
+        };
+        let [r1, r2, r3, r4] = [1, 2, 3, 4].map(list);
+        let slot = r1.slot;
+        let ranking = view.ranking(&slot);
+        let [first, second, other] = [0, 1, 2].map(|i| &relays[ranking[i].0].shared);
+        let keep = |shared: &Shared, r: &Record| {
+            let r = StoredRecord::new(r.clone(), now_millis());
+            shared.store.lock().put_record(slot, r).unwrap();
+        };
+        let forget = |shared: &Shared| shared.store.lock().forget_record(&slot, u64::MAX);
+        let has = |shared: &Shared| shared.store.lock().has_record(&slot);
+        let unpaid = Err(ErrorCode::BadToken);
+        assert_eq!(put_record(here, r1.clone(), None).await, unpaid);
+        assert_eq!(get_record(here, slot).await, None);
+
+        // paid already, at a relay that owned it
+        keep(other, &r1);
+        assert_eq!(get_record(here, slot).await, Some(r1.data.clone()));
+        assert_eq!(put_record(here, r2.clone(), None).await, Ok(()));
+        assert!(has(first) && has(second));
+        // but not by someone else
+        let mut theirs = StoredRecord::new(r1.clone(), now_millis());
+        theirs.writer = [0; 32];
+        for s in [first, second, other] {
+            forget(s);
+        }
+        other.store.lock().put_record(slot, theirs).unwrap();
+        assert_eq!(put_record(here, r2.clone(), None).await, unpaid);
+
+        // an owner came back with nothing, or with an old one
+        keep(first, &r2);
+        assert_eq!(get_record(here, slot).await, Some(r2.data.clone()));
+        assert_eq!(put_record(here, r3.clone(), None).await, Ok(()));
+        assert!(has(second));
+        for (one, two) in [(first, second), (second, first)] {
+            for s in [one, two] {
+                forget(s);
+            }
+            keep(one, &r2);
+            keep(two, &r3);
+            assert_eq!(get_record(here, slot).await, Some(r3.data.clone()));
+            let old = put_record(here, r2.clone(), None).await;
+            assert_eq!(old, Err(ErrorCode::BadRequest));
+        }
+        assert_eq!(put_record(here, r4.clone(), None).await, Ok(()));
+        assert_eq!(get_record(here, slot).await, Some(r4.data));
     }
 
     #[tokio::test]

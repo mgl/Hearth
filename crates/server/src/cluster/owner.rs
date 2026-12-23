@@ -140,6 +140,15 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
             }
             Reply::Done
         }
+        Request::PutRecord { slot, record, paid } => {
+            let mut st = shared.store.lock();
+            // no room is said first: nothing is to be paid then
+            if !paid && !st.has_record(&slot) && st.has_room_for_records() {
+                return Reply::Refused(ErrorCode::BadToken);
+            }
+            done(st.put_record(slot, record))
+        }
+        Request::GetRecord { slot } => Reply::Record(shared.store.lock().record(&slot, now)),
         Request::BlobCreate { blob, size, age } => {
             let created = now.saturating_sub(age);
             done(shared.blobs.create(blob, size, created, now))

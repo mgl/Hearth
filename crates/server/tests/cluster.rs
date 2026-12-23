@@ -4,6 +4,7 @@
 mod common;
 
 use common::Peer;
+use hearth_crypto::devices::{Device, Root, open_record, record_slot};
 use hearth_crypto::identity::Identity;
 use hearth_crypto::prims::random;
 use hearth_crypto::x3dh::PrekeyStore;
@@ -528,6 +529,69 @@ async fn files_and_tokens_are_good_at_every_relay() {
     c.linked(2).await;
     for b in &blobs {
         assert_eq!(download(c.addr(1), *b, data.len()).await.unwrap(), data);
+    }
+}
+
+async fn put_list(anon: &mut Peer, root: &Root, version: u64, token: Option<Token>) -> ServerMsg {
+    let device = Device::joining(&Identity::generate(), &root.public());
+    let list = root.sign(version, vec![device]).unwrap();
+    let record = Box::new(root.record(&list).unwrap());
+    let req = 5;
+    anon.send(&ClientMsg::PutRecord { req, record, token })
+        .await;
+    anon.next().await
+}
+
+/// The version of the device list of `root` that a relay gives.
+async fn list_version(addr: SocketAddr, root: &Root) -> Option<u64> {
+    let mut anon = Peer::anonymous(addr).await;
+    let slot = record_slot(&root.public());
+    anon.send(&ClientMsg::GetRecord { req: 6, slot }).await;
+    let ServerMsg::Record { req: 6, data } = anon.next().await else {
+        panic!("no answer");
+    };
+    let (_, list) = open_record(&root.public(), &data?).unwrap();
+    Some(list.version())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn device_lists_outlive_a_relay() {
+    let mut c = Cluster::new(3).await;
+    let mut alice = Peer::new(c.addr(0)).await;
+    let mut anon = Peer::anonymous(c.addr(0)).await;
+    // several: whichever relays own each
+    let roots: Vec<_> = (0..6).map(|_| Root::generate()).collect();
+    let mut tokens = common::tokens(&mut alice, &mut anon, roots.len()).await;
+    let stored = ServerMsg::RecordStored { req: 5 };
+    for root in &roots {
+        let token = tokens.pop();
+        assert_eq!(put_list(&mut anon, root, 1, token).await, stored);
+    }
+    let held = |c: &Cluster| c.running().map(ServerHandle::records).sum::<usize>();
+    let twice = 2 * roots.len();
+    assert_eq!(held(&c), twice, "two copies of each");
+
+    // it has version 1 on its disk, and does not hear of the next one
+    c.stop(2).await;
+    c.linked(2).await;
+    until("copied", || held(&c) == twice).await;
+    for root in &roots {
+        assert_eq!(put_list(&mut anon, root, 2, None).await, stored);
+    }
+    c.start(2).await;
+    c.linked(3).await;
+    for root in &roots {
+        assert_eq!(list_version(c.addr(2), root).await, Some(2));
+    }
+    until("handed over", || held(&c) == twice).await;
+    // long enough to bring what it had up to date
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    c.crash(0);
+    c.linked(2).await;
+    for root in &roots {
+        for i in [1, 2] {
+            assert_eq!(list_version(c.addr(i), root).await, Some(2));
+        }
     }
 }
 

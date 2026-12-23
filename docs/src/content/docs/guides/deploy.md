@@ -117,7 +117,7 @@ One relay is enough for most. Run several for more people than one machine
 can take, or so that the service goes on when a machine stops. They work as one: clients
 connect to any of them, and reach everyone.
 
-Three is a good number. Each queue and each file is on two of the relays, and
+Three is a good number. Each queue, device list and file is on two of the relays, and
 what a relay held is copied again when it stops: after a few seconds for
 messages, after `cluster.copy_files_after` for files. Two relays that stop at
 the same moment can take messages and files with them.
