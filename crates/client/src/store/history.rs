@@ -91,19 +91,18 @@ impl<'de> Deserialize<'de> for History {
 
 pub type PageId = [u8; 16];
 
-/// Where the messages of a conversation are saved. Its key is random and
-/// seals this page only, so the nonce is constant, another page cannot take
-/// its place, a new passphrase leaves the pages as they are, and a page whose
-/// key is gone from the state is unreadable.
+/// Where the messages of a conversation are saved. Its key and nonce are
+/// random and seal this page only: another page cannot take its place, a new
+/// passphrase leaves the pages as they are, and a page whose key is gone from
+/// the state is unreadable.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Page {
     pub id: PageId,
     key: [u8; 32],
+    nonce: [u8; 12],
     #[serde(skip)]
     version: u64,
 }
-
-const NONCE: [u8; 12] = [0; 12];
 
 impl Page {
     /// A new page with these messages, and its content sealed.
@@ -111,16 +110,17 @@ impl Page {
         let page = Self {
             id: random(),
             key: random(),
+            nonce: random(),
             version: h.version,
         };
         let mut body = postcard::to_allocvec(h)?;
-        Aead::new(&page.key).seal(NONCE, &[], &mut body);
+        Aead::new(&page.key).seal(page.nonce, &[], &mut body);
         Ok((page, body))
     }
 
     pub fn open(&mut self, sealed: &[u8]) -> Result<History> {
         let pt = Aead::new(&self.key)
-            .open_to_vec(NONCE, &[], sealed)
+            .open_to_vec(self.nonce, &[], sealed)
             .map_err(|_| anyhow!("not the page the state lists"))?;
         let h: History = postcard::from_bytes(&Zeroizing::new(pt)).context("decode messages")?;
         self.version = h.version;
