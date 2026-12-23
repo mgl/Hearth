@@ -38,7 +38,9 @@ pub async fn run(shared: Arc<Shared>) {
         }
         let view = shared.cluster.view();
         front::attach_again(&shared).await;
-        if *view != kept && copy_mailboxes(&shared, before(&kept, &view), &view).await {
+        if *view == kept {
+            // nothing to copy
+        } else if copy_mailboxes(&shared, before(&kept, &view), &view).await {
             kept = (*view).clone();
         }
         // files are large, and most relays that stop come back soon
@@ -325,6 +327,27 @@ mod tests {
         assert_eq!(old.store.lock().pending(&all), [message(6)]);
     }
 
+    #[tokio::test]
+    async fn a_file_is_dropped_once_its_owners_have_it() {
+        let relays = relays(3).await;
+        let [first, second, old] = [0, 1, 2].map(|i| &relays[i].shared);
+        let view = old.cluster.view();
+        let file: BlobId = std::iter::repeat_with(hearth_crypto::prims::random)
+            .find(|b: &BlobId| view.owners(b).iter().all(|n| n.0 != 2))
+            .unwrap();
+        let now = now_millis();
+        old.blobs.create(file, 5, now, now).unwrap();
+        old.blobs.put(file, 0, vec![7; 5], now).await.unwrap();
+        // one of them has no room
+        let room = std::mem::take(&mut second.blobs.limits.write().storage);
+        assert!(!copy_files(old, &view).await);
+        assert!(first.blobs.has(&file) && old.blobs.has(&file));
+        second.blobs.limits.write().storage = room;
+        assert!(copy_files(old, &view).await);
+        assert!(second.blobs.has(&file) && !old.blobs.has(&file));
+        assert_eq!(second.blobs.get(file, 0).await, Ok(vec![7; 5]));
+    }
+
     #[test]
     fn a_queue_is_copied_in_parts() {
         assert_eq!(batches(vec![]), [vec![]]);
@@ -339,6 +362,12 @@ mod tests {
             .map(|b| b.iter().map(|m| m.id).collect())
             .collect();
         assert_eq!(ids, [vec![0, 1], vec![2, 3], vec![4, 5], vec![6]]);
+        let full = Queued {
+            id: 0,
+            ts: 0,
+            payload: vec![0; BATCH - 32].into(),
+        };
+        assert_eq!(batches(vec![full; 3]).len(), 2, "one more than fits");
         let empty = Queued {
             id: 0,
             ts: 0,

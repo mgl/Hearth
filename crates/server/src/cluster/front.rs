@@ -297,9 +297,6 @@ pub async fn grant_tokens(
     identity: IdentityKey,
     blinded: Vec<[u8; 32]>,
 ) -> Result<Grant, ErrorCode> {
-    if blinded.len() > TOKEN_BATCH {
-        return Err(ErrorCode::BadRequest);
-    }
     let request = Request::Grant { identity, blinded };
     // the first one that answers counts them, whatever it says
     match first(shared, &identity, request, |_| true).await {

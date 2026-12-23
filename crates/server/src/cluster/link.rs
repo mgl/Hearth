@@ -221,17 +221,12 @@ async fn keep(
     let mut problem = String::new();
     loop {
         let attempt = connect(&shared.cluster, &endpoint, &config, n);
-        let start = tokio::time::Instant::now();
         // it is back: rather than wait for our packets to be sent again. Not
         // at once: two relays that call each other at the same time would
         // both give up, each time
         let back = async {
-            loop {
-                shared.cluster.peers[n].heard.notified().await;
-                if start.elapsed() > RETRY {
-                    return;
-                }
-            }
+            tokio::time::sleep(RETRY).await;
+            shared.cluster.peers[n].heard.notified().await;
         };
         let attempt = tokio::select! {
             a = attempt => a,
