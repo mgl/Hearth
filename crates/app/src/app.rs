@@ -371,6 +371,8 @@ pub struct HearthApp {
     drafts: HashMap<(ConvId, Option<String>), SharedString>,
     /// The message whose reactions are being picked.
     reacting: Option<MsgId>,
+    /// The message under the pointer, which shows what can be done with it.
+    hovered: Option<MsgId>,
     /// Whether an emoji is being picked for the composer.
     picking: bool,
     /// Which of the names offered for an `@` is selected, `None` once they
@@ -667,6 +669,7 @@ impl HearthApp {
             composing: None,
             drafts: HashMap::new(),
             reacting: None,
+            hovered: None,
             picking: false,
             mention: None,
             modal: None,
