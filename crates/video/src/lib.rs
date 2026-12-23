@@ -6,8 +6,11 @@
 //!   for again;
 //! - [`picture`]: pixels, their conversions and sizes;
 //! - [`ladder`]: the size and rate a video is encoded at, from its bit rate;
-//! - `codec`: AV1.
+//! - `codec`: AV1;
+//! - `capture`: cameras and screens.
 
+#[cfg(all(feature = "capture", not(target_arch = "wasm32")))]
+pub mod capture;
 #[cfg(all(feature = "codec", not(target_arch = "wasm32")))]
 pub mod codec;
 pub mod ladder;

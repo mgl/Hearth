@@ -426,7 +426,8 @@ mod tests {
             let (data, key) = enc.encode(&scene(w, h, 0), false).unwrap().unwrap();
             assert!(key);
             let mut sizes = Vec::new();
-            dec.decode(&data, |p| sizes.push((p.width, p.height))).unwrap();
+            dec.decode(&data, |p| sizes.push((p.width, p.height)))
+                .unwrap();
             assert_eq!(sizes, [(w, h)]);
         }
     }
@@ -440,7 +441,10 @@ mod tests {
         let mut dec = Decoder::new().unwrap();
         assert!(dec.decode(&[], |_| ()).is_err());
         assert!(dec.decode(&[0xFF; 100], |_| ()).is_err());
-        assert!(dec.decode(&frames[1], |_| panic!("without its key frame")).is_err());
+        assert!(
+            dec.decode(&frames[1], |_| panic!("without its key frame"))
+                .is_err()
+        );
         let mut n = 0;
         for f in [&frames[0], &frames[1], &frames[3]] {
             dec.decode(f, |_| n += 1).unwrap();
