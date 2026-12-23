@@ -74,6 +74,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Calls stay in the conversation: missed, declined, without an answer, or how
+  long they were. A missed one is unread and raises a notification.
+- A volume for each person in a call: click them.
+- Shortcuts to mute (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>) and deafen
+  (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>).
 - Search, at the top of the sidebar: people, channels and messages, by their
   text or the name of their file.
 - Links in messages open. An invite to Hearth opens the form to add the

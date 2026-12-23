@@ -129,6 +129,7 @@ impl Engine {
             reply: m.reply,
             edited: false,
             reactions: Vec::new(),
+            call: None,
         };
         self.st.mark_seen(m.id);
         self.st.push_history(view.clone());
@@ -215,6 +216,7 @@ impl Engine {
             reply: m.reply,
             edited: false,
             reactions: Vec::new(),
+            call: None,
         };
         self.st.push_history(view.clone());
         self.alert_message(&view);
@@ -222,7 +224,7 @@ impl Engine {
         self.emit_conv(&conv);
     }
 
-    fn unread(&mut self, conv: &ConvId) -> Option<&mut u32> {
+    pub(super) fn unread(&mut self, conv: &ConvId) -> Option<&mut u32> {
         match conv {
             ConvId::Direct(p) => self.st.contacts.get_mut(p).map(|c| &mut c.unread),
             ConvId::Group(g) => self.st.groups.get_mut(g).map(|g| &mut g.unread),
@@ -245,7 +247,7 @@ impl Engine {
         id: MsgId,
         change: &Change,
     ) -> bool {
-        let Some(m) = self.message(&conv, &id) else {
+        let Some(m) = self.message(&conv, &id).filter(|m| m.call.is_none()) else {
             return false;
         };
         if matches!(change, Change::Delete) {
@@ -278,11 +280,11 @@ impl Engine {
         let Some(at) = h.iter().rposition(|m| m.id == id) else {
             return;
         };
-        let after = h.range(at + 1..).filter(|m| !m.outgoing).count();
-        let incoming = h.remove(at).is_some_and(|m| !m.outgoing);
+        let after = h.range(at + 1..).filter(|m| m.is_news()).count();
+        let news = h.remove(at).is_some_and(|m| m.is_news());
         self.dirty = true;
         self.emit(Event::MessageDeleted { conv, id });
-        if incoming && let Some(unread) = self.unread(&conv).filter(|n| (**n as usize) > after) {
+        if news && let Some(unread) = self.unread(&conv).filter(|n| (**n as usize) > after) {
             *unread -= 1;
             self.emit_conv(&conv);
         }
@@ -295,7 +297,8 @@ impl Engine {
         let Some(m) = self.message(&conv, &id) else {
             return;
         };
-        let (ours, unsent) = (m.from == me, m.status == MessageStatus::Failed);
+        let ours = m.from == me && m.call.is_none();
+        let unsent = m.status == MessageStatus::Failed;
         // what is still being uploaded goes out as it is by then
         if let Some(u) = self.uploads.get_mut(&id) {
             match &change {

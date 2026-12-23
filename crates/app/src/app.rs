@@ -19,8 +19,10 @@ use gpui_component::{
     h_flex,
     input::{Escape, Input, InputEvent, InputState, MoveUp, Textarea, TextareaState},
     notification::Notification,
+    popover::Popover,
     searchable_list::SearchableListItem,
     select::{Select, SelectState},
+    slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
     v_flex,
 };
@@ -42,7 +44,9 @@ actions!(
         AddContact,
         NewGroup,
         ConversationInfo,
-        Search
+        Search,
+        ToggleMute,
+        ToggleDeafen
     ]
 );
 
@@ -123,6 +127,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k!("shift-n"), NewGroup, Some("HearthApp")),
         KeyBinding::new(k!("i"), ConversationInfo, Some("HearthApp")),
         KeyBinding::new(k!("f"), Search, Some("HearthApp")),
+        KeyBinding::new(k!("shift-m"), ToggleMute, Some("HearthApp")),
+        KeyBinding::new(k!("shift-d"), ToggleDeafen, Some("HearthApp")),
     ]);
 }
 
@@ -305,6 +311,10 @@ pub struct HearthApp {
     pub(crate) updates: bool,
     devices: DeviceChoice,
     alerts: AlertSettings,
+    /// How loud people are in calls, in percent, when not 100.
+    volumes: HashMap<IdentityKey, u8>,
+    /// The slider of the volume being changed.
+    volume: Option<(IdentityKey, Entity<SliderState>)>,
     /// What notifications were shown about: the tag of one is its place.
     notified: Vec<About>,
     /// Unread messages counted in the window's title.
@@ -583,6 +593,8 @@ impl HearthApp {
             updates: true,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
+            volumes: HashMap::new(),
+            volume: None,
             notified: Vec::new(),
             badge: 0,
             device_lists: None,
@@ -874,6 +886,7 @@ impl HearthApp {
                 self.voice = s.voice;
                 self.devices = s.devices;
                 self.alerts = s.alerts;
+                self.volumes = s.volumes.into_iter().collect();
                 self.relay = s.relay;
                 self.passphrase = s.passphrase;
                 self.updates = s.updates;
@@ -2868,13 +2881,11 @@ impl HearthApp {
             )
             .when(!call.participants.is_empty(), |d| {
                 d.child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(call.participants.iter().map(|m| {
-                            let name = self.name_of(m);
-                            voice_avatar(&name, 24., self.level_of(m) > SPEAKING, p)
-                        })),
+                    h_flex().flex_wrap().gap_1().children(
+                        call.participants
+                            .iter()
+                            .map(|m| self.render_participant(*m, p, cx)),
+                    ),
                 )
             })
             .child(
@@ -2885,7 +2896,11 @@ impl HearthApp {
                             .icon(if muted { I::MicOff } else { I::Mic })
                             .small()
                             .flex_1()
-                            .tooltip(if muted { "Unmute" } else { "Mute" })
+                            .tooltip_with_action(
+                                if muted { "Unmute" } else { "Mute" },
+                                &ToggleMute,
+                                Some("HearthApp"),
+                            )
                             .with_variant(if muted {
                                 gpui_component::button::ButtonVariant::Danger
                             } else {
@@ -2904,7 +2919,11 @@ impl HearthApp {
                             })
                             .small()
                             .flex_1()
-                            .tooltip(if deafened { "Undeafen" } else { "Deafen" })
+                            .tooltip_with_action(
+                                if deafened { "Undeafen" } else { "Deafen" },
+                                &ToggleDeafen,
+                                Some("HearthApp"),
+                            )
                             .with_variant(if deafened {
                                 gpui_component::button::ButtonVariant::Danger
                             } else {
@@ -2926,6 +2945,67 @@ impl HearthApp {
                             })),
                     ),
             )
+    }
+
+    /// Someone in the call; a click shows their volume.
+    fn render_participant(&self, id: IdentityKey, p: Pal, cx: &mut Context<Self>) -> Popover {
+        let name = self.name_of(&id);
+        let percent = self.volumes.get(&id).copied().unwrap_or(100);
+        let slider = self.volume.as_ref().filter(|(of, _)| *of == id);
+        let slider = slider.map(|(_, s)| s.clone());
+        let avatar = voice_avatar(&name, 24., self.level_of(&id) > SPEAKING, p);
+        Popover::new(format!("volume-{}", hex(&id)))
+            .anchor(gpui::Anchor::BottomLeft)
+            .open(slider.is_some())
+            .on_open_change(cx.listener(move |this, open: &bool, _, cx| {
+                this.volume = open.then(|| (id, this.volume_slider(id, percent, cx)));
+                cx.notify();
+            }))
+            .trigger(
+                Button::new(format!("in-call-{}", hex(&id)))
+                    .child(avatar.when(percent == 0, |d| d.opacity(0.4)))
+                    .ghost()
+                    .compact()
+                    .tooltip(name.clone()),
+            )
+            .content(move |_, _, _| {
+                v_flex()
+                    .w(px(180.))
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .gap_2()
+                            .text_sm()
+                            .child(div().truncate().child(name.clone()))
+                            .child(format!("{percent} %")),
+                    )
+                    .children(slider.as_ref().map(Slider::new))
+            })
+    }
+
+    fn volume_slider(
+        &mut self,
+        id: IdentityKey,
+        percent: u8,
+        cx: &mut Context<Self>,
+    ) -> Entity<SliderState> {
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .max(MAX_VOLUME.into())
+                .step(5.)
+                .default_value(f32::from(percent))
+        });
+        cx.subscribe(&slider, move |this, _, e: &SliderEvent, cx| {
+            let (SliderEvent::Change(v) | SliderEvent::Release(v)) = e;
+            let percent = v.end() as u8;
+            if this.volumes.insert(id, percent) != Some(percent) {
+                this.client.send(Command::SetVolume { id, percent });
+            }
+            cx.notify();
+        })
+        .detach();
+        slider
     }
 
     fn render_user_panel(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3712,6 +3792,16 @@ impl Render for HearthApp {
             ))
             .on_action(cx.listener(|this, _: &Search, window, cx| {
                 this.search.update(cx, |s, cx| s.focus(window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMute, _, _| {
+                if let Some(c) = &this.call {
+                    this.client.send(Command::SetMuted(!c.muted));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleDeafen, _, _| {
+                if let Some(c) = &this.call {
+                    this.client.send(Command::SetDeafened(!c.deafened));
+                }
             }))
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 this.shutdown();

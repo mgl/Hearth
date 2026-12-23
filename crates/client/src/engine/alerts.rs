@@ -55,6 +55,7 @@ impl Engine {
             return;
         }
         let body = match &m.attachment {
+            _ if m.call.is_some() => "Missed call".into(),
             _ if asks => "Wants to talk to you.".into(),
             _ if !self.st.alerts.preview => "New message".into(),
             Some(a) if a.is_voice() => "Voice message".into(),

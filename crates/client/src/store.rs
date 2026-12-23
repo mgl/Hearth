@@ -193,6 +193,8 @@ pub struct State {
     pub updates: bool,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
+    /// How loud people are in calls, in percent, when not 100.
+    pub volumes: HashMap<IdentityKey, u8>,
     /// How to fetch the file of a message in the history.
     pub files: HashMap<MsgId, FileRef>,
     /// What pays for uploads, shared with those in progress.
@@ -224,6 +226,7 @@ impl State {
             updates: true,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
+            volumes: HashMap::new(),
             files: HashMap::new(),
             tokens: Arc::default(),
         }
@@ -1187,6 +1190,7 @@ mod tests {
             reply: None,
             edited: false,
             reactions: Vec::new(),
+            call: None,
         }
     }
 
