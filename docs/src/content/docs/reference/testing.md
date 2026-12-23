@@ -53,8 +53,10 @@ relay down), and the size limit.
 that passes only TCP. They must switch to TLS/TCP within 5 s (about 1.5 s in
 practice), then exchange a message and hold a call with media both ways.
 `crates/client/tests/http_proxy.rs` gives them a relay name only an HTTP
-proxy can resolve: they must tunnel through it with `CONNECT` and basic
-authentication, then exchange a message.
+proxy can resolve: they must tunnel through it with `CONNECT` and NTLM
+authentication, without ever sending the password in clear, then exchange a
+message. On Windows and macOS, a unit test has the system fetch and run a
+proxy script from a local web server.
 
 `crates/server/tests/websocket.rs` is the browser's side of it: a WebSocket
 over TLS checked against the relay's CA certificate, the challenge and the

@@ -1,7 +1,7 @@
 //! A network where only an HTTP proxy reaches the outside: the relay's name
 //! does not even resolve here. The client must tunnel TLS/TCP through the
-//! proxy `HTTPS_PROXY` names, then message as usual. Alone in its binary:
-//! it sets that variable for the whole process.
+//! proxy `HTTPS_PROXY` names, signing in to it with NTLM, then message as
+//! usual. Alone in its binary: it sets that variable for the whole process.
 
 use hearth_client::*;
 use std::sync::{Arc, Mutex};
@@ -22,6 +22,17 @@ async fn wait<T>(h: &ClientHandle, what: &str, mut f: impl FnMut(&Event) -> Opti
         .unwrap_or_else(|_| panic!("timeout waiting for {what}"))
 }
 
+/// An NTLM challenge without target information.
+const CHALLENGE: &str = "TlRMTVNTUAACAAAAAAAAAAAAAAAFgggAASNFZ4mrze8AAAAAAAAAAAAAAAAwAAAA";
+
+async fn head(s: &mut tokio::net::TcpStream) -> Option<String> {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        head.push(s.read_u8().await.ok()?);
+    }
+    String::from_utf8(head).ok()
+}
+
 /// A CONNECT proxy that resolves `relay.invalid` to `relay`, and records
 /// the request heads it was sent.
 async fn proxy(relay: std::net::SocketAddr) -> (std::net::SocketAddr, Arc<Mutex<Vec<String>>>) {
@@ -33,12 +44,25 @@ async fn proxy(relay: std::net::SocketAddr) -> (std::net::SocketAddr, Arc<Mutex<
         while let Ok((mut a, _)) = l.accept().await {
             let log = log.clone();
             tokio::spawn(async move {
-                let mut head = Vec::new();
-                while !head.ends_with(b"\r\n\r\n") {
-                    head.push(a.read_u8().await.unwrap());
+                // refuses the first request of a connection without a
+                // message, and closes it; challenges the first message
+                let Some(mut last) = head(&mut a).await else {
+                    return;
+                };
+                log.lock().unwrap().push(last.clone());
+                if !last.contains("Proxy-Authorization: ") {
+                    let _ = a
+                        .write_all(b"HTTP/1.1 407 No\r\nProxy-Authenticate: Negotiate\r\nProxy-Authenticate: NTLM\r\nProxy-Authenticate: Basic realm=\"x\"\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return;
                 }
-                let head = String::from_utf8(head).unwrap();
-                log.lock().unwrap().push(head.clone());
+                let refusal = format!(
+                    "HTTP/1.1 407 No\r\nProxy-Authenticate: NTLM {CHALLENGE}\r\nContent-Length: 2\r\n\r\nno"
+                );
+                a.write_all(refusal.as_bytes()).await.unwrap();
+                last = head(&mut a).await.expect("an answer to the challenge");
+                log.lock().unwrap().push(last.clone());
+                let head = last;
                 if head.starts_with(&format!("CONNECT relay.invalid:{} ", relay.port()))
                     && let Ok(mut b) = tokio::net::TcpStream::connect(relay).await
                 {
@@ -65,7 +89,7 @@ async fn tunnels_through_an_http_proxy() {
     .unwrap();
     let (via, seen) = proxy(server.addr).await;
     // SAFETY: the only test in this binary, set before any client starts
-    unsafe { std::env::set_var("HTTPS_PROXY", format!("http://user:pass@{via}")) };
+    unsafe { std::env::set_var("HTTPS_PROXY", format!("http://CORP%5Cuser:pass@{via}")) };
 
     let relay = format!("relay.invalid:{}", server.addr.port());
     let [a, b] = [0, 1].map(|i| {
@@ -107,14 +131,13 @@ async fn tunnels_through_an_http_proxy() {
         _ => None,
     })
     .await;
-    // each client's signed-in connection, and the anonymous one it sent on
+    // each client's signed-in connection, and the anonymous one it sent on:
+    // asked for credentials, then negotiated and answered the challenge
     let heads = seen.lock().unwrap().clone();
-    assert!(heads.len() >= 3, "{heads:?}");
-    for h in heads {
-        // user:pass
-        assert!(
-            h.contains("\r\nProxy-Authorization: Basic dXNlcjpwYXNz\r\n"),
-            "{h}"
-        );
-    }
+    let with = |auth: &str| heads.iter().filter(|h| h.contains(auth)).count();
+    // NTLMSSP, then 1 or 3
+    let first = with("\r\nProxy-Authorization: NTLM TlRMTVNTUAABAAAA");
+    let answers = with("\r\nProxy-Authorization: NTLM TlRMTVNTUAADAAAA");
+    assert!(answers >= 3 && first >= answers, "{heads:?}");
+    assert_eq!(with("Basic"), 0, "the password in clear: {heads:?}");
 }
