@@ -183,6 +183,9 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 }
                 21 if a % 2 == 0 => bench.command(Command::AddContact { id: from, name }),
                 21 => bench.command(Command::RemoveContact(from)),
+                23 if a % 4 == 0 => bench.command(Command::Block(from)),
+                23 if a % 4 == 1 => bench.command(Command::Accept(ConvId::Direct(from))),
+                23 if a % 4 == 2 => bench.command(Command::Accept(ConvId::Group(group))),
                 22 if a % 4 < 2 => bench.command(Command::JoinVoice(group)),
                 22 => bench.command(Command::AcceptCall(call)),
                 _ => bench.command(Command::LeaveCall),

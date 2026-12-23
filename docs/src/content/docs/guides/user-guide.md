@@ -73,10 +73,25 @@ a forgotten passphrase, so keep it somewhere safe. On the desktop,
 a name. That name is yours alone; the contact's own name appears next to it
 once they accept.
 
-When someone who is not in your contacts writes to you, the conversation is
-marked **Contact request · reply to accept**. Reply to accept them. Until
-then, they cannot call you, and the name they announce is shown with a
-**(?)**.
+When someone who is not in your contacts writes to you, or adds you to a
+group, it waits under **Requests**, at the top of the sidebar:
+
+- **Accept** makes them a contact, or joins the group.
+- **Refuse** deletes the conversation, or leaves the group. They can ask
+  again.
+- **Block** also drops whatever they send from then on.
+
+Until you accept, they cannot call you, their pictures are not downloaded,
+and the name they announce is shown with a **(?)**. At most 100 requests
+wait at once: those of new strangers are dropped until you answer some.
+
+**Block someone**: in their details (<kbd>Ctrl</kbd>+<kbd>I</kbd>), or in the
+list of a group's members. You receive nothing from them any more: no
+messages, calls or invitations, and in the groups you share, neither what
+they write nor their voice. They are not told, and still receive what you
+write in those groups. **Settings → Blocked…** lists them and unblocks them;
+adding them as a contact does too. Your app does the blocking: the relay
+cannot tell who writes to you, and knows nothing of your list.
 
 To remove a contact, open the conversation's details (<kbd>Ctrl</kbd>+<kbd>I</kbd>)
 and choose **Remove contact**.
