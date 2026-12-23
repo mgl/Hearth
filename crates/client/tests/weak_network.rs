@@ -711,8 +711,15 @@ async fn the_caller_learns_the_callees_downlink_loss() {
             Instant::now() < deadline,
             "the caller never learnt the loss"
         );
-        call.a.send_raw_media_packet(&n.to_le_bytes(), 1);
+        assert!(call.a.send_raw_media_packet(&n.to_le_bytes(), 1));
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // what did get through is what the caller sent, as it sent it
+    let got = call.b.take_media_frames();
+    assert!(!got.is_empty());
+    for (from, counter, packet) in got {
+        assert_eq!(from, call.a.me);
+        assert_eq!(packet, (counter as u32).to_le_bytes());
     }
     call.close();
 }

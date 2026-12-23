@@ -228,6 +228,7 @@ async fn full_scenario() {
     wait(&a, "queued on server", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, conv: ConvId::Direct(x), .. } if *x == d_id).then_some(())).await;
     // the message, and the profile a sends to a new contact before it
     assert_eq!(server.queued_for(&d_id), 2, "messages held by the relay");
+    assert!(server.queued_messages() >= 2, "counted with everyone's");
     let d = start(&addr, d_dir.clone());
     assert_eq!(d.h.me, d_id, "identity persisted");
     text(&d, "you were offline").await;

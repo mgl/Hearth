@@ -1021,6 +1021,19 @@ mod tests {
         assert_eq!(net.in_flight(), 0);
     }
 
+    #[test]
+    fn requests_given_up_on_are_forgotten() {
+        let (net, _sent) = Net::fake();
+        let mut w = Window::new(&net);
+        for index in 0..2 {
+            let blob = [1; 16];
+            assert!(w.push(index, |req| ClientMsg::BlobGet { req, blob, index }));
+        }
+        assert_eq!(net.in_flight(), 2);
+        drop(w);
+        assert_eq!(net.in_flight(), 0, "no answer is waited for any more");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_upload_the_relay_forgot_starts_over() {
         let (net, r) = relay(Relay {

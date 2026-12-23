@@ -429,6 +429,16 @@ mod tests {
     }
 
     #[test]
+    fn blob_payment() {
+        assert_eq!(TOKEN_BYTES, 1 << 20, "a token pays for 1 MiB");
+        assert_eq!(blob_tokens(0), 0);
+        assert_eq!(blob_tokens(1), 1);
+        assert_eq!(blob_tokens(TOKEN_BYTES), 1);
+        assert_eq!(blob_tokens(2 * TOKEN_BYTES + 1), 3);
+        assert!(blob_tokens(MAX_BLOB) <= TOKEN_BATCH);
+    }
+
+    #[test]
     fn blob_chunking() {
         let c = BLOB_CHUNK as u64;
         assert_eq!(blob_chunks(0), 0);
