@@ -32,6 +32,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+mod mention;
 mod messages;
 mod search;
 use messages::{Composing, Pasted};
@@ -353,6 +354,9 @@ pub struct HearthApp {
     reacting: Option<MsgId>,
     /// Whether an emoji is being picked for the composer.
     picking: bool,
+    /// Which of the names offered for an `@` is selected, `None` once they
+    /// are refused.
+    mention: Option<usize>,
     modal: Option<Modal>,
     call: Option<CallView>,
     /// Link quality of the call in progress, once it has been measured.
@@ -529,11 +533,15 @@ impl HearthApp {
                 .submit_on_enter(true)
                 .placeholder("Select a conversation")
         });
-        let sub = cx.subscribe_in(&composer, window, |this, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { shift: false, .. } = ev {
-                this.send_composer(window, cx);
-            }
-        });
+        let sub = cx.subscribe_in(
+            &composer,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { shift: false, .. } => this.send_composer(window, cx),
+                InputEvent::Change => this.mention = Some(0),
+                _ => {}
+            },
+        );
         let search = Self::text_input("Search", None, window, cx);
         let searching = cx.subscribe_in(&search, window, |this, _, ev, window, cx| match ev {
             InputEvent::Change => this.search_changed(cx),
@@ -620,6 +628,7 @@ impl HearthApp {
             drafts: HashMap::new(),
             reacting: None,
             picking: false,
+            mention: None,
             modal: None,
             call: None,
             recording: None,
@@ -3629,6 +3638,7 @@ impl HearthApp {
                 .w_full()
                 .pb_3(),
             )
+            .map(|d| self.mention_keys(d, cx))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.composing.is_some() {
                     this.stop_composing(window, cx);
@@ -3641,6 +3651,7 @@ impl HearthApp {
                 }
             }))
             .children(self.render_composing(p, cx))
+            .children(self.render_mentions(p, cx))
             .child(
                 div().flex_none().px_5().pb_5().child(
                     h_flex()

@@ -114,6 +114,12 @@ You can edit your own messages, which then say **Edited**, and delete them:
 they go from everyone's conversation, but those who have read them may have
 kept a copy. Someone else's message is deleted for you only.
 
+### Name someone in a group
+
+Type `@`, then choose with the arrows and <kbd>Enter</kbd>, or click. The
+names are those people gave themselves, and those of your contacts only.
+Someone you name is told of it even if they muted the group.
+
 ### Pin or clear a conversation
 
 The pin at the top right of a conversation keeps it before the others.

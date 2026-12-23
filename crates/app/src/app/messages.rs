@@ -519,9 +519,20 @@ impl HearthApp {
     /// A message's text, whose links open.
     fn render_text(&self, m: &MessageView, cx: &mut Context<Self>) -> AnyElement {
         let links = links(&m.body);
-        if links.is_empty() {
+        let mut named = self.mentions_in(&m.body);
+        named.retain(|(r, _)| !links.iter().any(|l| l.contains(&r.start)));
+        if links.is_empty() && named.is_empty() {
             return m.body.clone().into_any_element();
         }
+        let warning = cx.theme().warning;
+        let named = named.into_iter().map(|(r, us)| {
+            let style = HighlightStyle {
+                font_weight: Some(FontWeight::SEMIBOLD),
+                background_color: us.then(|| warning.opacity(0.25)),
+                ..Default::default()
+            };
+            (r, style)
+        });
         let style = HighlightStyle {
             underline: Some(UnderlineStyle {
                 thickness: px(1.),
@@ -529,8 +540,10 @@ impl HearthApp {
             }),
             ..Default::default()
         };
-        let text = StyledText::new(m.body.clone())
-            .with_highlights(links.iter().map(|l| (l.clone(), style)));
+        let mut styles: Vec<_> = links.iter().map(|l| (l.clone(), style)).collect();
+        styles.extend(named);
+        styles.sort_by_key(|(r, _)| r.start);
+        let text = StyledText::new(m.body.clone()).with_highlights(styles);
         let urls: Vec<_> = links
             .iter()
             .map(|l| m.body[l.clone()].to_string())

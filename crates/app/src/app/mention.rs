@@ -1,0 +1,170 @@
+//! Naming someone of a group: who an `@` may be about, while it is typed.
+
+use super::*;
+use gpui_component::input::{Enter, IndentInline, MoveDown, MoveUp};
+use hearth_client::mentions::mentions;
+use std::ops::Range;
+
+/// Names offered at once.
+const OFFERED: usize = 6;
+
+/// The `@` being typed at `cursor`, and what follows it.
+fn typed(text: &str, cursor: usize) -> Option<Range<usize>> {
+    let at = text[..cursor].rfind('@')?;
+    let inside = text[..at].ends_with(char::is_alphanumeric);
+    (!inside && !text[at..cursor].contains('\n')).then_some(at..cursor)
+}
+
+/// Those of `names` that `query` begins, in any case.
+fn offered(mut names: Vec<String>, query: &str) -> Vec<String> {
+    let query = query.to_lowercase();
+    names.retain(|n| n.to_lowercase().starts_with(&query));
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    names.truncate(OFFERED);
+    names
+}
+
+impl HearthApp {
+    /// What the others of the open group call themselves: a name we gave them
+    /// would mean nothing there.
+    fn member_names(&self) -> Vec<String> {
+        let Some(ConvId::Group(g)) = self.current else {
+            return Vec::new();
+        };
+        let members = self.groups.get(&g).into_iter().flat_map(|g| &g.members);
+        let contacts = members.filter_map(|m| self.contacts.get(m));
+        contacts.filter_map(|c| c.announced_name.clone()).collect()
+    }
+
+    /// Where a message names someone of its group, and whether it is us.
+    pub(super) fn mentions_in(&self, body: &str) -> Vec<(Range<usize>, bool)> {
+        if !body.contains('@') || !matches!(self.current, Some(ConvId::Group(_))) {
+            return Vec::new();
+        }
+        let us = mentions(body, &self.display_name).into_iter();
+        let mut all: Vec<_> = us.map(|r| (r, true)).collect();
+        for name in self.member_names() {
+            all.extend(mentions(body, &name).into_iter().map(|r| (r, false)));
+        }
+        // of those that begin at the same place, the longest
+        all.sort_by_key(|(r, us)| (r.start, std::cmp::Reverse(r.end), !us));
+        all.dedup_by_key(|(r, _)| r.start);
+        all
+    }
+
+    /// The `@` being typed and the names that would complete it.
+    fn offer(&self, cx: &App) -> Option<(Range<usize>, Vec<String>)> {
+        self.mention?;
+        let composer = self.composer.read(cx);
+        let text = composer.value();
+        let range = typed(&text, composer.cursor())?;
+        let names = offered(self.member_names(), &text[range.start + 1..range.end]);
+        (!names.is_empty()).then_some((range, names))
+    }
+
+    /// Complete the `@` being typed with the `ix`th name offered, or else the
+    /// one selected. Whether there was one.
+    pub(super) fn complete_mention(
+        &mut self,
+        ix: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((range, names)) = self.offer(cx) else {
+            return false;
+        };
+        let ix = ix.or(self.mention).unwrap_or(0) % names.len();
+        self.composer.update(cx, |s, cx| {
+            s.set_selected_range(range, cx);
+            s.replace(format!("@{} ", names[ix]), window, cx);
+            s.focus(window, cx);
+        });
+        true
+    }
+
+    /// Give the keys to the names offered, when there are.
+    pub(super) fn mention_keys<E: InteractiveElement>(&self, e: E, cx: &mut Context<Self>) -> E {
+        let step = |by: fn(usize) -> usize| {
+            move |this: &mut Self, cx: &mut Context<Self>| {
+                if let Some((_, names)) = this.offer(cx) {
+                    let at = this.mention.unwrap_or(0) % names.len();
+                    this.mention = Some(by(at + names.len()) % names.len());
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }
+        };
+        let (up, down) = (step(|at| at - 1), step(|at| at + 1));
+        e.capture_action(cx.listener(move |this, _: &MoveUp, _, cx| up(this, cx)))
+            .capture_action(cx.listener(move |this, _: &MoveDown, _, cx| down(this, cx)))
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                if this.offer(cx).is_some() {
+                    this.mention = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .capture_action(cx.listener(|this, key: &Enter, window, cx| {
+                if !key.shift && this.complete_mention(None, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                if this.complete_mention(None, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+    }
+
+    /// The names offered, above the composer.
+    pub(super) fn render_mentions(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
+        let (_, names) = self.offer(cx)?;
+        let selected = self.mention? % names.len();
+        Some(
+            v_flex()
+                .flex_none()
+                .mx_5()
+                .mb_1()
+                .p_1()
+                .rounded(p.radius)
+                .border_1()
+                .border_color(p.border)
+                .children(names.into_iter().enumerate().map(|(ix, name)| {
+                    nav_row(("mention", ix), ix == selected, p)
+                        .child(avatar(&name, 22.))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.complete_mention(Some(ix), window, cx);
+                        }))
+                })),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mention_is_completed_where_it_is_typed() {
+        for (text, query) in [
+            ("@", Some("@")),
+            ("hi @an|n", Some("@an")),
+            ("(@Ann Le", Some("@Ann Le")),
+            ("a@b.c", None),
+            ("hi", None),
+            ("@ann\nhi", None),
+            ("|@ann", None),
+        ] {
+            let cursor = text.find('|').unwrap_or(text.len());
+            let text = text.replace('|', "");
+            let found = typed(&text, cursor).map(|r| &text[r]);
+            assert_eq!(found, query, "{text}");
+        }
+        let names = || ["Bob", "ann", "Ann Lee", "ann"].map(String::from).to_vec();
+        assert_eq!(offered(names(), "AN"), ["ann", "Ann Lee"]);
+        assert_eq!(offered(names(), ""), ["ann", "Ann Lee", "Bob"]);
+        assert!(offered(names(), "Lee").is_empty());
+    }
+}
