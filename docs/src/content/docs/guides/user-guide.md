@@ -256,9 +256,9 @@ camera. For a screen, choose the whole screen or one window. Click again to
 stop. The sound of what you share is not sent.
 
 Everyone's videos appear above the conversation, yours too. Click one to see
-it large, and click it again to go back. The button in the
-corner hides the conversation to give them more room. Hearth lowers the size of the videos when the
-network is slow, and stops them before the voice suffers: a video marked as
+it large, and click it again to go back. The button in the corner hides the
+conversation to give them more room. Hearth lowers the size of the videos when
+the network is slow, and stops them before the voice suffers: a video marked as
 paused comes back by itself.
 
 A call stays in the conversation once it is over: how long it was, or that
@@ -317,11 +317,11 @@ To use it for something else, delete its profile folder.
 | **Picture** | what your contacts and the members of your groups see next to your name. It is cropped to a square and made small on your device. |
 | **Display name** | the name they see |
 | **Microphone**, **Speakers** | the devices for calls, or the system's default. Hearth switches back on its own when a device you chose is unplugged and plugged in again. |
-| **Camera** | the camera for calls, or the first one there is. |
 | **Echo cancellation** | removes your speakers' sound from the microphone. Not needed with a headset. |
 | **Noise suppression** | neural denoising: keyboard, fans, street. Turn it off to share music. |
 | **Automatic gain** | keeps your voice at a steady level, near or far from the microphone. |
 | **Push to talk** | your microphone is heard only while you hold a key. |
+| **Camera** | the camera for calls, or the first one there is. |
 | **Show messages** | notifications show what messages say, not only who wrote. |
 
 Changes to the voice settings apply to the call in progress too.

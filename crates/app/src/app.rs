@@ -2410,8 +2410,8 @@ impl HearthApp {
                                         p,
                                         cx,
                                     ))
-                                    .child(field("Camera", Select::new(&camera).small(), p))
                                     .child(self.talk_setting(&talk, p, cx))
+                                    .child(field("Camera", Select::new(&camera).small(), p))
                                     .child(
                                         div()
                                             .text_xs()
