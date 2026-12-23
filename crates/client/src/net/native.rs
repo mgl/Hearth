@@ -362,6 +362,7 @@ impl ServerCertVerifier for PinVerifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::TcpListener;
 
     fn next(a: &mut Addresses, all: &[&str]) -> String {
         let all = all.iter().map(|a| a.parse().unwrap());
@@ -401,5 +402,51 @@ mod tests {
         let turns = (0..20).map(|_| Addresses::default().turn);
         let distinct: std::collections::HashSet<_> = turns.collect();
         assert!(distinct.len() > 1);
+    }
+
+    #[test]
+    fn transport_settings() {
+        let config = format!("{:?}", quic_config(Pins::default()).unwrap());
+        for field in [
+            "max_idle_timeout: Some(30000)",
+            "keep_alive_interval: Some(5s)",
+            "datagram_receive_buffer_size: Some(262144)",
+            "datagram_send_buffer_size: 65536",
+        ] {
+            assert!(config.contains(field), "{field} not in {config}");
+        }
+    }
+
+    /// A network that blocks UDP costs QUIC's head start once.
+    #[tokio::test]
+    async fn blocked_udp_is_remembered() {
+        let relay = hearth_server::start(hearth_server::Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        // forwards TCP to the relay; nothing answers over UDP
+        let forwarder = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server = forwarder.local_addr().unwrap().to_string();
+        let to = relay.addr;
+        tokio::spawn(async move {
+            while let Ok((mut from, _)) = forwarder.accept().await {
+                tokio::spawn(async move {
+                    let mut to = TcpStream::connect(to).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut from, &mut to).await;
+                });
+            }
+        });
+        let cfg = NetConfig {
+            server,
+            identity: None,
+            pins: Pins::default(),
+        };
+        let mut connector = Connector::default();
+        let opened = connector.open(&cfg).await.unwrap();
+        assert!(matches!(opened.0, NativeLink::Tcp(_)));
+        assert!(connector.udp_blocked, "TCP starts at once from now on");
+        relay.shutdown().await;
     }
 }

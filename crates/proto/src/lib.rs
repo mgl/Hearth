@@ -20,6 +20,7 @@ pub mod record;
 #[cfg(feature = "tcp")]
 pub mod tcp;
 
+use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 
@@ -154,6 +155,7 @@ pub enum ClientMsg {
     Send {
         req: u32,
         to: Vec<IdentityKey>,
+        #[serde(with = "serde_bytes")]
         payload: Vec<u8>,
     },
     /// Acknowledge (and delete from the server queue) delivered messages.
@@ -208,6 +210,7 @@ pub enum ClientMsg {
         req: u32,
         blob: BlobId,
         index: u32,
+        #[serde(with = "serde_bytes")]
         data: Vec<u8>,
     },
     /// Chunk `index` of a complete blob, answered by [`ServerMsg::BlobData`].
@@ -302,7 +305,7 @@ pub enum ServerMsg {
     Deliver {
         id: u64,
         ts: u64,
-        payload: Vec<u8>,
+        payload: Bytes,
     },
     Sent {
         req: u32,
@@ -353,6 +356,7 @@ pub enum ServerMsg {
     },
     BlobData {
         req: u32,
+        #[serde(with = "serde_bytes")]
         data: Vec<u8>,
     },
     /// The first of the tokens asked for, as many as this identity may still
@@ -422,6 +426,16 @@ mod tests {
         assert!(payload_fits(0));
         assert!(payload_fits(MAX_PAYLOAD));
         assert!(!payload_fits(MAX_PAYLOAD + 1));
+    }
+
+    #[test]
+    fn blob_payment() {
+        assert_eq!(TOKEN_BYTES, 1 << 20, "a token pays for 1 MiB");
+        assert_eq!(blob_tokens(0), 0);
+        assert_eq!(blob_tokens(1), 1);
+        assert_eq!(blob_tokens(TOKEN_BYTES), 1);
+        assert_eq!(blob_tokens(2 * TOKEN_BYTES + 1), 3);
+        assert!(blob_tokens(MAX_BLOB) <= TOKEN_BATCH);
     }
 
     #[test]

@@ -376,7 +376,7 @@ The exclusions in [.cargo/mutants.toml](https://github.com/mgl/hearth/blob/main/
 
 On pull requests, CI mutates the changed lines, in three parallel shards. Every week it mutates the
 whole workspace in shards and publishes the surviving mutants in the run
-summary.
+summary; there, a mutant that loops for ever is caught by its timeout.
 
 ## Deployment
 

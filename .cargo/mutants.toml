@@ -90,6 +90,8 @@ exclude_re = [
     "replace Link::(over_tcp|path) ",
     # equivalent: the fields packed together have no bit in common
     "replace \\| with \\^ in MediaShared::",
+    # equivalent: each setting has its own bit
+    "replace \\| with \\^ in VoiceSettings::to_bits",
     # equivalent: the request counter never reaches the top bit it sets
     "replace \\| with \\^ in next_req",
     # equivalent: no two clock readings are exactly an interval apart

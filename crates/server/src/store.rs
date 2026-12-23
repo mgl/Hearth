@@ -2,6 +2,7 @@
 //! Everything stored here is either public key material or E2E ciphertext.
 
 use anyhow::Result;
+use bytes::Bytes;
 use hearth_proto::{
     ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, SignedPrekey,
 };
@@ -32,10 +33,12 @@ pub struct Queued {
     /// Drawn at random: the same on every relay that holds the message.
     pub id: u64,
     pub ts: u64,
-    pub payload: Vec<u8>,
+    /// Shared by the queues of all its recipients.
+    pub payload: Bytes,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+/// Cloning it copies no payload, so that a snapshot holds the lock briefly.
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Store {
     queues: HashMap<IdentityKey, VecDeque<Queued>>,
     bundles: HashMap<IdentityKey, StoredBundle>,
@@ -57,10 +60,6 @@ impl Store {
 
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
-    }
-
-    pub fn snapshot(&self) -> Vec<u8> {
-        postcard::to_allocvec(self).unwrap_or_default()
     }
 
     pub fn touch(&mut self, who: &IdentityKey, now: u64) {
@@ -145,6 +144,7 @@ impl Store {
         if let Some(q) = self.queues.get_mut(who) {
             let before = q.len();
             let mut freed = 0;
+            let ids: HashSet<u64> = ids.iter().copied().collect();
             q.retain(|m| {
                 let keep = !ids.contains(&m.id);
                 if !keep {
@@ -262,10 +262,10 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// Crash-safe write: temp file + fsync + atomic rename.
-pub async fn save(dir: &Path, data: &[u8]) -> Result<()> {
+pub async fn save(dir: &Path, store: Store) -> Result<()> {
     let dir = dir.to_path_buf();
-    let data = data.to_vec();
     tokio::task::spawn_blocking(move || -> Result<()> {
+        let data = postcard::to_allocvec(&store)?;
         std::fs::create_dir_all(&dir)?;
         let tmp = dir.join("state.bin.tmp");
         write_private(&tmp, &data)?;
@@ -323,7 +323,7 @@ pub(crate) mod tests {
         Queued {
             id,
             ts,
-            payload: payload.into(),
+            payload: Bytes::from(payload.into()),
         }
     }
 
@@ -558,7 +558,7 @@ pub(crate) mod tests {
         s.enqueue(A, message(2, 6, b"hello")).unwrap();
         s.publish_bundle(B, bundle(2, 9));
         s.upload_one_time(B, vec![otk(4), otk(5)]);
-        save(&dir, &s.snapshot()).await.unwrap();
+        save(&dir, s.clone()).await.unwrap();
         let mut l = load(&dir).await.unwrap();
         assert_eq!(l.pending(&A), s.pending(&A));
         assert_eq!(l.fetch_bundle(&B), s.fetch_bundle(&B));

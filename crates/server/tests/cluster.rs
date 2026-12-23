@@ -163,7 +163,7 @@ async fn receive(to: &mut Peer, count: usize) -> Vec<String> {
     let mut got = Vec::new();
     while got.len() < count {
         if let ServerMsg::Deliver { id, payload, .. } = to.next().await {
-            got.push(String::from_utf8(payload).unwrap());
+            got.push(String::from_utf8(payload.into()).unwrap());
             to.send(&ClientMsg::Ack { ids: vec![id] }).await;
         }
     }

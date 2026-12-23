@@ -38,7 +38,7 @@ pub async fn run(shared: Arc<Shared>) {
         }
         let view = shared.cluster.view();
         front::attach_again(&shared).await;
-        if *view != kept && copy_mailboxes(&shared, &kept, &view).await {
+        if *view != kept && copy_mailboxes(&shared, before(&kept, &view), &view).await {
             kept = (*view).clone();
         }
         // files are large, and most relays that stop come back soon
@@ -67,6 +67,19 @@ impl Files {
             (self.last, self.since) = (view.clone(), now);
         }
         **view != self.copied && now - self.since >= after
+    }
+}
+
+/// The view whose owners have all they should, just before `new`; an empty one
+/// if there were others since `kept`.
+fn before<'a>(kept: &'a View, new: &View) -> &'a View {
+    static NONE: View = View {
+        nodes: Vec::new(),
+        number: 0,
+    };
+    match new.number - kept.number {
+        1 => kept,
+        _ => &NONE,
     }
 }
 
@@ -247,7 +260,10 @@ mod tests {
     async fn files_wait_until_nothing_changes() {
         let view = |n| {
             let nodes = (0..n).map(|n| ((n, 0), [0; 32])).collect();
-            Arc::new(View { nodes })
+            Arc::new(View {
+                nodes,
+                number: n as u64,
+            })
         };
         let (start, after) = (Instant::now(), Duration::from_secs(9));
         let mut files = Files {
@@ -261,6 +277,16 @@ mod tests {
         assert!(due(2, 19) && due(2, 30));
         files.copied = (*view(2)).clone();
         assert!(!files.due(&view(2), after, start + after * 9), "done");
+    }
+
+    #[test]
+    fn a_view_that_was_missed_is_not_forgotten() {
+        let view = |number| View {
+            nodes: vec![((0, 0), [0; 32])],
+            number,
+        };
+        assert_eq!(before(&view(4), &view(5)), &view(4));
+        assert_eq!(before(&view(4), &view(6)), &View::default());
     }
 
     #[tokio::test]
@@ -305,7 +331,7 @@ mod tests {
         let message = |id| Queued {
             id,
             ts: 0,
-            payload: vec![0; BATCH / 2],
+            payload: vec![0; BATCH / 2].into(),
         };
         let all = batches((0..7).map(message).collect());
         let ids: Vec<Vec<u64>> = all
@@ -316,7 +342,7 @@ mod tests {
         let empty = Queued {
             id: 0,
             ts: 0,
-            payload: vec![],
+            payload: vec![].into(),
         };
         let all = batches(vec![empty; 40_000]);
         assert_eq!(all.len(), 2, "empty payloads count");

@@ -30,6 +30,7 @@ use crate::config;
 use crate::rooms::Elsewhere;
 use crate::store::{Queued, StoredBundle};
 use anyhow::{Context, Result};
+use bytes::Bytes;
 use hearth_crypto::prims::sha256;
 use hearth_proto::{BlobId, ErrorCode, IdentityKey, OneTimePrekey, PrekeyBundle, RoomId};
 use link::Link;
@@ -58,6 +59,9 @@ pub type Node = (usize, u64);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct View {
     nodes: Vec<(Node, [u8; 32])>,
+    /// How many there were before. The same relays again are another view:
+    /// some messages may have gone where the one in between said.
+    number: u64,
 }
 
 impl View {
@@ -179,6 +183,7 @@ impl Cluster {
         });
         *view = Arc::new(View {
             nodes: nodes.collect(),
+            number: view.number + 1,
         });
         drop(view);
         self.changed.notify_one();
@@ -272,7 +277,7 @@ pub enum Request {
     /// Queue a payload for these identities, each with the message's id.
     Enqueue {
         ts: u64,
-        payload: Vec<u8>,
+        payload: Bytes,
         to: Vec<(IdentityKey, u64)>,
     },
     /// Connection `conn` of the relay that asks is where `identity` is.
@@ -450,7 +455,7 @@ pub(crate) mod tests {
         Queued {
             id,
             ts: 0,
-            payload: vec![1],
+            payload: vec![1].into(),
         }
     }
 
@@ -481,6 +486,8 @@ pub(crate) mod tests {
         let c = Cluster::new(&config).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert!(!c.alone());
+        let (before, _) = (c.view(), c.set_link(0, None));
+        assert_eq!(c.view().number, before.number + 1);
         c.ready().await;
         let waited = start.elapsed();
         assert!(waited >= START && waited < START * 2, "{waited:?}");
@@ -490,6 +497,7 @@ pub(crate) mod tests {
         let nodes = nodes.iter().map(|&n| ((n, 0), sha256(&[&[n as u8]])));
         View {
             nodes: nodes.collect(),
+            number: 0,
         }
     }
 

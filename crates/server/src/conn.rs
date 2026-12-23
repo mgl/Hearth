@@ -477,7 +477,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 }
                 let mut seen = std::collections::HashSet::with_capacity(to.len());
                 let to = to.into_iter().filter(|r| seen.insert(*r)).collect();
-                let m = match front::send(shared, to, payload).await {
+                let m = match front::send(shared, to, payload.into()).await {
                     Ok(()) => ServerMsg::Sent { req },
                     Err(code) => ServerMsg::Error { req, code },
                 };

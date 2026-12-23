@@ -7,12 +7,13 @@ use crate::Shared;
 use crate::rooms::{Member, Room};
 use crate::sessions::{Delivered, Session};
 use crate::store::{OTK_LOW_WATERMARK, Queued, StoredBundle};
+use bytes::Bytes;
 use futures_util::future::join_all;
 use hearth_crypto::prims::random;
 use hearth_crypto::token::Grant;
 use hearth_proto::*;
 use opentelemetry::KeyValue;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -55,7 +56,7 @@ async fn both(shared: &Arc<Shared>, key: &[u8], request: Request) -> Vec<Reply> 
 pub async fn send(
     shared: &Arc<Shared>,
     to: Vec<IdentityKey>,
-    payload: Vec<u8>,
+    payload: Bytes,
 ) -> Result<(), ErrorCode> {
     let ts = now_millis();
     let size = payload.len();
@@ -64,7 +65,9 @@ pub async fn send(
         .into_iter()
         .map(|who| (who, u64::from_be_bytes(random())))
         .collect();
-    let mut full = false;
+    let everyone = left.len();
+    // with the owner where it went best
+    let mut best: HashMap<IdentityKey, Delivery> = HashMap::new();
     for pause in TRIES {
         let view = shared.cluster.view();
         let mut by_node: HashMap<Node, Vec<(IdentityKey, u64)>> = HashMap::new();
@@ -81,38 +84,43 @@ pub async fn send(
             };
             async move { (to, ask(shared, node, request).await) }
         });
-        // with the owner where it went best
-        let mut best: HashMap<IdentityKey, Delivery> = HashMap::new();
+        let mut unanswered = HashSet::new();
         for (to, reply) in join_all(asked).await {
             if let Some(Reply::Enqueued(ended)) = reply {
                 for ((who, _), d) in to.into_iter().zip(ended) {
                     let b = best.entry(who).or_insert(d);
                     *b = d.max(*b);
                 }
+            } else {
+                unanswered.extend(to.into_iter().map(|(who, _)| who));
             }
         }
-        left.retain(|(who, _)| !best.contains_key(who));
-        let metrics = &crate::telemetry::METRICS;
-        for d in best.into_values() {
-            let delivery = match d {
-                Delivery::Full => {
-                    full = true;
-                    continue;
-                }
-                Delivery::Queued => "queued",
-                Delivery::Online => "online",
-            };
-            metrics.message_bytes.add(size as u64, &[]);
-            metrics
-                .messages
-                .add(1, &[KeyValue::new("delivery", delivery)]);
-        }
+        // even if the other owner has it: another relay takes the place of
+        // one that is gone, and nobody else would tell it
+        left.retain(|(who, _)| unanswered.contains(who));
         if left.is_empty() {
             break;
         }
         tokio::time::sleep(pause).await;
     }
-    if !left.is_empty() {
+    let queued = best.len();
+    let metrics = &crate::telemetry::METRICS;
+    let mut full = false;
+    for d in best.into_values() {
+        let delivery = match d {
+            Delivery::Full => {
+                full = true;
+                continue;
+            }
+            Delivery::Queued => "queued",
+            Delivery::Online => "online",
+        };
+        metrics.message_bytes.add(size as u64, &[]);
+        metrics
+            .messages
+            .add(1, &[KeyValue::new("delivery", delivery)]);
+    }
+    if queued != everyone {
         // the client sends it again; who has it already will notice
         return Err(ErrorCode::RateLimited);
     }
@@ -515,7 +523,7 @@ mod tests {
         for _ in 0..2 {
             let request = Request::Enqueue {
                 ts: 0,
-                payload: vec![1],
+                payload: vec![1].into(),
                 to: vec![(who, 5)],
             };
             both(here, &who, request).await;

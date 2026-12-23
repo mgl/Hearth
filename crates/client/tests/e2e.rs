@@ -259,6 +259,8 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
     let held: usize = relays.iter().map(|r| r.queued_for(&d_id)).sum();
     let copies = relays.len().min(2);
     assert_eq!(held, 2 * copies, "messages held by the relays");
+    let all: usize = relays.iter().map(|r| r.queued_messages()).sum();
+    assert!(all >= held, "counted with everyone's");
     let d = start(addr(2), d_dir.clone());
     assert_eq!(d.h.me, d_id, "identity persisted");
     text(&d, "you were offline").await;

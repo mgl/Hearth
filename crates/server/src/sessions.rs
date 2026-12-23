@@ -244,7 +244,7 @@ pub(crate) mod tests {
         Queued {
             id,
             ts: 0,
-            payload: vec![],
+            payload: vec![].into(),
         }
     }
 
