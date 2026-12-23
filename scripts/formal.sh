@@ -33,6 +33,8 @@ variants() {
 }
 
 # The model with the lines of variant $2 switched on (none for "base").
+# Called by run, in the shells that xargs starts.
+# shellcheck disable=SC2317,SC2329
 render() {
   awk -v v="$2" '
     { line = $0; gsub(/^[ \t]+|[ \t]+$/, "", line) }
@@ -46,12 +48,13 @@ render() {
   ' "$dir/$1.pv"
 }
 
+# shellcheck disable=SC2317,SC2329
 run() {
   local model=$1 variant=$2 out="$work/$1-$2"
   render "$model" "$variant" > "$out.pv"
   local start=$SECONDS status=0
   (cd "$dir" && timeout "$timeout" "$proverif" -lib "$dir/hearth" "$out.pv") > "$out.log" 2>&1 || status=$?
-  if [ $status -ne 0 ] || ! grep -q '^RESULT' "$out.log"; then
+  if [ "$status" -ne 0 ] || ! grep -q '^RESULT' "$out.log"; then
     echo "$model:$variant failed ($status) after $((SECONDS - start)) s" > "$out.status"
     tail -5 "$out.log" >> "$out.status"
     return
@@ -78,6 +81,8 @@ for arg in "$@"; do
   fi
 done
 
+# run and its arguments expand in the shells that xargs starts
+# shellcheck disable=SC2016
 printf '%s\n' "${jobs[@]}" | xargs -P "$(nproc)" -L 1 bash -c 'run "$0" "$1"'
 
 failed=0
