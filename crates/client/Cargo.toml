@@ -92,6 +92,10 @@ tracing-subscriber.workspace = true
 # paused time for retry delays
 tokio = { workspace = true, features = ["test-util"] }
 
+[[bench]]
+name = "micro"
+harness = false
+
 [lints.rust]
 # set by cargo-fuzz (fuzz/)
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
