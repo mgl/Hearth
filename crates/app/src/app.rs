@@ -499,6 +499,21 @@ const UPDATES: bool = hearth_client::update::ENABLED;
 #[cfg(target_arch = "wasm32")]
 const UPDATES: bool = false;
 
+/// How long messages may be asked to live.
+const LIFETIMES: [(Option<u32>, &str); 5] = [
+    (None, "Never"),
+    (Some(3600), "1 hour"),
+    (Some(24 * 3600), "1 day"),
+    (Some(7 * 24 * 3600), "1 week"),
+    (Some(30 * 24 * 3600), "30 days"),
+];
+
+/// Another version of Hearth may offer others.
+fn fmt_lifetime(secs: u32) -> String {
+    let known = LIFETIMES.iter().find(|(s, _)| *s == Some(secs));
+    known.map_or_else(|| format!("{} hours", secs / 3600), |(_, l)| (*l).into())
+}
+
 fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
     v_flex()
         .gap_1p5()
@@ -1293,6 +1308,43 @@ impl HearthApp {
                 let pinned = !pinned;
                 this.client.send(Command::PinConv { conv, pinned })
             }))
+    }
+
+    fn lifetime_of(&self, conv: &ConvId) -> Option<u32> {
+        match conv {
+            ConvId::Direct(p) => self.contacts.get(p)?.lifetime,
+            ConvId::Group(g) => self.groups.get(g)?.lifetime,
+        }
+    }
+
+    /// What the header says of a conversation under its name.
+    fn secrecy(&self, conv: &ConvId, start: String) -> String {
+        match self.lifetime_of(conv) {
+            Some(s) => format!("{start} · messages disappear after {}", fmt_lifetime(s)),
+            None => start,
+        }
+    }
+
+    /// How long the messages of a conversation live, to choose if we may.
+    fn lifetime_field(&self, conv: ConvId, ours: bool, p: Pal, cx: &mut Context<Self>) -> Div {
+        let now = self.lifetime_of(&conv);
+        let choices = h_flex().gap_1().children(LIFETIMES.map(|(secs, label)| {
+            Button::new(label)
+                .label(label)
+                .small()
+                .map(|b| {
+                    if secs == now {
+                        b.primary()
+                    } else {
+                        b.outline()
+                    }
+                })
+                .disabled(!ours && secs != now)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                    this.client.send(Command::SetLifetime { conv, secs })
+                }))
+        }));
+        field("New messages disappear after", choices, p)
     }
 
     fn clear_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
@@ -2293,6 +2345,9 @@ impl HearthApp {
                                 div().text_sm().text_color(p.muted_fg).child(format!("Introduces themselves as “{n}”"))
                             }))
                             .child(field("ID", mono_box(identity_to_string(&id), p), p))
+                            .when(!self.is_request(ConvId::Direct(id)), |d| {
+                                d.child(self.lifetime_field(ConvId::Direct(id), true, p, cx))
+                            })
                             .child(field(
                                 "Safety number",
                                 div()
@@ -2454,6 +2509,7 @@ impl HearthApp {
                                             })
                                     })),
                             )
+                            .child(self.lifetime_field(ConvId::Group(g), is_admin, p, cx))
                             .child(section_title(
                                 &format!("{} members", group.members.len()),
                                 p,
@@ -3599,9 +3655,9 @@ impl HearthApp {
                                     .text_color(p.muted_fg)
                                     .child(icon(I::Lock, 11., p.muted_fg))
                                     .child(if request {
-                                        "Contact request"
+                                        "Contact request".to_string()
                                     } else {
-                                        "End-to-end encrypted"
+                                        self.secrecy(&conv, "End-to-end encrypted".into())
                                     }),
                             ),
                     )
@@ -3659,7 +3715,10 @@ impl HearthApp {
                                     .text_xs()
                                     .text_color(p.muted_fg)
                                     .child(icon(I::Lock, 11., p.muted_fg))
-                                    .child(format!("{group_name} · end-to-end encrypted")),
+                                    .child(self.secrecy(
+                                        &conv,
+                                        format!("{group_name} · end-to-end encrypted"),
+                                    )),
                             ),
                     )
                     .when(!in_voice && !request, |d| {
