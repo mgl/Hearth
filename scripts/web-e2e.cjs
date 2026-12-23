@@ -74,6 +74,7 @@ const { chromium } = require('playwright');
   page.on('pageerror', (e) => errors.push(e.message));
   const voiceLog = [];
   const pageLog = [];
+  process.on('exit', () => require('fs').writeFileSync(`${out}/page.log`, pageLog.join('\n')));
   page.on('console', (m) => {
     const t = m.text();
     // not the renderer's traces (whole shaders), which bury everything else

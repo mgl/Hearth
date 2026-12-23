@@ -305,12 +305,17 @@ impl Video {
         }
     }
 
+    /// Bytes made and not sent yet.
+    pub fn waiting(&self) -> usize {
+        self.out.lock().queued
+    }
+
     /// The rate for the encoder of `s`, or `None` when it should not make a
     /// frame now: nothing to use, or the last ones have not left yet.
     pub fn encoder_rate(&self, s: Source) -> Option<u32> {
         let bps = self.ours(s).bps.load(Ordering::Relaxed);
         // no more than an eighth of a second of video ahead of it
-        let waiting = self.out.lock().queued as u64;
+        let waiting = self.waiting() as u64;
         (bps > 0 && waiting * 8 * 8 < bps as u64).then_some(bps)
     }
 
