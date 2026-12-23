@@ -59,6 +59,21 @@ enum Playback {
 }
 
 impl AudioEngine {
+    /// One that hears nothing and that nobody hears, for the engine's tests.
+    #[cfg(test)]
+    pub fn without_devices(
+        events: async_channel::Sender<Event>,
+        internal: mpsc::UnboundedSender<Internal>,
+    ) -> Self {
+        Self {
+            stop: Arc::default(),
+            threads: Vec::new(),
+            notes: Arc::default(),
+            events,
+            internal,
+        }
+    }
+
     pub fn start_recording(&self) -> Result<()> {
         *self.notes.recorder.lock() = Some(NoteEncoder::new()?);
         Ok(())

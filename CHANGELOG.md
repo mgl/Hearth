@@ -74,6 +74,14 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Notifications: messages, requests and calls show as system notifications
+  while you look elsewhere, and a click opens the conversation or answers
+  the call. Messages that come close together make one. The text of messages
+  can be left out.
+- Calls ring.
+- **Do not disturb**, at the bottom of the sidebar: no notifications, and
+  calls do not ring. A single conversation can be muted too.
+- The window's title counts the unread messages.
 - Requests: a stranger who writes, or adds you to a group, waits under
   **Requests** until you accept, refuse or block them. Until now, anyone who
   had your ID could put you in a group.
@@ -142,6 +150,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A message that arrives while Hearth is in the background stays unread, even
+  in the open conversation.
 - A relay whose certificate changed is reachable again as soon as its new
   hash is entered, not only after a restart. In the browser, choosing
   another relay no longer checks it against the previous one's certificates.
