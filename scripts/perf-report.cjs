@@ -12,8 +12,9 @@
 //
 // With a third directory, the results of the latest run on main, each metric
 // is also compared with main: a change for the worse of more than
-// REGRESSION_PCT is flagged. CI runners are noisy, so this warns and leaves
-// failing to the hard limits.
+// REGRESSION_PCT is flagged, or INSTRUCTIONS_PCT for instruction counts, which
+// do not depend on the runner's speed. This warns and leaves failing to the
+// hard limits.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -23,6 +24,8 @@ const baselinePath = process.argv[3] || path.join(__dirname, '..', 'perf', 'base
 const mainDir = process.argv[4];
 const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8')).metrics;
 const REGRESSION_PCT = 25;
+const INSTRUCTIONS_PCT = 5;
+const tolerance = (key) => (key.endsWith('/instructions') ? INSTRUCTIONS_PCT : REGRESSION_PCT);
 
 // "suite/case/metric" -> value, and the suites that ran
 function load(d) {
@@ -65,7 +68,7 @@ for (const [key, b] of Object.entries(baseline)) {
     const d = pct(v, m);
     const worse = b.max !== undefined ? d : -d;
     vsMain = signed(d);
-    if (worse > REGRESSION_PCT) {
+    if (worse > tolerance(key)) {
       vsMain += ' ⚠️';
       regressed++;
     }
@@ -87,8 +90,8 @@ if (rows.length === 0) {
     out.push('');
     out.push(
       regressed
-        ? `> [!WARNING]\n> ${regressed} metric(s) more than ${REGRESSION_PCT} % worse than on main (⚠️). CI runners vary, so check them before merging.`
-        : `Compared with the latest run on main: no metric more than ${REGRESSION_PCT} % worse.`,
+        ? `> [!WARNING]\n> ${regressed} metric(s) worse than on main (⚠️) by more than ${REGRESSION_PCT} %, or ${INSTRUCTIONS_PCT} % for instruction counts. CI runners vary in speed, so check timings before merging.`
+        : `Compared with the latest run on main: no metric more than ${REGRESSION_PCT} % worse (${INSTRUCTIONS_PCT} % for instruction counts).`,
     );
   }
   out.push('');
