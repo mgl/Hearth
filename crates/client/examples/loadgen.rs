@@ -114,6 +114,7 @@ async fn main() -> anyhow::Result<()> {
                 conv,
                 channel: None,
                 body: format!("load message {k}"),
+                reply: None,
             });
         }
         for p in &peers {

@@ -10,7 +10,7 @@
 //! atomic rename), OS file lock. Browser: IndexedDB (one transaction per
 //! save), Web Locks API against a second tab.
 
-use crate::api::{ConvId, DeviceChoice, MessageView, MsgId, Relay, VoiceSettings};
+use crate::api::{AlertSettings, ConvId, DeviceChoice, MessageView, MsgId, Relay, VoiceSettings};
 use crate::content::{DirectContent, FileRef, GroupState};
 use crate::wallet::Stock;
 use anyhow::{Context, Result, bail};
@@ -44,6 +44,7 @@ pub struct Contact {
     pub announced: Option<String>,
     pub accepted: bool,
     pub unread: u32,
+    pub muted: bool,
     pub profile_sent: bool,
 }
 
@@ -53,6 +54,7 @@ pub struct Group {
     /// False for a stranger's invitation until the user takes it.
     pub accepted: bool,
     pub unread: u32,
+    pub muted: bool,
     /// The secrets the group had before its last changes, newest first: they
     /// still open envelopes sealed by members who had not heard of a change.
     pub old_secrets: Vec<[u8; 32]>,
@@ -67,6 +69,7 @@ impl Group {
             state,
             accepted,
             unread: 0,
+            muted: false,
             old_secrets: Vec::new(),
         }
     }
@@ -189,6 +192,7 @@ pub struct State {
     pub voice: VoiceSettings,
     pub updates: bool,
     pub devices: DeviceChoice,
+    pub alerts: AlertSettings,
     /// How to fetch the file of a message in the history.
     pub files: HashMap<MsgId, FileRef>,
     /// What pays for uploads, shared with those in progress.
@@ -219,6 +223,7 @@ impl State {
             voice: VoiceSettings::default(),
             updates: true,
             devices: DeviceChoice::default(),
+            alerts: AlertSettings::default(),
             files: HashMap::new(),
             tokens: Arc::default(),
         }
@@ -245,7 +250,7 @@ impl State {
             GroupLeave { .. } | SenderKey(_) | VoicePresence { .. } => false,
             GroupState(s) if self.groups.contains_key(&s.id) => false,
             GroupState(_) => blocked || !self.trusts(from) && self.requests() >= REQUESTS_MAX,
-            Text { .. } | File { .. } | Profile { .. } => {
+            Message(_) | Profile { .. } => {
                 blocked || !self.contacts.contains_key(from) && self.requests() >= REQUESTS_MAX
             }
             _ => blocked,
@@ -1179,6 +1184,9 @@ mod tests {
             outgoing: id.is_multiple_of(2),
             status: crate::api::MessageStatus::Sent,
             attachment,
+            reply: None,
+            edited: false,
+            reactions: Vec::new(),
         }
     }
 

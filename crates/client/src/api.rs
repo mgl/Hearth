@@ -221,6 +221,27 @@ pub enum Command {
         conv: ConvId,
         channel: Option<String>,
         body: String,
+        /// The message this one answers.
+        reply: Option<MsgId>,
+    },
+    /// Change the text of a message we sent, or the caption of its file.
+    EditMessage {
+        conv: ConvId,
+        id: MsgId,
+        body: String,
+    },
+    /// Delete a message: everywhere if we sent it, else only here. Those who
+    /// have read it may have kept a copy.
+    DeleteMessage {
+        conv: ConvId,
+        id: MsgId,
+    },
+    /// Add a reaction to a message, or take ours back.
+    React {
+        conv: ConvId,
+        id: MsgId,
+        emoji: String,
+        on: bool,
     },
     /// Send a file (at most [`MAX_FILE`] bytes) with an optional caption.
     /// Progress comes as [`Event::Transfer`].
@@ -230,6 +251,7 @@ pub enum Command {
         name: String,
         data: Vec<u8>,
         caption: String,
+        reply: Option<MsgId>,
     },
     /// Record a voice message for a conversation (not during a call):
     /// [`Event::Recording`] tells how long it is so far.
@@ -286,6 +308,13 @@ pub enum Command {
     },
     LeaveGroup(GroupId),
     MarkRead(ConvId),
+    /// Whether a conversation's messages raise no [`Event::Alert`]; they are
+    /// still counted as unread, and its calls still ring.
+    MuteConv {
+        conv: ConvId,
+        muted: bool,
+    },
+    SetAlerts(AlertSettings),
     /// 1:1 call (rings the peer).
     StartCall(IdentityKey),
     AcceptCall(CallId),
@@ -335,6 +364,7 @@ pub struct ContactView {
     /// Added explicitly by the user (vs. someone who messaged us first).
     pub accepted: bool,
     pub unread: u32,
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,6 +377,7 @@ pub struct GroupView {
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
     pub unread: u32,
+    pub muted: bool,
     /// Members currently in the group's voice channel (as announced, E2E).
     pub voice: Vec<IdentityKey>,
 }
@@ -363,6 +394,11 @@ pub struct MessageView {
     pub outgoing: bool,
     pub status: MessageStatus,
     pub attachment: Option<AttachmentView>,
+    /// The message it answers, which may no longer be there.
+    pub reply: Option<MsgId>,
+    pub edited: bool,
+    /// Each reaction and who had it, oldest first.
+    pub reactions: Vec<(String, Vec<IdentityKey>)>,
 }
 
 /// A file sent with a message. Its content comes with [`Event::File`], after
@@ -515,6 +551,35 @@ impl VoiceSettings {
     }
 }
 
+/// How the user is told of what happens while they look elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertSettings {
+    /// No alert, and calls do not ring.
+    pub do_not_disturb: bool,
+    /// Alerts show the text of messages.
+    pub preview: bool,
+}
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        Self {
+            do_not_disturb: false,
+            preview: true,
+        }
+    }
+}
+
+/// Something to tell a user who is not looking at the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Alert {
+    pub conv: ConvId,
+    /// Where the message is, in a group.
+    pub channel: Option<String>,
+    /// Who, and in which group.
+    pub title: String,
+    pub body: String,
+}
+
 /// A sound device. `id` is stable across restarts where the platform allows
 /// (cpal device id on the desktop, `deviceId` in the browser); `name` is shown
 /// to the user and also used to find the device again if its id changed.
@@ -541,6 +606,7 @@ pub struct Snapshot {
     /// Whether the desktop app looks for updates.
     pub updates: bool,
     pub devices: DeviceChoice,
+    pub alerts: AlertSettings,
     /// Whether a passphrase protects the profile.
     pub passphrase: bool,
     pub contacts: Vec<ContactView>,
@@ -581,6 +647,16 @@ pub enum Event {
     Group(GroupView),
     GroupRemoved(GroupId),
     Message(MessageView),
+    /// A message was edited, or its reactions changed.
+    MessageChanged(MessageView),
+    MessageDeleted {
+        conv: ConvId,
+        id: MsgId,
+    },
+    /// A message or a request worth a notification: none for a muted
+    /// conversation, and one at a time for each.
+    Alert(Alert),
+    AlertSettings(AlertSettings),
     MessageStatus {
         conv: ConvId,
         id: MsgId,

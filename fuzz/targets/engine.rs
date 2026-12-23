@@ -3,7 +3,9 @@
 //! groups, history and voice channels stay sound (`Bench::check`).
 #![no_main]
 
-use hearth_client::fuzz::{Bench, DirectContent, FileRef, GroupContent, GroupState};
+use hearth_client::fuzz::{
+    Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message,
+};
 use hearth_client::{Command, ConvId, GroupId, IdentityKey};
 use hearth_crypto::sender_key::OwnSenderKey;
 use hearth_proto::encode;
@@ -50,6 +52,19 @@ fn file(n: u8) -> FileRef {
     }
 }
 
+fn change(n: u8, name: String) -> Change {
+    let on = n & 1 == 0;
+    match n >> 1 & 3 {
+        0 => Change::Edit(name),
+        1 => Change::Delete,
+        2 => Change::React {
+            emoji: "👍".into(),
+            on,
+        },
+        _ => Change::React { emoji: name, on },
+    }
+}
+
 // Four bytes per step, as in `session`: what, by whom and where, and two
 // details. Few peers, groups, messages and calls, so that steps meet.
 fuzz_target!(|steps: &[u8]| -> Corpus {
@@ -83,18 +98,13 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 bench.group_message(key.encrypt(group, from, &encode(&c).unwrap()));
             };
             match what % 24 {
-                0 => bench.direct(from, DirectContent::Text { id, body: name, ts }),
-                1 => {
-                    let (caption, file) = (name, file(b));
-                    bench.direct(
-                        from,
-                        DirectContent::File {
-                            id,
-                            caption,
-                            ts,
-                            file,
-                        },
-                    )
+                0 | 1 => {
+                    let message = Message {
+                        reply: (b % 2 == 0).then_some([a >> 2 & 3; 16]),
+                        file: (what % 24 == 1).then(|| file(b)),
+                        ..Message::text(id, ts, name)
+                    };
+                    bench.direct(from, DirectContent::Message(message))
                 }
                 2 => bench.direct(from, DirectContent::Profile { name }),
                 3 | 4 => {
@@ -118,28 +128,23 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         .distribution(group);
                     bench.direct(from, DirectContent::SenderKey(key))
                 }
-                7 => {
-                    let (channel, body) = (name.clone(), name);
-                    say(
-                        bench,
-                        GroupContent::Text {
-                            id,
-                            channel,
-                            body,
-                            ts,
-                        },
-                    )
+                7 | 8 if b % 4 == 0 => {
+                    let change = change(b >> 2, name);
+                    match what % 24 {
+                        7 => bench.direct(from, DirectContent::Change { id, change }),
+                        _ => say(bench, GroupContent::Change { id, change }),
+                    }
                 }
-                8 => {
-                    let (channel, caption, file) = (name.clone(), name, file(b));
+                7 | 8 => {
+                    let message = Message {
+                        file: (what % 24 == 8).then(|| file(b)),
+                        ..Message::text(id, ts, name.clone())
+                    };
                     say(
                         bench,
-                        GroupContent::File {
-                            id,
-                            channel,
-                            caption,
-                            ts,
-                            file,
+                        GroupContent::Message {
+                            channel: name,
+                            message,
                         },
                     )
                 }
@@ -173,12 +178,26 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 }),
                 18 => bench.command(Command::AddChannel { group, name }),
                 19 => bench.command(Command::LeaveGroup(group)),
+                20 if b % 4 == 0 => {
+                    let conv = [ConvId::Group(group), ConvId::Direct(from)][usize::from(who >> 7)];
+                    bench.command(match change(b >> 2, name) {
+                        Change::Edit(body) => Command::EditMessage { conv, id, body },
+                        Change::Delete => Command::DeleteMessage { conv, id },
+                        Change::React { emoji, on } => Command::React {
+                            conv,
+                            id,
+                            emoji,
+                            on,
+                        },
+                    });
+                }
                 20 => {
                     let conv = [ConvId::Group(group), ConvId::Direct(from)][usize::from(a % 2)];
                     bench.command(Command::SendText {
                         conv,
                         channel: None,
                         body: name,
+                        reply: None,
                     })
                 }
                 21 if a % 2 == 0 => bench.command(Command::AddContact { id: from, name }),
@@ -186,6 +205,11 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 23 if a % 4 == 0 => bench.command(Command::Block(from)),
                 23 if a % 4 == 1 => bench.command(Command::Accept(ConvId::Direct(from))),
                 23 if a % 4 == 2 => bench.command(Command::Accept(ConvId::Group(group))),
+                23 => {
+                    let conv = [ConvId::Group(group), ConvId::Direct(from)][usize::from(a % 8 / 4)];
+                    let muted = a % 16 < 8;
+                    bench.command(Command::MuteConv { conv, muted });
+                }
                 22 if a % 4 < 2 => bench.command(Command::JoinVoice(group)),
                 22 => bench.command(Command::AcceptCall(call)),
                 _ => bench.command(Command::LeaveCall),

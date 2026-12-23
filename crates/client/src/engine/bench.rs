@@ -2,6 +2,15 @@
 //! the fuzz target that plays its peers (`fuzz/targets/engine.rs`).
 
 use super::*;
+#[cfg(test)]
+use std::sync::LazyLock;
+
+/// Someone the tests hear from.
+#[cfg(test)]
+pub static PEER: LazyLock<IdentityKey> = LazyLock::new(random);
+/// The conversation with [`PEER`].
+#[cfg(test)]
+pub static DIRECT: LazyLock<ConvId> = LazyLock::new(|| ConvId::Direct(*PEER));
 
 pub struct Bench {
     pub(crate) e: Engine,
@@ -49,6 +58,7 @@ impl Bench {
         self.e.leave_call();
         self.e.ringing.clear();
         self.e.voice.clear();
+        self.e.told.clear();
         self.e.st = State::new(self.e.id.to_secret(), now_millis());
         while self.out.try_recv().is_ok() {}
         while self.anon_out.try_recv().is_ok() {}
@@ -107,6 +117,11 @@ impl Bench {
             for m in messages {
                 assert!(m.ts <= now_millis(), "no message from the future");
                 assert!(m.body.chars().count() <= MAX_BODY);
+                assert!(m.reactions.len() <= messages::MAX_REACTIONS);
+                for (_, who) in &m.reactions {
+                    let once: BTreeSet<_> = who.iter().collect();
+                    assert!(!who.is_empty() && once.len() == who.len());
+                }
             }
         }
         let shown: HashSet<_> = st.history.values().flatten().map(|m| m.id).collect();

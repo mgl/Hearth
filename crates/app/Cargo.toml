@@ -21,6 +21,7 @@ gpui-component = "1"
 gpui-kit-assets = "1"
 anyhow.workspace = true
 tracing.workspace = true
+async-channel.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 hearth-client = { path = "../client" }
@@ -29,7 +30,6 @@ gpui_platform = { version = "0.3", features = ["wayland"] }
 jiff = "1"
 tracing-subscriber.workspace = true
 mimalloc.workspace = true
-async-channel.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui_platform = { version = "0.3", default-features = false }
@@ -41,7 +41,7 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Window", "Location", "UrlSearchParams", "Document", "Element", "HtmlElement",
     "HtmlInputElement", "HtmlAnchorElement", "FileList", "File", "Blob", "BlobPropertyBag",
-    "Url", "Event", "EventTarget", "AddEventListenerOptions",
+    "Url", "Notification", "NotificationOptions", "NotificationPermission", "Event", "EventTarget", "AddEventListenerOptions",
 ] }
 log = "0.4"
 

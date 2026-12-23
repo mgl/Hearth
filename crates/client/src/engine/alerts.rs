@@ -1,0 +1,482 @@
+//! What reaches a user who looks elsewhere: alerts, which the UI turns into
+//! system notifications, and the ringtone.
+
+use super::*;
+use crate::api::{Alert, AlertSettings};
+
+/// Least time between two alerts of a conversation: the messages in between
+/// make one. It doubles until the user reads them, up to [`ALERT_GAP_MAX`].
+const ALERT_GAP: Duration = Duration::from_secs(5);
+const ALERT_GAP_MAX: Duration = Duration::from_secs(300);
+/// Longest text shown in an alert, in characters.
+const ALERT_TEXT: usize = 200;
+/// Two rising notes and a pause (`cargo run -p hearth-voice --example ringtone`).
+const RINGTONE: &[u8] = include_bytes!("../../assets/ringtone.ogg");
+
+/// The last alert of a conversation.
+pub(super) struct Told {
+    at: Instant,
+    /// Least time before the next.
+    gap: Duration,
+    /// Messages since, and the alert of the last one.
+    more: Option<(u32, Alert)>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Ring {
+    #[default]
+    Off,
+    On,
+    /// The sound devices would not open: silent until the next call.
+    Failed,
+}
+
+impl Engine {
+    fn name_of(&self, id: &IdentityKey) -> String {
+        let known = self.st.contacts.get(id);
+        known.map_or_else(|| short(id), |c| c.name.clone())
+    }
+
+    /// Tell of a message that just arrived. Of a stranger's, only that they
+    /// wrote, once: they choose what they write.
+    pub(super) fn alert_message(&mut self, m: &MessageView) {
+        let name = self.name_of(&m.from);
+        let (title, asks) = match &m.conv {
+            ConvId::Direct(p) => match self.st.contacts.get(p) {
+                Some(c) if !c.muted => (name, !c.accepted),
+                _ => return,
+            },
+            ConvId::Group(g) => match self.st.groups.get(g) {
+                Some(g) if !g.muted && g.accepted => (format!("{name} · {}", g.state.name), false),
+                _ => return,
+            },
+        };
+        if asks && self.st.history.get(&m.conv).is_some_and(|h| h.len() > 1) {
+            return;
+        }
+        let body = match &m.attachment {
+            _ if asks => "Wants to talk to you.".into(),
+            _ if !self.st.alerts.preview => "New message".into(),
+            Some(a) if a.is_voice() => "Voice message".into(),
+            Some(a) if m.body.is_empty() => a.name.clone(),
+            _ => m.body.chars().take(ALERT_TEXT).collect(),
+        };
+        let key = (!asks).then_some(m.conv);
+        let alert = Alert {
+            conv: m.conv,
+            channel: m.channel.clone(),
+            title,
+            body,
+        };
+        self.alert(key, alert);
+    }
+
+    /// Tell of a stranger's invitation to a group.
+    pub(super) fn alert_invitation(&mut self, from: &IdentityKey, g: &GroupId) {
+        if let Some(gr) = self.st.groups.get(g).filter(|g| !g.accepted) {
+            let alert = Alert {
+                conv: ConvId::Group(*g),
+                channel: None,
+                title: self.name_of(from),
+                body: format!("Invites you to “{}”.", gr.state.name),
+            };
+            self.alert(None, alert);
+        }
+    }
+
+    fn alert(&mut self, key: Option<ConvId>, a: Alert) {
+        if self.st.alerts.do_not_disturb {
+            return;
+        }
+        let gap = match self.told.get_mut(&key) {
+            Some(t) if t.at.elapsed() < t.gap => {
+                let n = t.more.take().map_or(1, |(n, _)| n + 1);
+                t.more = Some((n, a));
+                return;
+            }
+            // not after a long calm
+            Some(t) if t.at.elapsed() < 2 * ALERT_GAP_MAX => (2 * t.gap).min(ALERT_GAP_MAX),
+            _ => ALERT_GAP,
+        };
+        let (at, more) = (Instant::now(), None);
+        self.told.insert(key, Told { at, gap, more });
+        self.emit(Event::Alert(a));
+    }
+
+    /// Alert of the messages that came too soon after the last alert.
+    pub(super) fn alert_more(&mut self) {
+        let due: Vec<_> = self
+            .told
+            .iter_mut()
+            .filter(|(_, t)| t.at.elapsed() >= t.gap)
+            .filter_map(|(key, t)| Some((*key, t.more.take()?)))
+            .collect();
+        for (key, (n, mut a)) in due {
+            match key {
+                _ if n == 1 => {}
+                Some(_) => a.body = format!("{n} new messages"),
+                None => (a.title, a.body) = ("Hearth".into(), format!("{n} new requests")),
+            }
+            self.alert(key, a);
+        }
+    }
+
+    pub(super) fn set_alerts(&mut self, a: AlertSettings) {
+        if a != self.st.alerts {
+            self.st.alerts = a;
+            self.dirty = true;
+            self.told.clear();
+            self.ring();
+        }
+        self.emit(Event::AlertSettings(a));
+    }
+
+    pub(super) fn mute_conv(&mut self, conv: ConvId, muted: bool) {
+        let was = match &conv {
+            ConvId::Direct(p) => self.st.contacts.get_mut(p).map(|c| &mut c.muted),
+            ConvId::Group(g) => self.st.groups.get_mut(g).map(|g| &mut g.muted),
+        };
+        let Some(was) = was else { return };
+        *was = muted;
+        self.told.remove(&Some(conv));
+        self.dirty = true;
+        self.emit_conv(&conv);
+    }
+
+    /// Ring while someone calls: over and over, or once over a call in
+    /// progress. A voice message being recorded or played goes first.
+    pub(super) fn ring(&mut self) {
+        if self.ringing.is_empty() || self.st.alerts.do_not_disturb {
+            if std::mem::take(&mut self.notes.ring) == Ring::On && self.notes.idle() {
+                self.stop_playing();
+                self.release_note_audio();
+            }
+            return;
+        }
+        if !self.notes.idle() || self.notes.ring == Ring::Failed {
+            return;
+        }
+        if self.notes.ring == Ring::On
+            && (self.call.is_some() || self.note_player().is_some_and(|a| a.playing().is_some()))
+        {
+            return;
+        }
+        self.notes.ring = match self.note_audio(false) {
+            Ok(a) => {
+                a.play(RINGTONE.to_vec());
+                Ring::On
+            }
+            Err(e) => {
+                tracing::debug!("not ringing: {e}");
+                Ring::Failed
+            }
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::bench::{Bench, DIRECT, PEER};
+    use super::*;
+    use crate::content::{FileRef, Message};
+
+    impl Bench {
+        fn alerts(&mut self) -> Vec<(String, String)> {
+            std::iter::from_fn(|| self.events.try_recv().ok())
+                .filter_map(|e| match e {
+                    Event::Alert(a) => Some((a.title, a.body)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn text(&mut self, from: IdentityKey, body: &str) {
+            let (id, body) = (random(), body.into());
+            self.e
+                .direct(from, 0, DirectContent::Message(Message::text(id, 0, body)));
+        }
+
+        /// The last alerts were long enough ago for others.
+        fn later(&mut self) {
+            for t in self.e.told.values_mut() {
+                t.at -= t.gap;
+            }
+            self.e.alert_more();
+        }
+
+        fn friend(&mut self) {
+            let (id, name) = (*PEER, "Ann".into());
+            self.e.command(Command::AddContact { id, name });
+        }
+    }
+
+    fn alert(title: &str, body: &str) -> (String, String) {
+        (title.into(), body.into())
+    }
+
+    #[tokio::test]
+    async fn messages_close_together_make_one_alert() {
+        let mut b = Bench::new("alerts");
+        b.friend();
+        b.text(*PEER, "one");
+        assert_eq!(b.alerts(), [alert("Ann", "one")]);
+        b.text(*PEER, "two");
+        b.e.alert_more();
+        assert_eq!(b.alerts(), [], "too soon");
+        b.later();
+        assert_eq!(b.alerts(), [alert("Ann", "two")]);
+        b.text(*PEER, "three");
+        b.text(*PEER, "four");
+        b.later();
+        assert_eq!(b.alerts(), [alert("Ann", "2 new messages")]);
+        b.later();
+        assert_eq!(b.alerts(), []);
+
+        // rarer and rarer while nobody reads them
+        let gap = |b: &Bench| b.e.told[&Some(*DIRECT)].gap;
+        assert_eq!(gap(&b), 4 * ALERT_GAP);
+        for _ in 0..5 {
+            b.later();
+            b.text(*PEER, "more");
+        }
+        assert_eq!(b.alerts().len(), 5);
+        assert_eq!(gap(&b), ALERT_GAP_MAX);
+        b.e.told.get_mut(&Some(*DIRECT)).unwrap().at -= 2 * ALERT_GAP_MAX;
+        b.text(*PEER, "after a calm");
+        assert_eq!(gap(&b), ALERT_GAP);
+        b.e.command(Command::MarkRead(*DIRECT));
+        b.text(*PEER, "after reading");
+        assert_eq!(gap(&b), ALERT_GAP);
+        assert_eq!(b.alerts().len(), 2);
+
+        // read, muted or removed meanwhile
+        for stop in [
+            Command::MarkRead(*DIRECT),
+            Command::MuteConv {
+                conv: *DIRECT,
+                muted: true,
+            },
+            Command::RemoveContact(*PEER),
+        ] {
+            b.friend();
+            let (conv, muted) = (*DIRECT, false);
+            b.e.command(Command::MuteConv { conv, muted });
+            b.text(*PEER, "one");
+            b.text(*PEER, "two");
+            assert_eq!(b.alerts().len(), 1);
+            b.e.command(stop);
+            b.later();
+            assert_eq!(b.alerts(), []);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_alert_says_what_the_user_agreed_to_show() {
+        let mut b = Bench::new("alert-text");
+        b.friend();
+        let file = |mime: &str, duration_ms| FileRef {
+            blob: random(),
+            key: random(),
+            name: "a.bin".into(),
+            mime: mime.into(),
+            size: 1,
+            dims: None,
+            duration_ms,
+        };
+        let long = "é".repeat(ALERT_TEXT + 1);
+        for (body, file, shown) in [
+            ("hello", None, "hello"),
+            (&long, None, &long[..2 * ALERT_TEXT]),
+            ("", Some(file("a/b", None)), "a.bin"),
+            ("look", Some(file("a/b", None)), "look"),
+            ("", Some(file("audio/ogg", Some(9))), "Voice message"),
+        ] {
+            for preview in [true, false] {
+                b.e.set_alerts(AlertSettings {
+                    preview,
+                    ..b.e.st.alerts
+                });
+                let m = Message {
+                    file: file.clone(),
+                    ..Message::text(random(), 0, body.into())
+                };
+                b.e.incoming(*DIRECT, None, *PEER, 0, m);
+                let shown = if preview { shown } else { "New message" };
+                assert_eq!(b.alerts(), [alert("Ann", shown)]);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_told_of_a_muted_conversation_or_when_not_to_be_disturbed() {
+        let mut b = Bench::new("muted");
+        b.friend();
+        let mute = |muted| Command::MuteConv {
+            conv: *DIRECT,
+            muted,
+        };
+        b.e.command(mute(true));
+        b.text(*PEER, "one");
+        assert_eq!(b.alerts(), []);
+        assert_eq!(b.e.st.contacts[&*PEER].unread, 1, "still counted");
+        b.e.command(mute(false));
+        b.text(*PEER, "two");
+        assert_eq!(b.alerts().len(), 1);
+
+        b.text(*PEER, "three");
+        let quiet = AlertSettings {
+            do_not_disturb: true,
+            preview: true,
+        };
+        b.e.command(Command::SetAlerts(quiet));
+        assert!(b.e.told.is_empty(), "nor of what waited");
+        b.text(*PEER, "four");
+        assert_eq!(b.alerts(), []);
+        assert_eq!(b.e.snapshot().alerts, quiet);
+    }
+
+    #[tokio::test]
+    async fn a_group_is_named_and_can_be_muted() {
+        let mut b = Bench::new("group-alerts");
+        b.friend();
+        let me = b.e.me();
+        let state = GroupState {
+            id: random(),
+            name: "Club".into(),
+            admin: *PEER,
+            members: vec![*PEER, me],
+            channels: vec!["general".into()],
+            secret: random(),
+            version: 1,
+        };
+        let g = state.id;
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
+        assert_eq!(b.alerts(), [], "a contact's group is no request");
+        let mut key = OwnSenderKey::generate();
+        b.e.direct(*PEER, 0, DirectContent::SenderKey(key.distribution(g)));
+        for muted in [false, true] {
+            let conv = ConvId::Group(g);
+            b.e.command(Command::MuteConv { conv, muted });
+            assert_eq!(b.e.group_view(&g).unwrap().muted, muted);
+            let text = GroupContent::Message {
+                channel: "general".into(),
+                message: Message::text(random(), 0, "hello".into()),
+            };
+            let m = key.encrypt(g, *PEER, &encode(&text).unwrap());
+            b.e.group_message(m, 0);
+            let told = (!muted).then(|| alert("Ann · Club", "hello"));
+            assert_eq!(b.alerts(), Vec::from_iter(told));
+        }
+    }
+
+    #[tokio::test]
+    async fn strangers_share_one_alert_and_choose_none_of_its_text() {
+        let mut b = Bench::new("stranger-alerts");
+        b.text(*PEER, "buy this");
+        assert_eq!(b.alerts(), [alert(&short(&PEER), "Wants to talk to you.")]);
+        b.text(*PEER, "and that");
+        b.later();
+        assert_eq!(b.alerts(), [], "once");
+
+        let (from, me) = (random(), b.e.me());
+        let invitation = GroupState {
+            id: random(),
+            name: "Club".into(),
+            admin: from,
+            members: vec![from, me],
+            channels: vec!["general".into()],
+            secret: random(),
+            version: 1,
+        };
+        b.e.direct(from, 0, DirectContent::GroupState(invitation));
+        assert_eq!(b.alerts(), [alert(&short(&from), "Invites you to “Club”.")]);
+        for _ in 0..3 {
+            b.text(random(), "hello");
+        }
+        b.later();
+        assert_eq!(b.alerts(), [alert("Hearth", "3 new requests")]);
+    }
+
+    #[tokio::test]
+    async fn a_call_rings_until_it_is_answered_or_given_up() {
+        let mut b = Bench::new("ring");
+        b.friend();
+        let call = random();
+        let invite = |b: &mut Bench| {
+            let c = DirectContent::CallInvite { call };
+            b.e.direct(*PEER, now_millis(), c);
+        };
+        // there are no sound devices here
+        invite(&mut b);
+        assert_eq!(b.e.notes.ring, Ring::Failed);
+        b.e.direct(*PEER, 0, DirectContent::CallCancel { call });
+        b.e.ring();
+        assert_eq!(b.e.notes.ring, Ring::Off);
+
+        b.e.notes.recording = Some((*DIRECT, None));
+        invite(&mut b);
+        assert_eq!(b.e.notes.ring, Ring::Off, "it would be recorded");
+        b.e.notes.recording = None;
+
+        b.e.command(Command::SetAlerts(AlertSettings {
+            do_not_disturb: true,
+            preview: true,
+        }));
+        b.e.ring();
+        assert_eq!(b.e.notes.ring, Ring::Off);
+        assert_eq!(b.e.ringing.len(), 1, "still shown");
+        b.e.command(Command::SetAlerts(AlertSettings::default()));
+        assert_eq!(b.e.notes.ring, Ring::Failed, "it rings again");
+    }
+
+    #[tokio::test]
+    #[cfg(native_audio)]
+    async fn the_ringtone_stops_with_the_call() {
+        let mut b = Bench::new("ring-stops");
+        b.friend();
+        let audio = AudioEngine::without_devices(b.e.events.clone(), b.e.internal_tx.clone());
+        b.e.notes.audio = Some(audio);
+        let playing = |b: &Bench| b.e.note_player().is_some_and(|a| a.playing().is_some());
+        assert!(!playing(&b));
+        let call = random();
+        b.e.direct(*PEER, now_millis(), DirectContent::CallInvite { call });
+        assert_eq!(b.e.notes.ring, Ring::On);
+        assert!(playing(&b));
+        b.e.stop_playing();
+        assert!(!playing(&b));
+        b.e.direct(*PEER, 0, DirectContent::CallCancel { call });
+        b.e.ring();
+        assert_eq!(b.e.notes.ring, Ring::Off);
+        assert!(b.e.notes.audio.is_none(), "the devices are closed");
+    }
+
+    #[tokio::test]
+    #[cfg(native_audio)]
+    async fn another_call_rings_once_over_the_one_in_progress() {
+        let mut b = Bench::new("ring-once");
+        b.friend();
+        b.e.command(Command::StartCall(*PEER));
+        let audio = AudioEngine::without_devices(b.e.events.clone(), b.e.internal_tx.clone());
+        b.e.call.as_mut().unwrap().audio = Some(audio);
+        let (id, name) = (random(), "Bob".into());
+        b.e.command(Command::AddContact { id, name });
+        let call = random();
+        b.e.direct(id, now_millis(), DirectContent::CallInvite { call });
+        assert_eq!(b.e.notes.ring, Ring::On);
+        let playing = |b: &Bench| b.e.note_player().unwrap().playing().is_some();
+        assert!(playing(&b));
+        b.e.stop_playing(); // as when it ends
+        b.e.ring();
+        assert!(!playing(&b));
+        assert_eq!(b.e.notes.ring, Ring::On);
+    }
+
+    #[test]
+    #[cfg(native_audio)]
+    fn the_ringtone_plays() {
+        let pcm = hearth_voice::note::decode(RINGTONE).unwrap();
+        assert_eq!(pcm.len(), 3 * 48_000);
+        let peak = pcm.iter().fold(0f32, |m, s| m.max(s.abs()));
+        assert!((0.2..0.9).contains(&peak), "{peak}");
+    }
+}

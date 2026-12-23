@@ -6,7 +6,8 @@
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
     FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, SharedString, Stateful,
-    Subscription, Window, actions, div, list, prelude::*, px,
+    Subscription, SystemNotification, SystemNotificationAction, SystemNotificationResponse, Window,
+    actions, div, list, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
@@ -16,7 +17,7 @@ use gpui_component::{
     checkbox::Checkbox,
     dialog::{Dialog, DialogFooter},
     h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Escape, Input, InputEvent, InputState, MoveUp, Textarea, TextareaState},
     notification::Notification,
     searchable_list::SearchableListItem,
     select::{Select, SelectState},
@@ -28,6 +29,9 @@ use hearth_client::*;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+
+mod messages;
+use messages::Composing;
 
 actions!(
     hearth,
@@ -183,6 +187,8 @@ enum Modal {
         relay: Entity<InputState>,
         /// Edited copy, applied on save.
         voice: VoiceSettings,
+        /// Notifications show the text of messages.
+        preview: bool,
         updates: bool,
         mic: Entity<DeviceSelect>,
         speakers: Entity<DeviceSelect>,
@@ -196,6 +202,8 @@ enum Modal {
     /// Everyone blocked.
     Blocked,
     GroupInfo(GroupId),
+    /// Take back a message we sent.
+    DeleteMessage(ConvId, MsgId),
 }
 
 enum ModalKind {
@@ -209,6 +217,8 @@ enum ModalKind {
     /// Everyone blocked.
     Blocked,
     GroupInfo(GroupId),
+    /// Take back a message we sent.
+    DeleteMessage(ConvId, MsgId),
 }
 
 /// An entry of the microphone or speaker list; `None` is the system default.
@@ -252,6 +262,21 @@ fn device_items(list: &[AudioDevice], chosen: Option<&AudioDevice>) -> Vec<Devic
     items
 }
 
+/// What a system notification is about.
+#[derive(Clone, PartialEq, Eq)]
+enum About {
+    Conv(ConvId, Option<String>),
+    Call(CallId),
+}
+
+fn voice_setting(set: fn(&mut VoiceSettings, bool)) -> impl Fn(&mut Modal, bool) {
+    move |modal, on| {
+        if let Modal::Settings { voice, .. } = modal {
+            set(voice, on);
+        }
+    }
+}
+
 pub struct HearthApp {
     client: ClientHandle,
     me: IdentityKey,
@@ -265,6 +290,11 @@ pub struct HearthApp {
     /// Look for updates (desktop).
     pub(crate) updates: bool,
     devices: DeviceChoice,
+    alerts: AlertSettings,
+    /// What notifications were shown about: the tag of one is its place.
+    notified: Vec<About>,
+    /// Unread messages counted in the window's title.
+    badge: u32,
     /// Devices last shown in the open settings dialog, to redraw its lists
     /// only when something was plugged or unplugged.
     device_lists: Option<(Vec<AudioDevice>, Vec<AudioDevice>)>,
@@ -282,6 +312,12 @@ pub struct HearthApp {
     visible: Vec<MessageView>,
     list: ListState,
     composer: Entity<TextareaState>,
+    /// What the composer is for, other than a new message.
+    composing: Option<Composing>,
+    /// What was left in the composer of each conversation.
+    drafts: HashMap<(ConvId, Option<String>), SharedString>,
+    /// The message whose reactions are being picked.
+    reacting: Option<MsgId>,
     modal: Option<Modal>,
     call: Option<CallView>,
     /// Link quality of the call in progress, once it has been measured.
@@ -415,14 +451,6 @@ const UPDATES: bool = hearth_client::update::ENABLED;
 #[cfg(target_arch = "wasm32")]
 const UPDATES: bool = false;
 
-fn voice_setting(set: fn(&mut VoiceSettings, bool)) -> impl Fn(&mut Modal, bool) {
-    move |modal, on| {
-        if let Modal::Settings { voice, .. } = modal {
-            set(voice, on);
-        }
-    }
-}
-
 fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
     v_flex()
         .gap_1p5()
@@ -486,6 +514,7 @@ impl HearthApp {
                     for e in batch {
                         this.on_event(e, window, cx);
                     }
+                    this.show_badge(window);
                     cx.notify();
                 });
                 if alive.is_err() {
@@ -494,6 +523,21 @@ impl HearthApp {
             }
         })
         .detach();
+        let clicks = crate::notify::responses(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(r) = clicks.recv().await {
+                let shown = this.update_in(cx, |this, window, cx| {
+                    this.on_notification(r, window, cx);
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let active = cx.observe_window_activation(window, |this, window, cx| {
+            this.mark_read(window, cx);
+        });
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
         list.set_follow_mode(FollowMode::Tail);
         let me = client.me;
@@ -509,6 +553,9 @@ impl HearthApp {
             voice: VoiceSettings::default(),
             updates: true,
             devices: DeviceChoice::default(),
+            alerts: AlertSettings::default(),
+            notified: Vec::new(),
+            badge: 0,
             device_lists: None,
             settings_opened: 0,
             conn: ConnState::Connecting { attempt: 0 },
@@ -522,6 +569,9 @@ impl HearthApp {
             visible: Vec::new(),
             list,
             composer,
+            composing: None,
+            drafts: HashMap::new(),
+            reacting: None,
             modal: None,
             call: None,
             recording: None,
@@ -532,7 +582,7 @@ impl HearthApp {
             files: HashMap::new(),
             save_when_ready: HashSet::new(),
             focus,
-            _subs: vec![sub],
+            _subs: vec![sub, active],
         }
     }
 
@@ -543,31 +593,6 @@ impl HearthApp {
 
     pub fn shutdown(&self) {
         self.client.send(Command::Shutdown);
-    }
-
-    fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(conv) = self.current else { return };
-        let text = self.composer.read(cx).value();
-        let body = text.trim();
-        if body.is_empty() {
-            return;
-        }
-        if body.chars().count() > MAX_MESSAGE_CHARS {
-            window.push_notification(
-                Notification::warning(format!(
-                    "Message too long (at most {MAX_MESSAGE_CHARS} characters)."
-                )),
-                cx,
-            );
-            return;
-        }
-        self.client.send(Command::SendText {
-            conv,
-            channel: self.channel.clone(),
-            body: body.to_string(),
-        });
-        self.composer
-            .update(cx, |s, cx| s.set_value("", window, cx));
     }
 
     // -------------------------------------------------------------- files
@@ -589,11 +614,17 @@ impl HearthApp {
         let Some(conv) = self.current.filter(|c| !self.is_request(*c)) else {
             return;
         };
-        let mut caption = self.composer.read(cx).value().trim().to_string();
-        if !files.is_empty() && !caption.is_empty() {
-            self.composer
-                .update(cx, |s, cx| s.set_value("", window, cx));
+        if files.is_empty() {
+            return;
         }
+        // the text being edited is another message's
+        if matches!(self.composing, Some(Composing::Edit(_))) {
+            self.stop_composing(window, cx);
+        }
+        let mut caption = self.composer.read(cx).value().trim().to_string();
+        let mut reply = self.reply_to();
+        self.composer
+            .update(cx, |s, cx| s.set_value("", window, cx));
         for (name, data) in files {
             if data.len() as u64 > MAX_FILE {
                 window.push_notification(
@@ -611,6 +642,7 @@ impl HearthApp {
                 name,
                 data,
                 caption: std::mem::take(&mut caption),
+                reply: reply.take(),
             });
         }
     }
@@ -807,6 +839,7 @@ impl HearthApp {
                 }
                 self.voice = s.voice;
                 self.devices = s.devices;
+                self.alerts = s.alerts;
                 self.relay = s.relay;
                 self.passphrase = s.passphrase;
                 self.updates = s.updates;
@@ -888,7 +921,7 @@ impl HearthApp {
                     self.visible.push(m.clone());
                     self.list.splice(n..n, 1);
                     if !m.outgoing {
-                        self.client.send(Command::MarkRead(m.conv));
+                        self.mark_read(window, cx);
                     } else {
                         self.list.scroll_to_end();
                     }
@@ -896,30 +929,24 @@ impl HearthApp {
                 self.history.entry(m.conv).or_default().push(m);
             }
             Event::MessageStatus { conv, id, status } => {
-                if let Some(m) = self
-                    .history
-                    .get_mut(&conv)
-                    .and_then(|h| h.iter_mut().rev().find(|m| m.id == id))
-                {
-                    m.status = status;
-                }
-                if let Some((ix, m)) = self
-                    .visible
-                    .iter_mut()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, m)| m.id == id)
-                {
-                    m.status = status;
-                    self.list.remeasure_items(ix..ix + 1);
-                }
+                self.update_message(conv, id, |m| m.status = status)
             }
+            Event::MessageChanged(m) => self.update_message(m.conv, m.id, |old| *old = m.clone()),
+            Event::MessageDeleted { conv, id } => self.remove_message(conv, id, window, cx),
             Event::IncomingCall { call, from } => {
                 if !self.incoming.iter().any(|(c, _)| *c == call) {
                     self.incoming.push((call, from));
+                    self.notify_call(call, &from, window, cx);
                 }
             }
-            Event::IncomingCallCancelled { call } => self.incoming.retain(|(c, _)| *c != call),
+            Event::IncomingCallCancelled { call } => self.call_answered(call, cx),
+            Event::Alert(a) => {
+                if !window.is_window_active() {
+                    let about = About::Conv(a.conv, a.channel);
+                    self.notify(about, a.title, a.body, Vec::new(), cx);
+                }
+            }
+            Event::AlertSettings(a) => self.alerts = a,
             Event::CallQuality(q) => self.quality = Some(q),
             Event::Call(c) => {
                 if c.is_none() {
@@ -1021,6 +1048,160 @@ impl HearthApp {
         }
     }
 
+    // ------------------------------------------------------- notifications
+
+    fn notify(
+        &mut self,
+        about: About,
+        title: String,
+        body: String,
+        actions: Vec<SystemNotificationAction>,
+        cx: &App,
+    ) {
+        // one for each conversation, about its last message
+        let same = |a: &About| match (a, &about) {
+            (About::Conv(a, _), About::Conv(b, _)) => a == b,
+            _ => *a == about,
+        };
+        let tag = match self.notified.iter().position(same) {
+            Some(i) => {
+                self.notified[i] = about;
+                i
+            }
+            None => {
+                self.notified.push(about);
+                self.notified.len() - 1
+            }
+        };
+        tracing::debug!("ui: notification");
+        let n = SystemNotification {
+            tag: tag.to_string().into(),
+            title: title.into(),
+            body: body.into(),
+            actions,
+        };
+        crate::notify::show(n, cx);
+    }
+
+    fn notify_call(&mut self, call: CallId, from: &IdentityKey, window: &Window, cx: &App) {
+        if window.is_window_active() || self.alerts.do_not_disturb {
+            return;
+        }
+        window.request_attention();
+        let actions = [("answer", "Answer"), ("decline", "Decline")]
+            .map(|(id, label)| SystemNotificationAction {
+                id: id.into(),
+                label: label.into(),
+            })
+            .to_vec();
+        let (about, name) = (About::Call(call), self.name_of(from));
+        self.notify(about, name, "Incoming call".into(), actions, cx);
+    }
+
+    fn dismiss(&self, about: impl Fn(&About) -> bool, cx: &App) {
+        if let Some(i) = self.notified.iter().position(about) {
+            crate::notify::dismiss(&i.to_string(), cx);
+        }
+    }
+
+    fn on_notification(
+        &mut self,
+        r: SystemNotificationResponse,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let about = r.tag.parse().ok().and_then(|i: usize| self.notified.get(i));
+        let Some(about) = about.cloned() else { return };
+        match about {
+            About::Call(call) if r.action_id.as_deref() == Some("decline") => {
+                self.answer(call, false, cx);
+                return;
+            }
+            About::Call(call) if r.action_id.as_deref() == Some("answer") => {
+                self.answer(call, true, cx)
+            }
+            About::Call(_) => {}
+            About::Conv(conv, channel) => {
+                let known = match (&conv, &channel) {
+                    (ConvId::Direct(p), _) => self.contacts.contains_key(p),
+                    (ConvId::Group(g), None) => self.groups.contains_key(g),
+                    (ConvId::Group(g), Some(c)) => {
+                        self.groups.get(g).is_some_and(|g| g.channels.contains(c))
+                    }
+                };
+                if known {
+                    self.select(Some(conv), channel, window, cx);
+                }
+            }
+        }
+        window.activate_window();
+    }
+
+    /// Answer or decline a call that rings; one that no longer does is left.
+    fn answer(&mut self, call: CallId, yes: bool, cx: &mut Context<Self>) {
+        if self.incoming.iter().any(|(c, _)| *c == call) {
+            self.client.send(if yes {
+                Command::AcceptCall(call)
+            } else {
+                Command::DeclineCall(call)
+            });
+            self.call_answered(call, cx);
+            cx.notify();
+        }
+    }
+
+    fn call_answered(&mut self, call: CallId, cx: &App) {
+        self.incoming.retain(|(c, _)| *c != call);
+        self.dismiss(|a| *a == About::Call(call), cx);
+    }
+
+    /// The open conversation is read, if someone looks at it.
+    fn mark_read(&self, window: &Window, cx: &App) {
+        if let Some(conv) = self.current.filter(|_| window.is_window_active()) {
+            self.client.send(Command::MarkRead(conv));
+            self.dismiss(|a| matches!(a, About::Conv(c, _) if *c == conv), cx);
+        }
+    }
+
+    /// Unread messages in the window's title, muted conversations aside.
+    fn show_badge(&mut self, window: &mut Window) {
+        let contacts = self.contacts.values().map(|c| (c.muted, c.unread));
+        let groups = self.groups.values().map(|g| (g.muted, g.unread));
+        let n = contacts
+            .chain(groups)
+            .filter_map(|(muted, n)| (!muted).then_some(n))
+            .sum();
+        if std::mem::replace(&mut self.badge, n) != n {
+            window.set_window_title(&match n {
+                0 => "Hearth".into(),
+                n => format!("({n}) Hearth"),
+            });
+        }
+    }
+
+    fn is_muted(&self, conv: &ConvId) -> bool {
+        match conv {
+            ConvId::Direct(p) => self.contacts.get(p).is_some_and(|c| c.muted),
+            ConvId::Group(g) => self.groups.get(g).is_some_and(|g| g.muted),
+        }
+    }
+
+    fn mute_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
+        let muted = self.is_muted(&conv);
+        let (icon, tip) = match muted {
+            false => (I::Bell, "Mute this conversation"),
+            true => (I::BellOff, "Unmute this conversation"),
+        };
+        Button::new("mute-conv")
+            .icon(icon)
+            .ghost()
+            .tooltip(tip)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                let muted = !muted;
+                this.client.send(Command::MuteConv { conv, muted })
+            }))
+    }
+
     // ---------------------------------------------------------- navigation
 
     fn name_of(&self, id: &IdentityKey) -> String {
@@ -1093,6 +1274,7 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.switch_draft((conv, &channel), window, cx);
         self.current = conv;
         self.channel = channel;
         if let Some(ConvId::Group(g)) = conv {
@@ -1114,9 +1296,9 @@ impl HearthApp {
         if !writable {
             window.focus(&self.focus, cx);
         }
-        if let Some(c) = conv {
+        if conv.is_some() {
             tracing::debug!("ui: conversation open");
-            self.client.send(Command::MarkRead(c));
+            self.mark_read(window, cx);
         }
         cx.notify();
     }
@@ -1264,6 +1446,7 @@ impl HearthApp {
                         name: name.clone(),
                         relay,
                         voice: self.voice,
+                        preview: self.alerts.preview,
                         updates: self.updates,
                         mic,
                         speakers,
@@ -1285,6 +1468,7 @@ impl HearthApp {
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
             ModalKind::Blocked => (Modal::Blocked, None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
+            ModalKind::DeleteMessage(conv, id) => (Modal::DeleteMessage(conv, id), None),
         };
         // the browser end-to-end test waits for these `ui:` lines
         tracing::debug!("ui: dialog open");
@@ -1394,6 +1578,7 @@ impl HearthApp {
                 name,
                 relay,
                 voice,
+                preview,
                 updates,
                 mic,
                 speakers,
@@ -1424,6 +1609,12 @@ impl HearthApp {
                     if *voice != self.voice {
                         self.client.send(Command::SetVoiceSettings(*voice));
                     }
+                    if *preview != self.alerts.preview {
+                        self.client.send(Command::SetAlerts(AlertSettings {
+                            preview: *preview,
+                            ..self.alerts
+                        }));
+                    }
                     if *updates != self.updates {
                         self.updates = *updates;
                         self.client.send(Command::SetUpdates(*updates));
@@ -1445,6 +1636,11 @@ impl HearthApp {
                 }
             }
             Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::Blocked => true,
+            Modal::DeleteMessage(conv, id) => {
+                let (conv, id) = (*conv, *id);
+                self.client.send(Command::DeleteMessage { conv, id });
+                true
+            }
         };
         if close {
             tracing::debug!("ui: dialog done");
@@ -1609,14 +1805,16 @@ impl HearthApp {
                 name,
                 relay,
                 voice,
+                preview,
                 updates,
                 mic,
                 speakers,
             } => {
-                let (name, relay, voice, updates, mic, speakers) = (
+                let (name, relay, voice, preview, updates, mic, speakers) = (
                     name.clone(),
                     relay.clone(),
                     *voice,
+                    *preview,
                     *updates,
                     mic.clone(),
                     speakers.clone(),
@@ -1742,6 +1940,25 @@ impl HearthApp {
                                             .child("Also applies to the current call."),
                                     ),
                             )
+                            .child(div().h_px().bg(p.border))
+                            .child(
+                                v_flex()
+                                    .gap_3()
+                                    .child(section_title("Notifications", p))
+                                    .child(self.setting(
+                                        "alert-preview",
+                                        "Show messages",
+                                        "Off, notifications only say who wrote.",
+                                        preview,
+                                        |m, on| {
+                                            if let Modal::Settings { preview, .. } = m {
+                                                *preview = on;
+                                            }
+                                        },
+                                        p,
+                                        cx,
+                                    )),
+                            )
                             .when(UPDATES, |d| {
                                 d.child(div().h_px().bg(p.border)).child(self.setting(
                                     "updates",
@@ -1793,6 +2010,12 @@ impl HearthApp {
                     )
                     .footer(footer)
             }
+            Modal::DeleteMessage(..) => dialog
+                .title("Delete this message?")
+                .child(div().text_sm().text_color(p.muted_fg).child(
+                    "It goes from everyone's conversation. Those who have read it may have kept a copy.",
+                ))
+                .footer(self.footer(Some(("Delete", true)), cx)),
             Modal::Blocked => {
                 let blocked = self.blocked.clone();
                 dialog
@@ -2313,6 +2536,7 @@ impl HearthApp {
                         .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(c.name.clone()),
                 )
+                .when(c.muted, |d| d.child(icon(I::BellOff, 12., p.muted_fg)))
                 .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select(Some(ConvId::Direct(id)), None, window, cx);
@@ -2400,6 +2624,7 @@ impl HearthApp {
                             .truncate()
                             .child(group.name.clone()),
                     )
+                    .when(group.muted, |d| d.child(icon(I::BellOff, 12., p.muted_fg)))
                     .when(!open && group.unread > 0, |d| {
                         d.child(count_pill(group.unread, p))
                     })
@@ -2682,6 +2907,27 @@ impl HearthApp {
                     .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()))
             }))
             .child(
+                Button::new("do-not-disturb")
+                    .icon(if self.alerts.do_not_disturb {
+                        I::BellOff
+                    } else {
+                        I::Bell
+                    })
+                    .ghost()
+                    .small()
+                    .tooltip(if self.alerts.do_not_disturb {
+                        "Do not disturb is on: no notifications, calls do not ring"
+                    } else {
+                        "Do not disturb"
+                    })
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
+                        this.client.send(Command::SetAlerts(AlertSettings {
+                            do_not_disturb: !this.alerts.do_not_disturb,
+                            ..this.alerts
+                        }))
+                    })),
+            )
+            .child(
                 Button::new("copy-id")
                     .icon(I::Copy)
                     .ghost()
@@ -2703,92 +2949,6 @@ impl HearthApp {
                         this.open_modal(ModalKind::Settings, window, cx)
                     })),
             )
-    }
-
-    fn render_message(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let p = Pal::of(cx);
-        let Some(m) = self.visible.get(ix).cloned() else {
-            return div().into_any_element();
-        };
-        let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
-        let grouped =
-            prev.is_some_and(|q| q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000);
-        let pending = m.status == MessageStatus::Pending;
-        let failed = m.status == MessageStatus::Failed;
-        let hover = p.muted.opacity(0.45);
-        let attachment = m
-            .attachment
-            .clone()
-            .map(|a| self.render_attachment(&m, &a, p, cx));
-        let body = h_flex()
-            .items_start()
-            .gap_2()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .when(!m.body.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_color(if pending { p.muted_fg } else { p.fg })
-                                .child(m.body.clone()),
-                        )
-                    })
-                    .children(attachment)
-                    .when(failed, |d| {
-                        d.child(
-                            h_flex()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(p.danger)
-                                .child(icon(I::CircleAlert, 12., p.danger))
-                                .child("Not sent"),
-                        )
-                    }),
-            )
-            .when(pending, |d| {
-                d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg)))
-            });
-        let row = h_flex()
-            .w_full()
-            .items_start()
-            .gap_3()
-            .px_5()
-            .hover(move |s| s.bg(hover));
-        if grouped {
-            row.py_0p5()
-                .child(div().w(px(32.)).flex_none())
-                .child(div().flex_1().min_w_0().child(body))
-                .into_any_element()
-        } else {
-            let name = self.name_of(&m.from);
-            row.pt_3()
-                .pb_0p5()
-                .child(div().pt_0p5().child(avatar(&name, 32.)))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.fg)
-                                        .child(name),
-                                )
-                                .child(
-                                    div().text_xs().text_color(p.muted_fg).child(fmt_time(m.ts)),
-                                ),
-                        )
-                        .child(body),
-                )
-                .into_any_element()
-        }
     }
 
     fn render_attachment(
@@ -3112,6 +3272,7 @@ impl HearthApp {
                                 this.client.send(Command::StartCall(peer))
                             })),
                     )
+                    .when(!request, |d| d.child(self.mute_button(conv, cx)))
                     .child(
                         Button::new("info")
                             .icon(I::Info)
@@ -3168,6 +3329,7 @@ impl HearthApp {
                                 })),
                         )
                     })
+                    .when(!request, |d| d.child(self.mute_button(conv, cx)))
                     .child(
                         Button::new("group-info")
                             .icon(I::Users)
@@ -3233,6 +3395,18 @@ impl HearthApp {
                 .w_full()
                 .pb_3(),
             )
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.composing.is_some() {
+                    this.stop_composing(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.edit_last(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .children(self.render_composing(p, cx))
             .child(
                 div().flex_none().px_5().pb_5().child(
                     h_flex()
@@ -3402,9 +3576,7 @@ impl HearthApp {
                                 .danger()
                                 .tooltip("Decline")
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.client.send(Command::DeclineCall(call));
-                                    this.incoming.retain(|(c, _)| *c != call);
-                                    cx.notify();
+                                    this.answer(call, false, cx)
                                 })),
                         )
                         .child(
@@ -3413,9 +3585,7 @@ impl HearthApp {
                                 .success()
                                 .tooltip("Answer")
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.client.send(Command::AcceptCall(call));
-                                    this.incoming.retain(|(c, _)| *c != call);
-                                    cx.notify();
+                                    this.answer(call, true, cx)
                                 })),
                         ),
                 ),
@@ -3427,7 +3597,7 @@ impl Render for HearthApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
         let incoming = self.render_incoming(p, cx).map(|e| e.into_any_element());
-        h_flex()
+        messages::with_emojis(h_flex())
             .key_context("HearthApp")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {

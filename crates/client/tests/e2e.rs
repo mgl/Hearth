@@ -109,6 +109,7 @@ async fn full_scenario() {
         conv: ConvId::Direct(b.h.me),
         channel: None,
         body: "hi bob".into(),
+        reply: None,
     });
     let m = text(&b, "hi bob").await;
     assert_eq!(m.from, a.h.me);
@@ -131,6 +132,7 @@ async fn full_scenario() {
         conv: ConvId::Direct(a.h.me),
         channel: None,
         body: "hi alice".into(),
+        reply: None,
     });
     text(&a, "hi alice").await;
     for i in 0..20 {
@@ -138,6 +140,7 @@ async fn full_scenario() {
             conv: ConvId::Direct(b.h.me),
             channel: None,
             body: format!("burst {i}"),
+            reply: None,
         });
     }
     text(&b, "burst 19").await;
@@ -164,6 +167,7 @@ async fn full_scenario() {
         conv: ConvId::Group(g),
         channel: None,
         body: "welcome".into(),
+        reply: None,
     });
     text(&b, "welcome").await;
     text(&c, "welcome").await;
@@ -171,9 +175,43 @@ async fn full_scenario() {
         conv: ConvId::Group(g),
         channel: None,
         body: "thanks from c".into(),
+        reply: None,
     });
-    text(&a, "thanks from c").await;
+    let thanks = text(&a, "thanks from c").await;
     text(&b, "thanks from c").await;
+
+    // ---- replies, and what becomes of a message
+    let (conv, id) = (ConvId::Group(g), thanks.id);
+    a.h.send(Command::SendText {
+        conv,
+        channel: None,
+        body: "any time".into(),
+        reply: Some(id),
+    });
+    assert_eq!(text(&b, "any time").await.reply, Some(id));
+    a.h.send(Command::React {
+        conv,
+        id,
+        emoji: "👍".into(),
+        on: true,
+    });
+    c.h.send(Command::EditMessage {
+        conv,
+        id,
+        body: "thanks!".into(),
+    });
+    wait(&b, "both changes", |e| match e {
+        Event::MessageChanged(m) if m.id == id => {
+            (m.body == "thanks!" && m.reactions == [("👍".into(), vec![a.h.me])]).then_some(())
+        }
+        _ => None,
+    })
+    .await;
+    c.h.send(Command::DeleteMessage { conv, id });
+    wait(&b, "deletion", |e| {
+        matches!(e, Event::MessageDeleted { id: gone, .. } if *gone == id).then_some(())
+    })
+    .await;
 
     // ---- offline delivery + restart with persisted state
     let d_dir = tmp();
@@ -185,6 +223,7 @@ async fn full_scenario() {
         conv: ConvId::Direct(d_id),
         channel: None,
         body: "you were offline".into(),
+        reply: None,
     });
     wait(&a, "queued on server", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, conv: ConvId::Direct(x), .. } if *x == d_id).then_some(())).await;
     // the message, and the profile a sends to a new contact before it
@@ -196,6 +235,7 @@ async fn full_scenario() {
         conv: ConvId::Direct(a.h.me),
         channel: None,
         body: "got it".into(),
+        reply: None,
     });
     text(&a, "got it").await;
     // restart again: ratchet state must survive
@@ -206,6 +246,7 @@ async fn full_scenario() {
         conv: ConvId::Direct(d_id),
         channel: None,
         body: "after restart".into(),
+        reply: None,
     });
     text(&d, "after restart").await;
 
@@ -346,12 +387,14 @@ async fn full_scenario() {
         conv: ConvId::Group(g),
         channel: None,
         body: "without carol".into(),
+        reply: None,
     });
     text(&b, "without carol").await;
     b.h.send(Command::SendText {
         conv: ConvId::Group(g),
         channel: None,
         body: "still without carol".into(),
+        reply: None,
     });
     text(&a, "still without carol").await;
     tokio::time::sleep(Duration::from_millis(500)).await;

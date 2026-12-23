@@ -124,6 +124,7 @@ async fn tunnels_through_an_http_proxy() {
         conv: ConvId::Direct(b.me),
         channel: None,
         body: "through the proxy".into(),
+        reply: None,
     });
     wait(&b, "message", |e| match e {
         Event::Message(m) if m.body == "through the proxy" => Some(()),

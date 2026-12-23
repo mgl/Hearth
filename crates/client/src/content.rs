@@ -56,12 +56,48 @@ pub struct FileRef {
     pub duration_ms: Option<u32>,
 }
 
+/// What someone says: text, a file, or a file with a caption.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Message {
+    pub id: MsgId,
+    pub ts: u64,
+    pub body: String,
+    /// The message it answers, in the same conversation.
+    pub reply: Option<MsgId>,
+    pub file: Option<FileRef>,
+}
+
+impl Message {
+    pub fn text(id: MsgId, ts: u64, body: String) -> Self {
+        Self {
+            id,
+            ts,
+            body,
+            reply: None,
+            file: None,
+        }
+    }
+}
+
+/// What becomes of a message already sent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Change {
+    /// Its author has another text for it.
+    Edit(String),
+    /// Its author takes it back.
+    Delete,
+    React {
+        emoji: String,
+        on: bool,
+    },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum DirectContent {
-    Text {
+    Message(Message),
+    Change {
         id: MsgId,
-        body: String,
-        ts: u64,
+        change: Change,
     },
     Profile {
         name: String,
@@ -91,30 +127,12 @@ pub enum DirectContent {
         group: GroupId,
         joined: bool,
     },
-    /// A file, with an optional caption.
-    File {
-        id: MsgId,
-        caption: String,
-        ts: u64,
-        file: FileRef,
-    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GroupContent {
-    Text {
-        id: MsgId,
-        channel: String,
-        body: String,
-        ts: u64,
-    },
-    File {
-        id: MsgId,
-        channel: String,
-        caption: String,
-        ts: u64,
-        file: FileRef,
-    },
+    Message { channel: String, message: Message },
+    Change { id: MsgId, change: Change },
 }
 
 /// Messages that must not be retried forever / persisted in an outbox (real-time signalling).
