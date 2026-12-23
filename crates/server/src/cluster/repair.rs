@@ -40,12 +40,8 @@ pub async fn run(shared: Arc<Shared>) {
         front::attach_again(&shared).await;
         if *view == kept {
             // nothing to copy
-        } else {
-            let old = before(&kept, &view);
-            let mailboxes = copy_mailboxes(&shared, old, &view).await;
-            if copy_records(&shared, old, &view).await && mailboxes {
-                kept = (*view).clone();
-            }
+        } else if copy_small(&shared, before(&kept, &view), &view).await {
+            kept = (*view).clone();
         }
         // files are large, and most relays that stop come back soon
         if files.due(&view, shared.cluster.copy_files_after, Instant::now()) {
@@ -100,6 +96,12 @@ fn newcomers(shared: &Shared, old: &View, new: &View, key: &[u8]) -> (Vec<Node>,
         to.retain(|n| !before.contains(n));
     }
     (to, ours)
+}
+
+/// Copy all but the files. Returns whether all of it worked.
+async fn copy_small(shared: &Arc<Shared>, old: &View, new: &View) -> bool {
+    let mailboxes = copy_mailboxes(shared, old, new).await;
+    copy_records(shared, old, new).await && mailboxes
 }
 
 /// Returns whether all of it worked.
@@ -344,7 +346,7 @@ mod tests {
         assert!(!copy_mailbox(old, &nobody, few, owners(&nobody), false).await);
 
         old.store.lock().upload_one_time(few, keys());
-        assert!(copy_mailboxes(old, &View::default(), &view).await);
+        assert!(copy_small(old, &View::default(), &view).await);
         assert!(old.store.lock().identities().is_empty());
         for (relay, one_time) in [(first, 3), (second, 0)] {
             let st = relay.store.lock();
@@ -356,7 +358,7 @@ mod tests {
 
         // it stays here if it cannot be copied
         old.store.lock().enqueue(all, message(6)).unwrap();
-        assert!(!copy_mailboxes(old, &View::default(), &nobody).await);
+        assert!(!copy_small(old, &View::default(), &nobody).await);
         assert_eq!(old.store.lock().pending(&all), [message(6)]);
     }
 
@@ -404,7 +406,7 @@ mod tests {
         };
         put(old, 2);
         let nobody = unreachable(&view);
-        assert!(!copy_records(old, &View::default(), &nobody).await);
+        assert!(!copy_small(old, &View::default(), &nobody).await);
         assert_eq!(versions(), [None, None, Some(2)]);
 
         // one has no room, and none can be made by trying again
