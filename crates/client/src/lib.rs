@@ -415,6 +415,16 @@ async fn adapt_rate(
                 capped: cap.is_some_and(|c| c < own),
                 video_bps: video_bps.unwrap_or(0),
             }));
+            if showing || video.receiving() {
+                tracing::debug!(
+                    "video: sending {} kb/s (budget {} kb/s, rtt {} ms, downlink {} kb/s, {} ms late)",
+                    video_bps.unwrap_or(0) / 1000,
+                    own / 1000,
+                    p.rtt_ms.map_or("-".into(), |r| r.to_string()),
+                    down_budget / 1000,
+                    down_queue,
+                );
+            }
         }
         if t.notable_change(&last) {
             tracing::debug!(

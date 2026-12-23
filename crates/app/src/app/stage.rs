@@ -240,7 +240,11 @@ impl HearthApp {
                 cx.notify();
             }))
             .children(picture.map(|i| {
+                // out of the layout: an image there takes the height that goes
+                // with its width
                 img(i)
+                    .absolute()
+                    .inset_0()
                     .size_full()
                     .object_fit(ObjectFit::Contain)
                     .when(stalled, |d| d.opacity(0.4))

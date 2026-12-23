@@ -3,11 +3,11 @@
 // message, waits for its echo, plays the peer's voice message and records
 // one, sends a file, reloads (IndexedDB persistence) and checks that a
 // second tab on the same profile is refused. Then a call: voice both
-// ways, and a voice setting and the devices changed mid-call (microphone
-// reopened on the chosen device, output moved, the chosen microphone
-// unplugged and plugged back, all kept across a reload). Last, a passphrase
-// set in the settings, asked for after a reload, and a backup restored in
-// another profile. Screenshots go to OUT.
+// ways, a camera and a screen both ways, and a voice setting and the devices
+// changed mid-call (microphone reopened on the chosen device, output moved,
+// the chosen microphone unplugged and plugged back, all kept across a
+// reload). Last, a passphrase set in the settings, asked for after a reload,
+// and a backup restored in another profile. Screenshots go to OUT.
 const { chromium } = require('playwright');
 
 (async () => {
@@ -181,7 +181,31 @@ const { chromium } = require('playwright');
   at = mark();
   await click(1043, 27); // call button in the conversation header
   await waitLog(/audio_host: audio: microphone /, 'the call to open the microphone', at);
-  await page.waitForTimeout(2000);
+  // Video: the peer shows a camera and a screen, and we show ours. The peer
+  // decodes them and counts the pictures.
+  await waitLog(/ui: Camera of theirs/, "the peer's camera", at);
+  await waitLog(/ui: Screen of theirs/, "the peer's screen", at);
+  const received = async (re, what) => {
+    for (let end = Date.now() + 30000; !re.test(require('fs').readFileSync(`${out}/peer.log`, 'utf8')); ) {
+      if (Date.now() > end) {
+        await shot(page, `${out}/web-timeout.png`);
+        console.error(`the peer did not receive ${what}\n` + pageLog.slice(-12).join('\n'));
+        process.exit(1);
+      }
+      await page.waitForTimeout(100);
+    }
+  };
+  at = mark();
+  await press('Control+Shift+KeyE');
+  await waitLog(/ui: Camera of ours/, 'our camera', at);
+  await received(/webpeer Camera: \d+ x \d+, 40 pictures/, 'our camera');
+  await click(183, 673); // "Share the screen", in the call bar
+  await received(/webpeer Screen: \d+ x \d+, 20 pictures/, 'our screen');
+  await shot(page, `${out}/web-video.png`);
+  await press('Control+Shift+KeyE');
+  await click(183, 673); // "Stop sharing the screen"
+  await page.waitForTimeout(1000);
+  await shot(page, `${out}/web-video-watching.png`);
   // Settings during the call: turn noise suppression off, pick the second
   // fake microphone and speakers, save. The page must reopen the microphone
   // on that device with the new constraints and move the call's output,

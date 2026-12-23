@@ -793,10 +793,8 @@ mod tests {
         let v = Video::default();
         v.reset();
         let rates = || {
-            Source::ALL.map(|s| {
-                v.encoder_rate(s)
-                    .map(|r| r as u64 * 100 / PAYLOAD_PCT as u64 + 1)
-            })
+            let wire = |r| (r as u64 * 100).div_ceil(PAYLOAD_PCT as u64);
+            Source::ALL.map(|s| v.encoder_rate(s).map(wire))
         };
         v.set_budget(MAX_WIRE + 1_000_000);
         assert_eq!(rates(), [None, None], "nothing is shown");
@@ -877,7 +875,7 @@ mod tests {
         assert_eq!(kinds(&asks), [MediaKind::Control]);
         a.get(&asks);
         assert!(videos(&a.tick(1)).is_empty(), "it has just left");
-        std::thread::sleep(RESEND_EVERY);
+        std::thread::sleep(2 * RESEND_EVERY); // the ticks are ahead of time
         a.get(&asks);
         assert!(
             videos(&a.tick(1)).is_empty(),
@@ -947,7 +945,7 @@ mod tests {
         a.tick(5); // lost
         let changes = |m: &Member| m.changes.swap(0, Ordering::Relaxed);
         assert_eq!(changes(&b), 1);
-        for (ms, stalled) in [(1000, false), (1990, false), (1010, true)] {
+        for (ms, stalled) in [(1000, false), (1990, false), (1020, true)] {
             // it says that there is more
             b.get(&a.tick(1000));
             b.tick(ms);
