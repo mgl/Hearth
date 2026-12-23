@@ -10,6 +10,9 @@ pub type MsgId = [u8; 16];
 /// Largest file that can be sent.
 pub const MAX_FILE: u64 = hearth_crypto::file::MAX_FILE;
 
+/// Messages of each conversation in a [`Snapshot`].
+pub const SNAPSHOT_HISTORY: usize = 500;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ConvId {
     Direct(IdentityKey),
@@ -243,6 +246,12 @@ pub enum Command {
         emoji: String,
         on: bool,
     },
+    /// Look for messages, here and nowhere else: answered by
+    /// [`Event::Found`].
+    Search(String),
+    /// The whole of a conversation, of which [`Snapshot`] only has the last
+    /// [`SNAPSHOT_HISTORY`] messages: answered by [`Event::History`].
+    LoadHistory(ConvId),
     /// Send a file (at most [`MAX_FILE`] bytes) with an optional caption.
     /// Progress comes as [`Event::Transfer`].
     SendFile {
@@ -652,6 +661,16 @@ pub enum Event {
     MessageDeleted {
         conv: ConvId,
         id: MsgId,
+    },
+    /// The last messages with every word of `text`, in their body or the name
+    /// of their file, latest first.
+    Found {
+        text: String,
+        messages: Vec<MessageView>,
+    },
+    History {
+        conv: ConvId,
+        messages: Vec<MessageView>,
     },
     /// A message or a request worth a notification: none for a muted
     /// conversation, and one at a time for each.

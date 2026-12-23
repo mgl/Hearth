@@ -74,6 +74,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Search, at the top of the sidebar: people, channels and messages, by their
+  text or the name of their file.
+- Links in messages open. An invite to Hearth opens the form to add the
+  contact.
+- Paste a picture or files in the composer to send them (not in the
+  browser), and pick an emoji from it.
 - Messages: reply to one, react to it with an emoji, copy its text. Edit
   yours (<kbd>↑</kbd> takes the last one), and delete them for everyone, or
   someone else's for you. They show under the pointer.
@@ -156,6 +162,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Messages older than the last 500 of a conversation could no longer be seen
+  after a restart: they load when you scroll up to them.
 - A message that arrives while Hearth is in the background stays unread, even
   in the open conversation.
 - A relay whose certificate changed is reachable again as soon as its new
