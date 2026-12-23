@@ -16,6 +16,7 @@ audio = ["dep:cpal", "dep:hearth-voice", "dep:hearth-dsp", "dep:rtrb"]
 [dependencies]
 hearth-proto.workspace = true
 hearth-crypto.workspace = true
+hearth-video = { path = "../video" }
 tokio = { version = "1.55", default-features = false, features = ["sync", "macros"] }
 bytes.workspace = true
 parking_lot.workspace = true

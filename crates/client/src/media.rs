@@ -74,6 +74,7 @@ pub struct MediaShared {
     /// mixer takes it.
     pub gains: Mutex<Option<HashMap<IdentityKey, f32>>>,
     net: Mutex<Option<Arc<Net>>>,
+    pub video: crate::video::Video,
 }
 
 impl MediaShared {
@@ -175,6 +176,7 @@ impl MediaShared {
         *self.sender.lock() = None;
         *self.next_sender.lock() = None;
         self.receiver.lock().clear();
+        self.video.reset();
         self.inbox.lock().clear();
     }
 
@@ -198,7 +200,9 @@ impl MediaShared {
         let Some(net) = self.net.lock().clone() else {
             return false;
         };
-        let max_queued = (self.tuning.load(Ordering::Relaxed) >> 32) as usize;
+        // behind what our videos may have in the queue
+        let max_queued =
+            (self.tuning.load(Ordering::Relaxed) >> 32) as usize + self.video.queue_room();
         if net.send_datagram(Bytes::copy_from_slice(scratch), max_queued) {
             self.frames_sent.fetch_add(1, Ordering::Relaxed);
             true
@@ -206,6 +210,13 @@ impl MediaShared {
             self.frames_refused.fetch_add(1, Ordering::Relaxed);
             false
         }
+    }
+
+    /// Send a packet of our videos, unless more than `max_queued` bytes would
+    /// wait.
+    pub fn send_sealed(&self, packet: Bytes, max_queued: usize) -> bool {
+        let net = self.net.lock().clone();
+        net.is_some_and(|n| n.send_datagram(packet, max_queued))
     }
 
     /// Network thread: authenticate/decrypt and hand over to the mixer.
@@ -228,6 +239,9 @@ impl MediaShared {
                 let owd = local_ms().wrapping_sub(relay_ms);
                 self.owd.store(1 << 32 | owd as u64, Ordering::Relaxed);
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
+                if f.kind != hearth_proto::media::MediaKind::Voice {
+                    return self.video.on_packet(f.sender, f.kind, f.payload);
+                }
                 let mut inbox = self.inbox.lock();
                 if inbox.len() >= 512 {
                     // mixer not running / stalled: keep only recent audio

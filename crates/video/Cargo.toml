@@ -1,0 +1,24 @@
+[package]
+name = "hearth-video"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+description = "Video of calls: how frames travel in packets, AV1, and pictures. The browser client only uses the first part, and its own codec."
+
+[features]
+## AV1 (libaom to encode, rav1d to decode), built from source: needs nasm on
+## x86-64.
+codec = ["dep:libaom-sys", "dep:rav1d"]
+
+[dependencies]
+hearth-proto.workspace = true
+serde.workspace = true
+postcard.workspace = true
+bytes.workspace = true
+web-time = "1.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+libaom-sys = { version = "0.18.1", default-features = false, features = ["av1_encoder"], optional = true }
+# dav1d in Rust: what decodes the packets of others does not hand them to C
+rav1d = { version = "1.1.0", default-features = false, features = ["asm", "bitdepth_8", "bitdepth_16"], optional = true }

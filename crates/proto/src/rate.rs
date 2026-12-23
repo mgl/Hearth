@@ -54,6 +54,14 @@ pub const MIN_WIRE: u32 = MIN_BITRATE + overhead_bps(MAX_PACKET_FRAMES as u32);
 /// already very good wideband speech, reaching full quality within about
 /// 8 s on a path that has the room, without first flooding one that has not.
 pub const START_WIRE: u32 = 24_000 + overhead_bps(1);
+/// Range of a member's video, b/s on the wire. Under the minimum it is not
+/// worth its cost to the voice, and stops.
+pub const MIN_VIDEO: u32 = 100_000;
+pub const MAX_VIDEO: u32 = 4_000_000;
+/// Where a video starts, once voice has all it can use.
+pub const START_VIDEO: u32 = 250_000;
+/// Most a member sends: voice and video.
+pub const MAX_CALL: u32 = MAX_WIRE + MAX_VIDEO;
 /// Where a long queue drops the budget at once: 12 kb/s in 60 ms packets,
 /// still clear wideband speech. The lifeline below is only reached step by
 /// step, on a link that stays congested, so a passing queue on an ordinary
@@ -81,6 +89,12 @@ const PRIOR_PERIOD: Duration = Duration::from_secs(10);
 /// quiet time after a decrease before increasing again.
 const DOWN_EVERY: Duration = Duration::from_secs(1);
 const HOLD: Duration = Duration::from_secs(2);
+/// A path that could not take video is not tried again before this long,
+/// doubled each time up to the second one: each try costs the voice a queue.
+const VIDEO_RETRY: Duration = Duration::from_secs(5);
+const VIDEO_RETRY_MAX: Duration = Duration::from_secs(80);
+/// A video that lasted this long shows that the path takes it.
+const VIDEO_PROVEN: Duration = Duration::from_secs(30);
 /// Transport counters, cumulative.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Sample {
@@ -97,10 +111,23 @@ pub struct Sample {
     /// when we are its receiving end: while a queue builds, that is the
     /// bottleneck's capacity.
     pub delivered_bps: Option<u32>,
+    /// What we sent lately (wire b/s), with a video: a budget far above it
+    /// was not tried, and says nothing about the path.
+    pub sent_bps: Option<u32>,
 }
 
 pub struct RateControl {
     budget: u32,
+    /// [`MAX_WIRE`] for voice alone, more with video.
+    max: u32,
+    /// With video, the budget that last proved too high: close to it, the
+    /// climb is slow.
+    ceiling: Option<u32>,
+    /// When the video last (re)started, and how long to wait before the next
+    /// try if it fails.
+    video_since: Option<Instant>,
+    video_retry: Duration,
+    video_not_before: Option<Instant>,
     rtts: VecDeque<(Instant, u32)>,
     /// First RTT sample.
     born: Option<Instant>,
@@ -151,6 +178,11 @@ impl RateControl {
     pub fn new(start: u32) -> Self {
         Self {
             budget: start.clamp(MIN_WIRE, MAX_WIRE),
+            max: MAX_WIRE,
+            ceiling: None,
+            video_since: None,
+            video_retry: VIDEO_RETRY,
+            video_not_before: None,
             rtts: VecDeque::new(),
             born: None,
             prior: true,
@@ -175,6 +207,30 @@ impl RateControl {
             prior: false,
             ..Self::new(start)
         }
+    }
+
+    /// Allow for video in the budget, or no longer. Our own budget
+    /// ([`Self::new`]) still has to climb there; a downlink nothing limits
+    /// ([`Self::one_way`]) stays without limit.
+    pub fn set_video(&mut self, on: bool) {
+        let max = if on { MAX_CALL } else { MAX_WIRE };
+        if max == self.max {
+            return;
+        }
+        if !self.prior && self.budget == self.max {
+            self.budget = max;
+        }
+        self.max = max;
+        self.budget = self.budget.min(max);
+        if !on {
+            self.ceiling = None;
+            self.video_since = None;
+        }
+    }
+
+    /// Whether nothing was found to limit the path.
+    pub fn unlimited(&self) -> bool {
+        self.budget == self.max
     }
 
     /// Queuing delay (delay above its minimum) at the last sample, ms.
@@ -247,7 +303,13 @@ impl RateControl {
                 let delivered = s.delivered_bps.map_or(u32::MAX, |d| d / 20 * 17);
                 let mut lower = (self.budget / 4 * 3).min(delivered);
                 if queue_ms > QUEUE_SEVERE_MS {
-                    lower = lower.min(SEVERE_WIRE);
+                    // a video first gives way in steps: it holds most of
+                    // the queue, and lowering it is enough to drain it
+                    lower = lower.min(if self.budget > 2 * MAX_WIRE {
+                        self.budget / 3
+                    } else {
+                        SEVERE_WIRE
+                    });
                 }
                 // below SEVERE_WIRE only on evidence of a narrow link. With a
                 // measured bottleneck (a downlink), down to its rate: the
@@ -265,8 +327,20 @@ impl RateControl {
                     None if growing => 0,
                     None => SEVERE_WIRE.min(self.budget),
                 };
+                if self.budget > MAX_WIRE {
+                    self.ceiling = Some(self.budget);
+                }
                 self.budget = lower.max(floor);
                 self.last_down = Some((now, rtt));
+                if self.budget < MAX_WIRE + MIN_VIDEO
+                    && let Some(since) = self.video_since.take()
+                {
+                    if now.duration_since(since) >= VIDEO_PROVEN {
+                        self.video_retry = VIDEO_RETRY;
+                    }
+                    self.video_not_before = Some(now + self.video_retry);
+                    self.video_retry = (2 * self.video_retry).min(VIDEO_RETRY_MAX);
+                }
             }
         } else if queue_ms < QUEUE_LOW_MS
             && s.media_sent > prev.media_sent
@@ -276,10 +350,35 @@ impl RateControl {
         {
             // +5 % (at least 2 kb/s) per second, only while sending: the
             // rate is never raised on a path it has not been tried on
-            let step = (self.budget / 20).max(2_000) as f32 * dt.as_secs_f32();
-            self.budget = self.budget.saturating_add(step as u32);
+            let mut per_second = (self.budget / 20).max(2_000);
+            let mut limit = self.max;
+            if self.budget >= MAX_WIRE && self.max > MAX_WIRE {
+                // video: +25 % per second, or it would take a minute to look
+                // good; but +5 % near what was too much last time
+                if self.ceiling.is_none_or(|c| self.budget < c / 5 * 4) {
+                    per_second = self.budget / 4;
+                }
+                if self.ceiling.is_some_and(|c| self.budget > c / 5 * 6) {
+                    self.ceiling = None;
+                }
+                // not further than twice what is really sent
+                if let Some(sent) = s.sent_bps {
+                    limit = limit.min((2 * sent).max(MAX_WIRE + START_VIDEO));
+                }
+                if self.video_since.is_none() {
+                    if self.video_not_before.is_none_or(|t| now >= t) {
+                        self.video_since = Some(now);
+                        self.budget = self.budget.max(MAX_WIRE + START_VIDEO);
+                    } else {
+                        limit = MAX_WIRE;
+                    }
+                }
+            }
+            let step = (per_second as f32 * dt.as_secs_f32()) as u32;
+            // a limit lower than the budget stops the climb, no more
+            self.budget = (self.budget + step).min(limit).max(self.budget);
         }
-        self.budget = self.budget.clamp(MIN_WIRE, MAX_WIRE);
+        self.budget = self.budget.clamp(MIN_WIRE, self.max);
         self.budget
     }
 }
@@ -328,6 +427,81 @@ mod tests {
             let b = sim.tick(40 + (i % 3) * 10); // 20 ms of jitter
             assert_eq!(b, MAX_WIRE, "tick {i}");
         }
+    }
+
+    #[test]
+    fn video_starts_once_voice_has_its_share_then_climbs() {
+        let mut sim = Sim::new();
+        sim.rc.set_video(true);
+        while sim.tick(40) < MAX_WIRE {}
+        // the start of the video, at once
+        assert!((MAX_WIRE + START_VIDEO..=MAX_CALL / 10).contains(&sim.tick(40)));
+        sim.run(15.0, 40);
+        assert_eq!(sim.rc.budget(), MAX_CALL);
+        assert!(sim.rc.unlimited());
+        // the video ends: voice alone
+        sim.rc.set_video(false);
+        assert_eq!(sim.rc.budget(), MAX_WIRE);
+    }
+
+    #[test]
+    fn a_budget_not_used_does_not_climb() {
+        let mut sim = Sim::new();
+        sim.rc.set_video(true);
+        sim.s.sent_bps = Some(300_000);
+        sim.run(60.0, 40);
+        assert_eq!(sim.rc.budget(), 600_000);
+        sim.s.sent_bps = Some(90_000);
+        sim.run(5.0, 40);
+        assert_eq!(sim.rc.budget(), 600_000, "nor does it fall");
+    }
+
+    #[test]
+    fn video_gives_way_in_steps_and_climbs_slowly_near_what_was_too_much() {
+        let mut sim = Sim::new();
+        sim.rc.set_video(true);
+        sim.run(60.0, 40);
+        sim.tick(40 + QUEUE_SEVERE_MS + 1);
+        assert_eq!(sim.rc.budget(), MAX_CALL / 3);
+        let below = MAX_CALL / 5 * 4;
+        let mut secs = 0.0;
+        while sim.tick(40) < below {
+            secs += TICK.as_secs_f32();
+        }
+        assert!((4.0..9.0).contains(&secs), "{secs}");
+        let b = sim.rc.budget();
+        sim.run(1.0, 40);
+        assert!(sim.rc.budget() - b < b / 15);
+    }
+
+    #[test]
+    fn a_path_too_narrow_for_video_is_tried_less_and_less() {
+        let mut sim = Sim::new();
+        sim.rc.set_video(true);
+        let mut tries = Vec::new();
+        let start = sim.now;
+        let mut on = false;
+        while sim.now - start < Duration::from_secs(300) {
+            // a queue as soon as there is video
+            let b = sim.tick(if on { 200 } else { 40 });
+            if !on && b >= MAX_WIRE + MIN_VIDEO {
+                tries.push((sim.now - start).as_secs());
+            }
+            on = b >= MAX_WIRE + MIN_VIDEO;
+        }
+        let gaps: Vec<u64> = tries.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!((4..=9).contains(&gaps.len()), "{gaps:?}");
+        assert!(*gaps.last().unwrap() >= 80, "{gaps:?}");
+    }
+
+    #[test]
+    fn a_downlink_without_limit_stays_so_with_video() {
+        let mut rc = RateControl::one_way(MAX_WIRE);
+        rc.set_video(true);
+        assert_eq!((rc.budget(), rc.unlimited()), (MAX_CALL, true));
+        let mut rc = RateControl::one_way(START_WIRE);
+        rc.set_video(true);
+        assert_eq!((rc.budget(), rc.unlimited()), (START_WIRE, false));
     }
 
     #[test]

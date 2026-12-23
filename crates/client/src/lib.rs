@@ -18,6 +18,7 @@ mod net;
 mod rt;
 mod store;
 mod transfer;
+mod video;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod update;
 mod wallet;
@@ -38,7 +39,9 @@ pub use hearth_crypto::safety::safety_number;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};
 pub use hearth_proto::IdentityKey;
+pub use hearth_video::Source;
 pub use store::Locked;
+pub use video::{Picture, Pictures, Shown};
 
 use anyhow::Result;
 use std::sync::Arc;

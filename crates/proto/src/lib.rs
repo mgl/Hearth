@@ -34,9 +34,9 @@ pub type MemberId = [u8; 32];
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 6: calls go over the anonymous connection too
-/// ([`ClientMsg::Anonymous`]), so the relay no longer learns who is in one.
-pub const PROTOCOL_VERSION: u16 = 6;
+/// Version 7: video in calls ([`media::MediaKind`],
+/// [`ServerMsg::RateCap`]).
+pub const PROTOCOL_VERSION: u16 = 7;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -187,8 +187,9 @@ pub enum ClientMsg {
     },
     /// Most our downlink can currently take in the room we are in, b/s on
     /// the wire, measured from the one-way delay of the media the relay
-    /// forwards (see [`media::stamp`]). The relay caps the senders
-    /// accordingly ([`ServerMsg::RateCap`]).
+    /// forwards (see [`media::stamp`]); [`rate::MAX_WIRE`] when nothing
+    /// limits it. The relay caps the senders accordingly
+    /// ([`ServerMsg::RateCap`]).
     DownlinkBudget {
         bps: u32,
     },
@@ -339,9 +340,12 @@ pub enum ServerMsg {
     /// each. [`rate::MAX_WIRE`] lifts the cap. `loss_pct` is the worst
     /// packet loss the relay measures on their downlinks, for the sender
     /// to size its redundancy: it cannot see that loss otherwise.
+    /// `video_bps` is the same for our video, which comes after voice: 0
+    /// when nobody can take any, [`rate::MAX_VIDEO`] for no cap.
     RateCap {
         room: RoomId,
         bps: u32,
+        video_bps: u32,
         loss_pct: u8,
     },
     BlobCreated {

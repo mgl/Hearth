@@ -17,7 +17,7 @@ use tokio::net::TcpStream;
 
 /// Room for outgoing datagrams; what is actually queued is bounded in time by
 /// the media path (see `congestion::Tuning::max_queued`).
-pub const DATAGRAM_SEND_BUFFER: usize = 64 * 1024;
+pub const DATAGRAM_SEND_BUFFER: usize = 256 * 1024;
 use std::time::Duration;
 use web_transport_quinn::Session;
 

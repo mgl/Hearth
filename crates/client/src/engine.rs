@@ -663,12 +663,14 @@ impl Engine {
             ServerMsg::OneTimeLow { .. } => self.upload_one_time(),
             ServerMsg::RoomPeers { room, peers } => self.room_peers(room, peers),
             ServerMsg::RateCap {
+                video_bps,
                 room,
                 bps,
                 loss_pct,
             } => {
                 if self.call.as_ref().is_some_and(|c| c.room == room) {
                     self.media.set_rate_cap(bps, loss_pct.into());
+                    self.media.video.set_cap(video_bps);
                 }
             }
             ServerMsg::Welcome { .. }
@@ -1715,8 +1717,7 @@ impl Engine {
         self.media.muted.store(false, Ordering::Relaxed);
         self.media.deafened.store(false, Ordering::Relaxed);
         // initial own key, (re)distributed as peers show up in the room
-        self.media
-            .set_sender(MediaSender::new(&self.me(), 1, &random()), None);
+        self.set_media_key(1, &random(), None);
         self.media.active.store(true, Ordering::Release);
         self.end_notes();
         let (audio, audio_error) = self.start_audio(true);
@@ -1740,6 +1741,15 @@ impl Engine {
         });
         self.join_room();
         self.emit_call();
+    }
+
+    fn set_media_key(&self, epoch: u32, key: &[u8; 32], delay: Option<Duration>) {
+        let me = self.me();
+        self.media
+            .set_sender(MediaSender::new(&me, epoch, key), delay);
+        self.media
+            .video
+            .set_sender(me, MediaSender::video(&me, epoch, key), delay);
     }
 
     /// Enter the room of the call in progress, or enter it again on a new
@@ -1849,6 +1859,7 @@ impl Engine {
         for l in &left {
             c.keyed.remove(l);
             self.media.receiver.lock().remove_sender(l);
+            self.media.video.remove(l);
         }
         if !now_in.is_empty() {
             c.talking.get_or_insert_with(Instant::now);
@@ -1859,10 +1870,7 @@ impl Engine {
         // future, joiners can't decrypt the past
         c.epoch = c.epoch.wrapping_add(1);
         let (call, epoch, key) = (c.id, c.epoch, random::<32>());
-        self.media.set_sender(
-            MediaSender::new(&me, epoch, &key),
-            Some(Duration::from_millis(150)),
-        );
+        self.set_media_key(epoch, &key, Some(Duration::from_millis(150)));
         for p in now_in {
             self.send_direct(p, DirectContent::CallKey { call, epoch, key }, None);
         }
