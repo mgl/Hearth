@@ -49,6 +49,10 @@ codegen-units = 16
 [profile.dev.package."*"]
 opt-level = 2
 
+# every pixel of every picture goes through it
+[profile.dev.package.hearth-video]
+opt-level = 2
+
 # Mutation testing (cargo-mutants, see .cargo/mutants.toml): dependencies
 # optimized as in dev, no debug info, so each mutant relinks quickly.
 [profile.mutants]

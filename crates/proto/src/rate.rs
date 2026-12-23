@@ -343,7 +343,8 @@ impl RateControl {
                 }
             }
         } else if queue_ms < QUEUE_LOW_MS
-            && s.media_sent > prev.media_sent
+            // a first video does not wait for a microphone that is muted
+            && (s.media_sent > prev.media_sent || self.max > MAX_WIRE && self.video_since.is_none())
             && self
                 .last_down
                 .is_none_or(|(t, _)| now.duration_since(t) >= HOLD)
@@ -352,7 +353,9 @@ impl RateControl {
             // rate is never raised on a path it has not been tried on
             let mut per_second = (self.budget / 20).max(2_000);
             let mut limit = self.max;
-            if self.budget >= MAX_WIRE && self.max > MAX_WIRE {
+            // tried at once on a path that never showed a limit
+            let proven = self.budget >= MAX_WIRE || self.last_down.is_none();
+            if self.max > MAX_WIRE && proven {
                 // video: +25 % per second, or it would take a minute to look
                 // good; but +5 % near what was too much last time
                 if self.ceiling.is_none_or(|c| self.budget < c / 5 * 4) {
@@ -416,6 +419,28 @@ mod tests {
             }
             t
         }
+    }
+
+    #[test]
+    fn a_video_starts_at_once_even_muted_but_not_on_a_path_known_to_be_narrow() {
+        let mut sim = Sim::new();
+        sim.run(1.0, 40);
+        assert!(sim.rc.budget() < MAX_WIRE);
+        sim.rc.set_video(true);
+        sim.now += TICK;
+        let started = sim.rc.update(sim.now, sim.s);
+        assert!(started >= MAX_WIRE + START_VIDEO);
+        // and does not climb while nothing is sent
+        sim.now += TICK;
+        assert_eq!(sim.rc.update(sim.now, sim.s), started);
+
+        let mut sim = Sim::new();
+        sim.run(1.0, 40);
+        sim.tick(600);
+        let narrow = sim.run(5.0, 40);
+        assert!(narrow < MAX_WIRE);
+        sim.rc.set_video(true);
+        assert!(sim.tick(40) < MAX_WIRE);
     }
 
     #[test]

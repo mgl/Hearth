@@ -297,6 +297,7 @@ async fn full_scenario() {
             name: "Second microphone".into(),
         }),
         output: None,
+        camera: None,
     };
     b.h.send(Command::SetAudioDevices(choice.clone()));
     let mut last = None;

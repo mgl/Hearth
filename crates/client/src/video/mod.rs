@@ -1,5 +1,5 @@
 //! The videos of a call, camera and screen, between what makes and shows the
-//! pictures (this machine's codec: [`native`], or the page's) and the
+//! pictures (this machine's codec, or the page's: [`platform`]) and the
 //! network: encrypted, paced, asked for again when lost.
 //!
 //! Voice comes first. A video only gets what is left of the budget
@@ -7,10 +7,15 @@
 //! ahead of the voice, and stops when too little is left.
 
 #[cfg(native_video)]
-mod native;
-mod pictures;
+#[path = "native.rs"]
+pub(crate) mod platform;
 #[cfg(target_arch = "wasm32")]
-pub(crate) mod web;
+#[path = "web.rs"]
+pub(crate) mod platform;
+#[cfg(not(any(native_video, target_arch = "wasm32")))]
+#[path = "disabled.rs"]
+pub(crate) mod platform;
+mod pictures;
 
 pub use pictures::{Picture, Pictures, Shown};
 
@@ -53,6 +58,28 @@ const CAMERA_BESIDE_BPS: u32 = 400_000;
 /// Of a video's budget, what is not headers.
 const PAYLOAD_PCT: u32 = 88;
 
+/// Without a packet for this long, a video that is not said to be shown is
+/// forgotten.
+const UNANNOUNCED: Duration = Duration::from_secs(2);
+
+/// Something to show.
+#[derive(Debug, Clone)]
+pub(crate) enum What {
+    /// This camera, or the system's first.
+    Camera(Option<crate::api::AudioDevice>),
+    /// A screen or a window, or what the system lets the user pick.
+    Screen(Option<String>),
+}
+
+impl What {
+    pub fn source(&self) -> Source {
+        match self {
+            Self::Camera(_) => Source::Camera,
+            Self::Screen(_) => Source::Screen,
+        }
+    }
+}
+
 /// What to do with the frames that arrive: decode them.
 pub(crate) trait Decode: rt::MaybeSend {
     /// The next frame of a video. False when it cannot be taken: the video
@@ -78,6 +105,15 @@ struct Outgoing {
     allowance: f32,
     /// Sealed packets of recent frames, by source and frame.
     sent: BTreeMap<(Source, u32), Kept>,
+}
+
+impl Outgoing {
+    /// To the next one, if it is time.
+    fn change_key(&mut self, now: Instant) {
+        if self.next_sender.as_ref().is_some_and(|(t, _)| now >= *t) {
+            self.sender = self.next_sender.take().map(|(_, s)| s);
+        }
+    }
 }
 
 struct Queued {
@@ -111,6 +147,8 @@ struct Theirs {
     decoder: Option<Box<dyn Decode>>,
     /// Said to be shown.
     showing: bool,
+    /// When its last packet came.
+    heard: Instant,
     /// Since when we lack its next frame.
     lacking: Option<Instant>,
     stalled: bool,
@@ -270,7 +308,7 @@ impl Video {
     /// frame now: nothing to use, or the last ones have not left yet.
     pub fn encoder_rate(&self, s: Source) -> Option<u32> {
         let bps = self.ours(s).bps.load(Ordering::Relaxed);
-        // a key frame may take half a second to leave, a frame much less
+        // no more than an eighth of a second of video ahead of it
         let waiting = self.out.lock().queued as u64;
         (bps > 0 && waiting * 8 * 8 < bps as u64).then_some(bps)
     }
@@ -300,9 +338,7 @@ impl Video {
         let now = Instant::now();
         let mut out = self.out.lock();
         let out = &mut *out;
-        if out.next_sender.as_ref().is_some_and(|(t, _)| now >= *t) {
-            out.sender = out.next_sender.take().map(|(_, s)| s);
-        }
+        out.change_key(now);
         let Some(sender) = out.sender.as_mut() else {
             return;
         };
@@ -403,7 +439,9 @@ impl Video {
                 };
                 let mut i = self.incoming.lock();
                 let at = (from, p.source);
-                i.video(at).frames.push(p, now);
+                let v = i.video(at);
+                v.heard = now;
+                v.frames.push(p, now);
                 self.decode_ready(&mut i, at);
             }
             MediaKind::Control => match Control::parse(&body) {
@@ -462,6 +500,14 @@ impl Video {
             if v.decoder.as_mut().is_some_and(|d| !d.frame(f)) {
                 v.frames.start_over();
             }
+        }
+    }
+
+    /// The decoder of a video failed after it took the frame.
+    #[cfg(target_arch = "wasm32")]
+    pub fn start_over(&self, who: IdentityKey, source: Source) {
+        if let Some(v) = self.incoming.lock().videos.get_mut(&(who, source)) {
+            v.frames.start_over();
         }
     }
 
@@ -528,11 +574,18 @@ impl Video {
             let i = &mut *i;
             let heard = &i.heard;
             i.videos.retain(|(id, _), v| {
-                let gone = v.showing && heard.get(id).is_none_or(|t| now.duration_since(*t) > SILENT);
-                changed |= gone;
+                let gone = match v.showing {
+                    true => (heard.get(id)).is_none_or(|t| now.duration_since(*t) > SILENT),
+                    // a packet that came after the last one of its video
+                    false => now.duration_since(v.heard) > UNANNOUNCED,
+                };
+                changed |= gone && v.showing;
                 !gone
             });
             for ((id, source), v) in &mut i.videos {
+                if !v.showing {
+                    continue;
+                }
                 // to the relay, to them, and back
                 for ask in v.frames.ask(now, rtt * 2) {
                     let (of, source) = (*id, *source);
@@ -550,7 +603,7 @@ impl Video {
                 let since = v.lacking.filter(|_| lacking);
                 v.lacking = lacking.then(|| since.unwrap_or(now));
                 let stalled = v.lacking.is_some_and(|t| now.duration_since(t) > STALLED);
-                changed |= stalled != v.stalled && v.showing;
+                changed |= stalled != v.stalled;
                 v.stalled = stalled;
             }
         }
@@ -567,6 +620,7 @@ impl Video {
         let mut sealed = Vec::new();
         {
             let mut out = self.out.lock();
+            out.change_key(Instant::now());
             let Some(s) = out.sender.as_mut() else {
                 return false;
             };
@@ -582,6 +636,7 @@ impl Incoming {
             frames: Receiver::default(),
             decoder: None,
             showing: false,
+            heard: Instant::now(),
             lacking: None,
             stalled: false,
         })

@@ -71,6 +71,7 @@ enum Backend {
         // waited for by `stop`, which browsers cannot do: they never block
         #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
         stopped: Arc<Stopped>,
+        pictures: Arc<Pictures>,
     },
     /// In a Web Worker, behind a message bridge (the browser's page).
     #[cfg(target_arch = "wasm32")]
@@ -139,6 +140,15 @@ impl ClientHandle {
             }
             #[cfg(target_arch = "wasm32")]
             Backend::Remote(b) => b.reconnect_now(),
+        }
+    }
+
+    /// The pictures of the call's videos, ours included, as they come.
+    pub fn pictures(&self) -> Arc<Pictures> {
+        match &self.backend {
+            Backend::Local { pictures, .. } => pictures.clone(),
+            #[cfg(target_arch = "wasm32")]
+            Backend::Remote(b) => b.pictures(),
         }
     }
 
@@ -244,7 +254,9 @@ fn assemble(
     net::spawn(net.clone(), net_tx, Arc::new(|_| {}));
     net::spawn(anon.clone(), anon_tx, sink);
     rt::spawn(adapt_rate(anon.clone(), media.clone(), events_tx.clone()));
+    rt::spawn(video::run(anon.clone(), media.clone()));
     let me = identity.public;
+    let pictures = Arc::new(Pictures::default());
     let engine = engine::Engine::new(
         st,
         storage,
@@ -255,6 +267,7 @@ fn assemble(
         events_tx,
         int_tx,
         cfg.audio,
+        pictures.clone(),
     );
     let stopped = Arc::new(Stopped::default());
     let run = {
@@ -275,6 +288,7 @@ fn assemble(
                 net,
                 anon,
                 stopped,
+                pictures,
             },
         },
         run,
@@ -298,6 +312,7 @@ async fn adapt_rate(
     let mut down = RateControl::one_way(MAX_WIRE);
     let (mut owd_base, mut reported) = (None::<u32>, MAX_WIRE);
     let mut received = congestion::Delivered::default();
+    let mut video_sent = congestion::Delivered::default();
     let mut tick = rt::Interval::new(congestion::TICK);
     let mut in_call = false;
     let mut last = congestion::Tuning::default();
@@ -313,6 +328,7 @@ async fn adapt_rate(
                 down = RateControl::one_way(MAX_WIRE);
                 (owd_base, reported) = (None, MAX_WIRE);
                 received.clear();
+                video_sent.clear();
                 in_call = false;
             }
             ticks = 0;
@@ -322,11 +338,18 @@ async fn adapt_rate(
         }
         in_call = true;
 
+        // videos need a budget of another size
+        let video = &media.video;
+        let showing = video.showing();
+        up.set_video(showing);
+        down.set_video(video.receiving());
+
         let owd = media.one_way_delay().and_then(|d| {
             let owd = congestion::relative_owd(&mut owd_base, d);
             if owd.is_none() {
                 // a new relay clock: start over
                 down = RateControl::one_way(MAX_WIRE);
+                down.set_video(video.receiving());
             }
             owd
         });
@@ -334,7 +357,7 @@ async fn adapt_rate(
             media.bytes_received.load(Ordering::Relaxed),
             media.frames_received.load(Ordering::Relaxed),
         );
-        let down_budget = down.update(
+        let down_measured = down.update(
             now,
             Sample {
                 rtt_ms: owd,
@@ -343,6 +366,12 @@ async fn adapt_rate(
                 ..Sample::default()
             },
         );
+        let down_budget = match down.unlimited() {
+            // which is how the relay knows that nothing limits it
+            true => MAX_WIRE,
+            false if down_measured == MAX_WIRE => MAX_WIRE - 1,
+            false => down_measured,
+        };
         if congestion::worth_reporting(down_budget, reported)
             && net.send(hearth_proto::ClientMsg::DownlinkBudget { bps: down_budget })
         {
@@ -352,6 +381,7 @@ async fn adapt_rate(
         // the RTT also holds our downlink's queue (the ACKs wait in it):
         // what is left is our uplink's
         let down_queue = down.queue_ms();
+        let video_bps = video_sent.push(video.bytes_sent.load(Ordering::Relaxed), 0);
         let own = up.update(
             now,
             Sample {
@@ -360,10 +390,13 @@ async fn adapt_rate(
                 sent_packets: p.sent_packets,
                 lost_packets: p.lost_packets,
                 drops: media.frames_refused.load(Ordering::Relaxed),
-                media_sent: media.frames_sent.load(Ordering::Relaxed),
+                media_sent: media.frames_sent.load(Ordering::Relaxed)
+                    + video.packets_sent.load(Ordering::Relaxed),
                 delivered_bps: None,
+                sent_bps: video_bps.filter(|_| showing).map(|b| b + MAX_WIRE),
             },
         );
+        video.set_budget(if showing { own } else { 0 });
         // our uplink, and what the others' downlinks can take (the relay's cap)
         let cap = media.rate_cap();
         let t = media.apply_budgets(own, up.loss_pct() as u64);
@@ -380,6 +413,7 @@ async fn adapt_rate(
                 concealed_pct,
                 downlink_queue_ms: down_queue,
                 capped: cap.is_some_and(|c| c < own),
+                video_bps: video_bps.unwrap_or(0),
             }));
         }
         if t.notable_change(&last) {

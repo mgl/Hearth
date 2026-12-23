@@ -95,14 +95,55 @@ fn weights(from: usize, to: usize) -> Vec<(usize, Vec<u32>)> {
         .collect()
 }
 
+/// From a size to a smaller one: `[from width, from height, width, height]`.
+#[derive(Default)]
+struct Resize {
+    sizes: [usize; 4],
+    columns: Vec<(usize, Vec<u32>)>,
+    rows: Vec<(usize, Vec<u32>)>,
+    sums: Vec<u32>,
+}
+
+impl Resize {
+    fn set(&mut self, sizes: [usize; 4]) {
+        if self.sizes != sizes {
+            self.columns = weights(sizes[0], sizes[2]);
+            self.rows = weights(sizes[1], sizes[3]);
+            self.sizes = sizes;
+        }
+    }
+
+    /// Pixels of `N` bytes.
+    fn run<'a, const N: usize>(&mut self, row: impl Fn(usize) -> &'a [u8], out: &mut [u8]) {
+        let [from, _, w, _] = self.sizes;
+        for ((first, rows), line) in self.rows.iter().zip(out.chunks_exact_mut(w * N)) {
+            self.sums.clear();
+            self.sums.resize(from * N, 0);
+            for (k, weight) in rows.iter().enumerate() {
+                for (sum, b) in self.sums.iter_mut().zip(row(first + k)) {
+                    *sum += *b as u32 * weight;
+                }
+            }
+            for ((first, columns), px) in self.columns.iter().zip(line.as_chunks_mut::<N>().0) {
+                let mut sum = [0u32; N];
+                let inputs = self.sums[first * N..].as_chunks::<N>().0;
+                for (weight, input) in columns.iter().zip(inputs) {
+                    for (s, i) in sum.iter_mut().zip(input) {
+                        *s += i / 16 * weight;
+                    }
+                }
+                *px = sum.map(|s| ((s + (1 << 11)) >> 12).min(255) as u8);
+            }
+        }
+    }
+}
+
 /// Scales pictures down, averaging, so that text stays readable.
 #[derive(Default)]
 pub struct Scaler {
-    sizes: Option<[usize; 4]>,
-    columns: Vec<(usize, Vec<u32>)>,
-    rows: Vec<(usize, Vec<u32>)>,
+    pixels: Resize,
+    chroma: Resize,
     out: Vec<u8>,
-    sums: Vec<u32>,
 }
 
 impl Scaler {
@@ -113,33 +154,10 @@ impl Scaler {
             return to_i420(src, out);
         }
         let (w, h) = (width as usize, height as usize);
-        let sizes = [src.width as usize, src.height as usize, w, h];
-        if self.sizes != Some(sizes) {
-            self.columns = weights(sizes[0], w);
-            self.rows = weights(sizes[1], h);
-            self.out = vec![0; w * h * 4];
-            self.sizes = Some(sizes);
-        }
-        for (y, (first, rows)) in self.rows.iter().enumerate() {
-            self.sums.clear();
-            self.sums.resize(src.width as usize * 4, 0);
-            for (k, weight) in rows.iter().enumerate() {
-                for (sum, b) in self.sums.iter_mut().zip(src.row(first + k)) {
-                    *sum += *b as u32 * weight;
-                }
-            }
-            let line = &mut self.out[y * w * 4..][..w * 4];
-            for ((first, columns), px) in self.columns.iter().zip(line.as_chunks_mut::<4>().0) {
-                let mut sum = [0u32; 4];
-                let inputs = self.sums[first * 4..].as_chunks::<4>().0;
-                for (weight, input) in columns.iter().zip(inputs) {
-                    for c in 0..4 {
-                        sum[c] += input[c] / 16 * weight;
-                    }
-                }
-                *px = sum.map(|s| ((s + (1 << 11)) >> 12).min(255) as u8);
-            }
-        }
+        self.pixels
+            .set([src.width as usize, src.height as usize, w, h]);
+        self.out.resize(w * h * 4, 0);
+        self.pixels.run::<4>(|y| src.row(y), &mut self.out);
         let scaled = Pixels {
             data: &self.out,
             width,
@@ -148,6 +166,23 @@ impl Scaler {
             order: src.order,
         };
         to_i420(scaled, out);
+    }
+
+    /// The same from a picture already converted.
+    pub fn shrink(&mut self, src: &I420, (width, height): (u32, u32), out: &mut I420) {
+        let (from_w, from_h) = (src.width as usize, src.height as usize);
+        let (w, h) = (width as usize, height as usize);
+        (out.width, out.height) = (width, height);
+        self.pixels.set([from_w, from_h, w, h]);
+        out.y.resize(w * h, 0);
+        self.pixels
+            .run::<1>(|y| &src.y[y * from_w..][..from_w], &mut out.y);
+        self.chroma.set([from_w / 2, from_h / 2, w / 2, h / 2]);
+        for (from, to) in [(&src.u, &mut out.u), (&src.v, &mut out.v)] {
+            to.resize(w * h / 4, 0);
+            self.chroma
+                .run::<1>(|y| &from[y * from_w / 2..][..from_w / 2], to);
+        }
     }
 }
 
@@ -391,6 +426,28 @@ mod tests {
             assert_eq!(w[0].0, 0);
             let (first, last) = w.last().unwrap();
             assert_eq!(first + last.len(), from);
+        }
+    }
+
+    #[test]
+    fn a_converted_picture_shrinks_like_the_original() {
+        let rgba: Vec<u8> = (0..40 * 24)
+            .flat_map(|i| [(i % 40 * 6) as u8, (i / 40 * 10) as u8, 90, 255])
+            .collect();
+        let px = Pixels::new(&rgba, 40, 24, 160, Order::Rgba).unwrap();
+        let (mut s, mut full) = (Scaler::default(), I420::default());
+        s.convert(px, (40, 24), &mut full);
+        let (mut direct, mut twice) = (I420::default(), I420::default());
+        s.convert(px, (16, 10), &mut direct);
+        s.shrink(&full, (16, 10), &mut twice);
+        assert_eq!((twice.width, twice.height), (16, 10));
+        for (a, b) in [
+            (&direct.y, &twice.y),
+            (&direct.u, &twice.u),
+            (&direct.v, &twice.v),
+        ] {
+            assert_eq!(a.len(), b.len());
+            assert!(a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= 3));
         }
     }
 
