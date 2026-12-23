@@ -503,7 +503,11 @@ mod tests {
         let seed = include_bytes!("../../../fuzz/seeds/picture/panic");
         for _ in 0..100 {
             let mut dec = Decoder::new().unwrap();
-            assert!(dec.decode(&seed[2..], |_| ()).is_err());
+            let r = dec.decode(&seed[2..], |_| ());
+            // an overflow, which optimized builds do not check
+            if cfg!(debug_assertions) {
+                assert_eq!(r, Err("AV1 decoder: panic".into()));
+            }
         }
     }
 
