@@ -31,6 +31,7 @@ pub struct GroupMessage {
     pub sender: IdentityKey,
     pub chain_id: u32,
     pub iteration: u32,
+    #[serde(with = "serde_bytes")]
     pub ciphertext: Vec<u8>,
     #[serde(with = "BigArray")]
     pub sig: [u8; 64],
