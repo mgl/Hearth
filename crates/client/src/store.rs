@@ -11,14 +11,16 @@
 //! save), Web Locks API against a second tab.
 
 use crate::api::{
-    AlertSettings, ConvId, DeviceChoice, MessageStatus, MessageView, MsgId, Relay, VoiceSettings,
+    AlertSettings, ConvId, DeviceChoice, MessageStatus, MessageView, MsgId, PushToTalk, Relay,
+    VoiceSettings,
 };
-use crate::content::{DirectContent, FileRef, GroupState};
+use crate::content::{DirectContent, FileRef};
+use crate::group::Group;
 use crate::wallet::Stock;
 use anyhow::{Context, Result, bail};
 use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
 use hearth_crypto::identity::{Identity, IdentitySecret};
-use hearth_crypto::prims::{Aead, random, sha256};
+use hearth_crypto::prims::{Aead, random};
 use hearth_crypto::seal::GroupSeal;
 use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey};
 use hearth_crypto::session::SessionStore;
@@ -45,6 +47,7 @@ pub const REQUESTS_MAX: usize = 100;
 pub struct Contact {
     pub name: String,
     pub announced: Option<String>,
+    pub picture: Option<Arc<Vec<u8>>>,
     pub accepted: bool,
     pub unread: u32,
     pub muted: bool,
@@ -52,83 +55,6 @@ pub struct Contact {
     /// Seconds after which our messages with them disappear.
     pub lifetime: Option<u32>,
     pub profile_sent: bool,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Group {
-    pub state: GroupState,
-    /// False for a stranger's invitation until the user takes it.
-    pub accepted: bool,
-    pub unread: u32,
-    pub muted: bool,
-    pub pinned: bool,
-    /// The secrets the group had before its last changes, newest first: they
-    /// still open envelopes sealed by members who had not heard of a change.
-    pub old_secrets: Vec<[u8; 32]>,
-}
-
-/// Secrets of a group kept after it changes ([`Group::old_secrets`]).
-pub const OLD_SECRETS: usize = 2;
-
-impl Group {
-    pub fn new(state: GroupState, accepted: bool) -> Self {
-        Self {
-            state,
-            accepted,
-            unread: 0,
-            muted: false,
-            pinned: false,
-            old_secrets: Vec::new(),
-        }
-    }
-
-    /// Whether `state`, sent by `from`, may replace this group's: only from
-    /// the administrator, who may name another, and only newer (no rollback).
-    /// Two devices of theirs may make the same version: everyone keeps the
-    /// same one of the two.
-    pub fn accepts(&self, from: &IdentityKey, state: &GroupState) -> bool {
-        let rank = |s: &GroupState| (s.version, sha256(&[&postcard::to_allocvec(s).unwrap()]));
-        self.state.admin == *from && rank(state) > rank(&self.state)
-    }
-
-    /// Leave as its admin: hand the group, without `me` and with a new
-    /// secret, to the next member. Whether there was one to take it (the
-    /// state to tell the others); a member who is not the admin just goes.
-    pub fn hand_over(&mut self, me: &IdentityKey) -> bool {
-        if self.state.admin != *me {
-            return false;
-        }
-        self.state.members.retain(|m| m != me);
-        let Some(&next) = self.state.members.first() else {
-            return false;
-        };
-        self.state.admin = next;
-        self.state.version += 1;
-        self.rotate_secret();
-        true
-    }
-
-    /// Take `state`, keeping the secret it replaces, if any, to open late
-    /// envelopes.
-    pub fn update(&mut self, state: GroupState) {
-        if state.secret != self.state.secret {
-            self.old_secrets.insert(0, self.state.secret);
-            self.old_secrets.truncate(OLD_SECRETS);
-        }
-        self.state = state;
-    }
-
-    /// Draw a new secret (the admin, when a member leaves): the members who
-    /// remain get it, the one who left does not.
-    pub fn rotate_secret(&mut self) {
-        let mut state = self.state.clone();
-        state.secret = random();
-        self.update(state);
-    }
-
-    fn secrets(&self) -> impl Iterator<Item = &[u8; 32]> {
-        std::iter::once(&self.state.secret).chain(&self.old_secrets)
-    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -202,12 +128,15 @@ pub struct State {
     /// When the user last changed something our devices share.
     pub did: HashMap<(u8, ConvId), u64>,
     pub display_name: String,
+    pub picture: Option<Arc<Vec<u8>>>,
     pub prekeys: PrekeyStore,
     pub sessions: SessionStore,
     pub group_keys: GroupKeyStore,
     pub own_keys: HashMap<GroupId, OwnGroupKey>,
     pub contacts: HashMap<IdentityKey, Contact>,
     pub groups: HashMap<GroupId, Group>,
+    /// Groups we asked to join, and the administrators who may answer.
+    pub joining: HashMap<GroupId, BTreeSet<IdentityKey>>,
     /// Who the user wants to hear nothing from, and the names they had; none
     /// is a contact.
     pub blocked: BTreeMap<IdentityKey, String>,
@@ -224,6 +153,7 @@ pub struct State {
     pub seen_set: HashSet<MsgId>,
     pub next_req: u32,
     pub voice: VoiceSettings,
+    pub push_to_talk: PushToTalk,
     pub updates: bool,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
@@ -250,6 +180,7 @@ pub struct ProfileCopy {
     device_names: HashMap<IdentityKey, String>,
     people: HashMap<IdentityKey, Person>,
     display_name: String,
+    picture: Option<Arc<Vec<u8>>>,
     contacts: HashMap<IdentityKey, Contact>,
     groups: HashMap<GroupId, Group>,
     blocked: BTreeMap<IdentityKey, String>,
@@ -278,12 +209,14 @@ impl State {
             heard: HashMap::new(),
             did: HashMap::new(),
             display_name: String::new(),
+            picture: None,
             prekeys: PrekeyStore::new(now),
             sessions: SessionStore::default(),
             group_keys: GroupKeyStore::default(),
             own_keys: HashMap::new(),
             contacts: HashMap::new(),
             groups: HashMap::new(),
+            joining: HashMap::new(),
             blocked: BTreeMap::new(),
             history: HashMap::new(),
             outbox: VecDeque::new(),
@@ -296,6 +229,7 @@ impl State {
             seen_set: HashSet::new(),
             next_req: 1,
             voice: VoiceSettings::default(),
+            push_to_talk: PushToTalk::default(),
             updates: true,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
@@ -349,6 +283,7 @@ impl State {
             device_names: self.device_names.clone(),
             people: self.people.clone(),
             display_name: self.display_name.clone(),
+            picture: self.picture.clone(),
             contacts: self.contacts.clone(),
             groups: self.groups.clone(),
             blocked: self.blocked.clone(),
@@ -368,6 +303,7 @@ impl State {
             device_names: c.device_names,
             people: c.people,
             display_name: c.display_name,
+            picture: c.picture,
             contacts: c.contacts,
             groups: c.groups,
             blocked: c.blocked,
@@ -416,6 +352,7 @@ impl State {
         match content {
             GroupLeave { .. } | SenderKey(_) | VoicePresence { .. } => false,
             GroupState(s) if self.groups.contains_key(&s.id) => false,
+            GroupState(s) if self.joining.contains_key(&s.id) => false,
             GroupState(_) => blocked || !self.trusts(from) && self.requests() >= REQUESTS_MAX,
             Message(_) | Profile { .. } => {
                 blocked || !self.contacts.contains_key(from) && self.requests() >= REQUESTS_MAX
@@ -1011,6 +948,8 @@ mod idb_store {
 mod tests {
     use super::*;
     use crate::api::AttachmentView;
+    use crate::content::GroupState;
+    use crate::group::GroupEdit;
 
     fn group(st: &mut State, name: &str) -> (GroupId, [u8; 32]) {
         let (id, secret) = (random::<16>(), random::<32>());
@@ -1021,15 +960,10 @@ mod tests {
     fn join(st: &mut State, name: &str, id: GroupId, secret: [u8; 32]) {
         let state = GroupState {
             id,
-            name: name.into(),
-            admin: [1; 32],
-            members: vec![[1; 32], [2; 32]],
-            channels: vec!["general".into()],
             secret,
-            lifetime: None,
-            version: 1,
+            ..GroupState::new(name.into(), [1; 32], vec![[1; 32], [2; 32]])
         };
-        st.groups.insert(id, Group::new(state, true));
+        st.groups.insert(id, Group::new(state, [1; 32], true));
     }
 
     fn group_envelope(g: GroupId, secret: &[u8; 32], body: &[u8]) -> (GroupMessage, Vec<u8>) {
@@ -1064,72 +998,23 @@ mod tests {
     }
 
     #[test]
-    fn only_newer_states_from_the_admin_are_taken() {
-        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
-        let (g, _) = group(&mut st, "g");
-        let gr = &st.groups[&g];
-        let admin = gr.state.admin;
-        let member = gr.state.members[1];
-        let next = |version, admin| GroupState {
-            version,
-            admin,
-            ..gr.state.clone()
-        };
-        assert!(gr.accepts(&admin, &next(2, admin)));
-        assert!(!gr.accepts(&admin, &next(1, admin)), "same version");
-        assert!(!gr.accepts(&admin, &next(0, admin)), "rollback");
-        assert!(
-            !gr.accepts(&member, &next(2, member)),
-            "a member naming itself admin"
-        );
-        assert!(!gr.accepts(&member, &next(1, member)));
-        assert!(
-            gr.accepts(&admin, &next(2, member)),
-            "the admin hands the role over"
-        );
-    }
-
-    #[test]
-    fn an_admin_who_leaves_hands_the_group_over() {
-        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
-        let (g, first) = group(&mut st, "g");
-        let gr = st.groups.get_mut(&g).unwrap();
-        let before = gr.state.clone();
-        assert!(!gr.hand_over(&[2; 32]), "a member just goes");
-        assert_eq!(gr.state, before);
-        assert!(gr.hand_over(&[1; 32]));
-        assert_eq!(
-            (gr.state.admin, &gr.state.members[..]),
-            ([2; 32], &[[2; 32]][..])
-        );
-        assert_eq!(gr.state.version, 2);
-        assert_ne!(gr.state.secret, first, "the one who left cannot read on");
-        // the last member leaves nobody to hand it to
-        assert!(!gr.hand_over(&[2; 32]));
-        assert!(gr.state.members.is_empty());
-    }
-
-    #[test]
     fn late_envelopes_open_with_the_secrets_a_group_had() {
         let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
         let (g, first) = group(&mut st, "g");
         let late = |secret: &[u8; 32]| group_envelope(g, secret, b"late");
         let gr = st.groups.get_mut(&g).unwrap();
         // a change that keeps the secret keeps no old one
-        let mut renamed = gr.state.clone();
-        renamed.name = "renamed".into();
-        gr.update(renamed);
+        assert!(gr.edit(&[1; 32], GroupEdit::Rename("renamed".into())));
         assert!(gr.old_secrets.is_empty());
-        gr.rotate_secret();
-        let second = gr.state.secret;
-        assert_ne!(second, first);
-        assert_eq!(gr.state.name, "renamed");
-        gr.rotate_secret();
-        let third = gr.state.secret;
-        assert_eq!(gr.old_secrets, [second, first]);
-        gr.rotate_secret();
-        assert_eq!(gr.old_secrets, [third, second]);
-        for secret in [third, second, st.groups[&g].state.secret] {
+        let mut rotate = |n: u8| {
+            let gr = st.groups.get_mut(&g).unwrap();
+            assert!(gr.edit(&[1; 32], GroupEdit::Add(vec![[n; 32]])));
+            assert!(gr.edit(&[1; 32], GroupEdit::Remove([n; 32])));
+            gr.state.secret
+        };
+        let [second, third, fourth] = [3, 4, 5].map(&mut rotate);
+        assert_eq!(st.groups[&g].old_secrets, [third, second]);
+        for secret in [fourth, third, second] {
             let (gm, sealed) = late(&secret);
             assert_eq!(st.open_group(&sealed), Some(gm));
         }
@@ -1454,6 +1339,7 @@ mod tests {
         let devices = other.own_devices.verify(&other.me).unwrap();
         st.people.insert(other.me, Person { devices });
         st.display_name = "Ada".into();
+        st.picture = Some(Arc::new(vec![1]));
         st.device_names.insert(other.me, "Laptop".into());
         st.blocked.insert(other.me, "Eve".into());
         group(&mut st, "a");

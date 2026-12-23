@@ -117,7 +117,9 @@ impl Bench {
             let s = &gr.state;
             assert_eq!(*id, s.id);
             assert!(s.members.contains(&me), "we are in our groups");
-            assert!(s.members.contains(&s.admin), "so is their admin");
+            assert!(s.active().next().is_some(), "someone runs them");
+            assert!(s.active().all(|a| s.members.contains(a)), "from inside");
+            assert!(gr.people.keys().all(|p| s.members.contains(p)));
             let once: BTreeSet<_> = s.members.iter().collect();
             assert_eq!(once.len(), s.members.len(), "each member once");
             assert!(s.members.len() <= MAX_RECIPIENTS);

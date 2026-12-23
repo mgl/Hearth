@@ -227,8 +227,11 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
         }
         Accept(conv) => (5, *conv),
         LeaveGroup(g) => (5, ConvId::Group(*g)),
+        // the group lets in all our devices, whichever asked
+        JoinGroup(invite) => (5, ConvId::Group(invite.group)),
         // of nobody: there is one name
         SetDisplayName(_) => (6, ConvId::Direct([0; 32])),
+        SetPicture(_) => (7, ConvId::Direct([0; 32])),
         _ => return None,
     })
 }
@@ -242,6 +245,7 @@ fn passed_on(c: &DirectContent) -> bool {
             | Change { .. }
             | Lifetime(_)
             | Profile { .. }
+            | Member { .. }
             | GroupState(_)
             | GroupLeave { .. }
     )
@@ -392,20 +396,17 @@ mod tests {
             .e
             .st
             .groups
-            .insert(g, Group::new(state.clone(), false));
+            .insert(g, Group::new(state.clone(), stranger, false));
         second.e.own(main.device(), now_millis(), Own::Group(state));
         assert!(second.e.st.groups[&g].accepted);
 
         // one that Bob runs, who has yet to say that we left
-        let (id, admin, version) = (random(), id, 1);
-        let state = GroupState {
-            id,
-            admin,
-            version,
-            ..second.e.st.groups[&g].state.clone()
-        };
+        let state = GroupState::new("Bobs".into(), id, vec![id, main.e.me()]);
+        let (bobs, id) = (id, state.id);
         for b in [&mut main, &mut second] {
-            b.e.st.groups.insert(id, Group::new(state.clone(), true));
+            b.e.st
+                .groups
+                .insert(id, Group::new(state.clone(), bobs, true));
         }
         main.e.command(Command::LeaveGroup(id));
         for (to, payload) in main.envelopes().await {
@@ -509,7 +510,45 @@ mod tests {
         carry(&mut [&mut bob, &mut main, &mut second]).await;
         assert!(main.e.st.groups.is_empty());
         let state = &bob.e.st.groups[&g].state;
-        assert_eq!((state.admin, state.members.len()), (bob.e.me(), 1));
+        assert_eq!(state.members, [bob.e.me()]);
+        assert_eq!(state.active().collect::<Vec<_>>(), [&bob.e.me()]);
+    }
+
+    #[tokio::test]
+    async fn a_link_to_a_group_lets_in_all_our_devices() {
+        let (mut bob, mut main, mut second) = three("link").await;
+        // whose groups we do not join unasked
+        for b in [&mut main, &mut second] {
+            b.e.st.contacts.clear();
+        }
+        let (name, members) = ("Club".into(), vec![]);
+        bob.e.command(Command::CreateGroup { name, members });
+        let group = *bob.e.st.groups.keys().next().unwrap();
+        bob.e.command(Command::SetGroupLink { group, on: true });
+        let invite = GroupInvite {
+            group,
+            link: bob.e.st.groups[&group].state.link.unwrap(),
+            name: "Club".into(),
+            admins: vec![bob.e.me()],
+            relay: None,
+        };
+        main.e.command(Command::JoinGroup(invite));
+        carry(&mut [&mut bob, &mut main, &mut second]).await;
+        for b in [&main, &second] {
+            assert!(b.e.st.groups[&group].accepted && b.e.st.joining.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn our_picture_is_that_of_all_our_devices() {
+        let (_, mut main, mut second) = three("picture").await;
+        let ours = crate::picture::tests::picture(7);
+        main.e.command(Command::SetPicture(Some(ours.clone())));
+        carry(&mut [&mut main, &mut second]).await;
+        assert_eq!(second.e.st.picture.as_deref(), Some(&ours));
+        second.e.command(Command::SetPicture(None));
+        carry(&mut [&mut main, &mut second]).await;
+        assert_eq!(main.e.st.picture, None);
     }
 
     #[tokio::test]

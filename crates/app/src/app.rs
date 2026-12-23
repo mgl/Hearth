@@ -6,8 +6,8 @@
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
     FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, SharedString, Stateful,
-    Subscription, SystemNotification, SystemNotificationAction, SystemNotificationResponse, Window,
-    actions, div, list, prelude::*, px,
+    Subscription, SystemNotification, SystemNotificationAction, SystemNotificationResponse, Task,
+    Window, actions, div, list, prelude::*, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{
@@ -33,10 +33,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 mod devices;
+mod faces;
 mod mention;
 mod messages;
 mod search;
+mod talk;
+use crate::hotkey::Hotkey;
+use faces::Faces;
 use messages::{Composing, Pasted};
+use talk::{Held, Talking, key_name};
 
 actions!(
     hearth,
@@ -210,6 +215,7 @@ enum Modal {
         relay: Entity<InputState>,
         /// Edited copy, applied on save.
         voice: VoiceSettings,
+        talk: PushToTalk,
         /// Notifications show the text of messages.
         preview: bool,
         updates: bool,
@@ -245,8 +251,8 @@ enum Modal {
 }
 
 enum ModalKind {
-    /// Filled in from an invite.
-    AddContact(Option<Invite>),
+    /// Filled in from a link, to a contact or to a group.
+    AddContact(Option<Link>),
     CreateGroup,
     AddMembers(GroupId),
     AddChannel(GroupId),
@@ -345,6 +351,14 @@ pub struct HearthApp {
     /// Our main device removed this one.
     removed: bool,
     voice: VoiceSettings,
+    push_to_talk: PushToTalk,
+    /// Whether its key is held.
+    talking: Talking,
+    /// Hears the key to hold while another app has the focus, in a call.
+    hotkey: Option<(String, Option<Hotkey>, Task<()>)>,
+    /// Set while its key is being chosen.
+    choosing_key: Option<Subscription>,
+    faces: Faces,
     /// Look for updates (desktop).
     pub(crate) updates: bool,
     devices: DeviceChoice,
@@ -453,7 +467,7 @@ fn avatar(name: &str, size: f32) -> Avatar {
 }
 
 /// Avatar with a ring that lights up while the person is speaking.
-fn voice_avatar(name: &str, size: f32, speaking: bool, p: Pal) -> Div {
+fn voice_ring(avatar: Avatar, speaking: bool, p: Pal) -> Div {
     div()
         .flex_none()
         .rounded_full()
@@ -463,7 +477,7 @@ fn voice_avatar(name: &str, size: f32, speaking: bool, p: Pal) -> Div {
         } else {
             gpui::transparent_black()
         })
-        .child(avatar(name, size))
+        .child(avatar)
 }
 
 fn count_pill(n: u32, p: Pal) -> Div {
@@ -642,6 +656,9 @@ impl HearthApp {
         .detach();
         let active = cx.observe_window_activation(window, |this, window, cx| {
             this.mark_read(window, cx);
+            if !window.is_window_active() {
+                this.talk(Held::Here, false); // its release would go unseen
+            }
         });
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
         list.set_follow_mode(FollowMode::Tail);
@@ -659,6 +676,11 @@ impl HearthApp {
             linking: LinkStep::Idle,
             removed: false,
             voice: VoiceSettings::default(),
+            push_to_talk: PushToTalk::default(),
+            talking: Talking::default(),
+            hotkey: None,
+            choosing_key: None,
+            faces: Faces::default(),
             updates: true,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
@@ -863,15 +885,19 @@ impl HearthApp {
         }
     }
 
-    /// Have the user choose a backup, then ask for its passphrase.
-    fn pick_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Have the user choose a file, and read it. In the browser, call this in
+    /// a click handler.
+    fn pick_file(
+        #[cfg_attr(target_arch = "wasm32", allow(unused))] prompt: &'static str,
+        #[cfg_attr(target_arch = "wasm32", allow(unused))] cx: &mut Context<Self>,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, String>> + use<> {
         #[cfg(not(target_arch = "wasm32"))]
-        let picked = {
+        {
             let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
                 directories: false,
                 multiple: false,
-                prompt: Some("Restore".into()),
+                prompt: Some(prompt.into()),
             });
             async move {
                 match rx.await {
@@ -882,12 +908,17 @@ impl HearthApp {
                     _ => Ok(None),
                 }
             }
-        };
+        }
         #[cfg(target_arch = "wasm32")]
-        let picked = {
+        {
             let picked = crate::web::pick_files();
             async move { Ok::<_, String>(picked.await?.pop().map(|(_, data)| data)) }
-        };
+        }
+    }
+
+    /// Have the user choose a backup, then ask for its passphrase.
+    fn pick_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = Self::pick_file("Restore", cx);
         cx.spawn_in(window, async move |this, cx| {
             let picked = picked.await;
             let _ = this.update_in(cx, |this, window, cx| match picked {
@@ -999,6 +1030,10 @@ impl HearthApp {
                     self.select(Some(conv), channel, window, cx);
                 }
                 self.voice = s.voice;
+                self.push_to_talk = s.push_to_talk;
+                self.faces.set_me(s.picture);
+                self.contacts.values().for_each(|c| self.faces.contact(c));
+                self.groups.values().for_each(|g| self.faces.group(g));
                 self.devices = s.devices;
                 self.alerts = s.alerts;
                 self.volumes = s.volumes.into_iter().collect();
@@ -1015,7 +1050,13 @@ impl HearthApp {
                 tracing::debug!("ui: ready");
             }
             Event::Connection(c) => self.conn = c,
-            Event::Profile { display_name } => self.display_name = display_name,
+            Event::Profile {
+                display_name,
+                picture,
+            } => {
+                self.display_name = display_name;
+                self.faces.set_me(picture);
+            }
             Event::Relay(r) => self.relay = Some(r),
             Event::Passphrase(on) => {
                 self.passphrase = on;
@@ -1055,6 +1096,7 @@ impl HearthApp {
                     .contacts
                     .get(&c.id)
                     .is_none_or(|old| old.name != c.name || old.accepted != c.accepted);
+                self.faces.contact(&c);
                 self.contacts.insert(c.id, c);
                 if current && changed {
                     // refresh the composer: shown once they are accepted,
@@ -1080,6 +1122,7 @@ impl HearthApp {
                 }
                 let id = g.id;
                 let taken = g.accepted && self.is_request(ConvId::Group(id));
+                self.faces.group(&g);
                 self.groups.insert(id, g);
                 if taken && self.current == Some(ConvId::Group(id)) {
                     let channel = self.channel.clone();
@@ -1139,6 +1182,7 @@ impl HearthApp {
                 if c.is_none() {
                     self.levels.clear();
                     self.quality = None;
+                    self.talk(Held::Here, false);
                 }
                 if let Some(err) = c.as_ref().and_then(|cv| cv.audio_error.as_ref())
                     && self
@@ -1152,9 +1196,14 @@ impl HearthApp {
                     );
                 }
                 self.call = c;
+                self.listen_to_talk_key(cx);
             }
             Event::Levels(l) => self.levels.extend(l),
             Event::VoiceSettings(v) => self.voice = v,
+            Event::PushToTalk(t) => {
+                self.push_to_talk = t;
+                self.listen_to_talk_key(cx);
+            }
             Event::DeviceChoice(d) => self.devices = d,
             Event::AudioDevices { inputs, outputs } => {
                 let lists = Some((inputs.clone(), outputs.clone()));
@@ -1474,7 +1523,16 @@ impl HearthApp {
             .map(|c| &c.name)
             .or_else(|| self.blocked.get(id))
             .cloned()
+            .or_else(|| self.name_in_groups(id))
             .unwrap_or_else(|| short(id))
+    }
+
+    /// What someone we do not know calls themselves in a group, with a doubt:
+    /// they could take the name of anyone.
+    fn name_in_groups(&self, id: &IdentityKey) -> Option<String> {
+        let mut people = self.groups.values().flat_map(|g| &g.people);
+        let (_, who) = people.find(|(p, who)| p == id && !who.name.is_empty())?;
+        Some(format!("{} (?)", who.name))
     }
 
     /// Whether a stranger waits there for an answer.
@@ -1558,23 +1616,37 @@ impl HearthApp {
         cx.notify();
     }
 
-    /// Copies the link a friend pastes to add us and, if they have no relay
-    /// yet, to join ours. The browser leaves its pins out: they are the
+    /// Our relay, for a link. The browser leaves its pins out: they are the
     /// short-lived certificate hashes of the page, not the relay's own.
+    fn shared_relay(&self) -> Option<Relay> {
+        let mut relay = self.relay.clone()?;
+        if cfg!(target_arch = "wasm32") {
+            relay.pins.clear();
+        }
+        Some(relay)
+    }
+
+    /// The link a friend pastes to add us and, if they have no relay yet, to
+    /// join ours.
     fn invite_link(&self) -> String {
         Invite {
             id: self.me,
             name: self.display_name.clone(),
-            relay: self.relay.clone().map(|r| Relay {
-                pins: if cfg!(target_arch = "wasm32") {
-                    Vec::new()
-                } else {
-                    r.pins
-                },
-                ..r
-            }),
+            relay: self.shared_relay(),
         }
         .link()
+    }
+
+    /// The link to a group of ours, if it has one.
+    fn group_link(&self, group: &GroupView) -> Option<String> {
+        let invite = GroupInvite {
+            group: group.id,
+            link: group.link?,
+            name: group.name.clone(),
+            admins: group.admins.clone(),
+            relay: self.shared_relay(),
+        };
+        Some(invite.link())
     }
 
     fn copy_invite(&self, window: &mut Window, cx: &mut App) {
@@ -1605,9 +1677,15 @@ impl HearthApp {
 
     fn open_modal(&mut self, kind: ModalKind, window: &mut Window, cx: &mut Context<Self>) {
         window.close_all_dialogs(cx);
+        self.choosing_key = None;
+        self.talk(Held::Here, false); // the dialog takes the keys
         let (modal, focus) = match kind {
             ModalKind::AddContact(invite) => {
-                let (link, name) = invite.map(|i| (i.link(), i.name)).unzip();
+                let (link, name) = match invite {
+                    Some(Link::Contact(i)) => (Some(i.link()), Some(i.name)),
+                    Some(Link::Group(i)) => (Some(i.link()), None),
+                    None => (None, None),
+                };
                 let id = Self::text_input("hearth://add/… or 7Hq3…", link, window, cx);
                 let name = Self::text_input("Display name", name, window, cx);
                 (
@@ -1712,6 +1790,7 @@ impl HearthApp {
                         name: name.clone(),
                         relay,
                         voice: self.voice,
+                        talk: self.push_to_talk.clone(),
                         preview: self.alerts.preview,
                         updates: self.updates,
                         mic,
@@ -1799,6 +1878,7 @@ impl HearthApp {
             self.stop_linking();
         }
         self.modal = None;
+        self.choosing_key = None;
         window.close_dialog(cx);
         cx.notify();
     }
@@ -1809,12 +1889,23 @@ impl HearthApp {
             return true;
         };
         let close = match modal {
-            Modal::AddContact { id, name, error } => match Invite::parse(&id.read(cx).value()) {
-                Some(inv) if inv.id == self.me => {
+            Modal::AddContact { id, name, error } => match Link::parse(&id.read(cx).value()) {
+                Some(Link::Group(invite)) => {
+                    let conv = ConvId::Group(invite.group);
+                    let known = self.groups.get(&invite.group);
+                    let channel = known.and_then(|g| g.channels.first().cloned());
+                    self.client.send(Command::JoinGroup(invite));
+                    self.modal = None;
+                    if channel.is_some() {
+                        self.select(Some(conv), channel, window, cx);
+                    }
+                    true
+                }
+                Some(Link::Contact(inv)) if inv.id == self.me => {
                     *error = Some("That is your own ID.".into());
                     false
                 }
-                Some(mut inv) => {
+                Some(Link::Contact(mut inv)) => {
                     let n = name.read(cx).value().trim().to_string();
                     if !n.is_empty() {
                         inv.name = n;
@@ -1903,6 +1994,7 @@ impl HearthApp {
                 name,
                 relay,
                 voice,
+                talk,
                 preview,
                 updates,
                 mic,
@@ -1917,14 +2009,19 @@ impl HearthApp {
                         self.client.send(Command::SetDisplayName(n));
                     }
                     let addr = self.relay.as_ref().map(|r| r.addr.as_str());
-                    match Invite::parse(&r) {
-                        // a friend's invite: their relay, and them
-                        Some(inv @ Invite { relay: Some(_), .. }) => {
-                            let theirs = inv.relay.as_ref().expect("matched");
+                    let link = Link::parse(&r);
+                    let theirs = match &link {
+                        Some(Link::Contact(i)) => i.relay.clone(),
+                        Some(Link::Group(i)) => i.relay.clone(),
+                        None => None,
+                    };
+                    match (link, theirs) {
+                        // a friend's invite: their relay, and them or their group
+                        (Some(link), Some(theirs)) => {
                             if addr != Some(&theirs.addr) {
                                 self.client.send(Command::SetRelay(theirs.to_string()));
                             }
-                            self.client.send(Command::AcceptInvite(inv));
+                            self.client.send(link.open());
                         }
                         _ if !r.is_empty() && addr != Some(&r) => {
                             self.client.send(Command::SetRelay(r))
@@ -1933,6 +2030,9 @@ impl HearthApp {
                     }
                     if *voice != self.voice {
                         self.client.send(Command::SetVoiceSettings(*voice));
+                    }
+                    if *talk != self.push_to_talk {
+                        self.client.send(Command::SetPushToTalk(talk.clone()));
                     }
                     if *preview != self.alerts.preview {
                         self.client.send(Command::SetAlerts(AlertSettings {
@@ -2001,6 +2101,7 @@ impl HearthApp {
         if close {
             tracing::debug!("ui: dialog done");
             self.modal = None;
+            self.choosing_key = None;
             // The dialog gives the focus back only once it has faded out:
             // until then, nothing would take the shortcuts.
             if !self.focus.contains_focused(window, cx) {
@@ -2109,13 +2210,14 @@ impl HearthApp {
             Modal::AddContact { id, name, error } => {
                 let (id, name, error) = (id.clone(), name.clone(), error.clone());
                 dialog
-                    .title("Add contact")
+                    .title("Add a contact or join a group")
                     .child(
                         v_flex()
                             .gap_4()
                             .child(
                                 div().text_sm().text_color(p.muted_fg).child(
-                                    "Paste the invite link or the ID your contact sent you.",
+                                    "Paste the link or the ID your contact sent you. A link to a \
+                                     group asks its administrators to let you in.",
                                 ),
                             )
                             .child(field("Invite link or ID", Input::new(&id), p))
@@ -2176,15 +2278,17 @@ impl HearthApp {
                 name,
                 relay,
                 voice,
+                talk,
                 preview,
                 updates,
                 mic,
                 speakers,
             } => {
-                let (name, relay, voice, preview, updates, mic, speakers) = (
+                let (name, relay, voice, talk, preview, updates, mic, speakers) = (
                     name.clone(),
                     relay.clone(),
                     *voice,
+                    talk.clone(),
                     *preview,
                     *updates,
                     mic.clone(),
@@ -2199,6 +2303,12 @@ impl HearthApp {
                                 v_flex()
                                     .gap_4()
                                     .child(section_title("Profile", p))
+                                    .child(
+                                        h_flex()
+                                            .gap_3()
+                                            .child(self.face(&self.me, 48.))
+                                            .child(self.picture_buttons(None, cx)),
+                                    )
                                     .child(field("Display name", Input::new(&name), p))
                                     // the browser uses the relay of the page it was served from
                                     .when(cfg!(not(target_arch = "wasm32")), |d| {
@@ -2330,6 +2440,7 @@ impl HearthApp {
                                         p,
                                         cx,
                                     ))
+                                    .child(self.talk_setting(&talk, p, cx))
                                     .child(
                                         div()
                                             .text_xs()
@@ -2552,7 +2663,7 @@ impl HearthApp {
                     .title(
                         h_flex()
                             .gap_3()
-                            .child(avatar(&name, 32.))
+                            .child(self.face(&id, 32.))
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone())),
                     )
                     .child(
@@ -2625,7 +2736,8 @@ impl HearthApp {
                 let Some(group) = self.groups.get(&g).cloned() else {
                     return dialog.title("Group");
                 };
-                let is_admin = group.admin == self.me;
+                let is_admin = group.admins.contains(&self.me);
+                let link = self.group_link(&group);
                 let clear = self.clear_button(ConvId::Group(g), cx);
                 let mut footer = self.footer(None, cx).child(clear);
                 if is_admin {
@@ -2660,10 +2772,19 @@ impl HearthApp {
                         })),
                 );
                 dialog
-                    .title(group.name.clone())
+                    .title(
+                        h_flex()
+                            .gap_3()
+                            .child(self.group_face(&g, 32., p))
+                            .child(div().min_w_0().truncate().child(group.name.clone())),
+                    )
                     .child(
                         v_flex()
                             .gap_2()
+                            .when(is_admin, |d| d.child(self.picture_buttons(Some(g), cx)))
+                            .when(is_admin || link.is_some(), |d| {
+                                d.child(self.link_field(g, link, is_admin, p, cx))
+                            })
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -2743,7 +2864,7 @@ impl HearthApp {
                                         h_flex()
                                             .gap_3()
                                             .py_1()
-                                            .child(avatar(&name, 28.))
+                                            .child(self.face(&m, 28.))
                                             .child(
                                                 div()
                                                     .flex_1()
@@ -2752,7 +2873,7 @@ impl HearthApp {
                                                     .text_sm()
                                                     .child(name),
                                             )
-                                            .when(m == group.admin, |d| {
+                                            .when(group.admins.contains(&m), |d| {
                                                 d.child(
                                                     div()
                                                         .text_xs()
@@ -2789,19 +2910,25 @@ impl HearthApp {
                                                         )),
                                                 )
                                             })
-                                            .when(is_admin && m != self.me, |d| {
+                                            .when(overrules(&group.admins, &self.me, &m), |d| {
+                                                let admin = !group.admins.contains(&m);
                                                 d.child(
                                                     Button::new(("promote", i))
                                                         .icon(I::Crown)
-                                                        .ghost()
+                                                        .map(|b| if admin { b.ghost() } else { b.primary() })
                                                         .small()
-                                                        .tooltip("Make admin")
+                                                        .tooltip(if admin {
+                                                            "Make admin"
+                                                        } else {
+                                                            "No longer admin"
+                                                        })
                                                         .on_click(cx.listener(
                                                             move |this, _: &ClickEvent, _, _| {
                                                                 this.client.send(
-                                                                    Command::TransferGroupAdmin {
+                                                                    Command::SetGroupAdmin {
                                                                         group: g,
                                                                         member: m,
+                                                                        admin,
                                                                     },
                                                                 )
                                                             },
@@ -2831,6 +2958,54 @@ impl HearthApp {
                     .footer(footer)
             }
         }
+    }
+
+    /// The invite link of a group: anyone in it may pass it on, its
+    /// administrators make it, change it or take it back.
+    fn link_field(
+        &self,
+        g: GroupId,
+        link: Option<String>,
+        is_admin: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let set = |b: Button, on: bool| {
+            b.outline()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
+                    this.client.send(Command::SetGroupLink { group: g, on })
+                }))
+        };
+        let Some(link) = link else {
+            let make = Button::new("link-make")
+                .label("Create a link")
+                .icon(I::Link);
+            return field("Invite link", h_flex().child(set(make.small(), true)), p);
+        };
+        let copied = link.clone();
+        let row = h_flex()
+            .gap_2()
+            .child(mono_box(link, p).flex_1().min_w_0().truncate())
+            .child(
+                Button::new("link-copy")
+                    .icon(I::Copy)
+                    .outline()
+                    .tooltip("Copy the link")
+                    .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        window.push_notification(Notification::success("Link copied."), cx);
+                    })),
+            )
+            .when(is_admin, |d| {
+                let new = Button::new("link-new").icon(I::RefreshCw);
+                let off = Button::new("link-off").icon(I::Trash);
+                d.child(set(new.tooltip("New link: this one stops working"), true))
+                    .child(set(off.tooltip("Remove the link"), false))
+            });
+        let help = "Whoever has this link can join, once an admin is online. Removing someone \
+                    from the group changes it.";
+        let help = div().text_xs().text_color(p.muted_fg).child(help);
+        field("Invite link", v_flex().gap_1().child(row).child(help), p)
     }
 
     fn contact_picker(
@@ -2882,7 +3057,7 @@ impl HearthApp {
                                 cx.notify();
                             })),
                     )
-                    .child(avatar(&c.name, 24.))
+                    .child(self.face(&id, 24.))
                     .child(div().text_sm().child(c.name.clone()))
             }))
     }
@@ -2956,8 +3131,8 @@ impl HearthApp {
                     p,
                 )
                 .child(match conv {
-                    ConvId::Direct(_) => avatar(&name, 22.).into_any_element(),
-                    ConvId::Group(_) => icon(I::Users, 18., p.muted_fg).into_any_element(),
+                    ConvId::Direct(id) => self.face(&id, 22.).into_any_element(),
+                    ConvId::Group(g) => self.group_face(&g, 22., p),
                 })
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 .when(unread > 0, |d| d.child(count_pill(unread, p)))
@@ -2980,12 +3155,12 @@ impl HearthApp {
                 Command::RemoveContact(id),
             ),
             ConvId::Group(g) => {
-                let admin = self.groups.get(&g).map_or([0; 32], |g| g.admin);
+                let by = self.groups.get(&g).map_or([0; 32], |g| g.by);
                 (
-                    admin,
+                    by,
                     format!(
                         "{}, who is not one of your contacts, invites you to this group.",
-                        self.name_of(&admin)
+                        self.name_of(&by)
                     ),
                     Command::LeaveGroup(g),
                 )
@@ -3072,7 +3247,7 @@ impl HearthApp {
                     selected,
                     p,
                 )
-                .child(avatar(&c.name, 22.))
+                .child(self.face(&id, 22.))
                 .child(
                     div()
                         .flex_1()
@@ -3164,6 +3339,9 @@ impl HearthApp {
                         14.,
                         p.muted_fg,
                     ))
+                    .when(group.picture.is_some(), |d| {
+                        d.child(self.group_face(&g, 20., p))
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -3249,7 +3427,7 @@ impl HearthApp {
                                 .h(px(26.))
                                 .text_xs()
                                 .text_color(if speaking { p.side_fg } else { p.muted_fg })
-                                .child(voice_avatar(&name, 18., speaking, p))
+                                .child(self.voice_face(m, 18., speaking, p))
                                 .child(div().truncate().child(name))
                         })),
                 )
@@ -3333,6 +3511,22 @@ impl HearthApp {
                     ),
                 )
             })
+            .when(self.push_to_talk.on, |d| {
+                let key = key_name(&self.push_to_talk.key);
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(if self.talking.any() {
+                            p.success
+                        } else {
+                            p.muted_fg
+                        })
+                        .child(match self.talking.any() {
+                            true => "You are heard".to_string(),
+                            false => format!("Hold {key} to talk"),
+                        }),
+                )
+            })
             .child(
                 h_flex()
                     .gap_1()
@@ -3398,7 +3592,7 @@ impl HearthApp {
         let percent = self.volumes.get(&id).copied().unwrap_or(100);
         let slider = self.volume.as_ref().filter(|(of, _)| *of == id);
         let slider = slider.map(|(_, s)| s.clone());
-        let avatar = voice_avatar(&name, 24., self.level_of(&id) > SPEAKING, p);
+        let avatar = self.voice_face(&id, 24., self.level_of(&id) > SPEAKING, p);
         Popover::new(format!("volume-{}", hex(&id)))
             .anchor(gpui::Anchor::BottomLeft)
             .open(slider.is_some())
@@ -3487,7 +3681,7 @@ impl HearthApp {
             .child(
                 div()
                     .relative()
-                    .child(voice_avatar(&name, 30., speaking, p))
+                    .child(self.voice_face(&self.me, 30., speaking, p))
                     .child(
                         dot(color, 10.)
                             .absolute()
@@ -3862,7 +4056,7 @@ impl HearthApp {
                 let name = self.name_of(&peer);
                 h_flex()
                     .gap_3()
-                    .child(avatar(&name, 28.))
+                    .child(self.face(&peer, 28.))
                     .child(
                         v_flex()
                             .flex_1()
@@ -4194,7 +4388,7 @@ impl HearthApp {
                         .border_1()
                         .border_color(p.border)
                         .shadow_lg()
-                        .child(voice_avatar(&name, 36., true, p))
+                        .child(self.voice_face(&from, 36., true, p))
                         .child(
                             v_flex()
                                 .flex_1()
@@ -4245,6 +4439,8 @@ impl Render for HearthApp {
         messages::with_emojis(h_flex())
             .key_context("HearthApp")
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|this, e, _, cx| this.talk_key_down(e, cx)))
+            .capture_key_up(cx.listener(|this, e, _, cx| this.talk_key_up(e, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
                 this.open_modal(ModalKind::Settings, window, cx)
             }))
@@ -4289,6 +4485,13 @@ impl Render for HearthApp {
             .child(self.render_main(p, window, cx))
             .children(incoming)
     }
+}
+
+/// Whether `me` may change what `id` is in a group with these
+/// administrators: not themselves, nor those named before them.
+fn overrules(admins: &[IdentityKey], me: &IdentityKey, id: &IdentityKey) -> bool {
+    let rank = |id| admins.iter().position(|a| a == id);
+    me != id && rank(me).is_some_and(|mine| rank(id).is_none_or(|r| r > mine))
 }
 
 /// Tooltip of the call quality indicator.

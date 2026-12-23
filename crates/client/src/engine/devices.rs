@@ -56,7 +56,7 @@ impl Engine {
         }
         let first = !self.st.people.contains_key(&person);
         if first {
-            let p = Person { devices };
+            let p = crate::store::Person { devices };
             self.st.people.insert(person, p);
         } else {
             let known = self.st.people.get_mut(&person).unwrap();
@@ -123,12 +123,9 @@ impl Engine {
                 self.st.group_keys.remove_member(&g, d);
             }
             self.st.own_keys.remove(&g);
-            let gr = self.st.groups.get_mut(&g).unwrap();
-            if gr.state.admin == me {
-                gr.state.version += 1;
-                gr.rotate_secret();
-                self.broadcast_group(&g);
-                self.follow_group_call(g);
+            let state = &self.st.groups[&g].state;
+            if state.rank(&me).is_some() {
+                self.edit_group(g, GroupEdit::Rekey(state.secret));
             }
         }
     }
@@ -574,9 +571,11 @@ pub(super) mod tests {
         let [ours, theirs, others] = groups[..] else {
             unreachable!()
         };
-        b.e.st.groups.get_mut(&theirs).unwrap().state.admin = person;
+        let gr = b.e.st.groups.get_mut(&theirs).unwrap();
+        gr.state.admins[0].id = person;
         let secret = |b: &Bench, g| b.e.st.groups[&g].state.secret;
-        let version = |b: &Bench, g| b.e.st.groups[&g].state.version;
+        let me = b.e.me();
+        let changes = |b: &Bench, g| b.e.st.groups[&g].state.changes_of(&me);
         for g in [ours, theirs, others] {
             b.writes(ConvId::Group(g), "hello");
             for d in [kept, gone] {
@@ -592,7 +591,7 @@ pub(super) mod tests {
         assert_eq!(b.waits_for(&gone), 0);
         assert!(b.waits_for(&kept) > 0);
         assert_ne!(secret(&b, ours), secrets[0]);
-        assert_eq!(version(&b, ours), 2);
+        assert_eq!(changes(&b, ours), 2);
         assert_eq!(secret(&b, theirs), secrets[1], "up to its admin");
         assert_eq!(secret(&b, others), secrets[2]);
         for (g, there) in [(ours, false), (theirs, false), (others, true)] {
@@ -604,7 +603,7 @@ pub(super) mod tests {
         b.writes(ConvId::Group(ours), "again");
         b.has_devices(person, 3, &[kept, gone]);
         assert!(b.e.st.own_keys.contains_key(&ours));
-        assert_eq!(version(&b, ours), 2);
+        assert_eq!(changes(&b, ours), 2);
     }
 
     #[tokio::test]

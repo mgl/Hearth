@@ -31,12 +31,9 @@ impl Engine {
         self.dirty = true;
         // they may have changed since
         self.check_devices = true;
-        let me = self.me();
         for g in self.st.groups.values_mut() {
-            if g.state.admin == me {
-                // our next change comes after those of the lost profile
-                g.state.version = g.state.version.max(now_millis());
-            }
+            // our next change comes after those of the lost profile
+            g.made = g.made.max(now_millis());
         }
         for p in self.known_people() {
             self.send_direct(p, DirectContent::Restored, None);
@@ -71,7 +68,8 @@ impl Engine {
                 }
             }
             let group = g.state.id;
-            if g.state.admin == me {
+            self.tell_member(from, group, false);
+            if g.state.rank(&me).is_some() {
                 self.send_direct(from, DirectContent::GroupState(g.state), None);
             }
             let call = self.call.as_ref();
@@ -114,14 +112,14 @@ mod tests {
             groups.find(|g| g.state.name == name).unwrap().state.id
         };
         let (ours, theirs) = (id("ours"), id("theirs"));
-        b.e.st.groups.get_mut(&theirs).unwrap().state.admin = peer;
+        b.e.st.groups.get_mut(&theirs).unwrap().state.admins[0].id = peer;
         (b, ours, theirs)
     }
 
     #[tokio::test]
     async fn a_restored_profile_tells_those_it_knows_once() {
         let (peer, friend, stranger) = (random(), random(), random());
-        let (mut b, ours, theirs) = bench("restored", peer);
+        let (mut b, ours, _) = bench("restored", peer);
         b.e.ensure_contact(friend, true);
         b.e.ensure_contact(stranger, false);
         waiting(&mut b, peer);
@@ -136,9 +134,11 @@ mod tests {
             assert!(matches!(waiting(&mut b, p)[..], [DirectContent::Restored]));
         }
         assert!(b.e.st.pending_plain.is_empty(), "nor a stranger, nor us");
-        let version = |g: &GroupId| b.e.st.groups[g].state.version;
-        assert!(version(&ours) >= before);
-        assert_eq!(version(&theirs), 1);
+        let changes = |b: &Bench| b.e.st.groups[&ours].state.changes_of(&b.e.me());
+        assert_eq!(changes(&b), 1, "nothing changed yet");
+        let (group, name) = (ours, "new".into());
+        b.e.command(Command::RenameGroup { group, name });
+        assert!(changes(&b) > before);
     }
 
     #[tokio::test]
@@ -175,17 +175,19 @@ mod tests {
                     format!("in voice: {} {joined}", *group == theirs)
                 }
                 DirectContent::Lifetime(secs) => format!("{secs:?}"),
-                DirectContent::Profile { name } => name.clone(),
+                DirectContent::Profile { name, .. } => name.clone(),
+                DirectContent::Member { name, hello, .. } => format!("{name} {hello}"),
                 other => panic!("{other:?}"),
             })
             .collect();
         // groups come in any order
-        assert_eq!(told.len(), 4);
+        assert_eq!(told.len(), 6);
         for what in [
             "state of ours",
             "in voice: true true",
             "Some(3600)",
             "Alice",
+            "Alice false",
         ] {
             assert!(told.iter().any(|t| t == what), "{what} in {told:?}");
         }

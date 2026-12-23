@@ -1,0 +1,530 @@
+//! A group as this device knows it, and how its administrators change it.
+//!
+//! Each change makes a whole new state, sent to every member. Which of two
+//! states replaces the other is [`GroupState::follows`]'s to say.
+
+use crate::content::GroupState;
+use hearth_crypto::prims::random;
+use hearth_proto::{IdentityKey, MAX_RECIPIENTS};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// Channels of a group, at most.
+pub const MAX_CHANNELS: usize = 50;
+/// Secrets of a group kept after it changes ([`Group::old_secrets`]).
+pub const OLD_SECRETS: usize = 2;
+/// Our last changes, kept to make them again ([`Group::redo`]).
+const OURS_MAX: usize = 64;
+/// States kept until the one they were made from ([`Group::early`]).
+const EARLY_MAX: usize = 16;
+
+/// What a member says of themselves.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    pub name: String,
+    pub picture: Option<Arc<Vec<u8>>>,
+}
+
+/// What an administrator does to a group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupEdit {
+    Rename(String),
+    Picture(Option<Arc<Vec<u8>>>),
+    Lifetime(Option<u32>),
+    Add(Vec<IdentityKey>),
+    Remove(IdentityKey),
+    /// Someone left on their own: the others get a new secret.
+    Left(IdentityKey),
+    /// A member took one of their devices off, which knows this secret.
+    Rekey([u8; 32]),
+    Admin {
+        member: IdentityKey,
+        on: bool,
+    },
+    AddChannel(String),
+    RemoveChannel(String),
+    Link(Option<[u8; 16]>),
+}
+
+impl GroupEdit {
+    /// Do it as `by`, an administrator. Whether that changed anything.
+    fn apply(&self, by: &IdentityKey, s: &mut GroupState) -> bool {
+        fn set<T: PartialEq>(old: &mut T, new: T) -> bool {
+            let changed = *old != new;
+            *old = new;
+            changed
+        }
+        match self {
+            Self::Rename(name) => !name.is_empty() && set(&mut s.name, name.clone()),
+            Self::Picture(p) => set(&mut s.picture, p.clone()),
+            Self::Lifetime(secs) => set(&mut s.lifetime, *secs),
+            Self::Link(link) => set(&mut s.link, *link),
+            Self::Add(members) => {
+                let before = s.members.len();
+                for m in members {
+                    if !s.members.contains(m) && s.members.len() < MAX_RECIPIENTS {
+                        s.members.push(*m);
+                    }
+                }
+                s.members.len() > before
+            }
+            Self::Remove(m) => {
+                if !s.members.contains(m) || !s.overrules(by, m) {
+                    return false;
+                }
+                s.members.retain(|x| x != m);
+                s.set_admin(*m, false);
+                s.secret = random();
+                // the one they may have had lets them in no more
+                s.link = s.link.map(|_| random());
+                true
+            }
+            Self::Left(m) => {
+                let left = s.depart(m);
+                if left {
+                    s.secret = random();
+                }
+                left
+            }
+            Self::Rekey(old) => {
+                // unless another administrator did
+                let known = s.secret == *old;
+                if known {
+                    s.secret = random();
+                    s.link = s.link.map(|_| random());
+                }
+                known
+            }
+            Self::Admin { member, on } => {
+                // an administrator may step down, not the last one
+                let may = match member == by {
+                    true => !on && s.active().count() > 1,
+                    false => s.overrules(by, member) && s.members.contains(member),
+                };
+                may && s.set_admin(*member, *on)
+            }
+            Self::AddChannel(name) => {
+                let new = !name.is_empty()
+                    && !s.channels.contains(name)
+                    && s.channels.len() < MAX_CHANNELS;
+                if new {
+                    s.channels.push(name.clone());
+                }
+                new
+            }
+            Self::RemoveChannel(name) => {
+                let before = s.channels.len();
+                if before > 1 {
+                    s.channels.retain(|c| c != name);
+                }
+                s.channels.len() < before
+            }
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Group {
+    pub state: GroupState,
+    /// False for a stranger's invitation until the user takes it.
+    pub accepted: bool,
+    /// Who told us of it.
+    pub by: IdentityKey,
+    pub unread: u32,
+    pub muted: bool,
+    pub pinned: bool,
+    /// The secrets the group had before its last changes, newest first: they
+    /// still open envelopes sealed by members who had not heard of a change.
+    pub old_secrets: Vec<[u8; 32]>,
+    /// What its members say of themselves.
+    pub people: BTreeMap<IdentityKey, Person>,
+    /// The number of our last change.
+    pub made: u64,
+    /// Our last changes and their numbers, until a state has them.
+    ours: Vec<(u64, GroupEdit)>,
+    /// States of administrators we have not heard of yet, one of each.
+    early: Vec<(IdentityKey, GroupState)>,
+}
+
+impl Group {
+    pub fn new(state: GroupState, by: IdentityKey, accepted: bool) -> Self {
+        Self {
+            state,
+            accepted,
+            by,
+            unread: 0,
+            muted: false,
+            pinned: false,
+            old_secrets: Vec::new(),
+            people: BTreeMap::new(),
+            made: 0,
+            ours: Vec::new(),
+            early: Vec::new(),
+        }
+    }
+
+    /// Change the group, as `me`. Whether it is changed: not if `me` is not
+    /// an administrator, or if there is nothing to change.
+    pub fn edit(&mut self, me: &IdentityKey, edit: GroupEdit) -> bool {
+        let mut state = self.state.clone();
+        if state.rank(me).is_none() || !edit.apply(me, &mut state) {
+            return false;
+        }
+        let n = self.made.max(state.changes_of(me)) + 1;
+        if let Some(a) = state.admins.iter_mut().find(|a| a.id == *me) {
+            a.changes = n;
+        }
+        self.made = n;
+        self.ours.push((n, edit));
+        if self.ours.len() > OURS_MAX {
+            self.ours.remove(0);
+        }
+        self.update(state);
+        true
+    }
+
+    /// A state that `from` sent. Whether it replaced ours; one that comes
+    /// before the change that lets `from` make it waits for that change.
+    pub fn receive(&mut self, me: &IdentityKey, from: IdentityKey, state: GroupState) -> bool {
+        if !self.take(me, from, state) {
+            return false;
+        }
+        loop {
+            let now = &self.state;
+            self.early.retain(|(_, s)| s.follows(now));
+            let ready = |(from, s): &(IdentityKey, GroupState)| s.respects(now, from);
+            let Some(i) = self.early.iter().position(ready) else {
+                return true;
+            };
+            let (from, state) = self.early.remove(i);
+            self.take(me, from, state);
+        }
+    }
+
+    fn take(&mut self, me: &IdentityKey, from: IdentityKey, state: GroupState) -> bool {
+        if !state.follows(&self.state) {
+            return false;
+        }
+        if !state.respects(&self.state, &from) {
+            self.early.retain(|(f, _)| *f != from);
+            if self.early.len() == EARLY_MAX {
+                self.early.remove(0);
+            }
+            self.early.push((from, state));
+            return false;
+        }
+        let known = state.changes_of(me);
+        // another device of ours made its own change of this number
+        let twice = state.admins == self.state.admins;
+        self.ours
+            .retain(|(n, _)| *n > known || twice && *n == known);
+        self.update(state);
+        true
+    }
+
+    /// Whether the state just received lacks changes of ours.
+    pub fn lost(&self) -> bool {
+        !self.ours.is_empty()
+    }
+
+    /// Make again the changes that the state just received lacks. Whether
+    /// that changed anything.
+    pub fn redo(&mut self, me: &IdentityKey) -> bool {
+        let lost = std::mem::take(&mut self.ours);
+        let done = lost.into_iter().map(|(_, e)| self.edit(me, e));
+        done.fold(false, |any, changed| any | changed)
+    }
+
+    /// Take `state`, keeping the secret it replaces, if any, to open late
+    /// envelopes.
+    pub fn update(&mut self, state: GroupState) {
+        if state.secret != self.state.secret {
+            self.old_secrets.insert(0, self.state.secret);
+            self.old_secrets.truncate(OLD_SECRETS);
+        }
+        self.state = state;
+        self.people.retain(|p, _| self.state.members.contains(p));
+    }
+
+    pub fn secrets(&self) -> impl Iterator<Item = &[u8; 32]> {
+        std::iter::once(&self.state.secret).chain(&self.old_secrets)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::LazyLock;
+
+    static ANN: LazyLock<IdentityKey> = LazyLock::new(random);
+    static BOB: LazyLock<IdentityKey> = LazyLock::new(random);
+    static EVE: LazyLock<IdentityKey> = LazyLock::new(random);
+
+    /// Ann's group of the three.
+    fn group() -> Group {
+        let state = GroupState::new("team".into(), *ANN, vec![*ANN, *BOB, *EVE]);
+        Group::new(state, *ANN, true)
+    }
+
+    fn name(s: &str) -> GroupEdit {
+        GroupEdit::Rename(s.into())
+    }
+
+    fn admin(member: IdentityKey, on: bool) -> GroupEdit {
+        GroupEdit::Admin { member, on }
+    }
+
+    #[test]
+    fn only_newer_states_from_an_administrator_are_taken() {
+        let mut g = group();
+        let old = g.state.clone();
+        assert!(!g.edit(&BOB, name("mine")), "a member");
+        assert!(!g.edit(&ANN, name("team")), "nothing new");
+        let mut anns = g.clone();
+        assert!(anns.edit(&ANN, name("crew")));
+        let new = anns.state;
+        assert!(!g.receive(&EVE, *BOB, new.clone()), "from a member");
+        assert_eq!(g.state.name, "team");
+        assert!(g.receive(&EVE, *ANN, new.clone()));
+        assert!(!g.receive(&EVE, *ANN, new), "again");
+        assert!(!g.receive(&EVE, *ANN, old), "rollback");
+        assert_eq!(g.state.name, "crew");
+        assert_eq!(g.state.changes_of(&ANN), 2);
+    }
+
+    #[test]
+    fn administrators_do_what_their_rank_lets_them() {
+        let mut g = group();
+        for (by, edit, done) in [
+            (*ANN, admin(*ANN, false), false),   // the only one
+            (*ANN, admin([9; 32], true), false), // not a member
+            (*ANN, admin(*BOB, true), true),
+            (*ANN, admin(*BOB, true), false),
+            (*BOB, admin(*ANN, false), false),
+            (*BOB, GroupEdit::Remove(*ANN), false),
+            (*BOB, GroupEdit::Remove(*BOB), false),
+            (*BOB, admin(*EVE, true), true),
+            (*EVE, admin(*BOB, false), false),
+            (*EVE, admin(*EVE, false), true),
+            (*BOB, GroupEdit::Remove(*EVE), true),
+            (*ANN, admin(*ANN, false), true),
+            (*BOB, GroupEdit::Remove(*ANN), true),
+        ] {
+            assert_eq!(g.edit(&by, edit.clone()), done, "{edit:?}");
+        }
+        assert_eq!(g.state.members, [*BOB]);
+        assert_eq!(g.state.active().collect::<Vec<_>>(), [&*BOB]);
+    }
+
+    #[test]
+    fn who_goes_takes_neither_the_secret_nor_the_link() {
+        let mut g = group();
+        assert!(g.edit(&ANN, GroupEdit::Link(Some([7; 16]))));
+        let mut secrets = vec![g.state.secret];
+        assert!(g.edit(&ANN, GroupEdit::Left(*EVE)));
+        assert_eq!(g.state.link, Some([7; 16]), "they may come back");
+        secrets.insert(0, g.state.secret);
+        assert!(!g.edit(&ANN, GroupEdit::Left(*EVE)));
+        assert!(g.edit(&ANN, GroupEdit::Remove(*BOB)));
+        assert!(!g.edit(&ANN, GroupEdit::Remove(*BOB)));
+        assert!(g.state.link.is_some_and(|l| l != [7; 16]));
+        assert_eq!(g.old_secrets, secrets);
+        assert_eq!(g.secrets().count(), 3);
+        assert!(g.edit(&ANN, GroupEdit::Link(None)));
+        assert!(g.edit(&ANN, GroupEdit::Add(vec![*EVE, *EVE])));
+        assert!(g.edit(&ANN, GroupEdit::Remove(*EVE)));
+        assert_eq!((g.state.link, &g.state.members[..]), (None, &[*ANN][..]));
+        assert_eq!(g.old_secrets.len(), OLD_SECRETS);
+    }
+
+    #[test]
+    fn a_secret_that_a_lost_device_knows_is_changed_once() {
+        let mut g = group();
+        assert!(g.edit(&ANN, GroupEdit::Link(Some([7; 16]))));
+        let old = g.state.secret;
+        assert!(!g.edit(&BOB, GroupEdit::Rekey(old)), "a member");
+        assert!(g.edit(&ANN, GroupEdit::Rekey(old)));
+        let new = g.state.clone();
+        assert!(new.secret != old && new.link != Some([7; 16]));
+        assert!(new.link.is_some());
+        assert!(!g.edit(&ANN, GroupEdit::Rekey(old)));
+        assert_eq!(g.state, new);
+    }
+
+    #[test]
+    fn two_devices_of_an_administrator_agree() {
+        let (mut one, mut two) = (group(), group());
+        let mut eves = one.clone();
+        two.state = one.state.clone();
+        assert!(one.edit(&ANN, name("crew")));
+        assert!(two.edit(&ANN, GroupEdit::AddChannel("news".into())));
+        assert_eq!(one.state.admins, two.state.admins);
+        let (a, b) = (one.state.clone(), two.state.clone());
+        assert!(eves.receive(&EVE, *ANN, a.clone()));
+        assert_eq!(eves.receive(&EVE, *ANN, b.clone()), b.follows(&a));
+        // one of them gives way, and makes its change again
+        let (kept, lost, winner) = match b.follows(&a) {
+            true => (&mut two, &mut one, b),
+            false => (&mut one, &mut two, a),
+        };
+        assert!(!kept.receive(&ANN, *ANN, lost.state.clone()));
+        assert!(lost.receive(&ANN, *ANN, winner.clone()));
+        assert!(!lost.receive(&ANN, *ANN, winner));
+        assert!(lost.lost() && lost.redo(&ANN));
+        for g in [kept, &mut eves] {
+            assert!(g.receive(&ANN, *ANN, lost.state.clone()));
+            assert_eq!(g.state.name, "crew");
+            assert_eq!(g.state.channels, ["general", "news"]);
+        }
+    }
+
+    #[test]
+    fn a_state_waits_for_the_one_it_was_made_from() {
+        let (mut anns, mut eves) = (group(), group());
+        anns.edit(&ANN, admin(*BOB, true));
+        let first = anns.state.clone();
+        let mut bobs = group();
+        assert!(bobs.receive(&BOB, *ANN, first.clone()));
+        bobs.edit(&BOB, name("crew"));
+        assert!(!eves.receive(&EVE, *BOB, bobs.state.clone()), "is he one?");
+        bobs.edit(&BOB, name("band"));
+        assert!(!eves.receive(&EVE, *BOB, bobs.state.clone()));
+        assert_eq!(eves.early.len(), 1, "his last");
+        assert!(eves.receive(&EVE, *ANN, first));
+        assert_eq!(eves.state, bobs.state);
+        assert!(eves.early.is_empty());
+        for n in 0..=EARLY_MAX as u8 {
+            let mut state = eves.state.clone();
+            state.admins[0].changes += 1;
+            assert!(!eves.receive(&EVE, [100 + n; 32], state));
+        }
+        assert_eq!(eves.early.len(), EARLY_MAX);
+        assert_eq!(eves.early[0].0, [101; 32]);
+    }
+
+    #[test]
+    fn a_change_lost_to_another_is_made_again() {
+        let mut anns = group();
+        anns.edit(&ANN, admin(*BOB, true));
+        let mut bobs = group();
+        bobs.receive(&BOB, *ANN, anns.state.clone());
+        assert!(!bobs.lost());
+        // both at once
+        anns.edit(&ANN, name("crew"));
+        bobs.edit(&BOB, GroupEdit::AddChannel("side".into()));
+        bobs.edit(&BOB, name("band"));
+        assert!(!anns.receive(&ANN, *BOB, bobs.state.clone()));
+        assert!(bobs.receive(&BOB, *ANN, anns.state.clone()));
+        assert_eq!(bobs.state.name, "crew");
+        assert!(bobs.lost() && bobs.redo(&BOB));
+        assert!(anns.receive(&ANN, *BOB, bobs.state.clone()));
+        assert_eq!(anns.state, bobs.state);
+        assert_eq!(anns.state.name, "band");
+        assert_eq!(anns.state.channels, ["general", "side"]);
+        // what Bob did before is not done again over what Ann does next
+        anns.edit(&ANN, name("team"));
+        bobs.receive(&BOB, *ANN, anns.state.clone());
+        assert!(!bobs.lost() && !bobs.redo(&BOB));
+        assert_eq!(bobs.state.name, "team");
+    }
+
+    /// The members of a group and what is on its way between each two of
+    /// them, which arrives in order.
+    struct World {
+        groups: Vec<Group>,
+        wires: Vec<Vec<VecDeque<GroupState>>>,
+        rng: u64,
+    }
+
+    impl World {
+        const N: usize = 5;
+
+        fn id(i: usize) -> IdentityKey {
+            [i as u8 + 1; 32]
+        }
+
+        fn new(seed: u64) -> Self {
+            let members = (0..Self::N).map(Self::id).collect();
+            let state = GroupState::new("team".into(), Self::id(0), members);
+            let group = Group::new(state, Self::id(0), true);
+            Self {
+                groups: vec![group; Self::N],
+                wires: vec![vec![VecDeque::new(); Self::N]; Self::N],
+                rng: seed,
+            }
+        }
+
+        /// xorshift: enough to vary the order of events, and repeatable.
+        fn below(&mut self, n: usize) -> usize {
+            self.rng ^= self.rng << 13;
+            self.rng ^= self.rng >> 7;
+            self.rng ^= self.rng << 17;
+            (self.rng >> 32) as usize % n
+        }
+
+        fn broadcast(&mut self, i: usize) {
+            for j in (0..Self::N).filter(|j| *j != i) {
+                self.wires[i][j].push_back(self.groups[i].state.clone());
+            }
+        }
+
+        fn change(&mut self) {
+            let (i, member, n) = (self.below(Self::N), self.below(Self::N), self.below(4));
+            let edit = match self.below(5) {
+                0 => name(&n.to_string()),
+                1 => GroupEdit::AddChannel(n.to_string()),
+                2 => GroupEdit::RemoveChannel(n.to_string()),
+                k => admin(Self::id(member), k == 3),
+            };
+            if self.groups[i].edit(&Self::id(i), edit) {
+                self.broadcast(i);
+            }
+        }
+
+        /// One state arrives. Whether there was one.
+        fn deliver(&mut self) -> bool {
+            let busy: Vec<_> = (0..Self::N * Self::N)
+                .map(|k| (k / Self::N, k % Self::N))
+                .filter(|(i, j)| !self.wires[*i][*j].is_empty())
+                .collect();
+            if busy.is_empty() {
+                return false;
+            }
+            let (i, j) = busy[self.below(busy.len())];
+            let state = self.wires[i][j].pop_front().unwrap();
+            let me = Self::id(j);
+            let g = &mut self.groups[j];
+            if g.receive(&me, Self::id(i), state) && g.lost() && g.redo(&me) {
+                self.broadcast(j);
+            }
+            true
+        }
+    }
+
+    #[test]
+    fn all_members_end_with_the_same_group() {
+        for seed in 1..=2000 {
+            let mut w = World::new(seed * 0x9e37_79b9);
+            for _ in 0..40 {
+                match w.below(3) {
+                    0 => w.change(),
+                    _ => {
+                        w.deliver();
+                    }
+                }
+            }
+            let mut left = 10_000;
+            while w.deliver() {
+                left -= 1;
+                assert!(left > 0, "seed {seed}: it never ends");
+            }
+            let first = &w.groups[0].state;
+            assert!(first.active().next().is_some());
+            for g in &w.groups {
+                assert_eq!(g.state, *first, "seed {seed}");
+            }
+        }
+    }
+}

@@ -45,7 +45,7 @@ impl Engine {
     /// Tell of a message that just arrived. Of a stranger's, only that they
     /// wrote, once: they choose what they write.
     pub(super) fn alert_message(&mut self, m: &MessageView) {
-        let name = self.name_of(&m.from);
+        let mut name = self.name_of(&m.from);
         let (title, asks) = match &m.conv {
             ConvId::Direct(p) => match self.st.contacts.get(p) {
                 Some(c) if !c.muted => (name, !c.accepted),
@@ -53,6 +53,10 @@ impl Engine {
             },
             ConvId::Group(g) => match self.st.groups.get(g) {
                 Some(g) if g.accepted && (!g.muted || self.mentioned(m)) => {
+                    let says = g.people.get(&m.from).filter(|p| !p.name.is_empty());
+                    if let Some(p) = says.filter(|_| !self.st.contacts.contains_key(&m.from)) {
+                        name = format!("{} (?)", p.name); // no one vouches for it
+                    }
                     (format!("{name} · {}", g.state.name), false)
                 }
                 _ => return,
@@ -348,16 +352,7 @@ mod tests {
         let mut b = Bench::new("group-alerts");
         b.friend();
         let me = b.e.me();
-        let state = GroupState {
-            id: random(),
-            name: "Club".into(),
-            admin: *PEER,
-            members: vec![*PEER, me],
-            channels: vec!["general".into()],
-            secret: random(),
-            lifetime: None,
-            version: 1,
-        };
+        let state = GroupState::new("Club".into(), *PEER, vec![*PEER, me]);
         let g = state.id;
         b.e.direct(*PEER, 0, DirectContent::GroupState(state));
         assert_eq!(b.alerts(), [], "a contact's group is no request");
@@ -390,16 +385,7 @@ mod tests {
         assert_eq!(b.alerts(), [], "once");
 
         let (from, me) = (random(), b.e.me());
-        let invitation = GroupState {
-            id: random(),
-            name: "Club".into(),
-            admin: from,
-            members: vec![from, me],
-            channels: vec!["general".into()],
-            secret: random(),
-            lifetime: None,
-            version: 1,
-        };
+        let invitation = GroupState::new("Club".into(), from, vec![from, me]);
         b.e.direct(from, 0, DirectContent::GroupState(invitation));
         assert_eq!(b.alerts(), [alert(&short(&from), "Invites you to “Club”.")]);
         for _ in 0..3 {

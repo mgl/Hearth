@@ -82,6 +82,15 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Several administrators in a group. They manage it alike; over each other,
+  the one named first decides. Changes they make at the same time are both
+  kept.
+- Invite links for groups: whoever has one joins, once an administrator is
+  online. It can be replaced or removed, and changes when someone is removed.
+- Pictures for profiles and groups. The members of a group see each other's
+  name and picture without being contacts.
+- Push-to-talk: in a call, be heard only while you hold a key, also while
+  another app is in front (on Linux, where the desktop has global shortcuts).
 - Back up a profile to a file sealed with a passphrase, and restore it on
   another device. The device it replaces stays offline.
 - Disappearing messages: from an hour to 30 days, chosen for each conversation.

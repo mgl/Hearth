@@ -10,11 +10,13 @@ mod calls;
 mod congestion;
 mod content;
 mod engine;
+mod group;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod instance;
 mod media;
 pub mod mentions;
 mod net;
+mod picture;
 mod rt;
 mod store;
 mod transfer;
@@ -28,7 +30,7 @@ mod web;
 #[cfg(fuzzing)]
 pub mod fuzz {
     pub use crate::content::{
-        Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
+        Admin, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
     };
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;
@@ -36,10 +38,12 @@ pub mod fuzz {
 }
 
 pub use api::*;
+pub use group::Person;
 pub use hearth_crypto::safety::safety_number;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};
 pub use hearth_proto::IdentityKey;
+pub use picture::make_picture;
 pub use store::Locked;
 
 use anyhow::Result;
