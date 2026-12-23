@@ -381,6 +381,35 @@ impl Decode for Decoding {
     }
 }
 
+/// What a decoder did in the last second or so, for the log.
+#[derive(Default)]
+struct Stats {
+    since: Option<Instant>,
+    frames: u32,
+    shown: u32,
+    busy: Duration,
+}
+
+impl Stats {
+    fn decoded(&mut self, source: Source, took: Duration) {
+        self.frames += 1;
+        self.busy += took;
+        if self.since.get_or_insert_with(Instant::now).elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        tracing::debug!(
+            "{source:?}: decoded {} frames in {} ms, showed {}",
+            self.frames,
+            self.busy.as_millis(),
+            self.shown,
+        );
+        *self = Self {
+            since: Some(Instant::now()),
+            ..Self::default()
+        };
+    }
+}
+
 fn decode(
     of: Shown,
     queue: &mpsc::Receiver<Frame>,
@@ -389,13 +418,16 @@ fn decode(
 ) -> Result<(), String> {
     let mut decoder = Decoder::new()?;
     let mut shown = Instant::now();
+    let mut stats = Stats::default();
     let mut next = queue.recv().ok();
     while let Some(f) = next {
         let waiting = queue.try_recv().ok();
         // late: the last picture is the one worth showing, but is there one?
         let show = waiting.is_none() || shown.elapsed() >= LATE;
+        let start = Instant::now();
         let decoded = decoder.decode(&f.data, |p| {
             if show {
+                stats.shown += 1;
                 shown = Instant::now();
                 pictures.put(
                     of,
@@ -411,6 +443,7 @@ fn decode(
             tracing::debug!("{:?}: frame {}: {e}", of.1, f.number);
             broken.store(true, Ordering::Relaxed);
         }
+        stats.decoded(of.1, start.elapsed());
         next = waiting.or_else(|| queue.recv().ok());
     }
     Ok(())

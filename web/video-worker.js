@@ -65,8 +65,19 @@ class Sending {
     this.previewing = false;
     this.stopped = false;
     this.timer = setInterval(() => this.encode(), 20);
+    this.stats = this.noStats();
+    this.started = new Map(); // when each picture in the encoder got there
+    this.telling = setInterval(() => {
+      client.postMessage({ t: 'stats', source, ...this.stats });
+      this.stats = this.noStats();
+    }, 1000);
     this.reader = stream ? stream.getReader() : null;
     if (this.reader) this.read();
+  }
+
+  // Of the last second, for the log.
+  noStats() {
+    return { captured: 0, encoded: 0, skipped: 0, done: 0, slowest: 0 };
   }
 
   async read() {
@@ -83,6 +94,7 @@ class Sending {
 
   capture(frame) {
     if (this.stopped) return frame.close();
+    this.stats.captured++;
     this.latest?.close();
     this.latest = frame;
     this.fresh = true;
@@ -116,6 +128,7 @@ class Sending {
     const still = !this.fresh && !this.key;
     if (still && (!this.sharpen || now < this.last + SHARPEN_MS)) return;
     if (this.encoder?.encodeQueueSize > 1) {
+      this.stats.skipped++;
       if (this.fresh) client.postMessage({ t: 'late', source: this.source });
       this.due = now + 1000 / go.fps;
       return;
@@ -124,6 +137,8 @@ class Sending {
       const [width, height] = fit(latest.displayWidth, latest.displayHeight, go.width, go.height);
       this.configure(width, height);
       const frame = this.timed(latest, width, height, Math.round(now * 1000));
+      this.started.set(frame.timestamp, now);
+      this.stats.encoded++;
       this.encoder.encode(frame, { keyFrame: this.key });
       frame.close();
     } catch (e) {
@@ -164,6 +179,10 @@ class Sending {
 
   output(chunk) {
     if (this.stopped) return;
+    const took = performance.now() - this.started.get(chunk.timestamp);
+    for (const t of this.started.keys()) if (t <= chunk.timestamp) this.started.delete(t);
+    this.stats.done++;
+    this.stats.slowest = Math.max(this.stats.slowest, took);
     const data = new Uint8Array(chunk.byteLength);
     chunk.copyTo(data);
     client.postMessage(
@@ -182,6 +201,7 @@ class Sending {
   stop() {
     this.stopped = true;
     clearInterval(this.timer);
+    clearInterval(this.telling);
     this.reader?.cancel().catch(() => {});
     this.latest?.close();
     this.latest = null;

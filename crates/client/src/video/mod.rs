@@ -181,6 +181,8 @@ pub struct Video {
     pub bytes_sent: AtomicU64,
     /// Frames handed to decoders.
     pub frames_received: AtomicU64,
+    /// Requests for something lost.
+    pub asked: AtomicU64,
 }
 
 impl Video {
@@ -615,6 +617,7 @@ impl Video {
                 v.stalled = stalled;
             }
         }
+        self.asked.fetch_add(asks.len() as u64, Ordering::Relaxed);
         for c in asks {
             self.say(media, &c);
         }

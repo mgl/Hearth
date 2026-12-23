@@ -423,7 +423,7 @@ async fn adapt_rate(
             }));
             if showing || video.receiving() {
                 tracing::debug!(
-                    "video: sending {} kb/s (budget {} kb/s, relay cap {}, {} bytes waiting, rtt {} ms, downlink {} kb/s, {} ms late)",
+                    "video: sending {} kb/s (budget {} kb/s, relay cap {}, {} bytes waiting, rtt {} ms, downlink {} kb/s, {} ms late), {} pieces sent again, {} frames received, {} requests",
                     video_bps.unwrap_or(0) / 1000,
                     own / 1000,
                     cap.map_or("none".into(), |c| format!("{} kb/s", c / 1000)),
@@ -431,6 +431,9 @@ async fn adapt_rate(
                     p.rtt_ms.map_or("-".into(), |r| r.to_string()),
                     down_budget / 1000,
                     down_queue,
+                    video.packets_resent.load(Ordering::Relaxed),
+                    video.frames_received.load(Ordering::Relaxed),
+                    video.asked.load(Ordering::Relaxed),
                 );
             }
         }

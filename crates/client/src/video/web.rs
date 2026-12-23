@@ -172,6 +172,14 @@ impl Core {
                 self.timed(s, false);
             }
             ("late", Some(s)) => self.timed(s, true),
+            ("stats", Some(s)) => tracing::debug!(
+                "{s:?}: captured {}, encoded {}, {} skipped, slowest {} ms, {} done",
+                number(m, "captured"),
+                number(m, "encoded"),
+                number(m, "skipped"),
+                number(m, "slowest"),
+                number(m, "done"),
+            ),
             ("broken", Some(s)) => {
                 if let Some(who) = get(m, "who").as_string().and_then(|w| unhex(&w)) {
                     self.media.video.start_over(who, s);
