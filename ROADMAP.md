@@ -28,5 +28,12 @@ What comes next, roughly in this order. What is already there is in the
 
 Smaller:
 
+- Calls where no participant can pass for another: today each participant
+  holds the media keys of the others, and a malicious one could make frames
+  that the others take as another's, while it is in the call
+  ([formal/README.md](formal/README.md#what-the-models-found)). Signed
+  frames, or a key per pair of participants, would close it. After video,
+  which changes the same code.
+
 - Post-quantum signatures, sealing and ratchet: the contents of messages are
   already protected.

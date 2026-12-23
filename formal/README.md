@@ -95,7 +95,8 @@ some line  (*-name*)   a line that the variant removes
   it. A malicious participant can thus speak in another's name, through the
   relay, for as long as that key serves (one epoch). It cannot once it has
   left. Signing frames, or a key per pair of participants, would close it,
-  at a cost on every packet ([media](proverif/media.pv), first query).
+  at a cost on every packet ([media](proverif/media.pv), first query). It
+  is on the [roadmap](../ROADMAP.md).
 - **Key compromise impersonation, as in X3DH and Signal (by design).**
   Whoever has all of Bob's keys can start a session with him in anyone's
   name, as is known of X3DH, and seal envelopes to him in anyone's name
