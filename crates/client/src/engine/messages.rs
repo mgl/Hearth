@@ -597,7 +597,7 @@ mod tests {
                 name: "a.bin".into(),
                 data: vec![1],
                 caption: "helo".into(),
-                reply: None,
+                reply: Some([9; 16]),
             });
             b.shown().last().unwrap().id
         };
@@ -610,10 +610,13 @@ mod tests {
         b.e.uploaded(id, Ok([1; 16]));
         let waiting: Vec<_> = b.e.st.pending_plain[&*PEER].iter().collect();
         let sent = waiting.iter().find_map(|p| match &p.content {
-            DirectContent::Message(m) => Some(m.body.as_str()),
+            DirectContent::Message(m) => Some((m.body.as_str(), m.reply)),
             _ => None,
         });
-        assert_eq!((sent, b.sent_changes()), (Some("hello"), 0));
+        assert_eq!(
+            (sent, b.sent_changes()),
+            (Some(("hello", Some([9; 16]))), 0)
+        );
 
         let id = send(&mut b);
         b.e.command(Command::DeleteMessage { conv: *DIRECT, id });
