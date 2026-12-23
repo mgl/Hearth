@@ -27,7 +27,9 @@ made for screens (palettes, copies within a picture), which keep text sharp.
   rav1d, 1.1.0, stops the program on some malformed frames, so Hearth uses
   `turbo-dom-rav1d`, the same code with that fixed. If the decoder panics on
   a frame, that video ends and nothing else does. Both run on the processor.
-  Hearth does not use the graphics card's encoder yet.
+  Hearth does not use the graphics card's encoder yet. In a debug build run
+  with `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder
+  otherwise captures a backtrace per borrow, about a second per picture.
 - **Browser**: WebCodecs, in a worker of its own. The browser decides whether
   the hardware does the work.
 

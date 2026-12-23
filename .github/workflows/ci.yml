@@ -25,6 +25,9 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_BACKTRACE: short
+  # not outside panics: in debug builds the AV1 decoder captures one per
+  # borrow, a second of work per picture
+  RUST_LIB_BACKTRACE: "0"
 
 jobs:
   lint:
