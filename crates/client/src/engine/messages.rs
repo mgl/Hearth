@@ -300,15 +300,12 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::bench::Bench;
-    use super::super::tests::PEER;
+    use super::super::bench::{Bench, DIRECT, PEER};
     use super::*;
-
-    const DIRECT: ConvId = ConvId::Direct(PEER);
 
     impl Bench {
         fn hears(&mut self, m: Message) {
-            self.e.direct(PEER, 9, DirectContent::Message(m));
+            self.e.direct(*PEER, 9, DirectContent::Message(m));
         }
 
         fn hears_change(&mut self, from: IdentityKey, id: MsgId, change: Change) {
@@ -316,12 +313,12 @@ mod tests {
         }
 
         fn shown(&self) -> Vec<MessageView> {
-            let h = self.e.st.history.get(&DIRECT);
+            let h = self.e.st.history.get(&*DIRECT);
             h.into_iter().flatten().cloned().collect()
         }
 
         fn say(&mut self, body: &str) -> MsgId {
-            let (conv, body) = (DIRECT, body.into());
+            let (conv, body) = (*DIRECT, body.into());
             self.e.command(Command::SendText {
                 conv,
                 channel: None,
@@ -361,22 +358,22 @@ mod tests {
         b.hears(text(1, "helo"));
         let other: IdentityKey = random();
         b.hears_change(other, [1; 16], Change::Edit("no".into()));
-        b.hears_change(PEER, [9; 16], Change::Edit("no".into()));
+        b.hears_change(*PEER, [9; 16], Change::Edit("no".into()));
         for same in ["helo", " ", ""] {
-            b.hears_change(PEER, [1; 16], Change::Edit(same.into()));
+            b.hears_change(*PEER, [1; 16], Change::Edit(same.into()));
         }
         assert_eq!(b.changes(), 0);
         assert!(!b.shown()[0].edited);
-        b.hears_change(PEER, [1; 16], Change::Edit(" hello ".into()));
+        b.hears_change(*PEER, [1; 16], Change::Edit(" hello ".into()));
         assert_eq!((b.changes(), b.shown()[0].body.as_str()), (1, "hello"));
         assert!(b.shown()[0].edited);
 
         let ours = b.say("ours");
         for change in [Change::Edit("no".into()), Change::Delete] {
-            b.hears_change(PEER, ours, change);
+            b.hears_change(*PEER, ours, change);
         }
         assert_eq!(b.shown()[1].body, "ours");
-        b.hears_change(PEER, [1; 16], Change::Delete);
+        b.hears_change(*PEER, [1; 16], Change::Delete);
         assert_eq!(b.shown().len(), 1);
         b.hears(text(1, "again"));
         assert_eq!(b.shown().len(), 1, "not twice");
@@ -389,13 +386,13 @@ mod tests {
         let state = GroupState {
             id: g,
             name: "Club".into(),
-            admin: PEER,
-            members: vec![PEER, other, me],
+            admin: *PEER,
+            members: vec![*PEER, other, me],
             channels: vec!["general".into()],
             secret: random(),
             version: 1,
         };
-        b.e.direct(PEER, 0, DirectContent::GroupState(state));
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
         let say = |b: &mut Bench, from: IdentityKey, c: GroupContent| {
             let mut key = OwnSenderKey::generate();
             b.e.direct(from, 0, DirectContent::SenderKey(key.distribution(g)));
@@ -403,13 +400,13 @@ mod tests {
             b.e.group_message(m, 0);
         };
         let (channel, message) = ("general".into(), text(1, "hello"));
-        say(&mut b, PEER, GroupContent::Message { channel, message });
+        say(&mut b, *PEER, GroupContent::Message { channel, message });
         let id = [1; 16];
         for (from, change) in [
             (other, Change::Edit("no".into())),
             (other, Change::Delete),
             (other, react("👍", true)),
-            (PEER, Change::Edit("hi".into())),
+            (*PEER, Change::Edit("hi".into())),
         ] {
             say(&mut b, from, GroupContent::Change { id, change });
         }
@@ -424,35 +421,38 @@ mod tests {
         b.hears(text(1, "hello"));
         let (id, me) = ([1; 16], b.e.me());
         for _ in 0..2 {
-            b.hears_change(PEER, id, react("👍", true));
+            b.hears_change(*PEER, id, react("👍", true));
         }
         let ours = |on| Command::React {
-            conv: DIRECT,
+            conv: *DIRECT,
             id,
             emoji: "👍".into(),
             on,
         };
         b.e.command(ours(true));
-        assert_eq!(b.shown()[0].reactions, [("👍".to_string(), vec![PEER, me])]);
-        b.hears_change(PEER, id, react("❤️", false));
+        assert_eq!(
+            b.shown()[0].reactions,
+            [("👍".to_string(), vec![*PEER, me])]
+        );
+        b.hears_change(*PEER, id, react("❤️", false));
         assert_eq!((b.changes(), b.sent_changes()), (2, 1));
-        b.hears_change(PEER, id, react("👍", false));
-        b.hears_change(PEER, id, react("👍", false));
+        b.hears_change(*PEER, id, react("👍", false));
+        b.hears_change(*PEER, id, react("👍", false));
         assert_eq!(b.shown()[0].reactions, [("👍".to_string(), vec![me])]);
         b.e.command(ours(false));
         assert!(b.shown()[0].reactions.is_empty());
         assert_eq!((b.changes(), b.sent_changes()), (2, 2));
 
         for bad in ["", "ok", "évident", "👍 👍", &"👍".repeat(MAX_EMOJI + 1)] {
-            b.hears_change(PEER, id, react(bad, true));
+            b.hears_change(*PEER, id, react(bad, true));
         }
         assert!(b.shown()[0].reactions.is_empty());
         for fine in ["1️⃣", "👩‍👩‍👧‍👦", &"👍".repeat(MAX_EMOJI)] {
-            b.hears_change(PEER, id, react(fine, true));
+            b.hears_change(*PEER, id, react(fine, true));
         }
         assert_eq!(b.shown()[0].reactions.len(), 3);
         for c in '😀'..'😺' {
-            b.hears_change(PEER, id, react(&c.to_string(), true));
+            b.hears_change(*PEER, id, react(&c.to_string(), true));
         }
         assert_eq!(b.shown()[0].reactions.len(), MAX_REACTIONS);
     }
@@ -461,7 +461,7 @@ mod tests {
     async fn a_deleted_message_goes_with_its_file_and_is_no_longer_unread() {
         let mut b = Bench::new("delete");
         b.hears(text(1, "read"));
-        b.e.command(Command::MarkRead(DIRECT));
+        b.e.command(Command::MarkRead(*DIRECT));
         let file = FileRef {
             blob: random(),
             key: random(),
@@ -477,14 +477,14 @@ mod tests {
         });
         b.say("ours");
         b.hears(text(3, "last"));
-        let unread = |b: &Bench| b.e.st.contacts[&PEER].unread;
+        let unread = |b: &Bench| b.e.st.contacts[&*PEER].unread;
         assert_eq!((unread(&b), b.e.st.files.len()), (2, 1));
-        b.hears_change(PEER, [1; 16], Change::Delete);
+        b.hears_change(*PEER, [1; 16], Change::Delete);
         assert_eq!(unread(&b), 2, "it was read");
-        b.hears_change(PEER, [2; 16], Change::Delete);
+        b.hears_change(*PEER, [2; 16], Change::Delete);
         assert_eq!((unread(&b), b.e.st.files.len()), (1, 0));
         // theirs goes here only, ours everywhere
-        let delete = |id| Command::DeleteMessage { conv: DIRECT, id };
+        let delete = |id| Command::DeleteMessage { conv: *DIRECT, id };
         b.e.command(delete([3; 16]));
         assert_eq!((unread(&b), b.sent_changes()), (0, 0));
         let ours = b.shown()[0].id;
@@ -497,7 +497,7 @@ mod tests {
         let mut b = Bench::new("edit");
         let id = b.say("helo");
         let edit = |id, body: &str| Command::EditMessage {
-            conv: DIRECT,
+            conv: *DIRECT,
             id,
             body: body.into(),
         };
@@ -510,7 +510,7 @@ mod tests {
         b.e.command(edit([1; 16], "no"));
         assert_eq!(b.shown()[1].body, "theirs");
         // what never left changes here only
-        b.e.set_status(DIRECT, id, MessageStatus::Failed);
+        b.e.set_status(*DIRECT, id, MessageStatus::Failed);
         b.e.command(edit(id, "hi"));
         assert_eq!((b.shown()[0].body.as_str(), b.sent_changes()), ("hi", 1));
     }
@@ -520,7 +520,7 @@ mod tests {
         let mut b = Bench::new("upload-changes");
         let send = |b: &mut Bench| {
             b.e.command(Command::SendFile {
-                conv: DIRECT,
+                conv: *DIRECT,
                 channel: None,
                 name: "a.bin".into(),
                 data: vec![1],
@@ -531,12 +531,12 @@ mod tests {
         };
         let id = send(&mut b);
         for change in [Change::Edit("hello".into()), react("👍", true)] {
-            b.e.change(DIRECT, id, change);
+            b.e.change(*DIRECT, id, change);
         }
         assert_eq!(b.shown()[0].body, "hello");
         assert!(b.shown()[0].reactions.is_empty(), "nobody has it yet");
         b.e.uploaded(id, Ok([1; 16]));
-        let waiting: Vec<_> = b.e.st.pending_plain[&PEER].iter().collect();
+        let waiting: Vec<_> = b.e.st.pending_plain[&*PEER].iter().collect();
         let sent = waiting.iter().find_map(|p| match &p.content {
             DirectContent::Message(m) => Some(m.body.as_str()),
             _ => None,
@@ -544,7 +544,7 @@ mod tests {
         assert_eq!((sent, b.sent_changes()), (Some("hello"), 0));
 
         let id = send(&mut b);
-        b.e.command(Command::DeleteMessage { conv: DIRECT, id });
+        b.e.command(Command::DeleteMessage { conv: *DIRECT, id });
         assert!(b.e.uploads.is_empty() && b.shown().len() == 1);
         assert_eq!(b.sent_changes(), 0, "nobody had it");
     }
@@ -555,7 +555,7 @@ mod tests {
         b.hears(text(1, "hello?"));
         let reply = Some([1; 16]);
         b.e.command(Command::SendText {
-            conv: DIRECT,
+            conv: *DIRECT,
             channel: None,
             body: "yes".into(),
             reply,
@@ -597,11 +597,11 @@ mod tests {
         let mut b = Bench::new("play");
         for (playing, id, stops) in [(1, 1, true), (1, 2, false)] {
             for fetching in [false, true] {
-                let what = Some((DIRECT, [playing; 16]));
+                let what = Some((*DIRECT, [playing; 16]));
                 let notes = &mut b.e.notes;
                 (notes.playing, notes.fetching) =
                     if fetching { (None, what) } else { (what, None) };
-                b.e.delete(DIRECT, [id; 16]);
+                b.e.delete(*DIRECT, [id; 16]);
                 let still = b.e.notes.playing.or(b.e.notes.fetching);
                 assert_eq!(still.is_none(), stops, "{id} {fetching}");
             }
