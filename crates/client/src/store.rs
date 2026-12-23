@@ -6,9 +6,14 @@
 //! two instances from using the same identity concurrently (which would fork the
 //! ratchets).
 //!
+//! The messages of each conversation are saved apart ([`history`]), so that a
+//! save writes only what changed.
+//!
 //! Desktop: files in the data directory, crash-safe writes (temp file + fsync +
 //! atomic rename), OS file lock. Browser: IndexedDB (one transaction per
 //! save), Web Locks API against a second tab.
+
+mod history;
 
 use crate::api::{
     AlertSettings, ConvId, DeviceChoice, MessageView, MsgId, PushToTalk, Relay, VoiceSettings,
@@ -30,7 +35,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-const MAGIC: &[u8; 5] = b"HRTH\x02";
+pub use history::History;
+use history::{Changes, PageId, Pages};
+
+const MAGIC: &[u8; 5] = b"HRTH\x04";
 pub const HISTORY_PER_CONV: usize = 5000;
 const SEEN_IDS: usize = 20_000;
 /// Envelopes no group could open yet, kept until the invite arrives: at most
@@ -65,6 +73,7 @@ pub struct OwnGroupKey {
 pub struct OutboxItem {
     pub req: u32,
     pub to: Vec<IdentityKey>,
+    #[serde(with = "serde_bytes")]
     pub payload: Vec<u8>,
     pub msg: Option<(ConvId, MsgId)>,
     pub created: u64,
@@ -92,6 +101,7 @@ pub struct PendingGroup {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingSealed {
     pub ts: u64,
+    #[serde(with = "serde_bytes")]
     pub payload: Vec<u8>,
 }
 
@@ -111,7 +121,7 @@ pub struct State {
     /// Who the user wants to hear nothing from, and the names they had; none
     /// is a contact.
     pub blocked: BTreeMap<IdentityKey, String>,
-    pub history: HashMap<ConvId, VecDeque<MessageView>>,
+    pub history: HashMap<ConvId, History>,
     pub outbox: VecDeque<OutboxItem>,
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
     pub pending_group: VecDeque<PendingGroup>,
@@ -183,7 +193,9 @@ impl State {
         };
         copy.sessions.stop_sending();
         copy.own_keys.clear();
-        Sealer::create(Some(passphrase))?.encrypt(&copy)
+        // a single file, with the messages and no pages
+        let copy = postcard::to_allocvec(&(Pages::new(), &copy))?;
+        Ok(Sealer::create(Some(passphrase))?.seal(copy))
     }
 
     /// Whether the user took `id` as a contact.
@@ -374,12 +386,13 @@ impl Sealer {
         self.kdf == 1
     }
 
-    /// Existing profile: derive or load the key and decrypt the state.
+    /// Existing profile: derive or load the key and decrypt the state, with
+    /// the list of the pages that hold its messages.
     fn open(
         bytes: &[u8],
         passphrase: Option<&str>,
         key_file: Option<Vec<u8>>,
-    ) -> Result<(Self, State)> {
+    ) -> Result<(Self, Pages, State)> {
         if bytes.len() < 5 + 1 + 16 + 12 + 16 || &bytes[..5] != MAGIC {
             bail!("state file corrupted");
         }
@@ -402,23 +415,33 @@ impl Sealer {
                 _ => anyhow::anyhow!("cannot decrypt the state with its key"),
             })?;
         let pt = Zeroizing::new(pt);
-        let mut st: State = postcard::from_bytes(&pt).context("decode state")?;
+        let (pages, mut st): (Pages, State) = postcard::from_bytes(&pt).context("decode state")?;
         st.seen_set = st.seen.iter().copied().collect();
-        Ok((Self { key, kdf, salt }, st))
+        Ok((Self { key, kdf, salt }, pages, st))
     }
 
-    /// Serialise + encrypt (fast, on the caller's thread).
-    pub fn encrypt(&self, st: &State) -> Result<Vec<u8>> {
-        Ok(self.seal(&Zeroizing::new(postcard::to_allocvec(st)?)))
+    /// What [`State::backup`] made.
+    fn open_backup(backup: &[u8], passphrase: &str) -> Result<(Self, State)> {
+        let (sealer, pages, st) = Self::open(backup, Some(passphrase), None)?;
+        anyhow::ensure!(pages.is_empty(), "this is a profile, not a backup");
+        Ok((sealer, st))
     }
 
-    fn seal(&self, pt: &[u8]) -> Vec<u8> {
+    /// What to write for `st`, when the last state saved went with the pages
+    /// `saved` (fast, on the caller's thread).
+    fn save(&self, saved: &Pages, st: &mut State) -> Result<(Vec<u8>, Changes)> {
+        let changes = Changes::since(saved, &st.history)?;
+        let state = self.seal(history::encode(&changes.pages, st)?);
+        Ok((state, changes))
+    }
+
+    /// Encrypts `body` in place.
+    fn seal(&self, mut body: Vec<u8>) -> Vec<u8> {
         let nonce = random::<12>();
-        let mut out = Vec::with_capacity(pt.len() + 64);
+        let mut out = Vec::with_capacity(body.len() + 64);
         out.extend_from_slice(MAGIC);
         out.push(self.kdf);
         out.extend_from_slice(&self.salt);
-        let mut body = pt.to_vec();
         Aead::new(&self.key).seal(nonce, &out, &mut body);
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&body);
@@ -451,6 +474,8 @@ mod fs {
     pub struct Storage {
         dir: PathBuf,
         pub sealer: Sealer,
+        /// The pages that go with the state on disk.
+        pages: Pages,
         /// The key file does not match the sealer yet: the next save fixes it.
         key_changed: bool,
         _lock: File,
@@ -467,6 +492,45 @@ mod fs {
         f.sync_all()
     }
 
+    /// Makes the files just created in `dir`, or renamed there, survive a
+    /// power cut. (NTFS does it on its own, and cannot open a directory.)
+    pub(super) fn sync_dir(dir: &Path) -> std::io::Result<()> {
+        #[cfg(unix)]
+        File::open(dir)?.sync_all()?;
+        #[cfg(not(unix))]
+        let _ = dir;
+        Ok(())
+    }
+
+    fn page_file(dir: &Path, id: &PageId) -> PathBuf {
+        let name: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        dir.join("history").join(name)
+    }
+
+    /// The messages of each conversation. A page that is gone or damaged
+    /// costs its messages, not the profile.
+    fn read_pages(dir: &Path, pages: &mut Pages) -> Result<HashMap<ConvId, History>> {
+        let mut read = HashMap::with_capacity(pages.len());
+        for (conv, page) in pages.iter_mut() {
+            let sealed = match std::fs::read(page_file(dir, &page.id)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                r => r.context("read the messages")?,
+            };
+            match page.open(&sealed) {
+                Ok(h) => drop(read.insert(*conv, h)),
+                Err(e) => tracing::error!("the messages of a conversation are lost: {e:#}"),
+            }
+        }
+        // left by a save that did not finish
+        let known: HashSet<PathBuf> = pages.values().map(|p| page_file(dir, &p.id)).collect();
+        for f in std::fs::read_dir(dir.join("history"))?.flatten() {
+            if !known.contains(&f.path()) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+        Ok(read)
+    }
+
     impl Storage {
         /// Open (or create) the data directory, take the instance lock and load the state.
         pub fn open(dir: &Path, passphrase: Option<&str>, now: u64) -> Result<(Storage, State)> {
@@ -480,34 +544,43 @@ mod fs {
             if lock.try_lock().is_err() {
                 bail!("another Hearth instance is already using {}", dir.display());
             }
+            std::fs::create_dir_all(dir.join("history"))?;
             let path = dir.join("state.hearth");
             if path.exists() {
                 let bytes = std::fs::read(&path)?;
-                let (sealer, st) = Sealer::open(
+                let (sealer, mut pages, mut st) = Sealer::open(
                     &bytes,
                     passphrase,
                     std::fs::read(dir.join("state.key")).ok(),
                 )?;
+                st.history = read_pages(dir, &mut pages)?;
                 Ok((
                     Storage {
                         dir: dir.to_path_buf(),
                         sealer,
+                        pages,
                         key_changed: false,
                         _lock: lock,
                     },
                     st,
                 ))
             } else {
-                let st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
+                let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
                 let mut s = Storage {
                     dir: dir.to_path_buf(),
                     sealer: Sealer::create(passphrase)?,
+                    pages: Pages::new(),
                     key_changed: true,
                     _lock: lock,
                 };
-                s.save_blocking(&s.sealer.encrypt(&st)?)?;
+                s.save(&mut st)?;
                 Ok((s, st))
             }
+        }
+
+        #[cfg(test)]
+        pub(super) fn page(&self, conv: &ConvId) -> &history::Page {
+            &self.pages[conv]
         }
 
         /// Seal the profile with `passphrase` from the next save on, or
@@ -520,7 +593,7 @@ mod fs {
 
         /// The profile of a backup, which replaces this one at the next save.
         pub fn restore(&mut self, backup: &[u8], passphrase: &str) -> Result<State> {
-            let (sealer, st) = Sealer::open(backup, Some(passphrase), None)?;
+            let (sealer, st) = Sealer::open_backup(backup, passphrase)?;
             (self.sealer, self.key_changed) = (sealer, true);
             Ok(st)
         }
@@ -530,23 +603,25 @@ mod fs {
             Some(self.dir.join("files"))
         }
 
-        /// Write the sealed state. A new random key is written before the
-        /// state it opens, and a key a passphrase replaced is removed after:
-        /// whatever stops the save, the state on disk still opens. A key that
-        /// cannot be removed fails the save (the next one tries again): left
-        /// next to the state, it would open it without the passphrase.
-        pub fn save_blocking(&mut self, data: &[u8]) -> Result<()> {
-            let key = self.dir.join("state.key");
-            if self.key_changed
-                && let Some(k) = self.sealer.stored_key()
-            {
-                write_private(&key, k)?;
+        /// Save what changed since the last save. A new random key is written
+        /// before the state it opens, and a key a passphrase replaced is
+        /// removed after: whatever stops the save, the state on disk still
+        /// opens. A key that cannot be removed fails the save (the next one
+        /// tries again): left next to the state, it would open it without the
+        /// passphrase.
+        pub fn save(&mut self, st: &mut State) -> Result<()> {
+            let (state, changes) = self.sealer.save(&self.pages, st)?;
+            if let Err(e) = self.write(&state, &changes.new) {
+                // the state on disk lists none of them
+                self.remove_pages(changes.new.iter().map(|(id, _)| id));
+                return Err(e);
             }
-            let tmp = self.dir.join("state.hearth.tmp");
-            write_private(&tmp, data)?;
-            std::fs::rename(&tmp, self.dir.join("state.hearth"))?;
+            self.pages = changes.pages;
+            // for good, before what the state replaced goes
+            sync_dir(&self.dir)?;
+            self.remove_pages(&changes.old);
             if self.key_changed && self.sealer.has_passphrase() {
-                match std::fs::remove_file(&key) {
+                match std::fs::remove_file(self.dir.join("state.key")) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                         bail!("could not remove the old state key: {e}")
                     }
@@ -557,14 +632,41 @@ mod fs {
             Ok(())
         }
 
-        /// Write the encrypted state (synchronously, off the async workers' budget).
+        /// Write the new pages, then the sealed state in place of the last.
+        fn write(&self, state: &[u8], new: &[(PageId, Vec<u8>)]) -> Result<()> {
+            for (id, sealed) in new {
+                write_private(&page_file(&self.dir, id), sealed)?;
+            }
+            // next to nothing when no page is new
+            sync_dir(&self.dir.join("history"))?;
+            if self.key_changed
+                && let Some(k) = self.sealer.stored_key()
+            {
+                write_private(&self.dir.join("state.key"), k)?;
+            }
+            let tmp = self.dir.join("state.hearth.tmp");
+            write_private(&tmp, state)?;
+            Ok(std::fs::rename(&tmp, self.dir.join("state.hearth"))?)
+        }
+
+        /// One that cannot be removed now is at the next start.
+        fn remove_pages<'a>(&self, ids: impl IntoIterator<Item = &'a PageId>) {
+            for id in ids {
+                let _ = std::fs::remove_file(page_file(&self.dir, id));
+            }
+        }
+
+        /// Save what changed (synchronously, off the async workers' budget).
         pub fn persist(
             &mut self,
-            data: Vec<u8>,
+            st: &mut State,
             _notify: &tokio::sync::mpsc::UnboundedSender<crate::engine::Internal>,
         ) -> Persist {
-            Persist::Done(tokio::task::block_in_place(|| self.save_blocking(&data)))
+            Persist::Done(tokio::task::block_in_place(|| self.save(st)))
         }
+
+        /// Only saves that are [`Persist::Pending`] end later.
+        pub fn save_ended(&mut self, _ok: bool) {}
     }
 }
 
@@ -588,6 +690,10 @@ mod idb_store {
         db: Rc<Database>,
         profile: String,
         pub sealer: Sealer,
+        /// The pages that go with the state last saved.
+        pages: Pages,
+        /// Those that go with the state being saved.
+        saving: Pages,
     }
 
     fn js_err(e: impl std::fmt::Debug) -> anyhow::Error {
@@ -659,9 +765,21 @@ mod idb_store {
         Ok(v.dyn_into::<Uint8Array>().ok().map(|a| a.to_vec()))
     }
 
-    /// Write the sealed state and, in the same transaction, its key, or
-    /// delete the key when a passphrase gives it; resolves once durable.
-    async fn put(db: &Database, profile: &str, state: &[u8], key: Option<&[u8; 32]>) -> Result<()> {
+    fn page_key(profile: &str, id: &PageId) -> String {
+        let id: String = id.iter().map(|b| format!("{b:02x}")).collect();
+        format!("{profile}/history/{id}")
+    }
+
+    /// Write the sealed state and, in the same transaction, the pages of
+    /// messages that changed, and its key, or delete the key when a
+    /// passphrase gives it; resolves once durable.
+    async fn put(
+        db: &Database,
+        profile: &str,
+        state: &[u8],
+        changes: &Changes,
+        key: Option<&[u8; 32]>,
+    ) -> Result<()> {
         let tx: IdbTransaction = db
             .transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite)
             .map_err(js_err)?;
@@ -672,6 +790,17 @@ mod idb_store {
             None => store.delete(&k_key),
         }
         .map_err(js_err)?;
+        for (id, sealed) in &changes.new {
+            let page = JsValue::from_str(&page_key(profile, id));
+            store
+                .put_with_key(&Uint8Array::from(&sealed[..]), &page)
+                .map_err(js_err)?;
+        }
+        for id in &changes.old {
+            store
+                .delete(&JsValue::from_str(&page_key(profile, id)))
+                .map_err(js_err)?;
+        }
         store
             .put_with_key(
                 &Uint8Array::from(state),
@@ -732,26 +861,39 @@ mod idb_store {
             let (k_state, k_key) = (format!("{profile}/state"), format!("{profile}/key"));
             if let Some(bytes) = get(&db, &k_state).await? {
                 let key_file = get(&db, &k_key).await?;
-                let (sealer, st) = Sealer::open(&bytes, passphrase, key_file)?;
+                let (sealer, mut pages, mut st) = Sealer::open(&bytes, passphrase, key_file)?;
+                for (conv, page) in &mut pages {
+                    let sealed = get(&db, &page_key(profile, &page.id)).await?;
+                    match page.open(&sealed.unwrap_or_default()) {
+                        Ok(h) => drop(st.history.insert(*conv, h)),
+                        Err(e) => {
+                            tracing::error!("the messages of a conversation are lost: {e:#}")
+                        }
+                    }
+                }
                 Ok((
                     Storage {
                         db: Rc::new(db),
                         profile: profile.to_string(),
                         sealer,
+                        pages,
+                        saving: Pages::new(),
                     },
                     st,
                 ))
             } else {
                 let sealer = Sealer::create(passphrase)?;
-                let st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
-                let bytes = sealer.encrypt(&st)?;
+                let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
+                let (bytes, changes) = sealer.save(&Pages::new(), &mut st)?;
                 tracing::debug!("storage: new profile created, saving");
-                put(&db, profile, &bytes, sealer.stored_key()).await?;
+                put(&db, profile, &bytes, &changes, sealer.stored_key()).await?;
                 Ok((
                     Storage {
                         db: Rc::new(db),
                         profile: profile.to_string(),
                         sealer,
+                        pages: changes.pages,
+                        saving: Pages::new(),
                     },
                     st,
                 ))
@@ -760,7 +902,7 @@ mod idb_store {
 
         /// The profile of a backup, which replaces this one at the next save.
         pub fn restore(&mut self, backup: &[u8], passphrase: &str) -> Result<State> {
-            let (sealer, st) = Sealer::open(backup, Some(passphrase), None)?;
+            let (sealer, st) = Sealer::open_backup(backup, passphrase)?;
             self.sealer = sealer;
             Ok(st)
         }
@@ -777,23 +919,36 @@ mod idb_store {
             Ok(())
         }
 
-        /// Start an asynchronous write; completion is reported as
-        /// `Internal::Saved`. The key goes with every state (32 bytes), so
+        /// Start an asynchronous write of what changed; completion is reported
+        /// as `Internal::Saved`, to pass on to [`Storage::save_ended`]. The key goes with every state (32 bytes), so
         /// a state never lands without the key that opens it.
         pub fn persist(
             &mut self,
-            data: Vec<u8>,
+            st: &mut State,
             notify: &tokio::sync::mpsc::UnboundedSender<Internal>,
         ) -> Persist {
+            let (data, changes) = match self.sealer.save(&self.pages, st) {
+                Ok(s) => s,
+                Err(e) => return Persist::Done(Err(e)),
+            };
+            self.saving = changes.pages.clone();
             let (db, profile, notify) = (self.db.clone(), self.profile.clone(), notify.clone());
             let key = self.sealer.stored_key().copied().map(Zeroizing::new);
             crate::rt::spawn(async move {
-                let r = put(&db, &profile, &data, key.as_deref())
+                let r = put(&db, &profile, &data, &changes, key.as_deref())
                     .await
                     .map_err(|e| format!("{e:#}"));
                 let _ = notify.send(Internal::Saved(r));
             });
             Persist::Pending
+        }
+
+        /// The write ended. One that failed changed nothing.
+        pub fn save_ended(&mut self, ok: bool) {
+            let saved = std::mem::take(&mut self.saving);
+            if ok {
+                self.pages = saved;
+            }
         }
     }
 }
@@ -928,7 +1083,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
         let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
         st.display_name = "alice".into();
-        s.save_blocking(&s.sealer.encrypt(&st).unwrap()).unwrap();
+        s.save(&mut st).unwrap();
         assert!(
             Storage::open(&dir, None, 0).is_err(),
             "second instance must be refused"
@@ -956,36 +1111,33 @@ mod tests {
     #[test]
     fn a_passphrase_is_set_changed_and_removed() {
         let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
-        let save = |s: &mut Storage, st: &State| {
-            let b = s.sealer.encrypt(st).unwrap();
-            s.save_blocking(&b).unwrap();
-        };
+        let save = |s: &mut Storage, st: &mut State| s.save(st).unwrap();
         let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
         assert!(!s.sealer.has_passphrase());
         assert!(dir.join("state.key").exists());
         st.display_name = "alice".into();
         s.set_passphrase(Some("first")).unwrap();
         assert!(s.sealer.has_passphrase());
-        save(&mut s, &st);
+        save(&mut s, &mut st);
         assert!(
             !dir.join("state.key").exists(),
             "the passphrase replaces it"
         );
         drop(s);
         assert!(Storage::open(&dir, None, 0).is_err());
-        let (mut s, st) = Storage::open(&dir, Some("first"), 0).unwrap();
+        let (mut s, mut st) = Storage::open(&dir, Some("first"), 0).unwrap();
         assert_eq!(st.display_name, "alice");
         s.set_passphrase(Some("second")).unwrap();
-        save(&mut s, &st);
+        save(&mut s, &mut st);
         drop(s);
         assert!(Storage::open(&dir, Some("first"), 0).is_err());
-        let (mut s, st) = Storage::open(&dir, Some("second"), 0).unwrap();
+        let (mut s, mut st) = Storage::open(&dir, Some("second"), 0).unwrap();
         // an empty passphrase is none
         s.set_passphrase(Some("")).unwrap();
         assert!(!s.sealer.has_passphrase());
-        save(&mut s, &st);
+        save(&mut s, &mut st);
         drop(s);
-        let (mut s, st) = Storage::open(&dir, None, 0).unwrap();
+        let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
         assert_eq!(st.display_name, "alice");
         assert!(!s.sealer.has_passphrase());
         // a key that cannot be removed (here a directory in its place) fails
@@ -993,12 +1145,11 @@ mod tests {
         std::fs::remove_file(dir.join("state.key")).unwrap();
         std::fs::create_dir_all(dir.join("state.key").join("x")).unwrap();
         s.set_passphrase(Some("third")).unwrap();
-        let b = s.sealer.encrypt(&st).unwrap();
-        let e = s.save_blocking(&b).unwrap_err();
+        let e = s.save(&mut st).unwrap_err();
         assert!(e.to_string().contains("old state key"), "{e}");
         std::fs::remove_dir_all(dir.join("state.key")).unwrap();
         std::fs::write(dir.join("state.key"), [0u8; 32]).unwrap();
-        save(&mut s, &st);
+        save(&mut s, &mut st);
         assert!(!dir.join("state.key").exists());
         std::fs::remove_dir_all(dir).ok();
     }
@@ -1023,7 +1174,7 @@ mod tests {
             Err(e) => e.to_string(),
         };
         // sealing nothing leaves the header, the nonce and the tag alone
-        let empty = sealer.seal(&[]);
+        let empty = sealer.seal(Vec::new());
         assert_eq!(error(&empty), "decode state", "long enough to decrypt");
         assert_eq!(error(&empty[..empty.len() - 1]), "state file corrupted");
         assert_eq!(error(&[]), "state file corrupted");
@@ -1099,9 +1250,8 @@ mod tests {
 
     #[test]
     fn attachments_survive_a_save() {
-        let sealer = Sealer::create(None).unwrap();
-        let key = sealer.stored_key().unwrap().to_vec();
-        let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+        let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+        let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
         let a = AttachmentView {
             name: "cat.png".into(),
             mime: "image/png".into(),
@@ -1127,13 +1277,165 @@ mod tests {
             id: "alsa:hw:1,0".into(),
             name: "USB Microphone".into(),
         });
-        let (_, loaded) = Sealer::open(&sealer.encrypt(&st).unwrap(), None, Some(key)).unwrap();
+        s.save(&mut st).unwrap();
+        drop(s);
+        let (_s, loaded) = Storage::open(&dir, None, 0).unwrap();
         let h = &loaded.history[&ConvId::Direct([9; 32])];
         assert_eq!(h[0].attachment.as_ref(), Some(&a));
         assert_eq!(h[1].attachment.as_ref(), Some(&a));
         assert_eq!(h[2].attachment, None);
         assert_eq!(loaded.files, st.files);
         assert_eq!((loaded.voice, &loaded.devices), (st.voice, &st.devices));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A profile saved with a message in each of two conversations.
+    fn two_conversations() -> (std::path::PathBuf, Storage, State) {
+        let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+        let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+        for conv in [A, B] {
+            let m = message(1, None);
+            st.push_history(MessageView { conv, ..m });
+        }
+        s.save(&mut st).unwrap();
+        (dir, s, st)
+    }
+
+    const A: ConvId = ConvId::Direct([1; 32]);
+    const B: ConvId = ConvId::Group([2; 16]);
+
+    fn pages(dir: &std::path::Path) -> BTreeSet<std::path::PathBuf> {
+        let files = std::fs::read_dir(dir.join("history")).unwrap();
+        files.map(|f| f.unwrap().path()).collect()
+    }
+
+    /// The messages of A and of B, as the next start finds them.
+    fn opened(dir: &std::path::Path) -> [Option<Vec<u8>>; 2] {
+        let (_s, st) = Storage::open(dir, None, 0).unwrap();
+        [A, B].map(|c| Some(st.history.get(&c)?.iter().map(|m| m.id[0]).collect()))
+    }
+
+    #[test]
+    fn a_save_writes_only_the_conversations_that_changed() {
+        let (dir, mut s, mut st) = two_conversations();
+        let first = pages(&dir);
+        assert_eq!(first.len(), 2);
+        st.display_name = "alice".into();
+        s.save(&mut st).unwrap();
+        assert_eq!(pages(&dir), first, "no message changed");
+
+        st.push_history(MessageView {
+            conv: A,
+            ..message(2, None)
+        });
+        s.save(&mut st).unwrap();
+        let second = pages(&dir);
+        assert_eq!((second.len(), second.intersection(&first).count()), (2, 1));
+
+        // neither a new start nor a new passphrase writes them again
+        drop(s);
+        let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+        s.set_passphrase(Some("")).unwrap();
+        s.save(&mut st).unwrap();
+        assert_eq!(pages(&dir), second);
+
+        st.forget(&A);
+        s.save(&mut st).unwrap();
+        let third = pages(&dir);
+        assert_eq!((third.len(), third.intersection(&first).count()), (1, 1));
+        drop(s);
+        assert_eq!(opened(&dir), [None, Some(vec![1])]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Not lost: another start may read it.
+    #[test]
+    fn a_page_that_cannot_be_read_stops_the_start() {
+        let (dir, s, _) = two_conversations();
+        let a = dir.join("history").join(hex(&s.page(&A).id));
+        drop(s);
+        let aside = dir.join("aside");
+        std::fs::rename(&a, &aside).unwrap();
+        std::fs::create_dir(&a).unwrap();
+        assert!(Storage::open(&dir, None, 0).is_err());
+        std::fs::remove_dir(&a).unwrap();
+        std::fs::rename(&aside, &a).unwrap();
+        assert_eq!(opened(&dir), [Some(vec![1]), Some(vec![1])]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_cannot_be_synced_is_an_error() {
+        let dir = std::env::temp_dir();
+        assert!(fs::sync_dir(&dir).is_ok());
+        assert!(fs::sync_dir(&dir.join(hex(&random::<8>()))).is_err());
+    }
+
+    #[test]
+    fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
+        let (dir, mut s, mut st) = two_conversations();
+        let backup = st.backup("pass").unwrap();
+        s.set_passphrase(Some("pass")).unwrap();
+        s.save(&mut st).unwrap();
+        let profile = std::fs::read(dir.join("state.hearth")).unwrap();
+        let e = s.restore(&profile, "pass").err().unwrap();
+        assert!(e.to_string().contains("not a backup"), "{e}");
+        let mut st = s.restore(&backup, "pass").unwrap();
+        assert_eq!([A, B].map(|c| st.history[&c].len()), [1, 1]);
+        s.save(&mut st).unwrap();
+        assert_eq!(pages(&dir).len(), 2, "its pages take the place of others");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_last_one_whole() {
+        let (dir, mut s, mut st) = two_conversations();
+        let before = pages(&dir);
+        st.push_history(MessageView {
+            conv: A,
+            ..message(2, None)
+        });
+        // a directory where the state is written first
+        std::fs::create_dir(dir.join("state.hearth.tmp")).unwrap();
+        assert!(s.save(&mut st).is_err());
+        assert_eq!(pages(&dir), before, "what it wrote is gone");
+        assert_eq!(st.history[&A].len(), 2, "the messages stay in memory");
+        drop(s);
+        assert_eq!(opened(&dir), [Some(vec![1]), Some(vec![1])]);
+
+        let (mut s, _) = Storage::open(&dir, None, 0).unwrap();
+        std::fs::remove_dir(dir.join("state.hearth.tmp")).unwrap();
+        s.save(&mut st).unwrap();
+        drop(s);
+        assert_eq!(opened(&dir), [Some(vec![1, 2]), Some(vec![1])]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_damaged_page_costs_only_its_messages() {
+        let (dir, s, _) = two_conversations();
+        let page = |s: &Storage, c| dir.join("history").join(hex(&s.page(&c).id));
+        let (a, b) = (page(&s, A), page(&s, B));
+        drop(s);
+        // another page in its place, and one that no state lists
+        std::fs::copy(&b, &a).unwrap();
+        let stray = dir.join("history").join("stray");
+        std::fs::write(&stray, b"x").unwrap();
+        assert_eq!(opened(&dir), [None, Some(vec![1])]);
+        assert!(!stray.exists());
+        std::fs::remove_file(&a).unwrap();
+        assert_eq!(opened(&dir), [None, Some(vec![1])]);
+        // it can be written again
+        let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+        st.push_history(MessageView {
+            conv: A,
+            ..message(3, None)
+        });
+        s.save(&mut st).unwrap();
+        drop(s);
+        assert_eq!(opened(&dir), [Some(vec![3]), Some(vec![1])]);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

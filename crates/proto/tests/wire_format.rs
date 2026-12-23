@@ -205,7 +205,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             ServerMsg::Deliver {
                 id: 12345,
                 ts: 1_766_000_000_000,
-                payload: vec![0, 1, 2, 255],
+                payload: vec![0, 1, 2, 255].into(),
             },
         ),
         ("server.sent", ServerMsg::Sent { req: 43 }),

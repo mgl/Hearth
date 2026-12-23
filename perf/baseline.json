@@ -166,12 +166,12 @@
    "max": 360000
   },
   "micro/frame_write/instructions": {
-   "ref": 9623,
-   "max": 15000
+   "ref": 1725,
+   "max": 2700
   },
   "micro/frame_read/instructions": {
-   "ref": 8923,
-   "max": 14000
+   "ref": 863,
+   "max": 1400
   },
   "micro/records_encode/instructions": {
    "ref": 830,
