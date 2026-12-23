@@ -95,10 +95,11 @@ class Sending {
     this.encode();
   }
 
-  // `frame` at this size, with a time of its own: a picture may be sent more
-  // than once.
-  scaled(frame, width, height, timestamp) {
-    if (frame.displayWidth === width && frame.displayHeight === height) return new VideoFrame(frame, { timestamp });
+  // `frame` with a time of its own: a picture may be sent more than once. The
+  // encoder scales it: a canvas goes through the GPU and back, which takes ten
+  // times as long. But it knows nothing of a phone held sideways.
+  timed(frame, width, height, timestamp) {
+    if (!frame.rotation && !frame.flip) return new VideoFrame(frame, { timestamp });
     this.canvas ??= new OffscreenCanvas(width, height);
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
@@ -122,7 +123,7 @@ class Sending {
     try {
       const [width, height] = fit(latest.displayWidth, latest.displayHeight, go.width, go.height);
       this.configure(width, height);
-      const frame = this.scaled(latest, width, height, Math.round(now * 1000));
+      const frame = this.timed(latest, width, height, Math.round(now * 1000));
       this.encoder.encode(frame, { keyFrame: this.key });
       frame.close();
     } catch (e) {

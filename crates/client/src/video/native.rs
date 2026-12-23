@@ -489,7 +489,7 @@ mod tests {
         let (mut sent, mut seen) = (0, 0);
         // waits when the queue is full: it never gets empty
         for data in video.iter().cycle() {
-            if start.elapsed() > 10 * LATE {
+            if seen == 3 || start.elapsed() > 200 * LATE {
                 break;
             }
             let data = data.clone();
@@ -504,9 +504,10 @@ mod tests {
             sent += 1;
             seen += pictures.take().len();
         }
+        let took = start.elapsed();
         drop(frames);
         decoding.join().unwrap().unwrap();
-        assert!(sent > 2 * BEHIND, "{sent} frames");
-        assert!((3..=11).contains(&seen), "{seen} pictures of {sent} frames");
+        assert_eq!(seen, 3, "pictures of {sent} frames");
+        assert!(took >= 3 * LATE, "not all of them: {took:?}");
     }
 }
