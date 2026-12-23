@@ -253,8 +253,10 @@ change on its own.
   TCP fallback to go through `CONNECT`. Done for proxies named by
   `HTTPS_PROXY`, `ALL_PROXY` or the Windows and macOS settings, with basic
   authentication and the exceptions (`NO_PROXY`); the proxy also resolves
-  the relay's name, for networks without outside DNS. Left: PAC files, and
-  the NTLM or Kerberos authentication some corporate proxies ask for.
+  the relay's name, for networks without outside DNS. Done too for proxies
+  a script chooses (PAC), which the system fetches and runs, and for those
+  that ask for NTLM; on Windows, the app signs in to them as the user, with
+  Kerberos where the domain has it. Left: Kerberos on Linux and macOS.
 - **Browsers.** WebTransport over HTTP/2 would be the natural fallback, but
   its specification is still an IETF draft and no browser ships it that we
   could confirm. Done instead: a WebSocket to the relay's TCP port carries
