@@ -178,10 +178,10 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::super::bench::Bench;
+    use super::super::tests::PEER;
     use super::*;
     use crate::content::{FileRef, Message};
 
-    const PEER: IdentityKey = [2; 32];
     const DIRECT: ConvId = ConvId::Direct(PEER);
 
     impl Bench {
