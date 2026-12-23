@@ -677,8 +677,85 @@ mod tests {
         let me = b.e.me();
         let g = group(&mut b, me, &[]);
         b.e.command(Command::JoinVoice(g));
+        let call = b.e.call.as_ref().unwrap().id;
         let members = vec![*PEER];
         b.e.command(Command::AddGroupMembers { group: g, members });
-        assert_eq!(b.e.call.as_ref().unwrap().allowed, [*PEER].into());
+        let now = b.e.call.as_ref().unwrap();
+        assert_eq!((now.id, &now.allowed), (call, &[*PEER].into()));
+        // who goes does not know where it goes on
+        let member = *PEER;
+        b.e.command(Command::RemoveGroupMember { group: g, member });
+        assert_ne!(b.e.call.as_ref().unwrap().id, call);
+    }
+
+    #[tokio::test]
+    async fn only_the_last_administrator_names_another_on_leaving() {
+        let mut b = Bench::new("leave");
+        let (me, other) = (b.e.me(), random());
+        let on = true;
+        for (admin, two) in [(*PEER, false), (me, true)] {
+            let g = group(
+                &mut b,
+                admin,
+                &[if admin == me { *PEER } else { me }, other],
+            );
+            let gr = b.e.st.groups.get_mut(&g).unwrap();
+            if two {
+                assert!(gr.edit(&me, GroupEdit::Admin { member: *PEER, on }));
+            }
+            failed(&b);
+            b.e.command(Command::LeaveGroup(g));
+            assert!(!failed(&b));
+            assert!(matches!(
+                waiting(&mut b, other)[..],
+                [DirectContent::GroupLeave { group }] if group == g
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_state_out_of_bounds_is_refused() {
+        let mut b = Bench::new("bounds");
+        let me = b.e.me();
+        let g = group(&mut b, *PEER, &[me]);
+        let hour = 3600 * 1000;
+        let mut takes = |change: &dyn Fn(&mut GroupState)| {
+            let mut state = b.e.st.groups[&g].state.clone();
+            change(&mut state);
+            b.e.direct(*PEER, 0, DirectContent::GroupState(state.clone()));
+            b.e.st.groups[&g].state == state
+        };
+        let administrators = |n: usize| {
+            move |s: &mut GroupState| {
+                s.admins[0].changes += 1;
+                s.admins.truncate(1);
+                while s.admins.len() < n {
+                    s.admins.push(Admin {
+                        id: random(),
+                        changes: 0,
+                        active: false,
+                    });
+                }
+            }
+        };
+        assert!(!takes(&administrators(4 * MAX_RECIPIENTS + 1)));
+        assert!(takes(&administrators(4 * MAX_RECIPIENTS)));
+        let now = now_millis();
+        assert!(!takes(&|s| s.admins[0].changes = now + 25 * hour));
+        assert!(takes(&|s| s.admins[0].changes = now + 23 * hour));
+    }
+
+    #[tokio::test]
+    async fn a_group_we_asked_to_join_comes_past_other_requests() {
+        let mut b = Bench::new("asked");
+        let state = GroupState::new("team".into(), *PEER, vec![*PEER, b.e.me()]);
+        let state = DirectContent::GroupState(state);
+        let DirectContent::GroupState(GroupState { id, .. }) = state else {
+            unreachable!()
+        };
+        b.e.st.blocked.insert(*PEER, String::new());
+        assert!(b.e.st.ignores(&PEER, &state));
+        b.e.st.joining.insert(id, [*PEER].into());
+        assert!(!b.e.st.ignores(&PEER, &state));
     }
 }

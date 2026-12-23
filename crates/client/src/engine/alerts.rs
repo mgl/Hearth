@@ -376,6 +376,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_member_who_is_no_contact_is_named_with_a_doubt() {
+        let mut b = Bench::new("member-alerts");
+        b.friend();
+        let (other, me) = (random(), b.e.me());
+        let state = GroupState::new("Club".into(), *PEER, vec![*PEER, other, me]);
+        let group = state.id;
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
+        for (from, name, shown) in [
+            (other, "", short(&other)),
+            (other, "Eve", "Eve (?)".into()),
+            (*PEER, "Eve", "Ann".into()),
+        ] {
+            let member = DirectContent::Member {
+                group,
+                name: name.into(),
+                picture: None,
+                hello: false,
+            };
+            b.e.direct(from, 0, member);
+            let mut key = OwnSenderKey::generate();
+            b.knows(from);
+            b.e.sender_key(from, &key.distribution(group));
+            let text = GroupContent::Message {
+                channel: "general".into(),
+                message: Message::text(random(), 0, "hello".into()),
+            };
+            let m = key.encrypt(group, from, &encode(&text).unwrap());
+            b.e.group_message(m, 0);
+            b.later();
+            assert_eq!(b.alerts(), [alert(&format!("{shown} · Club"), "hello")]);
+        }
+    }
+
+    #[tokio::test]
     async fn strangers_share_one_alert_and_choose_none_of_its_text() {
         let mut b = Bench::new("stranger-alerts");
         b.text(*PEER, "buy this");
