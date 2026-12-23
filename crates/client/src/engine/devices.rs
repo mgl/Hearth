@@ -586,8 +586,12 @@ pub(super) mod tests {
         b.has_devices(person, 1, &[kept]);
         assert_eq!(b.e.devices_of(&person), [kept, gone], "not a later list");
         b.e.dirty = false;
+        while b.events.try_recv().is_ok() {}
         b.has_devices(person, 2, &[kept]);
         assert!(b.e.dirty);
+        let told = std::iter::from_fn(|| b.events.try_recv().ok());
+        let failed = told.filter(|e| matches!(e, Event::Error(_))).count();
+        assert_eq!(failed, 0, "nothing to do in a group of others");
         assert_eq!(b.waits_for(&gone), 0);
         assert!(b.waits_for(&kept) > 0);
         assert_ne!(secret(&b, ours), secrets[0]);

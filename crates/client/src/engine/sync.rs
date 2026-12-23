@@ -494,8 +494,16 @@ mod tests {
         let (mut bob, mut main, mut second) = three("groups").await;
         let (name, members) = ("Club".into(), vec![bob.e.me()]);
         second.e.command(Command::CreateGroup { name, members });
-        carry(&mut [&mut bob, &mut main, &mut second]).await;
+        for (to, payload) in second.envelopes().await {
+            if to == [main.device()] {
+                main.e.deliver(0, payload);
+            }
+        }
         let g = *second.e.st.groups.keys().next().unwrap();
+        assert!(main.e.st.groups.contains_key(&g));
+        assert!(main.envelopes().await.is_empty(), "who made it says so");
+        second.e.broadcast_group(&g);
+        carry(&mut [&mut bob, &mut main, &mut second]).await;
         assert!(main.e.st.groups[&g].accepted, "it is ours");
         assert!(bob.e.st.groups[&g].accepted, "from a contact");
         let club = ConvId::Group(g);

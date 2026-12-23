@@ -355,28 +355,34 @@ mod tests {
 
     #[test]
     fn two_devices_of_an_administrator_agree() {
-        let (mut one, mut two) = (group(), group());
-        let mut eves = one.clone();
-        two.state = one.state.clone();
-        assert!(one.edit(&ANN, name("crew")));
-        assert!(two.edit(&ANN, GroupEdit::AddChannel("news".into())));
-        assert_eq!(one.state.admins, two.state.admins);
-        let (a, b) = (one.state.clone(), two.state.clone());
-        assert!(eves.receive(&EVE, *ANN, a.clone()));
-        assert_eq!(eves.receive(&EVE, *ANN, b.clone()), b.follows(&a));
-        // one of them gives way, and makes its change again
-        let (kept, lost, winner) = match b.follows(&a) {
-            true => (&mut two, &mut one, b),
-            false => (&mut one, &mut two, a),
-        };
-        assert!(!kept.receive(&ANN, *ANN, lost.state.clone()));
-        assert!(lost.receive(&ANN, *ANN, winner.clone()));
-        assert!(!lost.receive(&ANN, *ANN, winner));
-        assert!(lost.lost() && lost.redo(&ANN));
-        for g in [kept, &mut eves] {
-            assert!(g.receive(&ANN, *ANN, lost.state.clone()));
-            assert_eq!(g.state.name, "crew");
-            assert_eq!(g.state.channels, ["general", "news"]);
+        // which of the two gives way is a matter of luck
+        for _ in 0..16 {
+            let mut one = group();
+            let (mut two, mut eves) = (one.clone(), one.clone());
+            assert!(one.edit(&ANN, name("crew")));
+            for g in [&mut two, &mut eves] {
+                assert!(g.receive(&ANN, *ANN, one.state.clone()));
+            }
+            assert!(one.edit(&ANN, GroupEdit::AddChannel("news".into())));
+            assert!(two.edit(&ANN, name("band")));
+            assert_eq!(one.state.admins, two.state.admins);
+            let (a, b) = (one.state.clone(), two.state.clone());
+            assert!(eves.receive(&EVE, *ANN, a.clone()));
+            assert_eq!(eves.receive(&EVE, *ANN, b.clone()), b.follows(&a));
+            let (kept, lost, winner) = match b.follows(&a) {
+                true => (&mut two, &mut one, b),
+                false => (&mut one, &mut two, a),
+            };
+            assert!(!kept.receive(&ANN, *ANN, lost.state.clone()));
+            assert!(lost.receive(&ANN, *ANN, winner.clone()));
+            assert!(!lost.receive(&ANN, *ANN, winner));
+            // it makes its change again, and only that one
+            assert!(lost.lost() && lost.redo(&ANN));
+            for g in [kept, &mut eves] {
+                assert!(g.receive(&ANN, *ANN, lost.state.clone()));
+                assert_eq!(g.state.name, "band");
+                assert_eq!(g.state.channels, ["general", "news"]);
+            }
         }
     }
 
