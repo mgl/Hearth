@@ -63,7 +63,7 @@ pub enum Internal {
     /// The prekeys of a device.
     Bundle(IdentityKey, Option<Box<PrekeyBundle>>),
     /// Something arrived at the address of our link code.
-    Asked { id: u64, payload: Vec<u8> },
+    Asked { id: u64, payload: bytes::Bytes },
     /// The copy for a new device is on the relay, or not.
     CopyGiven {
         key: IdentityKey,
@@ -258,13 +258,17 @@ impl Engine {
         let files_dir = storage.files_dir();
         let mut st = st;
         // uploads do not survive a restart: the file is no longer in memory
-        for m in st.history.values_mut().flatten() {
-            if m.outgoing
-                && m.status == MessageStatus::Pending
-                && m.attachment.is_some()
-                && !st.files.contains_key(&m.id)
-            {
-                m.status = MessageStatus::Failed;
+        for h in st.history.values_mut() {
+            let lost = |m: &MessageView| {
+                m.outgoing
+                    && m.status == MessageStatus::Pending
+                    && m.attachment.is_some()
+                    && !st.files.contains_key(&m.id)
+            };
+            // looked for first: what is borrowed to be changed is saved again
+            let lost: Vec<usize> = (0..h.len()).filter(|&i| lost(&h[i])).collect();
+            for i in lost {
+                h[i].status = MessageStatus::Failed;
             }
         }
         Self {
@@ -509,14 +513,7 @@ impl Engine {
             return;
         }
         if self.dirty {
-            let bytes = match self.storage.sealer.encrypt(&self.st) {
-                Ok(b) => b,
-                Err(e) => {
-                    self.error(format!("Could not save: {e:#}"));
-                    return;
-                }
-            };
-            match self.storage.persist(bytes, &self.internal_tx) {
+            match self.storage.persist(&mut self.st, &self.internal_tx) {
                 Persist::Done(Ok(())) => self.dirty = false,
                 Persist::Done(Err(e)) => {
                     self.error(format!("Could not save: {e:#}"));
@@ -715,7 +712,7 @@ impl Engine {
             ServerMsg::Deliver { id, ts, payload } => {
                 self.to_ack.push(id);
                 self.dirty = true;
-                self.deliver(ts, payload);
+                self.deliver(ts, payload.into());
             }
             ServerMsg::Sent { req } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
@@ -793,6 +790,7 @@ impl Engine {
             }
             Internal::Saved(r) => {
                 self.saving = false;
+                self.storage.save_ended(r.is_ok());
                 let mut acks = std::mem::take(&mut self.acks_after_save);
                 if let Err(e) = r {
                     self.error(format!("Could not save: {e}"));

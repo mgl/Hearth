@@ -184,6 +184,10 @@ uploads do not follow a request for tokens. The first one does.
   sealed again under the new key, and the stored key is written before the
   state it opens and deleted after a passphrase replaces it, so the state
   always opens whenever the save stops.
+- The messages of each conversation are in a file of their own, sealed under
+  a random key that only the state holds. Whoever reads the disk without the
+  key of the state sees how many conversations there are, their sizes and
+  when each last changed, but not whose they are.
 - **Desktop**: writes are atomic (fsync then rename). An exclusive lock
   stops two instances from making the ratchets diverge.
 - **Browser**: IndexedDB (state and key in one transaction per save) and a

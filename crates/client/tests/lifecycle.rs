@@ -237,19 +237,29 @@ async fn stop_returns_once_the_state_is_saved() {
         (h, name)
     };
     let (mut h, _) = ready(start(cfg.clone()).unwrap()).await;
+    let mut fastest = Duration::MAX;
     for i in 0..5 {
         connected(&h).await;
         // changed just before the quit: the final save must hold it
         let name = format!("name {i}");
         h.send(Command::SetDisplayName(name.clone()));
-        let stopped = tokio::task::spawn_blocking(move || h.stop(Duration::from_secs(5)))
-            .await
-            .unwrap();
+        let (stopped, took) = tokio::task::spawn_blocking(move || {
+            let t = std::time::Instant::now();
+            (h.stop(Duration::from_secs(5)), t.elapsed())
+        })
+        .await
+        .unwrap();
+        fastest = fastest.min(took);
         assert!(stopped, "the client did not stop within 5 s");
         let (next, saved) = ready(start(cfg.clone()).unwrap()).await;
         assert_eq!(saved, name, "the last change was not saved");
         h = next;
     }
+    // (the wait for a save still under way, 3 s, is the browser's)
+    assert!(
+        fastest < Duration::from_secs(2),
+        "the client waited for nothing: {fastest:?}"
+    );
     assert!(
         tokio::task::spawn_blocking(move || h.stop(Duration::from_secs(5)))
             .await

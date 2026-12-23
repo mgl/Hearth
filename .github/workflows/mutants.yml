@@ -89,10 +89,15 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
       - name: Mutants
-        run: >-
-          cargo mutants -p ${{ matrix.package }} ${{ matrix.tests }}
-          --shard ${{ matrix.shard }} --sharding round-robin
-          --annotations github -j 2
+        # a mutant that loops for ever is found out by its timeout (exit code
+        # 3, also when others survive)
+        run: |
+          code=0
+          cargo mutants -p ${{ matrix.package }} ${{ matrix.tests }} \
+            --shard ${{ matrix.shard }} --sharding round-robin \
+            --annotations github -j 2 || code=$?
+          if [[ $code == 3 && ! -s mutants.out/missed.txt ]]; then code=0; fi
+          exit $code
       - if: always()
         run: scripts/mutants-summary.sh mutants.out >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

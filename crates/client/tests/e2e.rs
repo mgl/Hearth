@@ -239,6 +239,7 @@ async fn full_scenario() {
     });
     wait(&a, "queued on server", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, conv: ConvId::Direct(x), .. } if *x == d_id).then_some(())).await;
     // the message, and the profile a sends to a new contact before it
+    // (its queue is under the key of d's device, which only a knows)
     until(|| server.queued_messages() == 2).await;
     let d = start(&addr, d_dir.clone());
     assert_eq!(d.h.me, d_id, "identity persisted");

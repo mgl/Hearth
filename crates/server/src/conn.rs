@@ -5,6 +5,7 @@ use crate::rooms::{Member, Room};
 use crate::store::{OTK_LOW_WATERMARK, StoredBundle};
 use crate::wire::Wire;
 use crate::{Online, Shared};
+use bytes::Bytes;
 use hearth_crypto::devices::verify_record;
 use hearth_crypto::identity::{verify, verify_identity_x};
 use hearth_crypto::token::Grant;
@@ -491,6 +492,8 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     continue;
                 }
                 let ts = now_millis();
+                // one copy, whatever the number of recipients
+                let payload = Bytes::from(payload);
                 let mut deliveries = Vec::with_capacity(to.len());
                 let mut failed = false;
                 {
