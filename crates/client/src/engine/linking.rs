@@ -397,7 +397,7 @@ fn device_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::bench::Bench;
-    use super::super::devices::tests::two_devices;
+    use super::super::devices::tests::{listed, two_devices};
     use super::*;
 
     fn on_a_relay(what: &str) -> Bench {
@@ -757,6 +757,17 @@ mod tests {
         assert!(matches!(second.events()[..], [Event::Removed]));
         assert!(second.fails(Command::SetRelay("other:1".into())));
         assert!(second.e.st.relay.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_list_follows_one_signed_by_a_clock_ahead() {
+        let (mut main, second) = two_devices("ahead");
+        let ahead = now_millis() + 60_000;
+        let root = main.e.st.root.clone().unwrap();
+        main.e.st.own_devices = listed(&root, ahead, &[&main, &second]);
+        main.e.remove_device(second.device());
+        let list = &main.e.st.own_devices;
+        assert_eq!((list.version(), list.devices().len()), (ahead + 1, 1));
     }
 
     #[tokio::test]
