@@ -8,6 +8,14 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Identities: an ID now names a person, who can have up to eight devices. Each
+  has keys of its own, and a message goes to all of them. The main device adds
+  another with a code to type on it, gives it a copy of the profile, and can
+  remove it. They keep each other up to date: messages sent, conversations
+  read, contacts, groups and calls. See **Devices…** in the settings. The relay
+  keeps the sealed list of someone's devices: it cannot tell whose list it is,
+  nor how many devices are on it. Protocol version 7; earlier profiles and
+  relay state are not read, so everyone gets a new ID.
 - Performance: a new message no longer writes the whole profile to disk, only
   its conversation: 5 ms instead of 120 ms with 250,000 messages. Earlier
   profiles are not read. Messages and files take 5 to 10 times less work to
@@ -194,6 +202,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A call on a very slow uplink (16 kb/s) no longer starts too fast, seconds
+  behind, when the link was already busy before it.
 - Messages older than the last 500 of a conversation could no longer be seen
   after a restart: they load when you scroll up to them.
 - A message that arrives while Hearth is in the background stays unread, even

@@ -349,6 +349,7 @@ impl Engine {
             return;
         }
         if matches!(change, Change::Delete) && !ours {
+            self.tell_own(&Own::Deleted { conv, id });
             self.delete(conv, id);
             return;
         }
@@ -461,7 +462,8 @@ mod tests {
         b.e.direct(*PEER, 0, DirectContent::GroupState(state));
         let say = |b: &mut Bench, from: IdentityKey, c: GroupContent| {
             let mut key = OwnSenderKey::generate();
-            b.e.direct(from, 0, DirectContent::SenderKey(key.distribution(g)));
+            b.knows(from);
+            b.e.sender_key(from, &key.distribution(g));
             let m = key.encrypt(g, from, &encode(&c).unwrap());
             b.e.group_message(m, 0);
         };

@@ -16,13 +16,15 @@
 mod history;
 
 use crate::api::{
-    AlertSettings, ConvId, DeviceChoice, MessageView, MsgId, PushToTalk, Relay, VoiceSettings,
+    AlertSettings, ConvId, DeviceChoice, MessageStatus, MessageView, MsgId, PushToTalk, Relay,
+    VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef};
 use crate::group::Group;
 use crate::wallet::Stock;
 use anyhow::{Context, Result, bail};
-use hearth_crypto::identity::IdentitySecret;
+use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
+use hearth_crypto::identity::{Identity, IdentitySecret};
 use hearth_crypto::prims::{Aead, random};
 use hearth_crypto::seal::GroupSeal;
 use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey};
@@ -38,7 +40,7 @@ use zeroize::Zeroizing;
 pub use history::History;
 use history::{Changes, PageId, Pages};
 
-const MAGIC: &[u8; 5] = b"HRTH\x04";
+const MAGIC: &[u8; 5] = b"HRTH\x05";
 pub const HISTORY_PER_CONV: usize = 5000;
 const SEEN_IDS: usize = 20_000;
 /// Envelopes no group could open yet, kept until the invite arrives: at most
@@ -66,6 +68,7 @@ pub struct Contact {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OwnGroupKey {
     pub key: OwnSenderKey,
+    /// Devices, or people whose devices we do not know yet.
     pub sent_to: BTreeSet<IdentityKey>,
 }
 
@@ -91,6 +94,19 @@ pub struct PendingPlain {
     pub msg: Option<(ConvId, MsgId)>,
 }
 
+/// A sealed group message for someone whose devices we do not know yet.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct PendingEnvelope {
+    pub payload: Vec<u8>,
+    pub msg: Option<(ConvId, MsgId)>,
+}
+
+/// What we know of someone, contact or not, to write to them.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Person {
+    pub devices: Devices,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingGroup {
     pub msg: GroupMessage,
@@ -107,7 +123,20 @@ pub struct PendingSealed {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct State {
+    /// The keys of this device.
     pub identity: IdentitySecret,
+    /// Our ID.
+    pub me: IdentityKey,
+    /// The key behind it, on the main device only.
+    pub root: Option<Root>,
+    pub own_devices: SignedDevices,
+    pub people: HashMap<IdentityKey, Person>,
+    /// The version of our list that each device was told.
+    pub list_sent: HashMap<IdentityKey, u64>,
+    /// The version that each device of others writes to.
+    pub heard: HashMap<IdentityKey, u64>,
+    /// When the user last changed something our devices share.
+    pub did: HashMap<(u8, ConvId), u64>,
     pub display_name: String,
     pub picture: Option<Arc<Vec<u8>>>,
     pub prekeys: PrekeyStore,
@@ -123,7 +152,9 @@ pub struct State {
     pub blocked: BTreeMap<IdentityKey, String>,
     pub history: HashMap<ConvId, History>,
     pub outbox: VecDeque<OutboxItem>,
+    /// By device, or by person while we do not know their devices.
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
+    pub pending_envelopes: HashMap<IdentityKey, VecDeque<PendingEnvelope>>,
     pub pending_group: VecDeque<PendingGroup>,
     pub pending_sealed: VecDeque<PendingSealed>,
     pub relay: Option<Relay>,
@@ -144,12 +175,49 @@ pub struct State {
     pub tokens: Arc<Mutex<Stock>>,
     /// It comes from a backup, and others have not been told yet.
     pub restored: bool,
+    /// What the user calls our devices.
+    pub device_names: HashMap<IdentityKey, String>,
+    /// The main device took this one off the list.
+    pub removed: bool,
 }
 
+/// What a device that joins an identity gets of its profile: all but keys,
+/// which each device has of its own, and settings.
+#[derive(Serialize, Deserialize)]
+pub struct ProfileCopy {
+    pub me: IdentityKey,
+    pub own_devices: SignedDevices,
+    device_names: HashMap<IdentityKey, String>,
+    people: HashMap<IdentityKey, Person>,
+    display_name: String,
+    picture: Option<Arc<Vec<u8>>>,
+    contacts: HashMap<IdentityKey, Contact>,
+    groups: HashMap<GroupId, Group>,
+    blocked: BTreeMap<IdentityKey, String>,
+    history: HashMap<ConvId, Vec<MessageView>>,
+    files: HashMap<MsgId, FileRef>,
+    seen: VecDeque<MsgId>,
+}
+
+/// The largest [`ProfileCopy`], as encoded; older messages stay out of it.
+const COPY_MAX: usize = 16 << 20;
+
 impl State {
+    /// A new person, whose only device has the keys `identity`.
     pub fn new(identity: IdentitySecret, now: u64) -> Self {
+        let root = Root::generate();
+        let device = Identity::from_secret(&identity).expect("our own keys");
+        let device = Device::joining(&device, &root.public());
+        let own_devices = root.sign(1, vec![device]).expect("one device");
         Self {
             identity,
+            me: root.public(),
+            root: Some(root),
+            own_devices,
+            people: HashMap::new(),
+            list_sent: HashMap::new(),
+            heard: HashMap::new(),
+            did: HashMap::new(),
             display_name: String::new(),
             picture: None,
             prekeys: PrekeyStore::new(now),
@@ -163,6 +231,7 @@ impl State {
             history: HashMap::new(),
             outbox: VecDeque::new(),
             pending_plain: HashMap::new(),
+            pending_envelopes: HashMap::new(),
             pending_group: VecDeque::new(),
             pending_sealed: VecDeque::new(),
             relay: None,
@@ -178,7 +247,87 @@ impl State {
             files: HashMap::new(),
             tokens: Arc::default(),
             restored: false,
+            device_names: HashMap::new(),
+            removed: false,
         }
+    }
+
+    /// Whether nobody would lose anything if another profile took the place
+    /// of this one.
+    pub fn is_new(&self) -> bool {
+        self.contacts.is_empty() && self.groups.is_empty()
+    }
+
+    /// This profile for another of our devices ([`ProfileCopy`]), encoded.
+    pub fn copy(&self) -> Vec<u8> {
+        self.copy_within(COPY_MAX)
+    }
+
+    fn copy_within(&self, max: usize) -> Vec<u8> {
+        let mut last = HISTORY_PER_CONV;
+        loop {
+            let copy = postcard::to_allocvec(&self.copy_of(last)).expect("our own profile");
+            if copy.len() <= max || last == 0 {
+                return copy;
+            }
+            last /= 2;
+        }
+    }
+
+    /// With the `last` messages of each conversation.
+    fn copy_of(&self, last: usize) -> ProfileCopy {
+        let recent = |h: &VecDeque<MessageView>| {
+            let mut h: Vec<_> = h.range(h.len().saturating_sub(last)..).cloned().collect();
+            // this device sends them
+            for m in h.iter_mut().filter(|m| m.status == MessageStatus::Pending) {
+                m.status = MessageStatus::Sent;
+            }
+            h
+        };
+        let history: HashMap<_, _> = self.history.iter().map(|(c, h)| (*c, recent(h))).collect();
+        let shown: HashSet<_> = history.values().flatten().map(|m| m.id).collect();
+        let files = self.files.iter().filter(|(id, _)| shown.contains(*id));
+        ProfileCopy {
+            me: self.me,
+            own_devices: self.own_devices.clone(),
+            device_names: self.device_names.clone(),
+            people: self.people.clone(),
+            display_name: self.display_name.clone(),
+            picture: self.picture.clone(),
+            contacts: self.contacts.clone(),
+            groups: self.groups.clone(),
+            blocked: self.blocked.clone(),
+            files: files.map(|(id, f)| (*id, f.clone())).collect(),
+            history,
+            seen: self.seen.clone(),
+        }
+    }
+
+    /// This device becomes one of those of `c`.
+    pub fn take_copy(&mut self, c: ProfileCopy) {
+        let history = c
+            .history
+            .into_iter()
+            .map(|(c, h)| (c, VecDeque::from(h).into()));
+        *self = Self {
+            me: c.me,
+            root: None,
+            own_devices: c.own_devices,
+            device_names: c.device_names,
+            people: c.people,
+            display_name: c.display_name,
+            picture: c.picture,
+            contacts: c.contacts,
+            groups: c.groups,
+            blocked: c.blocked,
+            history: history.collect(),
+            files: c.files,
+            seen_set: c.seen.iter().copied().collect(),
+            seen: c.seen,
+            // told of the identity this device leaves
+            list_sent: HashMap::new(),
+            ..self.clone()
+        };
     }
 
     /// A copy to open elsewhere or later, sealed with `passphrase`. This
@@ -1482,5 +1631,80 @@ mod tests {
         st.next_req = u32::MAX;
         assert_eq!(st.alloc_req(), 0x7fff_ffff);
         assert_eq!(st.alloc_req(), 1);
+    }
+
+    #[test]
+    fn a_device_takes_the_whole_copy() {
+        let mut st = State::new(Identity::generate().to_secret(), 0);
+        // one of each, as a map gives its entries in no set order
+        let other = State::new(Identity::generate().to_secret(), 0);
+        let devices = other.own_devices.verify(&other.me).unwrap();
+        st.people.insert(other.me, Person { devices });
+        st.display_name = "Ada".into();
+        st.picture = Some(Arc::new(vec![1]));
+        st.device_names.insert(other.me, "Laptop".into());
+        st.blocked.insert(other.me, "Eve".into());
+        group(&mut st, "a");
+        let m = message(1, None);
+        let file = FileRef {
+            blob: [1; 16],
+            key: [2; 32],
+            size: 1,
+            name: String::new(),
+            mime: String::new(),
+            dims: None,
+            duration_ms: None,
+        };
+        st.files.insert(m.id, file);
+        st.push_history(m);
+        st.mark_seen([7; 16]);
+
+        let mut new = State::new(Identity::generate().to_secret(), 0);
+        new.list_sent.insert(other.me, 1);
+        new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
+        assert!(new.copy() == st.copy());
+        assert!(new.root.is_none());
+        assert!(new.list_sent.is_empty(), "nobody knows the new list");
+    }
+
+    #[test]
+    fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
+        let mut st = State::new(Identity::generate().to_secret(), 0);
+        let conv = message(0, None).conv;
+        for n in 0..100 {
+            let mut m = message(n, None);
+            (m.status, m.body) = (MessageStatus::Pending, "x".repeat(100));
+            let file = FileRef {
+                blob: [n; 16],
+                key: [n; 32],
+                size: 1,
+                name: String::new(),
+                mime: String::new(),
+                dims: None,
+                duration_ms: None,
+            };
+            st.files.insert(m.id, file);
+            st.push_history(m);
+        }
+        st.mark_seen([7; 16]);
+        let open = |copy: &[u8]| postcard::from_bytes::<ProfileCopy>(copy).unwrap();
+        let all = st.copy();
+        assert_eq!(open(&all).history[&conv].len(), 100);
+        let whole = open(&st.copy_within(all.len()));
+        assert_eq!(whole.history[&conv].len(), 100);
+        let part = open(&st.copy_within(all.len() - 1));
+        let kept = &part.history[&conv];
+        // half of the most a conversation has, until it fits
+        assert_eq!(kept.len(), HISTORY_PER_CONV >> 6);
+        assert_eq!(kept.last().unwrap().id, message(99, None).id);
+        assert_eq!(part.files.len(), kept.len(), "those of its messages");
+        assert_eq!(open(&st.copy_within(0)).history[&conv].len(), 0);
+
+        let mut new = State::new(Identity::generate().to_secret(), 0);
+        new.take_copy(part);
+        assert_eq!(new.me, st.me);
+        let sent = |m: &MessageView| m.status == MessageStatus::Sent;
+        assert!(new.history[&conv].iter().all(sent), "by the other device");
+        assert!(!new.mark_seen([7; 16]));
     }
 }

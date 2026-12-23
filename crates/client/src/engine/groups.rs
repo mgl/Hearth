@@ -58,8 +58,13 @@ impl Engine {
         let Some(state) = self.st.groups.get(g).map(|gr| gr.state.clone()) else {
             return;
         };
-        for m in state.members.clone() {
-            self.send_direct(m, DirectContent::GroupState(state.clone()), None);
+        self.tell_own(&Own::Group(state.clone()));
+        self.tell_members(&state);
+    }
+
+    fn tell_members(&mut self, state: &GroupState) {
+        for m in &state.members {
+            self.send_direct(*m, DirectContent::GroupState(state.clone()), None);
         }
     }
 
@@ -149,15 +154,22 @@ impl Engine {
         if self.call.as_ref().is_some_and(|c| c.conv == conv) {
             self.leave_call();
         }
-        if let Some(gr) = self.st.groups.get(&g) {
+        if let Some(gr) = self.st.groups.get_mut(&g) {
             let s = &gr.state;
             // the last administrator names another first
             let alone = s.rank(&me).is_some() && s.active().count() == 1;
             let next = s.members.iter().find(|m| **m != me).copied();
-            if let Some(member) = next.filter(|_| alone) {
-                self.edit_group(g, GroupEdit::Admin { member, on: true });
+            // our other devices are leaving it too, and need not hear of it
+            let named = next.filter(|_| alone);
+            let named = named.is_some_and(|member| {
+                let edit = GroupEdit::Admin { member, on: true };
+                gr.edit(&me, edit)
+            });
+            let state = gr.state.clone();
+            if named {
+                self.tell_members(&state);
             }
-            for m in self.st.groups[&g].state.members.clone() {
+            for m in state.members {
                 self.send_direct(m, DirectContent::GroupLeave { group: g }, None);
             }
         }
@@ -199,12 +211,15 @@ impl Engine {
         let Some(gr) = self.st.groups.get_mut(&g) else {
             if state.invites(&from, &me) {
                 let asked = self.st.joining.remove(&g).is_some();
-                let accepted = asked || self.st.trusts(&from);
+                // or made on another of our devices
+                let accepted = asked || from == me || self.st.trusts(&from);
                 self.st.groups.insert(g, Group::new(state, from, accepted));
                 self.alert_invitation(&from, &g);
                 self.dirty = true;
                 self.emit_group(&g);
-                self.introduce(&g);
+                if from != me {
+                    self.introduce(&g);
+                }
                 self.retry_pending_group();
             }
             return;

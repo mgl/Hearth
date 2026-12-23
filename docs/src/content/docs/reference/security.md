@@ -46,6 +46,10 @@ administrators make at once: each member must reach the same group by itself.
   whatever the order of arrival, everyone ends with the same state, and an old
   one never comes back. An administrator whose change lost makes it again on
   top of the state that won.
+- Two devices of one administrator may count the same: a hash of the states
+  then decides, and the device whose change lost makes it again. If one of
+  them made more changes while the other was offline, those of the other are
+  lost.
 - Members take a state only from an administrator of the one they have, and
   one that takes the role from none of those before them. One who was removed,
   or lost the role, changes nothing any more.
@@ -58,7 +62,7 @@ the group's state has, and the IDs of up to three administrators. Whoever
 joins sends the secret to these, over a 1:1 session; the first one online adds
 them. The relay sees neither the link nor what is asked. A link is as good as
 an invitation to anyone who reads it, until an administrator replaces or
-removes it; removing a member replaces it.
+removes it; removing a member, or a device of one, replaces it.
 
 **Pictures and names** of the members travel over the 1:1 sessions. A picture
 is made on the device that chose it: scaled down to 128 pixels and encoded
@@ -106,8 +110,9 @@ above, so the relay never sees their headers:
   are inside. An 8-byte keyed hint, different for every envelope, lets a
   member find the group without trying each key; the relay cannot link two
   envelopes of the same group by it.
-  When a member leaves or is removed, an administrator draws a new group
-  secret, which the member who left does not get: it can neither open the
+  When a member leaves, is removed, or takes a device off their list, an
+  administrator draws a new group secret, which the member who left, or the
+  device, does not get: it can neither open the
   group's later envelopes nor find its calls. Members keep the last
   two secrets to open envelopes sent before they heard of the change.
 - Both look like random bytes: the relay cannot tell a direct message from a
@@ -218,7 +223,19 @@ address or per-user message size is ever an attribute.
   and a session whose keys leaked would heal only against classical
   attackers. ML-DSA signatures, hybrid sealing and a post-quantum ratchet
   (Signal's SPQR) would close these.
-- One identity is one device (no multi-device).
+- Only the main device can add and remove devices. If it is lost, only a
+  backup of its profile gives this back; the others go on working. If it is
+  stolen unlocked, so is the identity.
+- Whoever reads a link code before it is used can ask to join in place of the
+  new device: accept a device only when it is yours. A device that is removed
+  keeps what it had received.
+- Contacts can see how many devices someone has, and which one wrote.
+- A device that is offline for longer than the relay keeps messages misses
+  them for good, even if your other devices have them.
+- The relay is not told which devices belong together, but it can guess when
+  they get the same messages at the same time. It could also give someone who
+  has just added you an old list of your devices, until your first message to
+  them.
 - A backup is as strong as its passphrase (Argon2id): it holds the identity
   key, and the messages. It has none of the keys that encrypt what the profile
   sends, so that a copy never uses a key twice: once restored, it starts new
