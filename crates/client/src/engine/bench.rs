@@ -2,6 +2,15 @@
 //! the fuzz target that plays its peers (`fuzz/targets/engine.rs`).
 
 use super::*;
+#[cfg(test)]
+use std::sync::LazyLock;
+
+/// Someone the tests hear from.
+#[cfg(test)]
+pub static PEER: LazyLock<IdentityKey> = LazyLock::new(random);
+/// The conversation with [`PEER`].
+#[cfg(test)]
+pub static DIRECT: LazyLock<ConvId> = LazyLock::new(|| ConvId::Direct(*PEER));
 
 pub struct Bench {
     pub(crate) e: Engine,

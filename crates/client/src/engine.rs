@@ -2184,7 +2184,7 @@ mod tests {
     use super::bench::Bench;
     use super::*;
 
-    pub(super) const PEER: IdentityKey = [2; 32];
+    const PEER: IdentityKey = [2; 32];
 
     impl Bench {
         /// What the anonymous session was asked to send so far.
