@@ -12,6 +12,8 @@ gpui_kit_assets::icon_assets!(
     [
         AtSign,
         AudioLines,
+        Bell,
+        BellOff,
         ChevronDown,
         ChevronRight,
         CircleAlert,

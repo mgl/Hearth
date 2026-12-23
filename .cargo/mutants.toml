@@ -94,6 +94,10 @@ exclude_re = [
     "replace > with >= in Engine::(maintenance|direct)",
     # saves are asynchronous in the browser only
     "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
+    # equivalent: no alert comes exactly when the gap since the last one ends
+    "replace < with <= in Engine::alert$",
+    # stopping the ringtone, which needs a sound device to have started
+    "(replace && with \\|\\||replace == with !=) in Engine::ring$",
     # updates: the addresses of the real releases, looked up only by a build
     # that has the key, and what replaces the app on Windows and macOS (the
     # latter is tested there)
