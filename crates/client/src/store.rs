@@ -165,7 +165,7 @@ pub struct PendingSealed {
     pub payload: Vec<u8>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct State {
     pub identity: IdentitySecret,
     pub display_name: String,
@@ -198,6 +198,8 @@ pub struct State {
     pub files: HashMap<MsgId, FileRef>,
     /// What pays for uploads, shared with those in progress.
     pub tokens: Arc<Mutex<Stock>>,
+    /// It comes from a backup, and others have not been told yet.
+    pub restored: bool,
 }
 
 impl State {
@@ -228,7 +230,23 @@ impl State {
             volumes: HashMap::new(),
             files: HashMap::new(),
             tokens: Arc::default(),
+            restored: false,
         }
+    }
+
+    /// A copy to open elsewhere or later, sealed with `passphrase`. This
+    /// profile lives on, so the copy has none of what may serve only once:
+    /// the keys that encrypt what we send, and tokens.
+    pub fn backup(&self, passphrase: &str) -> Result<Vec<u8>> {
+        anyhow::ensure!(!passphrase.is_empty(), "a backup needs a passphrase");
+        let mut copy = Self {
+            tokens: Arc::default(),
+            restored: true,
+            ..self.clone()
+        };
+        copy.sessions.stop_sending();
+        copy.own_keys.clear();
+        Sealer::create(Some(passphrase))?.encrypt(&copy)
     }
 
     /// Whether the user took `id` as a contact.
@@ -562,6 +580,13 @@ mod fs {
             Ok(())
         }
 
+        /// The profile of a backup, which replaces this one at the next save.
+        pub fn restore(&mut self, backup: &[u8], passphrase: &str) -> Result<State> {
+            let (sealer, st) = Sealer::open(backup, Some(passphrase), None)?;
+            (self.sealer, self.key_changed) = (sealer, true);
+            Ok(st)
+        }
+
         /// Where files sent and received are cached (sealed).
         pub fn files_dir(&self) -> Option<PathBuf> {
             Some(self.dir.join("files"))
@@ -793,6 +818,13 @@ mod idb_store {
                     st,
                 ))
             }
+        }
+
+        /// The profile of a backup, which replaces this one at the next save.
+        pub fn restore(&mut self, backup: &[u8], passphrase: &str) -> Result<State> {
+            let (sealer, st) = Sealer::open(backup, Some(passphrase), None)?;
+            self.sealer = sealer;
+            Ok(st)
         }
 
         /// No file cache in the browser.

@@ -187,6 +187,10 @@ address or per-user message size is ever an attribute.
   attackers. ML-DSA signatures, hybrid sealing and a post-quantum ratchet
   (Signal's SPQR) would close these.
 - One identity is one device (no multi-device).
+- A backup is as strong as its passphrase (Argon2id): it holds the identity
+  key, and the messages. It has none of the keys that encrypt what the profile
+  sends, so that a copy never uses a key twice: once restored, it starts new
+  sessions with everyone.
 - A message that disappears, or that its author deletes, goes from the devices
   that run Hearth unmodified: someone who wants to keep it can.
 - The cryptography has not been independently audited.
