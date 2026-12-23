@@ -556,7 +556,7 @@ mod fs {
 
     /// Makes the files just created in `dir`, or renamed there, survive a
     /// power cut. (NTFS does it on its own, and cannot open a directory.)
-    fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    pub(super) fn sync_dir(dir: &Path) -> std::io::Result<()> {
         #[cfg(unix)]
         File::open(dir)?.sync_all()?;
         #[cfg(not(unix))]
@@ -699,9 +699,8 @@ mod fs {
             for (id, sealed) in new {
                 write_private(&page_file(&self.dir, id), sealed)?;
             }
-            if !new.is_empty() {
-                sync_dir(&self.dir.join("history"))?;
-            }
+            // next to nothing when no page is new
+            sync_dir(&self.dir.join("history"))?;
             if self.key_changed
                 && let Some(k) = self.sealer.stored_key()
             {
@@ -1464,6 +1463,30 @@ mod tests {
         drop(s);
         assert_eq!(opened(&dir), [None, Some(vec![1])]);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Not lost: another start may read it.
+    #[test]
+    fn a_page_that_cannot_be_read_stops_the_start() {
+        let (dir, s, _) = two_conversations();
+        let a = dir.join("history").join(hex(&s.page(&A).id));
+        drop(s);
+        let aside = dir.join("aside");
+        std::fs::rename(&a, &aside).unwrap();
+        std::fs::create_dir(&a).unwrap();
+        assert!(Storage::open(&dir, None, 0).is_err());
+        std::fs::remove_dir(&a).unwrap();
+        std::fs::rename(&aside, &a).unwrap();
+        assert_eq!(opened(&dir), [Some(vec![1]), Some(vec![1])]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_cannot_be_synced_is_an_error() {
+        let dir = std::env::temp_dir();
+        assert!(fs::sync_dir(&dir).is_ok());
+        assert!(fs::sync_dir(&dir.join(hex(&random::<8>()))).is_err());
     }
 
     #[test]
