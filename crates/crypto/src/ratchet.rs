@@ -114,6 +114,13 @@ impl Ratchet {
         }
     }
 
+    /// Never encrypt again with the present sending key: a copy of this
+    /// state may have, and two messages must not share a key.
+    pub(crate) fn stop_sending(&mut self) {
+        self.cks.zeroize();
+        self.cks = None;
+    }
+
     pub fn can_send(&self) -> bool {
         self.cks.is_some()
     }

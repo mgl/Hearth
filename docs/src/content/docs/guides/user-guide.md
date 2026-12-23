@@ -47,7 +47,8 @@ first launch, the Windows app at each start, and `install.sh` on Linux
 launch hands its link to the open app and exits.
 
 There is no account and no password reset: your identity is the private key
-in your profile folder, and it never leaves the device.
+in your profile folder, and it stays on the device. If you lose it, only a
+[backup](#back-up-and-move-your-profile) brings it back.
 
 | System | Profile folder |
 |---|---|
@@ -239,6 +240,23 @@ Each conversation has a 60-digit **safety number**, shown in the details
 (<kbd>Ctrl</kbd>+<kbd>I</kbd>). You and your contact see the same number only
 if nobody, the relay included, has put their own keys between you. Compare it
 in person, or over a call where you recognize each other's voice.
+
+## Back up and move your profile
+
+In the settings, **Back up…** makes a file with your identity, contacts,
+groups and messages, sealed with a passphrase you choose. Files you received
+are not in it. Take a long passphrase: whoever has the file and guesses it
+becomes you. Keep a recent backup: messages since the last one are lost with
+the device.
+
+On another device, start Hearth and choose **Restore a backup…** in the
+settings it opens with, before you add anyone. The profile then opens with the
+passphrase of the backup, which you can change or remove in the settings.
+Your contacts have nothing to do.
+
+One identity is used on one device at a time: the one you had says **In use
+on another device** and stays offline. Reconnecting it cuts off the new one.
+To use it for something else, delete its profile folder.
 
 ## Settings
 
