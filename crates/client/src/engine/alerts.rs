@@ -140,10 +140,7 @@ impl Engine {
         *was = muted;
         self.told.remove(&Some(conv));
         self.dirty = true;
-        match &conv {
-            ConvId::Direct(p) => self.emit_contact(p),
-            ConvId::Group(g) => self.emit_group(g),
-        }
+        self.emit_conv(&conv);
     }
 
     /// Ring while someone calls: over and over, or once over a call in
@@ -181,7 +178,7 @@ impl Engine {
 mod tests {
     use super::super::bench::{Bench, DIRECT, PEER};
     use super::*;
-    use crate::api::AttachmentView;
+    use crate::content::{FileRef, Message};
 
     impl Bench {
         fn alerts(&mut self) -> Vec<(String, String)> {
@@ -196,7 +193,7 @@ mod tests {
         fn text(&mut self, from: IdentityKey, body: &str) {
             let (id, body) = (random(), body.into());
             self.e
-                .direct(from, 0, DirectContent::Text { id, body, ts: 0 });
+                .direct(from, 0, DirectContent::Message(Message::text(id, 0, body)));
         }
 
         /// The last alerts were long enough ago for others.
@@ -277,7 +274,9 @@ mod tests {
     async fn an_alert_says_what_the_user_agreed_to_show() {
         let mut b = Bench::new("alert-text");
         b.friend();
-        let file = |mime: &str, duration_ms| AttachmentView {
+        let file = |mime: &str, duration_ms| FileRef {
+            blob: random(),
+            key: random(),
             name: "a.bin".into(),
             mime: mime.into(),
             size: 1,
@@ -285,7 +284,7 @@ mod tests {
             duration_ms,
         };
         let long = "é".repeat(ALERT_TEXT + 1);
-        for (body, attachment, shown) in [
+        for (body, file, shown) in [
             ("hello", None, "hello"),
             (&long, None, &long[..2 * ALERT_TEXT]),
             ("", Some(file("a/b", None)), "a.bin"),
@@ -297,8 +296,11 @@ mod tests {
                     preview,
                     ..b.e.st.alerts
                 });
-                let id = random();
-                b.e.incoming_direct(*PEER, 0, id, 0, body.into(), attachment.clone());
+                let m = Message {
+                    file: file.clone(),
+                    ..Message::text(random(), 0, body.into())
+                };
+                b.e.incoming(*DIRECT, None, *PEER, 0, m);
                 let shown = if preview { shown } else { "New message" };
                 assert_eq!(b.alerts(), [alert("Ann", shown)]);
             }
@@ -356,11 +358,9 @@ mod tests {
             let conv = ConvId::Group(g);
             b.e.command(Command::MuteConv { conv, muted });
             assert_eq!(b.e.group_view(&g).unwrap().muted, muted);
-            let text = GroupContent::Text {
-                id: random(),
+            let text = GroupContent::Message {
                 channel: "general".into(),
-                body: "hello".into(),
-                ts: 0,
+                message: Message::text(random(), 0, "hello".into()),
             };
             let m = key.encrypt(g, *PEER, &encode(&text).unwrap());
             b.e.group_message(m, 0);

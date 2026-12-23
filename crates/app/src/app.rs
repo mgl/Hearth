@@ -17,7 +17,7 @@ use gpui_component::{
     checkbox::Checkbox,
     dialog::{Dialog, DialogFooter},
     h_flex,
-    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    input::{Escape, Input, InputEvent, InputState, MoveUp, Textarea, TextareaState},
     notification::Notification,
     searchable_list::SearchableListItem,
     select::{Select, SelectState},
@@ -29,6 +29,9 @@ use hearth_client::*;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
+
+mod messages;
+use messages::Composing;
 
 actions!(
     hearth,
@@ -199,6 +202,8 @@ enum Modal {
     /// Everyone blocked.
     Blocked,
     GroupInfo(GroupId),
+    /// Take back a message we sent.
+    DeleteMessage(ConvId, MsgId),
 }
 
 enum ModalKind {
@@ -212,6 +217,8 @@ enum ModalKind {
     /// Everyone blocked.
     Blocked,
     GroupInfo(GroupId),
+    /// Take back a message we sent.
+    DeleteMessage(ConvId, MsgId),
 }
 
 /// An entry of the microphone or speaker list; `None` is the system default.
@@ -305,6 +312,12 @@ pub struct HearthApp {
     visible: Vec<MessageView>,
     list: ListState,
     composer: Entity<TextareaState>,
+    /// What the composer is for, other than a new message.
+    composing: Option<Composing>,
+    /// What was left in the composer of each conversation.
+    drafts: HashMap<(ConvId, Option<String>), SharedString>,
+    /// The message whose reactions are being picked.
+    reacting: Option<MsgId>,
     modal: Option<Modal>,
     call: Option<CallView>,
     /// Link quality of the call in progress, once it has been measured.
@@ -556,6 +569,9 @@ impl HearthApp {
             visible: Vec::new(),
             list,
             composer,
+            composing: None,
+            drafts: HashMap::new(),
+            reacting: None,
             modal: None,
             call: None,
             recording: None,
@@ -579,33 +595,6 @@ impl HearthApp {
         self.client.send(Command::Shutdown);
     }
 
-    fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(conv) = self.current else { return };
-        let text = self.composer.read(cx).value();
-        let body = text.trim();
-        if body.is_empty() {
-            return;
-        }
-        if body.chars().count() > MAX_MESSAGE_CHARS {
-            window.push_notification(
-                Notification::warning(format!(
-                    "Message too long (at most {MAX_MESSAGE_CHARS} characters)."
-                )),
-                cx,
-            );
-            return;
-        }
-        self.client.send(Command::SendText {
-            conv,
-            channel: self.channel.clone(),
-            body: body.to_string(),
-        });
-        // they now wait for an answer
-        crate::notify::ask();
-        self.composer
-            .update(cx, |s, cx| s.set_value("", window, cx));
-    }
-
     // -------------------------------------------------------------- files
 
     fn remeasure(&mut self, id: MsgId) {
@@ -625,11 +614,17 @@ impl HearthApp {
         let Some(conv) = self.current.filter(|c| !self.is_request(*c)) else {
             return;
         };
-        let mut caption = self.composer.read(cx).value().trim().to_string();
-        if !files.is_empty() && !caption.is_empty() {
-            self.composer
-                .update(cx, |s, cx| s.set_value("", window, cx));
+        if files.is_empty() {
+            return;
         }
+        // the text being edited is another message's
+        if matches!(self.composing, Some(Composing::Edit(_))) {
+            self.stop_composing(window, cx);
+        }
+        let mut caption = self.composer.read(cx).value().trim().to_string();
+        let mut reply = self.reply_to();
+        self.composer
+            .update(cx, |s, cx| s.set_value("", window, cx));
         for (name, data) in files {
             if data.len() as u64 > MAX_FILE {
                 window.push_notification(
@@ -647,6 +642,7 @@ impl HearthApp {
                 name,
                 data,
                 caption: std::mem::take(&mut caption),
+                reply: reply.take(),
             });
         }
     }
@@ -933,24 +929,10 @@ impl HearthApp {
                 self.history.entry(m.conv).or_default().push(m);
             }
             Event::MessageStatus { conv, id, status } => {
-                if let Some(m) = self
-                    .history
-                    .get_mut(&conv)
-                    .and_then(|h| h.iter_mut().rev().find(|m| m.id == id))
-                {
-                    m.status = status;
-                }
-                if let Some((ix, m)) = self
-                    .visible
-                    .iter_mut()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, m)| m.id == id)
-                {
-                    m.status = status;
-                    self.list.remeasure_items(ix..ix + 1);
-                }
+                self.update_message(conv, id, |m| m.status = status)
             }
+            Event::MessageChanged(m) => self.update_message(m.conv, m.id, |old| *old = m.clone()),
+            Event::MessageDeleted { conv, id } => self.remove_message(conv, id, window, cx),
             Event::IncomingCall { call, from } => {
                 if !self.incoming.iter().any(|(c, _)| *c == call) {
                     self.incoming.push((call, from));
@@ -1292,6 +1274,7 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.switch_draft((conv, &channel), window, cx);
         self.current = conv;
         self.channel = channel;
         if let Some(ConvId::Group(g)) = conv {
@@ -1485,6 +1468,7 @@ impl HearthApp {
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
             ModalKind::Blocked => (Modal::Blocked, None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
+            ModalKind::DeleteMessage(conv, id) => (Modal::DeleteMessage(conv, id), None),
         };
         // the browser end-to-end test waits for these `ui:` lines
         tracing::debug!("ui: dialog open");
@@ -1652,6 +1636,11 @@ impl HearthApp {
                 }
             }
             Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::Blocked => true,
+            Modal::DeleteMessage(conv, id) => {
+                let (conv, id) = (*conv, *id);
+                self.client.send(Command::DeleteMessage { conv, id });
+                true
+            }
         };
         if close {
             tracing::debug!("ui: dialog done");
@@ -2021,6 +2010,12 @@ impl HearthApp {
                     )
                     .footer(footer)
             }
+            Modal::DeleteMessage(..) => dialog
+                .title("Delete this message?")
+                .child(div().text_sm().text_color(p.muted_fg).child(
+                    "It goes from everyone's conversation. Those who have read it may have kept a copy.",
+                ))
+                .footer(self.footer(Some(("Delete", true)), cx)),
             Modal::Blocked => {
                 let blocked = self.blocked.clone();
                 dialog
@@ -2956,92 +2951,6 @@ impl HearthApp {
             )
     }
 
-    fn render_message(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let p = Pal::of(cx);
-        let Some(m) = self.visible.get(ix).cloned() else {
-            return div().into_any_element();
-        };
-        let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
-        let grouped =
-            prev.is_some_and(|q| q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000);
-        let pending = m.status == MessageStatus::Pending;
-        let failed = m.status == MessageStatus::Failed;
-        let hover = p.muted.opacity(0.45);
-        let attachment = m
-            .attachment
-            .clone()
-            .map(|a| self.render_attachment(&m, &a, p, cx));
-        let body = h_flex()
-            .items_start()
-            .gap_2()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .when(!m.body.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_color(if pending { p.muted_fg } else { p.fg })
-                                .child(m.body.clone()),
-                        )
-                    })
-                    .children(attachment)
-                    .when(failed, |d| {
-                        d.child(
-                            h_flex()
-                                .gap_1()
-                                .text_xs()
-                                .text_color(p.danger)
-                                .child(icon(I::CircleAlert, 12., p.danger))
-                                .child("Not sent"),
-                        )
-                    }),
-            )
-            .when(pending, |d| {
-                d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg)))
-            });
-        let row = h_flex()
-            .w_full()
-            .items_start()
-            .gap_3()
-            .px_5()
-            .hover(move |s| s.bg(hover));
-        if grouped {
-            row.py_0p5()
-                .child(div().w(px(32.)).flex_none())
-                .child(div().flex_1().min_w_0().child(body))
-                .into_any_element()
-        } else {
-            let name = self.name_of(&m.from);
-            row.pt_3()
-                .pb_0p5()
-                .child(div().pt_0p5().child(avatar(&name, 32.)))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.fg)
-                                        .child(name),
-                                )
-                                .child(
-                                    div().text_xs().text_color(p.muted_fg).child(fmt_time(m.ts)),
-                                ),
-                        )
-                        .child(body),
-                )
-                .into_any_element()
-        }
-    }
-
     fn render_attachment(
         &mut self,
         m: &MessageView,
@@ -3486,6 +3395,18 @@ impl HearthApp {
                 .w_full()
                 .pb_3(),
             )
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.composing.is_some() {
+                    this.stop_composing(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                if this.edit_last(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .children(self.render_composing(p, cx))
             .child(
                 div().flex_none().px_5().pb_5().child(
                     h_flex()
@@ -3676,7 +3597,7 @@ impl Render for HearthApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
         let incoming = self.render_incoming(p, cx).map(|e| e.into_any_element());
-        h_flex()
+        messages::with_emojis(h_flex())
             .key_context("HearthApp")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {

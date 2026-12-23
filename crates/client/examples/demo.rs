@@ -18,6 +18,28 @@ async fn settle() {
     tokio::time::sleep(Duration::from_millis(700)).await;
 }
 
+/// The last message a client sent or received.
+fn last(c: &ClientHandle) -> Option<(ConvId, MsgId)> {
+    let events = std::iter::from_fn(|| c.events.try_recv().ok());
+    let messages = events.filter_map(|e| match e {
+        Event::Message(m) => Some((m.conv, m.id)),
+        _ => None,
+    });
+    messages.last()
+}
+
+fn react(c: &ClientHandle, emoji: &str) {
+    if let Some((conv, id)) = last(c) {
+        let (emoji, on) = (emoji.into(), true);
+        c.send(Command::React {
+            conv,
+            id,
+            emoji,
+            on,
+        });
+    }
+}
+
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -57,6 +79,7 @@ async fn main() -> anyhow::Result<()> {
             conv: ConvId::Direct(to.me),
             channel: None,
             body: body.into(),
+            reply: None,
         })
     };
     dm(&bob, &alice, "Hi Alice! Have you tried the voice calls?");
@@ -67,11 +90,14 @@ async fn main() -> anyhow::Result<()> {
         "Yes, Opus at 48 kHz with FEC, the latency is really low.",
     );
     settle().await;
-    dm(
-        &bob,
-        &alice,
-        "And everything is end-to-end encrypted, voice too 👌",
-    );
+    bob.send(Command::SendText {
+        conv: ConvId::Direct(alice.me),
+        channel: None,
+        body: "And everything is end-to-end encrypted, voice too 👌".into(),
+        reply: last(&bob).map(|(_, id)| id),
+    });
+    settle().await;
+    react(&alice, "🎉");
     settle().await;
     dm(&dave, &alice, "Hey, it's Dave. See you tonight?");
     settle().await;
@@ -95,6 +121,7 @@ async fn main() -> anyhow::Result<()> {
             conv: ConvId::Group(g),
             channel: None,
             body: body.into(),
+            reply: None,
         })
     };
     gm(&alice, "Welcome! No accounts, just keys 🔑");
@@ -110,6 +137,10 @@ async fn main() -> anyhow::Result<()> {
         &bob,
         "And media keys rotate whenever someone joins or leaves voice.",
     );
+    settle().await;
+    for c in [&alice, &carol] {
+        react(c, "👍");
+    }
     settle().await;
     gm(&dave, "Joining voice in 5 min.");
     settle().await;

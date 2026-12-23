@@ -107,6 +107,7 @@ async fn say(from: &ClientHandle, to: &ClientHandle, body: String) {
         conv: ConvId::Direct(to.me),
         channel: None,
         body: body.clone(),
+        reply: None,
     });
     wait(to, &body, |e| match e {
         Event::Message(m) if m.body == body => Some(()),

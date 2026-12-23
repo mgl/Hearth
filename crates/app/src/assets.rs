@@ -21,6 +21,7 @@ gpui_kit_assets::icon_assets!(
         Copy,
         Crown,
         Download,
+        FaceSlightlySmilingPlus,
         FileImage,
         FileText,
         Hash,
@@ -35,12 +36,14 @@ gpui_kit_assets::icon_assets!(
         Mic,
         MicOff,
         Paperclip,
+        Pencil,
         Phone,
         PhoneIncoming,
         PhoneOff,
         Play,
         Plus,
         RefreshCw,
+        Reply,
         SendHorizontal,
         Settings,
         ShieldCheck,
@@ -197,12 +200,22 @@ impl AssetSource for Assets {
     }
 }
 
-/// UI fonts for the browser build (SIL Open Font License, see assets/fonts).
-#[cfg(target_arch = "wasm32")]
-pub fn web_fonts() -> Vec<Cow<'static, [u8]>> {
+/// Emojis in color, which not every Linux has, and a page never.
+#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+pub const EMOJI_FONT: &str = "Hearth Emoji";
+
+/// Fonts the system may lack (SIL Open Font License, see assets/fonts); for
+/// a page, that is all of them.
+#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
+        // made by scripts/emoji-font.py
+        Cow::Borrowed(include_bytes!("../assets/fonts/HearthEmoji.ttf").as_slice()),
+        #[cfg(target_arch = "wasm32")]
         Cow::Borrowed(include_bytes!("../assets/fonts/InterVariable.ttf").as_slice()),
+        #[cfg(target_arch = "wasm32")]
         Cow::Borrowed(include_bytes!("../assets/fonts/NotoSans-Regular.ttf").as_slice()),
+        #[cfg(target_arch = "wasm32")]
         Cow::Borrowed(include_bytes!("../assets/fonts/FiraMono-Medium.ttf").as_slice()),
     ]
 }

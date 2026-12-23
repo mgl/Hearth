@@ -391,6 +391,7 @@ impl Call {
             conv: ConvId::Direct(b.me),
             channel: None,
             body: "hello".into(),
+            reply: None,
         });
         wait(&b, "text", |e| {
             matches!(e, Event::Message(m) if !m.outgoing).then_some(())

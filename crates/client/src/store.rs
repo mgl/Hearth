@@ -250,7 +250,7 @@ impl State {
             GroupLeave { .. } | SenderKey(_) | VoicePresence { .. } => false,
             GroupState(s) if self.groups.contains_key(&s.id) => false,
             GroupState(_) => blocked || !self.trusts(from) && self.requests() >= REQUESTS_MAX,
-            Text { .. } | File { .. } | Profile { .. } => {
+            Message(_) | Profile { .. } => {
                 blocked || !self.contacts.contains_key(from) && self.requests() >= REQUESTS_MAX
             }
             _ => blocked,
@@ -1184,6 +1184,9 @@ mod tests {
             outgoing: id.is_multiple_of(2),
             status: crate::api::MessageStatus::Sent,
             attachment,
+            reply: None,
+            edited: false,
+            reactions: Vec::new(),
         }
     }
 

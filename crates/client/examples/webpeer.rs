@@ -205,6 +205,7 @@ async fn main() -> anyhow::Result<()> {
                         conv: m.conv,
                         channel: None,
                         body: format!("echo: {}", m.body),
+                        reply: None,
                     });
                     if !std::mem::replace(&mut sent_image, true) {
                         c.send(Command::SendFile {
@@ -213,6 +214,7 @@ async fn main() -> anyhow::Result<()> {
                             name: "gradient.png".into(),
                             data: gradient_png(480, 270),
                             caption: "a picture for you".into(),
+                            reply: None,
                         });
                     }
                 }

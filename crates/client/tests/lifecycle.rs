@@ -80,6 +80,7 @@ async fn life(addr: &str, dir: &Path, peer: &ClientHandle, i: usize) {
         conv: ConvId::Direct(peer.me),
         channel: None,
         body: body.clone(),
+        reply: None,
     });
     wait(peer, &body, |e| match e {
         Event::Message(m) if m.body == body => Some(()),
@@ -168,6 +169,7 @@ async fn give_back() {
             conv: ConvId::Direct(peer.me),
             channel: None,
             body: body.clone(),
+            reply: None,
         });
         wait(&peer, &body, |e| match e {
             Event::Message(m) if m.body == body => Some(()),
