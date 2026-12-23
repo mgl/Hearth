@@ -1,0 +1,783 @@
+//! Who is behind a device, and the devices of who we write to.
+//!
+//! The rest of the engine speaks of people, by their ID. The relay, sessions
+//! and sender keys know devices only: this is where one becomes the other.
+
+use super::*;
+
+/// Before asking a second time for the devices of someone the relay does not
+/// know. Later ones are left to maintenance.
+const RECORD_RETRY: Duration = Duration::from_secs(1);
+
+impl Engine {
+    /// The devices of `person` we write to; none when we do not know them yet.
+    pub(super) fn devices_of(&self, person: &IdentityKey) -> &[IdentityKey] {
+        let known = self.st.people.get(person);
+        known.map_or(&[], |p| p.devices.keys())
+    }
+
+    /// The person who has `device`, if we know them.
+    pub(super) fn owner(&self, device: &IdentityKey) -> Option<IdentityKey> {
+        if self.st.own_devices.keys().any(|d| d == *device) {
+            return Some(self.me());
+        }
+        let mut people = self.st.people.iter();
+        let (person, _) = people.find(|(_, p)| p.devices.keys().contains(device))?;
+        Some(*person)
+    }
+
+    /// Whom `device` speaks for, as `claim`, which came with its message, or
+    /// as we know already.
+    pub(super) fn speaker(
+        &mut self,
+        device: &IdentityKey,
+        claim: Option<Claim>,
+    ) -> Option<IdentityKey> {
+        if let Some(claim) = claim
+            && let Ok(devices) = claim.devices.verify(&claim.person)
+            && devices.keys().contains(device)
+            // a device that joined two identities stays with the first
+            && self.owner(device).is_none_or(|p| p == claim.person)
+        {
+            if claim.person == self.me() {
+                self.own_devices_learnt(claim.devices);
+            }
+            self.learn(devices);
+        }
+        self.owner(device)
+    }
+
+    /// Keep `devices` unless we know a later list, then send its person what
+    /// waited for it.
+    pub(super) fn learn(&mut self, devices: Devices) {
+        let person = *devices.root();
+        if person == self.me() {
+            return;
+        }
+        let first = !self.st.people.contains_key(&person);
+        if first {
+            let p = crate::store::Person { devices };
+            self.st.people.insert(person, p);
+        } else {
+            let known = self.st.people.get_mut(&person).unwrap();
+            let before = known.devices.keys().to_vec();
+            if !known.devices.update(devices) {
+                return;
+            }
+            let there = known.devices.keys();
+            let gone: Vec<_> = before.into_iter().filter(|d| !there.contains(d)).collect();
+            if !gone.is_empty() {
+                self.devices_left(&person, &gone);
+            }
+            // they pass on what we say to those we do not know, until then
+            self.send_direct(person, DirectContent::Devices, None);
+        }
+        self.dirty = true;
+        if first {
+            self.reached(person);
+        }
+    }
+
+    /// Now that we know the devices of `person`, send what waited.
+    fn reached(&mut self, person: IdentityKey) {
+        // each of its devices gets the group keys that wait for it
+        let devices = self.devices_of(&person).to_vec();
+        for own in self.st.own_keys.values_mut() {
+            if own.sent_to.remove(&person) {
+                own.sent_to.extend(&devices);
+            }
+        }
+        for p in self.st.pending_plain.remove(&person).into_iter().flatten() {
+            self.send_direct(person, p.content, p.msg);
+        }
+        for e in self
+            .st
+            .pending_envelopes
+            .remove(&person)
+            .into_iter()
+            .flatten()
+        {
+            self.enqueue(devices.clone(), e.payload, e.msg, false);
+        }
+    }
+
+    /// `gone` are no longer devices of `person`: they read nothing more.
+    pub(super) fn devices_left(&mut self, person: &IdentityKey, gone: &[IdentityKey]) {
+        let me = self.me();
+        for d in gone {
+            self.st.sessions.forget(d);
+            self.st.list_sent.remove(d);
+            self.st.heard.remove(d);
+            self.st.pending_plain.remove(d);
+        }
+        let shared = |g: &&Group| g.state.members.contains(person);
+        let groups: Vec<GroupId> = self
+            .st
+            .groups
+            .values()
+            .filter(shared)
+            .map(|g| g.state.id)
+            .collect();
+        for g in groups {
+            for d in gone {
+                self.st.group_keys.remove_member(&g, d);
+            }
+            self.st.own_keys.remove(&g);
+            let state = &self.st.groups[&g].state;
+            if state.rank(&me).is_some() {
+                self.edit_group(g, GroupEdit::Rekey(state.secret));
+            }
+        }
+    }
+
+    /// What waits for `person` or for one of their devices is not sent.
+    pub(super) fn drop_waiting(&mut self, person: &IdentityKey) {
+        for d in self.devices_of(person).to_vec() {
+            self.st.pending_plain.remove(&d);
+        }
+        self.st.pending_plain.remove(person);
+    }
+
+    /// Ask the relay for what messages to `to` wait for: the prekeys of a
+    /// device, or the devices of a person.
+    pub(super) fn request_keys(&mut self, to: IdentityKey) {
+        if self.owner(&to).is_some() {
+            self.request_bundle(to);
+        } else {
+            self.request_devices(to);
+        }
+    }
+
+    fn request_devices(&mut self, person: IdentityKey) {
+        if !self.anon_connected || !self.inflight.insert(person) {
+            return;
+        }
+        let (net, tx) = (self.anon.clone(), self.internal_tx.clone());
+        rt::spawn(async move {
+            let mut data = get_record(&net, &person).await;
+            if data.is_none() {
+                // someone who has just joined: theirs may be on its way
+                rt::sleep(RECORD_RETRY).await;
+                data = get_record(&net, &person).await;
+            }
+            let _ = tx.send(Internal::Devices(person, data));
+        });
+    }
+
+    /// The relay's answer to [`Engine::request_devices`].
+    pub(super) fn devices_answer(&mut self, person: IdentityKey, data: Option<Vec<u8>>) {
+        self.inflight.remove(&person);
+        // none: they never connected to this relay. Asked again by maintenance
+        let Some(data) = data else { return };
+        match open_record(&person, &data) {
+            Ok((list, _)) if person == self.me() => self.own_devices_learnt(list),
+            Ok((_, devices)) => self.learn(devices),
+            Err(e) => self.error(format!("Invalid devices for {}: {e}", short(&person))),
+        }
+    }
+
+    /// Have the relay keep our list, for those who only have our ID. Only
+    /// the main device can: it has the key of the identity.
+    pub(super) fn publish_devices(&mut self) {
+        let Some(root) = &self.st.root else {
+            if self.check_devices {
+                self.request_devices(self.me());
+            }
+            return;
+        };
+        let record = match root.record(&self.st.own_devices) {
+            Ok(r) => r,
+            Err(e) => return self.error(format!("Could not sign our devices: {e}")),
+        };
+        let (wallet, tx, me) = (self.wallet.clone(), self.internal_tx.clone(), self.me());
+        rt::spawn(async move {
+            match put_record(&wallet, record).await {
+                Ok(()) => {}
+                Err(ErrorCode::BadRequest) => {
+                    // it has one we signed since the backup we come from
+                    let data = get_record(&wallet.anon, &me).await;
+                    let _ = tx.send(Internal::Devices(me, data));
+                }
+                Err(e) => tracing::warn!("the relay did not take our devices: {e:?}"),
+            }
+        });
+    }
+
+    /// What tells `device` who we are, until it has heard it. A message
+    /// that `may_be_lost` does not count.
+    pub(super) fn claim_for(&mut self, device: &IdentityKey, may_be_lost: bool) -> Option<Claim> {
+        let version = self.st.own_devices.version();
+        let told = self.st.list_sent.get(device) == Some(&version);
+        if !may_be_lost {
+            self.st.list_sent.insert(*device, version);
+        }
+        // it may have missed the first messages of a session it has not
+        // answered, as it may the session's header
+        (!told || self.st.sessions.unanswered(device)).then(|| Claim {
+            person: self.me(),
+            devices: self.st.own_devices.clone(),
+        })
+    }
+}
+
+async fn get_record(net: &Net, person: &IdentityKey) -> Option<Vec<u8>> {
+    let (req, slot) = (transfer::next_req(), record_slot(person));
+    let ask = ClientMsg::GetRecord { req, slot };
+    match net.request(req, ask, Duration::from_secs(8)).await {
+        Some(ServerMsg::Record { data, .. }) => data,
+        _ => None,
+    }
+}
+
+/// Send `record`. The relay asks a token for the first one only, and refuses
+/// with `BadRequest` one it has a later one for.
+async fn put_record(wallet: &Wallet, record: Record) -> Result<(), ErrorCode> {
+    let mut token = None;
+    loop {
+        let (req, paid) = (transfer::next_req(), token.is_some());
+        let record = Box::new(record.clone());
+        let put = ClientMsg::PutRecord { req, record, token };
+        let reply = wallet.anon.request(req, put, transfer::RESPONSE_TIMEOUT);
+        match reply.await {
+            Some(ServerMsg::RecordStored { .. }) => return Ok(()),
+            Some(ServerMsg::Error { code, .. }) if code == ErrorCode::BadToken => {
+                if paid {
+                    // they are of another day: the next connection gets others
+                    wallet.clear();
+                    return Err(code);
+                }
+                // none, or the relay cannot be reached: later as well
+                token = wallet.take(1).await.map_err(|_| code)?.pop();
+            }
+            Some(ServerMsg::Error { code, .. }) => return Err(code),
+            _ => return Err(ErrorCode::Internal),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::bench::Bench;
+    use super::*;
+    use hearth_crypto::devices::{Device, Root, SignedDevices};
+
+    impl Bench {
+        pub(in crate::engine) fn device(&self) -> IdentityKey {
+            self.e.id.public
+        }
+
+        pub(in crate::engine) fn online(&mut self) {
+            self.e.anon_event(NetEvent::Connected {
+                one_time_remaining: 0,
+                has_bundle: true,
+                tcp: false,
+            });
+        }
+
+        /// What the relay was asked since the last call.
+        pub(in crate::engine) async fn relay_asked(&mut self) -> Vec<ClientMsg> {
+            tokio::task::yield_now().await;
+            std::iter::from_fn(|| self.anon_out.try_recv().ok()).collect()
+        }
+
+        /// The recipients and content of the messages sent since the last
+        /// call.
+        pub(in crate::engine) async fn envelopes(&mut self) -> Vec<(Vec<IdentityKey>, Vec<u8>)> {
+            let sent = |m| match m {
+                ClientMsg::Send { to, payload, .. } => Some((to, payload)),
+                _ => None,
+            };
+            self.relay_asked()
+                .await
+                .into_iter()
+                .filter_map(sent)
+                .collect()
+        }
+
+        /// The relay gives this one the prekeys of `other`.
+        pub(in crate::engine) fn gets_keys_of(&mut self, other: &mut Bench) {
+            let id = other.e.id.clone();
+            let bundle = PrekeyBundle {
+                identity: id.public,
+                identity_x: id.x.public,
+                identity_x_sig: id.x_sig,
+                signed_prekey: other.e.st.prekeys.signed_prekey(&id),
+                one_time: None,
+            };
+            let bundle = Some(Box::new(bundle));
+            self.e.internal(Internal::Bundle(id.public, bundle));
+        }
+
+        /// The relay gives this one the devices of `other`.
+        pub(in crate::engine) fn gets_devices_of(&mut self, other: &Bench) {
+            let root = other.e.st.root.as_ref().unwrap();
+            let record = root.record(&other.e.st.own_devices).unwrap();
+            let data = Some(record.data);
+            self.e.internal(Internal::Devices(root.public(), data));
+        }
+
+        pub(in crate::engine) fn writes(&mut self, conv: ConvId, body: &str) {
+            self.e.command(Command::SendText {
+                conv,
+                channel: None,
+                body: body.into(),
+                reply: None,
+            });
+        }
+
+        /// What was said in `conv`, and by whom.
+        pub(in crate::engine) fn heard(&self, conv: ConvId) -> Vec<(IdentityKey, String)> {
+            let all = self.e.st.history.get(&conv).into_iter().flatten();
+            all.map(|m| (m.from, m.body.clone())).collect()
+        }
+
+        pub(in crate::engine) fn waits_for(&self, to: &IdentityKey) -> usize {
+            self.e.st.pending_plain.get(to).map_or(0, |q| q.len())
+        }
+    }
+
+    /// The relay carries what each of `all` sent, until nothing is left.
+    pub(in crate::engine) async fn carry(all: &mut [&mut Bench]) {
+        loop {
+            let mut sent = Vec::new();
+            for b in all.iter_mut() {
+                sent.extend(b.envelopes().await);
+            }
+            if sent.is_empty() {
+                return;
+            }
+            for (to, payload) in sent {
+                for b in all.iter_mut().filter(|b| to.contains(&b.device())) {
+                    b.e.deliver(now_millis(), payload.clone());
+                }
+            }
+        }
+    }
+
+    pub(in crate::engine) fn listed(
+        root: &Root,
+        version: u64,
+        devices: &[&Bench],
+    ) -> SignedDevices {
+        let joined = |b: &&Bench| Device::joining(&b.e.id, &root.public());
+        root.sign(version, devices.iter().map(joined).collect())
+            .unwrap()
+    }
+
+    /// Someone with a main device and another.
+    pub(in crate::engine) fn two_devices(what: &str) -> (Bench, Bench) {
+        let mut main = Bench::new(&format!("{what}-main"));
+        let mut second = Bench::new(&format!("{what}-second"));
+        let root = main.e.st.root.clone().unwrap();
+        let list = listed(&root, 2, &[&main, &second]);
+        main.e.st.own_devices = list.clone();
+        second.e.st.own_devices = list;
+        second.e.st.me = root.public();
+        second.e.st.root = None;
+        (main, second)
+    }
+
+    fn claim(b: &Bench) -> Claim {
+        Claim {
+            person: b.e.me(),
+            devices: b.e.st.own_devices.clone(),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_device_of_someone_gets_what_we_send_and_speaks_for_them() {
+        let mut alice = Bench::new("two-alice");
+        let (mut main, mut second) = two_devices("two");
+        for b in [&mut alice, &mut main, &mut second] {
+            b.online();
+        }
+        let (us, bob) = (alice.e.me(), main.e.me());
+        assert_eq!(bob, second.e.me());
+        assert!(bob != main.device() && bob != second.device());
+        alice.relay_asked().await;
+
+        alice.writes(ConvId::Direct(bob), "hello");
+        let asked = alice.relay_asked().await;
+        let slot = record_slot(&bob);
+        assert!(
+            matches!(asked[..], [ClientMsg::GetRecord { slot: s, .. }] if s == slot),
+            "{asked:?}"
+        );
+        alice.gets_devices_of(&main);
+        assert!(!alice.e.st.pending_plain.contains_key(&bob));
+        let mut wanted: Vec<_> = alice
+            .relay_asked()
+            .await
+            .into_iter()
+            .filter_map(|m| match m {
+                ClientMsg::FetchBundle { identity, .. } => Some(identity),
+                _ => None,
+            })
+            .collect();
+        wanted.sort();
+        let mut both = vec![main.device(), second.device()];
+        both.sort();
+        assert_eq!(wanted, both);
+        alice.gets_keys_of(&mut main);
+        alice.gets_keys_of(&mut second);
+        carry(&mut [&mut alice, &mut main, &mut second]).await;
+        let conv = ConvId::Direct(us);
+        for b in [&main, &second] {
+            assert_eq!(b.heard(conv), [(us, "hello".into())]);
+            assert_eq!(b.e.owner(&alice.device()), Some(us));
+        }
+
+        // they answer from either, without asking the relay who we are
+        main.writes(conv, "from the main one");
+        second.writes(conv, "from the other");
+        for b in [&main, &second] {
+            assert_eq!(b.waits_for(&alice.device()), 0);
+            assert_eq!(b.waits_for(&us), 0);
+        }
+        carry(&mut [&mut alice, &mut main, &mut second]).await;
+        let heard = alice.heard(ConvId::Direct(bob));
+        assert_eq!(heard.len(), 3);
+        assert!(heard[1..].iter().all(|(from, _)| *from == bob));
+        assert_eq!(alice.e.st.contacts.len(), 1, "one person");
+    }
+
+    #[tokio::test]
+    async fn a_group_reaches_every_device_of_its_members() {
+        let mut alice = Bench::new("group-alice");
+        let (mut main, mut second) = two_devices("group");
+        for b in [&mut alice, &mut main, &mut second] {
+            b.online();
+        }
+        let bob = main.e.me();
+        let (name, members) = ("Club".into(), vec![bob]);
+        alice.e.command(Command::CreateGroup { name, members });
+        let g = *alice.e.st.groups.keys().next().unwrap();
+        let club = ConvId::Group(g);
+        alice.writes(club, "one");
+        alice.writes(club, "two");
+        assert_eq!(alice.e.st.pending_envelopes[&bob].len(), 2);
+        let status = |b: &Bench| b.e.st.history[&club].back().unwrap().status;
+        assert_eq!(status(&alice), MessageStatus::Pending);
+        alice.gets_devices_of(&main);
+        assert!(alice.e.st.pending_envelopes.is_empty());
+        let sent_to = alice.e.st.own_keys[&g].sent_to.clone();
+        assert_eq!(sent_to, BTreeSet::from([main.device(), second.device()]));
+        alice.gets_keys_of(&mut main);
+        alice.gets_keys_of(&mut second);
+        carry(&mut [&mut alice, &mut main, &mut second]).await;
+        let said = |b: &Bench| -> Vec<String> {
+            let mut all: Vec<_> = b.heard(club).into_iter().map(|(_, m)| m).collect();
+            all.sort();
+            all
+        };
+        for b in [&mut main, &mut second] {
+            assert_eq!(said(b), ["one", "two"]);
+            b.e.command(Command::Accept(club));
+            b.writes(club, "three");
+        }
+        carry(&mut [&mut alice, &mut main, &mut second]).await;
+        assert_eq!(said(&alice), ["one", "three", "three", "two"]);
+        let from = alice.heard(club).pop().unwrap().0;
+        assert_eq!(from, bob, "whichever device");
+        // the key went once
+        assert_eq!(alice.waits_for(&main.device()), 0);
+        alice.writes(club, "four");
+        assert_eq!(alice.envelopes().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_device_speaks_for_those_who_listed_it_only() {
+        let mut b = Bench::new("speaker");
+        let (main, second) = two_devices("speaker");
+        let (bob, device) = (main.e.me(), second.device());
+        assert_eq!(b.e.speaker(&device, None), None, "nobody we know");
+        let stranger = random();
+        assert_eq!(b.e.speaker(&stranger, Some(claim(&main))), None);
+        assert!(b.e.st.people.is_empty(), "nothing learnt from it");
+        let lie = Claim {
+            person: b.e.me(),
+            ..claim(&main)
+        };
+        assert_eq!(b.e.speaker(&device, Some(lie)), None, "not their list");
+        assert_eq!(b.e.speaker(&device, Some(claim(&main))), Some(bob));
+        assert_eq!(b.e.speaker(&main.device(), None), Some(bob));
+
+        // a second identity claims it, even with its consent
+        let other = Root::generate();
+        let theirs = Claim {
+            person: other.public(),
+            devices: listed(&other, 9, &[&second]),
+        };
+        assert_eq!(b.e.speaker(&device, Some(theirs)), Some(bob));
+        assert!(!b.e.st.people.contains_key(&other.public()));
+
+        // off the list, whatever it shows
+        let root = main.e.st.root.clone().unwrap();
+        let old = claim(&main);
+        let alone = Claim {
+            person: bob,
+            devices: listed(&root, 3, &[&main]),
+        };
+        assert_eq!(b.e.speaker(&main.device(), Some(alone)), Some(bob));
+        assert_eq!(b.e.speaker(&device, None), None);
+        assert_eq!(b.e.speaker(&device, Some(old)), None);
+        assert_eq!(b.e.devices_of(&bob), [main.device()]);
+
+        // ours are not contacts
+        let mut main = main;
+        assert_eq!(main.e.speaker(&device, Some(claim(&second))), Some(bob));
+        assert!(main.e.st.people.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_device_hears_who_we_are_until_it_answers() {
+        let mut alice = Bench::new("claim-alice");
+        let mut bob = Bench::new("claim-bob");
+        alice.gets_devices_of(&bob);
+        alice.gets_keys_of(&mut bob);
+        let device = bob.device();
+        assert!(alice.e.claim_for(&device, true).is_some());
+        assert!(alice.e.st.list_sent.is_empty(), "it may be lost");
+        for _ in 0..2 {
+            assert!(alice.e.claim_for(&device, false).is_some());
+        }
+        bob.online();
+        alice.online();
+        alice.writes(ConvId::Direct(bob.e.me()), "hello");
+        carry(&mut [&mut alice, &mut bob]).await;
+        bob.writes(ConvId::Direct(alice.e.me()), "hi");
+        carry(&mut [&mut alice, &mut bob]).await;
+        assert!(alice.e.claim_for(&device, false).is_none());
+        let root = alice.e.st.root.clone().unwrap();
+        alice.e.st.own_devices = listed(&root, 2, &[&alice]);
+        assert!(alice.e.claim_for(&device, true).is_some(), "a new list");
+        assert!(alice.e.claim_for(&device, false).is_some());
+        assert!(alice.e.claim_for(&device, false).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_device_taken_off_the_list_reads_nothing_more() {
+        let mut b = Bench::new("gone");
+        let (person, kept, gone) = (random(), random(), random());
+        b.has_devices(person, 1, &[kept, gone]);
+        let mut groups = Vec::new();
+        for (name, member) in [("ours", person), ("theirs", person), ("others", random())] {
+            let (name, members) = (name.to_string(), vec![member]);
+            let before: Vec<_> = b.e.st.groups.keys().copied().collect();
+            b.e.command(Command::CreateGroup { name, members });
+            let new = b.e.st.groups.keys().find(|g| !before.contains(g));
+            groups.push(*new.unwrap());
+        }
+        let [ours, theirs, others] = groups[..] else {
+            unreachable!()
+        };
+        let gr = b.e.st.groups.get_mut(&theirs).unwrap();
+        gr.state.admins[0].id = person;
+        let secret = |b: &Bench, g| b.e.st.groups[&g].state.secret;
+        let me = b.e.me();
+        let changes = |b: &Bench, g| b.e.st.groups[&g].state.changes_of(&me);
+        for g in [ours, theirs, others] {
+            b.writes(ConvId::Group(g), "hello");
+            for d in [kept, gone] {
+                b.e.sender_key(d, &OwnSenderKey::generate().distribution(g));
+            }
+        }
+        let secrets = [ours, theirs, others].map(|g| secret(&b, g));
+        b.has_devices(person, 1, &[kept]);
+        assert_eq!(b.e.devices_of(&person), [kept, gone], "not a later list");
+        b.e.dirty = false;
+        while b.events.try_recv().is_ok() {}
+        b.has_devices(person, 2, &[kept]);
+        assert!(b.e.dirty);
+        let told = std::iter::from_fn(|| b.events.try_recv().ok());
+        let failed = told.filter(|e| matches!(e, Event::Error(_))).count();
+        assert_eq!(failed, 0, "nothing to do in a group of others");
+        assert_eq!(b.waits_for(&gone), 0);
+        assert!(b.waits_for(&kept) > 0);
+        assert_ne!(secret(&b, ours), secrets[0]);
+        assert_eq!(changes(&b, ours), 2);
+        assert_eq!(secret(&b, theirs), secrets[1], "up to its admin");
+        assert_eq!(secret(&b, others), secrets[2]);
+        for (g, there) in [(ours, false), (theirs, false), (others, true)] {
+            assert_eq!(b.e.st.own_keys.contains_key(&g), there);
+            assert!(b.e.st.group_keys.has(&g, &kept));
+            assert_eq!(b.e.st.group_keys.has(&g, &gone), there);
+        }
+        // one more device costs nothing to those there
+        b.writes(ConvId::Group(ours), "again");
+        b.has_devices(person, 3, &[kept, gone]);
+        assert!(b.e.st.own_keys.contains_key(&ours));
+        assert_eq!(changes(&b, ours), 2);
+    }
+
+    #[tokio::test]
+    async fn a_contact_removed_is_not_written_to() {
+        let mut b = Bench::new("dropped");
+        let (known, unknown, device) = (random(), random(), random());
+        b.has_devices(known, 1, &[device]);
+        for p in [known, unknown] {
+            b.writes(ConvId::Direct(p), "hello");
+        }
+        assert_eq!((b.waits_for(&device), b.waits_for(&unknown)), (1, 1));
+        for p in [known, unknown] {
+            b.e.command(Command::RemoveContact(p));
+        }
+        assert!(b.e.st.pending_plain.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_message_for_many_devices_goes_in_parts() {
+        let mut b = Bench::new("parts");
+        b.online();
+        b.relay_asked().await;
+        for (n, parts) in [
+            (MAX_RECIPIENTS, vec![MAX_RECIPIENTS]),
+            (MAX_RECIPIENTS + 1, vec![1, MAX_RECIPIENTS]),
+        ] {
+            let to: Vec<IdentityKey> = (0..n).map(|_| random()).collect();
+            b.e.enqueue(to.clone(), vec![1], None, false);
+            let sent = b.envelopes().await;
+            let sizes: Vec<_> = sent.iter().map(|(to, _)| to.len()).collect();
+            assert_eq!(sizes.iter().sum::<usize>(), n);
+            let mut sizes = sizes;
+            sizes.sort();
+            assert_eq!(sizes, parts);
+            let all: BTreeSet<_> = sent.into_iter().flat_map(|(to, _)| to).collect();
+            assert_eq!(all, to.into_iter().collect());
+        }
+    }
+
+    #[tokio::test]
+    async fn envelopes_that_nobody_will_open_do_not_pile_up() {
+        let mut b = Bench::new("pile");
+        let member = random();
+        let (name, members) = ("Club".into(), vec![member]);
+        b.e.command(Command::CreateGroup { name, members });
+        let g = *b.e.st.groups.keys().next().unwrap();
+        for _ in 0..PENDING_ENVELOPES_MAX + 1 {
+            let change = GroupContent::Change {
+                id: random(),
+                change: Change::Delete,
+            };
+            b.e.group_send(g, change, None);
+        }
+        let waiting = &b.e.st.pending_envelopes[&member];
+        assert_eq!(waiting.len(), PENDING_ENVELOPES_MAX);
+    }
+
+    #[tokio::test]
+    async fn an_invalid_record_teaches_nothing() {
+        let mut b = Bench::new("record");
+        let person = Bench::new("record-other");
+        let (id, root) = (person.e.me(), person.e.st.root.as_ref().unwrap());
+        let record = root.record(&person.e.st.own_devices).unwrap();
+        b.e.inflight.insert(id);
+        b.e.devices_answer(id, None);
+        assert!(b.e.inflight.is_empty(), "to ask again");
+        assert!(b.events.try_recv().is_err(), "they may join later");
+        b.e.devices_answer(random(), Some(record.data.clone()));
+        assert!(matches!(b.events.try_recv(), Ok(Event::Error(_))));
+        assert!(b.e.st.people.is_empty());
+        b.e.devices_answer(id, Some(record.data));
+        assert_eq!(b.e.devices_of(&id), [person.device()]);
+    }
+
+    #[tokio::test]
+    async fn only_the_main_device_publishes_the_list() {
+        let (mut main, mut second) = two_devices("publish");
+        for (b, times) in [(&mut main, 1), (&mut second, 0)] {
+            b.online();
+            let puts = |m: &ClientMsg| matches!(m, ClientMsg::PutRecord { token: None, .. });
+            let sent = b.relay_asked().await;
+            assert_eq!(sent.iter().filter(|m| puts(m)).count(), times);
+        }
+    }
+
+    /// To the request of this number.
+    type Answer = fn(u32) -> ServerMsg;
+
+    /// What the relay answers, one after the other, and what it was asked.
+    async fn answered<T>(
+        answers: Vec<Answer>,
+        paid: usize,
+        f: impl AsyncFnOnce(Wallet) -> T,
+    ) -> (T, Vec<bool>) {
+        let (net, _out) = Net::fake();
+        let (anon, mut asked) = Net::fake();
+        let wallet = Wallet::new(Arc::new(net), Arc::new(anon), Arc::default());
+        let token = Token {
+            nonce: random(),
+            mac: random(),
+        };
+        wallet.put_back(vec![token; paid]);
+        let relay = async {
+            let mut tokens = Vec::new();
+            for answer in answers {
+                let (req, token) = match asked.recv().await.unwrap() {
+                    ClientMsg::PutRecord { req, token, .. } => (req, token.is_some()),
+                    ClientMsg::GetRecord { req, .. } => (req, false),
+                    m => panic!("{m:?}"),
+                };
+                tokens.push(token);
+                wallet.anon.answer(req, answer(req));
+            }
+            tokens
+        };
+        let both = async { tokio::join!(f(wallet.clone()), relay) };
+        // an answer nobody asks for would be waited for without end
+        let limit = Duration::from_secs(600);
+        tokio::time::timeout(limit, both).await.expect("asked less")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_record_only_costs_a_token() {
+        let root = Root::generate();
+        let device = Device::joining(&Identity::generate(), &root.public());
+        let record = root.record(&root.sign(1, vec![device]).unwrap()).unwrap();
+        let stored = |req| ServerMsg::RecordStored { req };
+        let unpaid = |req| ServerMsg::Error {
+            req,
+            code: ErrorCode::BadToken,
+        };
+        let later = |req| ServerMsg::Error {
+            req,
+            code: ErrorCode::BadRequest,
+        };
+        let cases: [(Vec<Answer>, _, &[bool]); 5] = [
+            (vec![stored], Ok(()), &[false]),
+            (vec![unpaid, stored], Ok(()), &[false, true]),
+            (
+                vec![unpaid, unpaid],
+                Err(ErrorCode::BadToken),
+                &[false, true],
+            ),
+            (vec![later], Err(ErrorCode::BadRequest), &[false]),
+            (
+                vec![unpaid, later],
+                Err(ErrorCode::BadRequest),
+                &[false, true],
+            ),
+        ];
+        for (answers, result, tokens) in cases {
+            let put = async |w: Wallet| put_record(&w, record.clone()).await;
+            assert_eq!(answered(answers, 1, put).await, (result, tokens.to_vec()));
+        }
+        // an answer to something else
+        let put = async |w: Wallet| put_record(&w, record.clone()).await;
+        let odd = |req| ServerMsg::Record { req, data: None };
+        let (r, _) = answered(vec![odd], 0, put).await;
+        assert_eq!(r, Err(ErrorCode::Internal));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_record_is_read_from_the_relay() {
+        let get = async |w: Wallet| get_record(&w.anon, &[1; 32]).await;
+        let there = |req| ServerMsg::Record {
+            req,
+            data: Some(vec![7]),
+        };
+        assert_eq!(answered(vec![there], 0, get).await.0, Some(vec![7]));
+        let none = |req| ServerMsg::Record { req, data: None };
+        assert_eq!(answered(vec![none], 0, get).await.0, None);
+    }
+}

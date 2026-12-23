@@ -6,7 +6,7 @@ impl Engine {
     /// Whether the profile of `backup` took the place of this one, which
     /// then has to stop.
     pub(super) fn restore(&mut self, backup: &[u8], passphrase: &str) -> bool {
-        if !self.st.contacts.is_empty() || !self.st.groups.is_empty() {
+        if !self.st.is_new() {
             self.error("Only a new profile can take a backup: this one has contacts.");
             return false;
         }
@@ -29,18 +29,24 @@ impl Engine {
             return;
         }
         self.dirty = true;
+        // they may have changed since
+        self.check_devices = true;
         for g in self.st.groups.values_mut() {
             // our next change comes after those of the lost profile
             g.made = g.made.max(now_millis());
         }
+        for p in self.known_people() {
+            self.send_direct(p, DirectContent::Restored, None);
+        }
+        self.tell_own(&Own::Restored);
+    }
+
+    /// Our contacts and the members of our groups.
+    pub(super) fn known_people(&self) -> BTreeSet<IdentityKey> {
         let groups = self.st.groups.values().filter(|g| g.accepted);
         let members = groups.flat_map(|g| g.state.members.iter());
         let contacts = self.st.contacts.iter().filter(|(_, c)| c.accepted);
-        let known: BTreeSet<IdentityKey> =
-            contacts.map(|(p, _)| p).chain(members).copied().collect();
-        for p in known {
-            self.send_direct(p, DirectContent::Restored, None);
-        }
+        contacts.map(|(p, _)| p).chain(members).copied().collect()
     }
 
     /// Tell `from` again what they may have lost.
@@ -50,7 +56,16 @@ impl Engine {
         let groups: Vec<_> = self.st.groups.values().filter(shared).cloned().collect();
         for g in groups {
             if let Some(own) = self.st.own_keys.get_mut(&g.state.id) {
-                own.sent_to.remove(&from); // our key goes with our next message
+                // our key goes with our next message
+                own.sent_to.remove(&from);
+                for d in self
+                    .st
+                    .people
+                    .get(&from)
+                    .map_or(&[][..], |p| p.devices.keys())
+                {
+                    own.sent_to.remove(d);
+                }
             }
             let group = g.state.id;
             self.tell_member(from, group, false);

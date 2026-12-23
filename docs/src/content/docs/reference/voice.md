@@ -165,8 +165,9 @@ The choice is saved with the profile, in a second extension block.
   by 5 % per second, only while talking. A call starts at 24 kb/s and reaches
   48 kb/s in about 8 s if the path allows. The RTT minimum is also learned
   outside calls, so a call started on an already congested link sees the
-  queue. For the first 10 seconds of a connection, that minimum stays at or
-  below 200 ms: an RTT inflated from the handshake on cannot hide a queue. The
+  queue. For the first 30 seconds, that minimum is at most the one QUIC
+  has measured (in the browser: at most 200 ms, for 10 seconds): an RTT
+  inflated from the handshake on cannot hide a queue. The
   RTT also contains our downlink's queue (ACKs wait there): it is measured
   separately (below) and subtracted. The budget counts everything that goes
   on the link: each datagram carries about 95 bytes of headers (media header

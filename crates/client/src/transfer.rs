@@ -15,13 +15,14 @@
 //! the state so they open without the network and outlive the relay's
 //! retention.
 
-use crate::api::{AttachmentView, ConvId, Event, MsgId};
+use crate::api::{AttachmentView, ConvId, Event, MAX_FILE, MsgId};
 use crate::content::FileRef;
 use crate::engine::Internal;
 use crate::net::Net;
 use crate::rt::{self, Clock, Instant};
 use crate::wallet::{Short, Wallet};
 use hearth_crypto::file::{FileCipher, chunk_range, sealed_size};
+use hearth_crypto::prims::random;
 use hearth_proto::{BlobId, ClientMsg, ErrorCode, ServerMsg, blob_tokens};
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -154,6 +155,17 @@ struct Progress {
 }
 
 impl Progress {
+    /// Of a transfer that no conversation shows.
+    fn untold(total: u64) -> Self {
+        Self {
+            events: async_channel::bounded(1).0, // nobody receives
+            conv: ConvId::Direct([0; 32]),
+            id: [0; 16],
+            total,
+            last: None,
+        }
+    }
+
     fn report(&mut self, done: u64) {
         let now = Instant::now();
         if done < self.total && self.last.is_some_and(|t| now - t < PROGRESS_EVERY) {
@@ -415,6 +427,29 @@ async fn download(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec
         drop(w);
         backoff.wait().await?;
     }
+}
+
+/// Seal `data` for another of our devices and leave it on the relay.
+pub async fn give(wallet: &Wallet, data: Vec<u8>) -> Result<FileRef, String> {
+    let (key, size) = (random(), data.len() as u64);
+    let blob = upload(wallet, &key, &data, &mut Progress::untold(size)).await?;
+    Ok(FileRef {
+        blob,
+        key,
+        size,
+        name: String::new(),
+        mime: String::new(),
+        dims: None,
+        duration_ms: None,
+    })
+}
+
+/// Fetch what another of our devices left ([`give`]).
+pub async fn take(net: &Net, f: &FileRef) -> Result<Vec<u8>, String> {
+    if f.size > MAX_FILE {
+        return Err("it is too large.".into());
+    }
+    download(net, f, &mut Progress::untold(f.size)).await
 }
 
 /// Start uploading; the result comes as [`Internal::Uploaded`].
@@ -1032,6 +1067,17 @@ mod tests {
         assert_eq!(net.in_flight(), 2);
         drop(w);
         assert_eq!(net.in_flight(), 0, "no answer is waited for any more");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_a_device_leaves_another_takes_unless_too_large() {
+        let (net, _) = relay(Relay::default());
+        let mut left = give(&wallet(&net), content()).await.unwrap();
+        assert_eq!(take(&net, &left).await.unwrap(), content());
+        for (size, says) in [(MAX_FILE, "no longer"), (MAX_FILE + 1, "too large")] {
+            (left.size, left.blob) = (size, [9; 16]);
+            assert!(take(&net, &left).await.unwrap_err().contains(says));
+        }
     }
 
     #[tokio::test(start_paused = true)]

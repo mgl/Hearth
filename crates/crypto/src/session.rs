@@ -44,6 +44,15 @@ impl SessionStore {
             .is_some_and(|v| v.iter().any(|s| s.ratchet.can_send()))
     }
 
+    /// Whether the session we write in with `peer` is one they have not
+    /// answered: they may not have it yet.
+    pub fn unanswered(&self, peer: &IdentityKey) -> bool {
+        let mut writes = self.peers.get(peer).into_iter().flatten();
+        writes
+            .find(|s| s.ratchet.can_send())
+            .is_some_and(|s| s.pending_prekey.is_some())
+    }
+
     /// The X25519 identity key of `peer`, known once a session exists.
     pub fn peer_x(&self, peer: &IdentityKey) -> Option<[u8; 32]> {
         self.peer_x.get(peer).copied()
@@ -297,6 +306,22 @@ mod tests {
             .0;
         assert!(b.recv(&a.id.public, &forged).is_err());
         assert_eq!(b.recv(&a.id.public, &m).unwrap(), b"hello");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_session_is_unanswered_until_they_write_in_it() {
+        let (mut a, mut b) = (Party::new(), Party::new());
+        let (a_id, b_id) = (a.id.public, b.id.public);
+        assert!(!a.sess.unanswered(&b_id), "there is none");
+        a.sess.start(&a.id, &b.bundle(true)).unwrap();
+        assert!(a.sess.unanswered(&b_id));
+        let m = a.sess.encrypt(&b_id, b"one").unwrap();
+        b.recv(&a_id, &m).unwrap();
+        assert!(a.sess.unanswered(&b_id) && !b.sess.unanswered(&a_id));
+        let m = b.sess.encrypt(&a_id, b"back").unwrap();
+        a.recv(&b_id, &m).unwrap();
+        assert!(!a.sess.unanswered(&b_id));
     }
 
     #[test]

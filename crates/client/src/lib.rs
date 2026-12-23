@@ -30,7 +30,7 @@ mod web;
 #[cfg(fuzzing)]
 pub mod fuzz {
     pub use crate::content::{
-        Admin, Change, DirectContent, FileRef, GroupContent, GroupState, Message,
+        Admin, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
     };
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;
@@ -229,7 +229,7 @@ fn assemble(
     }
     let net = Arc::new(net::Net::default());
     let anon = Arc::new(net::Net::default());
-    if let Some(r) = &st.relay {
+    if let Some(r) = st.relay.as_ref().filter(|_| !st.removed) {
         net.set_target(r, Some(identity.clone()));
     }
     let media = media::MediaShared::new(anon.clone());
@@ -247,7 +247,7 @@ fn assemble(
     net::spawn(net.clone(), net_tx, Arc::new(|_| {}));
     net::spawn(anon.clone(), anon_tx, sink);
     rt::spawn(adapt_rate(anon.clone(), media.clone(), events_tx.clone()));
-    let me = identity.public;
+    let me = st.me;
     let engine = engine::Engine::new(
         st,
         storage,

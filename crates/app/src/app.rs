@@ -32,6 +32,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+mod devices;
 mod faces;
 mod mention;
 mod messages;
@@ -233,6 +234,11 @@ enum Modal {
         new: [Entity<InputState>; 2],
         error: Option<SharedString>,
     },
+    /// Our devices, and adding one.
+    Devices,
+    RemoveDevice(IdentityKey, SharedString),
+    /// Become a device of someone: the code, and the name of this one.
+    Join([Entity<InputState>; 2]),
     ContactInfo(IdentityKey),
     /// Everyone blocked.
     Blocked,
@@ -258,6 +264,11 @@ enum ModalKind {
     /// Its own passphrase, for a backup to make.
     Backup,
     Restore(Vec<u8>),
+    /// Our devices, and adding one.
+    Devices,
+    RemoveDevice(IdentityKey, SharedString),
+    /// Become a device of someone.
+    Join,
     ContactInfo(IdentityKey),
     /// Everyone blocked.
     Blocked,
@@ -334,6 +345,11 @@ pub struct HearthApp {
     relay: Option<Relay>,
     /// Whether a passphrase protects the profile.
     passphrase: bool,
+    /// The main one first.
+    own_devices: Vec<DeviceView>,
+    linking: LinkStep,
+    /// Our main device removed this one.
+    removed: bool,
     voice: VoiceSettings,
     push_to_talk: PushToTalk,
     /// Whether its key is held.
@@ -658,6 +674,9 @@ impl HearthApp {
             display_name: String::new(),
             relay: None,
             passphrase: false,
+            own_devices: Vec::new(),
+            linking: LinkStep::Idle,
+            removed: false,
             voice: VoiceSettings::default(),
             push_to_talk: PushToTalk::default(),
             talking: Talking::default(),
@@ -715,7 +734,7 @@ impl HearthApp {
 
     /// Nobody known yet: a backup can take the place of this profile.
     fn is_new(&self) -> bool {
-        self.contacts.is_empty() && self.groups.is_empty()
+        self.own_devices.len() < 2 && self.contacts.is_empty() && self.groups.is_empty()
     }
 
     pub fn shutdown(&self) {
@@ -1023,6 +1042,8 @@ impl HearthApp {
                 self.volumes = s.volumes.into_iter().collect();
                 self.relay = s.relay;
                 self.passphrase = s.passphrase;
+                self.own_devices = s.own_devices;
+                self.removed = s.removed;
                 self.updates = s.updates;
                 #[cfg(not(target_arch = "wasm32"))]
                 self.look_for_updates(window, cx);
@@ -1055,6 +1076,15 @@ impl HearthApp {
             Event::Backup(data) => {
                 let mime = "application/octet-stream";
                 self.write_file("hearth-backup.hearth", mime, Arc::new(data), window, cx);
+            }
+            Event::OwnDevices(d) => self.own_devices = d,
+            Event::Linking(step) => self.linking_changed(step),
+            Event::Removed => {
+                self.removed = true;
+                window.push_notification(
+                    Notification::warning("Your main device removed this one: it stays offline."),
+                    cx,
+                );
             }
             Event::Restored => {
                 self.close_modal(window, cx);
@@ -1799,6 +1829,14 @@ impl HearthApp {
                 (modal, Some(first))
             }
             ModalKind::ContactInfo(id) => (Modal::ContactInfo(id), None),
+            ModalKind::Devices => (Modal::Devices, None),
+            ModalKind::RemoveDevice(key, name) => (Modal::RemoveDevice(key, name), None),
+            ModalKind::Join => {
+                let code = Self::text_input("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X", None, window, cx);
+                let name = Some(devices::default_name().to_string());
+                let name = Self::text_input("Laptop", name, window, cx);
+                (Modal::Join([code.clone(), name]), Some(code))
+            }
             ModalKind::Blocked => (Modal::Blocked, None),
             ModalKind::GroupInfo(g) => (Modal::GroupInfo(g), None),
             ModalKind::DeleteMessage(conv, id) => (Modal::DeleteMessage(conv, id), None),
@@ -1815,11 +1853,20 @@ impl HearthApp {
             if let Some(input) = first_focus.take() {
                 input.update(cx, |s, cx| s.focus(window, cx));
             }
-            let ok_view = ok_view.clone();
+            let (ok_view, cancel_view) = (ok_view.clone(), ok_view.clone());
             let dialog = dialog.on_ok(move |_, window, cx| {
                 ok_view
                     .update(cx, |this, cx| this.submit_modal(window, cx))
                     .unwrap_or(true)
+            });
+            // Escape, which keeps `modal` as it is
+            let dialog = dialog.on_cancel(move |_, _, cx| {
+                let _ = cancel_view.update(cx, |this, _| {
+                    if matches!(this.modal, Some(Modal::Devices | Modal::Join(_))) {
+                        this.stop_linking();
+                    }
+                });
+                true
             });
             match view.upgrade() {
                 Some(v) => v.update(cx, |this, cx| this.build_dialog(dialog, window, cx)),
@@ -1830,6 +1877,9 @@ impl HearthApp {
     }
 
     fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.modal, Some(Modal::Devices | Modal::Join(_))) {
+            self.stop_linking();
+        }
         self.modal = None;
         self.choosing_key = None;
         window.close_dialog(cx);
@@ -2012,6 +2062,19 @@ impl HearthApp {
                     }
                     true
                 }
+            }
+            Modal::Join([code, name]) => {
+                let [code, name] = [code, name].map(|i| i.read(cx).value().to_string());
+                self.client.send(Command::JoinIdentity { code, name });
+                false // until the profile is there
+            }
+            Modal::Devices => {
+                self.stop_linking();
+                true
+            }
+            Modal::RemoveDevice(key, _) => {
+                self.client.send(Command::RemoveDevice(*key));
+                true
             }
             Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::Blocked => true,
             Modal::DeleteMessage(conv, id) => {
@@ -2281,7 +2344,7 @@ impl HearthApp {
                                             .text_xs()
                                             .text_color(p.muted_fg)
                                             .child(icon(I::KeyRound, 14., p.muted_fg))
-                                            .child(div().flex_1().min_w_0().child("Your key is on this device."))
+                                            .child(div().flex_1().min_w_0().child(self.role()))
                                             .when(!self.blocked.is_empty(), |d| {
                                                 d.child(
                                                     div()
@@ -2295,6 +2358,17 @@ impl HearthApp {
                                                         })),
                                                 )
                                             })
+                                            .child(
+                                                div()
+                                                    .id("devices-open")
+                                                    .cursor_pointer()
+                                                    .text_color(p.fg)
+                                                    .underline()
+                                                    .child("Devices…")
+                                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                                        this.open_modal(ModalKind::Devices, window, cx)
+                                                    })),
+                                            )
                                             .child(
                                                 div()
                                                     .id("backup-open")
@@ -2421,7 +2495,7 @@ impl HearthApp {
                         .gap_4()
                         .child(div().text_sm().text_color(p.muted_fg).child(
                             "Your identity, contacts and messages come here, and the device you \
-                             had goes offline: one identity is used on one device at a time.",
+                             had goes offline: a backup is for one that replaces it.",
                         ))
                         .child(field(
                             "Passphrase of the backup",
@@ -2516,6 +2590,15 @@ impl HearthApp {
                     .child(what)
                     .footer(self.footer(Some(("Send", false)), cx))
             }
+            Modal::Devices => self.devices_dialog(dialog, p, cx),
+            Modal::RemoveDevice(_, name) => dialog
+                .title("Remove this device?")
+                .child(div().text_sm().child(format!(
+                    "“{name}” gets nothing more and stays offline. What it had received stays on \
+                     it. To use it again, start it with a new profile and link it again."
+                )))
+                .footer(self.footer(Some(("Remove", true)), cx)),
+            Modal::Join(inputs) => self.join_dialog(dialog, inputs, p, cx),
             Modal::Blocked => {
                 let blocked = self.blocked.clone();
                 dialog
@@ -3569,6 +3652,7 @@ impl HearthApp {
 
     fn render_user_panel(&mut self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let (color, status) = match &self.conn {
+            _ if self.removed => (p.danger, "Offline · removed".to_string()),
             ConnState::Connected { rtt_ms, tcp: false } => {
                 (p.success, format!("Online · {rtt_ms} ms"))
             }
@@ -3630,14 +3714,18 @@ impl HearthApp {
                             .child(status),
                     ),
             )
-            .children(matches!(self.conn, ConnState::Offline { .. }).then(|| {
-                Button::new("reconnect")
-                    .icon(I::RefreshCw)
-                    .ghost()
-                    .small()
-                    .tooltip("Reconnect")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()))
-            }))
+            .children(
+                (matches!(self.conn, ConnState::Offline { .. }) && !self.removed).then(|| {
+                    Button::new("reconnect")
+                        .icon(I::RefreshCw)
+                        .ghost()
+                        .small()
+                        .tooltip("Reconnect")
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()),
+                        )
+                }),
+            )
             .child(
                 Button::new("do-not-disturb")
                     .icon(if self.alerts.do_not_disturb {
@@ -4264,6 +4352,7 @@ impl HearthApp {
                     .child(
                         h_flex()
                             .gap_2()
+                            .flex_wrap()
                             .child(Button::new("add-first").icon(I::UserPlus).label("Add contact").primary().on_click(
                                 cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::AddContact(None), window, cx)),
                             ))
@@ -4273,6 +4362,9 @@ impl HearthApp {
                             .when(self.is_new(), |d| {
                                 d.child(Button::new("restore-first").icon(I::ArchiveRestore).label("Restore a backup").outline().on_click(
                                     cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
+                                ))
+                                .child(Button::new("join-first").icon(I::KeyRound).label("Link to my other device").outline().on_click(
+                                    cx.listener(|this, _: &ClickEvent, window, cx| this.open_modal(ModalKind::Join, window, cx)),
                                 ))
                             }),
                     ),

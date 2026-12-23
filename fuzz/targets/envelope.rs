@@ -3,7 +3,9 @@
 #![no_main]
 
 use hearth_crypto::Identity;
+use hearth_crypto::devices::{SignedDevices, open_record};
 use hearth_crypto::file::FileCipher;
+use hearth_crypto::link::{LinkCode, Way};
 use hearth_crypto::media::MediaReceiver;
 use hearth_crypto::prims::random;
 use hearth_crypto::seal::{GroupSeal, open_direct};
@@ -32,6 +34,14 @@ fuzz_target!(|data: &[u8]| {
         let from = m.prekey.as_ref().map_or(me.public, |h| h.identity);
         let opened = SessionStore::default().decrypt(me, &mut prekeys.clone(), &from, &m);
         assert!(opened.is_err());
+    }
+    if let Ok(list) = decode::<SignedDevices>(data) {
+        assert!(list.verify(&me.public).is_err(), "nor these devices");
+    }
+    assert!(open_record(&me.public, data).is_err());
+    if let Some(code) = str::from_utf8(data).ok().and_then(LinkCode::parse) {
+        assert!(LinkCode::parse(&code.text()) == Some(code.clone()));
+        assert!(code.open(Way::Ask, data).is_err());
     }
     if let Ok(bundle) = decode::<PrekeyBundle>(data) {
         assert!(initiate(me, &bundle).is_err(), "a forged signature");

@@ -61,6 +61,17 @@ async fn wait<T>(p: &Peer, what: &str, mut f: impl FnMut(&Event) -> Option<T>) -
         .unwrap_or_else(|_| panic!("timeout waiting for {what}"))
 }
 
+async fn until(f: impl Fn() -> bool) {
+    let fut = async {
+        while !f() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let limit = Duration::from_secs(10);
+    let done = tokio::time::timeout(limit, fut).await;
+    done.expect("the relay is not in the state expected");
+}
+
 async fn connected(p: &Peer) {
     let tcp = wait(p, "connection", |e| match e {
         Event::Connection(ConnState::Connected { tcp, .. }) => Some(*tcp),
@@ -218,6 +229,7 @@ async fn full_scenario() {
     let d = start(&addr, d_dir.clone());
     connected(&d).await;
     let d_id = d.h.me;
+    until(|| server.records() == 4).await;
     stop(d).await;
     a.h.send(Command::SendText {
         conv: ConvId::Direct(d_id),
@@ -227,8 +239,8 @@ async fn full_scenario() {
     });
     wait(&a, "queued on server", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, conv: ConvId::Direct(x), .. } if *x == d_id).then_some(())).await;
     // the message, and the profile a sends to a new contact before it
-    assert_eq!(server.queued_for(&d_id), 2, "messages held by the relay");
-    assert!(server.queued_messages() >= 2, "counted with everyone's");
+    // (its queue is under the key of d's device, which only a knows)
+    until(|| server.queued_messages() == 2).await;
     let d = start(&addr, d_dir.clone());
     assert_eq!(d.h.me, d_id, "identity persisted");
     text(&d, "you were offline").await;

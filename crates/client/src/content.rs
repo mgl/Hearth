@@ -4,11 +4,14 @@
 //! `DirectMessage` sealed to its recipient, or a `GroupMessage` sealed under
 //! its group's key. Nothing tells the relay which of the two it is.
 
-use crate::api::{CallId, MsgId};
-use hearth_crypto::prims::random;
+use crate::api::{CallId, Command, ConvId, MsgId};
+use hearth_crypto::devices::SignedDevices;
+use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
 use hearth_proto::{BlobId, IdentityKey};
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Someone who is or was an administrator of a group.
@@ -97,8 +100,14 @@ impl GroupState {
     /// administrator; with as many, by the second; and so on. A state made
     /// from another always replaces it. The administrator whose change is
     /// lost makes it again ([`crate::group::Group::redo`]).
+    ///
+    /// Two devices of one administrator may count the same: a hash decides.
     pub fn follows(&self, other: &Self) -> bool {
-        self.admins > other.admins
+        let hash = |s: &Self| sha256(&[&postcard::to_allocvec(s).expect("a group")]);
+        match self.admins.cmp(&other.admins) {
+            Ordering::Equal => hash(self) > hash(other),
+            order => order == Ordering::Greater,
+        }
     }
 
     /// Whether `from` may add `me` to this group, new to us: only an
@@ -225,6 +234,23 @@ pub enum Change {
     },
 }
 
+/// Who a device speaks for: the person, and the list of devices they signed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Claim {
+    pub person: IdentityKey,
+    pub devices: SignedDevices,
+}
+
+/// What a device sends another.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Direct {
+    /// Until the other device has heard it.
+    pub claim: Option<Claim>,
+    /// The version of the list of its person's devices this goes to.
+    pub knows: u64,
+    pub content: DirectContent,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum DirectContent {
     Message(Message),
@@ -246,6 +272,10 @@ pub enum DirectContent {
     },
     /// Seconds after which the messages of the conversation now disappear.
     Lifetime(Option<u32>),
+    /// From another of our own devices.
+    Own(Own),
+    /// Our devices changed: the claim that comes with it says how.
+    Devices,
     /// Our profile came back from a backup: what we were told since is lost,
     /// and we may lack the keys of groups we share.
     Restored,
@@ -282,6 +312,36 @@ pub enum DirectContent {
     VoicePresence {
         group: GroupId,
         joined: bool,
+    },
+}
+
+/// What our devices tell each other (`engine/sync.rs`). A [`DirectContent`]
+/// in it stays encoded: one inside the other without end, from anyone, would
+/// exhaust the stack of who decodes it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Own {
+    /// It said this to `peer`.
+    Sent { peer: IdentityKey, content: Vec<u8> },
+    /// The user did this there, by its clock.
+    Did { command: Box<Command>, at: u64 },
+    /// The user no longer wants this message of someone else.
+    Deleted { conv: ConvId, id: MsgId },
+    /// A group we administer.
+    Group(GroupState),
+    /// It answered, refused or entered this call.
+    Call(CallId),
+    /// It entered or left the voice channel of a group.
+    Voice { group: GroupId, joined: bool },
+    /// What the user calls our devices.
+    Names(HashMap<IdentityKey, String>),
+    /// Its profile came back from a backup.
+    Restored,
+    /// Someone told this to those of our devices they knew.
+    Heard { from: IdentityKey, content: Vec<u8> },
+    HeardGroup {
+        group: GroupId,
+        from: IdentityKey,
+        content: GroupContent,
     },
 }
 
