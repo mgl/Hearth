@@ -484,6 +484,18 @@ mod tests {
     }
 
     #[test]
+    fn the_shared_key_signs_the_same_way_each_time() {
+        use p256::ecdsa::{DerSignature, signature::Verifier};
+        use rcgen::SigningKey;
+        let secret = Secret::new(&hearth_crypto::prims::random::<32>()).unwrap();
+        let key = SharedKey::new(&secret, 1).unwrap();
+        let sig = key.sign(b"message").unwrap();
+        assert_eq!(key.sign(b"message").unwrap(), sig);
+        let sig = DerSignature::from_bytes(&sig).unwrap();
+        key.key.verifying_key().verify(b"message", &sig).unwrap();
+    }
+
+    #[test]
     fn the_relays_of_a_cluster_have_the_same_certificates() {
         let secret = |s: [u8; 32]| Some(Secret::new(&s).unwrap());
         let shared: [u8; 32] = hearth_crypto::prims::random();

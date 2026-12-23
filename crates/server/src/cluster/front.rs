@@ -16,10 +16,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// A relay may stop while it is asked: how often the others are tried, by
-/// when the view shows it.
-const TRIES: u32 = 3;
-const PAUSE: Duration = Duration::from_millis(200);
+/// A relay may stop while it is asked. The pause after each attempt, by when
+/// the view may show it.
+const TRIES: [Duration; 3] = [
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::ZERO,
+];
 
 /// Ask the owners of `key` one after the other, until one gives an answer
 /// that `good` takes; else the last answer, if any.
@@ -62,10 +65,7 @@ pub async fn send(
         .map(|who| (who, u64::from_be_bytes(random())))
         .collect();
     let mut full = false;
-    for attempt in 0..TRIES {
-        if attempt > 0 {
-            tokio::time::sleep(PAUSE * attempt).await;
-        }
+    for pause in TRIES {
         let view = shared.cluster.view();
         let mut by_node: HashMap<Node, Vec<(IdentityKey, u64)>> = HashMap::new();
         for m in &left {
@@ -110,6 +110,7 @@ pub async fn send(
         if left.is_empty() {
             break;
         }
+        tokio::time::sleep(pause).await;
     }
     if !left.is_empty() {
         // the client sends it again; who has it already will notice
@@ -441,4 +442,31 @@ pub fn adapt_rates(shared: &Shared) {
             shared.cluster.tell(n, Event::Room { room, members });
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sessions::tests::session;
+
+    #[tokio::test]
+    async fn a_client_that_signed_in_elsewhere_since_is_told_when_it_comes_back() {
+        let config = crate::Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            data: None,
+            ..Default::default()
+        };
+        let relay = crate::start(config).await.unwrap();
+        let shared = &relay.shared;
+        let (new, mut new_rx) = session(9, true);
+        sign_in(shared, &new).await;
+        let (tx, mut old_rx) = tokio::sync::mpsc::channel(9);
+        let old = new.earlier(2, tx);
+        let owners = shared.cluster.view().owners(&old.identity);
+        attach(shared, &old, owners, false).await;
+        assert_eq!(old_rx.try_recv(), Ok(ServerMsg::Replaced));
+        assert!(new_rx.try_recv().is_err(), "it stays");
+        assert!(old.attached().is_empty());
+        relay.shutdown().await;
+    }
 }

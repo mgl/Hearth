@@ -262,6 +262,13 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
     }
     // 18 are left: she is told
     while alice.next().await != (ServerMsg::OneTimeLow { remaining: 18 }) {}
+    // and also when she signs in, at another relay
+    let alice = Peer::with(c.addr(2), alice.into_identity()).await;
+    let welcome = ServerMsg::Welcome {
+        one_time_remaining: 18,
+        has_bundle: true,
+    };
+    assert_eq!(alice.welcome, welcome);
     // whichever relay stops, the bundle is there; and none comes back
     c.crash(1);
     c.linked(2).await;

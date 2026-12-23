@@ -237,7 +237,7 @@ impl Sessions {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn message(id: u64) -> Queued {
@@ -248,12 +248,19 @@ mod tests {
         }
     }
 
-    fn session(room: usize, twice: bool) -> (Arc<Session>, mpsc::Receiver<ServerMsg>) {
+    pub fn session(room: usize, twice: bool) -> (Arc<Session>, mpsc::Receiver<ServerMsg>) {
         let (tx, rx) = mpsc::channel(room);
         let (end, _) = tokio::io::duplex(64);
         let (conn, ..) = hearth_proto::tcp::start(end, 64, Duration::from_secs(60));
         let who = hearth_crypto::prims::random();
-        (Session::new(who, 1, 0, tx, Wire::Tcp(conn), twice), rx)
+        (Session::new(who, 1, 1, tx, Wire::Tcp(conn), twice), rx)
+    }
+
+    impl Session {
+        /// Another connection of the same identity, from before.
+        pub fn earlier(&self, conn_id: u64, tx: mpsc::Sender<ServerMsg>) -> Arc<Session> {
+            Session::new(self.identity, conn_id, 0, tx, self.conn.clone(), self.twice)
+        }
     }
 
     fn got(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<u64> {
@@ -272,7 +279,7 @@ mod tests {
         assert_eq!(s.deliver(message(4)), Some(Delivered::Sent));
         assert!(got(&mut rx).is_empty(), "held back");
         // the queues of both owners, one of which has 3 already
-        let pending = [1, 2, 3, 1, 2].map(message).to_vec();
+        let pending = [1, 2, 3, 1, 2, 3].map(message).to_vec();
         s.catch_up(pending).await.unwrap();
         assert_eq!(got(&mut rx), [1, 2, 3, 4]);
         assert_eq!(s.deliver(message(5)), Some(Delivered::Sent));
@@ -317,6 +324,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn so_many_wait_while_the_queue_is_sent() {
+        let (s, _rx) = session(1, true);
+        for id in 0..MAX_QUEUE_MSGS as u64 {
+            assert_eq!(s.deliver(message(id)), Some(Delivered::Sent));
+        }
+        assert_eq!(s.deliver(message(u64::MAX)), None);
+        const { assert!(REMEMBERED > 2 * MAX_QUEUE_MSGS) };
+    }
+
+    #[tokio::test]
+    async fn the_owners_that_know_the_client_are_listed_once() {
+        let (s, _rx) = session(1, true);
+        let [a, b, c]: [Node; 3] = [(0, 1), (1, 1), (2, 1)];
+        s.attach(vec![a, b]);
+        s.attach(vec![b, c]);
+        assert_eq!(s.attached(), [a, b, c]);
+        s.detach(|n| *n != b);
+        assert_eq!(s.attached(), [a, c]);
+    }
+
+    #[tokio::test]
     async fn only_the_present_connection_is_reached() {
         let all = Sessions::default();
         let (old, mut old_rx) = session(10, false);
@@ -331,7 +359,7 @@ mod tests {
         all.one_time_low(&who, 1, 4);
         all.one_time_low(&who, 2, 5);
         let low = ServerMsg::OneTimeLow { remaining: 5 };
-        assert_eq!(rx.recv().await, Some(low));
+        assert_eq!(rx.try_recv(), Ok(low));
         all.replaced(&who, 1);
         assert!(rx.try_recv().is_err());
         assert_eq!(all.all().len(), 1);
