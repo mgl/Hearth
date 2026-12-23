@@ -159,10 +159,11 @@ impl Engine {
     }
 
     /// We said `m` from another device.
-    pub(super) fn said_elsewhere(&mut self, conv: ConvId, channel: Option<String>, m: Message) {
+    pub(super) fn said_elsewhere(&mut self, conv: ConvId, channel: Option<String>, mut m: Message) {
         if self.st.seen_set.contains(&m.id) {
             return;
         }
+        m.ts = m.ts.min(now_millis()); // a clock ahead would keep it last
         let mut view = None;
         if let Some(file) = m.file.clone() {
             let Some((file, shown)) = transfer::accept(file) else {
@@ -357,12 +358,16 @@ mod tests {
         };
         second.e.sent_elsewhere(peer, sent(1, 10));
         let conv = ConvId::Direct(peer);
+        assert_eq!(second.last(conv).ts, 5);
         assert!(second.last(conv).attachment.is_some());
         assert!(second.e.st.files.contains_key(&[1; 16]));
         assert!(second.e.st.trusts(&peer));
         second.e.sent_elsewhere(peer, sent(1, 10));
         second.e.sent_elsewhere(peer, sent(2, u64::MAX));
         assert_eq!(second.e.st.history[&conv].len(), 1, "once, and valid");
+        let ahead = Message::text([3; 16], u64::MAX, "hi".into());
+        second.e.sent_elsewhere(peer, DirectContent::Message(ahead));
+        assert!(second.last(conv).ts <= now_millis(), "a clock ahead");
     }
 
     #[tokio::test]
