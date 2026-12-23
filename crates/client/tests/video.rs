@@ -159,7 +159,14 @@ async fn a_group_sees_a_camera_and_a_screen() {
         v.videos.iter().all(|v| v.who != c.me) && shows(v, &a, Source::Camera)
     })
     .await;
-    // but for a few packets that crossed the change of keys
-    let stats = b.media_stats();
-    assert!(stats.rejected * 20 < stats.received, "{stats:?}");
+    // who leaves changes the keys: a slow machine refuses packets until it has
+    // the new ones, and none after
+    let camera = (Some(a.me), Source::Camera);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let before = b.media_stats();
+    b.pictures().take();
+    see(&b, camera, CAMERA, 10, 0).await;
+    let after = b.media_stats();
+    assert!(after.received > before.received, "{before:?} {after:?}");
+    assert_eq!(after.rejected, before.rejected);
 }

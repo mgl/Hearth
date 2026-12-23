@@ -29,6 +29,9 @@ const SHARPEN: u32 = 10;
 const SHARP: usize = 200;
 /// Frames a decoder may be late.
 const BEHIND: usize = 24;
+/// A decoder that is late skips pictures, but shows one this often: on a slow
+/// machine it is always late.
+const LATE: Duration = Duration::from_millis(100);
 
 pub struct Devices {
     media: Arc<MediaShared>,
@@ -385,13 +388,15 @@ fn decode(
     broken: &AtomicBool,
 ) -> Result<(), String> {
     let mut decoder = Decoder::new()?;
+    let mut shown = Instant::now();
     let mut next = queue.recv().ok();
     while let Some(f) = next {
         let waiting = queue.try_recv().ok();
-        // late: only the last picture is worth showing
-        let show = waiting.is_none();
+        // late: the last picture is the one worth showing, but is there one?
+        let show = waiting.is_none() || shown.elapsed() >= LATE;
         let decoded = decoder.decode(&f.data, |p| {
             if show {
+                shown = Instant::now();
                 pictures.put(
                     of,
                     Picture {
@@ -459,5 +464,49 @@ fn list(
     };
     if let Err(e) = thread::Builder::new().name(name.into()).spawn(run) {
         tracing::warn!("cannot list devices: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_decoder_that_is_always_late_still_shows_pictures() {
+        let mut seed = &include_bytes!("../../../../fuzz/seeds/picture/camera")[..];
+        let mut video = Vec::new();
+        while let [a, b, rest @ ..] = seed {
+            let (data, after) = rest.split_at(u16::from_be_bytes([*a, *b]).into());
+            video.push(data.to_vec());
+            seed = after;
+        }
+        let of = (Some([1; 32]), Source::Camera);
+        let (frames, queue) = mpsc::sync_channel(BEHIND);
+        let pictures = Arc::new(Pictures::default());
+        let (to, broken) = (pictures.clone(), AtomicBool::new(false));
+        let decoding = thread::spawn(move || decode(of, &queue, &to, &broken));
+        let start = Instant::now();
+        let (mut sent, mut seen) = (0, 0);
+        // waits when the queue is full: it never gets empty
+        for data in video.iter().cycle() {
+            if start.elapsed() > 10 * LATE {
+                break;
+            }
+            let data = data.clone();
+            let (key, number, time_ms) = (false, 0, 0);
+            (frames.send(Frame {
+                key,
+                number,
+                time_ms,
+                data,
+            }))
+            .unwrap();
+            sent += 1;
+            seen += pictures.take().len();
+        }
+        drop(frames);
+        decoding.join().unwrap().unwrap();
+        assert!(sent > 2 * BEHIND, "{sent} frames");
+        assert!((3..=11).contains(&seen), "{seen} pictures of {sent} frames");
     }
 }
