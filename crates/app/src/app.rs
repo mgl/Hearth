@@ -198,6 +198,12 @@ enum Modal {
         group: GroupId,
         name: Entity<InputState>,
     },
+    RenameGroup {
+        group: GroupId,
+        name: Entity<InputState>,
+    },
+    /// Remove a channel, for everyone.
+    RemoveChannel(GroupId, String),
     Settings {
         name: Entity<InputState>,
         relay: Entity<InputState>,
@@ -231,6 +237,9 @@ enum ModalKind {
     CreateGroup,
     AddMembers(GroupId),
     AddChannel(GroupId),
+    RenameGroup(GroupId),
+    /// Remove a channel, for everyone.
+    RemoveChannel(GroupId, String),
     Settings,
     Passphrase,
     ContactInfo(IdentityKey),
@@ -949,8 +958,8 @@ impl HearthApp {
                     && let Some(ch) = &self.channel
                     && !g.channels.contains(ch)
                 {
-                    self.channel = g.channels.first().cloned();
-                    self.rebuild_visible();
+                    let first = g.channels.first().cloned();
+                    self.select(self.current, first, window, cx);
                 }
                 let id = g.id;
                 let taken = g.accepted && self.is_request(ConvId::Group(id));
@@ -1483,6 +1492,16 @@ impl HearthApp {
                     Some(name),
                 )
             }
+            ModalKind::RenameGroup(group) => {
+                let name = self.groups.get(&group).map(|g| g.name.clone());
+                let name = Self::text_input("Group name", name, window, cx);
+                let modal = Modal::RenameGroup {
+                    group,
+                    name: name.clone(),
+                };
+                (modal, Some(name))
+            }
+            ModalKind::RemoveChannel(g, name) => (Modal::RemoveChannel(g, name), None),
             ModalKind::Settings => {
                 let name =
                     Self::text_input("Your name", Some(self.display_name.clone()), window, cx);
@@ -1654,6 +1673,19 @@ impl HearthApp {
                     });
                     true
                 }
+            }
+            Modal::RenameGroup { group, name } => {
+                let (group, name) = (*group, name.read(cx).value().trim().to_string());
+                let named = !name.is_empty();
+                if named {
+                    self.client.send(Command::RenameGroup { group, name });
+                }
+                named
+            }
+            Modal::RemoveChannel(group, name) => {
+                let (group, name) = (*group, name.clone());
+                self.client.send(Command::RemoveChannel { group, name });
+                true
             }
             Modal::Passphrase { new, error } => {
                 let [new, again] = new.clone().map(|p| p.read(cx).value().to_string());
@@ -1916,6 +1948,19 @@ impl HearthApp {
                     .child(field("Channel name", Input::new(&name), p))
                     .footer(self.footer(Some(("Create", false)), cx))
             }
+            Modal::RenameGroup { name, .. } => dialog
+                .title("Rename the group")
+                .child(field("Group name", Input::new(name), p))
+                .footer(self.footer(Some(("Rename", false)), cx)),
+            Modal::RemoveChannel(_, name) => dialog
+                .title(format!("Remove #{name}?"))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.muted_fg)
+                        .child("Its messages go with it, for every member of the group."),
+                )
+                .footer(self.footer(Some(("Remove", true)), cx)),
             Modal::Settings {
                 name,
                 relay,
@@ -2347,11 +2392,72 @@ impl HearthApp {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(div().text_sm().text_color(p.muted_fg).child(format!(
-                                "{} members · {} channels",
-                                group.members.len(),
-                                group.channels.len()
-                            )))
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(section_title("Channels", p))
+                                    .child(div().flex_1())
+                                    .when(is_admin, |d| {
+                                        d.child(
+                                            Button::new("rename-group")
+                                                .label("Rename the group")
+                                                .icon(I::Pencil)
+                                                .ghost()
+                                                .small()
+                                                .on_click(cx.listener(
+                                                    move |this, _: &ClickEvent, window, cx| {
+                                                        this.open_modal(
+                                                            ModalKind::RenameGroup(g),
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    },
+                                                )),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                v_flex()
+                                    .id("channels")
+                                    .max_h(px(140.))
+                                    .overflow_y_scroll()
+                                    .children(group.channels.iter().enumerate().map(|(i, c)| {
+                                        let name = c.clone();
+                                        h_flex()
+                                            .gap_2()
+                                            .h(px(28.))
+                                            .text_sm()
+                                            .child(icon(I::Hash, 14., p.muted_fg))
+                                            .child(
+                                                div().flex_1().min_w_0().truncate().child(c.clone()),
+                                            )
+                                            .when(is_admin && group.channels.len() > 1, |d| {
+                                                d.child(
+                                                    Button::new(("remove-channel", i))
+                                                        .icon(I::Trash)
+                                                        .ghost()
+                                                        .small()
+                                                        .tooltip("Remove this channel")
+                                                        .on_click(cx.listener(
+                                                            move |this, _: &ClickEvent, window, cx| {
+                                                                this.open_modal(
+                                                                    ModalKind::RemoveChannel(
+                                                                        g,
+                                                                        name.clone(),
+                                                                    ),
+                                                                    window,
+                                                                    cx,
+                                                                )
+                                                            },
+                                                        )),
+                                                )
+                                            })
+                                    })),
+                            )
+                            .child(section_title(
+                                &format!("{} members", group.members.len()),
+                                p,
+                            ))
                             .child(
                                 v_flex()
                                     .id("members")
