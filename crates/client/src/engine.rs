@@ -30,6 +30,7 @@ use tokio::sync::mpsc;
 pub mod bench;
 
 mod alerts;
+mod backup;
 mod calllog;
 mod groups;
 mod lifetime;
@@ -291,11 +292,17 @@ impl Engine {
         ));
         let mut flush = rt::Interval::new(Duration::from_millis(150));
         let mut maint = rt::Interval::new(Duration::from_secs(15));
-        loop {
+        self.tell_restored();
+        let restored = loop {
             tokio::select! {
                 biased;
                 c = cmds.recv() => match c {
-                    Some(Command::Shutdown) | None => break,
+                    Some(Command::Shutdown) | None => break false,
+                    Some(Command::Restore { backup, passphrase }) => {
+                        if self.restore(&backup, &passphrase.0) {
+                            break true;
+                        }
+                    }
                     Some(c) => self.command(c),
                 },
                 Some(e) = net_rx.recv() => self.net_event(e),
@@ -309,7 +316,7 @@ impl Engine {
                 }
                 _ = maint.tick() => self.maintenance(now_millis()),
             }
-        }
+        };
         self.leave_call();
         self.dirty = true;
         // final save, waiting for an asynchronous one if needed
@@ -324,6 +331,11 @@ impl Engine {
             }
         }
         tokio::join!(self.net.shutdown(), self.anon.shutdown());
+        let events = self.events.clone();
+        drop(self); // and its lock on the profile
+        if restored {
+            let _ = events.try_send(Event::Restored);
+        }
     }
 
     // ---------------------------------------------------------------- views
@@ -1372,6 +1384,10 @@ impl Engine {
                 }
                 self.command(Command::AddContact { id, name });
             }
+            Command::Backup(p) => match self.st.backup(&p.0) {
+                Ok(b) => self.emit(Event::Backup(b)),
+                Err(e) => self.error(format!("Could not back up: {e:#}")),
+            },
             Command::SetPassphrase(p) => {
                 match self
                     .storage
@@ -1677,7 +1693,7 @@ impl Engine {
                 }
                 self.emit(Event::DeviceChoice(d));
             }
-            Command::Shutdown => {}
+            Command::Shutdown | Command::Restore { .. } => {} // seen to by `run`
         }
     }
 
@@ -2001,6 +2017,7 @@ impl Engine {
                 self.send_profile_if_needed(from);
                 self.emit_contact(&from);
             }
+            DirectContent::Restored => self.peer_restored(from),
             DirectContent::Lifetime(secs) => self.peer_lifetime(from, secs),
             DirectContent::GroupState(state) => self.group_state(from, state),
             DirectContent::GroupLeave { group } => {
@@ -2187,7 +2204,7 @@ mod tests {
 
     fn offline() -> NetEvent {
         NetEvent::Offline {
-            retry_in_ms: 0,
+            retry_in_ms: Some(0),
             reason: String::new(),
         }
     }

@@ -17,8 +17,9 @@ use std::rc::Rc;
 
 /// Starts the client, with the passphrase if one was typed; errors as text.
 pub type Starter = Rc<dyn Fn(Option<String>, &mut App) -> Task<Result<ClientHandle, String>>>;
-/// Runs once the client has started, before the app shows.
-pub type OnStart = Box<dyn FnOnce(&ClientHandle, &mut Window, &mut App)>;
+/// Runs when the client has started, before the app shows: again if a backup
+/// takes the place of the profile.
+pub type OnStart = Box<dyn FnMut(&ClientHandle, &mut Window, &mut App)>;
 
 enum Stage {
     Opening,
@@ -34,7 +35,7 @@ enum Stage {
 
 pub struct Boot {
     start: Starter,
-    on_start: Option<OnStart>,
+    on_start: OnStart,
     stage: Stage,
 }
 
@@ -48,7 +49,7 @@ impl Boot {
     ) -> Self {
         let mut boot = Self {
             start,
-            on_start: Some(on_start),
+            on_start,
             stage: Stage::Opening,
         };
         boot.open(passphrase, window, cx);
@@ -72,10 +73,15 @@ impl Boot {
     ) {
         self.stage = match started {
             Ok(client) => {
-                if let Some(f) = self.on_start.take() {
-                    f(&client, window, cx);
-                }
+                (self.on_start)(&client, window, cx);
                 let app = cx.new(|cx| crate::app::HearthApp::new(client, window, cx));
+                #[cfg(not(target_arch = "wasm32"))]
+                cx.subscribe_in(&app, window, |this, _, _: &crate::app::Restored, w, cx| {
+                    this.stage = Stage::Opening;
+                    this.open(None, w, cx);
+                    cx.notify();
+                })
+                .detach();
                 Stage::Ready(app.into())
             }
             Err(e) => match Locked::of(&e) {
