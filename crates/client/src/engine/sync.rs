@@ -44,8 +44,11 @@ impl Engine {
         {
             return;
         }
-        let at = now_millis();
-        self.st.did.insert(about, at);
+        // after what we know of, even in the same millisecond or by a clock
+        // that is behind
+        let last = self.st.did.entry(about).or_default();
+        let at = now_millis().max(*last + 1);
+        *last = at;
         let command = Box::new(c.clone());
         self.tell_own(&Own::Did { command, at });
     }
@@ -562,6 +565,22 @@ mod tests {
         second.e.command(Command::SetPicture(None));
         carry(&mut [&mut main, &mut second]).await;
         assert_eq!(main.e.st.picture, None);
+    }
+
+    #[tokio::test]
+    async fn what_a_device_does_last_wins_even_if_its_clock_is_behind() {
+        let (_, mut main, mut second) = three("behind").await;
+        main.e.command(Command::SetDisplayName("Ann".into()));
+        carry(&mut [&mut main, &mut second]).await;
+        // as if the main device were a minute ahead
+        for b in [&mut main, &mut second] {
+            for at in b.e.st.did.values_mut() {
+                *at = now_millis() + 60_000;
+            }
+        }
+        second.e.command(Command::SetDisplayName("Zoe".into()));
+        carry(&mut [&mut main, &mut second]).await;
+        assert_eq!(main.e.st.display_name, "Zoe");
     }
 
     #[tokio::test]
