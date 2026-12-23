@@ -8,6 +8,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Performance: a new message no longer writes the whole profile to disk, only
+  its conversation: 5 ms instead of 120 ms with 250,000 messages. Earlier
+  profiles are not read. Messages and files take 5 to 10 times less work to
+  frame, and the relay keeps one copy of a message sent to many, and no
+  longer holds everyone up while it encodes its queues to save them. Drawing
+  a conversation takes less work.
 - Privacy: the relay no longer learns who is in a call. Clients enter a
   call's room over their anonymous connection, under a name made for that
   call that only its members can recognise, and audio packets no longer

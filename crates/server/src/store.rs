@@ -2,13 +2,14 @@
 //! Everything stored here is either public key material or E2E ciphertext.
 
 use anyhow::Result;
+use bytes::Bytes;
 use hearth_proto::{
     ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, ServerMsg,
     SignedPrekey,
 };
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
 pub const MAX_QUEUE_MSGS: usize = 10_000;
@@ -30,10 +31,12 @@ pub struct StoredBundle {
 pub struct Queued {
     pub id: u64,
     pub ts: u64,
-    pub payload: Vec<u8>,
+    /// Shared by the queues of all its recipients.
+    pub payload: Bytes,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+/// Cloning it copies no payload, so that a snapshot holds the lock briefly.
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Store {
     queues: HashMap<IdentityKey, VecDeque<Queued>>,
     bundles: HashMap<IdentityKey, StoredBundle>,
@@ -58,10 +61,6 @@ impl Store {
         std::mem::take(&mut self.dirty)
     }
 
-    pub fn snapshot(&self) -> Vec<u8> {
-        postcard::to_allocvec(self).unwrap_or_default()
-    }
-
     pub fn touch(&mut self, who: &IdentityKey, now: u64) {
         if let Some(b) = self.bundles.get_mut(who) {
             b.last_seen = now;
@@ -72,7 +71,7 @@ impl Store {
         &mut self,
         to: IdentityKey,
         ts: u64,
-        payload: Vec<u8>,
+        payload: Bytes,
     ) -> Result<ServerMsg, ErrorCode> {
         let bytes = self.queue_bytes.entry(to).or_default();
         let q = self.queues.entry(to).or_default();
@@ -120,6 +119,7 @@ impl Store {
         if let Some(q) = self.queues.get_mut(who) {
             let before = q.len();
             let mut freed = 0;
+            let ids: HashSet<u64> = ids.iter().copied().collect();
             q.retain(|m| {
                 let keep = !ids.contains(&m.id);
                 if !keep {
@@ -230,10 +230,10 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// Crash-safe write: temp file + fsync + atomic rename.
-pub async fn save(dir: &Path, data: &[u8]) -> Result<()> {
+pub async fn save(dir: &Path, store: Store) -> Result<()> {
     let dir = dir.to_path_buf();
-    let data = data.to_vec();
     tokio::task::spawn_blocking(move || -> Result<()> {
+        let data = postcard::to_allocvec(&store)?;
         std::fs::create_dir_all(&dir)?;
         let tmp = dir.join("state.bin.tmp");
         write_private(&tmp, &data)?;
@@ -309,19 +309,19 @@ mod tests {
     fn queues_number_their_messages_and_count_them() {
         let mut s = Store::default();
         assert!(!s.take_dirty());
-        let m = s.enqueue(A, 7, b"one".to_vec()).unwrap();
+        let m = s.enqueue(A, 7, b"one".as_slice().into()).unwrap();
         assert_eq!(
             m,
             ServerMsg::Deliver {
                 id: 1,
                 ts: 7,
-                payload: b"one".to_vec()
+                payload: b"one".as_slice().into()
             }
         );
         assert!(s.take_dirty());
         assert!(!s.take_dirty());
-        s.enqueue(A, 8, b"two".to_vec()).unwrap();
-        s.enqueue(B, 9, b"three".to_vec()).unwrap();
+        s.enqueue(A, 8, b"two".as_slice().into()).unwrap();
+        s.enqueue(B, 9, b"three".as_slice().into()).unwrap();
         assert_eq!(ids(&s.pending(&A)), vec![1, 2]);
         assert_eq!(ids(&s.pending(&B)), vec![3]);
         assert!(s.pending(&C).is_empty());
@@ -338,31 +338,35 @@ mod tests {
     fn a_queue_holds_at_most_its_bytes() {
         let mut s = Store::default();
         // exactly the limit fits, one byte more does not
-        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 1]).unwrap();
-        s.enqueue(A, 0, vec![0; 1]).unwrap();
-        assert_eq!(s.enqueue(A, 0, vec![0; 1]), Err(ErrorCode::QueueFull));
-        assert_eq!(s.enqueue(A, 0, vec![]).map(|_| ()), Ok(()));
+        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 1].into())
+            .unwrap();
+        s.enqueue(A, 0, vec![0; 1].into()).unwrap();
+        assert_eq!(
+            s.enqueue(A, 0, vec![0; 1].into()),
+            Err(ErrorCode::QueueFull)
+        );
+        assert_eq!(s.enqueue(A, 0, vec![].into()).map(|_| ()), Ok(()));
         // other recipients are not affected
-        s.enqueue(B, 0, vec![0; 10]).unwrap();
+        s.enqueue(B, 0, vec![0; 10].into()).unwrap();
     }
 
     #[test]
     fn a_queue_holds_at_most_its_messages() {
         let mut s = Store::default();
         for _ in 0..MAX_QUEUE_MSGS {
-            s.enqueue(A, 0, vec![1]).unwrap();
+            s.enqueue(A, 0, vec![1].into()).unwrap();
         }
-        assert_eq!(s.enqueue(A, 0, vec![1]), Err(ErrorCode::QueueFull));
+        assert_eq!(s.enqueue(A, 0, vec![1].into()), Err(ErrorCode::QueueFull));
         assert_eq!(s.queued_total(), MAX_QUEUE_MSGS);
     }
 
     #[test]
     fn acks_remove_messages_and_free_their_bytes() {
         let mut s = Store::default();
-        s.enqueue(A, 0, vec![0; 10]).unwrap();
-        s.enqueue(A, 0, vec![0; 20]).unwrap();
-        s.enqueue(A, 0, vec![0; 40]).unwrap();
-        s.enqueue(B, 0, vec![0; 5]).unwrap();
+        s.enqueue(A, 0, vec![0; 10].into()).unwrap();
+        s.enqueue(A, 0, vec![0; 20].into()).unwrap();
+        s.enqueue(A, 0, vec![0; 40].into()).unwrap();
+        s.enqueue(B, 0, vec![0; 5].into()).unwrap();
         s.take_dirty();
         // unknown ids, or someone else's: nothing changes
         s.ack(&A, &[4, 99]);
@@ -374,7 +378,8 @@ mod tests {
         assert_eq!(ids(&s.pending(&A)), vec![1, 3]);
         assert_eq!(s.queue_bytes[&A], 50);
         // the freed bytes are usable again
-        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 50]).unwrap();
+        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 50].into())
+            .unwrap();
         s.ack(&A, &[1, 3, 5]);
         assert!(s.pending(&A).is_empty());
         assert!(!s.queues.contains_key(&A) && !s.queue_bytes.contains_key(&A));
@@ -423,9 +428,9 @@ mod tests {
     fn old_messages_and_silent_identities_expire() {
         let t = 1_000 * DAY;
         let mut s = Store::default();
-        s.enqueue(A, t, vec![0; 10]).unwrap();
-        s.enqueue(A, t + 1, vec![0; 20]).unwrap();
-        s.enqueue(B, t + 1, vec![0; 30]).unwrap();
+        s.enqueue(A, t, vec![0; 10].into()).unwrap();
+        s.enqueue(A, t + 1, vec![0; 20].into()).unwrap();
+        s.enqueue(B, t + 1, vec![0; 30].into()).unwrap();
         s.publish_bundle(A, bundle(1, t));
         s.publish_bundle(B, bundle(2, t));
         s.upload_one_time(B, vec![otk(1)]);
@@ -465,20 +470,24 @@ mod tests {
         // nothing saved yet: empty
         assert_eq!(load(&dir).await.unwrap().queued_total(), 0);
         let mut s = Store::default();
-        s.enqueue(A, 5, vec![7; MAX_QUEUE_BYTES - 10]).unwrap();
-        s.enqueue(A, 6, b"hello".to_vec()).unwrap();
+        s.enqueue(A, 5, vec![7; MAX_QUEUE_BYTES - 10].into())
+            .unwrap();
+        s.enqueue(A, 6, b"hello".as_slice().into()).unwrap();
         s.publish_bundle(B, bundle(2, 9));
         s.upload_one_time(B, vec![otk(4), otk(5)]);
-        save(&dir, &s.snapshot()).await.unwrap();
+        save(&dir, s.clone()).await.unwrap();
         let mut l = load(&dir).await.unwrap();
         assert_eq!(l.pending(&A), s.pending(&A));
         assert_eq!(l.fetch_bundle(&B), s.fetch_bundle(&B));
         assert_eq!(l.one_time_count(&B), 1);
         // the byte counts are rebuilt, not saved
         assert_eq!(l.queue_bytes[&A], MAX_QUEUE_BYTES - 5);
-        assert_eq!(l.enqueue(A, 0, vec![0; 6]), Err(ErrorCode::QueueFull));
+        assert_eq!(
+            l.enqueue(A, 0, vec![0; 6].into()),
+            Err(ErrorCode::QueueFull)
+        );
         // and numbering goes on
-        assert_eq!(ids(&[l.enqueue(B, 0, vec![]).unwrap()]), vec![3]);
+        assert_eq!(ids(&[l.enqueue(B, 0, vec![].into()).unwrap()]), vec![3]);
         // a corrupt file is an error, not an empty relay
         std::fs::write(dir.join("state.bin"), [0xff; 3]).unwrap();
         assert!(load(&dir).await.is_err());

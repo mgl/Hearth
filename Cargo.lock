@@ -999,6 +999,9 @@ name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "bytesize"
@@ -3302,6 +3305,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde-big-array",
+ "serde_bytes",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -3344,6 +3348,7 @@ dependencies = [
  "postcard",
  "serde",
  "serde-big-array",
+ "serde_bytes",
  "sha2",
  "thiserror 2.0.21",
  "voprf",
@@ -3380,6 +3385,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde-big-array",
+ "serde_bytes",
  "socket2",
  "thiserror 2.0.21",
  "tokio",
@@ -3411,6 +3417,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde-big-array",
+ "serde_bytes",
  "time",
  "tokio",
  "tokio-rustls",

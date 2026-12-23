@@ -9,13 +9,12 @@ where
     W: AsyncWrite + Unpin,
     T: Serialize,
 {
-    let body = postcard::to_allocvec(msg)?;
-    if body.len() > MAX_FRAME {
-        return Err(ProtoError::TooLarge(body.len()));
+    let mut buf = postcard::to_extend(msg, vec![0; 4])?;
+    let len = buf.len() - 4;
+    if len > MAX_FRAME {
+        return Err(ProtoError::TooLarge(len));
     }
-    let mut buf = Vec::with_capacity(4 + body.len());
-    buf.extend_from_slice(&(body.len() as u32).to_be_bytes());
-    buf.extend_from_slice(&body);
+    buf[..4].copy_from_slice(&(len as u32).to_be_bytes());
     w.write_all(&buf).await?;
     Ok(())
 }

@@ -212,6 +212,12 @@ The client state is encrypted with AES-256-GCM:
 - On desktop, writes go through a temporary file, fsync and an atomic rename,
   and an OS lock keeps a second instance away. Two processes on one identity
   would fork its ratchets.
+- The messages of each conversation are sealed apart, in a page
+  (`history/`) under a random key that the state holds. A save writes the
+  state and only the pages that changed: with 250,000 messages, about 1 MB
+  for each new one instead of 37 MB. A changed page is a new file, and the
+  old one goes once the state that lists the new one is on disk, so a save
+  that stops halfway loses nothing.
 - In the browser, the state lives in IndexedDB, and the Web Locks API keeps
   out a second tab.
 

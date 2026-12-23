@@ -379,6 +379,7 @@ impl HearthApp {
             && prev.is_some_and(|q| {
                 q.call.is_none() && q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000
             });
+        let id = m.id;
         let pending = m.status == MessageStatus::Pending;
         let failed = m.status == MessageStatus::Failed;
         let hover = p.muted.opacity(0.45);
@@ -428,7 +429,15 @@ impl HearthApp {
             .gap_3()
             .px_5()
             .relative()
-            .group(MESSAGE)
+            .id(format!("message-{}", hex(&id)))
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                if *over {
+                    this.hovered = Some(id);
+                } else {
+                    this.hovered.take_if(|h| *h == id);
+                }
+                cx.notify();
+            }))
             .when(self.marked == Some(m.id), |d| d.bg(p.warning.opacity(0.12)))
             .hover(move |s| s.bg(hover));
         let row = if grouped {
@@ -463,8 +472,10 @@ impl HearthApp {
                         .child(body),
                 )
         };
-        let writable = !self.is_request(m.conv);
-        row.when(writable, |d| d.child(self.render_actions(m, p, cx)))
+        // only where they show: they would be a third of the work of a frame
+        let shown = [self.hovered, self.reacting].contains(&Some(id));
+        let actions = shown && !self.is_request(m.conv);
+        row.when(actions, |d| d.child(self.render_actions(m, p, cx)))
             .into_any_element()
     }
 
@@ -742,9 +753,6 @@ impl HearthApp {
             .border_1()
             .border_color(p.border)
             .bg(p.bg)
-            .when(self.reacting != Some(id), |d| {
-                d.invisible().group_hover(MESSAGE, |s| s.visible())
-            })
             .child(reactions)
             .child(compose(
                 button("reply", I::Reply, "Reply"),

@@ -185,7 +185,7 @@ fn framing() {
     let msg = ServerMsg::Deliver {
         id: 1 << 20,
         ts: 1_700_000_000_000,
-        payload: vec![0xEF; 512],
+        payload: vec![0xEF; 512].into(),
     };
     let mut wire = Vec::with_capacity(600);
     case("frame_write", TIMES, |_| {

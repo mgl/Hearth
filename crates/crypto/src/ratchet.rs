@@ -34,6 +34,7 @@ impl Header {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RatchetMessage {
     pub header: Header,
+    #[serde(with = "serde_bytes")]
     pub ciphertext: Vec<u8>,
 }
 

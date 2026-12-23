@@ -39,7 +39,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
     .await;
     assert_eq!(anon.next().await, ServerMsg::Sent { req: 1 });
     match a.next().await {
-        ServerMsg::Deliver { payload, .. } => assert_eq!(payload, b"from nobody"),
+        ServerMsg::Deliver { payload, .. } => assert_eq!(payload, "from nobody"),
         m => panic!("{m:?}"),
     }
 

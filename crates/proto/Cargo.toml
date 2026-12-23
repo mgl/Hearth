@@ -9,16 +9,17 @@ license.workspace = true
 # RTT probe for quinn connections (desktop client, relay)
 quic = ["dep:quinn", "dep:quinn-proto"]
 # Hearth over TLS/TCP when UDP is blocked (desktop client, relay)
-tcp = ["dep:bytes", "dep:socket2", "dep:libc", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/net"]
+tcp = ["dep:socket2", "dep:libc", "dep:tokio-util", "tokio/rt", "tokio/sync", "tokio/time", "tokio/net"]
 
 [dependencies]
-bytes = { workspace = true, optional = true }
+bytes.workspace = true
 socket2 = { version = "0.6", features = ["all"], optional = true }
 quinn = { workspace = true, optional = true }
 # the version quinn uses (for `RttEstimator`, which quinn does not re-export)
 quinn-proto = { version = "0.11", default-features = false, optional = true }
 serde.workspace = true
 serde-big-array.workspace = true
+serde_bytes.workspace = true
 postcard.workspace = true
 thiserror.workspace = true
 tokio = { version = "1.55", default-features = false, features = ["io-util"] }
