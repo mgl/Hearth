@@ -362,6 +362,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_we_do_with_a_conversation_follows() {
+        let (mut bob, mut main, mut second) = three("conv").await;
+        let id = bob.e.me();
+        let conv = ConvId::Direct(id);
+        main.writes(conv, "hi");
+        let name = "Bobby".to_string();
+        main.e.command(Command::RenameContact { id, name });
+        carry(&mut [&mut bob, &mut main, &mut second]).await;
+        assert_eq!(second.e.st.contacts[&id].name, "Bobby");
+        assert_eq!(second.e.st.history[&conv].len(), 1);
+        main.e.command(Command::ClearHistory(conv));
+        carry(&mut [&mut bob, &mut main, &mut second]).await;
+        assert!(second.e.st.history.get(&conv).is_none_or(|h| h.is_empty()));
+
+        // someone, then a group, that asks to reach us
+        let stranger = random();
+        for b in [&mut main, &mut second] {
+            b.e.ensure_contact(stranger, false);
+        }
+        main.e.command(Command::Accept(ConvId::Direct(stranger)));
+        carry(&mut [&mut bob, &mut main, &mut second]).await;
+        assert!(second.e.st.trusts(&stranger));
+        let (name, members) = ("Club".into(), vec![id]);
+        main.e.command(Command::CreateGroup { name, members });
+        let state = main.e.st.groups.values().next().unwrap().state.clone();
+        let g = state.id;
+        second
+            .e
+            .st
+            .groups
+            .insert(g, Group::new(state.clone(), false));
+        second.e.own(main.device(), now_millis(), Own::Group(state));
+        assert!(second.e.st.groups[&g].accepted);
+        main.e.command(Command::LeaveGroup(g));
+        carry(&mut [&mut bob, &mut main, &mut second]).await;
+        assert!(!second.e.st.groups.contains_key(&g));
+    }
+
+    #[tokio::test]
     async fn settings_follow_and_the_last_one_wins() {
         let (mut bob, mut main, mut second) = three("did").await;
         let (id, us) = (bob.e.me(), main.e.me());
@@ -370,9 +409,10 @@ mod tests {
         carry(&mut [&mut bob, &mut main, &mut second]).await;
         assert_eq!(second.e.st.contacts[&id].unread, 1);
         main.e.command(Command::MarkRead(conv));
-        main.e.command(Command::MarkRead(conv));
         let read = main.envelopes().await;
-        assert_eq!(read.len(), 1, "there was something to read once");
+        assert_eq!(read.len(), 1);
+        main.e.command(Command::MarkRead(conv));
+        assert!(main.envelopes().await.is_empty(), "nothing more to read");
         for (_, payload) in read {
             second.e.deliver(0, payload);
         }

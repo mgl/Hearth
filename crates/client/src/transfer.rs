@@ -1057,6 +1057,17 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn what_a_device_leaves_another_takes_unless_too_large() {
+        let (net, _) = relay(Relay::default());
+        let mut left = give(&wallet(&net), content()).await.unwrap();
+        assert_eq!(take(&net, &left).await.unwrap(), content());
+        for (size, says) in [(MAX_FILE, "no longer"), (MAX_FILE + 1, "too large")] {
+            (left.size, left.blob) = (size, [9; 16]);
+            assert!(take(&net, &left).await.unwrap_err().contains(says));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn an_upload_the_relay_forgot_starts_over() {
         let (net, r) = relay(Relay {
             put_error: Some((WINDOW as u32 + 2, ErrorCode::NotFound)),

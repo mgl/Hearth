@@ -554,6 +554,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn answers_count_once_and_in_order() {
+        let mut new = on_a_relay("order-new");
+        let code = LinkCode::generate();
+        let hears = |new: &mut Bench, a: Answer| {
+            let sealed = code.seal(Way::Answer, &encode(&a).unwrap());
+            assert!(new.e.answered(&sealed));
+            new.steps()
+        };
+        let file = FileRef {
+            blob: random(),
+            key: random(),
+            size: 1,
+            name: String::new(),
+            mime: String::new(),
+            dims: None,
+            duration_ms: None,
+        };
+        new.joins(&code.text());
+        assert_eq!(new.steps(), [LinkStep::Waiting]);
+        assert_eq!(hears(&mut new, Answer::Profile(file.clone())), [], "whose?");
+        let root = random();
+        for r in [root, random()] {
+            hears(&mut new, Answer::Root(r));
+            assert_eq!(new.e.joining.as_ref().unwrap().root, Some(root));
+        }
+        let copying = hears(&mut new, Answer::Profile(file.clone()));
+        assert_eq!(copying, [LinkStep::Copying]);
+        assert_eq!(hears(&mut new, Answer::Profile(file)), [], "already");
+    }
+
+    #[tokio::test]
+    async fn a_profile_with_contacts_since_is_kept() {
+        let (mut main, mut new, _) = asking("since").await;
+        main.e.command(Command::ConfirmDevice);
+        let (friend, id) = (random(), new.e.me());
+        new.e.ensure_contact(friend, true);
+        new.e.copy_taken(Ok(main.e.st.copy()));
+        assert!(!new.e.joined && new.e.joining.is_none());
+        assert!(new.e.me() == id && new.e.st.trusts(&friend));
+    }
+
+    #[tokio::test]
     async fn a_code_serves_one_device() {
         let mut main = on_a_relay("one-main");
         let code = main.code();

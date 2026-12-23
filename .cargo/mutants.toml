@@ -91,7 +91,7 @@ exclude_re = [
     # equivalent: no two clock readings are exactly an interval apart
     "replace < with <= in Progress::report",
     "replace > with >= in Backoff::wait",
-    "replace > with >= in Engine::(maintenance|direct)",
+    "replace > with >= in Engine::(maintenance|direct|expire_linking)",
     # saves are asynchronous in the browser only
     "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
     # equivalent: no alert comes exactly when the gap since the last one ends

@@ -1447,6 +1447,39 @@ mod tests {
     }
 
     #[test]
+    fn a_device_takes_the_whole_copy() {
+        let mut st = State::new(Identity::generate().to_secret(), 0);
+        // one of each, as a map gives its entries in no set order
+        let other = State::new(Identity::generate().to_secret(), 0);
+        let devices = other.own_devices.verify(&other.me).unwrap();
+        st.people.insert(other.me, Person { devices });
+        st.display_name = "Ada".into();
+        st.device_names.insert(other.me, "Laptop".into());
+        st.blocked.insert(other.me, "Eve".into());
+        group(&mut st, "a");
+        let m = message(1, None);
+        let file = FileRef {
+            blob: [1; 16],
+            key: [2; 32],
+            size: 1,
+            name: String::new(),
+            mime: String::new(),
+            dims: None,
+            duration_ms: None,
+        };
+        st.files.insert(m.id, file);
+        st.push_history(m);
+        st.mark_seen([7; 16]);
+
+        let mut new = State::new(Identity::generate().to_secret(), 0);
+        new.list_sent.insert(other.me, 1);
+        new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
+        assert!(new.copy() == st.copy());
+        assert!(new.root.is_none());
+        assert!(new.list_sent.is_empty(), "nobody knows the new list");
+    }
+
+    #[test]
     fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
         let mut st = State::new(Identity::generate().to_secret(), 0);
         let conv = message(0, None).conv;
