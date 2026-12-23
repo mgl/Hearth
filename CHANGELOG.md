@@ -202,6 +202,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A call on a very slow uplink (16 kb/s) no longer starts too fast, seconds
+  behind, when the link was already busy before it.
 - Messages older than the last 500 of a conversation could no longer be seen
   after a restart: they load when you scroll up to them.
 - A message that arrives while Hearth is in the background stays unread, even
