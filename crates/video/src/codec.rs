@@ -235,12 +235,8 @@ impl Decoder {
             std::ptr::copy_nonoverlapping(frame.as_ptr(), to, frame.len());
         }
         let result = self.send(&mut data, &mut show);
-        // rav1d takes the frame, and gives back what it left of it, unless it
-        // panics: the frame is released by then, and `data` still names it
-        if self.ctx.is_some() {
-            // SAFETY: what rav1d left of it, maybe nothing.
-            unsafe { dav1d::dav1d_data_unref(Some(NonNull::from(&mut data))) };
-        }
+        // SAFETY: what `send` left of it, maybe nothing.
+        unsafe { dav1d::dav1d_data_unref(Some(NonNull::from(&mut data))) };
         if result.is_err() {
             // SAFETY: the context is open.
             let _ = self.call(|ctx| unsafe { dav1d::dav1d_flush(ctx) });
@@ -253,7 +249,14 @@ impl Decoder {
             let to = NonNull::from(&mut *data);
             // SAFETY: the context is open, and `data` was made by rav1d,
             // which takes what it reads of it.
-            let r = self.call(|ctx| unsafe { dav1d::dav1d_send_data(Some(ctx), Some(to)).0 })?;
+            let r = self.call(|ctx| unsafe { dav1d::dav1d_send_data(Some(ctx), Some(to)).0 });
+            if r.is_err() {
+                // it panicked with the frame in its hands, and released it
+                // on the way out: what `data` says of it is void
+                // SAFETY: valid to write to, and nothing is dropped.
+                unsafe { to.write(Dav1dData::default()) };
+            }
+            let r = r?;
             if r < 0 && r != -EAGAIN {
                 return Err(format!("AV1 decoder: error {r}"));
             }
@@ -291,14 +294,23 @@ impl Decoder {
     }
 
     /// Call rav1d. When it panics, on a frame its authors did not think of,
-    /// this decoder is over but the program is not. Its memory stays: who
-    /// knows what is locked in there.
+    /// this decoder is over but the program is not.
     fn call<T>(&mut self, f: impl FnOnce(Dav1dContext) -> T) -> Result<T, String> {
         let ctx = self.ctx.ok_or(OVER)?;
         catch_unwind(AssertUnwindSafe(|| f(ctx))).map_err(|_| {
-            self.ctx = None;
+            // it is Rust, without threads of its own: unwinding left it whole,
+            // and closing it only releases what it holds
+            let _ = catch_unwind(AssertUnwindSafe(|| self.close()));
             "AV1 decoder: panic".into()
         })
+    }
+
+    fn close(&mut self) {
+        let mut ctx = self.ctx.take();
+        if ctx.is_some() {
+            // SAFETY: opened by `new`, and not used after.
+            unsafe { dav1d::dav1d_close(Some(NonNull::from(&mut ctx))) };
+        }
     }
 }
 
@@ -346,10 +358,7 @@ unsafe fn planes(pic: &Dav1dPicture) -> Option<Planes<'_>> {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
-        if self.ctx.is_some() {
-            // SAFETY: opened by `new`, and not used after.
-            unsafe { dav1d::dav1d_close(Some(NonNull::from(&mut self.ctx))) };
-        }
+        self.close();
     }
 }
 
