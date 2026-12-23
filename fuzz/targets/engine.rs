@@ -108,6 +108,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     bench.direct(from, DirectContent::Message(message))
                 }
                 2 if a % 2 == 0 => bench.direct(from, DirectContent::Profile { name }),
+                2 if b % 4 == 0 => bench.direct(from, DirectContent::Restored),
                 2 => bench.direct(from, DirectContent::Lifetime((b > 0).then_some(b.into()))),
                 3 | 4 => {
                     let state = GroupState {

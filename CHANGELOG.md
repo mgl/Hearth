@@ -74,6 +74,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Back up a profile to a file sealed with a passphrase, and restore it on
+  another device. The device it replaces stays offline.
 - Disappearing messages: from an hour to 30 days, chosen for each conversation.
 - Rename a group, and remove a channel with its messages, for everyone.
 - Name someone in a group with `@`: Hearth completes the name, and tells them

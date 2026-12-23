@@ -135,6 +135,16 @@ impl SessionStore {
         unpad(pt)
     }
 
+    /// What a copy of these sessions may do: read what comes, while only the
+    /// original writes on. A new session is needed to send, or a message
+    /// from the peer.
+    pub fn stop_sending(&mut self) {
+        for s in self.peers.values_mut().flatten() {
+            s.ratchet.stop_sending();
+            s.pending_prekey = None;
+        }
+    }
+
     pub fn forget(&mut self, peer: &IdentityKey) {
         self.peers.remove(peer);
         self.peer_x.remove(peer);
@@ -171,6 +181,33 @@ mod tests {
         fn recv(&mut self, from: &IdentityKey, m: &DirectMessage) -> Result<Vec<u8>> {
             self.sess.decrypt(&self.id, &mut self.pre, from, m)
         }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_copy_reads_but_writes_only_with_keys_of_its_own() {
+        let (mut a, mut b) = (Party::new(), Party::new());
+        let (a_id, b_id) = (a.id.public, b.id.public);
+        a.sess.start(&a.id, &b.bundle(true)).unwrap();
+        let m = a.sess.encrypt(&b_id, b"one").unwrap();
+        b.recv(&a_id, &m).unwrap();
+        let mut copy = Party {
+            id: Identity::from_secret(&a.id.to_secret()).unwrap(),
+            pre: a.pre.clone(),
+            sess: a.sess.clone(),
+        };
+        copy.sess.stop_sending();
+        assert!(a.sess.has_session(&b_id) && !copy.sess.has_session(&b_id));
+        assert!(copy.sess.encrypt(&b_id, b"two").is_err());
+        assert_eq!(copy.sess.peer_x(&b_id), Some(b.id.x.public));
+
+        let m = b.sess.encrypt(&a_id, b"back").unwrap();
+        assert_eq!(copy.recv(&b_id, &m).unwrap(), b"back");
+        assert_eq!(a.recv(&b_id, &m).unwrap(), b"back");
+        let ours = copy.sess.encrypt(&b_id, b"two").unwrap();
+        let theirs = a.sess.encrypt(&b_id, b"two").unwrap();
+        assert_ne!(ours, theirs, "keys of their own");
+        assert_eq!(b.recv(&a_id, &ours).unwrap(), b"two");
     }
 
     #[test]

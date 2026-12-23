@@ -109,6 +109,9 @@ pub enum DirectContent {
     },
     /// Seconds after which the messages of the conversation now disappear.
     Lifetime(Option<u32>),
+    /// Our profile came back from a backup: what we were told since is lost,
+    /// and we may lack the keys of groups we share.
+    Restored,
     /// Full group state, only accepted from the group admin.
     GroupState(GroupState),
     GroupLeave {

@@ -6,7 +6,8 @@
 // ways, and a voice setting and the devices changed mid-call (microphone
 // reopened on the chosen device, output moved, the chosen microphone
 // unplugged and plugged back, all kept across a reload). Last, a passphrase
-// set in the settings, asked for after a reload. Screenshots go to OUT.
+// set in the settings, asked for after a reload, and a backup restored in
+// another profile. Screenshots go to OUT.
 const { chromium } = require('playwright');
 
 (async () => {
@@ -58,6 +59,16 @@ const { chromium } = require('playwright');
   // picker opens unseen. Listen from the start instead.
   const choosers = [];
   page.on('filechooser', (c) => choosers.push(c));
+  const picker = async () => {
+    for (let end = Date.now() + 10000; !choosers.length; await page.waitForTimeout(100)) {
+      if (Date.now() > end) {
+        await shot(page, `${out}/web-file-picker.png`);
+        console.error('page log:\n' + pageLog.slice(-30).join('\n'));
+        throw new Error('the file picker did not open in 10 s');
+      }
+    }
+    return choosers.shift();
+  };
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const voiceLog = [];
@@ -147,15 +158,7 @@ const { chromium } = require('playwright');
   at = mark();
   await click(318, 716);
   await waitLog(/ui: file picker/, 'the attach button to open the file picker', at);
-  for (let end = Date.now() + 10000; !choosers.length; await page.waitForTimeout(100)) {
-    if (Date.now() > end) {
-      await shot(page, `${out}/web-file-picker.png`);
-      console.error('page log:\n' + pageLog.slice(-30).join('\n'));
-      throw new Error('the file picker did not open in 10 s');
-    }
-  }
-  const chooser = choosers.shift();
-  await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: file });
+  await (await picker()).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: file });
   await page.waitForTimeout(3000);
   await shot(page, `${out}/web-file.png`);
 
@@ -274,6 +277,44 @@ const { chromium } = require('playwright');
   at = mark();
   await press('Enter');
   await waitLog(/ui: ready/, 'the right passphrase to open the profile', at, 60000);
+
+  // Backup: save one, then open it in a new profile, which takes over the
+  // contact and the messages.
+  at = mark();
+  await press('Control+Comma');
+  await waitLog(/ui: dialog open/, 'the settings', at);
+  at = mark();
+  await click(703, 249); // "Back up…"
+  await waitLog(/ui: dialog open/, 'the backup dialog', at);
+  await type('battery staple');
+  await press('Tab');
+  await type('battery staple');
+  await shot(page, `${out}/web-backup.png`);
+  const download = page.waitForEvent('download');
+  await press('Enter');
+  const backup = `${out}/hearth-backup.hearth`;
+  await (await download).saveAs(backup);
+  at = mark();
+  await page.goto(url.replace('profile=e2e', 'profile=restored'));
+  await waitLog(/ui: dialog open/, 'the first-run dialog', at, 60000);
+  await shot(page, `${out}/web-new-profile.png`);
+  at = mark();
+  await click(650, 249); // "Restore a backup…"
+  await (await picker()).setFiles(backup);
+  await waitLog(/ui: dialog open/, 'the restore dialog', at);
+  await type('battery staple');
+  await shot(page, `${out}/web-restore.png`);
+  at = mark();
+  await press('Enter');
+  await waitLog(/ui: locked/, 'the backup to take the place of the profile', at, 60000);
+  await type('battery staple');
+  at = mark();
+  await press('Enter');
+  await waitLog(/ui: ready/, 'the restored profile to open', at, 60000);
+  at = mark();
+  await click(100, 133); // first direct conversation
+  await waitLog(/ui: conversation open/, 'the restored conversation', at);
+  await shot(page, `${out}/web-restored.png`);
   require('fs').writeFileSync(`${out}/voice.log`, voiceLog.join('\n') + '\n');
   await browser.close();
 

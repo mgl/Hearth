@@ -1,0 +1,205 @@
+//! A profile that comes back from a backup.
+
+use super::*;
+
+impl Engine {
+    /// Whether the profile of `backup` took the place of this one, which
+    /// then has to stop.
+    pub(super) fn restore(&mut self, backup: &[u8], passphrase: &str) -> bool {
+        if !self.st.contacts.is_empty() || !self.st.groups.is_empty() {
+            self.error("Only a new profile can take a backup: this one has contacts.");
+            return false;
+        }
+        match self.storage.restore(backup, passphrase) {
+            Ok(st) => {
+                self.st = st;
+                true
+            }
+            Err(e) => {
+                self.error(format!("Could not open the backup: {e:#}."));
+                false
+            }
+        }
+    }
+
+    /// After a restoration, tell those we know. It also gives them a session
+    /// that both sides can use, whatever happened since the backup.
+    pub(super) fn tell_restored(&mut self) {
+        if !std::mem::take(&mut self.st.restored) {
+            return;
+        }
+        self.dirty = true;
+        let me = self.me();
+        for g in self.st.groups.values_mut() {
+            if g.state.admin == me {
+                // our next change comes after those of the lost profile
+                g.state.version = g.state.version.max(now_millis());
+            }
+        }
+        let groups = self.st.groups.values().filter(|g| g.accepted);
+        let members = groups.flat_map(|g| g.state.members.iter());
+        let contacts = self.st.contacts.iter().filter(|(_, c)| c.accepted);
+        let known: BTreeSet<IdentityKey> =
+            contacts.map(|(p, _)| p).chain(members).copied().collect();
+        for p in known {
+            self.send_direct(p, DirectContent::Restored, None);
+        }
+    }
+
+    /// Tell `from` again what they may have lost.
+    pub(super) fn peer_restored(&mut self, from: IdentityKey) {
+        let me = self.me();
+        let shared = |g: &&Group| g.accepted && g.state.members.contains(&from);
+        let groups: Vec<_> = self.st.groups.values().filter(shared).cloned().collect();
+        for g in groups {
+            if let Some(own) = self.st.own_keys.get_mut(&g.state.id) {
+                own.sent_to.remove(&from); // our key goes with our next message
+            }
+            let group = g.state.id;
+            if g.state.admin == me {
+                self.send_direct(from, DirectContent::GroupState(g.state), None);
+            }
+            let call = self.call.as_ref();
+            if call.is_some_and(|c| c.conv == ConvId::Group(group)) {
+                let joined = true;
+                let here = DirectContent::VoicePresence { group, joined };
+                self.send_direct(from, here, None);
+            }
+        }
+        if let Some(c) = self.st.contacts.get_mut(&from).filter(|c| c.accepted) {
+            c.profile_sent = false;
+            let lifetime = c.lifetime;
+            self.send_direct(from, DirectContent::Lifetime(lifetime), None);
+            self.send_profile_if_needed(from);
+        }
+        self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::bench::Bench;
+    use super::*;
+
+    fn waiting(b: &mut Bench, peer: IdentityKey) -> Vec<DirectContent> {
+        let waiting = b.e.st.pending_plain.remove(&peer);
+        waiting.into_iter().flatten().map(|p| p.content).collect()
+    }
+
+    /// A bench in a group of its own with `peer`, and `peer`'s own group.
+    fn bench(what: &str, peer: IdentityKey) -> (Bench, GroupId, GroupId) {
+        let mut b = Bench::new(what);
+        b.e.command(Command::SetDisplayName("Alice".into()));
+        for name in ["ours", "theirs"] {
+            let (name, members) = (name.into(), vec![peer]);
+            b.e.command(Command::CreateGroup { name, members });
+        }
+        let id = |name| {
+            let mut groups = b.e.st.groups.values();
+            groups.find(|g| g.state.name == name).unwrap().state.id
+        };
+        let (ours, theirs) = (id("ours"), id("theirs"));
+        b.e.st.groups.get_mut(&theirs).unwrap().state.admin = peer;
+        (b, ours, theirs)
+    }
+
+    #[tokio::test]
+    async fn a_restored_profile_tells_those_it_knows_once() {
+        let (peer, friend, stranger) = (random(), random(), random());
+        let (mut b, ours, theirs) = bench("restored", peer);
+        b.e.ensure_contact(friend, true);
+        b.e.ensure_contact(stranger, false);
+        waiting(&mut b, peer);
+        b.e.tell_restored();
+        assert!(b.e.st.pending_plain.is_empty(), "not from a backup");
+        b.e.st.restored = true;
+        b.e.dirty = false;
+        let before = now_millis();
+        b.e.tell_restored();
+        assert!(b.e.dirty && !b.e.st.restored);
+        for p in [peer, friend] {
+            assert!(matches!(waiting(&mut b, p)[..], [DirectContent::Restored]));
+        }
+        assert!(b.e.st.pending_plain.is_empty(), "nor a stranger, nor us");
+        let version = |g: &GroupId| b.e.st.groups[g].state.version;
+        assert!(version(&ours) >= before);
+        assert_eq!(version(&theirs), 1);
+    }
+
+    #[tokio::test]
+    async fn a_peer_back_from_a_backup_is_told_again() {
+        let peer = random();
+        let (mut b, ours, theirs) = bench("told-again", peer);
+        let conv = ConvId::Direct(peer);
+        b.e.ensure_contact(peer, true);
+        let secs = Some(3600);
+        b.e.command(Command::SetLifetime { conv, secs });
+        for g in [ours, theirs] {
+            b.e.command(Command::SendText {
+                conv: ConvId::Group(g),
+                channel: None,
+                body: "hi".into(),
+                reply: None,
+            });
+            assert!(b.e.st.own_keys[&g].sent_to.contains(&peer));
+        }
+        b.e.command(Command::JoinVoice(theirs));
+        waiting(&mut b, peer);
+        b.e.direct(random(), 0, DirectContent::Restored);
+        assert!(b.e.st.pending_plain.is_empty(), "nothing in common");
+        b.e.direct(peer, 0, DirectContent::Restored);
+        for g in [ours, theirs] {
+            assert!(!b.e.st.own_keys[&g].sent_to.contains(&peer));
+        }
+        let told = waiting(&mut b, peer);
+        let told: Vec<String> = told
+            .iter()
+            .map(|c| match c {
+                DirectContent::GroupState(s) => format!("state of {}", s.name),
+                DirectContent::VoicePresence { group, joined } => {
+                    format!("in voice: {} {joined}", *group == theirs)
+                }
+                DirectContent::Lifetime(secs) => format!("{secs:?}"),
+                DirectContent::Profile { name } => name.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // groups come in any order
+        assert_eq!(told.len(), 4);
+        for what in [
+            "state of ours",
+            "in voice: true true",
+            "Some(3600)",
+            "Alice",
+        ] {
+            assert!(told.iter().any(|t| t == what), "{what} in {told:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backup_takes_the_place_of_a_new_profile_only() {
+        let (mut b, _, theirs) = bench("backup", random());
+        b.e.command(Command::SendText {
+            conv: ConvId::Group(theirs),
+            channel: None,
+            body: "hi".into(),
+            reply: None,
+        });
+        // tokens, as serialized: those of a relay whose key is 7s, none left
+        let none = postcard::to_allocvec(&*b.e.st.tokens.lock()).unwrap();
+        let some = [&[7; 32][..], &none[32..]].concat();
+        *b.e.st.tokens.lock() = postcard::from_bytes(&some).unwrap();
+        assert!(b.e.st.backup("").is_err());
+        let backup = b.e.st.backup("open").unwrap();
+        assert!(!b.e.restore(&backup, "open"), "in use");
+        let mut new = Bench::new("backup-new");
+        assert!(!new.e.restore(&backup, "wrong"));
+        assert!(!new.e.st.restored);
+        assert!(new.e.restore(&backup, "open"));
+        assert!(new.e.st.restored && new.e.st.own_keys.is_empty());
+        assert_eq!(new.e.st.groups.len(), 2);
+        let tokens = postcard::to_allocvec(&*new.e.st.tokens.lock()).unwrap();
+        assert_eq!(tokens, none, "they serve once");
+        assert!(new.e.storage.sealer.has_passphrase());
+    }
+}

@@ -40,6 +40,9 @@ use tokio::sync::{mpsc, oneshot};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const PING_EVERY: Duration = Duration::from_secs(10);
 const MAX_BACKOFF_MS: u64 = 30_000;
+/// Why a session ended that must not come back by itself: the two devices
+/// would cut each other off without end.
+const REPLACED: &str = "this identity connected from another device";
 
 #[derive(Debug)]
 pub enum NetEvent {
@@ -52,7 +55,7 @@ pub enum NetEvent {
         tcp: bool,
     },
     Offline {
-        retry_in_ms: u64,
+        retry_in_ms: Option<u64>,
         reason: String,
     },
     Rtt(u32),
@@ -380,13 +383,19 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
             *net.live.write() = None;
             net.pending.lock().clear();
             let random = u16::from_be_bytes(hearth_crypto::prims::random());
-            let wait = retry.after(started.elapsed(), random);
+            let wait = (reason != REPLACED).then(|| retry.after(started.elapsed(), random));
             let _ = events.send(NetEvent::Offline {
                 retry_in_ms: wait,
                 reason,
             });
+            let sleep = async {
+                match wait {
+                    Some(ms) => rt::sleep(Duration::from_millis(ms)).await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
-                _ = rt::sleep(Duration::from_millis(wait)) => {}
+                _ = sleep => {}
                 _ = net.wake.notified() => retry = Retry::default(),
             }
         }
@@ -485,7 +494,7 @@ async fn drive<S: Link>(
                     }
                 }
                 ServerMsg::Replaced => {
-                    break "this identity connected from another device".to_string();
+                    break REPLACED.to_string();
                 }
                 ServerMsg::WebCerts { hashes } => {
                     if hashes.len() <= 8 {

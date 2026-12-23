@@ -99,8 +99,12 @@ fn main() {
         });
         let on_start: hearth_app::OnStart = Box::new({
             let client = client.clone();
+            let mut once = Some((invite, links, opened));
             move |c, window, cx| {
                 *client.borrow_mut() = Some(c.clone());
+                let Some((invite, links, opened)) = once.take() else {
+                    return;
+                };
                 if let Some(i) = invite {
                     c.send(Command::AcceptInvite(i));
                 }
@@ -109,12 +113,16 @@ fn main() {
                 }) {
                     tracing::warn!("links opened later will start another app: {e}");
                 }
-                let (c, window) = (c.clone(), window.window_handle());
+                let (client, window) = (client.clone(), window.window_handle());
                 cx.spawn(async move |cx| {
                     while let Ok(link) = opened.recv().await {
                         if !link.is_empty() {
                             match Invite::parse(&link) {
-                                Some(i) => c.send(Command::AcceptInvite(i)),
+                                Some(i) => {
+                                    if let Some(c) = &*client.borrow() {
+                                        c.send(Command::AcceptInvite(i));
+                                    }
+                                }
                                 None => tracing::warn!("not a valid invite link: {link}"),
                             }
                         }
