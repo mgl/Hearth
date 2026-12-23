@@ -114,6 +114,13 @@ You can edit your own messages, which then say **Edited**, and delete them:
 they go from everyone's conversation, but those who have read them may have
 kept a copy. Someone else's message is deleted for you only.
 
+### Search
+
+The field at the top of the sidebar finds people, channels and messages: those
+with every word you type, in their text or the name of their file.
+<kbd>Enter</kbd> opens the first result. The search runs on your device: the
+relay never sees what you look for.
+
 ## Notifications
 
 While you look at something else, Hearth shows new messages, requests and
@@ -217,7 +224,9 @@ Changes to the voice settings apply to the call in progress too.
 |---|---|
 | <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> | send / new line |
 | <kbd>↑</kbd> in an empty composer | edit your last message |
-| <kbd>Esc</kbd> | stop replying or editing |
+| <kbd>Esc</kbd> | stop replying, editing or searching |
+| <kbd>Ctrl</kbd>+<kbd>F</kbd> | search |
+| <kbd>Ctrl</kbd>+<kbd>V</kbd> | paste text, a picture or files |
 | <kbd>Ctrl</kbd>+<kbd>N</kbd> | add a contact |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | new group |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | conversation details: safety number, members |
