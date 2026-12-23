@@ -120,6 +120,14 @@ jobs:
         run: >-
           scripts/ci-run.sh cargo test --profile ci --locked -p hearth-voice -p hearth-dsp
           --test realtime -- --ignored --nocapture
+      # instruction counts, which do not depend on the runner's speed
+      - name: Micro-benchmarks (encryption, framing, jitter buffer)
+        if: runner.os == 'Linux'
+        env:
+          HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends valgrind
+          scripts/ci-run.sh cargo bench --profile ci --locked -p hearth-client --bench micro
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Linux'
         with:
@@ -292,15 +300,17 @@ jobs:
           pattern: perf-*
           path: target/perf
           merge-multiple: true
-      # the last successful run on main (this run itself has not succeeded
-      # yet, so on main it is the one before)
+      # the last run on main that has results, whatever became of its other
+      # jobs (on main, a run before this one)
       - name: Find the latest run on main
         id: main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
-            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=perf-native&per_page=100" --jq '
+            [.artifacts[] | select(.expired | not) | .workflow_run
+              | select(.head_branch == "main" and .head_repository_id == .repository_id)
+              | .id | select(. != (env.GITHUB_RUN_ID | tonumber))] | max // empty')
           echo "run-id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.main.outputs.run-id != ''

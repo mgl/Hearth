@@ -202,16 +202,19 @@ The benchmarks write JSON results under `HEARTH_BENCH_DIR`.
 crossed. CI runs them on `ubuntu-latest` and adds the report to the job
 summary.
 
-The *Performance gates* job also downloads the results of the latest
-successful run on `main` and shows, for each metric, the change from `main`.
+The *Performance gates* job also downloads the results of the latest run on
+`main` that has some and shows, for each metric, the change from `main`.
 A metric more than 25 % worse than on `main` is flagged with a warning
 rather than a failure, because shared CI runners vary from run to run; the
-hard limits stay the gate.
+hard limits stay the gate. For the instruction counts of the
+[micro-benchmarks](#micro-benchmarks), which hardly vary, the warning comes at
+5 %.
 
 ```bash
 export HEARTH_BENCH_DIR=$PWD/target/perf
 cargo test --release -p hearth-client --test weak_network -- --nocapture
 cargo test --release -p hearth-voice -p hearth-dsp --test realtime -- --ignored --nocapture
+cargo bench --profile ci -p hearth-client --bench micro   # Linux, needs valgrind
 node scripts/perf-report.cjs target/perf
 # with the results of another run (for example main's) to compare with
 node scripts/perf-report.cjs target/perf perf/baseline.json path/to/main-results
@@ -253,6 +256,29 @@ adaptation picks, and the callee plays it through the real jitter buffer.
   DeepFilterNet3, AGC2) per 10 ms frame.
 - `crates/dsp/tests/chain.rs` (a normal test): objective checks of echo
   reduction, noise reduction and level on synthetic speech.
+
+### Micro-benchmarks
+
+`crates/client/benches/micro.rs` counts the instructions of what runs for every
+packet, message and file chunk, under Valgrind (Callgrind). A count does not
+depend on how fast or busy the machine is, so a change of a few percent shows,
+where a timing on a shared runner hides it.
+
+| Metric | One operation |
+|---|---|
+| `media_seal`, `media_open` | 20 ms of voice, encrypted and decrypted |
+| `ratchet_*`, `direct_*` | a 200-byte message in the Double Ratchet, and its sealed envelope |
+| `group_encrypt`, `group_decrypt`, `group_seal`, `group_open` | the same for a group: sender key, then envelope |
+| `file_seal`, `file_open` | a 64 KiB chunk of a file |
+| `frame_write`, `frame_read` | a delivery of 512 bytes on the control stream |
+| `records_encode`, `records_parse` | ten voice packets over the TCP fallback |
+| `jitter_push` | a packet stored in the jitter buffer |
+| `jitter_play`, `jitter_recover` | a frame stored and one played (Opus decoding included), without loss and with one packet in ten rebuilt |
+
+Valgrind presents a CPU with AES-NI and AVX2 but without the SHA, VAES and
+AVX-512 instructions, so the counts are for comparing one commit with another;
+the time spent on a real machine is in the [CPU](#cpu) benchmarks. A new
+compiler or Valgrind can shift them all: update the references then.
 
 ### Browser
 

@@ -163,7 +163,7 @@ const { chromium } = require('playwright');
   await page.reload();
   await waitLog(/ui: ready/, 'the page to reload', at, 60000);
   at = mark();
-  await click(100, 105); // first direct conversation
+  await click(100, 133); // first direct conversation
   await waitLog(/ui: conversation open/, 'the conversation to reopen', at);
   await shot(page, `${out}/web-after-reload.png`);
 

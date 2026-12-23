@@ -44,6 +44,7 @@ gpui_kit_assets::icon_assets!(
         Plus,
         RefreshCw,
         Reply,
+        Search,
         SendHorizontal,
         Settings,
         ShieldCheck,
