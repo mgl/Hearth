@@ -12,8 +12,8 @@ use crate::Shared;
 use anyhow::{Context, Result, ensure};
 use bytes::{BufMut, Bytes, BytesMut};
 use hearth_crypto::prims::hmac256;
-use hearth_proto::RoomId;
 use hearth_proto::frame::{read_frame, write_frame};
+use hearth_proto::{MAX_PAYLOAD, RoomId};
 use quinn::rustls::{self, pki_types::CertificateDer};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -37,6 +37,11 @@ const EVENTS: usize = 16_384;
 const MAX_REQUEST: usize = 4 * 1024 * 1024;
 /// The largest reply: a full queue.
 const MAX_REPLY: usize = crate::store::MAX_QUEUE_BYTES + MAX_REQUEST;
+const _: () = assert!(
+    MAX_REQUEST > 2 * (super::repair::BATCH + MAX_PAYLOAD)
+        && MAX_REPLY > crate::store::MAX_QUEUE_BYTES
+        && MAX_REPLY < 2 * crate::store::MAX_QUEUE_BYTES
+);
 const EXPORTER: &[u8] = b"EXPORTER-hearth-cluster-v1";
 const VERSION: u16 = 1;
 
@@ -216,11 +221,22 @@ async fn keep(
     let mut problem = String::new();
     loop {
         let attempt = connect(&shared.cluster, &endpoint, &config, n);
+        let start = tokio::time::Instant::now();
+        // it is back: rather than wait for our packets to be sent again. Not
+        // at once: two relays that call each other at the same time would
+        // both give up, each time
+        let back = async {
+            loop {
+                shared.cluster.peers[n].heard.notified().await;
+                if start.elapsed() > RETRY {
+                    return;
+                }
+            }
+        };
         let attempt = tokio::select! {
             a = attempt => a,
             () = tokio::time::sleep(CONNECT_TIMEOUT) => Err(anyhow::anyhow!("no answer")),
-            // it is back: rather than wait for our packets to be sent again
-            () = shared.cluster.peers[n].heard.notified() => continue,
+            () = back => continue,
         };
         match attempt {
             Ok(conn) => {
@@ -425,5 +441,57 @@ async fn media(shared: &Shared, conn: &quinn::Connection) {
         if let Some(r) = shared.rooms.get(room) {
             r.forward_remote(Bytes::slice(&d, room.len()..));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cluster::tests::{relays, until};
+    use hearth_crypto::prims::random;
+
+    #[tokio::test]
+    async fn the_proof_is_of_the_secret_the_relay_and_the_connection() {
+        let relays = relays(2).await;
+        let [a, b] = [0, 1].map(|i| relays[i].shared.cluster.link(1 - i).unwrap());
+        let [secret, other] = [(); 2].map(|_| Secret::new(&random::<32>()).unwrap());
+        let of = |s, l: &Link, node| proof(s, &l.conn, node).unwrap();
+        let good = of(&secret, &a, "a:1");
+        assert_eq!(of(&secret, &a, "a:1"), good);
+        assert_ne!(of(&other, &a, "a:1"), good);
+        assert_ne!(of(&secret, &a, "b:1"), good);
+        assert_ne!(of(&secret, &b, "a:1"), good);
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_cannot_prove_who_it_is_is_refused() {
+        let relays = relays(2).await;
+        let shared = &relays[1].shared;
+        let config = client_config(shared.certs.native_der.clone()).unwrap();
+        let endpoint = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        let conn = endpoint.connect_with(config, relays[0].addr, "hearth");
+        let conn = conn.unwrap().await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        let hello = Hello {
+            version: VERSION,
+            node: shared.cluster.nodes[1].clone(),
+            proof: random(),
+        };
+        write_frame(&mut send, &hello).await.unwrap();
+        let answer = read_frame::<_, ()>(&mut recv, &mut Vec::new()).await;
+        assert!(!matches!(answer, Ok(Some(()))));
+        assert!(matches!(
+            conn.closed().await,
+            quinn::ConnectionError::ApplicationClosed(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_link_that_is_closed_is_made_again() {
+        let relays = relays(2).await;
+        let cluster = &relays[0].shared.cluster;
+        let link = cluster.link(1).unwrap();
+        link.close(b"test");
+        until(|| cluster.link(1).is_some_and(|l| l.id != link.id)).await;
     }
 }

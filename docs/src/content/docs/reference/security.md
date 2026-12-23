@@ -19,10 +19,8 @@ impersonate users.
 - **Groups**: Sender Keys (a hash chain per member, Ed25519 signatures),
   distributed over the 1:1 sessions. Keys rotate whenever someone leaves or is
   removed: a removed member reads nothing afterwards (checked by the end-to-end
-  test). A newcomer cannot read the past. Only the administrator changes the
-  group, with a versioned state that prevents rollbacks. The administrator
-  can name another member administrator, and does so on leaving; members
-  take a new administrator only from the one they know.
+  test). A newcomer cannot read the past. Only the group's
+  administrators change it (see [administrators](#group-administrators)).
 - **Calls**: each participant has its own media key per epoch, sent end to end
   only to the participants entitled to it (the contact, or the group's
   members). A malicious relay therefore cannot slip in a listener. Keys rotate
@@ -36,6 +34,36 @@ impersonate users.
   encrypted message that announces the file. Received names lose their
   directories and their control and bidirectional characters. The desktop
   caches files sealed with their own key, next to the encrypted state.
+
+### Group administrators
+
+The relay knows nothing of groups, so nobody orders the changes that two
+administrators make at once: each member must reach the same group by itself.
+
+- The state of a group lists its administrators, oldest first, each with the
+  number of changes they made. Of two states, members take the one where the
+  oldest administrator who differs made more changes. This is a total order:
+  whatever the order of arrival, everyone ends with the same state, and an old
+  one never comes back. An administrator whose change lost makes it again on
+  top of the state that won.
+- Members take a state only from an administrator of the one they have, and
+  one that takes the role from none of those before them. One who was removed,
+  or lost the role, changes nothing any more.
+- Any administrator can add members, and remove those who are not older
+  administrators.
+  Name only people you trust with that.
+
+**Invite links** hold a random 128-bit secret, which every member's copy of
+the group's state has, and the IDs of up to three administrators. Whoever
+joins sends the secret to these, over a 1:1 session; the first one online adds
+them. The relay sees neither the link nor what is asked. A link is as good as
+an invitation to anyone who reads it, until an administrator replaces or
+removes it; removing a member replaces it.
+
+**Pictures and names** of the members travel over the 1:1 sessions. A picture
+is made on the device that chose it: scaled down to 128 pixels and encoded
+again, which leaves out where and when it was taken. Those received are at
+most 12 KiB, and refused if they are not JPEG images of that size.
 
 ## Post-quantum
 
@@ -78,7 +106,7 @@ above, so the relay never sees their headers:
   are inside. An 8-byte keyed hint, different for every envelope, lets a
   member find the group without trying each key; the relay cannot link two
   envelopes of the same group by it.
-  When a member leaves or is removed, the administrator draws a new group
+  When a member leaves or is removed, an administrator draws a new group
   secret, which the member who left does not get: it can neither open the
   group's later envelopes nor find its calls. Members keep the last
   two secrets to open envelopes sent before they heard of the change.

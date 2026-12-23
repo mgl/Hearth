@@ -238,12 +238,12 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
             while let Some(incoming) = endpoint.accept().await {
                 let ip = incoming.remote_address().ip();
                 let peer = shared.cluster.is_peer(ip.to_canonical());
-                let full = shared.full();
-                let admitted = !full && conn::ip_admit(&shared, ip);
-                let over = match (full, admitted) {
-                    (true, _) => Some("limit"),
-                    (_, false) => Some("ip_limit"),
-                    _ => None,
+                let over = if shared.full() {
+                    Some("limit")
+                } else if conn::ip_admit(&shared, ip) {
+                    None
+                } else {
+                    Some("ip_limit")
                 };
                 if let Some(limit) = over
                     && !peer
@@ -261,7 +261,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                             tracing::debug!("handshake failed: {e}");
                         }
                     }
-                    if admitted {
+                    if over.is_none() {
                         conn::ip_release(&shared, ip);
                     }
                 });

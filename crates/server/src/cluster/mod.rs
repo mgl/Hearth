@@ -206,13 +206,16 @@ impl Cluster {
 
     /// Waits, just after the start, until the other relays are linked.
     pub async fn ready(&self) {
-        while self.started.elapsed() < START {
-            let (all, reached) = self.counts();
-            if all == reached {
-                return;
+        let linked = async {
+            loop {
+                let (all, reached) = self.counts();
+                if all == reached {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        };
+        let _ = tokio::time::timeout_at(self.started + START, linked).await;
     }
 
     /// Tell every other relay.
@@ -384,9 +387,104 @@ pub enum Event {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::ServerHandle;
+    use crate::store::Queued;
     use hearth_crypto::prims::random;
+
+    /// `count` relays in one process, linked.
+    pub async fn relays(count: usize) -> Vec<ServerHandle> {
+        let path = std::env::temp_dir().join(format!("hearth-{}", crate::hex(&random::<16>())));
+        std::fs::write(&path, crate::hex(&random::<32>())).unwrap();
+        // free for both protocols; held until all are chosen
+        let mut held = Vec::new();
+        while held.len() < count {
+            let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            if let Ok(udp) = std::net::UdpSocket::bind(tcp.local_addr().unwrap()) {
+                held.push((tcp, udp));
+            }
+        }
+        let addrs = held.iter().map(|(tcp, _)| tcp.local_addr().unwrap());
+        let addrs: Vec<std::net::SocketAddr> = addrs.collect();
+        drop(held);
+        let mut relays = Vec::new();
+        for addr in &addrs {
+            let mut c = crate::Config {
+                listen: *addr,
+                data: None,
+                ..Default::default()
+            };
+            c.cluster.nodes = addrs.iter().map(ToString::to_string).collect();
+            c.cluster.node = addr.to_string();
+            c.cluster.secret = Some(path.clone());
+            relays.push(crate::start(c).await.unwrap());
+        }
+        std::fs::remove_file(&path).unwrap();
+        for r in &relays {
+            until(|| r.relays() == (count, count)).await;
+        }
+        relays
+    }
+
+    pub async fn until(done: impl Fn() -> bool) {
+        let done = async {
+            while !done() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let soon = Duration::from_secs(10);
+        tokio::time::timeout(soon, done).await.expect("in vain");
+    }
+
+    /// Someone whose owners are these relays, in this order.
+    pub fn owned_by(relay: &ServerHandle, owners: [usize; 2]) -> [u8; 32] {
+        let view = relay.shared.cluster.view();
+        let numbers = |k: &[u8; 32]| view.owners(k).iter().map(|n| n.0).collect::<Vec<_>>();
+        std::iter::repeat_with(random)
+            .find(|k| numbers(k) == owners)
+            .unwrap()
+    }
+
+    pub fn message(id: u64) -> Queued {
+        Queued {
+            id,
+            ts: 0,
+            payload: vec![1],
+        }
+    }
+
+    /// `view`, with links that are gone.
+    pub fn unreachable(view: &View) -> View {
+        let mut view = view.clone();
+        for (node, _) in &mut view.nodes {
+            node.1 = u64::MAX;
+        }
+        view
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn clients_wait_for_the_links_but_not_for_long() {
+        let alone = Cluster::new(&crate::Config::default().cluster).unwrap();
+        let start = tokio::time::Instant::now();
+        alone.ready().await;
+        assert!(alone.alone() && start.elapsed().is_zero());
+
+        let path = std::env::temp_dir().join(format!("hearth-{}", crate::hex(&random::<16>())));
+        std::fs::write(&path, crate::hex(&random::<32>())).unwrap();
+        let config = config::Cluster {
+            nodes: vec!["a:1".into(), "b:1".into()],
+            node: "b:1".into(),
+            secret: Some(path.clone()),
+            copy_files_after: Duration::ZERO,
+        };
+        let c = Cluster::new(&config).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(!c.alone());
+        c.ready().await;
+        let waited = start.elapsed();
+        assert!(waited >= START && waited < START * 2, "{waited:?}");
+    }
 
     fn view(nodes: &[usize]) -> View {
         let nodes = nodes.iter().map(|&n| ((n, 0), sha256(&[&[n as u8]])));

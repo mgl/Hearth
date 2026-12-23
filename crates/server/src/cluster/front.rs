@@ -355,17 +355,24 @@ pub async fn create_blob(
 
 /// Done if one of them did it: files are copied later where they miss.
 fn done(replies: Vec<Reply>) -> Result<(), ErrorCode> {
-    let mut why = ErrorCode::Internal;
+    let mut why = None;
     for r in replies {
         match r {
             Reply::Done => return Ok(()),
-            // the other one, which has the upload, says more
-            Reply::Refused(ErrorCode::NotFound) if why != ErrorCode::Internal => {}
-            Reply::Refused(code) => why = code,
+            Reply::Refused(code) => why = Some(reason(why, code)),
             _ => {}
         }
     }
-    Err(why)
+    Err(why.unwrap_or(ErrorCode::Internal))
+}
+
+/// Of two reasons why relays refuse, the one to tell the client: that one of
+/// them knows nothing of a file says less.
+fn reason(before: Option<ErrorCode>, code: ErrorCode) -> ErrorCode {
+    match before {
+        Some(before) if code == ErrorCode::NotFound => before,
+        _ => code,
+    }
 }
 
 pub async fn put_blob(
@@ -396,17 +403,16 @@ pub async fn get_blob(
     blob: BlobId,
     index: u32,
 ) -> Result<Vec<u8>, ErrorCode> {
-    let mut why = ErrorCode::NotFound;
+    let mut why = None;
     // the others too: they may have had it before the owners changed
     for node in shared.cluster.view().ranking(&blob) {
         match ask(shared, node, Request::BlobGet { blob, index }).await {
             Some(Reply::Chunk(data)) => return Ok(data),
-            Some(Reply::Refused(ErrorCode::NotFound)) => {}
-            Some(Reply::Refused(code)) => why = code,
-            _ => why = ErrorCode::Internal,
+            Some(Reply::Refused(code)) => why = Some(reason(why, code)),
+            _ => why = Some(ErrorCode::Internal),
         }
     }
-    Err(why)
+    Err(why.unwrap_or(ErrorCode::NotFound))
 }
 
 /// Enter a call's room; `None` if it is full.
@@ -447,7 +453,125 @@ pub fn adapt_rates(shared: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cluster::tests::{message, owned_by, relays, until};
     use crate::sessions::tests::session;
+    use crate::store::tests::otk;
+
+    #[test]
+    fn the_client_is_told_the_reason_that_says_most() {
+        use ErrorCode::*;
+        let why = |codes: &[ErrorCode]| done(codes.iter().copied().map(Reply::Refused).collect());
+        assert_eq!(why(&[]), Err(Internal));
+        assert_eq!(why(&[NotFound, NotFound]), Err(NotFound));
+        assert_eq!(why(&[QueueFull, NotFound]), Err(QueueFull));
+        assert_eq!(why(&[NotFound, QueueFull]), Err(QueueFull));
+        let one = vec![Reply::Refused(QueueFull), Reply::Done];
+        assert_eq!(done(one), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn an_upload_goes_on_where_it_began() {
+        let relays = relays(3).await;
+        let [here, _, began] = [0, 1, 2].map(|i| &relays[i].shared);
+        let view = here.cluster.view();
+        let blob: BlobId = std::iter::repeat_with(random)
+            .find(|b: &BlobId| view.owners(b).iter().all(|n| n.0 != 2))
+            .unwrap();
+        let put = || put_blob(here, blob, 0, vec![7; 9]);
+        assert_eq!(put().await, Err(ErrorCode::NotFound));
+        assert_eq!(get_blob(here, blob, 0).await, Err(ErrorCode::NotFound));
+        let now = now_millis();
+        began.blobs.create(blob, 9, now, now).unwrap();
+        assert_eq!(put().await, Ok(()));
+        assert_eq!(get_blob(here, blob, 0).await, Ok(vec![7; 9]));
+    }
+
+    #[tokio::test]
+    async fn the_owners_know_who_is_connected() {
+        let mut relays = relays(2).await;
+        let other = relays.pop().unwrap();
+        let (here, there) = (&relays[0].shared, &other.shared);
+        let attached = |n| {
+            let of = |s: &Shared| s.attached.lock().len();
+            (of(here), of(there)) == (n, n)
+        };
+        let (s, _rx) = session(9, true);
+        sign_in(here, &s).await;
+        assert!(attached(1));
+        sign_out(here, &s);
+        until(|| attached(0)).await;
+        // one that stops takes its clients along
+        sign_in(there, &s).await;
+        assert!(attached(1));
+        other.shutdown().await;
+        until(|| here.attached.lock().is_empty()).await;
+    }
+
+    #[tokio::test]
+    async fn a_message_that_comes_twice_is_queued_once() {
+        let relays = relays(2).await;
+        let here = &relays[0].shared;
+        let who = owned_by(&relays[0], [0, 1]);
+        for _ in 0..2 {
+            let request = Request::Enqueue {
+                ts: 0,
+                payload: vec![1],
+                to: vec![(who, 5)],
+            };
+            both(here, &who, request).await;
+        }
+        for r in &relays {
+            assert_eq!(r.shared.store.lock().pending(&who), [message(5)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_last_to_sign_in_is_the_one_attached() {
+        let relays = relays(2).await;
+        let here = &relays[0].shared;
+        let identity: IdentityKey = random();
+        let attach = async |conn, since, fresh| {
+            let request = Request::Attach {
+                identity,
+                conn,
+                since,
+                fresh,
+            };
+            let reply = ask(here, here.cluster.here(), request).await;
+            matches!(reply, Some(Reply::Attached(Some(_))))
+        };
+        assert!(attach(1, 5, true).await);
+        assert!(!attach(2, 4, false).await, "it signed in elsewhere since");
+        assert!(attach(1, 4, false).await, "the same one");
+        assert!(attach(1, 5, false).await);
+        assert!(attach(3, 5, false).await);
+        assert!(attach(4, 6, false).await);
+        assert!(attach(5, 1, true).await, "whatever its clock says");
+    }
+
+    #[tokio::test]
+    async fn a_client_hears_of_a_low_stock_from_its_first_owner() {
+        let relays = relays(2).await;
+        let here = &relays[0].shared;
+        let low = async |owners, stock| {
+            let (s, mut rx) = session(9, true);
+            let who = owned_by(&relays[0], owners);
+            let s = s.of(who);
+            here.sessions.open(&s);
+            let keys = (0..stock as u32).map(otk).collect();
+            here.store.lock().upload_one_time(who, keys);
+            // the other relay knows already
+            let known = here.cluster.view().owners(&who);
+            s.attach(known.into_iter().filter(|n| n.0 != 0).collect());
+            attach_again(here).await;
+            rx.try_recv().ok()
+        };
+        assert_eq!(low([0, 1], OTK_LOW_WATERMARK).await, None);
+        let remaining = OTK_LOW_WATERMARK as u32 - 1;
+        let told = ServerMsg::OneTimeLow { remaining };
+        assert_eq!(low([0, 1], OTK_LOW_WATERMARK - 1).await, Some(told));
+        assert_eq!(low([1, 0], 1).await, None);
+    }
 
     #[tokio::test]
     async fn a_client_that_signed_in_elsewhere_since_is_told_when_it_comes_back() {

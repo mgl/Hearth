@@ -257,6 +257,12 @@ pub(crate) mod tests {
     }
 
     impl Session {
+        /// The same for `identity`.
+        pub fn of(&self, identity: IdentityKey) -> Arc<Session> {
+            let (tx, conn) = (self.tx.clone(), self.conn.clone());
+            Session::new(identity, 1, 1, tx, conn, self.twice)
+        }
+
         /// Another connection of the same identity, from before.
         pub fn earlier(&self, conn_id: u64, tx: mpsc::Sender<ServerMsg>) -> Arc<Session> {
             Session::new(self.identity, conn_id, 0, tx, self.conn.clone(), self.twice)

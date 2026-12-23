@@ -288,7 +288,7 @@ pub async fn load(dir: &Path) -> Result<Store> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use hearth_proto::KEM_PUBLIC;
 
@@ -297,7 +297,7 @@ mod tests {
     const C: IdentityKey = [3; 32];
     const DAY: u64 = 24 * 3600 * 1000;
 
-    fn bundle(x: u8, last_seen: u64) -> StoredBundle {
+    pub fn bundle(x: u8, last_seen: u64) -> StoredBundle {
         StoredBundle {
             identity_x: [x; 32],
             identity_x_sig: [x; 64],
@@ -312,7 +312,7 @@ mod tests {
         }
     }
 
-    fn otk(id: u32) -> OneTimePrekey {
+    pub fn otk(id: u32) -> OneTimePrekey {
         OneTimePrekey {
             id,
             key: [id as u8; 32],

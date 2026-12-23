@@ -17,16 +17,19 @@ const SETTLE: Duration = Duration::from_millis(200);
 /// How often what failed is tried again.
 const TICK: Duration = Duration::from_secs(5);
 /// Payload bytes copied in one request.
-const BATCH: usize = 1024 * 1024;
+pub const BATCH: usize = 1024 * 1024;
 /// Identities copied at once.
 const AT_ONCE: usize = 32;
 
 /// Follow the view for as long as the relay runs.
 pub async fn run(shared: Arc<Shared>) {
     // as of when everything here was copied to its owners
-    let (mut kept, mut files) = (View::default(), View::default());
-    let mut since = Instant::now();
-    let mut last = shared.cluster.view();
+    let mut kept = View::default();
+    let mut files = Files {
+        copied: View::default(),
+        last: shared.cluster.view(),
+        since: Instant::now(),
+    };
     let tick = TICK.min(shared.cluster.copy_files_after);
     loop {
         let changed = tokio::time::timeout(tick, shared.cluster.changed.notified()).await;
@@ -34,21 +37,36 @@ pub async fn run(shared: Arc<Shared>) {
             tokio::time::sleep(SETTLE).await;
         }
         let view = shared.cluster.view();
-        if view != last {
-            (last, since) = (view.clone(), Instant::now());
-        }
         front::attach_again(&shared).await;
         if *view != kept && copy_mailboxes(&shared, &kept, &view).await {
             kept = (*view).clone();
         }
         // files are large, and most relays that stop come back soon
-        if *view != files && since.elapsed() >= shared.cluster.copy_files_after {
+        if files.due(&view, shared.cluster.copy_files_after, Instant::now()) {
             if copy_files(&shared, &view).await {
-                files = (*view).clone();
+                files.copied = (*view).clone();
             }
             // for the next attempt, if it takes one
-            since = Instant::now();
+            files.since = Instant::now();
         }
+    }
+}
+
+/// When to copy files.
+struct Files {
+    copied: View,
+    last: Arc<View>,
+    /// The last change, or attempt.
+    since: Instant,
+}
+
+impl Files {
+    /// Whether there are some to copy, `after` so long without a change.
+    fn due(&mut self, view: &Arc<View>, after: Duration, now: Instant) -> bool {
+        if *view != self.last {
+            (self.last, self.since) = (view.clone(), now);
+        }
+        **view != self.copied && now - self.since >= after
     }
 }
 
@@ -222,6 +240,64 @@ async fn copy_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cluster::tests::{message, owned_by, relays, unreachable};
+    use crate::store::tests::{bundle, otk};
+
+    #[tokio::test]
+    async fn files_wait_until_nothing_changes() {
+        let view = |n| {
+            let nodes = (0..n).map(|n| ((n, 0), [0; 32])).collect();
+            Arc::new(View { nodes })
+        };
+        let (start, after) = (Instant::now(), Duration::from_secs(9));
+        let mut files = Files {
+            copied: View::default(),
+            last: view(1),
+            since: start,
+        };
+        let mut due = |n, secs| files.due(&view(n), after, start + Duration::from_secs(secs));
+        assert!(!due(1, 8) && due(1, 9));
+        assert!(!due(2, 10) && !due(2, 18), "a change");
+        assert!(due(2, 19) && due(2, 30));
+        files.copied = (*view(2)).clone();
+        assert!(!files.due(&view(2), after, start + after * 9), "done");
+    }
+
+    #[tokio::test]
+    async fn what_a_relay_no_longer_owns_goes_to_the_owners() {
+        let relays = relays(3).await;
+        let [first, second, old] = [0, 1, 2].map(|i| &relays[i].shared);
+        let keys = || vec![otk(1), otk(2), otk(3)];
+        // one with everything, one with one-time prekeys only
+        let [all, few] = [(); 2].map(|_| owned_by(&relays[0], [0, 1]));
+        {
+            let mut st = old.store.lock();
+            st.publish_bundle(all, bundle(1, 0));
+            st.upload_one_time(all, keys());
+            st.enqueue(all, message(5)).unwrap();
+        }
+        let view = old.cluster.view();
+        let nobody = unreachable(&view);
+        old.store.lock().upload_one_time(few, keys());
+        let owners = |view: &View| newcomers(old, &View::default(), view, &few).0;
+        assert!(!copy_mailbox(old, &nobody, few, owners(&nobody), false).await);
+
+        old.store.lock().upload_one_time(few, keys());
+        assert!(copy_mailboxes(old, &View::default(), &view).await);
+        assert!(old.store.lock().identities().is_empty());
+        for (relay, one_time) in [(first, 3), (second, 0)] {
+            let st = relay.store.lock();
+            assert_eq!(st.pending(&all), [message(5)]);
+            assert!(st.has_bundle(&all) && !st.has_bundle(&few));
+            assert_eq!(st.one_time_count(&all), one_time);
+            assert_eq!(st.one_time_count(&few), one_time);
+        }
+
+        // it stays here if it cannot be copied
+        old.store.lock().enqueue(all, message(6)).unwrap();
+        assert!(!copy_mailboxes(old, &View::default(), &nobody).await);
+        assert_eq!(old.store.lock().pending(&all), [message(6)]);
+    }
 
     #[test]
     fn a_queue_is_copied_in_parts() {
