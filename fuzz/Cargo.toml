@@ -80,3 +80,9 @@ name = "engine"
 path = "targets/engine.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "proxy"
+path = "targets/proxy.rs"
+test = false
+doc = false

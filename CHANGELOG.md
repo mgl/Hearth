@@ -121,6 +121,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`CONNECT`, with basic authentication; `NO_PROXY` and the system's
   exceptions are honoured). The proxy also resolves the relay's name when the
   network cannot. The deployment guide shows a relay on port 443.
+- Desktop: the TLS/TCP fallback goes through the proxy chosen by the script
+  (PAC) of the system settings, on Windows, macOS and Linux desktops, and
+  signs in to proxies that ask for NTLM: with the password in `HTTPS_PROXY`,
+  or as the Windows user (NTLM or Kerberos). A password is never sent in
+  clear to a proxy that takes NTLM.
 - Browser: on a network that blocks UDP, the page falls back to a WebSocket
   on the relay's TCP port, which carries the records of the desktop TCP
   fallback. It needs a relay with a CA certificate (`--web-cert`).
