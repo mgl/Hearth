@@ -184,12 +184,9 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::bench::Bench;
-    use super::super::tests::PEER;
+    use super::super::bench::{Bench, DIRECT, PEER};
     use super::*;
     use crate::content::{FileRef, Message};
-
-    const DIRECT: ConvId = ConvId::Direct(PEER);
 
     impl Bench {
         fn alerts(&mut self) -> Vec<(String, String)> {
@@ -216,7 +213,7 @@ mod tests {
         }
 
         fn friend(&mut self) {
-            let (id, name) = (PEER, "Ann".into());
+            let (id, name) = (*PEER, "Ann".into());
             self.e.command(Command::AddContact { id, name });
         }
     }
@@ -229,51 +226,51 @@ mod tests {
     async fn messages_close_together_make_one_alert() {
         let mut b = Bench::new("alerts");
         b.friend();
-        b.text(PEER, "one");
+        b.text(*PEER, "one");
         assert_eq!(b.alerts(), [alert("Ann", "one")]);
-        b.text(PEER, "two");
+        b.text(*PEER, "two");
         b.e.alert_more();
         assert_eq!(b.alerts(), [], "too soon");
         b.later();
         assert_eq!(b.alerts(), [alert("Ann", "two")]);
-        b.text(PEER, "three");
-        b.text(PEER, "four");
+        b.text(*PEER, "three");
+        b.text(*PEER, "four");
         b.later();
         assert_eq!(b.alerts(), [alert("Ann", "2 new messages")]);
         b.later();
         assert_eq!(b.alerts(), []);
 
         // rarer and rarer while nobody reads them
-        let gap = |b: &Bench| b.e.told[&Some(DIRECT)].gap;
+        let gap = |b: &Bench| b.e.told[&Some(*DIRECT)].gap;
         assert_eq!(gap(&b), 4 * ALERT_GAP);
         for _ in 0..5 {
             b.later();
-            b.text(PEER, "more");
+            b.text(*PEER, "more");
         }
         assert_eq!(b.alerts().len(), 5);
         assert_eq!(gap(&b), ALERT_GAP_MAX);
-        b.e.told.get_mut(&Some(DIRECT)).unwrap().at -= 2 * ALERT_GAP_MAX;
-        b.text(PEER, "after a calm");
+        b.e.told.get_mut(&Some(*DIRECT)).unwrap().at -= 2 * ALERT_GAP_MAX;
+        b.text(*PEER, "after a calm");
         assert_eq!(gap(&b), ALERT_GAP);
-        b.e.command(Command::MarkRead(DIRECT));
-        b.text(PEER, "after reading");
+        b.e.command(Command::MarkRead(*DIRECT));
+        b.text(*PEER, "after reading");
         assert_eq!(gap(&b), ALERT_GAP);
         assert_eq!(b.alerts().len(), 2);
 
         // read, muted or removed meanwhile
         for stop in [
-            Command::MarkRead(DIRECT),
+            Command::MarkRead(*DIRECT),
             Command::MuteConv {
-                conv: DIRECT,
+                conv: *DIRECT,
                 muted: true,
             },
-            Command::RemoveContact(PEER),
+            Command::RemoveContact(*PEER),
         ] {
             b.friend();
-            let (conv, muted) = (DIRECT, false);
+            let (conv, muted) = (*DIRECT, false);
             b.e.command(Command::MuteConv { conv, muted });
-            b.text(PEER, "one");
-            b.text(PEER, "two");
+            b.text(*PEER, "one");
+            b.text(*PEER, "two");
             assert_eq!(b.alerts().len(), 1);
             b.e.command(stop);
             b.later();
@@ -311,7 +308,7 @@ mod tests {
                     file: file.clone(),
                     ..Message::text(random(), 0, body.into())
                 };
-                b.e.incoming(DIRECT, None, PEER, 0, m);
+                b.e.incoming(*DIRECT, None, *PEER, 0, m);
                 let shown = if preview { shown } else { "New message" };
                 assert_eq!(b.alerts(), [alert("Ann", shown)]);
             }
@@ -323,25 +320,25 @@ mod tests {
         let mut b = Bench::new("muted");
         b.friend();
         let mute = |muted| Command::MuteConv {
-            conv: DIRECT,
+            conv: *DIRECT,
             muted,
         };
         b.e.command(mute(true));
-        b.text(PEER, "one");
+        b.text(*PEER, "one");
         assert_eq!(b.alerts(), []);
-        assert_eq!(b.e.st.contacts[&PEER].unread, 1, "still counted");
+        assert_eq!(b.e.st.contacts[&*PEER].unread, 1, "still counted");
         b.e.command(mute(false));
-        b.text(PEER, "two");
+        b.text(*PEER, "two");
         assert_eq!(b.alerts().len(), 1);
 
-        b.text(PEER, "three");
+        b.text(*PEER, "three");
         let quiet = AlertSettings {
             do_not_disturb: true,
             preview: true,
         };
         b.e.command(Command::SetAlerts(quiet));
         assert!(b.e.told.is_empty(), "nor of what waited");
-        b.text(PEER, "four");
+        b.text(*PEER, "four");
         assert_eq!(b.alerts(), []);
         assert_eq!(b.e.snapshot().alerts, quiet);
     }
@@ -354,18 +351,18 @@ mod tests {
         let state = GroupState {
             id: random(),
             name: "Club".into(),
-            admin: PEER,
-            members: vec![PEER, me],
+            admin: *PEER,
+            members: vec![*PEER, me],
             channels: vec!["general".into()],
             secret: random(),
             lifetime: None,
             version: 1,
         };
         let g = state.id;
-        b.e.direct(PEER, 0, DirectContent::GroupState(state));
+        b.e.direct(*PEER, 0, DirectContent::GroupState(state));
         assert_eq!(b.alerts(), [], "a contact's group is no request");
         let mut key = OwnSenderKey::generate();
-        b.e.direct(PEER, 0, DirectContent::SenderKey(key.distribution(g)));
+        b.e.direct(*PEER, 0, DirectContent::SenderKey(key.distribution(g)));
         b.e.st.display_name = "Zoe".into();
         for (muted, body) in [(false, "hello"), (true, "hello"), (true, "hi @zoe")] {
             let conv = ConvId::Group(g);
@@ -375,7 +372,7 @@ mod tests {
                 channel: "general".into(),
                 message: Message::text(random(), 0, body.into()),
             };
-            let m = key.encrypt(g, PEER, &encode(&text).unwrap());
+            let m = key.encrypt(g, *PEER, &encode(&text).unwrap());
             b.e.group_message(m, 0);
             let told = (!muted || body != "hello").then(|| alert("Ann · Club", body));
             assert_eq!(b.alerts(), Vec::from_iter(told));
@@ -385,9 +382,9 @@ mod tests {
     #[tokio::test]
     async fn strangers_share_one_alert_and_choose_none_of_its_text() {
         let mut b = Bench::new("stranger-alerts");
-        b.text(PEER, "buy this");
+        b.text(*PEER, "buy this");
         assert_eq!(b.alerts(), [alert(&short(&PEER), "Wants to talk to you.")]);
-        b.text(PEER, "and that");
+        b.text(*PEER, "and that");
         b.later();
         assert_eq!(b.alerts(), [], "once");
 
@@ -418,16 +415,16 @@ mod tests {
         let call = random();
         let invite = |b: &mut Bench| {
             let c = DirectContent::CallInvite { call };
-            b.e.direct(PEER, now_millis(), c);
+            b.e.direct(*PEER, now_millis(), c);
         };
         // there are no sound devices here
         invite(&mut b);
         assert_eq!(b.e.notes.ring, Ring::Failed);
-        b.e.direct(PEER, 0, DirectContent::CallCancel { call });
+        b.e.direct(*PEER, 0, DirectContent::CallCancel { call });
         b.e.ring();
         assert_eq!(b.e.notes.ring, Ring::Off);
 
-        b.e.notes.recording = Some((DIRECT, None));
+        b.e.notes.recording = Some((*DIRECT, None));
         invite(&mut b);
         assert_eq!(b.e.notes.ring, Ring::Off, "it would be recorded");
         b.e.notes.recording = None;
