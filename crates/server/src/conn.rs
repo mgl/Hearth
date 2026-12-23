@@ -393,8 +393,9 @@ where
     if let Some(r) = room.lock().take() {
         front::leave(&shared, &r, conn_id);
     }
-    if let Some(session) = &session {
-        front::sign_out(&shared, session);
+    // with its share of `tx`, which the writer waits to see gone
+    if let Some(session) = session {
+        front::sign_out(&shared, &session);
     }
     metrics.connections.add(-1, &transport);
     drop(tx);
