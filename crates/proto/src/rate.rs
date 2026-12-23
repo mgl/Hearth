@@ -458,7 +458,7 @@ mod tests {
     fn video_starts_once_voice_has_its_share_then_climbs() {
         let mut sim = Sim::new();
         sim.rc.set_video(true);
-        while sim.tick(40) < MAX_WIRE {}
+        assert!((0..200).any(|_| sim.tick(40) >= MAX_WIRE));
         // the start of the video, at once
         assert!((MAX_WIRE + START_VIDEO..=MAX_CALL / 10).contains(&sim.tick(40)));
         sim.run(15.0, 40);
@@ -492,11 +492,62 @@ mod tests {
         let mut secs = 0.0;
         while sim.tick(40) < below {
             secs += TICK.as_secs_f32();
+            assert!(secs < 60.0);
         }
         assert!((4.0..9.0).contains(&secs), "{secs}");
         let b = sim.rc.budget();
         sim.run(1.0, 40);
         assert!(sim.rc.budget() - b < b / 15);
+    }
+
+    /// In a video that has just started, with this budget.
+    fn in_a_video(budget: u32, ceiling: Option<u32>) -> Sim {
+        let mut sim = Sim::new();
+        sim.rc.set_video(true);
+        sim.tick(40);
+        assert!(sim.rc.video_since.is_some());
+        (sim.rc.budget, sim.rc.ceiling) = (budget, ceiling);
+        sim
+    }
+
+    #[test]
+    fn what_a_queue_takes_from_a_video() {
+        let severe = 40 + QUEUE_SEVERE_MS + 1;
+        // in steps only if voice alone does not explain the queue
+        let mut sim = in_a_video(2 * MAX_WIRE, None);
+        assert_eq!(sim.tick(severe), SEVERE_WIRE);
+        assert_eq!(sim.rc.ceiling, Some(2 * MAX_WIRE));
+        let mut sim = in_a_video(2 * MAX_WIRE + 3, None);
+        assert_eq!(sim.tick(severe), (2 * MAX_WIRE + 3) / 3);
+        // what is too much for voice says nothing of videos
+        let mut sim = in_a_video(MAX_WIRE, None);
+        sim.tick(severe);
+        assert_eq!(sim.rc.ceiling, None);
+        // the least a video needs is left, or not
+        let least = MAX_WIRE + MIN_VIDEO;
+        let mut sim = in_a_video(3 * least, None);
+        assert_eq!(sim.tick(severe), least);
+        assert!(sim.rc.video_since.is_some() && sim.rc.video_not_before.is_none());
+        let mut sim = in_a_video(3 * least - 1, None);
+        assert_eq!(sim.tick(severe), least - 1);
+        assert!(sim.rc.video_since.is_none() && sim.rc.video_not_before.is_some());
+    }
+
+    #[test]
+    fn what_was_too_much_is_remembered_for_a_while() {
+        let step = |budget: u32| {
+            let mut sim = in_a_video(budget, Some(500_000));
+            (sim.tick(40) - budget, sim.rc.ceiling)
+        };
+        let of = |per_second: u32| (per_second as f32 * TICK.as_secs_f32()) as u32;
+        assert_eq!(step(399_999), (of(399_999 / 4), Some(500_000)));
+        assert_eq!(step(400_000), (of(400_000 / 20), Some(500_000)));
+        assert_eq!(step(600_000), (of(600_000 / 20), Some(500_000)));
+        assert_eq!(step(600_001).1, None, "it is no limit any more");
+        // until the video ends
+        let mut sim = in_a_video(400_000, Some(500_000));
+        sim.rc.set_video(false);
+        assert!(sim.rc.ceiling.is_none() && sim.rc.video_since.is_none());
     }
 
     #[test]

@@ -359,6 +359,28 @@ mod tests {
     }
 
     #[test]
+    fn the_replay_window_remembers_exactly_what_came() {
+        let mut w = ReplayWindow::new(128);
+        let mut seen = std::collections::HashSet::new();
+        let (mut top, mut noise) = (0u64, 1u32);
+        for _ in 0..5_000 {
+            noise ^= noise << 13;
+            noise ^= noise >> 17;
+            noise ^= noise << 5;
+            // up to 140 behind the last one, or a little ahead of it
+            let c = (top + u64::from(noise % 150)).saturating_sub(140);
+            let new = top.saturating_sub(c) < 128 && !seen.contains(&c);
+            assert_eq!(w.check(c), new, "{c}, the last one being {top}");
+            if new {
+                w.mark(c);
+                seen.insert(c);
+                top = top.max(c);
+            }
+        }
+        assert!(top > 1000, "{top}");
+    }
+
+    #[test]
     fn replay_window_edges() {
         let mut w = ReplayWindow::new(128);
         w.mark(200);

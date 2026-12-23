@@ -125,10 +125,11 @@ impl Encoder {
 
     /// Change the bit rate, from the next frame on.
     pub fn set_rate(&mut self, bps: u32) {
-        if self.cfg.rc_target_bitrate == bps / 1000 {
+        let kbps = bps / 1000;
+        if self.cfg.rc_target_bitrate == kbps {
             return;
         }
-        self.cfg.rc_target_bitrate = bps / 1000;
+        self.cfg.rc_target_bitrate = kbps;
         // SAFETY: both were initialized by `new`. Refused, it changes nothing.
         unsafe { aom::aom_codec_enc_config_set(&mut *self.ctx, &self.cfg) };
     }
@@ -245,30 +246,24 @@ impl Decoder {
     }
 
     fn send(&mut self, data: &mut Dav1dData, show: &mut impl FnMut(Planes)) -> Result<(), String> {
-        while data.sz > 0 {
-            let to = NonNull::from(&mut *data);
-            // SAFETY: the context is open, and `data` was made by rav1d,
-            // which takes what it reads of it.
-            let r = self.call(|ctx| unsafe { dav1d::dav1d_send_data(Some(ctx), Some(to)).0 });
-            if r.is_err() {
-                // it panicked with the frame in its hands, and released it
-                // on the way out: what `data` says of it is void
-                // SAFETY: valid to write to, and nothing is dropped.
-                unsafe { to.write(Dav1dData::default()) };
-            }
-            let r = r?;
-            if r < 0 && r != -EAGAIN {
-                return Err(format!("AV1 decoder: error {r}"));
-            }
-            if self.pictures(show)? == 0 && r == -EAGAIN {
-                return Err("AV1 decoder: stuck".into());
-            }
+        let to = NonNull::from(&mut *data);
+        // SAFETY: the context is open, and `data` was made by rav1d, which
+        // takes it whole: `pictures` left nothing before it.
+        let r = self.call(|ctx| unsafe { dav1d::dav1d_send_data(Some(ctx), Some(to)).0 });
+        if r.is_err() {
+            // it panicked with the frame in its hands, and released it
+            // on the way out: what `data` says of it is void
+            // SAFETY: valid to write to, and nothing is dropped.
+            unsafe { to.write(Dav1dData::default()) };
         }
-        Ok(())
+        let r = r?;
+        if r < 0 {
+            return Err(format!("AV1 decoder: error {r}"));
+        }
+        self.pictures(show)
     }
 
-    fn pictures(&mut self, show: &mut impl FnMut(Planes)) -> Result<usize, String> {
-        let mut n = 0;
+    fn pictures(&mut self, show: &mut impl FnMut(Planes)) -> Result<(), String> {
         loop {
             let mut pic = Dav1dPicture::default();
             let to = NonNull::from(&mut pic);
@@ -286,10 +281,9 @@ impl Decoder {
             }
             match shown {
                 Some(shown) => shown.ok_or("AV1 decoder: only 8 bit 4:2:0 is expected")?,
-                None if r == -EAGAIN => return Ok(n),
+                None if r == -EAGAIN => return Ok(()),
                 None => return Err(format!("AV1 decoder: picture: error {r}")),
             }
-            n += 1;
         }
     }
 
@@ -432,6 +426,7 @@ mod tests {
                 assert_eq!(shown, 1, "each frame at once");
             }
             assert_eq!(keys, [0, 6]);
+            assert_eq!(enc.at, 12, "each frame at its own time");
         }
     }
 
@@ -538,10 +533,15 @@ mod tests {
             dec.decode(f, |_| n += 1).unwrap();
         }
         assert_eq!(n, 3);
+        let mut more = frames[3].clone();
+        more.extend([0xFF; 100]);
+        let r = dec.decode(&more, |_| n += 1);
+        assert!(r.is_err(), "garbage after a picture");
+        assert_eq!(n, 4);
         let mut torn = frames[0].clone();
         torn.truncate(torn.len() / 2);
         let _ = dec.decode(&torn, |_| ());
         dec.decode(&frames[3], |_| n += 1).unwrap();
-        assert_eq!(n, 4);
+        assert_eq!(n, 5);
     }
 }

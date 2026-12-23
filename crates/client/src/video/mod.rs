@@ -62,6 +62,11 @@ const PAYLOAD_PCT: u32 = 88;
 /// forgotten.
 const UNANNOUNCED: Duration = Duration::from_secs(2);
 
+/// Whether `now` is less than `d` after `t`.
+fn within(d: Duration, t: Instant, now: Instant) -> bool {
+    now.duration_since(t) < d
+}
+
 /// Something to show.
 #[derive(Debug, Clone)]
 #[cfg_attr(not(native_video), allow(dead_code))]
@@ -318,18 +323,20 @@ impl Video {
         let bps = self.ours(s).bps.load(Ordering::Relaxed);
         // no more than an eighth of a second of video ahead of it
         let waiting = self.waiting() as u64;
-        (bps > 0 && waiting * 8 * 8 < bps as u64).then_some(bps)
+        (waiting * 8 * 8 < bps as u64).then_some(bps)
     }
 
     /// Whether the next frame of `s` must be a key frame. Taken once.
     pub fn take_key_wanted(&self, s: Source) -> bool {
         let o = self.ours(s);
         let mut last = o.last_key.lock();
-        if last.is_some_and(|t| t.elapsed() < KEY_EVERY) || !o.key_wanted.load(Ordering::Relaxed) {
+        let now = Instant::now();
+        if last.is_some_and(|t| within(KEY_EVERY, t, now)) || !o.key_wanted.load(Ordering::Relaxed)
+        {
             return false;
         }
         o.key_wanted.store(false, Ordering::Relaxed);
-        *last = Some(Instant::now());
+        *last = Some(now);
         true
     }
 
@@ -369,7 +376,7 @@ impl Video {
             return; // nothing, or too much
         }
         self.ours(source).next.store(number + 1, Ordering::Relaxed);
-        out.sent.retain(|_, k| now.duration_since(k.since) < KEEP);
+        out.sent.retain(|_, k| within(KEEP, k.since, now));
         out.sent
             .insert((source, number), Kept { since: now, pieces });
     }
@@ -394,7 +401,7 @@ impl Video {
                 continue;
             };
             // still in the queue, or just gone
-            if left.is_none_or(|t| now.duration_since(t) < RESEND_EVERY) {
+            if left.is_none_or(|t| within(RESEND_EVERY, t, now)) {
                 continue;
             }
             *left = None;
@@ -486,8 +493,8 @@ impl Video {
                     changed |= !v.showing;
                     v.showing = true;
                     // one before its first frame: none yet
-                    if last > 0 {
-                        v.frames.expect(last - 1, now);
+                    if let Some(last) = last.checked_sub(1) {
+                        v.frames.expect(last, now);
                     }
                 }
                 None => changed |= i.videos.remove(&at).is_some_and(|v| v.showing),
@@ -585,9 +592,9 @@ impl Video {
             let heard = &i.heard;
             i.videos.retain(|(id, _), v| {
                 let gone = match v.showing {
-                    true => (heard.get(id)).is_none_or(|t| now.duration_since(*t) > SILENT),
+                    true => (heard.get(id)).is_none_or(|t| !within(SILENT, *t, now)),
                     // a packet that came after the last one of its video
-                    false => now.duration_since(v.heard) > UNANNOUNCED,
+                    false => !within(UNANNOUNCED, v.heard, now),
                 };
                 changed |= gone && v.showing;
                 !gone
@@ -612,7 +619,7 @@ impl Video {
                 let lacking = v.frames.lacking();
                 let since = v.lacking.filter(|_| lacking);
                 v.lacking = lacking.then(|| since.unwrap_or(now));
-                let stalled = v.lacking.is_some_and(|t| now.duration_since(t) > STALLED);
+                let stalled = v.lacking.is_some_and(|t| !within(STALLED, t, now));
                 changed |= stalled != v.stalled;
                 v.stalled = stalled;
             }
@@ -805,6 +812,69 @@ mod tests {
     const SCREEN: Source = Source::Screen;
 
     #[test]
+    fn a_burst_is_bounded_and_nothing_leaves_without_a_rate() {
+        let (mut a, _) = pair();
+        a.video().show(CAMERA, true);
+        a.frame(CAMERA, true, 60_000);
+        let all = a.video().waiting();
+        assert!(videos(&a.tick(5000)).is_empty(), "no budget");
+        a.video().set_budget(MAX_WIRE + MAX_VIDEO);
+        let len = |sent: &[Bytes]| sent.iter().map(|p| p.len()).sum::<usize>();
+        // 20 ms at 4 Mb/s and a half, and the packet it ends with
+        let sent = len(&videos(&a.tick(5000)));
+        assert!((14_000..17_000).contains(&sent), "{sent}");
+        assert_eq!(a.video().waiting(), all - sent);
+    }
+
+    #[test]
+    fn a_moment_is_within_a_time_until_it_is_over() {
+        let (t, ms) = (Instant::now(), Duration::from_millis);
+        assert!(within(ms(2), t, t) && within(ms(2), t, t + ms(1)));
+        assert!(!within(ms(2), t, t + ms(2)) && !within(ms(2), t, t + ms(3)));
+    }
+
+    #[test]
+    fn a_video_that_stops_leaves_the_other_alone() {
+        let (a, _) = pair();
+        for s in Source::ALL {
+            a.video().show(s, true);
+        }
+        a.frame(CAMERA, true, 3000);
+        let camera = a.video().waiting();
+        a.frame(SCREEN, true, 5000);
+        let both = a.video().waiting();
+        assert!(camera > 3000 && both > camera + 5000);
+        a.video().show(CAMERA, false);
+        assert_eq!(a.video().waiting(), both - camera);
+        let out = a.video().out.lock();
+        let left: usize = out.queue.iter().map(|q| q.packet.len()).sum();
+        assert_eq!(left, both - camera);
+        assert!(out.sent.keys().eq(&[(SCREEN, 0)]));
+    }
+
+    #[test]
+    fn a_video_with_room_again_starts_with_a_key_frame() {
+        let v = Video::default();
+        v.reset();
+        v.show(CAMERA, true);
+        let wanted = |budget: u32| {
+            v.camera.key_wanted.store(false, Ordering::Relaxed);
+            v.set_budget(budget);
+            v.camera.key_wanted.load(Ordering::Relaxed)
+        };
+        assert!(!wanted(0), "still no room");
+        assert!(wanted(MAX_WIRE + MIN_VIDEO));
+        assert!(!wanted(MAX_WIRE + 2 * MIN_VIDEO), "it had some");
+        assert!(!wanted(0));
+        assert!(wanted(MAX_WIRE + MIN_VIDEO));
+        #[cfg(native_video)]
+        {
+            assert!(v.key_wanted(CAMERA) && !v.key_wanted(SCREEN));
+            assert!(v.take_key_wanted(CAMERA) && !v.key_wanted(CAMERA));
+        }
+    }
+
+    #[test]
     fn a_screen_has_most_of_what_voice_leaves() {
         let v = Video::default();
         v.reset();
@@ -942,8 +1012,17 @@ mod tests {
         (a.video()).on_packet(b.id, MediaKind::Control, other.write());
         a.video().camera.last_key.lock().take();
         assert!(!wanted(&a));
+        let other = Control::Again {
+            of: b.id,
+            source: CAMERA,
+            frame: 0,
+            pieces: Vec::new(),
+        };
+        (a.video()).on_packet(b.id, MediaKind::Control, other.write());
+        assert_eq!(a.video().waiting(), 0);
+        assert!(!wanted(&a));
         // pieces that are no longer there: a key frame instead
-        for (frame, key) in [(99, false), (3, false), (2, true)] {
+        for (frame, key) in [(99, false), (4, false), (3, false), (2, true)] {
             (a.video().out.lock().sent).retain(|(_, n), _| *n == 3);
             a.video().resend(CAMERA, frame, &[]);
             assert_eq!(wanted(&a), key, "frame {frame}");

@@ -242,6 +242,77 @@ mod tests {
     }
 
     #[test]
+    fn chroma_follows_the_picture() {
+        // 8 × 4: grey, then red at the bottom right
+        let (w, h) = (8, 4);
+        let ys = [81u8; 32];
+        let (mut nv12, mut i420) = (ys.to_vec(), ys.to_vec());
+        let mut planes = [[128u8; 8]; 2];
+        for (plane, c) in planes.iter_mut().zip([90, 240]) {
+            plane[7] = c;
+        }
+        for i in 0..8 {
+            nv12.extend([planes[0][i], planes[1][i]]);
+        }
+        i420.extend(planes.concat());
+        let mut yuyv = Vec::new();
+        for y in 0..h {
+            for x in 0..w / 2 {
+                let i = y / 2 * 4 + x;
+                yuyv.extend([81, planes[0][i], 81, planes[1][i]]);
+            }
+        }
+        for (layout, data, stride) in [
+            (Layout::Nv12, nv12, w),
+            (Layout::I420, i420, w),
+            (Layout::Yuyv, yuyv, 2 * w),
+        ] {
+            let raw = Raw {
+                layout,
+                data: &data,
+                width: w as u32,
+                height: h as u32,
+                stride,
+            };
+            let mut buf = Vec::new();
+            let px = raw.pixels(&mut buf).unwrap().data.as_chunks::<4>().0;
+            let red = |p: &[u8; 4]| p[0] > 250 && p[1] < 5 && p[2] < 5;
+            for (i, p) in px.iter().enumerate() {
+                let corner = i % w >= 6 && i / w >= 2;
+                assert_eq!(red(p), corner, "{layout:?} {i}: {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_jpeg_has_its_own_size() {
+        // 16 × 8, red on the left and blue on the right
+        let raw = Raw {
+            layout: Layout::Jpeg,
+            data: include_bytes!("red-blue.jpg"),
+            width: 1,
+            height: 1,
+            stride: 0,
+        };
+        let mut buf = Vec::new();
+        let px = raw.pixels(&mut buf).unwrap();
+        assert_eq!((px.width, px.height, px.stride), (16, 8, 64));
+        for (at, want) in [(0, [255, 0, 0]), (127, [0, 0, 255])] {
+            let got = &px.data[at * 4..][..3];
+            assert!(
+                got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 4),
+                "{got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn colors_are_rounded() {
+        // 4.66
+        assert_eq!(rgba(20, 128, 128), [5, 5, 5, 255]);
+    }
+
+    #[test]
     fn odd_sizes_and_nonsense() {
         let raw = |layout, data, width, height, stride| Raw {
             layout,
@@ -276,6 +347,18 @@ mod tests {
             ] {
                 assert!(raw(layout, &grey, w, h, stride).pixels(&mut buf).is_none());
             }
+        }
+        // the largest, and one more
+        let max = 1 << 14;
+        let row = vec![0; (max + 1) * 3];
+        for (w, h, ok) in [
+            (max, 1, true),
+            (1, max, true),
+            (max + 1, 1, false),
+            (1, max + 1, false),
+        ] {
+            let raw = raw(Layout::Rgb, &row, w as u32, h as u32, w * 3);
+            assert_eq!(raw.pixels(&mut buf).is_some(), ok, "{w} x {h}");
         }
         assert!(raw(Layout::Jpeg, &grey, 4, 4, 0).pixels(&mut buf).is_none());
     }

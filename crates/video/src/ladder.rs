@@ -168,7 +168,9 @@ mod tests {
                 .count()
         };
         assert_eq!(run(&mut l, 23_000), 0);
-        assert_eq!(run(&mut l, 24_000), 1);
+        // exactly 70 % is too much
+        assert!((1..TIMED).all(|_| !l.encoded(Duration::from_millis(23))));
+        assert!(l.encoded(Duration::from_millis(33)));
         assert_eq!(l.format().height, 540);
         assert!(!l.rate(4_000_000, t));
         assert!(!l.rate(4_000_000, t + Duration::from_secs(60)));

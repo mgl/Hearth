@@ -80,7 +80,7 @@ fn weights(from: usize, to: usize) -> Vec<(usize, Vec<u32>)> {
             // in units of 1/to of an input pixel
             let (start, end) = (i * from, (i + 1) * from);
             let first = start / to;
-            let last = end.div_ceil(to).max(first + 1);
+            let last = end.div_ceil(to);
             let mut w: Vec<u32> = (first..last)
                 .map(|p| {
                     let covered = ((p + 1) * to).min(end) - (p * to).max(start);
@@ -331,6 +331,8 @@ mod tests {
             ([0, 0, 255], [32, 240, 118]),
             ([255, 255, 255], [235, 128, 128]),
             ([0, 0, 0], [16, 128, 128]),
+            // 34.3, 117.9 and 171.9: rounded
+            ([100, 0, 0], [34, 118, 172]),
         ] {
             let [r, g, b] = rgb;
             for (px, order) in [([r, g, b, 9], Order::Rgba), ([b, g, r, 9], Order::Bgra)] {
@@ -403,7 +405,8 @@ mod tests {
             .collect();
         let i = i420(&data, 8, 4, Order::Rgba, (4, 2));
         assert_eq!((i.width, i.height), (4, 2));
-        assert!(i.y.iter().all(|y| (125..=126).contains(y)), "{:?}", i.y);
+        // 127.5, rounded up before it becomes a luma
+        assert!(i.y.iter().all(|y| *y == 126), "{:?}", i.y);
         // a plain color stays what it is, whatever the ratio
         for to in [(100, 56), (98, 54), (34, 2), (2, 2)] {
             let i = i420(&solid(101, 57, [255; 4]), 101, 57, Order::Rgba, to);

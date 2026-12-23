@@ -38,6 +38,17 @@ exclude_globs = [
     "crates/client/src/net/proxy/sspi.rs",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
+    # cameras and screens: PipeWire and the desktop portal, which CI has none
+    # of, and Windows and macOS (what they share is tested: raw.rs, slot.rs)
+    "crates/video/src/capture/camera.rs",
+    "crates/video/src/capture/linux.rs",
+    "crates/video/src/capture/macos.rs",
+    "crates/video/src/capture/mod.rs",
+    "crates/video/src/capture/none.rs",
+    "crates/video/src/capture/windows.rs",
+    # video in the browser, and the build without video
+    "crates/client/src/video/web.rs",
+    "crates/client/src/video/disabled.rs",
     # the relay's entry point: arguments, logging, signals (what it
     # computes lives in the library: config, Otel::init)
     "crates/server/src/main.rs",
@@ -92,6 +103,12 @@ exclude_re = [
     "replace \\| with \\^ in MediaShared::",
     # equivalent: each setting has its own bit
     "replace \\| with \\^ in VoiceSettings::to_bits",
+    # equivalent: just past the window is the bit of the last packet, set
+    "replace < with <= in ReplayWindow::check",
+    # equivalent: no source has the bit of a key frame
+    "replace \\| with \\^ in Piece::write",
+    # equivalent: a rate that fits this step is not enough for the next
+    "replace < with <= in Ladder::rate",
     # equivalent: the request counter never reaches the top bit it sets
     "replace \\| with \\^ in next_req",
     # equivalent: no two clock readings are exactly an interval apart

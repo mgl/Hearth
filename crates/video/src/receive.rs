@@ -19,7 +19,7 @@ const REFRESH_EVERY: Duration = Duration::from_millis(400);
 const GIVE_UP: Duration = Duration::from_millis(900);
 /// Frames, and bytes, waiting for an earlier one.
 const MAX_FRAMES: u32 = 90;
-const MAX_BYTES: usize = 4 * 1024 * 1024;
+const MAX_BYTES: usize = 4 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
@@ -129,7 +129,7 @@ impl Receiver {
         let last = self.frames.last_key_value().map(|(f, _)| *f);
         // the frames between the last known one and this one are missing
         let first = last.map_or(from, |l| l.saturating_add(1).max(from));
-        if frame - from >= MAX_FRAMES || frame.saturating_sub(first) >= MAX_FRAMES {
+        if frame - from >= MAX_FRAMES {
             self.start_over();
             self.floor = frame;
             self.frames.insert(frame, Partial::new(now));
@@ -141,13 +141,11 @@ impl Receiver {
         self.frames
             .entry(frame)
             .or_insert_with(|| Partial::new(now));
-        while self.frames.len() > MAX_FRAMES as usize {
-            self.drop_first();
-        }
-    }
-
-    fn drop_first(&mut self) {
-        if let Some((n, f)) = self.frames.pop_first() {
+        // one more than allowed at most: only while waiting for a key frame,
+        // which adds them one by one
+        if self.frames.len() > MAX_FRAMES as usize
+            && let Some((n, f)) = self.frames.pop_first()
+        {
             self.forget(&f);
             self.floor = self.floor.max(n.saturating_add(1));
         }
@@ -194,12 +192,9 @@ impl Receiver {
         if !self.frames.get(&number)?.complete() {
             return None;
         }
-        while self
-            .frames
-            .first_key_value()
-            .is_some_and(|(n, _)| *n < number)
-        {
-            self.drop_first();
+        let later = self.frames.split_off(&number);
+        for f in std::mem::replace(&mut self.frames, later).values() {
+            self.forget(f);
         }
         let (_, f) = self.frames.pop_first()?;
         self.forget(&f);
@@ -218,13 +213,14 @@ impl Receiver {
     /// What to ask for now. `rtt` is the time an answer takes, about.
     pub fn ask(&mut self, now: Instant, rtt: Duration) -> Vec<Ask> {
         let since = |t: Instant| now.saturating_duration_since(t);
+        let every = ASK_EVERY.max(rtt * 5 / 4);
         if let Some(n) = self.next {
             if !self
                 .frames
                 .get(&n)
                 .is_some_and(|f| since(f.since) > GIVE_UP)
             {
-                return self.ask_missing(now, ASK_EVERY.max(rtt * 5 / 4));
+                return self.ask_missing(now, every);
             }
             self.start_over();
         } else if self.frames.is_empty() && self.floor == 0 {
@@ -236,7 +232,7 @@ impl Receiver {
             .values()
             .any(|f| f.is_key() && since(f.since) < GIVE_UP);
         if coming {
-            return self.ask_missing(now, ASK_EVERY.max(rtt * 5 / 4));
+            return self.ask_missing(now, every);
         }
         if self
             .refresh_asked
@@ -377,6 +373,38 @@ mod tests {
     }
 
     #[test]
+    fn the_last_frame_may_still_be_coming() {
+        let mut b = Bench::started();
+        let (f1, f2) = (frame(1, false, 4), frame(2, false, 4));
+        b.push(&f1[..1]);
+        assert!(b.after(10).is_empty());
+        b.push(&f1[1..2]);
+        assert!(b.after(10).is_empty(), "a piece came 10 ms ago");
+        b.push(&f2[..1]);
+        // no longer the last: nothing of it should come after
+        assert_eq!(b.after(0), [again(1, &[2, 3])]);
+        assert!(b.after(10).is_empty());
+        b.push(&f2[1..2]);
+        assert!(b.after(14).is_empty());
+        assert_eq!(b.after(1), [again(2, &[2, 3])]);
+    }
+
+    #[test]
+    fn whether_the_next_frame_is_late() {
+        let mut b = Bench::new();
+        assert!(!b.r.lacking(), "no video at all");
+        b.push(&frame(5, false, 1));
+        assert!(b.r.lacking(), "it needs a key frame");
+        b.push(&frame(6, true, 1));
+        assert_eq!(b.taken(), [6]);
+        assert!(!b.r.lacking());
+        b.r.expect(7, b.now);
+        assert!(b.r.lacking());
+        b.r.start_over();
+        assert!(b.r.frames.is_empty() && b.r.lacking());
+    }
+
+    #[test]
     fn a_slow_answer_is_waited_for() {
         let mut b = Bench::started();
         b.r.expect(1, b.now);
@@ -401,6 +429,8 @@ mod tests {
         let key = frame(60, true, 3);
         b.push(&key[..2]);
         assert_eq!(b.after(500), [again(60, &[2])]);
+        assert_eq!(b.after(399), [again(60, &[2])]);
+        assert_eq!(b.after(1), [Ask::Refresh], "after 900 ms");
         b.push(&frame(61, false, 1));
         b.push(&key[2..]);
         assert_eq!(b.taken(), [60, 61]);
@@ -438,6 +468,26 @@ mod tests {
         assert_eq!(b.after(0), [Ask::Refresh]);
         b.push(&frame(u32::MAX, false, 1));
         assert_eq!(b.r.frames.len(), 2, "those between are of no use");
+        // as many as allowed, all missing but the last
+        let mut b = Bench::started();
+        b.push(&frame(MAX_FRAMES, false, 1));
+        assert_eq!(b.r.frames.len(), MAX_FRAMES as usize);
+        assert_eq!(b.after(15).len(), MAX_FRAMES as usize - 1);
+        // as many bytes as allowed, then one more
+        let mut b = Bench::started();
+        let mut left = MAX_BYTES;
+        for n in 2.. {
+            let len = left.min(1000 * PIECE);
+            let data = vec![0; len].into();
+            b.push(&split(Source::Camera, false, n, 0, data).collect::<Vec<_>>());
+            left -= len;
+            assert_eq!(b.r.bytes, MAX_BYTES - left);
+            if left == 0 {
+                break;
+            }
+        }
+        b.push(&frame(20, false, 1));
+        assert!(b.r.next.is_none() && b.r.bytes == 0);
         // many large frames that never decode
         let mut b = Bench::started();
         for n in 2..2 + MAX_FRAMES - 1 {

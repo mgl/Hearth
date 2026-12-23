@@ -13,7 +13,8 @@ use hearth_proto::IdentityKey;
 use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET};
 use serde::{Deserialize, Serialize};
 
-const PIECE_HEADER: usize = 1 + 4 + 4 + 2 + 2;
+/// All but the AV1 above.
+const PIECE_HEADER: usize = 13;
 /// Bytes of a frame in each packet but its last.
 pub const PIECE: usize = MAX_MEDIA_PACKET - HEADER_LEN - 16 - PIECE_HEADER;
 /// Most pieces of a frame: about 1 MB, far above what the rates allow.
@@ -187,7 +188,8 @@ mod tests {
             b.resize(13 + len, 0);
             Piece::parse(b.into())
         };
-        assert!(with(0, 0, 1, 1).is_some());
+        assert!(!with(0, 0, 1, 1).unwrap().key);
+        assert!(with(0x80, 0, 1, 1).unwrap().key);
         assert!(with(1, 0, 1, PIECE).is_some());
         assert!(with(2, 0, 1, 1).is_none(), "no such source");
         assert!(with(0, 0, 1, 0).is_none(), "empty");
@@ -197,6 +199,7 @@ mod tests {
             "short, and not the last"
         );
         assert!(with(0, 1, 1, 1).is_none(), "past the end");
+        assert!(with(0, 1, 1, PIECE).is_none(), "past the end");
         assert!(with(0, 0, 0, 1).is_none());
         assert!(with(0, u16::MAX, u16::MAX, 1).is_none());
         assert!(with(0, 0, MAX_PIECES as u16, PIECE).is_some());

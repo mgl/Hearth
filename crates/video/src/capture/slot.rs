@@ -108,7 +108,9 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture::Layout;
     use crate::picture::Order;
+    use std::time::Instant;
 
     #[test]
     fn the_latest_picture_at_the_size_wanted_then_the_end() {
@@ -126,6 +128,7 @@ mod tests {
         };
         assert_eq!((p.width, p.height, p.y[0]), (8, 4, 235));
         slot.give_back(p);
+        assert!(slot.state().spare.is_some(), "written in again");
         assert!(matches!(slot.take(soon), Taken::Nothing), "taken");
         slot.set_max((4, 4));
         put(32, 16, 0);
@@ -136,5 +139,27 @@ mod tests {
         };
         assert_eq!((p.width, p.height, p.y.len()), (4, 2, 8));
         assert!(matches!(slot.take(soon), Taken::Ended(why) if why == "unplugged"));
+    }
+
+    #[test]
+    fn pictures_of_cameras_and_no_wait_once_there_is_something() {
+        let slot = Slot::new((8, 8));
+        let raw = |data| Raw {
+            layout: Layout::Rgb,
+            data,
+            width: 2,
+            height: 2,
+            stride: 6,
+        };
+        assert!(!slot.put_raw(raw(&[255; 11])), "a byte is missing");
+        assert!(slot.put_raw(raw(&[255; 12])));
+        let (start, long) = (Instant::now(), Duration::from_secs(10));
+        let Taken::Picture(p) = slot.take(long) else {
+            panic!("there was one")
+        };
+        assert_eq!((p.width, p.height, &p.y[..]), (2, 2, &[235; 4][..]));
+        slot.end("unplugged");
+        assert!(matches!(slot.take(long), Taken::Ended(_)));
+        assert!(start.elapsed() < long);
     }
 }
