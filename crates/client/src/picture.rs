@@ -83,18 +83,22 @@ pub(crate) mod tests {
 
     #[test]
     fn a_picture_is_the_middle_of_an_image() {
-        // red, but for a blue square in the middle and nothing around it
-        let wide = RgbaImage::from_fn(600, 200, |x, _| match x {
+        // red, but for a blue square in the middle
+        let color = |along| match along {
             200..400 => Rgba([0, 0, 255, 255]),
             _ => Rgba([255, 0, 0, 255]),
-        });
-        let made = make_picture(&encoded(wide, ImageFormat::Png)).unwrap();
-        assert!(is_picture(&made));
-        let made = image::load_from_memory(&made).unwrap().to_rgb8();
-        assert_eq!(made.dimensions(), (PICTURE_SIDE, PICTURE_SIDE));
-        for at in [(2, 2), (64, 64), (125, 125)] {
-            let [r, _, b] = made.get_pixel(at.0, at.1).0;
-            assert!(r < 20 && b > 230, "{at:?}");
+        };
+        let wide = RgbaImage::from_fn(600, 200, |x, _| color(x));
+        let tall = RgbaImage::from_fn(200, 600, |_, y| color(y));
+        for image in [wide, tall] {
+            let made = make_picture(&encoded(image, ImageFormat::Png)).unwrap();
+            assert!(is_picture(&made));
+            let made = image::load_from_memory(&made).unwrap().to_rgb8();
+            assert_eq!(made.dimensions(), (PICTURE_SIDE, PICTURE_SIDE));
+            for at in [(2, 2), (64, 64), (125, 125)] {
+                let [r, _, b] = made.get_pixel(at.0, at.1).0;
+                assert!(r < 20 && b > 230, "{at:?}");
+            }
         }
     }
 

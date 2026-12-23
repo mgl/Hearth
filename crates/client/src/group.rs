@@ -305,6 +305,17 @@ mod tests {
     }
 
     #[test]
+    fn only_the_last_changes_are_made_again() {
+        let mut g = group();
+        for n in 0..=OURS_MAX {
+            assert_eq!(g.ours.len(), n);
+            g.edit(&ANN, name(&n.to_string()));
+        }
+        assert_eq!(g.ours.len(), OURS_MAX);
+        assert_eq!(g.ours[0].1, name("1"), "the oldest is forgotten");
+    }
+
+    #[test]
     fn who_goes_takes_neither_the_secret_nor_the_link() {
         let mut g = group();
         assert!(g.edit(&ANN, GroupEdit::Link(Some([7; 16]))));

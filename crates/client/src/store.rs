@@ -812,11 +812,8 @@ mod tests {
     }
 
     fn join(st: &mut State, name: &str, id: GroupId, secret: [u8; 32]) {
-        let state = GroupState {
-            id,
-            secret,
-            ..GroupState::new(name.into(), [1; 32], vec![[1; 32], [2; 32]])
-        };
+        let mut state = GroupState::new(name.into(), [1; 32], vec![[1; 32], [2; 32]]);
+        (state.id, state.secret) = (id, secret);
         st.groups.insert(id, Group::new(state, [1; 32], true));
     }
 

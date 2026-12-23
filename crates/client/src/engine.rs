@@ -3173,6 +3173,7 @@ mod tests {
         assert!(muted(&b), "muted all the same");
         b.e.command(Command::SetMuted(false));
         b.e.command(Command::Talk(false));
+        assert!(matches!(b.e.talk, Talk::Released(_)));
         b.e.talk_ends();
         assert!(!muted(&b), "the end of the word");
         b.e.talk = Talk::Released(Instant::now().checked_sub(TALK_TAIL).unwrap());

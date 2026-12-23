@@ -80,7 +80,7 @@ impl GroupState {
         let Some(rank) = self.rank(by) else {
             return false;
         };
-        by != id && self.rank(id).is_none_or(|r| r > rank)
+        self.rank(id).is_none_or(|r| r > rank)
     }
 
     /// How many times `id` changed the group.
@@ -424,5 +424,9 @@ mod tests {
         let mut s = state(&[admin(*ANN, 4, true), admin(*BOB, 1, true)]);
         assert!(s.depart(&BOB) && s.admins[1] == admin(*BOB, 2, false));
         assert_eq!(s.active().count(), 1);
+        assert!(
+            !s.set_admin(*EVE, false) && s.admins.len() == 2,
+            "never one"
+        );
     }
 }
