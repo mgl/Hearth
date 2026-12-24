@@ -122,6 +122,9 @@ what a relay held is copied again when it stops: after a few seconds for
 messages, after `cluster.copy_files_after` for files. Two relays that stop at
 the same moment can take messages and files with them.
 
+Put them on a fast network: a call between relays sends each voice and each
+video, up to 4 Mb/s, once to every relay with people in it.
+
 Give all of them the same list and the same secret, and each its own place in
 the list:
 

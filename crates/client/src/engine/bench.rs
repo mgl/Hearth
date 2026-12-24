@@ -35,7 +35,16 @@ impl Bench {
         let (internal, _) = mpsc::unbounded_channel();
         Self {
             e: Engine::new(
-                st, storage, id, net, anon, media, events_tx, internal, false,
+                st,
+                storage,
+                id,
+                net,
+                anon,
+                media,
+                events_tx,
+                internal,
+                false,
+                Arc::default(),
             ),
             out,
             anon_out,

@@ -6,14 +6,15 @@
 //! it gets from them to its own members.
 
 use bytes::Bytes;
-use hearth_proto::rate::{LossMeter, MAX_WIRE, MIN_WIRE};
+use hearth_proto::media::MediaKind;
+use hearth_proto::rate::{LossMeter, MAX_CALL, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE};
 use hearth_proto::{MAX_ROOM_SIZE, MemberId, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 use tokio::sync::mpsc;
 
@@ -41,6 +42,10 @@ pub struct Elsewhere {
     /// The loss on its downlink.
     pub loss_pct: u8,
     pub talking: bool,
+    /// It sends video.
+    pub showing: bool,
+    /// What its downlink can take of each video, b/s; `None`: it gets none.
+    pub video: Option<u32>,
 }
 
 /// The members of a room connected to relay `node`.
@@ -57,7 +62,10 @@ pub struct DownlinkRate {
     /// The connection's packet counters at the last measure.
     counters: Option<(u64, u64)>,
     loss: LossMeter,
+    /// What it can take of each video sent to it; `None`: it gets none.
+    video: Option<u32>,
     cap_sent: u32,
+    video_sent: u32,
     loss_sent: u32,
 }
 
@@ -67,7 +75,9 @@ impl Default for DownlinkRate {
             reported: None,
             counters: None,
             loss: LossMeter::default(),
+            video: Some(MAX_VIDEOS),
             cap_sent: MAX_WIRE,
+            video_sent: MAX_VIDEO,
             loss_sent: 0,
         }
     }
@@ -88,13 +98,31 @@ impl DownlinkRate {
         }
     }
 
+    /// `None` when nothing limits it.
+    fn limit(&self, now: Instant) -> Option<u32> {
+        self.reported
+            .filter(|(bps, at)| *bps != MAX_WIRE && now.duration_since(*at) < BUDGET_TTL)
+            .map(|(bps, _)| bps)
+    }
+
+    /// What is there for voice.
     fn budget(&self, now: Instant) -> u32 {
-        match self.reported {
-            Some((bps, at)) if now.duration_since(at) < BUDGET_TTL => bps,
-            _ => MAX_WIRE,
-        }
+        self.limit(now).map_or(MAX_WIRE, |bps| bps.min(MAX_WIRE))
+    }
+
+    /// What is there for videos, once voice has its share.
+    fn video_budget(&self, now: Instant) -> u32 {
+        self.limit(now)
+            .map_or(MAX_VIDEOS, |bps| bps.saturating_sub(MAX_WIRE))
     }
 }
+
+/// Most video forwarded to one member, whoever sends it, b/s: what many
+/// senders share.
+const MAX_VIDEOS: u32 = 2 * MAX_VIDEO;
+/// A member whose videos stopped gets them again once there is room for this
+/// much of each, more than what stops them: they do not come and go.
+const RESUME_VIDEO: u32 = MIN_VIDEO / 2 * 3;
 
 /// Most audio a member's datagram queue may hold, in time: on a congested
 /// downlink, newer packets are dropped (and rebuilt by the receiver's
@@ -112,8 +140,12 @@ pub struct Pace {
     /// Bytes per second over the last full window.
     rate: AtomicU64,
     pub dropped: AtomicU64,
-    /// When this member last sent media, ms.
+    /// When this member last sent voice, and video, ms.
     talked_ms: AtomicU64,
+    showed_ms: AtomicU64,
+    /// Its downlink has no room for videos: it gets none, and does not hold
+    /// back what the others get.
+    no_video: AtomicBool,
 }
 
 fn now_ms() -> u64 {
@@ -123,8 +155,10 @@ fn now_ms() -> u64 {
 
 impl Pace {
     /// Whether `len` more bytes fit the member's queue budget, with
-    /// `queued` bytes already waiting; `now` in ms.
-    fn admit(&self, queued: usize, len: usize, now: u64) -> bool {
+    /// `queued` bytes already waiting; `now` in ms. Video only gets half of
+    /// the queue, so that there is always room for voice, and little ahead
+    /// of it.
+    fn admit(&self, video: bool, queued: usize, len: usize, now: u64) -> bool {
         let bytes = self.bytes.fetch_add(len as u64, Ordering::Relaxed) + len as u64;
         let start = self.window_start_ms.load(Ordering::Relaxed);
         let elapsed = now.saturating_sub(start);
@@ -142,7 +176,8 @@ impl Pace {
         if (200..1000).contains(&elapsed) {
             rate = rate.max(bytes * 1000 / elapsed);
         }
-        let budget = (rate * QUEUE_MS / 1000).max(MIN_QUEUE) as usize;
+        let share = if video { 2 } else { 1 };
+        let budget = (rate * QUEUE_MS / 1000 / share).max(MIN_QUEUE) as usize;
         if queued + len > budget {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return false;
@@ -158,6 +193,10 @@ impl Member {
     fn talking(&self, now_ms: u64) -> bool {
         now_ms.saturating_sub(self.pace.talked_ms.load(Ordering::Relaxed)) < 1000
     }
+
+    fn showing(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.pace.showed_ms.load(Ordering::Relaxed)) < 1000
+    }
 }
 
 /// Everyone in a room, sorted.
@@ -166,6 +205,25 @@ fn ids(members: &[Member], remote: &[Remote]) -> Vec<MemberId> {
     let mut ids: Vec<_> = members.iter().map(|m| m.id).chain(theirs).collect();
     ids.sort_unstable();
     ids
+}
+
+/// These members of ours, for the other relays. It takes no lock on the room:
+/// whoever calls it may hold one, and taking it twice can block for ever.
+fn ours_at(members: &[Member], now: Instant, now_ms: u64) -> Vec<Elsewhere> {
+    let ours = members.iter().map(|m| {
+        let r = m.rate.lock();
+        Elsewhere {
+            id: m.id,
+            seat: m.seat,
+            joined: m.joined,
+            budget: r.budget(now),
+            loss_pct: r.loss.pct().min(100) as u8,
+            talking: m.talking(now_ms),
+            showing: m.showing(now_ms),
+            video: r.video,
+        }
+    });
+    ours.collect()
 }
 
 pub struct Room {
@@ -194,23 +252,7 @@ impl Room {
 
     /// Our members, for the other relays.
     pub fn ours(&self) -> Vec<Elsewhere> {
-        self.ours_at(Instant::now(), now_ms())
-    }
-
-    fn ours_at(&self, now: Instant, now_ms: u64) -> Vec<Elsewhere> {
-        let members = self.members.read();
-        let ours = members.iter().map(|m| {
-            let r = m.rate.lock();
-            Elsewhere {
-                id: m.id,
-                seat: m.seat,
-                joined: m.joined,
-                budget: r.budget(now),
-                loss_pct: r.loss.pct().min(100) as u8,
-                talking: m.talking(now_ms),
-            }
-        });
-        ours.collect()
+        ours_at(&self.members.read(), Instant::now(), now_ms())
     }
 
     /// The same if it is worth telling the relays with members in the room:
@@ -282,17 +324,26 @@ impl Room {
     /// for (their queue was full).
     pub fn forward(&self, from_conn: u64, data: Bytes) -> (u64, u64) {
         let now = now_ms();
+        let video = MediaKind::of(&data) == Some(MediaKind::Video);
         // one timestamped copy, shared by every member
         let data = Bytes::from(hearth_proto::media::stamp(now as u32, &data));
         let (mut sent, mut paced) = (0, 0);
         for m in self.members.read().iter() {
             if m.conn_id == from_conn {
-                m.pace.talked_ms.store(now, Ordering::Relaxed);
+                let last = if video {
+                    &m.pace.showed_ms
+                } else {
+                    &m.pace.talked_ms
+                };
+                last.store(now, Ordering::Relaxed);
+                continue;
+            }
+            if video && m.pace.no_video.load(Ordering::Relaxed) {
                 continue;
             }
             // Datagrams are unreliable by design; drop on any error or when
-            // the member's queue already holds QUEUE_MS of audio.
-            if m.pace.admit(m.conn.queued(), data.len(), now) {
+            // the member's queue is already QUEUE_MS long.
+            if m.pace.admit(video, m.conn.queued(), data.len(), now) {
                 let _ = m.conn.send_datagram(data.clone());
                 sent += 1;
             } else {
@@ -309,15 +360,15 @@ impl Room {
     /// A member's report of what its downlink can take.
     pub fn set_downlink(&self, conn_id: u64, bps: u32) {
         if let Some(m) = self.members.read().iter().find(|m| m.conn_id == conn_id) {
-            m.rate.lock().reported = Some((bps.clamp(MIN_WIRE, MAX_WIRE), Instant::now()));
+            m.rate.lock().reported = Some((bps.clamp(MIN_WIRE, MAX_CALL), Instant::now()));
         }
         // the senders' caps at once, not at the next tick
         self.adapt_rates();
     }
 
     /// Tell each sender the most every other member can take from it: that
-    /// member's downlink budget, shared among the members talking to it;
-    /// and the worst loss on their downlinks.
+    /// member's downlink budget, shared among the members talking to it,
+    /// voice first and then video; and the worst loss on their downlinks.
     fn adapt_rates(&self) {
         for m in self.members.read().iter() {
             if let Some(c) = m.conn.packet_counters() {
@@ -329,12 +380,36 @@ impl Room {
 
     fn adapt_rates_at(&self, now: Instant, now_ms: u64) {
         let members = self.members.read();
-        // ours first, then those connected to the other relays
-        let mut all = self.ours_at(now, now_ms);
+        // ours first, then those connected to the other relays, which say
+        // themselves what they can take
+        let mut all = ours_at(&members, now, now_ms);
         for r in self.remote.read().iter() {
             all.extend_from_slice(&r.members);
         }
+        // what each of ours can take of each video, if it gets any
+        for (j, m) in members.iter().enumerate() {
+            let senders = (0..all.len())
+                .filter(|&k| k != j && all[k].showing)
+                .count()
+                .max(1) as u32;
+            let mut r = m.rate.lock();
+            let each = r.video_budget(now) / senders;
+            let least = match r.video {
+                Some(_) => MIN_VIDEO,
+                None => RESUME_VIDEO,
+            };
+            r.video = (each >= least).then_some(each);
+            m.pace.no_video.store(r.video.is_none(), Ordering::Relaxed);
+            all[j].video = r.video;
+        }
         for (i, sender) in members.iter().enumerate() {
+            let video = (0..all.len())
+                .filter(|&j| j != i)
+                .filter_map(|j| all[j].video)
+                .min()
+                // none can take any, or there is nobody
+                .unwrap_or(if all.len() > 1 { 0 } else { MAX_VIDEO })
+                .min(MAX_VIDEO);
             let cap = (0..all.len())
                 .filter(|&j| j != i)
                 .map(|j| {
@@ -356,14 +431,18 @@ impl Room {
             // a message per real change, not per tick of a ramp
             if cap.abs_diff(st.cap_sent) >= 2_000
                 || (cap == MAX_WIRE) != (st.cap_sent == MAX_WIRE)
+                || video.abs_diff(st.video_sent) >= 20_000
+                || (video == MAX_VIDEO) != (st.video_sent == MAX_VIDEO)
                 || loss.abs_diff(st.loss_sent) >= 3
                 || (loss == 0) != (st.loss_sent == 0)
             {
                 st.cap_sent = cap;
+                st.video_sent = video;
                 st.loss_sent = loss;
                 let _ = sender.tx.try_send(ServerMsg::RateCap {
                     room: self.id,
                     bps: cap,
+                    video_bps: video,
                     loss_pct: loss as u8,
                 });
             }
@@ -564,29 +643,145 @@ mod tests {
         assert_eq!((QUEUE_MS, MIN_QUEUE), (150, 1500));
         let p = Pace::default();
         // nothing measured yet: 16 kB/s, so 2 400 bytes
-        assert!(p.admit(0, 2400, 0));
-        assert!(!p.admit(1, 2400, 0));
+        assert!(p.admit(false, 0, 2400, 0));
+        assert!(!p.admit(false, 1, 2400, 0));
         assert_eq!(p.dropped.load(Ordering::Relaxed), 1);
         // 50 000 bytes offered in the first second (admitted or not): the
         // rate, measured over the full window, gives 7 500 bytes
-        assert!(!p.admit(0, 50_000 - 2 * 2400 - 100, 999));
-        assert!(p.admit(7400, 100, 1000));
+        assert!(!p.admit(false, 0, 50_000 - 2 * 2400 - 100, 999));
+        assert!(p.admit(false, 7400, 100, 1000));
         assert_eq!(p.rate.load(Ordering::Relaxed), 50_000);
-        assert!(!p.admit(7401, 100, 1000));
+        assert!(!p.admit(false, 7401, 100, 1000));
         // too early in the next window to tell (under 200 ms): the last rate
-        assert!(!p.admit(1 << 30, 60_000, 1199));
-        assert!(p.admit(7400, 100, 1199));
-        assert!(!p.admit(7401, 100, 1199));
+        assert!(!p.admit(false, 1 << 30, 60_000, 1199));
+        assert!(p.admit(false, 7400, 100, 1199));
+        assert!(!p.admit(false, 7401, 100, 1199));
         // later in it, the current window's rate when it is higher: here
         // 100 000 bytes in 500 ms, 200 000 B/s, a 30 000-byte budget
-        assert!(!p.admit(1 << 30, 99_000 - 60_300, 1500));
-        assert!(p.admit(29_000, 1000, 1500));
-        assert!(!p.admit(29_500, 1000, 1500)); // 202 000 B/s: 30 300 bytes
+        assert!(!p.admit(false, 1 << 30, 99_000 - 60_300, 1500));
+        assert!(p.admit(false, 29_000, 1000, 1500));
+        assert!(!p.admit(false, 29_500, 1000, 1500)); // 202 000 B/s: 30 300 bytes
         // a slow member: never under a few packets
         let p = Pace::default();
         p.rate.store(1, Ordering::Relaxed);
-        assert!(p.admit(1000, 500, 0));
-        assert!(!p.admit(1001, 500, 0));
+        assert!(p.admit(false, 1000, 500, 0));
+        assert!(!p.admit(false, 1001, 500, 0));
+    }
+
+    #[test]
+    fn video_leaves_half_of_the_queue_to_voice() {
+        let p = Pace::default();
+        // 50 000 B/s: a queue of 7 500 bytes
+        p.rate.store(50_000, Ordering::Relaxed);
+        assert!(p.admit(true, 2750, 1000, 0));
+        assert!(!p.admit(true, 2751, 1000, 0));
+        assert!(p.admit(false, 6500, 1000, 0));
+        // but a packet at least
+        p.rate.store(1, Ordering::Relaxed);
+        assert!(p.admit(true, 400, 1100, 0));
+    }
+
+    /// The video caps sent so far, newest last.
+    fn video_caps(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<u32> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|m| match m {
+                ServerMsg::RateCap { video_bps, .. } => Some(video_bps),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn videos_share_what_voice_leaves_of_a_downlink() {
+        let (a, _pa, mut ra) = member(1);
+        let (b, _pb, mut rb) = member(2);
+        let (c, _pc, mut rc) = member(3);
+        let r = room(vec![a, b, c]);
+        let t = Instant::now();
+        let limit = |who: usize, bps: u32| {
+            r.members.read()[who].rate.lock().reported = Some((bps, t));
+        };
+        // two show something: without a limit, there is room for both
+        for m in &r.members.read()[..2] {
+            m.pace.showed_ms.store(9_500, Ordering::Relaxed);
+        }
+        r.adapt_rates_at(t, 10_000);
+        assert!(video_caps(&mut ra).is_empty(), "no limit, as at first");
+        for m in &r.members.read()[..2] {
+            m.pace.showed_ms.store(9_000, Ordering::Relaxed); // a second ago
+        }
+        // C can take 600 kb/s of video, all for A
+        limit(2, MAX_WIRE + 600_000);
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(video_caps(&mut ra), vec![600_000]);
+        assert_eq!(video_caps(&mut rb), vec![600_000]);
+        assert!(video_caps(&mut rc).is_empty(), "its own downlink");
+        // a change too small to tell
+        limit(2, MAX_WIRE + 619_999);
+        r.adapt_rates_at(t, 10_000);
+        assert!(video_caps(&mut ra).is_empty());
+        // B shows something too: half each
+        limit(2, MAX_WIRE + 600_000);
+        for m in &r.members.read()[..2] {
+            m.pace.showed_ms.store(9_500, Ordering::Relaxed);
+        }
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(video_caps(&mut ra), vec![300_000]);
+        // the last step to no limit is always told
+        limit(2, MAX_WIRE + 2 * MAX_VIDEO - 2);
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO - 1]);
+        limit(2, MAX_WIRE + 2 * MAX_VIDEO);
+        r.adapt_rates_at(t, 10_000);
+        assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO]);
+        // alone, there is nobody to hold back for
+        let (d, _pd, mut rd) = member(4);
+        room(vec![d]).adapt_rates_at(t, 10_000);
+        assert!(video_caps(&mut rd).is_empty());
+        // voice is not held back by any of this
+        assert!(
+            r.members
+                .read()
+                .iter()
+                .all(|m| m.rate.lock().cap_sent == MAX_WIRE)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_member_without_room_for_video_gets_none_and_holds_nobody_back() {
+        let (a, _pa, mut ra) = member(1);
+        let (b, pb, _rb) = member(2);
+        let (c, pc, _rc) = member(3);
+        let r = room(vec![a, b, c]);
+        let t = Instant::now();
+        let limit = |who: usize, bps: u32| {
+            r.members.read()[who].rate.lock().reported = Some((bps, t));
+            r.adapt_rates_at(t, 10_000);
+        };
+        limit(1, MAX_WIRE + MIN_VIDEO);
+        assert_eq!(video_caps(&mut ra), vec![MIN_VIDEO], "just enough");
+        limit(1, MAX_WIRE + MIN_VIDEO - 1);
+        assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO], "C alone counts");
+        let video = Bytes::from_static(&[MediaKind::Video as u8; 40]);
+        let control = Bytes::from_static(&[MediaKind::Control as u8; 40]);
+        assert_eq!(r.forward(1, video), (1, 0));
+        assert_eq!(r.forward(1, control.clone()), (2, 0));
+        for (p, kinds) in [(&pb, vec![3]), (&pc, vec![2, 3])] {
+            for kind in kinds {
+                let d = p.recv_datagram().await.unwrap();
+                assert_eq!(hearth_proto::media::unstamp(&d).unwrap().1[0], kind);
+            }
+        }
+        // again only once there is some margin
+        limit(1, MAX_WIRE + 149_999);
+        assert_eq!(r.forward(1, control).0, 2);
+        assert!(video_caps(&mut ra).is_empty());
+        limit(1, MAX_WIRE + 150_000);
+        assert_eq!(video_caps(&mut ra), vec![150_000]);
+        // nobody can: the sender stops
+        limit(1, 40_000);
+        limit(2, 40_000);
+        assert_eq!(video_caps(&mut ra).last(), Some(&0));
     }
 
     #[tokio::test]
@@ -825,6 +1020,8 @@ mod tests {
             budget: MAX_WIRE,
             loss_pct: 0,
             talking: false,
+            showing: false,
+            video: Some(MAX_VIDEOS),
         }
     }
 
@@ -941,5 +1138,44 @@ mod tests {
         rooms.drop_relay(0, 1);
         r.set_downlink(1, 60_000);
         assert!(tick().is_empty(), "nobody to tell");
+    }
+
+    #[tokio::test]
+    async fn videos_cross_relays() {
+        let rooms = Rooms::default();
+        let (a, pa, mut ra) = member(1);
+        let r = rooms.join(ROOM, a).unwrap();
+        let theirs = |showing, videos: [Option<u32>; 2]| {
+            let mut all = vec![elsewhere(7, 7, 0), elsewhere(8, 8, 0)];
+            for (m, v) in all.iter_mut().zip(videos) {
+                (m.showing, m.video) = (showing, v);
+            }
+            rooms.set_remote(0, 1, ROOM, all);
+            rooms.adapt_rates(|_, _| {});
+        };
+        // what their relay says of their downlinks is what counts
+        theirs(false, [Some(900_000), Some(600_000)]);
+        assert_eq!(video_caps(&mut ra), [600_000]);
+        theirs(false, [Some(900_000), None]);
+        assert_eq!(video_caps(&mut ra), [900_000], "the other gets none");
+        theirs(false, [None, None]);
+        assert_eq!(video_caps(&mut ra), [0]);
+        // their videos share the downlink of ours, whose share we tell
+        r.set_downlink(1, MAX_WIRE + 400_000);
+        assert_eq!(r.ours()[0].video, Some(400_000));
+        theirs(true, [None, None]);
+        assert_eq!(r.ours()[0].video, Some(200_000));
+        let video = Bytes::from_static(&[MediaKind::Video as u8; 40]);
+        assert_eq!(r.forward_remote(video.clone()), (1, 0));
+        let d = tokio::time::timeout(Duration::from_secs(5), pa.recv_datagram());
+        assert_eq!(d.await.unwrap().unwrap().len(), 44);
+        // no room for both
+        r.set_downlink(1, MAX_WIRE + 2 * MIN_VIDEO - 2);
+        assert_eq!(r.ours()[0].video, None);
+        assert_eq!(r.forward_remote(video.clone()), (0, 0));
+        // ours is seen to send one
+        assert!(!ours_at(&r.members.read(), Instant::now(), now_ms() + 2000)[0].showing);
+        r.forward(1, video);
+        assert!(r.ours()[0].showing);
     }
 }

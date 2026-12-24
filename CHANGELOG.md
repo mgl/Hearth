@@ -93,6 +93,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stops: queues, prekeys and files are each on two of them, and calls cross
   them. When a relay's name has several addresses, the desktop app tries them
   in turn.
+- Calls: show your camera and your screen, or a window, in calls between two
+  and in groups, on the desktop and in the browser. Video is AV1, end-to-end
+  encrypted under keys of its own, and goes after voice: it takes what the
+  network has left, lowers its size and rate, and stops before the voice
+  suffers. The settings choose the camera, and Ctrl+Shift+E turns it on or
+  off. Protocol version 8. Building needs nasm on x86-64.
 - Several administrators in a group. They manage it alike; over each other,
   the one named first decides. Changes they make at the same time are both
   kept.

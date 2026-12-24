@@ -10,8 +10,8 @@ What comes next, roughly in this order. What is already there is in the
    chat and in a call, tracked in CI; and micro-benchmarks of the hot paths
    (encryption, framing, the jitter buffer), compared with `main` on every
    pull request.
-3. **Video calls and screen sharing**, 1:1 and in groups, end-to-end
-   encrypted, with hardware encoding and decoding where the platform has it.
+3. **Hardware video**: encoding and decoding by the graphics card in the
+   desktop app, where the platform has it, and the sound of a shared screen.
 4. **Formal verification** of the design and of the code. For the protocols,
    a model in ProVerif or Tamarin: secrecy and authentication of PQXDH and
    the Double Ratchet, integrity of files and sender keys. For the code,

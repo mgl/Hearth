@@ -104,6 +104,23 @@ thread.
   driven by the voice settings. A change during a call reopens the
   microphone.
 
+## Video
+
+The page opens the camera (`getUserMedia`) and the screen
+(`getDisplayMedia`), and hands the track's pictures to a video worker, which
+encodes and decodes AV1 with WebCodecs. The client worker tells it the bit
+rate, the size and the frame rate, encrypts what it makes, and gives it what
+the others send.
+
+```
+getUserMedia, getDisplayMedia ─▶ video Web Worker ─▶ client worker ─▶ relay
+                     page ◀─────  (WebCodecs, AV1)  ◀─ (encryption, pacing)
+```
+
+The server must allow it: `hearth-web serve` sends
+`Permissions-Policy: camera=(self), display-capture=(self), microphone=(self)`.
+See [Video](../video/) for the rest.
+
 ## Desktop and browser
 
 | | Desktop | Browser |
@@ -113,6 +130,7 @@ thread.
 | Storage | Files encrypted with AES-256-GCM, crash-safe writes, OS file lock | IndexedDB, same encryption, Web Locks against a second tab |
 | Execution | Multi-threaded Tokio runtime | Client core in a Web Worker, UI on the page thread |
 | Audio | cpal, AEC3, DeepFilterNet3, AGC2 | AudioWorklet, Chromium's processing |
+| Video | libaom and rav1d, on the processor | WebCodecs AV1 |
 | Files | Native file dialogs, drag and drop, sealed cache on disk | The browser's file picker and downloads, memory cache only |
 
 ## Implementation notes

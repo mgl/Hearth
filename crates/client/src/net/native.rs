@@ -17,7 +17,7 @@ use tokio::net::TcpStream;
 
 /// Room for outgoing datagrams; what is actually queued is bounded in time by
 /// the media path (see `congestion::Tuning::max_queued`).
-pub const DATAGRAM_SEND_BUFFER: usize = 64 * 1024;
+pub const DATAGRAM_SEND_BUFFER: usize = 256 * 1024;
 use std::time::Duration;
 use web_transport_quinn::Session;
 
@@ -411,7 +411,7 @@ mod tests {
             "max_idle_timeout: Some(30000)",
             "keep_alive_interval: Some(5s)",
             "datagram_receive_buffer_size: Some(262144)",
-            "datagram_send_buffer_size: 65536",
+            "datagram_send_buffer_size: 262144",
         ] {
             assert!(config.contains(field), "{field} not in {config}");
         }

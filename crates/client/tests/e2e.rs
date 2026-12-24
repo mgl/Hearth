@@ -343,6 +343,7 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
             name: "Second microphone".into(),
         }),
         output: None,
+        camera: None,
     };
     b.h.send(Command::SetAudioDevices(choice.clone()));
     let mut last = None;

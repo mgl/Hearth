@@ -417,6 +417,24 @@ async fn a_call_spans_relays() {
             break;
         }
     }
+    // and videos, which only go where there is room
+    let video = vec![media::MediaKind::Video as u8; 900];
+    assert!(a.session.send_datagram(video.clone().into()));
+    for p in [&d, &e] {
+        assert_eq!(hears(p).await, video);
+    }
+    d.send(&ClientMsg::DownlinkBudget {
+        bps: rate::MAX_WIRE + 500_000,
+    })
+    .await;
+    loop {
+        if let ServerMsg::RateCap { video_bps, .. } = a.next().await
+            && video_bps < rate::MAX_VIDEO
+        {
+            assert!(video_bps <= 500_000, "{video_bps}");
+            break;
+        }
+    }
     // one of them moves to another relay
     let mut again = join(c.addr(0), room, 5, 3).await;
     for p in [&mut a, &mut b, &mut e, &mut again] {

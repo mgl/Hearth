@@ -25,6 +25,9 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_BACKTRACE: short
+  # not outside panics: in debug builds the AV1 decoder captures one per
+  # borrow, a second of work per picture
+  RUST_LIB_BACKTRACE: "0"
 
 jobs:
   lint:
@@ -114,7 +117,7 @@ jobs:
           HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: >-
           scripts/ci-run.sh cargo test --profile ci --locked -p hearth-client
-          --test weak_network -- --nocapture
+          --test weak_network -- --nocapture --test-threads 1
       - name: CPU benchmarks (voice pipeline, capture chain)
         if: runner.os == 'Linux'
         env:
