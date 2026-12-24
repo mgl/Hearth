@@ -12,7 +12,7 @@
 
 use hearth_crypto::Identity;
 use hearth_crypto::file::{CHUNK, FileCipher};
-use hearth_crypto::media::{MediaReceiver, MediaSender};
+use hearth_crypto::media::{MediaReceiver, MediaSender, OwnKey};
 use hearth_crypto::prims::{XKeyPair, random};
 use hearth_crypto::ratchet::Ratchet;
 use hearth_crypto::seal::{GroupSeal, open_direct, seal_direct};
@@ -111,10 +111,11 @@ fn encryption() {
 
     const VOICE: usize = 1000;
     let (from, to) = (Identity::generate(), Identity::generate());
-    let (me, key) = (from.public, random());
+    // in a call of five
+    let (me, key) = (from.public, OwnKey::new(4));
     let mut tx = MediaSender::new(&me, 1, &key);
     let mut rx = MediaReceiver::default();
-    rx.add_key(me, 1, &key);
+    rx.add_key(me, 1, &key.given_to(3));
     let mut packets: Vec<_> = (0..=VOICE).map(|_| Vec::with_capacity(200)).collect();
     case("media_seal", VOICE, |i| tx.seal(&voice, &mut packets[i]));
     case("media_open", VOICE, |i| {

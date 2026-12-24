@@ -23,15 +23,18 @@ pub struct Tuning {
 
 impl Default for Tuning {
     fn default() -> Self {
-        Self::for_budget(MAX_WIRE, 0)
+        Self::for_budget(MAX_WIRE, 0, 0)
     }
 }
 
 impl Tuning {
     /// Split a wire budget into bitrate and packet length: 20 ms packets as
     /// long as they leave 24 kb/s for the voice, then 40 ms down to 16 kb/s,
-    /// 60 ms down to 10 kb/s, then 120 ms.
-    pub fn for_budget(budget: u32, loss_pct: u32) -> Self {
+    /// 60 ms down to 10 kb/s, then 120 ms. `proofs` is what each packet has
+    /// besides the usual headers: the bytes that prove to each member of a
+    /// group call who sent it.
+    pub fn for_budget(budget: u32, loss_pct: u32, proofs: u32) -> Self {
+        let overhead_bps = |frames| overhead_bps(frames) + proofs * 8 * 50 / frames;
         let (bitrate, frames) = [(1, 24_000), (2, 16_000), (3, 10_000)]
             .into_iter()
             .find_map(|(frames, min)| {
@@ -115,8 +118,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn proofs_are_paid_from_the_same_budget() {
+        // four others, 16 bytes per packet
+        let (alone, five) = (
+            Tuning::for_budget(MAX_WIRE, 0, 0),
+            Tuning::for_budget(MAX_WIRE, 0, 16),
+        );
+        assert_eq!((alone.bitrate, alone.frames), (MAX_BITRATE, 1));
+        assert_eq!((five.bitrate, five.frames), (MAX_BITRATE - 6400, 1));
+        // a full room: longer packets rather than a poorer voice
+        let full = Tuning::for_budget(MAX_WIRE, 0, 124);
+        assert_eq!((full.bitrate, full.frames), (42_200, 2));
+    }
+
+    #[test]
     fn notable_tuning_changes() {
-        let t = Tuning::for_budget(MAX_WIRE, 0);
+        let t = Tuning::for_budget(MAX_WIRE, 0, 0);
         assert!(!t.notable_change(&t));
         let step = |d: i64| Tuning {
             bitrate: (t.bitrate as i64 + d) as u32,
@@ -187,27 +204,27 @@ mod tests {
 
     #[test]
     fn budget_split() {
-        let full = Tuning::for_budget(MAX_WIRE, 0);
+        let full = Tuning::for_budget(MAX_WIRE, 0, 0);
         assert_eq!((full.bitrate, full.frames), (MAX_BITRATE, 1));
-        let floor = Tuning::for_budget(MIN_WIRE, 0);
+        let floor = Tuning::for_budget(MIN_WIRE, 0, 0);
         assert_eq!((floor.bitrate, floor.frames), (MIN_BITRATE, 6));
         assert_eq!(MIN_WIRE, 12_333); // fits a 16 kb/s link
         // a 32 kb/s uplink: 40 ms packets do not fit, 60 ms ones do
-        let t = Tuning::for_budget(30_000, 0);
+        let t = Tuning::for_budget(30_000, 0, 0);
         assert_eq!(t.frames, 3);
         assert!(t.bitrate + overhead_bps(3) <= 30_000);
-        assert_eq!(Tuning::for_budget(50_000, 0).frames, 2);
+        assert_eq!(Tuning::for_budget(50_000, 0, 0).frames, 2);
         // a severe queue lands on clear wideband speech in 60 ms packets
-        let severe = Tuning::for_budget(SEVERE_WIRE, 0);
+        let severe = Tuning::for_budget(SEVERE_WIRE, 0, 0);
         assert_eq!((severe.bitrate, severe.frames), (12_000, 3));
         // 10 kb/s in 60 ms packets, the last budget before 120 ms
-        let t = Tuning::for_budget(10_000 + overhead_bps(3), 0);
+        let t = Tuning::for_budget(10_000 + overhead_bps(3), 0, 0);
         assert_eq!((t.bitrate, t.frames), (10_000, 3));
-        let t = Tuning::for_budget(10_000 + overhead_bps(3) - 1, 0);
+        let t = Tuning::for_budget(10_000 + overhead_bps(3) - 1, 0, 0);
         assert_eq!(t.frames, 6);
         assert_eq!(t.bitrate, 10_000 + overhead_bps(3) - 1 - overhead_bps(6));
         // 100 ms of the budget may wait to be sent, or one packet at least
-        assert_eq!(Tuning::for_budget(80_000, 0).max_queued, 1000);
-        assert_eq!(Tuning::for_budget(MIN_WIRE, 0).max_queued, 400);
+        assert_eq!(Tuning::for_budget(80_000, 0, 0).max_queued, 1000);
+        assert_eq!(Tuning::for_budget(MIN_WIRE, 0, 0).max_queued, 400);
     }
 }

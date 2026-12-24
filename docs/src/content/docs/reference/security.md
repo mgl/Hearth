@@ -26,6 +26,11 @@ impersonate users.
   members). A malicious relay therefore cannot slip in a listener. Keys rotate
   whenever someone joins or leaves. Every frame is encrypted with AES-256-GCM,
   with a counter-based nonce and a 128-packet anti-replay window.
+  Everyone in a call has that key, so it does not tell who made a packet. In a
+  call of more than two, each packet of voice or video therefore carries a
+  proof for each of the others: 4 bytes of an HMAC-SHA256 of the packet, with
+  a key that only the sender and that one have. A participant who makes a
+  packet in the name of another passes with one chance in 2³² per packet sent.
 - **Files and images**: each file gets a random 256-bit key and is sealed in
   64 KiB AES-256-GCM chunks. The nonce holds the chunk index and the
   associated data the chunk count, so the relay cannot reorder, swap, drop

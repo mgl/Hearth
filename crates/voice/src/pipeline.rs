@@ -10,8 +10,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 /// Largest Opus payload that still fits a sealed media datagram.
-pub const MAX_OPUS_BYTES: usize =
-    hearth_proto::media::MAX_MEDIA_PACKET - hearth_proto::media::HEADER_LEN - 16;
+pub const MAX_OPUS_BYTES: usize = hearth_proto::media::MAX_FRAME;
 /// Up to 1 s of Deep Redundancy (in 10 ms units); the encoder spends bits on
 /// it according to the expected loss rate.
 const DRED_FRAMES_10MS: i32 = 100;
@@ -946,8 +945,11 @@ mod tests {
 
     #[test]
     fn packet_budget_fits_a_media_datagram() {
-        use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET};
-        assert_eq!(MAX_OPUS_BYTES + HEADER_LEN + 16, MAX_MEDIA_PACKET);
+        use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, PROOF_LEN};
+        let around = HEADER_LEN + 16 + MAX_PROOFS * PROOF_LEN;
+        assert_eq!(MAX_OPUS_BYTES + around, MAX_MEDIA_PACKET);
+        // the full rate in the longest packets
+        const { assert!(MAX_OPUS_BYTES > MAX_BITRATE as usize / 8 * 120 / 1000) };
     }
 
     #[test]

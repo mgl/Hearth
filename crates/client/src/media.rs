@@ -58,6 +58,8 @@ pub struct MediaShared {
     /// Worst loss the relay measures on the other members' downlinks,
     /// percent.
     peer_loss_pct: AtomicU32,
+    /// Bytes of proofs in each packet we send.
+    proof_bytes: AtomicU32,
     /// Bytes of media datagrams received (as forwarded, stamp included).
     pub bytes_received: AtomicU64,
     /// Our own uplink's budget, from the rate control loop.
@@ -113,6 +115,9 @@ impl MediaShared {
     /// Install a new own media key. With `delay`, the switch happens later so the
     /// peers have time to receive the new key (no audible gap on rekey).
     pub fn set_sender(&self, s: MediaSender, delay: Option<std::time::Duration>) {
+        // counted from the next tick of the rate control
+        self.proof_bytes
+            .store(s.proof_bytes() as u32, Ordering::Relaxed);
         match delay {
             Some(d) if self.sender.lock().is_some() => {
                 *self.next_sender.lock() = Some((Instant::now() + d, s))
@@ -150,7 +155,11 @@ impl MediaShared {
     pub fn apply_budgets(&self, own: u32, loss_pct: u64) -> Tuning {
         self.own_budget.store(own, Ordering::Relaxed);
         let cap = self.rate_cap().unwrap_or(u32::MAX);
-        let t = Tuning::for_budget(own.min(cap), loss_pct as u32);
+        let t = Tuning::for_budget(
+            own.min(cap),
+            loss_pct as u32,
+            self.proof_bytes.load(Ordering::Relaxed),
+        );
         self.set_tuning(t);
         t
     }
@@ -275,6 +284,7 @@ impl MediaShared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hearth_crypto::media::{MediaKey, OwnKey};
     use hearth_crypto::prims::random;
 
     #[test]
@@ -283,7 +293,7 @@ mod tests {
         let loss = |m: &MediaShared| m.tuning().loss_pct;
         // our own path's loss, with the settings for our uplink's budget
         m.apply_budgets(20_000, 5);
-        let t = crate::congestion::Tuning::for_budget(20_000, 5);
+        let t = crate::congestion::Tuning::for_budget(20_000, 5, 0);
         assert!(t.frames > 1);
         // (the bitrate is kept in steps of 100 b/s)
         let bitrate = t.bitrate / 100 * 100;
@@ -305,9 +315,9 @@ mod tests {
     }
 
     /// A sender, with its identity and the key to receive from it.
-    fn sender(epoch: u32) -> (MediaSender, IdentityKey, [u8; 32]) {
-        let (peer, key) = (random(), random());
-        (MediaSender::new(&peer, epoch, &key), peer, key)
+    fn sender(epoch: u32) -> (MediaSender, IdentityKey, MediaKey) {
+        let (peer, key) = (random(), OwnKey::new(1));
+        (MediaSender::new(&peer, epoch, &key), peer, key.given_to(0))
     }
 
     #[test]
@@ -341,6 +351,42 @@ mod tests {
         // a delay of zero is a delay
         m.owd.store(1 << 32, Ordering::Relaxed);
         assert_eq!(m.one_way_delay(), Some(0));
+    }
+
+    #[test]
+    fn what_a_participant_forges_is_not_heard() {
+        let m = MediaShared::default();
+        m.active.store(true, Ordering::Release);
+        let (alice, key) = (random(), OwnKey::new(2));
+        m.receiver.lock().add_key(alice, 1, &key.given_to(0));
+        // the other participant has Alice's key, but not our proof
+        let theirs = key.given_to(1);
+        let guess = OwnKey {
+            secret: theirs.secret,
+            proofs: vec![theirs.proof.unwrap().key; 2],
+        };
+        let mut packet = Vec::new();
+        let mut hear = |key: &OwnKey| {
+            MediaSender::new(&alice, 1, key).seal(b"opus", &mut packet);
+            m.on_datagram(hearth_proto::media::stamp(0, &packet).into());
+            (
+                m.inbox.lock().len(),
+                m.frames_rejected.load(Ordering::Relaxed),
+            )
+        };
+        assert_eq!(hear(&guess), (0, 1));
+        assert_eq!(hear(&key), (1, 1));
+    }
+
+    #[test]
+    fn the_encoder_leaves_room_for_the_proofs() {
+        let m = MediaShared::default();
+        let bitrate = |others| {
+            let s = MediaSender::new(&random(), 1, &OwnKey::new(others));
+            m.set_sender(s, None);
+            m.apply_budgets(crate::congestion::MAX_WIRE, 0).bitrate
+        };
+        assert_eq!(bitrate(4), bitrate(1) - 4 * 4 * 8 * 50);
     }
 
     #[test]

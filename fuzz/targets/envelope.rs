@@ -6,7 +6,7 @@ use hearth_crypto::Identity;
 use hearth_crypto::devices::{SignedDevices, open_record};
 use hearth_crypto::file::FileCipher;
 use hearth_crypto::link::{LinkCode, Way};
-use hearth_crypto::media::MediaReceiver;
+use hearth_crypto::media::{MediaKey, MediaReceiver, ProofKey};
 use hearth_crypto::prims::random;
 use hearth_crypto::seal::{GroupSeal, open_direct};
 use hearth_crypto::sender_key::{GroupKeyStore, GroupMessage, SenderKeyDistribution};
@@ -58,7 +58,15 @@ fuzz_target!(|data: &[u8]| {
         let _ = keys.decrypt(&m);
     }
 
-    let mut media = MediaReceiver::default();
-    media.add_key(me.public, 0, key);
-    assert!(media.open(data).is_err());
+    for of in [0, 2, 31] {
+        let proof = (of > 0).then_some(ProofKey {
+            key: [2; 32],
+            place: of / 2,
+            of,
+        });
+        let mut media = MediaReceiver::default();
+        let secret = *key;
+        media.add_key(me.public, 0, &MediaKey { secret, proof });
+        assert!(media.open(data).is_err());
+    }
 });

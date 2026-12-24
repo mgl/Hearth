@@ -18,12 +18,13 @@ use crate::wallet::Wallet;
 use hearth_crypto::Identity;
 use hearth_crypto::devices::{Devices, open_record, record_slot};
 use hearth_crypto::link::LinkCode;
-use hearth_crypto::media::MediaSender;
+use hearth_crypto::media::{MediaSender, OwnKey};
 use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::seal::{GroupSeal, Opened, open_direct, seal_direct};
 use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, SenderKeyDistribution};
 use hearth_crypto::session::DirectMessage;
 use hearth_crypto::{CryptoError, identity_to_string};
+use hearth_proto::media::MAX_PROOFS;
 use hearth_proto::*;
 use hearth_video::Source;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -1957,7 +1958,7 @@ impl Engine {
         self.media.reset();
         self.media.deafened.store(false, Ordering::Relaxed);
         // initial own key, (re)distributed as peers show up in the room
-        self.set_media_key(1, &random(), None);
+        self.set_media_key(1, &OwnKey::new(0), None);
         self.media.active.store(true, Ordering::Release);
         self.end_notes();
         let (audio, audio_error) = self.start_audio(true);
@@ -1984,7 +1985,7 @@ impl Engine {
         self.emit_call();
     }
 
-    fn set_media_key(&self, epoch: u32, key: &[u8; 32], delay: Option<Duration>) {
+    fn set_media_key(&self, epoch: u32, key: &OwnKey, delay: Option<Duration>) {
         let me = self.me();
         self.media
             .set_sender(MediaSender::new(&me, epoch, key), delay);
@@ -2120,7 +2121,10 @@ impl Engine {
             return;
         };
         let here = |id: &IdentityKey| peers.iter().any(|m| calls::is_member(&c.id, m, id));
-        let now_in: BTreeSet<IdentityKey> = c.allowed.iter().copied().filter(here).collect();
+        let now_in: BTreeSet<IdentityKey> = (c.allowed.iter().copied().filter(here))
+            // the relay may say anything, a call holds no more
+            .take(MAX_PROOFS)
+            .collect();
         if now_in == c.in_room {
             return;
         }
@@ -2140,9 +2144,10 @@ impl Engine {
         // rotate our key on every membership change: leavers can't listen to the
         // future, joiners can't decrypt the past
         c.epoch = c.epoch.wrapping_add(1);
-        let (call, epoch, key) = (c.id, c.epoch, random::<32>());
+        let (call, epoch, key) = (c.id, c.epoch, OwnKey::new(now_in.len()));
         self.set_media_key(epoch, &key, Some(Duration::from_millis(150)));
-        for p in now_in {
+        for (place, p) in now_in.into_iter().enumerate() {
+            let key = key.given_to(place);
             self.send_direct(p, DirectContent::CallKey { call, epoch, key }, None);
         }
         if direct_ended {
@@ -3403,6 +3408,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_participant_gets_a_proof_of_its_own() {
+        let mut b = Bench::new("proofs");
+        let g = b.join_group(true);
+        b.e.command(Command::JoinVoice(g));
+        for id in [PEER, *OTHER] {
+            b.waiting(id);
+        }
+        let keys = |b: &mut Bench, ids: &[IdentityKey]| -> Vec<_> {
+            b.in_room(ids);
+            let sent = ids.iter().flat_map(|id| b.waiting(*id));
+            sent.filter_map(|c| match c {
+                DirectContent::CallKey { key, .. } => Some(key),
+                _ => None,
+            })
+            .collect()
+        };
+        let alone = keys(&mut b, &[PEER]);
+        assert!(alone[0].proof.is_none(), "a single other");
+        let both = keys(&mut b, &[PEER, *OTHER]);
+        assert_eq!(both[0].secret, both[1].secret);
+        assert_ne!(both[0].secret, alone[0].secret);
+        let [a, c] = [0, 1].map(|i| both[i].proof.clone().unwrap());
+        assert_eq!((a.of, c.of, a.place + c.place), (2, 2, 1));
+        assert_ne!(a.key, c.key);
+    }
+
+    #[tokio::test]
+    async fn a_call_holds_no_more_than_a_room() {
+        let mut b = Bench::new("crowd");
+        b.e.command(Command::StartCall(PEER));
+        let crowd: Vec<IdentityKey> = (0..=MAX_PROOFS).map(|_| random()).collect();
+        b.e.call.as_mut().unwrap().allowed = crowd.iter().copied().collect();
+        b.in_room(&crowd);
+        let c = b.e.call.as_ref().unwrap();
+        assert_eq!(c.in_room.len(), MAX_PROOFS);
+    }
+
+    #[tokio::test]
     async fn a_call_stays_in_its_room_across_connections() {
         let mut b = Bench::new("rejoin");
         let me = b.e.me();
@@ -3498,7 +3541,7 @@ mod tests {
         let key = |call, epoch| DirectContent::CallKey {
             call,
             epoch,
-            key: [1; 32],
+            key: OwnKey::new(1).given_to(0),
         };
         b.e.direct(*OTHER, 0, key(call, 1));
         b.e.direct(PEER, 0, key([0; 32], 1));
