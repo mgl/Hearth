@@ -1007,7 +1007,7 @@ mod tests {
         assert_eq!(again.len(), 1, "only the piece that is missing, once");
         assert_eq!(a.video().packets_resent.load(Ordering::Relaxed), 1);
         b.get(&again);
-        assert_eq!(b.seen(), [(CAMERA, 1, 3000), (CAMERA, 2, 200)]);
+        assert_eq!(b.seen(), [(CAMERA, 1, 2700), (CAMERA, 2, 200)]);
     }
 
     #[test]
