@@ -1042,9 +1042,10 @@ mod tests {
             frame: 0,
             pieces: Vec::new(),
         };
+        let sent = std::mem::take(&mut a.video().out.lock().sent);
         (a.video()).on_packet(b.id, MediaKind::Control, other.write());
-        assert_eq!(a.video().waiting(), 0);
-        assert!(!wanted(&a));
+        assert!(!wanted(&a), "it would be, for a frame we no longer have");
+        a.video().out.lock().sent = sent;
         // pieces that are no longer there: a key frame instead
         for (frame, key) in [(99, false), (4, false), (3, false), (2, true)] {
             (a.video().out.lock().sent).retain(|(_, n), _| *n == 3);
@@ -1123,5 +1124,76 @@ mod tests {
         const { assert!(HEADER_LEN > 5) };
         a.video().reset();
         assert!(!a.video().shows(CAMERA) && a.video().out.lock().sender.is_none());
+    }
+
+    /// Notes whether each frame is a key frame.
+    #[cfg(native_video)]
+    struct Keys(Arc<Mutex<Vec<bool>>>);
+
+    #[cfg(native_video)]
+    impl Decode for Keys {
+        fn frame(&mut self, f: Frame) -> bool {
+            self.0.lock().push(f.key);
+            true
+        }
+    }
+
+    #[cfg(native_video)]
+    impl DecoderFactory for Keys {
+        fn open(&self, _: IdentityKey, _: Source) -> Box<dyn Decode> {
+            Box::new(Keys(self.0.clone()))
+        }
+    }
+
+    #[cfg(native_video)]
+    #[test]
+    fn a_video_is_made_until_it_is_stopped() {
+        let (mut a, b) = pair();
+        let keys = Arc::new(Mutex::new(Vec::new()));
+        (b.video()).wire(Arc::new(Keys(keys.clone())), Box::new(|| {}));
+        a.video().set_budget(MAX_WIRE + MAX_VIDEO);
+        let (tx, mut ends) = tokio::sync::mpsc::unbounded_channel();
+        let mut ours = platform::Devices::new(a.media.clone(), Arc::default(), tx, false);
+        let start = Instant::now();
+        let soon = || {
+            assert!(start.elapsed() < Duration::from_secs(60));
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        // a camera waits for the one before to be closed, not a screen
+        let in_use = ours.camera_in_use.clone();
+        let closing = in_use.lock();
+        ours.start(What::Screen(None));
+        while !a.video().shows(SCREEN) {
+            soon();
+        }
+        ours.stop(SCREEN);
+        assert!(!ours.on(SCREEN) && !a.video().shows(SCREEN));
+        ours.start(What::Camera(None));
+        assert!(ours.on(CAMERA) && !a.video().shows(CAMERA));
+        drop(closing);
+        while keys.lock().len() < 20 {
+            soon();
+            b.get(&a.tick(5));
+        }
+        // one encoder for all, not one for each
+        let n = keys.lock().iter().filter(|k| **k).count();
+        assert!((1..10).contains(&n), "{n} key frames");
+        // each start has its number: the end of an earlier one is void
+        ours.start(What::Camera(None));
+        assert_eq!(ours.runs(), 3);
+        assert!(!ours.ended(CAMERA, 2) && ours.on(CAMERA));
+        assert!(ours.ended(CAMERA, 3) && !ours.on(CAMERA));
+        assert!(!a.video().shows(CAMERA));
+        let mut runs: Vec<u32> = (0..3)
+            .map(|_| match ends.blocking_recv() {
+                Some(crate::engine::Internal::VideoEnded { run, error, .. }) => {
+                    assert_eq!(error, None);
+                    run
+                }
+                _ => panic!("it says when it ends"),
+            })
+            .collect();
+        runs.sort_unstable();
+        assert_eq!(runs, [1, 2, 3]);
     }
 }

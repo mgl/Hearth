@@ -3787,6 +3787,38 @@ mod tests {
             assert_eq!(b.e.media.rate_cap(), cap);
         }
     }
+    #[cfg(all(feature = "audio", native_video))]
+    #[tokio::test]
+    async fn another_device_is_used_at_once_and_only_then() {
+        let mut b = Bench::new("devices-of-a-call");
+        b.e.command(Command::StartCall(PEER));
+        b.e.command(Command::ShowCamera(true));
+        assert!(b.e.video.on(Source::Camera));
+        let device = |id: &str| {
+            Some(crate::api::AudioDevice {
+                id: id.into(),
+                name: id.into(),
+            })
+        };
+        // whether the sound, and the camera, started again
+        let choose = |b: &mut Bench, d: &DeviceChoice| {
+            let runs = b.e.video.runs();
+            b.told();
+            b.e.command(Command::SetAudioDevices(d.clone()));
+            let sound = b.told().iter().any(|e| matches!(e, Event::Call(_)));
+            (sound, b.e.video.runs() > runs)
+        };
+        let mut d = DeviceChoice::default();
+        assert_eq!(choose(&mut b, &d), (false, false), "the same");
+        d.camera = device("second camera");
+        assert_eq!(choose(&mut b, &d), (false, true));
+        d.input = device("headset");
+        assert_eq!(choose(&mut b, &d), (true, false));
+        b.e.command(Command::ShowCamera(false));
+        d.camera = None;
+        assert_eq!(choose(&mut b, &d), (false, false), "it is off");
+    }
+
     #[tokio::test]
     async fn a_file_sent_again_does_not_replace_the_first() {
         let mut b = Bench::new("same-file");

@@ -128,7 +128,6 @@ mod tests {
         };
         assert_eq!((p.width, p.height, p.y[0]), (8, 4, 235));
         slot.give_back(p);
-        assert!(slot.state().spare.is_some(), "written in again");
         assert!(matches!(slot.take(soon), Taken::Nothing), "taken");
         slot.set_max((4, 4));
         put(32, 16, 0);
@@ -158,6 +157,9 @@ mod tests {
             panic!("there was one")
         };
         assert_eq!((p.width, p.height, &p.y[..]), (2, 2, &[235; 4][..]));
+        assert!(slot.state().spare.is_none());
+        slot.give_back(p);
+        assert!(slot.state().spare.is_some(), "to write the next one in");
         slot.end("unplugged");
         assert!(matches!(slot.take(long), Taken::Ended(_)));
         assert!(start.elapsed() < long);

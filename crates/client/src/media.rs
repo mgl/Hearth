@@ -212,6 +212,11 @@ impl MediaShared {
         }
     }
 
+    /// Packets of voice and of video that left.
+    pub fn packets_sent(&self) -> u64 {
+        self.frames_sent.load(Ordering::Relaxed) + self.video.packets_sent.load(Ordering::Relaxed)
+    }
+
     /// Send a packet of our videos, unless more than `max_queued` bytes would
     /// wait.
     pub fn send_sealed(&self, packet: Bytes, max_queued: usize) -> bool {
@@ -397,6 +402,8 @@ mod tests {
         assert_eq!(net.path().queued, sent * scratch.len());
         assert_eq!(m.frames_sent.load(Ordering::Relaxed), sent as u64);
         assert_eq!(m.frames_refused.load(Ordering::Relaxed), 100 - sent as u64);
+        m.video.packets_sent.store(3, Ordering::Relaxed);
+        assert_eq!(m.packets_sent(), sent as u64 + 3);
         // behind what a video may have there: 40 ms at 1.6 Mb/s
         m.video.reset();
         m.video.show(hearth_video::Source::Camera, true);

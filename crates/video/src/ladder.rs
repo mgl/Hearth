@@ -171,6 +171,8 @@ mod tests {
         // exactly 70 % is too much
         assert!((1..TIMED).all(|_| !l.encoded(Duration::from_millis(23))));
         assert!(l.encoded(Duration::from_millis(33)));
+        let mut other = Ladder::new(Source::Camera, 4_000_000);
+        assert_eq!(run(&mut other, 24_000), 1, "once in {TIMED} frames");
         assert_eq!(l.format().height, 540);
         assert!(!l.rate(4_000_000, t));
         assert!(!l.rate(4_000_000, t + Duration::from_secs(60)));

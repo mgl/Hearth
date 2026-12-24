@@ -212,6 +212,8 @@ fn to_i420(src: Pixels, out: &mut I420) {
             *o = ((dot(cy, p) + (16 << 15) + (1 << 14)) >> 15) as u8;
         }
     }
+    // no color, and a half to round
+    const MIDDLE: i32 = (128 << 17) + (1 << 16);
     for y in 0..h / 2 {
         let (a, b) = (
             src.row(2 * y).as_chunks::<8>().0,
@@ -223,8 +225,8 @@ fn to_i420(src: Pixels, out: &mut I420) {
             // the sum of four pixels: two more bits
             let c = |i: usize| a[i] as i32 + a[i + 4] as i32 + b[i] as i32 + b[i + 4] as i32;
             let p = [c(0), c(1), c(2)];
-            *u = ((dot(cu, p) + (128 << 17) + (1 << 16)) >> 17) as u8;
-            *v = ((dot(cv, p) + (128 << 17) + (1 << 16)) >> 17) as u8;
+            *u = ((dot(cu, p) + MIDDLE) >> 17) as u8;
+            *v = ((dot(cv, p) + MIDDLE) >> 17) as u8;
         }
     }
 }
@@ -348,9 +350,34 @@ mod tests {
     }
 
     #[test]
+    fn colors_stay_where_they_are() {
+        // red over blue
+        let data: Vec<u8> = (0..4 * 4)
+            .flat_map(|i| {
+                if i < 8 {
+                    [255, 0, 0, 0]
+                } else {
+                    [0, 0, 255, 0]
+                }
+            })
+            .collect();
+        let back = to_bgra(i420(&data, 4, 4, Order::Rgba, (4, 4)).planes(), false);
+        for (i, p) in back.as_chunks::<4>().0.iter().enumerate() {
+            let want = if i < 8 { [0, 0, 255] } else { [255, 0, 0] };
+            let near = p.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 2);
+            assert!(near, "{i}: {p:?}");
+        }
+    }
+
+    #[test]
     fn the_colors_of_others() {
-        // red as BT.601 has it, studio then full range
-        for (full, [y, u, v]) in [(false, [81, 90, 240]), (true, [76, 85, 255])] {
+        // red then green as BT.601 has them, in studio then full range
+        for (full, [y, u, v], [b, g, r]) in [
+            (false, [81, 90, 240], [0, 0, 255]),
+            (true, [76, 85, 255], [0, 0, 255]),
+            (false, [145, 54, 34], [0, 255, 0]),
+            (true, [150, 44, 21], [0, 255, 0]),
+        ] {
             let p = Planes {
                 width: 1,
                 height: 1,
@@ -362,7 +389,8 @@ mod tests {
                 colors: Colors { bt601: true, full },
             };
             let px = to_bgra(p, false);
-            assert!(px[0] <= 2 && px[1] <= 2 && px[2] >= 253, "{px:?}");
+            let near = px.iter().zip([b, g, r]).all(|(a, b)| a.abs_diff(b) <= 2);
+            assert!(near, "{px:?}");
         }
     }
 

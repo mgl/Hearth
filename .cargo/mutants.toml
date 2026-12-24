@@ -102,6 +102,7 @@ exclude_re = [
     " in Pattern::start",
     # cameras and screens, which CI has none of
     "replace list_(cameras|screens) with",
+    "replace match guard !real with true in Job::run",
     # the browser's decoder, not compiled natively
     "replace Video::start_over with",
     # helpers of the tests in modules under `cfg(all(test, ...))`, which
@@ -113,6 +114,8 @@ exclude_re = [
     "replace \\| with \\^ in MediaShared::",
     # equivalent: each setting has its own bit
     "replace \\| with \\^ in VoiceSettings::to_bits",
+    # equivalent: without a rate, there is no room in the queue either
+    "replace > with >= in Video::pace",
     # equivalent: just past the window is the bit of the last packet, set
     "replace < with <= in ReplayWindow::check",
     # equivalent: no source has the bit of a key frame

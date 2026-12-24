@@ -414,6 +414,13 @@ mod tests {
         assert!(b.r.ask(b.now, Duration::from_millis(400)).is_empty());
         b.now += Duration::from_millis(1);
         assert_eq!(b.r.ask(b.now, Duration::from_millis(400)).len(), 1);
+        // a key frame takes longer
+        b.r.start_over();
+        for (ms, asks) in [(0, 1), (799, 0), (1, 1)] {
+            b.now += Duration::from_millis(ms);
+            let got = b.r.ask(b.now, Duration::from_millis(400));
+            assert_eq!(got.len(), asks, "{ms}");
+        }
     }
 
     #[test]

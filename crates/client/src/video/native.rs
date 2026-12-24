@@ -43,7 +43,7 @@ pub struct Devices {
     screen: Option<Sending>,
     runs: u32,
     /// One at a time: many cameras refuse to be opened twice.
-    camera_in_use: Arc<Mutex<()>>,
+    pub(super) camera_in_use: Arc<Mutex<()>>,
 }
 
 /// One of our videos; what it says once stopped is void.
@@ -76,6 +76,12 @@ impl Devices {
             Source::Camera => &mut self.camera,
             Source::Screen => &mut self.screen,
         }
+    }
+
+    /// How many videos were started.
+    #[cfg(test)]
+    pub fn runs(&self) -> u32 {
+        self.runs
     }
 
     pub fn on(&self, s: Source) -> bool {
@@ -433,10 +439,8 @@ impl Stats {
             self.busy.as_millis(),
             self.shown,
         );
-        *self = Self {
-            since: Some(Instant::now()),
-            ..Self::default()
-        };
+        *self = Self::default();
+        self.since = Some(Instant::now());
     }
 }
 
@@ -535,12 +539,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_decoder_too_far_behind_goes_on_with_a_key_frame() {
+        let (frames, queue) = mpsc::sync_channel(1);
+        let mut d = Decoding {
+            frames,
+            broken: Arc::default(),
+        };
+        let mut take = |key| {
+            d.frame(Frame {
+                key,
+                number: 0,
+                time_ms: 0,
+                data: Vec::new(),
+            })
+        };
+        assert!(take(true));
+        assert!(!take(false), "the queue is full");
+        queue.recv().unwrap();
+        assert!(!take(false), "one is missing before it");
+        assert!(take(true));
+        queue.recv().unwrap();
+        assert!(take(false));
+    }
+
+    #[test]
     fn a_list_or_why_there_is_none_is_told() {
-        let (tx, rx) = async_channel::bounded(1);
-        list("test", tx.clone(), || Ok(Event::Cameras(Vec::new())));
-        assert!(matches!(rx.recv_blocking(), Ok(Event::Cameras(_))));
-        list("test", tx, || Err("no portal".into()));
-        assert!(matches!(rx.recv_blocking(), Ok(Event::Error(e)) if e == "no portal"));
+        fn told(answer: Result<Event, String>) -> Event {
+            let (tx, rx) = async_channel::bounded(1);
+            list("test", tx, || answer);
+            rx.recv_blocking().expect("an event")
+        }
+        let found = told(Ok(Event::Cameras(Vec::new())));
+        assert!(matches!(found, Event::Cameras(_)));
+        let refused = told(Err("no portal".into()));
+        assert!(matches!(refused, Event::Error(e) if e == "no portal"));
     }
 
     #[test]
@@ -610,7 +642,9 @@ mod tests {
             }))
             .unwrap();
             sent += 1;
-            seen += pictures.take().len();
+            // still some after a while, not only at first
+            let new = !pictures.take().is_empty();
+            seen += (new && start.elapsed() > 2 * (seen + 1) * LATE) as u32;
         }
         drop(frames);
         decoding.join().unwrap().unwrap();

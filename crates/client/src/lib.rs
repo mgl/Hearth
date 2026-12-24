@@ -301,6 +301,11 @@ fn assemble(
     ))
 }
 
+/// What a call takes with videos of this rate: they come after the voice's.
+fn with_voice(video_bps: u32) -> u32 {
+    congestion::MAX_WIRE + video_bps
+}
+
 /// What to tell the relay of our downlink: [`congestion::MAX_WIRE`] is how it
 /// knows that nothing limits it, also when videos have more than that.
 fn budget_to_report(unlimited: bool, measured: u32) -> u32 {
@@ -401,10 +406,9 @@ async fn adapt_rate(
                 sent_packets: p.sent_packets,
                 lost_packets: p.lost_packets,
                 drops: media.frames_refused.load(Ordering::Relaxed),
-                media_sent: media.frames_sent.load(Ordering::Relaxed)
-                    + video.packets_sent.load(Ordering::Relaxed),
+                media_sent: media.packets_sent(),
                 delivered_bps: None,
-                sent_bps: video_bps.filter(|_| showing).map(|b| b + MAX_WIRE),
+                sent_bps: video_bps.filter(|_| showing).map(with_voice),
             },
         );
         video.set_budget(if showing { own } else { 0 });
@@ -559,6 +563,7 @@ mod tests {
         assert_eq!(budget_to_report(true, max), max);
         assert_eq!(budget_to_report(false, max), max - 1);
         assert_eq!(budget_to_report(false, max + 1), max + 1);
+        assert_eq!((with_voice(0), with_voice(5)), (max, max + 5));
     }
 
     /// A call in progress, with its rate adaptation running.
