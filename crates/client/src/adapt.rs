@@ -315,8 +315,9 @@ mod tests {
         }
 
         async fn quality(&self) -> CallQuality {
-            match self.events.recv().await {
-                Ok(Event::CallQuality(q)) => q,
+            let told = tokio::time::timeout(Duration::from_secs(5), self.events.recv());
+            match told.await {
+                Ok(Ok(Event::CallQuality(q))) => q,
                 e => panic!("{e:?}"),
             }
         }
