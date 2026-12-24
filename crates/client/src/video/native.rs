@@ -444,6 +444,12 @@ impl Stats {
     }
 }
 
+/// Whether to show a picture, the last one having been shown this long ago.
+/// When late, the last in the queue is the one worth it, but is there one?
+fn worth_showing(late: bool, since: Duration) -> bool {
+    !late || since >= LATE
+}
+
 fn decode(
     of: Shown,
     queue: &mpsc::Receiver<Frame>,
@@ -456,8 +462,7 @@ fn decode(
     let mut next = queue.recv().ok();
     while let Some(f) = next {
         let waiting = queue.try_recv().ok();
-        // late: the last picture is the one worth showing, but is there one?
-        let show = waiting.is_none() || shown.elapsed() >= LATE;
+        let show = worth_showing(waiting.is_some(), shown.elapsed());
         let start = Instant::now();
         let decoded = decoder.decode(&f.data, |p| {
             if show {
@@ -537,6 +542,13 @@ fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_picture_is_shown_now_and_then() {
+        let almost = LATE - Duration::from_millis(1);
+        assert!(worth_showing(false, Duration::ZERO));
+        assert!(!worth_showing(true, almost) && worth_showing(true, LATE));
+    }
 
     #[test]
     fn a_decoder_too_far_behind_goes_on_with_a_key_frame() {
