@@ -1,7 +1,7 @@
 (* One identity on several devices: the signed list, and adding a device
    with a code.
 
-   Code (PR 74): crates/crypto/src/devices.rs (Root::sign, Device::joining,
+   Code: crates/crypto/src/devices.rs (Root::sign, Device::joining,
    Device::belongs_to, SignedDevices::verify), crates/crypto/src/link.rs
    (LinkCode: address, seal, open), crates/client/src/engine/linking.rs
    (Ask::Hello, Answer::Root, Ask::Join, Answer::Profile).
