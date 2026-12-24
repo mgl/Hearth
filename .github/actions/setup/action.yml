@@ -17,12 +17,18 @@ runs:
       shell: bash
       run: |
         sudo apt-get update -qq
-        # GPUI on Wayland, PipeWire/ALSA audio, libopus (cmake), and the
-        # wasm build of libopus (clang + llvm-ar)
+        # GPUI on Wayland, PipeWire/ALSA audio, libopus (cmake), AV1 (cmake
+        # and nasm), and the wasm build of libopus (clang + llvm-ar)
         sudo apt-get install -y -qq --no-install-recommends \
-          build-essential cmake pkg-config clang llvm lld libclang-dev \
+          build-essential cmake nasm pkg-config clang llvm lld libclang-dev \
           libwayland-dev libxkbcommon-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
           libasound2-dev libpipewire-0.3-dev
+    - name: NASM, for AV1
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        choco install nasm --yes --no-progress
+        echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
     - name: Rust toolchain (rust-toolchain.toml)
       shell: bash
       run: |

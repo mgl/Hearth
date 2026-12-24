@@ -6,7 +6,8 @@
 //! picks up every call: it then sends a
 //! voice-like test signal encoded with the same Opus pipeline as the apps, and
 //! decodes what it receives, so a browser client can be checked end to end,
-//! voice included.
+//! voice included. It shows a camera and a screen, both made up, and counts
+//! the pictures it receives.
 
 use hearth_client::*;
 use hearth_voice::pipeline::{Mixer, VoiceEncoder, desktop_complexity, rms};
@@ -107,6 +108,28 @@ fn fnv(data: &[u8]) -> u64 {
     })
 }
 
+/// What is seen in the call: the pictures of each video so far.
+async fn watch(c: ClientHandle) {
+    let pictures = c.pictures();
+    let mut seen = std::collections::BTreeMap::new();
+    loop {
+        pictures.wait().await;
+        for ((who, source), p) in pictures.take() {
+            if who.is_none() {
+                continue;
+            }
+            let n = seen.entry(source).or_insert(0u32);
+            *n += 1;
+            if n.is_multiple_of(20) {
+                println!(
+                    "webpeer {source:?}: {} x {}, {n} pictures",
+                    p.width, p.height
+                );
+            }
+        }
+    }
+}
+
 /// While a call is up: talk and listen, reporting what was heard each second.
 async fn voice(c: ClientHandle) {
     let (mut enc, _) = VoiceEncoder::new().expect("opus encoder");
@@ -150,6 +173,7 @@ async fn main() -> anyhow::Result<()> {
     c.send(Command::SetDisplayName("Bob".into()));
     println!("webpeer id {}", identity_to_string(&c.me));
     let mut talking: Option<tokio::task::JoinHandle<()>> = None;
+    tokio::spawn(watch(c.clone()));
     let mut sent_image = false;
     let mut picture = None;
     let mut voice_ids = std::collections::HashSet::new();
@@ -241,6 +265,9 @@ async fn main() -> anyhow::Result<()> {
             Event::Call(Some(v)) if v.phase == CallPhase::Active && talking.is_none() => {
                 println!("webpeer: call active");
                 talking = Some(tokio::spawn(voice(c.clone())));
+                // made up pictures, without sound devices
+                c.send(Command::ShowCamera(true));
+                c.send(Command::ShowScreen(Some(ScreenChoice::Ask)));
             }
             Event::Call(None) => {
                 if let Some(t) = talking.take() {

@@ -6,16 +6,20 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["audio"]
+default = ["audio", "video"]
 ## Real audio I/O on desktop (cpal + libopus 1.6 with DRED/OSCE, echo
 ## cancellation and neural noise suppression). Disable for
 ## headless builds/tests. The browser build always has audio (Web Audio + a
 ## wasm codec worker, built separately from crates/voice).
 audio = ["dep:cpal", "dep:hearth-voice", "dep:hearth-dsp", "dep:rtrb"]
+## Cameras, screens and AV1 on desktop. The browser build has them from Web
+## APIs.
+video = ["hearth-video/capture", "hearth-video/codec"]
 
 [dependencies]
 hearth-proto.workspace = true
 hearth-crypto.workspace = true
+hearth-video = { path = "../video" }
 tokio = { version = "1.55", default-features = false, features = ["sync", "macros"] }
 bytes.workspace = true
 parking_lot.workspace = true

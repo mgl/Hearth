@@ -71,6 +71,7 @@ fn on_page(data: JsValue) {
             with_handle(ClientHandle::reconnect_now);
         }
         "audio-port" | "audio-error" => crate::audio::on_page(&data),
+        "video-port" | "video-shown" | "video-ended" => crate::video::platform::on_page(&data),
         other => tracing::warn!("client worker: unknown message {other:?}"),
     }
 }

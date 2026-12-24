@@ -1,0 +1,75 @@
+//! Cameras and screens. Pictures go to a [`Slot`], from which the encoder
+//! takes the latest when it is ready for one.
+
+mod raw;
+mod slot;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(any(windows, target_os = "macos"))]
+mod camera;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use self::windows as platform;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+mod none;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+use none as platform;
+
+pub use raw::{Layout, Raw};
+pub use slot::{Slot, Taken};
+
+use crate::ladder::Format;
+use std::sync::Arc;
+
+/// A camera.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+}
+
+/// A screen, or a window, to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    pub id: String,
+    pub name: String,
+    pub window: bool,
+}
+
+/// The system asks what to show itself, in a dialog of its own: there is no
+/// list to choose from.
+pub const SYSTEM_PICKS: bool = cfg!(target_os = "linux");
+
+/// A capture in progress, until it is dropped.
+pub struct Capture(#[allow(dead_code)] platform::Capture);
+
+/// May take a second; not for the UI's thread.
+pub fn cameras() -> Result<Vec<Device>, String> {
+    platform::cameras()
+}
+
+/// What can be shown; empty where the [system asks](SYSTEM_PICKS).
+pub fn screens() -> Result<Vec<Screen>, String> {
+    platform::screens()
+}
+
+/// Open a camera, the first one if `id` is not there. What stops it later is
+/// told by the slot ([`Taken::Ended`]).
+pub fn camera(id: Option<&str>, format: Format, to: Arc<Slot>) -> Result<Capture, String> {
+    platform::camera(id, format, to).map(Capture)
+}
+
+/// Show a screen or a window, the main screen without an `id`. Waits for
+/// the user where the [system asks](SYSTEM_PICKS): `Ok(None)` if they
+/// changed their mind.
+pub fn screen(id: Option<&str>, format: Format, to: Arc<Slot>) -> Result<Option<Capture>, String> {
+    Ok(platform::screen(id, format, to)?.map(Capture))
+}

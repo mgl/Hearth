@@ -7,7 +7,8 @@
 //! page (GPUI)  --Command (postcard)-->  client worker (engine, WebTransport, IndexedDB)
 //!              <--Event (postcard)---
 //! page: AudioContext, microphone, AudioWorklet (Window-only APIs), set up on
-//!       the worker's request; then voice worker <-> client worker directly
+//!       the worker's request; then voice worker <-> client worker directly;
+//!       cameras and screens, whose pictures the video worker encodes
 //! ```
 //!
 //! Messages are small JS objects `{t: <type>, ...}`; commands and events are
@@ -16,6 +17,7 @@
 mod audio_host;
 mod log;
 pub mod remote;
+mod video_host;
 mod worker;
 
 pub use remote::start_remote;

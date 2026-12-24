@@ -152,6 +152,8 @@ like a panic does.
 | `engine` | Three peers who send the client anything, once decrypted, while it uses its groups | Groups, history and voice channels stay sound, and the profile can be saved |
 | `note` | Voice message files | At most ten minutes of audio |
 | `mixer` | Voice packets lost, reordered and altered | The output stays within range |
+| `video` | Packets of a video, in any order | What waits is bounded, and frames come out in order |
+| `picture` | AV1 frames | Pictures have the size they say |
 | `invite` | Invite links | A link that is understood makes a link that says the same |
 | `file` | File announcements and first bytes | Names have no path or control character, and cleaning a name again changes nothing |
 

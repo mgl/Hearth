@@ -74,6 +74,7 @@ pub struct MediaShared {
     /// mixer takes it.
     pub gains: Mutex<Option<HashMap<IdentityKey, f32>>>,
     net: Mutex<Option<Arc<Net>>>,
+    pub video: crate::video::Video,
 }
 
 impl MediaShared {
@@ -175,6 +176,7 @@ impl MediaShared {
         *self.sender.lock() = None;
         *self.next_sender.lock() = None;
         self.receiver.lock().clear();
+        self.video.reset();
         self.inbox.lock().clear();
     }
 
@@ -198,7 +200,9 @@ impl MediaShared {
         let Some(net) = self.net.lock().clone() else {
             return false;
         };
-        let max_queued = (self.tuning.load(Ordering::Relaxed) >> 32) as usize;
+        // behind what our videos may have in the queue
+        let max_queued =
+            (self.tuning.load(Ordering::Relaxed) >> 32) as usize + self.video.queue_room();
         if net.send_datagram(Bytes::copy_from_slice(scratch), max_queued) {
             self.frames_sent.fetch_add(1, Ordering::Relaxed);
             true
@@ -206,6 +210,18 @@ impl MediaShared {
             self.frames_refused.fetch_add(1, Ordering::Relaxed);
             false
         }
+    }
+
+    /// Packets of voice and of video that left.
+    pub fn packets_sent(&self) -> u64 {
+        self.frames_sent.load(Ordering::Relaxed) + self.video.packets_sent.load(Ordering::Relaxed)
+    }
+
+    /// Send a packet of our videos, unless more than `max_queued` bytes would
+    /// wait.
+    pub fn send_sealed(&self, packet: Bytes, max_queued: usize) -> bool {
+        let net = self.net.lock().clone();
+        net.is_some_and(|n| n.send_datagram(packet, max_queued))
     }
 
     /// Network thread: authenticate/decrypt and hand over to the mixer.
@@ -228,6 +244,9 @@ impl MediaShared {
                 let owd = local_ms().wrapping_sub(relay_ms);
                 self.owd.store(1 << 32 | owd as u64, Ordering::Relaxed);
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
+                if f.kind != hearth_proto::media::MediaKind::Voice {
+                    return self.video.on_packet(f.sender, f.kind, f.payload);
+                }
                 let mut inbox = self.inbox.lock();
                 if inbox.len() >= 512 {
                     // mixer not running / stalled: keep only recent audio
@@ -383,5 +402,16 @@ mod tests {
         assert_eq!(net.path().queued, sent * scratch.len());
         assert_eq!(m.frames_sent.load(Ordering::Relaxed), sent as u64);
         assert_eq!(m.frames_refused.load(Ordering::Relaxed), 100 - sent as u64);
+        m.video.packets_sent.store(3, Ordering::Relaxed);
+        assert_eq!(m.packets_sent(), sent as u64 + 3);
+        // behind what a video may have there: 40 ms at 1.6 Mb/s
+        m.video.reset();
+        m.video.show(hearth_video::Source::Camera, true);
+        m.video.set_budget(crate::congestion::MAX_WIRE + 1_600_000);
+        assert_eq!(m.video.queue_room(), 8000);
+        while m.send_frame(&[0; 80], 1, &mut scratch) {
+            assert!(net.path().queued <= 9000);
+        }
+        assert!(net.path().queued > 9000 - scratch.len());
     }
 }

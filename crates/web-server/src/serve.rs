@@ -223,7 +223,9 @@ fn security_headers(h: &mut HeaderMap) {
     );
     h.insert(
         "permissions-policy",
-        HeaderValue::from_static("microphone=(self), camera=(), geolocation=()"),
+        HeaderValue::from_static(
+            "microphone=(self), camera=(self), display-capture=(self), geolocation=()",
+        ),
     );
 }
 

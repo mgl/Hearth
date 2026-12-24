@@ -3,7 +3,7 @@
 
 use super::*;
 use gpui::{Anchor, ClipboardEntry, HighlightStyle, InteractiveText, StyledText, UnderlineStyle};
-use gpui_component::{Selectable as _, popover::Popover};
+use gpui_component::popover::Popover;
 use std::ops::Range;
 
 /// Reactions offered, six in a row.

@@ -11,7 +11,7 @@ pass, and how releases are made.
   development packages. On Ubuntu:
 
   ```bash
-  sudo apt install build-essential cmake pkg-config clang llvm lld libclang-dev \
+  sudo apt install build-essential cmake nasm pkg-config clang llvm lld libclang-dev \
     libwayland-dev libxkbcommon-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
     libasound2-dev libpipewire-0.3-dev
   ```

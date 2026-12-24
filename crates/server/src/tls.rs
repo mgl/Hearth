@@ -70,7 +70,7 @@ pub fn cert_fingerprint(der: &[u8]) -> String {
 
 /// Room for outgoing datagrams; what is actually queued is bounded in time
 /// per member (see `rooms::Pace`).
-pub const DATAGRAM_SEND_BUFFER: usize = 64 * 1024;
+pub const DATAGRAM_SEND_BUFFER: usize = 256 * 1024;
 
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::aws_lc_rs::default_provider())
@@ -676,7 +676,7 @@ mod tests {
             "max_idle_timeout: Some(30000)",
             "keep_alive_interval: Some(10s)",
             "datagram_receive_buffer_size: Some(262144)",
-            "datagram_send_buffer_size: 65536",
+            "datagram_send_buffer_size: 262144",
         ] {
             assert!(t.contains(field), "{field} not in {t}");
         }

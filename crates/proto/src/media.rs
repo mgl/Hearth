@@ -1,8 +1,10 @@
 //! Media datagram layout (all fields are authenticated as AEAD associated data):
 //!
 //! ```text
-//! | ver u8 | epoch u32 BE | sender_tag [u8; 8] | counter u64 BE | ciphertext (opus || tag16) |
+//! | kind u8 | epoch u32 BE | sender_tag [u8; 8] | counter u64 BE | ciphertext (frame || tag16) |
 //! ```
+//!
+//! The kind is all the relay reads: it lets video wait, or go, before voice.
 //!
 //! The relay forwards datagrams to the other room members verbatim, behind a
 //! 4-byte timestamp of its own (ms on its clock, wrapping): the receiver
@@ -11,7 +13,30 @@
 
 use crate::ProtoError;
 
-pub const MEDIA_VERSION: u8 = 1;
+/// What a packet carries, its first byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    /// Opus.
+    Voice = 1,
+    /// A piece of a video frame: the first to go on a congested path.
+    Video = 2,
+    /// What the members tell each other about their videos: little, and as
+    /// urgent as voice.
+    Control = 3,
+}
+
+impl MediaKind {
+    /// The kind of `pkt`; `None` when it is no media packet.
+    pub fn of(pkt: &[u8]) -> Option<Self> {
+        match pkt.first()? {
+            1 => Some(Self::Voice),
+            2 => Some(Self::Video),
+            3 => Some(Self::Control),
+            _ => None,
+        }
+    }
+}
+
 pub const HEADER_LEN: usize = 1 + 4 + 8 + 8;
 /// Conservative bound that fits inside a QUIC datagram on any sane path MTU.
 pub const MAX_MEDIA_PACKET: usize = 1100;
@@ -34,6 +59,7 @@ pub fn unstamp(d: &[u8]) -> Option<(u32, &[u8])> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MediaHeader {
+    pub kind: MediaKind,
     pub epoch: u32,
     pub sender: [u8; 8],
     pub counter: u64,
@@ -41,21 +67,23 @@ pub struct MediaHeader {
 
 impl MediaHeader {
     pub fn write(&self, out: &mut Vec<u8>) {
-        out.push(MEDIA_VERSION);
+        out.push(self.kind as u8);
         out.extend_from_slice(&self.epoch.to_be_bytes());
         out.extend_from_slice(&self.sender);
         out.extend_from_slice(&self.counter.to_be_bytes());
     }
 
     pub fn parse(pkt: &[u8]) -> Result<(MediaHeader, &[u8], &[u8]), ProtoError> {
-        if pkt.len() < HEADER_LEN + 16 || pkt.len() > MAX_MEDIA_PACKET || pkt[0] != MEDIA_VERSION {
+        if pkt.len() < HEADER_LEN + 16 || pkt.len() > MAX_MEDIA_PACKET {
             return Err(ProtoError::BadMedia);
         }
+        let kind = MediaKind::of(pkt).ok_or(ProtoError::BadMedia)?;
         let epoch = u32::from_be_bytes(pkt[1..5].try_into().unwrap());
         let sender: [u8; 8] = pkt[5..13].try_into().unwrap();
         let counter = u64::from_be_bytes(pkt[13..21].try_into().unwrap());
         Ok((
             MediaHeader {
+                kind,
                 epoch,
                 sender,
                 counter,
@@ -80,6 +108,7 @@ mod tests {
     fn packet(len: usize) -> Vec<u8> {
         let mut p = Vec::new();
         MediaHeader {
+            kind: MediaKind::Voice,
             epoch: 7,
             sender: [9; 8],
             counter: 1 << 40,
@@ -99,8 +128,17 @@ mod tests {
         assert!(MediaHeader::parse(&packet(HEADER_LEN + 15)).is_err());
         assert!(MediaHeader::parse(&packet(MAX_MEDIA_PACKET)).is_ok());
         assert!(MediaHeader::parse(&packet(MAX_MEDIA_PACKET + 1)).is_err());
-        let mut other_version = packet(100);
-        other_version[0] = MEDIA_VERSION + 1;
-        assert!(MediaHeader::parse(&other_version).is_err());
+        for (byte, kind) in [
+            (0, None),
+            (1, Some(MediaKind::Voice)),
+            (2, Some(MediaKind::Video)),
+            (3, Some(MediaKind::Control)),
+            (4, None),
+        ] {
+            let mut p = packet(100);
+            p[0] = byte;
+            assert_eq!(MediaHeader::parse(&p).ok().map(|(h, ..)| h.kind), kind);
+        }
+        assert_eq!(MediaKind::of(&[]), None);
     }
 }

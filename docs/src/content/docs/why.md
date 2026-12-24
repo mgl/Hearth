@@ -58,7 +58,6 @@ Hearth is young. Before you rely on it, know its limits:
   from the same address as the signed-in one. It cannot read content.
 - **One device is the main one.** Your profile lives on your devices only, and
   only the main one can add or remove others. Keep a backup of its profile.
-- **No video or screen sharing** yet.
 - **One relay per conversation**: everyone in a conversation uses the same
   relay. Relays do not talk to each other.
 - The cryptography has **not been independently audited**.

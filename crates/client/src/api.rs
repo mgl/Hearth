@@ -4,6 +4,7 @@ use crate::group::Person;
 use hearth_crypto::sender_key::GroupId;
 use hearth_crypto::{identity_to_string, parse_identity};
 use hearth_proto::IdentityKey;
+use hearth_video::Source;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -552,7 +553,47 @@ pub enum Command {
     /// Microphone and speakers to use; applies at once, including to a call
     /// in progress, and is saved with the profile.
     SetAudioDevices(DeviceChoice),
+    /// Show our camera to the call ([`DeviceChoice::camera`]), or no longer.
+    ShowCamera(bool),
+    /// Show the call a screen or a window, or no longer.
+    ShowScreen(Option<ScreenChoice>),
+    /// Answered by [`Event::Cameras`].
+    ListCameras,
+    /// What can be shown, answered by [`Event::Screens`]. Nothing where
+    /// [`SYSTEM_PICKS_SCREEN`].
+    ListScreens,
     Shutdown,
+}
+
+/// The system asks what to show in a dialog of its own (Linux desktops,
+/// browsers): use [`ScreenChoice::Ask`]. Elsewhere, choose from
+/// [`Event::Screens`].
+pub const SYSTEM_PICKS_SCREEN: bool = cfg!(any(target_os = "linux", target_arch = "wasm32"));
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScreenChoice {
+    /// What the user picks in the system's dialog, or the main screen where
+    /// there is none.
+    Ask,
+    /// [`ScreenView::id`].
+    This(String),
+}
+
+/// A screen or a window that can be shown in a call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenView {
+    pub id: String,
+    pub name: String,
+    pub window: bool,
+}
+
+/// A video that someone shows in the call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoView {
+    pub who: IdentityKey,
+    pub source: Source,
+    /// Nothing new gets here for now: the link is too weak for video.
+    pub stalled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -721,6 +762,13 @@ pub struct CallView {
     pub muted: bool,
     pub deafened: bool,
     pub audio_error: Option<String>,
+    /// We show our camera, or are about to.
+    pub camera: bool,
+    /// We show a screen, or are about to (the system may be asking which).
+    pub screen: bool,
+    /// What the others show. The pictures come through
+    /// [`crate::ClientHandle::pictures`].
+    pub videos: Vec<VideoView>,
 }
 
 /// How the current call is doing, about once a second while it lasts.
@@ -740,6 +788,8 @@ pub struct CallQuality {
     pub downlink_queue_ms: u32,
     /// The relay lowered our rate for a listener whose downlink is congested.
     pub capped: bool,
+    /// Video we send (b/s): 0 without one, or without the room for it.
+    pub video_bps: u32,
 }
 
 /// [`CallQuality`] in three steps, for an indicator.
@@ -854,7 +904,7 @@ pub struct Alert {
     pub body: String,
 }
 
-/// A sound device. `id` is stable across restarts where the platform allows
+/// A sound device, or a camera. `id` is stable across restarts where the platform allows
 /// (cpal device id on the desktop, `deviceId` in the browser); `name` is shown
 /// to the user and also used to find the device again if its id changed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -863,11 +913,13 @@ pub struct AudioDevice {
     pub name: String,
 }
 
-/// The devices chosen by the user; `None` follows the system default.
+/// The devices chosen by the user; `None` follows the system default (for a
+/// camera, the first one).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceChoice {
     pub input: Option<AudioDevice>,
     pub output: Option<AudioDevice>,
+    pub camera: Option<AudioDevice>,
 }
 
 /// One of our devices.
@@ -1014,6 +1066,9 @@ pub enum Event {
         outputs: Vec<AudioDevice>,
     },
     DeviceChoice(DeviceChoice),
+    /// Cameras present now.
+    Cameras(Vec<AudioDevice>),
+    Screens(Vec<ScreenView>),
     /// Bytes of a file transferred so far (upload or download).
     Transfer {
         conv: ConvId,
@@ -1183,6 +1238,7 @@ mod tests {
             concealed_pct: 0,
             downlink_queue_ms: 0,
             capped: false,
+            video_bps: 0,
         };
         assert_eq!(good.grade(), QualityGrade::Good);
         let low_rate = CallQuality {
@@ -1218,6 +1274,7 @@ mod tests {
             concealed_pct: 0,
             downlink_queue_ms: 0,
             capped: false,
+            video_bps: 0,
         };
         type Set = fn(&mut CallQuality, u32);
         let knobs: [(&str, Set, u32, u32); 4] = [

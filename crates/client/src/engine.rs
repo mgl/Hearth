@@ -13,6 +13,7 @@ use crate::picture::is_picture;
 use crate::rt::{self, Instant};
 use crate::store::*;
 use crate::transfer::{self, MemoryCache};
+use crate::video::{self, Pictures, What};
 use crate::wallet::Wallet;
 use hearth_crypto::Identity;
 use hearth_crypto::devices::{Devices, open_record, record_slot};
@@ -24,6 +25,7 @@ use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, SenderKeyDi
 use hearth_crypto::session::DirectMessage;
 use hearth_crypto::{CryptoError, identity_to_string};
 use hearth_proto::*;
+use hearth_video::Source;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -85,6 +87,15 @@ pub enum Internal {
     /// reopen them (desktop).
     #[cfg_attr(not(native_audio), allow(dead_code))]
     AudioDevicesChanged,
+    /// Someone shows something else, or no longer.
+    VideosChanged,
+    /// One of our videos stopped by itself, or could not start; without an
+    /// error, the user changed their mind.
+    VideoEnded {
+        source: Source,
+        run: u32,
+        error: Option<String>,
+    },
     /// A voice message recorded, or why it could not be.
     #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
     Recorded(Result<Option<(Vec<u8>, u32)>, String>),
@@ -149,6 +160,7 @@ pub struct Engine {
     pub events: async_channel::Sender<Event>,
     pub internal_tx: mpsc::UnboundedSender<Internal>,
     pub audio_enabled: bool,
+    video: video::platform::Devices,
     dirty: bool,
     /// An asynchronous save is in flight; `acks_after_save` waits for it.
     saving: bool,
@@ -252,7 +264,21 @@ impl Engine {
         events: async_channel::Sender<Event>,
         internal_tx: mpsc::UnboundedSender<Internal>,
         audio_enabled: bool,
+        pictures: Arc<Pictures>,
     ) -> Self {
+        let changes = internal_tx.clone();
+        media.video.wire(
+            Arc::new(video::platform::Decoders(pictures.clone())),
+            Box::new(move || {
+                let _ = changes.send(Internal::VideosChanged);
+            }),
+        );
+        let video = video::platform::Devices::new(
+            media.clone(),
+            pictures,
+            internal_tx.clone(),
+            audio_enabled,
+        );
         let wallet = Wallet::new(net.clone(), anon.clone(), st.tokens.clone());
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
         let files_dir = storage.files_dir();
@@ -281,6 +307,7 @@ impl Engine {
             events,
             internal_tx,
             audio_enabled,
+            video,
             dirty: false,
             saving: false,
             acks_after_save: Vec::new(),
@@ -502,6 +529,16 @@ impl Engine {
             muted: c.muted,
             deafened: c.deafened,
             audio_error: c.audio_error.clone(),
+            camera: self.video.on(Source::Camera),
+            screen: self.video.on(Source::Screen),
+            videos: (self.media.video.theirs().into_iter())
+                .filter(|(who, ..)| c.keyed.contains(who))
+                .map(|(who, source, stalled)| VideoView {
+                    who,
+                    source,
+                    stalled,
+                })
+                .collect(),
         });
         self.emit(Event::Call(v));
     }
@@ -742,12 +779,14 @@ impl Engine {
             ServerMsg::OneTimeLow { .. } => self.upload_one_time(),
             ServerMsg::RoomPeers { room, peers } => self.room_peers(room, peers),
             ServerMsg::RateCap {
+                video_bps,
                 room,
                 bps,
                 loss_pct,
             } => {
                 if self.call.as_ref().is_some_and(|c| c.room == room) {
                     self.media.set_rate_cap(bps, loss_pct.into());
+                    self.media.video.set_cap(video_bps);
                 }
             }
             ServerMsg::Welcome { .. }
@@ -780,6 +819,23 @@ impl Engine {
             Internal::AudioDevicesChanged => {
                 if self.call.as_ref().is_some_and(|c| c.audio.is_some()) {
                     self.restart_audio();
+                }
+            }
+            Internal::VideosChanged => {
+                if self.call.is_some() {
+                    self.emit_call();
+                }
+            }
+            Internal::VideoEnded { source, run, error } => {
+                if self.video.ended(source, run) {
+                    if let Some(e) = error {
+                        let what = match source {
+                            Source::Camera => "Camera",
+                            Source::Screen => "Screen sharing",
+                        };
+                        self.error(format!("{what}: {e}"));
+                    }
+                    self.emit_call();
                 }
             }
             Internal::AudioError(e) => {
@@ -1817,14 +1873,32 @@ impl Engine {
             Command::ListAudioDevices => crate::audio::list_devices(self.events.clone()),
             Command::SetAudioDevices(d) => {
                 if d != self.st.devices {
-                    self.st.devices = d.clone();
+                    let old = std::mem::replace(&mut self.st.devices, d.clone());
                     self.dirty = true;
-                    if AudioEngine::RESTART_ON_DEVICE_CHANGE {
+                    if AudioEngine::RESTART_ON_DEVICE_CHANGE
+                        && (&old.input, &old.output) != (&d.input, &d.output)
+                    {
                         self.restart_audio();
+                    }
+                    if old.camera != d.camera && self.video.on(Source::Camera) {
+                        self.video.start(What::Camera(d.camera.clone()));
                     }
                 }
                 self.emit(Event::DeviceChoice(d));
             }
+            Command::ShowCamera(on) => {
+                let camera = What::Camera(self.st.devices.camera.clone());
+                self.show(Source::Camera, on.then_some(camera));
+            }
+            Command::ShowScreen(choice) => {
+                let screen = choice.map(|c| match c {
+                    ScreenChoice::Ask => What::Screen(None),
+                    ScreenChoice::This(id) => What::Screen(Some(id)),
+                });
+                self.show(Source::Screen, screen);
+            }
+            Command::ListCameras => video::platform::list_cameras(self.events.clone()),
+            Command::ListScreens => video::platform::list_screens(self.events.clone()),
             Command::Shutdown | Command::Restore { .. } => {} // seen to by `run`
         }
     }
@@ -1837,7 +1911,25 @@ impl Engine {
             .as_ref()
             .is_some_and(|c| c.conv == ConvId::Group(g))
         {
+            // our videos go on in the new one
+            let shown = Source::ALL.map(|s| (s, self.media.video.shows(s)));
+            let nothing = video::platform::Devices::new(
+                self.media.clone(),
+                Arc::default(),
+                self.internal_tx.clone(),
+                self.audio_enabled,
+            );
+            let video = std::mem::replace(&mut self.video, nothing);
             self.command(Command::JoinVoice(g));
+            self.video = video;
+            for (s, on) in shown {
+                if self.call.is_none() {
+                    self.video.stop(s);
+                } else if on {
+                    self.media.video.show(s, true);
+                }
+            }
+            self.emit_call();
         }
     }
 
@@ -1865,8 +1957,7 @@ impl Engine {
         self.media.reset();
         self.media.deafened.store(false, Ordering::Relaxed);
         // initial own key, (re)distributed as peers show up in the room
-        self.media
-            .set_sender(MediaSender::new(&self.me(), 1, &random()), None);
+        self.set_media_key(1, &random(), None);
         self.media.active.store(true, Ordering::Release);
         self.end_notes();
         let (audio, audio_error) = self.start_audio(true);
@@ -1891,6 +1982,15 @@ impl Engine {
         self.set_mic();
         self.join_room();
         self.emit_call();
+    }
+
+    fn set_media_key(&self, epoch: u32, key: &[u8; 32], delay: Option<Duration>) {
+        let me = self.me();
+        self.media
+            .set_sender(MediaSender::new(&me, epoch, key), delay);
+        self.media
+            .video
+            .set_sender(me, MediaSender::video(&me, epoch, key), delay);
     }
 
     /// Whether the microphone is heard in the call in progress.
@@ -1954,8 +2054,22 @@ impl Engine {
         self.emit_call();
     }
 
+    fn show(&mut self, source: Source, what: Option<What>) {
+        if self.call.is_none() {
+            return;
+        }
+        match what {
+            Some(w) => self.video.start(w),
+            None => self.video.stop(source),
+        }
+        self.emit_call();
+    }
+
     fn leave_call(&mut self) {
         let Some(c) = self.call.take() else { return };
+        for s in Source::ALL {
+            self.video.stop(s);
+        }
         self.set_mic();
         self.anon.send(ClientMsg::LeaveRoom);
         self.media.reset();
@@ -2002,7 +2116,6 @@ impl Engine {
     /// or current group members) ever receive our media key: a malicious relay
     /// cannot add an eavesdropper.
     fn room_peers(&mut self, room: RoomId, peers: Vec<MemberId>) {
-        let me = self.me();
         let Some(c) = self.call.as_mut().filter(|c| c.room == room) else {
             return;
         };
@@ -2017,6 +2130,7 @@ impl Engine {
         for l in &left {
             c.keyed.remove(l);
             self.media.receiver.lock().remove_sender(l);
+            self.media.video.remove(l);
         }
         if !now_in.is_empty() {
             c.talking.get_or_insert_with(Instant::now);
@@ -2027,10 +2141,7 @@ impl Engine {
         // future, joiners can't decrypt the past
         c.epoch = c.epoch.wrapping_add(1);
         let (call, epoch, key) = (c.id, c.epoch, random::<32>());
-        self.media.set_sender(
-            MediaSender::new(&me, epoch, &key),
-            Some(Duration::from_millis(150)),
-        );
+        self.set_media_key(epoch, &key, Some(Duration::from_millis(150)));
         for p in now_in {
             self.send_direct(p, DirectContent::CallKey { call, epoch, key }, None);
         }
@@ -3604,6 +3715,7 @@ mod tests {
                 name: "mic".into(),
             }),
             output: None,
+            camera: None,
         };
         for changed in [true, false] {
             for command in [
@@ -3669,11 +3781,44 @@ mod tests {
             b.e.server_msg(ServerMsg::RateCap {
                 room,
                 bps: 20_000,
+                video_bps: 0,
                 loss_pct: 0,
             });
             assert_eq!(b.e.media.rate_cap(), cap);
         }
     }
+    #[cfg(all(feature = "audio", native_video))]
+    #[tokio::test]
+    async fn another_device_is_used_at_once_and_only_then() {
+        let mut b = Bench::new("devices-of-a-call");
+        b.e.command(Command::StartCall(PEER));
+        b.e.command(Command::ShowCamera(true));
+        assert!(b.e.video.on(Source::Camera));
+        let device = |id: &str| {
+            Some(crate::api::AudioDevice {
+                id: id.into(),
+                name: id.into(),
+            })
+        };
+        // whether the sound, and the camera, started again
+        let choose = |b: &mut Bench, d: &DeviceChoice| {
+            let runs = b.e.video.runs();
+            b.told();
+            b.e.command(Command::SetAudioDevices(d.clone()));
+            let sound = b.told().iter().any(|e| matches!(e, Event::Call(_)));
+            (sound, b.e.video.runs() > runs)
+        };
+        let mut d = DeviceChoice::default();
+        assert_eq!(choose(&mut b, &d), (false, false), "the same");
+        d.camera = device("second camera");
+        assert_eq!(choose(&mut b, &d), (false, true));
+        d.input = device("headset");
+        assert_eq!(choose(&mut b, &d), (true, false));
+        b.e.command(Command::ShowCamera(false));
+        d.camera = None;
+        assert_eq!(choose(&mut b, &d), (false, false), "it is off");
+    }
+
     #[tokio::test]
     async fn a_file_sent_again_does_not_replace_the_first() {
         let mut b = Bench::new("same-file");

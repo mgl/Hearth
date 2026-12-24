@@ -2,10 +2,11 @@
 //! streams only (the `web-sys` WebTransport bindings need
 //! `web_sys_unstable_apis`, which breaks GPUI's web platform).
 
-use super::link::{ByteSink, ByteSource, Link};
+use super::link::{ByteSink, ByteSource, Link, PathStats};
 use anyhow::{Result, anyhow};
 use bytes::Bytes;
 use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
+use std::cell::Cell;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -53,8 +54,8 @@ struct Inner {
     wt: JsWebTransport,
     dgram_writer: WritableStreamDefaultWriter,
     dgram_reader: ReadableStreamDefaultReader,
-    // ignore rejections of fire-and-forget datagram writes
-    swallow: Closure<dyn FnMut(JsValue)>,
+    /// Bytes of the datagrams the browser has not taken yet.
+    waiting: Rc<Cell<usize>>,
 }
 
 /// Most time a datagram may wait in the browser's queue, ms.
@@ -93,7 +94,7 @@ impl WebTransport {
             dgram_writer: writable.get_writer().map_err(js)?,
             dgram_reader: readable.get_reader().unchecked_into(),
             wt,
-            swallow: Closure::new(|_| {}),
+            waiting: Rc::default(),
         })))
     }
 
@@ -135,15 +136,25 @@ impl Link for WebTransport {
     type Recv = WtRecv;
 
     fn send_datagram(&self, d: Bytes) -> bool {
-        let w = &self.0.dgram_writer;
-        // desiredSize <= 0: the browser's queue is full; drop like the network would
-        if w.desired_size().ok().flatten().is_none_or(|s| s <= 0.0) {
-            return false;
-        }
-        let _ = w
-            .write_with_chunk(&Uint8Array::from(d.as_ref()))
-            .catch(&self.0.swallow);
+        // the stream's own limit is one datagram: too few for a video, which
+        // voice would then find in its way. The caller has one, in bytes.
+        let (waiting, len) = (self.0.waiting.clone(), d.len());
+        let chunk = Uint8Array::from(d.as_ref());
+        let written = self.0.dgram_writer.write_with_chunk(&chunk);
+        waiting.set(waiting.get() + len);
+        wasm_bindgen_futures::spawn_local(async move {
+            // it fails when the session ends
+            let _ = JsFuture::from(written).await;
+            waiting.set(waiting.get() - len);
+        });
         true
+    }
+
+    fn path(&self) -> PathStats {
+        PathStats {
+            queued: self.0.waiting.get(),
+            ..PathStats::default()
+        }
     }
 
     async fn recv_datagram(&self) -> Result<Bytes> {
