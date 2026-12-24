@@ -1,0 +1,397 @@
+//! Dialogs about groups: make one, choose its members, its channels, who
+//! administers it and its link. And what is chosen for any conversation.
+
+use super::*;
+use gpui_component::checkbox::Checkbox;
+
+/// How long messages may be asked to live.
+const LIFETIMES: [(Option<u32>, &str); 5] = [
+    (None, "Never"),
+    (Some(3600), "1 hour"),
+    (Some(24 * 3600), "1 day"),
+    (Some(7 * 24 * 3600), "1 week"),
+    (Some(30 * 24 * 3600), "30 days"),
+];
+
+/// Another version of Hearth may offer others.
+pub(in crate::app) fn fmt_lifetime(secs: u32) -> String {
+    let known = LIFETIMES.iter().find(|(s, _)| *s == Some(secs));
+    known.map_or_else(|| format!("{} hours", secs / 3600), |(_, l)| (*l).into())
+}
+
+pub(in crate::app) struct NewGroupDialog {
+    pub(super) name: Entity<InputState>,
+    pub(super) selected: BTreeSet<IdentityKey>,
+}
+
+/// Whether `me` may change what `id` is in a group with these
+/// administrators: not themselves, nor those named before them.
+fn overrules(admins: &[IdentityKey], me: &IdentityKey, id: &IdentityKey) -> bool {
+    let rank = |id| admins.iter().position(|a| a == id);
+    me != id && rank(me).is_some_and(|mine| rank(id).is_none_or(|r| r > mine))
+}
+
+impl HearthApp {
+    pub(in crate::app) fn open_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = NewGroupDialog {
+            name: Self::text_input("Group name", None, window, cx),
+            selected: BTreeSet::new(),
+        };
+        self.open_modal(Modal::CreateGroup(dialog), window, cx);
+    }
+
+    fn open_new_channel(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
+        let name = Self::text_input("new-channel", None, window, cx);
+        self.open_modal(Modal::AddChannel { group, name }, window, cx);
+    }
+
+    fn open_rename_group(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.groups.get(&group).map(|g| g.name.clone());
+        let name = Self::text_input("Group name", name, window, cx);
+        self.open_modal(Modal::RenameGroup { group, name }, window, cx);
+    }
+
+    pub(super) fn new_group_dialog(
+        &self,
+        dialog: Dialog,
+        d: &NewGroupDialog,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Dialog {
+        let picker = self.contact_picker(&d.selected, &[], p, cx);
+        dialog
+            .title("New group")
+            .child(
+                v_flex()
+                    .gap_4()
+                    .child(field("Name", Input::new(&d.name), p))
+                    .child(field("Members", picker, p)),
+            )
+            .footer(self.footer(Some("Create"), cx))
+    }
+
+    pub(super) fn add_members_dialog(
+        &self,
+        dialog: Dialog,
+        group: &GroupId,
+        selected: &BTreeSet<IdentityKey>,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Dialog {
+        let members = self.groups.get(group).map_or(&[][..], |g| &g.members);
+        dialog
+            .title("Add members")
+            .child(self.contact_picker(selected, members, p, cx))
+            .footer(self.footer(Some("Add"), cx))
+    }
+
+    /// Our contacts to choose from, but `exclude`.
+    fn contact_picker(
+        &self,
+        selected: &BTreeSet<IdentityKey>,
+        exclude: &[IdentityKey],
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let contacts = self.contacts.values();
+        let mut contacts = contacts
+            .filter(|c| c.accepted && !exclude.contains(&c.id))
+            .peekable();
+        v_flex()
+            .id("picker")
+            .max_h(px(260.))
+            .overflow_y_scroll()
+            .gap_1()
+            .when(contacts.peek().is_none(), |d| {
+                d.child(note("No contacts available.", p))
+            })
+            .children(contacts.map(|c| {
+                let id = c.id;
+                h_flex()
+                    .gap_3()
+                    .py_1()
+                    .child(
+                        Checkbox::new(format!("pick-{}", hex(&id)))
+                            .checked(selected.contains(&id))
+                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                if let Some(selected) =
+                                    this.modal.as_mut().and_then(Modal::selected)
+                                {
+                                    if *checked {
+                                        selected.insert(id);
+                                    } else {
+                                        selected.remove(&id);
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(self.face(&id, 24.))
+                    .child(div().text_sm().child(c.name.clone()))
+            }))
+    }
+
+    pub(super) fn group_dialog(
+        &self,
+        dialog: Dialog,
+        g: GroupId,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Dialog {
+        let Some(group) = self.groups.get(&g) else {
+            return dialog.title("Group");
+        };
+        let conv = ConvId::Group(g);
+        let admin = group.admins.contains(&self.me);
+        let link = self.group_link(group);
+        let channels = h_flex()
+            .gap_2()
+            .child(section_title("Channels", p))
+            .child(div().flex_1())
+            .when(admin, |d| {
+                d.child(
+                    Button::new("rename-group")
+                        .label("Rename the group")
+                        .icon(I::Pencil)
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_rename_group(g, window, cx)
+                        })),
+                )
+            });
+        dialog
+            .title(
+                h_flex()
+                    .gap_3()
+                    .child(self.group_face(&g, 32., p))
+                    .child(div().min_w_0().truncate().child(group.name.clone())),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .when(admin, |d| d.child(self.picture_buttons(Some(g), cx)))
+                    .when(admin || link.is_some(), |d| {
+                        d.child(self.link_field(g, link, admin, p, cx))
+                    })
+                    .child(channels)
+                    .child(self.channel_list(group, admin, p, cx))
+                    .child(self.lifetime_field(conv, admin, p))
+                    .child(section_title(
+                        &format!("{} members", group.members.len()),
+                        p,
+                    ))
+                    .child(self.member_list(group, p)),
+            )
+            .footer(
+                self.footer(None, cx)
+                    .child(self.clear_button(conv, cx))
+                    .when(admin, |f| {
+                        f.child(
+                            Button::new("add-channel")
+                                .label("New channel")
+                                .icon(I::Hash)
+                                .outline()
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.open_new_channel(g, window, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("add-members")
+                                .label("Add")
+                                .icon(I::UserPlus)
+                                .primary()
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    let selected = BTreeSet::new();
+                                    let modal = Modal::AddMembers { group: g, selected };
+                                    this.open_modal(modal, window, cx)
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("leave-group")
+                            .label("Leave")
+                            .icon(I::LogOut)
+                            .danger()
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.client.send(Command::LeaveGroup(g));
+                                this.close_modal(window, cx);
+                            })),
+                    ),
+            )
+    }
+
+    fn channel_list(
+        &self,
+        group: &GroupView,
+        admin: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let g = group.id;
+        // a group keeps one
+        let removable = admin && group.channels.len() > 1;
+        v_flex()
+            .id("channels")
+            .max_h(px(140.))
+            .overflow_y_scroll()
+            .children(group.channels.iter().enumerate().map(|(i, c)| {
+                let name = c.clone();
+                h_flex()
+                    .gap_2()
+                    .h(px(28.))
+                    .text_sm()
+                    .child(icon(I::Hash, 14., p.muted_fg))
+                    .child(div().flex_1().min_w_0().truncate().child(c.clone()))
+                    .when(removable, |d| {
+                        d.child(
+                            Button::new(("remove-channel", i))
+                                .icon(I::Trash)
+                                .ghost()
+                                .small()
+                                .tooltip("Remove this channel")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    let modal = Modal::RemoveChannel(g, name.clone());
+                                    this.open_modal(modal, window, cx)
+                                })),
+                        )
+                    })
+            }))
+    }
+
+    /// The members, and what we may do with each.
+    fn member_list(&self, group: &GroupView, p: Pal) -> Stateful<Div> {
+        v_flex()
+            .id("members")
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .gap_0p5()
+            .children(group.members.iter().enumerate().map(|(i, &m)| {
+                let admin = group.admins.contains(&m);
+                h_flex()
+                    .gap_3()
+                    .py_1()
+                    .child(self.face(&m, 28.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .child(self.name_of(&m)),
+                    )
+                    .when(admin, |d| d.child(small("Admin", p)))
+                    .when(m != self.me, |d| d.child(self.block_button(i, m)))
+                    .when(overrules(&group.admins, &self.me, &m), |d| {
+                        let promote = Button::new(("promote", i)).icon(I::Crown).small();
+                        let promote = match admin {
+                            true => promote.primary().tooltip("No longer admin"),
+                            false => promote.ghost().tooltip("Make admin"),
+                        };
+                        d.child(promote.on_click(self.sends(Command::SetGroupAdmin {
+                            group: group.id,
+                            member: m,
+                            admin: !admin,
+                        })))
+                        .child(
+                            Button::new(("kick", i))
+                                .icon(I::UserMinus)
+                                .ghost()
+                                .small()
+                                .tooltip("Remove from group")
+                                .on_click(self.sends(Command::RemoveGroupMember {
+                                    group: group.id,
+                                    member: m,
+                                })),
+                        )
+                    })
+            }))
+    }
+
+    fn block_button(&self, i: usize, id: IdentityKey) -> Button {
+        let b = Button::new(("block", i)).icon(I::Ban).small();
+        if self.blocked.contains_key(&id) {
+            let unblock = self.sends(Command::Unblock(id));
+            b.danger().tooltip("Unblock").on_click(unblock)
+        } else {
+            let block = self.sends(Command::Block(id));
+            b.ghost().tooltip("Block").on_click(block)
+        }
+    }
+
+    /// The invite link of a group: anyone in it may pass it on, its
+    /// administrators make it, change it or take it back.
+    fn link_field(
+        &self,
+        g: GroupId,
+        link: Option<String>,
+        is_admin: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let set = |b: Button, on: bool| {
+            b.outline()
+                .on_click(self.sends(Command::SetGroupLink { group: g, on }))
+        };
+        let Some(link) = link else {
+            let make = Button::new("link-make")
+                .label("Create a link")
+                .icon(I::Link);
+            return field("Invite link", h_flex().child(set(make.small(), true)), p);
+        };
+        let copied = link.clone();
+        let row = h_flex()
+            .gap_2()
+            .child(mono_box(link, p).flex_1().min_w_0().truncate())
+            .child(
+                Button::new("link-copy")
+                    .icon(I::Copy)
+                    .outline()
+                    .tooltip("Copy the link")
+                    .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        window.push_notification(Notification::success("Link copied."), cx);
+                    })),
+            )
+            .when(is_admin, |d| {
+                let new = Button::new("link-new").icon(I::RefreshCw);
+                let off = Button::new("link-off").icon(I::Trash);
+                d.child(set(new.tooltip("New link: this one stops working"), true))
+                    .child(set(off.tooltip("Remove the link"), false))
+            });
+        let help = "Whoever has this link can join, once an admin is online. Removing someone \
+                    from the group changes it.";
+        field(
+            "Invite link",
+            v_flex().gap_1().child(row).child(small(help, p)),
+            p,
+        )
+    }
+
+    /// How long the messages of a conversation live, to choose if we may.
+    pub(super) fn lifetime_field(&self, conv: ConvId, ours: bool, p: Pal) -> Div {
+        let now = self.lifetime_of(&conv);
+        let choices = LIFETIMES.map(|(secs, label)| {
+            let b = Button::new(label).label(label).small();
+            let b = if secs == now {
+                b.primary()
+            } else {
+                b.outline()
+            };
+            b.disabled(!ours && secs != now)
+                .on_click(self.sends(Command::SetLifetime { conv, secs }))
+        });
+        let choices = h_flex().gap_1().children(choices);
+        field("New messages disappear after", choices, p)
+    }
+
+    pub(super) fn clear_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
+        Button::new("clear-history")
+            .icon(I::Eraser)
+            .outline()
+            .tooltip("Clear the conversation")
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_modal(Modal::ClearHistory(conv), window, cx)
+            }))
+    }
+}

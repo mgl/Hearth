@@ -158,8 +158,8 @@ impl HearthApp {
                     this.choosing_key = None;
                 } else if holds(&k) {
                     this.choosing_key = None;
-                    if let Some(Modal::Settings { talk, .. }) = &mut this.modal {
-                        talk.key = k.unparse(HERE);
+                    if let Some(Modal::Settings(d)) = &mut this.modal {
+                        d.talk.key = k.unparse(HERE);
                     }
                 }
                 cx.notify();
@@ -175,14 +175,12 @@ impl HearthApp {
             .gap_2()
             .child(self.setting(
                 "push-to-talk",
-                "Push to talk",
-                "In a call, your microphone is heard only while you hold a key.",
+                (
+                    "Push to talk",
+                    "In a call, your microphone is heard only while you hold a key.",
+                ),
                 talk.on,
-                |m, on| {
-                    if let Modal::Settings { talk, .. } = m {
-                        talk.on = on;
-                    }
-                },
+                |d, on| d.talk.on = on,
                 p,
                 cx,
             ))

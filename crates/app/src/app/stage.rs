@@ -55,7 +55,7 @@ impl HearthApp {
                             }
                         }
                     }
-                    cx.notify();
+                    this.panes.draw_main(cx);
                 });
                 if shown.is_err() {
                     break;
@@ -66,7 +66,7 @@ impl HearthApp {
     }
 
     /// The videos of the call and whether they are interrupted, ours last.
-    fn on_stage(&self) -> Vec<(Shown, bool)> {
+    pub(super) fn on_stage(&self) -> Vec<(Shown, bool)> {
         let Some(c) = &self.call else {
             return Vec::new();
         };
@@ -123,7 +123,9 @@ impl HearthApp {
             let ask = Command::ShowScreen(Some(ScreenChoice::Ask));
             self.client.send(ask);
         } else {
-            self.open_modal(ModalKind::ShareScreen, window, cx);
+            self.screens = None;
+            self.client.send(Command::ListScreens);
+            self.open_modal(Modal::ShareScreen, window, cx);
         }
     }
 

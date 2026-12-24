@@ -1,7 +1,7 @@
 (* Sealed direct envelopes: the outer layer of every direct message.
 
    Code: crates/crypto/src/seal.rs (seal_direct, open_direct, sender_key,
-   content_key), the check of the sender in crates/client/src/engine.rs
+   content_key), the check of the sender in crates/client/src/engine/receive.rs
    (deliver, open_session).
 
    An envelope from Alice to Bob:

@@ -391,7 +391,7 @@ impl Engine {
 }
 
 fn device_name(name: &str) -> String {
-    clean(name, 48, false)
+    clean_name(name)
 }
 
 #[cfg(test)]

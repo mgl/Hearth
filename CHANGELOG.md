@@ -25,7 +25,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   profiles are not read. Messages and files take 5 to 10 times less work to
   frame, and the relay keeps one copy of a message sent to many, and no
   longer holds everyone up while it encodes its queues to save them. Drawing
-  a conversation takes less work.
+  a conversation takes less work, and the videos of a call, or who is
+  speaking, no longer draw the whole window again.
 - Privacy: the relay no longer learns who is in a call. Clients enter a
   call's room over their anonymous connection, under a name made for that
   call that only its members can recognise, and audio packets no longer

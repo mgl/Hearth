@@ -436,7 +436,7 @@ impl HearthApp {
                 } else {
                     this.hovered.take_if(|h| *h == id);
                 }
-                cx.notify();
+                this.panes.draw_main(cx);
             }))
             .when(self.marked == Some(m.id), |d| d.bg(p.warning.opacity(0.12)))
             .hover(move |s| s.bg(hover));
@@ -563,7 +563,7 @@ impl HearthApp {
         InteractiveText::new(format!("text-{}", hex(&m.id)), text)
             .on_click(links, move |i, window, cx| match Link::parse(&urls[i]) {
                 Some(invite) => view.update(cx, |this, cx| {
-                    this.open_modal(ModalKind::AddContact(Some(invite)), window, cx)
+                    this.open_add_contact(Some(invite), window, cx)
                 }),
                 None if urls[i].starts_with("hearth") => {}
                 None => cx.open_url(&urls[i]),
@@ -626,7 +626,7 @@ impl HearthApp {
         let Some(pasted) = pasted else { return false };
         // once the paste is over: the dialog takes the focus
         cx.defer_in(window, |this, window, cx| {
-            this.open_modal(ModalKind::Paste(pasted), window, cx)
+            this.open_modal(Modal::Paste(pasted), window, cx)
         });
         true
     }
@@ -740,7 +740,7 @@ impl HearthApp {
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             let (conv, id) = (m.conv, m.id);
             if m.outgoing {
-                this.open_modal(ModalKind::DeleteMessage(conv, id), window, cx);
+                this.open_modal(Modal::DeleteMessage(conv, id), window, cx);
             } else {
                 this.client.send(Command::DeleteMessage { conv, id });
             }
