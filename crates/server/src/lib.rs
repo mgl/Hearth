@@ -12,6 +12,8 @@ mod blobs;
 mod cluster;
 pub mod config;
 mod conn;
+mod cut;
+mod journal;
 mod limits;
 mod rooms;
 mod sessions;
@@ -41,6 +43,8 @@ pub use tls::{cert_fingerprint, hex};
 
 pub(crate) struct Shared {
     pub store: Mutex<store::Store>,
+    /// With a data folder: what `store` queued since it was last saved.
+    pub journal: Option<journal::Journal>,
     /// The clients signed in here.
     pub sessions: sessions::Sessions,
     /// Where the identities this relay owns are signed in. Locked after
@@ -75,6 +79,8 @@ pub struct ServerHandle {
     endpoint: quinn::Endpoint,
     shared: Arc<Shared>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// Ends by itself when the relay stops.
+    maintenance: tokio::task::JoinHandle<()>,
     /// Ends quinn's tasks.
     quic: tokio_util::sync::CancellationToken,
     /// Completes once the UDP socket is closed.
@@ -140,6 +146,7 @@ impl ServerHandle {
             endpoint,
             shared,
             tasks,
+            maintenance,
             quic,
             udp_closed,
             ..
@@ -161,10 +168,14 @@ impl ServerHandle {
         {
             tracing::warn!("connections still open 5 s after shutdown");
         }
+        // a snapshot still being written would replace the last one
+        let _ = maintenance.await;
         if let Some(dir) = &shared.data {
-            let store = shared.store.lock().clone();
-            if let Err(e) = store::save(dir, store).await {
-                tracing::error!("final snapshot failed: {e:#}");
+            let store = tasks::snapshot(&shared.store, shared.journal.as_ref());
+            match (store::save_last(dir, store).await, &shared.journal) {
+                (Ok(()), Some(j)) => j.saved().await,
+                (Ok(()), None) => {}
+                (Err(e), _) => tracing::error!("final snapshot failed: {e:#}"),
             }
         }
         // time for the clients to hear of it
@@ -197,7 +208,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         .await
         .context("bind")?;
     let endpoint = quinn::Endpoint::new_with_abstract_socket(
-        quinn::EndpointConfig::default(),
+        certs.endpoint_config(&config.cluster.node),
         Some(server_config),
         udp,
         runtime,
@@ -205,20 +216,22 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     .context("endpoint")?;
     let addr = endpoint.local_addr()?;
 
-    let initial = match &config.data {
-        Some(dir) => store::load(dir).await.unwrap_or_else(|e| {
-            tracing::warn!("could not load state ({e:#}), starting empty");
-            store::Store::default()
-        }),
+    let mut initial = match &config.data {
+        Some(dir) => store::load(dir).await?,
         None => store::Store::default(),
     };
 
+    let journal = match &config.data {
+        Some(dir) => Some(journal::Journal::open(dir, &mut initial)?),
+        None => None,
+    };
     let blobs = match &config.data {
         Some(dir) => blobs::Blobs::open(dir, config.files.clone()).context("blob storage")?,
         None => blobs::Blobs::memory(config.files.clone()),
     };
     let shared = Arc::new(Shared {
         store: Mutex::new(initial),
+        journal,
         sessions: Default::default(),
         attached: Default::default(),
         cluster,
@@ -238,7 +251,6 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     let mut tasks = vec![
         tokio::spawn(tasks::accept_quic(shared.clone(), endpoint.clone())),
         tokio::spawn(tasks::adapt_rates(shared.clone())),
-        tokio::spawn(tasks::maintain(shared.clone())),
     ];
     if !shared.cluster.alone() {
         let (links, endpoint) = (shared.clone(), endpoint.clone());
@@ -249,6 +261,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         }));
         tasks.push(tokio::spawn(cluster::repair::run(shared.clone())));
     }
+    let maintenance = tokio::spawn(tasks::maintain(shared.clone()));
     match tcp {
         Ok(listener) => {
             let tls = tls::tcp_config(shared.certs.clone())?;
@@ -275,6 +288,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         endpoint,
         shared,
         tasks,
+        maintenance,
         quic,
         udp_closed,
     })

@@ -155,6 +155,13 @@ exclude_re = [
     "(delete !|replace && with \\|\\|) in Engine::note_audio",
     # equivalent: a relay never compares one of its members with itself
     "replace > with >= in Room::set_remote",
+    # only when: the next tick does the same
+    "Engine::flush_early",
+    "Held::to_send",
+    # equivalent: no two clock readings are the same
+    "replace < with <= in Engine::flush$",
+    # diagnostics only: what the log says of an entry cut short
+    "delete ! in Log::open",
     # how often the log repeats that a relay cannot be reached
     "replace != with == in keep",
 ]

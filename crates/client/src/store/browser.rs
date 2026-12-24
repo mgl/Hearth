@@ -191,7 +191,7 @@ impl Storage {
         let (k_state, k_key) = (format!("{profile}/state"), format!("{profile}/key"));
         if let Some(bytes) = get(&db, &k_state).await? {
             let key_file = get(&db, &k_key).await?;
-            let (sealer, mut pages, mut st) = Sealer::open(&bytes, passphrase, key_file)?;
+            let (sealer, mut pages, mut st) = Sealer::open(&bytes, passphrase, |_| key_file)?;
             for (conv, page) in &mut pages {
                 let sealed = get(&db, &page_key(profile, &page.id)).await?;
                 match page.open(&sealed.unwrap_or_default()) {

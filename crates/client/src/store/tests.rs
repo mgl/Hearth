@@ -1,3 +1,4 @@
+use super::cut;
 use super::seal::argon2_key;
 use super::state::SEEN_IDS;
 use super::*;
@@ -150,7 +151,7 @@ fn passphrase_protected() {
     let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
     let (s, _) = Storage::open(&dir, Some("correct horse"), 0).unwrap();
     assert!(s.sealer.has_passphrase());
-    assert!(!dir.join("state.key").exists());
+    assert_eq!(keys(&dir).len(), 0);
     drop(s);
     let locked = |p| Locked::of(&format!("{:#}", Storage::open(&dir, p, 0).err().unwrap()));
     assert_eq!(locked(Some("wrong")), Some(Locked::WrongPassphrase));
@@ -165,15 +166,12 @@ fn a_passphrase_is_set_changed_and_removed() {
     let save = |s: &mut Storage, st: &mut State| s.save(st).unwrap();
     let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
     assert!(!s.sealer.has_passphrase());
-    assert!(dir.join("state.key").exists());
+    assert_eq!(keys(&dir).len(), 1);
     st.display_name = "alice".into();
     s.set_passphrase(Some("first")).unwrap();
     assert!(s.sealer.has_passphrase());
     save(&mut s, &mut st);
-    assert!(
-        !dir.join("state.key").exists(),
-        "the passphrase replaces it"
-    );
+    assert_eq!(keys(&dir).len(), 0, "the passphrase replaces it");
     drop(s);
     assert!(Storage::open(&dir, None, 0).is_err());
     let (mut s, mut st) = Storage::open(&dir, Some("first"), 0).unwrap();
@@ -193,15 +191,16 @@ fn a_passphrase_is_set_changed_and_removed() {
     assert!(!s.sealer.has_passphrase());
     // a key that cannot be removed (here a directory in its place) fails
     // the save, and the next save tries again
-    std::fs::remove_file(dir.join("state.key")).unwrap();
-    std::fs::create_dir_all(dir.join("state.key").join("x")).unwrap();
+    let [key] = &keys(&dir)[..] else { panic!() };
+    std::fs::remove_file(key).unwrap();
+    std::fs::create_dir_all(key.join("x")).unwrap();
     s.set_passphrase(Some("third")).unwrap();
     let e = s.save(&mut st).unwrap_err();
     assert!(e.to_string().contains("old state key"), "{e}");
-    std::fs::remove_dir_all(dir.join("state.key")).unwrap();
-    std::fs::write(dir.join("state.key"), [0u8; 32]).unwrap();
+    std::fs::remove_dir_all(key).unwrap();
+    std::fs::write(key, [0u8; 32]).unwrap();
     save(&mut s, &mut st);
-    assert!(!dir.join("state.key").exists());
+    assert_eq!(keys(&dir).len(), 0);
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -220,7 +219,7 @@ fn a_passphrase_gives_the_key_other_argon2id_implementations_give() {
 fn a_state_file_cut_short_or_foreign_is_corrupted() {
     let sealer = Sealer::create(None).unwrap();
     let key = sealer.stored_key().unwrap().to_vec();
-    let error = |b: &[u8]| match Sealer::open(b, None, Some(key.clone())) {
+    let error = |b: &[u8]| match Sealer::open(b, None, |_| Some(key.clone())) {
         Ok(_) => panic!("{} bytes opened", b.len()),
         Err(e) => e.to_string(),
     };
@@ -341,6 +340,69 @@ fn attachments_survive_a_save() {
 }
 
 /// A profile saved with a message in each of two conversations.
+/// The files of random keys.
+fn keys(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let files = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path());
+    files
+        .filter(|f| f.extension().is_some_and(|e| e == "key"))
+        .collect()
+}
+
+/// Whatever step a save is cut before, the next start finds the last state
+/// saved or the new one, whole, and it can be saved again.
+#[test]
+fn a_save_cut_anywhere_leaves_the_last_one_or_the_new_one() {
+    // the passphrase before, and the one set, if any; it takes long to
+    // derive a key
+    for (old, set) in [
+        (None, None),
+        (None, Some(None)),
+        (None, Some(Some("new"))),
+        (Some("old"), Some(None)),
+    ] {
+        for n in 0.. {
+            let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+            let (mut s, mut st) = Storage::open(&dir, old, 0).unwrap();
+            for conv in [A, B] {
+                let m = message(1, None);
+                st.push_history(MessageView { conv, ..m });
+            }
+            s.save(&mut st).unwrap();
+            st.display_name = "new".into();
+            st.push_history(MessageView {
+                conv: A,
+                ..message(2, None)
+            });
+            if let Some(p) = set {
+                s.set_passphrase(p).unwrap();
+            }
+            cut::before(n);
+            let saved = s.save(&mut st).is_ok();
+            let whole = cut::left() > 0;
+            cut::before(usize::MAX);
+            drop(s);
+            let opened = Storage::open(&dir, set.unwrap_or(old), 0);
+            let (mut s, mut st) = opened
+                .or_else(|_| Storage::open(&dir, old, 0))
+                .unwrap_or_else(|e| panic!("{old:?} to {set:?}, step {n}: {e:#}"));
+            let of = |c| st.history[&c].iter().map(|m| m.id[0]).collect::<Vec<_>>();
+            let new = st.display_name == "new";
+            let a = if new { vec![1, 2] } else { vec![1] };
+            assert_eq!((of(A), of(B)), (a, vec![1]), "{old:?} to {set:?}, step {n}");
+            assert!(new || !saved, "it said it was saved");
+            // what the cut left is gone
+            assert_eq!(pages(&dir).len(), 2);
+            assert_eq!(keys(&dir).len(), usize::from(!s.sealer.has_passphrase()));
+            s.save(&mut st).unwrap();
+            std::fs::remove_dir_all(dir).ok();
+            if whole {
+                assert!(saved && new && n > 5, "{n} steps");
+                break;
+            }
+        }
+    }
+}
+
 fn two_conversations() -> (std::path::PathBuf, Storage, State) {
     let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
     let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
