@@ -125,6 +125,14 @@
    "ref": 2064,
    "max": 3100
   },
+  "micro/media_group_seal/instructions": {
+   "ref": 30783,
+   "max": 46000
+  },
+  "micro/media_group_open/instructions": {
+   "ref": 14674,
+   "max": 22000
+  },
   "micro/ratchet_encrypt/instructions": {
    "ref": 50198,
    "max": 76000

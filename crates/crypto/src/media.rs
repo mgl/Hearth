@@ -12,7 +12,7 @@
 //! packet sent.
 
 use crate::identity::IdentityKey;
-use crate::prims::{Aead, hkdf, hmac256, random, sha256};
+use crate::prims::{Aead, MacKey, hkdf, random, sha256};
 use crate::{CryptoError, Result};
 use hearth_proto::media::{HEADER_LEN, MAX_PROOFS, MediaHeader, MediaKind, PROOF_LEN};
 use serde::{Deserialize, Serialize};
@@ -99,8 +99,8 @@ impl ProofKey {
 
 /// `digest` is the hash of all that comes before the proofs. A hash, not the
 /// AES-GCM tag: who has the AES key can make another packet with the same tag.
-fn proof(key: &[u8; 32], digest: &[u8; 32]) -> [u8; PROOF_LEN] {
-    *hmac256(key, digest).first_chunk().unwrap()
+fn proof(key: &MacKey, digest: &[u8; 32]) -> [u8; PROOF_LEN] {
+    *key.sign(digest).first_chunk().unwrap()
 }
 
 /// The AES key, and the tag that names it in the packets: it changes with the
@@ -131,7 +131,7 @@ pub struct MediaSender {
     pub epoch: u32,
     tag: [u8; 8],
     aead: Aead,
-    proofs: Vec<[u8; 32]>,
+    proofs: Vec<MacKey>,
     counter: u64,
 }
 
@@ -152,7 +152,7 @@ impl MediaSender {
             epoch,
             tag,
             aead,
-            proofs: key.proofs.clone(),
+            proofs: key.proofs.iter().map(MacKey::new).collect(),
             counter: 0,
         }
     }
@@ -254,11 +254,19 @@ impl ReplayWindow {
     }
 }
 
+/// A [`ProofKey`] in use.
+struct Check {
+    key: MacKey,
+    /// Where our proof is among them, and how long they are, in bytes.
+    at: usize,
+    len: usize,
+}
+
 struct RecvKey {
     of: Use,
     identity: IdentityKey,
     aead: Aead,
-    proof: Option<ProofKey>,
+    proof: Option<Check>,
     window: ReplayWindow,
 }
 
@@ -268,9 +276,9 @@ impl RecvKey {
         let Some(p) = &self.proof else {
             return Ok(pkt);
         };
-        let end = pkt.len().checked_sub(p.of as usize * PROOF_LEN);
+        let end = pkt.len().checked_sub(p.len);
         let (pkt, proofs) = pkt.split_at(end.ok_or(CryptoError::Malformed)?);
-        let given = &proofs[p.place as usize * PROOF_LEN..][..PROOF_LEN];
+        let given = &proofs[p.at..][..PROOF_LEN];
         let ours = proof(&p.key, &sha256(&[pkt]));
         // without a branch on where they differ
         let differ = given.iter().zip(ours).fold(0, |d, (a, b)| d | (a ^ b));
@@ -314,7 +322,11 @@ impl MediaReceiver {
                 of,
                 identity: sender,
                 aead,
-                proof: key.proof.clone(),
+                proof: key.proof.as_ref().map(|p| Check {
+                    key: MacKey::new(&p.key),
+                    at: p.place as usize * PROOF_LEN,
+                    len: p.of as usize * PROOF_LEN,
+                }),
                 window: ReplayWindow::new(of.window()),
             });
         }

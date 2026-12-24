@@ -109,19 +109,24 @@ fn encryption() {
     // 20 ms of voice at 48 kb/s, and a chat message
     let (voice, text) = ([0xAB; 120], [b'x'; 200]);
 
-    let key = random();
     const VOICE: usize = 1000;
     let (from, to) = (Identity::generate(), Identity::generate());
-    // in a call of five
-    let (me, own) = (from.public, OwnKey::new(4));
-    let mut tx = MediaSender::new(&me, 1, &own);
-    let mut rx = MediaReceiver::default();
-    rx.add_key(me, 1, &own.given_to(3));
-    let mut packets: Vec<_> = (0..=VOICE).map(|_| Vec::with_capacity(200)).collect();
-    case("media_seal", VOICE, |i| tx.seal(&voice, &mut packets[i]));
-    case("media_open", VOICE, |i| {
-        black_box(rx.open(&packets[i]).unwrap());
-    });
+    let (me, key) = (from.public, random());
+    // in a call of two, then of five
+    for (seal, open, others) in [
+        ("media_seal", "media_open", 1),
+        ("media_group_seal", "media_group_open", 4),
+    ] {
+        let own = OwnKey::new(others);
+        let mut tx = MediaSender::new(&me, 1, &own);
+        let mut rx = MediaReceiver::default();
+        rx.add_key(me, 1, &own.given_to(others - 1));
+        let mut packets: Vec<_> = (0..=VOICE).map(|_| Vec::with_capacity(200)).collect();
+        case(seal, VOICE, |i| tx.seal(&voice, &mut packets[i]));
+        case(open, VOICE, |i| {
+            black_box(rx.open(&packets[i]).unwrap());
+        });
+    }
 
     const TEXT: usize = 200;
     let (secret, bob_ratchet) = (random(), XKeyPair::generate());
