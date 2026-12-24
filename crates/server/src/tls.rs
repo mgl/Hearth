@@ -536,6 +536,9 @@ mod tests {
         assert!(certs.binding_ok(&WebBinding::CertHashes(many.clone())));
         many.push([9; 32]);
         assert!(!certs.binding_ok(&WebBinding::CertHashes(many)));
+        // what the relay calls now and then goes to the present slot
+        certs.rotate().unwrap();
+        state(&certs, |a| assert_eq!(a.slot, now_secs() / SLOT_SECS));
     }
 
     #[test]

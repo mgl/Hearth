@@ -15,8 +15,7 @@ What comes next, roughly in this order. What is already there is in the
 4. **Several relays**, for capacity and availability: messages, prekeys,
    offline queues and voice rooms routed or shared across them, and a Helm
    chart that scales out.
-5. **Several devices per identity**.
-6. **Formal verification of the code.** The protocols are modelled and
+5. **Formal verification of the code.** The protocols are modelled and
    proved in ProVerif ([formal/](formal/README.md)). What remains is the
    code: [Aeneas](https://github.com/AeneasVerif/aeneas), which translates
    safe Rust into Lean, is a candidate to prove that the parsers, the replay

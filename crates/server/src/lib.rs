@@ -89,6 +89,11 @@ impl ServerHandle {
         self.shared.store.lock().queued_for(to)
     }
 
+    /// Device lists kept.
+    pub fn records(&self) -> usize {
+        self.shared.store.lock().records()
+    }
+
     /// SHA-256 hashes of the browser certificates to pin (current, next).
     /// Empty when a CA certificate is configured.
     pub fn web_hashes(&self) -> Vec<[u8; 32]> {
@@ -141,8 +146,8 @@ impl ServerHandle {
             tracing::warn!("connections still open 5 s after shutdown");
         }
         if let Some(dir) = &shared.data {
-            let snapshot = shared.store.lock().snapshot();
-            if let Err(e) = store::save(dir, &snapshot).await {
+            let snapshot = shared.store.lock().clone();
+            if let Err(e) = store::save(dir, snapshot).await {
                 tracing::error!("final snapshot failed: {e:#}");
             }
         }
@@ -314,10 +319,10 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
                 let snapshot = {
                     let mut st = shared.store.lock();
                     st.expire(hearth_proto::now_millis());
-                    st.take_dirty().then(|| st.snapshot())
+                    st.take_dirty().then(|| st.clone())
                 };
                 if let (Some(dir), Some(s)) = (&shared.data, snapshot)
-                    && let Err(e) = store::save(dir, &s).await
+                    && let Err(e) = store::save(dir, s).await
                 {
                     tracing::error!("snapshot failed: {e:#}");
                 }

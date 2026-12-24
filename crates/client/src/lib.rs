@@ -30,7 +30,7 @@ mod web;
 #[cfg(fuzzing)]
 pub mod fuzz {
     pub use crate::content::{
-        Admin, Change, DirectContent, FileRef, GroupContent, GroupState, Message,
+        Admin, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
     };
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;
@@ -229,7 +229,7 @@ fn assemble(
     }
     let net = Arc::new(net::Net::default());
     let anon = Arc::new(net::Net::default());
-    if let Some(r) = &st.relay {
+    if let Some(r) = st.relay.as_ref().filter(|_| !st.removed) {
         net.set_target(r, Some(identity.clone()));
     }
     let media = media::MediaShared::new(anon.clone());
@@ -247,7 +247,7 @@ fn assemble(
     net::spawn(net.clone(), net_tx, Arc::new(|_| {}));
     net::spawn(anon.clone(), anon_tx, sink);
     rt::spawn(adapt_rate(anon.clone(), media.clone(), events_tx.clone()));
-    let me = identity.public;
+    let me = st.me;
     let engine = engine::Engine::new(
         st,
         storage,
@@ -484,4 +484,103 @@ pub async fn start_web(cfg: ClientConfig) -> Result<ClientHandle> {
     let (handle, run) = assemble(&cfg, storage, st)?;
     rt::spawn(run);
     Ok(handle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use congestion::{MAX_WIRE, START_WIRE};
+    use hearth_crypto::media::MediaSender;
+    use hearth_crypto::prims::random;
+    use hearth_proto::ClientMsg;
+    use std::time::Duration;
+
+    /// A call in progress, with its rate adaptation running.
+    struct Call {
+        net: Arc<net::Net>,
+        media: Arc<media::MediaShared>,
+        events: async_channel::Receiver<Event>,
+        sent: tokio::sync::mpsc::UnboundedReceiver<ClientMsg>,
+    }
+
+    impl Call {
+        fn start() -> Self {
+            let (net, sent) = net::Net::fake();
+            let net = Arc::new(net);
+            let media = media::MediaShared::new(net.clone());
+            media.active.store(true, Ordering::Release);
+            let (tx, events) = async_channel::unbounded();
+            rt::spawn(adapt_rate(net.clone(), media.clone(), tx));
+            Self {
+                net,
+                media,
+                events,
+                sent,
+            }
+        }
+
+        async fn quality(&self) -> api::CallQuality {
+            match self.events.recv().await {
+                Ok(Event::CallQuality(q)) => q,
+                e => panic!("{e:?}"),
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_call_quality_tells_what_is_sent_and_whether_a_peer_limits_it() {
+        let call = Call::start();
+        call.media.set_rate_cap(20_000, 0);
+        let q = call.quality().await;
+        let t = congestion::Tuning::for_budget(20_000, 0);
+        assert!(t.frames > 1);
+        assert_eq!((q.bitrate, q.packet_ms), (t.bitrate, t.frames * 20));
+        assert!(q.capped, "our uplink could take more");
+        let said = tokio::time::Instant::now();
+        call.media.set_rate_cap(START_WIRE, 0);
+        assert!(!call.quality().await.capped, "no less than our uplink");
+        assert_eq!(said.elapsed().as_secs(), 1, "once a second");
+        call.net.shutdown().await;
+    }
+
+    /// What the relay forwards starts to queue on our downlink, then no
+    /// longer: the budget told to the relay falls below what gets through,
+    /// then rises again.
+    #[tokio::test]
+    async fn the_relay_is_told_what_our_downlink_can_take() {
+        let mut call = Call::start();
+        let (peer, key) = (random(), random());
+        let mut talker = MediaSender::new(&peer, 1, &key);
+        call.media.receiver.lock().add_key(peer, 1, &key);
+        let start = rt::Instant::now();
+        let mut packet = Vec::new();
+        let mut told = Vec::new();
+        // about 20 kb/s on the wire, headers included
+        let mut pace = tokio::time::interval(Duration::from_millis(50));
+        pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        while told.len() < 2 {
+            pace.tick().await;
+            let at = start.elapsed();
+            assert!(at < Duration::from_secs(20), "told {told:?}");
+            // 200 ms late from the second second on, until the relay knows
+            let late = if at.as_secs() >= 1 && told.is_empty() {
+                200
+            } else {
+                0
+            };
+            let relay_ms = (at.as_millis() as u32).wrapping_sub(late);
+            talker.seal(&[0; 30], &mut packet);
+            let d = hearth_proto::media::stamp(relay_ms, &packet);
+            call.media.on_datagram(d.into());
+            while let Ok(m) = call.sent.try_recv() {
+                if let ClientMsg::DownlinkBudget { bps } = m {
+                    assert!(at.as_secs() >= 1, "nothing queues yet");
+                    told.push(bps);
+                }
+            }
+        }
+        assert!(told[0] < MAX_WIRE / 2, "{told:?}");
+        assert!(told[1] > told[0], "{told:?}");
+        call.net.shutdown().await;
+    }
 }

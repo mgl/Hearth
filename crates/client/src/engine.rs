@@ -15,10 +15,12 @@ use crate::store::*;
 use crate::transfer::{self, MemoryCache};
 use crate::wallet::Wallet;
 use hearth_crypto::Identity;
+use hearth_crypto::devices::{Devices, open_record, record_slot};
+use hearth_crypto::link::LinkCode;
 use hearth_crypto::media::MediaSender;
 use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::seal::{GroupSeal, Opened, open_direct, seal_direct};
-use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
+use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, SenderKeyDistribution};
 use hearth_crypto::session::DirectMessage;
 use hearth_crypto::{CryptoError, identity_to_string};
 use hearth_proto::*;
@@ -34,10 +36,14 @@ pub mod bench;
 mod alerts;
 mod backup;
 mod calllog;
+mod devices;
 mod groups;
 mod lifetime;
+mod linking;
 mod messages;
+mod sync;
 use alerts::{Ring, Told};
+use linking::{Joining, Linking};
 
 const MAX_BODY: usize = 8000;
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
@@ -46,13 +52,28 @@ const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const TALK_TAIL: Duration = Duration::from_millis(200);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
 const PENDING_GROUP_MAX: usize = 1000;
+/// Sealed group messages kept for a member whose devices we do not know.
+const PENDING_ENVELOPES_MAX: usize = 1000;
 const MIN_ONE_TIME: u32 = 40;
 const ONE_TIME_BATCH: usize = 100;
 /// Shorter recordings are a slip of the finger: dropped.
 const MIN_VOICE_MS: u32 = 500;
 
 pub enum Internal {
+    /// The prekeys of a device.
     Bundle(IdentityKey, Option<Box<PrekeyBundle>>),
+    /// Something arrived at the address of our link code.
+    Asked { id: u64, payload: bytes::Bytes },
+    /// The copy for a new device is on the relay, or not.
+    CopyGiven {
+        key: IdentityKey,
+        code: LinkCode,
+        result: Result<FileRef, String>,
+    },
+    /// The copy of our main device's profile, on a new one.
+    CopyTaken(Result<Vec<u8>, String>),
+    /// The record of a person.
+    Devices(IdentityKey, Option<Vec<u8>>),
     /// An asynchronous state write finished (browser storage).
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     Saved(Result<(), String>),
@@ -151,6 +172,16 @@ pub struct Engine {
     notes: Notes,
     /// Alerts given lately, by conversation; those of strangers share one.
     told: HashMap<Option<ConvId>, Told>,
+    /// A code of ours that adds a device.
+    linking: Option<Linking>,
+    /// A code typed here, to be a device of someone.
+    joining: Option<Joining>,
+    /// This profile is now that of a device of someone: start again.
+    joined: bool,
+    /// Our devices may have changed without a word: ask the relay.
+    check_devices: bool,
+    /// We do what another of our devices did: nobody is told.
+    mirroring: bool,
     talk: Talk,
 }
 
@@ -227,13 +258,17 @@ impl Engine {
         let files_dir = storage.files_dir();
         let mut st = st;
         // uploads do not survive a restart: the file is no longer in memory
-        for m in st.history.values_mut().flatten() {
-            if m.outgoing
-                && m.status == MessageStatus::Pending
-                && m.attachment.is_some()
-                && !st.files.contains_key(&m.id)
-            {
-                m.status = MessageStatus::Failed;
+        for h in st.history.values_mut() {
+            let lost = |m: &MessageView| {
+                m.outgoing
+                    && m.status == MessageStatus::Pending
+                    && m.attachment.is_some()
+                    && !st.files.contains_key(&m.id)
+            };
+            // looked for first: what is borrowed to be changed is saved again
+            let lost: Vec<usize> = (0..h.len()).filter(|&i| lost(&h[i])).collect();
+            for i in lost {
+                h[i].status = MessageStatus::Failed;
             }
         }
         Self {
@@ -265,12 +300,17 @@ impl Engine {
             files_dir,
             notes: Notes::default(),
             told: HashMap::new(),
+            linking: None,
+            joining: None,
+            joined: false,
+            check_devices: false,
+            mirroring: false,
             talk: Talk::default(),
         }
     }
 
     fn me(&self) -> IdentityKey {
-        self.id.public
+        self.st.me
     }
 
     fn emit(&self, e: Event) {
@@ -321,7 +361,12 @@ impl Engine {
                 },
                 Some(e) = net_rx.recv() => self.net_event(e),
                 Some(e) = anon_rx.recv() => self.anon_event(e),
-                Some(i) = internal_rx.recv() => self.internal(i),
+                Some(i) = internal_rx.recv() => {
+                    self.internal(i);
+                    if self.joined {
+                        break true;
+                    }
+                }
                 _ = flush.tick() => {
                     self.notes_progress();
                     self.ring();
@@ -333,6 +378,7 @@ impl Engine {
             }
         };
         self.leave_call();
+        self.stop_linking();
         self.dirty = true;
         // final save, waiting for an asynchronous one if needed
         for _ in 0..3 {
@@ -398,6 +444,8 @@ impl Engine {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             me: self.me(),
+            own_devices: self.own_devices(),
+            removed: self.st.removed,
             display_name: self.st.display_name.clone(),
             picture: self.st.picture.clone(),
             relay: self.st.relay.clone(),
@@ -465,14 +513,7 @@ impl Engine {
             return;
         }
         if self.dirty {
-            let bytes = match self.storage.sealer.encrypt(&self.st) {
-                Ok(b) => b,
-                Err(e) => {
-                    self.error(format!("Could not save: {e:#}"));
-                    return;
-                }
-            };
-            match self.storage.persist(bytes, &self.internal_tx) {
+            match self.storage.persist(&mut self.st, &self.internal_tx) {
                 Persist::Done(Ok(())) => self.dirty = false,
                 Persist::Done(Err(e)) => {
                     self.error(format!("Could not save: {e:#}"));
@@ -513,6 +554,7 @@ impl Engine {
             self.dirty = true;
         }
         self.expire(now);
+        self.expire_linking();
         // ringing timeouts
         let expired: Vec<CallId> = self
             .ringing
@@ -611,6 +653,7 @@ impl Engine {
             NetEvent::Connected { .. } => {
                 self.anon_connected = true;
                 self.stocked = false;
+                self.publish_devices();
                 self.join_room();
                 self.send_waiting();
             }
@@ -650,8 +693,10 @@ impl Engine {
             return;
         }
         let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
+        let people = self.st.pending_envelopes.keys().copied();
+        let waiting: HashSet<_> = waiting.into_iter().chain(people).collect();
         for p in waiting {
-            self.request_bundle(p);
+            self.request_keys(p);
         }
         for o in self.st.outbox.iter_mut().filter(|o| !o.sent) {
             o.sent = self.anon.send(ClientMsg::Send {
@@ -667,7 +712,7 @@ impl Engine {
             ServerMsg::Deliver { id, ts, payload } => {
                 self.to_ack.push(id);
                 self.dirty = true;
-                self.deliver(ts, payload);
+                self.deliver(ts, payload.into());
             }
             ServerMsg::Sent { req } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
@@ -715,7 +760,9 @@ impl Engine {
             | ServerMsg::BlobStored { .. }
             | ServerMsg::BlobData { .. }
             | ServerMsg::Tokens { .. }
-            | ServerMsg::TokenKey { .. } => {}
+            | ServerMsg::TokenKey { .. }
+            | ServerMsg::RecordStored { .. }
+            | ServerMsg::Record { .. } => {}
         }
     }
 
@@ -743,6 +790,7 @@ impl Engine {
             }
             Internal::Saved(r) => {
                 self.saving = false;
+                self.storage.save_ended(r.is_ok());
                 let mut acks = std::mem::take(&mut self.acks_after_save);
                 if let Err(e) = r {
                     self.error(format!("Could not save: {e}"));
@@ -781,6 +829,10 @@ impl Engine {
                     Err(reason) => self.fetch_failed(conv, id, reason),
                 }
             }
+            Internal::Asked { id, payload } => self.asked(id, &payload),
+            Internal::CopyGiven { key, code, result } => self.copy_given(key, &code, result),
+            Internal::CopyTaken(copy) => self.copy_taken(copy),
+            Internal::Devices(person, data) => self.devices_answer(person, data),
             Internal::Bundle(peer, bundle) => {
                 self.inflight.remove(&peer);
                 match bundle {
@@ -789,7 +841,7 @@ impl Engine {
                             self.dirty = true;
                             let q = self.st.pending_plain.remove(&peer).unwrap_or_default();
                             for p in q {
-                                self.send_direct(peer, p.content, p.msg);
+                                self.send_to_device(peer, p.content, p.msg);
                             }
                         }
                         Err(e) => self.error(format!("Invalid keys for {}: {e}", short(&peer))),
@@ -1165,7 +1217,7 @@ impl Engine {
 
     // --------------------------------------------------------------- sending
 
-    /// Send a sealed envelope, and keep it until the relay has it.
+    /// Send a sealed envelope to devices, and keep it until the relay has it.
     fn enqueue(
         &mut self,
         to: Vec<IdentityKey>,
@@ -1177,21 +1229,23 @@ impl Engine {
             self.error("Message too large.");
             return;
         }
-        let req = self.st.alloc_req();
-        let sent = self.anon.send(ClientMsg::Send {
-            req,
-            to: to.clone(),
-            payload: payload.clone(),
-        });
-        self.st.outbox.push_back(OutboxItem {
-            req,
-            to,
-            payload,
-            msg,
-            created: now_millis(),
-            ephemeral,
-            sent,
-        });
+        for to in to.chunks(MAX_RECIPIENTS) {
+            let req = self.st.alloc_req();
+            let sent = self.anon.send(ClientMsg::Send {
+                req,
+                to: to.to_vec(),
+                payload: payload.clone(),
+            });
+            self.st.outbox.push_back(OutboxItem {
+                req,
+                to: to.to_vec(),
+                payload: payload.clone(),
+                msg,
+                created: now_millis(),
+                ephemeral,
+                sent,
+            });
+        }
         self.dirty = true;
     }
 
@@ -1201,29 +1255,65 @@ impl Engine {
         content: DirectContent,
         msg: Option<(ConvId, MsgId)>,
     ) {
-        if peer == self.me() {
+        if peer == self.me() || self.mirroring {
+            return;
+        }
+        self.tell_sent(peer, &content);
+        let devices = self.devices_of(&peer).to_vec();
+        if devices.is_empty() {
+            self.keep_waiting(peer, content, msg);
+        } else {
+            for d in devices {
+                self.send_to_device(d, content.clone(), msg);
+            }
+        }
+    }
+
+    fn send_to_device(
+        &mut self,
+        device: IdentityKey,
+        content: DirectContent,
+        msg: Option<(ConvId, MsgId)>,
+    ) {
+        if !self.st.sessions.has_session(&device) {
+            self.keep_waiting(device, content, msg);
             return;
         }
         let ephemeral = is_ephemeral(&content);
-        if self.st.sessions.has_session(&peer) {
-            let Ok(plain) = encode(&content) else { return };
-            match self.seal_direct(&peer, &plain) {
-                Ok(sealed) => self.enqueue(vec![peer], sealed, msg, ephemeral),
-                Err(e) => self.error(format!("Could not encrypt: {e}")),
-            }
-        } else {
-            self.st
-                .pending_plain
-                .entry(peer)
-                .or_default()
-                .push_back(PendingPlain {
-                    content,
-                    created: now_millis(),
-                    msg,
-                });
-            self.dirty = true;
-            self.request_bundle(peer);
+        let claim = self.claim_for(&device, ephemeral);
+        let person = self.owner(&device);
+        let person = person.and_then(|p| self.st.people.get(&p));
+        let knows = person.map_or(0, |p| p.devices.version());
+        let direct = Direct {
+            claim,
+            knows,
+            content,
+        };
+        let Ok(plain) = encode(&direct) else {
+            return;
+        };
+        match self.seal_direct(&device, &plain) {
+            Ok(sealed) => self.enqueue(vec![device], sealed, msg, ephemeral),
+            Err(e) => self.error(format!("Could not encrypt: {e}")),
         }
+    }
+
+    /// Send `content` once the relay has given us the keys of `to`, a device
+    /// or a person.
+    fn keep_waiting(
+        &mut self,
+        to: IdentityKey,
+        content: DirectContent,
+        msg: Option<(ConvId, MsgId)>,
+    ) {
+        let queue = self.st.pending_plain.entry(to).or_default();
+        queue.push_back(PendingPlain {
+            content,
+            created: now_millis(),
+            msg,
+        });
+        self.dirty = true;
+        self.request_keys(to);
     }
 
     /// Encrypt for the session with `peer`, then seal to `peer`.
@@ -1263,7 +1353,7 @@ impl Engine {
     fn remove_contact(&mut self, id: IdentityKey) {
         self.st.contacts.remove(&id);
         self.forget(&ConvId::Direct(id));
-        self.st.pending_plain.remove(&id);
+        self.drop_waiting(&id);
         self.dirty = true;
         self.emit(Event::ContactRemoved(id));
     }
@@ -1373,6 +1463,9 @@ impl Engine {
     }
 
     fn group_send(&mut self, g: GroupId, content: GroupContent, msg: Option<(ConvId, MsgId)>) {
+        if self.mirroring {
+            return;
+        }
         let me = self.me();
         let Some((members, secret)) = self
             .st
@@ -1383,24 +1476,33 @@ impl Engine {
             return;
         };
         let others: Vec<IdentityKey> = members.into_iter().filter(|m| *m != me).collect();
+        // someone whose devices we do not know yet stands for them
+        let (mut devices, mut unknown) = (self.other_devices(), Vec::new());
+        for m in &others {
+            match self.devices_of(m) {
+                [] => unknown.push(*m),
+                d => devices.extend_from_slice(d),
+            }
+        }
         let own = self.st.own_keys.entry(g).or_insert_with(|| OwnGroupKey {
             key: OwnSenderKey::generate(),
             sent_to: BTreeSet::new(),
         });
         let dist = own.key.distribution(g);
-        let missing: Vec<IdentityKey> = others
-            .iter()
-            .filter(|m| !own.sent_to.contains(*m))
-            .copied()
-            .collect();
-        own.sent_to.extend(missing.iter().copied());
-        for m in missing {
-            self.send_direct(m, DirectContent::SenderKey(dist.clone()), None);
+        let missing = |to: &IdentityKey| !own.sent_to.contains(to);
+        let new: Vec<_> = devices.iter().copied().filter(missing).collect();
+        let new_people: Vec<_> = unknown.iter().copied().filter(missing).collect();
+        own.sent_to.extend(new.iter().chain(&new_people));
+        for d in new {
+            self.send_to_device(d, DirectContent::SenderKey(dist.clone()), None);
+        }
+        for p in new_people {
+            self.send_direct(p, DirectContent::SenderKey(dist.clone()), None);
         }
         let Ok(plain) = encode(&content) else { return };
         let own = self.st.own_keys.get_mut(&g).unwrap();
-        let gm = own.key.encrypt(g, me, &plain);
-        if others.is_empty() {
+        let gm = own.key.encrypt(g, self.id.public, &plain);
+        if devices.is_empty() && unknown.is_empty() {
             if let Some((conv, id)) = msg {
                 self.set_status(conv, id, MessageStatus::Sent);
             }
@@ -1408,13 +1510,28 @@ impl Engine {
         }
         let Ok(inner) = encode(&gm) else { return };
         let sealed = GroupSeal::new(&secret).seal(&inner);
-        self.enqueue(others, sealed, msg, false);
+        for p in unknown {
+            let waiting = self.st.pending_envelopes.entry(p).or_default();
+            waiting.push_back(PendingEnvelope {
+                payload: sealed.clone(),
+                msg,
+            });
+            if waiting.len() > PENDING_ENVELOPES_MAX {
+                waiting.pop_front();
+            }
+            self.dirty = true;
+        }
+        if !devices.is_empty() {
+            self.enqueue(devices, sealed, msg, false);
+        }
     }
 
     /// `member` is out of the group: they are heard and shown no more, and
     /// our next message there takes a new key, which they do not get.
     fn member_left(&mut self, g: &GroupId, member: &IdentityKey) {
-        self.st.group_keys.remove_member(g, member);
+        for d in self.devices_of(member).to_vec() {
+            self.st.group_keys.remove_member(g, &d);
+        }
         self.st.own_keys.remove(g);
         if let Some(v) = self.voice.get_mut(g) {
             v.remove(member);
@@ -1425,8 +1542,17 @@ impl Engine {
     // -------------------------------------------------------------- commands
 
     fn command(&mut self, c: Command) {
+        self.tell_did(&c);
         let me = self.me();
         match c {
+            Command::LinkDevice => self.link_device(),
+            Command::ConfirmDevice => self.confirm_device(),
+            Command::CancelLinking => self.cancel_linking(),
+            Command::JoinIdentity { code, name } => self.join_identity(&code, name),
+            Command::RemoveDevice(key) => self.remove_device(key),
+            Command::SetRelay(_) if self.st.removed => {
+                self.error("This device was removed from your identity.");
+            }
             Command::SetRelay(addr) => match self.st.use_relay(&addr) {
                 Ok(_) => self.relay_changed(),
                 Err(e) => self.error(format!("relay: {e:#}")),
@@ -1609,6 +1735,7 @@ impl Engine {
             }
             Command::DeclineCall(call) => {
                 if let Some((from, _)) = self.ringing.remove(&call) {
+                    self.tell_own(&Own::Call(call));
                     self.send_direct(from, DirectContent::CallDecline { call }, None);
                     self.log_call(from, &call, now_millis(), false, CallEnd::Declined);
                 }
@@ -1640,6 +1767,8 @@ impl Engine {
                         None,
                     );
                 }
+                let joined = true;
+                self.tell_own(&Own::Voice { group: g, joined });
                 self.voice.entry(g).or_default().insert(me);
                 self.emit_group(&g);
             }
@@ -1732,6 +1861,7 @@ impl Engine {
         phase: CallPhase,
         allowed: BTreeSet<IdentityKey>,
     ) {
+        self.tell_own(&Own::Call(id));
         self.media.reset();
         self.media.deafened.store(false, Ordering::Relaxed);
         // initial own key, (re)distributed as peers show up in the room
@@ -1783,7 +1913,7 @@ impl Engine {
         if let Some(c) = &self.call {
             self.anon.send(ClientMsg::JoinRoom {
                 room: c.room,
-                member: calls::member(&c.id, &self.id.public),
+                member: calls::member(&c.id, &self.st.me),
                 seat: c.seat,
             });
         }
@@ -1857,8 +1987,10 @@ impl Engine {
                         None,
                     );
                 }
-                if let Some(v) = self.voice.get_mut(&g) {
-                    v.remove(&self.id.public);
+                let joined = false;
+                self.tell_own(&Own::Voice { group: g, joined });
+                if let Some(v) = self.voice.get_mut(&g).filter(|_| !self.mirroring) {
+                    v.remove(&self.st.me);
                 }
                 self.emit_group(&g);
             }
@@ -1920,6 +2052,9 @@ impl Engine {
             self.group_message(gm, ts);
             return;
         }
+        if self.answered(&payload) {
+            return;
+        }
         match open_direct(&self.id, &payload) {
             Ok(opened) => self.open_session(ts, opened),
             // or a group whose invite has not arrived yet
@@ -1931,57 +2066,67 @@ impl Engine {
     }
 
     fn open_session(&mut self, ts: u64, opened: Opened) {
-        let from = opened.sender;
-        if from == self.me() {
-            return;
-        }
+        let device = opened.sender;
         let Ok(dm) = decode::<DirectMessage>(&opened.inner) else {
             return;
         };
         match self
             .st
             .sessions
-            .decrypt(&self.id, &mut self.st.prekeys, &from, &dm)
+            .decrypt(&self.id, &mut self.st.prekeys, &device, &dm)
         {
             Ok(plain) => {
-                if let Ok(c) = decode::<DirectContent>(&plain) {
-                    self.direct(from, ts, c);
+                if let Ok(Direct {
+                    claim,
+                    knows,
+                    content,
+                }) = decode(&plain)
+                {
+                    match self.speaker(&device, claim) {
+                        // each device writes in groups with its own key
+                        Some(_) if let DirectContent::SenderKey(d) = &content => {
+                            self.sender_key(device, d);
+                        }
+                        Some(from) if from == self.me() => {
+                            if let DirectContent::Own(own) = content {
+                                self.own(device, ts, own);
+                            }
+                        }
+                        Some(from) => {
+                            self.st.heard.insert(device, knows);
+                            self.pass_on(from, &content, knows);
+                            self.direct(from, ts, content);
+                        }
+                        None => tracing::debug!("a device of nobody: {}", short(&device)),
+                    }
                 }
             }
             Err(CryptoError::Duplicate) => {}
-            Err(e) => tracing::debug!("undecryptable direct message from {}: {e}", short(&from)),
+            Err(e) => {
+                tracing::debug!("undecryptable direct message from {}: {e}", short(&device))
+            }
         }
     }
 
     fn group_message(&mut self, gm: GroupMessage, ts: u64) {
-        let member = self
-            .st
-            .groups
-            .get(&gm.group)
-            .is_some_and(|g| g.state.members.contains(&gm.sender));
-        let result = if member {
-            self.st.group_keys.decrypt(&gm)
-        } else {
-            Err(CryptoError::NoSession)
+        // the relay's name for them is their device
+        let from = self.owner(&gm.sender);
+        let group = self.st.groups.get(&gm.group);
+        let member = |p: &IdentityKey| group.is_some_and(|g| g.state.members.contains(p));
+        let from = from.filter(member);
+        let (from, result) = match from {
+            Some(p) => (p, self.st.group_keys.decrypt(&gm)),
+            None => (gm.sender, Err(CryptoError::NoSession)),
         };
         match result {
             // read all the same: their key moves on with each message
-            Ok(_) if self.st.blocked.contains_key(&gm.sender) => {}
+            Ok(_) if self.st.blocked.contains_key(&from) => {}
             Ok(plain) => {
-                let (g, from) = (gm.group, gm.sender);
-                let conv = ConvId::Group(g);
-                match decode::<GroupContent>(&plain) {
-                    Ok(GroupContent::Message { channel, message }) => {
-                        let channels = &self.st.groups[&g].state.channels;
-                        let there = channels.contains(&channel);
-                        let channel = there.then_some(channel);
-                        let channel = channel.unwrap_or_else(|| channels[0].clone());
-                        self.incoming(conv, Some(channel), from, ts, message);
+                if let Ok(content) = decode(&plain) {
+                    if from != self.me() {
+                        self.pass_on_group(gm.group, &gm.sender, from, &content);
                     }
-                    Ok(GroupContent::Change { id, change }) => {
-                        self.changed(conv, from, id, &change);
-                    }
-                    Err(_) => {}
+                    self.group_content(gm.group, from, ts, content);
                 }
             }
             Err(CryptoError::NoSession) => {
@@ -1997,6 +2142,28 @@ impl Engine {
         }
     }
 
+    /// `from`, a member, says `content` in `g`: we do too, from another
+    /// device.
+    fn group_content(&mut self, g: GroupId, from: IdentityKey, ts: u64, content: GroupContent) {
+        let conv = ConvId::Group(g);
+        match content {
+            GroupContent::Message { channel, message } => {
+                let channels = &self.st.groups[&g].state.channels;
+                let there = channels.contains(&channel);
+                let channel = there.then_some(channel);
+                let channel = channel.unwrap_or_else(|| channels[0].clone());
+                if from == self.me() {
+                    self.said_elsewhere(conv, Some(channel), message);
+                } else {
+                    self.incoming(conv, Some(channel), from, ts, message);
+                }
+            }
+            GroupContent::Change { id, change } => {
+                self.changed(conv, from, id, &change);
+            }
+        }
+    }
+
     fn retry_pending_group(&mut self) {
         for (ts, gm) in self.st.take_openable() {
             self.group_message(gm, ts);
@@ -2007,8 +2174,16 @@ impl Engine {
         }
     }
 
+    fn sender_key(&mut self, device: IdentityKey, d: &SenderKeyDistribution) {
+        self.st.group_keys.add(device, d);
+        self.dirty = true;
+        self.retry_pending_group();
+    }
+
+    /// `c` arrives from a device of `from`.
     fn direct(&mut self, from: IdentityKey, ts: u64, c: DirectContent) {
-        if self.st.ignores(&from, &c) {
+        let me = self.me();
+        if from == me || self.st.ignores(&from, &c) {
             return;
         }
         match c {
@@ -2035,17 +2210,16 @@ impl Engine {
                 picture,
                 hello,
             } => self.member(from, group, Person { name, picture }, hello),
+            DirectContent::Devices => {} // the claim was enough
+            DirectContent::Own(_) => {}  // it is not one of ours
             DirectContent::Restored => self.peer_restored(from),
             DirectContent::Lifetime(secs) => self.peer_lifetime(from, secs),
             DirectContent::GroupState(state) => self.group_state(from, state),
             DirectContent::GroupLeave { group } => self.left_group(from, group),
             DirectContent::Join { group, link } => self.asked_to_join(from, group, link),
             DirectContent::JoinRefused { group } => self.join_refused(from, group),
-            DirectContent::SenderKey(d) => {
-                self.st.group_keys.add(from, &d);
-                self.dirty = true;
-                self.retry_pending_group();
-            }
+            // that of a device: see [`Engine::open_session`]
+            DirectContent::SenderKey(_) => {}
             DirectContent::CallInvite { call } => {
                 if !self.st.trusts(&from) {
                     return; // only accepted contacts may ring us
@@ -2123,7 +2297,10 @@ mod tests {
         async fn sent(&mut self) -> Vec<ClientMsg> {
             // requests are sent from tasks of their own
             tokio::task::yield_now().await;
-            std::iter::from_fn(|| self.anon_out.try_recv().ok()).collect()
+            let all = std::iter::from_fn(|| self.anon_out.try_recv().ok());
+            // each connection sends our devices
+            all.filter(|m| !matches!(m, ClientMsg::PutRecord { .. }))
+                .collect()
         }
     }
 
@@ -2763,7 +2940,8 @@ mod tests {
         let mut b = Bench::new("read");
         let g = b.join_group(false);
         let mut key = OwnSenderKey::generate();
-        b.e.direct(PEER, 0, DirectContent::SenderKey(key.distribution(g)));
+        b.knows(PEER);
+        b.e.sender_key(PEER, &key.distribution(g));
         for _ in 0..2 {
             b.receive_text(PEER);
             let text = GroupContent::Message {
@@ -3327,7 +3505,8 @@ mod tests {
         b.e.direct(PEER, 0, DirectContent::GroupState(state));
         assert_eq!(b.state().name, "Renamed");
         let mut key = OwnSenderKey::generate();
-        b.e.direct(PEER, 0, DirectContent::SenderKey(key.distribution(g)));
+        b.knows(PEER);
+        b.e.sender_key(PEER, &key.distribution(g));
         let mut say = |b: &mut Bench| {
             let text = GroupContent::Message {
                 channel: String::new(),

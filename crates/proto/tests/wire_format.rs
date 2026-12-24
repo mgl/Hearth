@@ -174,6 +174,30 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             },
         ),
         ("client.get_token_key", ClientMsg::GetTokenKey { req: 24 }),
+        (
+            "client.put_record",
+            ClientMsg::PutRecord {
+                req: 25,
+                record: Box::new(Record {
+                    slot: key(0xD1),
+                    writer: key(0xD2),
+                    version: 300,
+                    data: vec![0xD3; 5],
+                    sig: sig(0xD4),
+                }),
+                token: Some(Token {
+                    nonce: [0xB2; 32],
+                    mac: [0xB3; 32],
+                }),
+            },
+        ),
+        (
+            "client.get_record",
+            ClientMsg::GetRecord {
+                req: 26,
+                slot: key(0xD1),
+            },
+        ),
     ]
 }
 
@@ -205,7 +229,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             ServerMsg::Deliver {
                 id: 12345,
                 ts: 1_766_000_000_000,
-                payload: vec![0, 1, 2, 255],
+                payload: vec![0, 1, 2, 255].into(),
             },
         ),
         ("server.sent", ServerMsg::Sent { req: 43 }),
@@ -293,6 +317,21 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 key: [0xB7; 32],
             },
         ),
+        ("server.record_stored", ServerMsg::RecordStored { req: 25 }),
+        (
+            "server.record.some",
+            ServerMsg::Record {
+                req: 26,
+                data: Some(vec![0xD3; 5]),
+            },
+        ),
+        (
+            "server.record.none",
+            ServerMsg::Record {
+                req: 26,
+                data: None,
+            },
+        ),
     ]
 }
 
@@ -351,9 +390,9 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 18);
+    assert_eq!(c.len(), 20);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
-    assert_eq!(s.len(), 17);
+    assert_eq!(s.len(), 19);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
 }
 
@@ -373,6 +412,14 @@ fn media_and_framing_layouts_as_recorded() {
     assert_eq!(aad.len(), media::HEADER_LEN);
     assert_eq!(body, &[0xEE; 16]);
     lines.push(("media.packet".into(), hex(&pkt)));
+    let record = Record {
+        slot: key(0xD1),
+        writer: key(0xD2),
+        version: 300,
+        data: vec![0xD3; 5],
+        sig: sig(0xD4),
+    };
+    lines.push(("record.signed".into(), hex(&record.message())));
     let s = stamp(0xDEAD_BEEF, &pkt);
     assert_eq!(unstamp(&s), Some((0xDEAD_BEEF, &pkt[..])));
     lines.push(("media.stamped".into(), hex(&s)));
