@@ -20,6 +20,8 @@ exclude_globs = [
     "crates/client/src/engine/bench.rs",
     # UI layer: views, checked by the end-to-end and screenshot tests
     "crates/app/**",
+    # tests under `cfg(all(test, ...))`, which cargo-mutants does not recognise
+    "crates/client/src/store/tests.rs",
     # browser-only glue, not compiled natively
     "crates/client-web/**",
     "crates/client/src/web/**",
@@ -98,6 +100,8 @@ exclude_re = [
     # diagnostics only: what the log says of videos
     "Stats::decoded",
     "replace \\+= with .= in decode$",
+    "in (Adapter::log_video|log_voice|or_none|or_dash)$",
+    "replace (Adapter::log_video|log_voice|or_none|or_dash) ",
     "replace \\|\\| with && in Adapter::report",
     # the picture that stands for a camera or a screen in the tests
     " in Pattern::start",

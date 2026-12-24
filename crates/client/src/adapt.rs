@@ -338,6 +338,25 @@ mod tests {
         call.net.shutdown().await;
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn what_was_lost_before_a_call_does_not_count_in_it() {
+        let call = Call::start();
+        call.media.frames_concealed.store(3, Ordering::Relaxed);
+        assert_eq!(
+            call.quality().await.concealed_pct,
+            congestion::concealed_pct(3)
+        );
+        call.media.active.store(false, Ordering::Release);
+        call.media.frames_concealed.store(9, Ordering::Relaxed);
+        tokio::time::sleep(2 * congestion::TICK).await;
+        call.media.active.store(true, Ordering::Release);
+        let resumed = tokio::time::Instant::now();
+        assert_eq!(call.quality().await.concealed_pct, 0);
+        let ticks = resumed.elapsed().as_millis() / congestion::TICK.as_millis();
+        assert_eq!(ticks as u32, REPORT_EVERY - 1, "a second of its own");
+        call.net.shutdown().await;
+    }
+
     /// What the relay forwards starts to queue on our downlink, then no
     /// longer: the budget told to the relay falls below what gets through,
     /// then rises again.
