@@ -1,0 +1,56 @@
+(* Files: chunks sealed under a key that travels end to end.
+
+   Code: crates/crypto/src/file.rs (FileCipher::seal, open, open_all),
+   crates/client/src/transfer.rs (the key, blob id and size inside the
+   message that announces the file).
+
+   Alice sends Bob a file of two chunks. The key, the blob id and the size
+   reach Bob end to end (a private channel here: pqxdh.pv and ratchet.pv
+   show why); the relay stores the sealed chunks, and serves Bob whatever
+   it likes: any chunk of any file, in any order. Alice sends any number of
+   files.
+
+   Properties: the content stays secret; Bob puts together a file only as
+   Alice sealed it, each chunk in its place.
+
+   Mutant: m-no-index (the chunk index out of the nonce and the associated
+   data): the relay swaps two chunks. *)
+
+free toBob: channel [private].
+const label, i0, i1, count2: bitstring.
+
+event Sealed(bitstring, bitstring, bitstring).
+event Assembled(bitstring, bitstring, bitstring).
+
+query id: bitstring, x: bitstring, y: bitstring, f: bitstring;
+  event(Assembled(id, x, y)) ==> event(Sealed(id, x, y));
+  attacker(f) && event(Sealed(id, f, y));
+  attacker(f) && event(Sealed(id, x, f));
+  event(Assembled(id, x, y)).
+
+(* FileCipher: the nonce holds the index, the associated data the label,
+   the index and the chunk count. The nonce is folded into the key. *)
+letfun chunk_key(k: key, i: bitstring) = hkdf(k2b(k), label, i).  (*-m-no-index*)
+(*+m-no-index
+letfun chunk_key(k: key, i: bitstring) = hkdf(k2b(k), label, label).
+*)
+letfun chunk_ad(i: bitstring) = (label, i, count2).  (*-m-no-index*)
+(*+m-no-index
+letfun chunk_ad(i: bitstring) = (label, count2).
+*)
+letfun seal_chunk(k: key, i: bitstring, m: bitstring) = aead(chunk_key(k, i), chunk_ad(i), m).
+
+let Alice =
+  ! new fk: key; new id: bitstring; new f1: bitstring; new f2: bitstring;
+    event Sealed(id, f1, f2);
+    out(toBob, (id, fk, count2));
+    out(c, (id, seal_chunk(fk, i0, f1), seal_chunk(fk, i1, f2))).
+
+let Bob =
+  ! in(toBob, (id: bitstring, fk: key, =count2));
+    in(c, (s1: bitstring, s2: bitstring));
+    let x = open(chunk_key(fk, i0), chunk_ad(i0), s1) in
+    let y = open(chunk_key(fk, i1), chunk_ad(i1), s2) in
+    event Assembled(id, x, y).
+
+process Alice | Bob

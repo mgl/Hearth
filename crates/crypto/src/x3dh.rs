@@ -9,12 +9,14 @@ use crate::{CryptoError, Result};
 use hearth_proto::{KEM_CIPHERTEXT, OneTimePrekey, PrekeyBundle, SignedPrekey};
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use zeroize::Zeroize;
 
 const SPK_CONTEXT: &[u8] = b"hearth-signed-prekey-v2";
 /// Signed prekeys are rotated after this many milliseconds.
 pub const SPK_ROTATION_MS: u64 = 7 * 24 * 3600 * 1000;
+/// First messages remembered per signed prekey, the oldest forgotten first.
+const TAKEN_PER_SPK: usize = 4096;
 
 /// Sent with every message of a session until the responder answers, so the
 /// session can be established even if the first message is lost.
@@ -40,6 +42,11 @@ pub struct PrekeyStore {
     current_spk: u32,
     one_time: BTreeMap<u32, XKeyPair>,
     next_id: u32,
+    /// Ephemeral keys of the first messages taken under each signed
+    /// prekey. Without a one-time prekey, nothing else in a first message
+    /// is used up: a relay that replays one after its session made way for
+    /// newer ones would open that session again.
+    taken: BTreeMap<u32, VecDeque<[u8; 32]>>,
 }
 
 impl PrekeyStore {
@@ -71,6 +78,7 @@ impl PrekeyStore {
                 .unwrap()
                 .0;
             self.signed.remove(&oldest);
+            self.taken.remove(&oldest);
         }
     }
 
@@ -197,18 +205,24 @@ pub struct ResponderResult {
     pub sk: [u8; 32],
     pub ad: Vec<u8>,
     pub spk: XKeyPair,
-    pub consumed_opk: Option<u32>,
 }
 
-/// Run X3DH as responder. Does *not* delete the one-time prekey: the caller
-/// must call [`PrekeyStore::consume_one_time`] only after the first message
-/// authenticated, so forged headers cannot burn prekeys.
+/// Run X3DH as responder. Does *not* use up anything: the caller must call
+/// [`PrekeyStore::consume`] only after the first message authenticated, so
+/// forged headers cannot burn prekeys.
 pub fn respond(me: &Identity, store: &PrekeyStore, h: &PrekeyHeader) -> Result<ResponderResult> {
     verify_identity_x(&h.identity, &h.identity_x, &h.identity_x_sig)?;
     let (spk, kem, _) = store
         .signed
         .get(&h.spk_id)
         .ok_or(CryptoError::UnknownPrekey)?;
+    if store
+        .taken
+        .get(&h.spk_id)
+        .is_some_and(|t| t.contains(&h.ephemeral))
+    {
+        return Err(CryptoError::Duplicate);
+    }
     let mut dhs = vec![
         spk.dh(&h.identity_x)?,
         me.x.dh(&h.ephemeral)?,
@@ -227,13 +241,21 @@ pub fn respond(me: &Identity, store: &PrekeyStore, h: &PrekeyHeader) -> Result<R
         sk,
         ad,
         spk: spk.clone(),
-        consumed_opk: h.opk_id,
     })
 }
 
 impl PrekeyStore {
-    pub fn consume_one_time(&mut self, id: u32) {
-        self.one_time.remove(&id);
+    /// The first message with header `h` authenticated: its one-time
+    /// prekey is gone, and the message is never taken again.
+    pub fn consume(&mut self, h: &PrekeyHeader) {
+        if let Some(id) = h.opk_id {
+            self.one_time.remove(&id);
+        }
+        let taken = self.taken.entry(h.spk_id).or_default();
+        taken.push_back(h.ephemeral);
+        if taken.len() > TAKEN_PER_SPK {
+            taken.pop_front();
+        }
     }
 }
 
@@ -267,6 +289,44 @@ mod tests {
         assert_eq!(s.one_time_count(), 5);
         s.clear_one_time();
         assert_eq!(s.one_time_count(), 0);
+    }
+
+    #[test]
+    fn first_messages_are_remembered_as_long_as_their_prekey() {
+        let mut s = PrekeyStore::new(0);
+        let spk = s.current_spk;
+        let header = |i: usize| {
+            let mut ephemeral = [0; 32];
+            ephemeral[..8].copy_from_slice(&(i as u64).to_be_bytes());
+            PrekeyHeader {
+                identity: [1; 32],
+                identity_x: [2; 32],
+                identity_x_sig: [3; 64],
+                ephemeral,
+                spk_id: spk,
+                opk_id: None,
+                kem_ct: [4; KEM_CIPHERTEXT],
+            }
+        };
+        let taken = |s: &PrekeyStore, i| s.taken[&spk].contains(&header(i).ephemeral);
+        for i in 0..=TAKEN_PER_SPK {
+            s.consume(&header(i));
+        }
+        assert_eq!(s.taken[&spk].len(), TAKEN_PER_SPK);
+        assert!(!taken(&s, 0), "the oldest goes");
+        assert!(taken(&s, 1) && taken(&s, TAKEN_PER_SPK));
+        // a one-time prekey goes once its first message is taken
+        let opk = s.generate_one_time(1).remove(0);
+        s.consume(&PrekeyHeader {
+            opk_id: Some(opk.id),
+            ..header(0)
+        });
+        assert_eq!(s.one_time_count(), 0);
+        // and the first messages go with their signed prekey
+        for t in 1..=3 {
+            s.rotate_signed(t);
+        }
+        assert!(!s.taken.contains_key(&spk));
     }
 
     #[test]

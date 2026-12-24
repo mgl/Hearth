@@ -198,6 +198,35 @@ uploads do not follow a request for tokens. The first one does.
 Each contact has a 60-digit safety number, to compare in person or over a
 trusted channel.
 
+## Formal verification
+
+The protocols are modelled in [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/)
+and proved against an attacker who holds the network, the relay included
+([formal/README.md](https://github.com/mgl/hearth/blob/main/formal/README.md)):
+
+- **PQXDH**: the first messages stay secret once both identity keys leak,
+  and once a quantum computer breaks X25519, or ML-KEM instead; each side
+  takes a message as the other's only if the other sent it.
+- **Double Ratchet**: forward secrecy, and secrecy again one turn after the
+  state leaked.
+- **Sealed envelopes**: only the recipient opens a direct envelope and
+  learns who sealed it; the relay cannot tell who sent an envelope, whether
+  it is a direct or a group one, or which envelopes share a group.
+- **Groups, files and calls**: a removed member or participant reads
+  nothing afterwards, a newcomer nothing before; no member passes for
+  another in a group; files are put together only as sealed.
+- **Several devices**: a device counts as someone's only if their root key
+  listed it and it agreed; the code that adds a device lets in that device
+  only.
+- **Signing in to the relay**: a malicious relay cannot pass a client's
+  signature on to another.
+
+Each model also comes with mutants of the code, which drop one check each:
+every one of them must break a property, so the models see what the checks
+prevent. CI runs them on changes to the cryptography and every week. What
+the models leave out (state such as replay windows and version numbers,
+the code itself) is listed with them.
+
 ## Telemetry
 
 The relay's OpenTelemetry metrics are aggregate counts only: no identity, room,
@@ -242,6 +271,9 @@ address or per-user message size is ever an attribute.
   sessions with everyone.
 - A message that disappears, or that its author deletes, goes from the devices
   that run Hearth unmodified: someone who wants to keep it can.
+- In a call, each participant holds the media keys of the others, and a
+  malicious participant could make voice or video packets that the others
+  take as another participant's, while it is in the call.
 - The cryptography has not been independently audited.
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.

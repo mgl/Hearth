@@ -1,0 +1,3 @@
+RESULT not attacker(secretAB[]) is true.
+RESULT event(Opened(vk(ikA[]),rx,m)) ==> event(Sealed(vk(ikA[]),rx,m)) is false.
+RESULT not event(Opened(a,rx,m)) is false.

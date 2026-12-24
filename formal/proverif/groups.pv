@@ -1,0 +1,117 @@
+(* Group messages: Sender Keys inside group envelopes.
+
+   Code: crates/crypto/src/sender_key.rs (OwnSenderKey, GroupKeyStore,
+   aad), crates/crypto/src/seal.rs (GroupSeal), the rotation on removal
+   in crates/client/src/engine.rs (group_state) and engine/groups.rs.
+
+   Alice writes in a group with Bob and Carol. Each member has a chain key
+   and a signing key of their own for the group, and gives both to the
+   others over the pairwise sessions (pqxdh.pv, ratchet.pv: here private
+   channels). Carol is malicious from the start: what she receives, the
+   attacker has. Alice sends two messages, then Carol is removed: Alice
+   draws a new sender key and a new group secret, and gives them to Bob
+   only, then sends two more. Dave joins after the second message: he gets
+   Alice's chain as it is then.
+
+   Properties:
+     - what Alice says after Carol left stays secret (m3, m4), and what she
+       said before Dave joined too (m1, m2, as far as Dave is concerned:
+       Carol was there and read them, so they are checked in a variant
+       where Carol is honest, carol-honest);
+     - Bob takes a message as Alice's only if she sent it: Carol knows
+       Alice's chain key, but not her signing key.
+
+   Mutants: m-no-sig (Bob does not check the signature: Carol forges),
+   m-no-rotation (Alice keeps her sender key when Carol leaves),
+   m-rewind (Dave gets the chain from its start; Carol honest).
+   (*@ m-rewind: carol-honest *)
+   Either rotation alone, of Alice's sender key or of the group secret,
+   keeps Carol out: the mutant drops both. *)
+
+free gs1, gs2: key [private].        (* group secrets, before and after *)
+free m1, m2, m3, m4: bitstring [private].
+free toBob, toCarol, toDave: channel [private].
+const group, alice, info_key, info_hint, one, two, ctx_group,
+      i1, i2, i3, i4: bitstring.
+
+event Sent(bitstring, bitstring).
+event Accepted(bitstring, bitstring).
+
+query i: bitstring, m: bitstring;
+  attacker(m1);
+  attacker(m2);
+  attacker(m3);
+  attacker(m4);
+  event(Accepted(i, m)) ==> event(Sent(i, m));
+  event(Accepted(i, m)).
+
+(* kdf_ck *)
+letfun next(ck: key) = hmac(ck, two).
+letfun mkey(ck: key) = hmac(ck, one).
+
+(* OwnSenderKey::encrypt, then GroupSeal::seal around it. *)
+letfun group_message(gsec: key, ck: key, sk: sigkey, i: bitstring, m: bitstring, nonce: bitstring) =
+  let ad = (ctx_group, group, alice, i) in
+  let ct = aead(mkey(ck), ad, m) in
+  let inner = (group, alice, i, ct, sign(sk, (ad, ct))) in
+  let hint = hmac(hmac(gsec, info_hint), nonce) in
+  (nonce, k2b(hint), aead(hmac(gsec, info_key), (nonce, hint), inner)).
+
+let Alice =
+  new ck1: key; new sk1: sigkey; new ck2: key; new sk2: sigkey;
+  new n1: bitstring; new n2: bitstring; new n3: bitstring; new n4: bitstring;
+  (*+m-no-rotation
+  let ck2 = next(next(ck1)) in
+  let sk2 = sk1 in
+  let gs2 = gs1 in
+  *)
+  (* SenderKeyDistribution to the members, then two messages *)
+  out(toBob, (i1, gs1, ck1, vk(sk1)));
+  out(toCarol, (gs1, ck1, vk(sk1)));
+  event Sent(i1, m1);
+  out(c, group_message(gs1, ck1, sk1, i1, m1, n1));
+  event Sent(i2, m2);
+  out(c, group_message(gs1, next(ck1), sk1, i2, m2, n2));
+  (* Dave joins: the chain as it is now *)
+  out(toDave, (gs1, next(next(ck1)), vk(sk1)));  (*-m-rewind*)
+  (*+m-rewind
+  out(toDave, (gs1, ck1, vk(sk1)));
+  *)
+  (* Carol is removed: a new sender key and group secret, to Bob alone *)
+  out(toBob, (i3, gs2, ck2, vk(sk2)));
+  event Sent(i3, m3);
+  out(c, group_message(gs2, ck2, sk2, i3, m3, n3));
+  event Sent(i4, m4);
+  out(c, group_message(gs2, next(ck2), sk2, i4, m4, n4)).
+
+(* Bob opens what comes in either group secret, with either chain, at
+   either position; GroupKeyStore::decrypt checks the signature first. *)
+let Bob =
+  in(toBob, (=i1, gsa: key, cka: key, vka: verkey));
+  in(toBob, (=i3, gsb: key, ckb: key, vkb: verkey));
+  ! in(c, (nonce: bitstring, hint: bitstring, sealed: bitstring));
+    in(c, (which: bool, step: bool));
+    let gsec = if which then gsa else gsb in
+    let ck0 = if which then cka else ckb in
+    let v = if which then vka else vkb in
+    let ck = if step then next(ck0) else ck0 in
+    let (=group, =alice, i: bitstring, ct: bitstring, sig: bitstring) =
+      open(hmac(gsec, info_key), (nonce, hmac(hmac(gsec, info_hint), nonce)), sealed) in
+    let ad = (ctx_group, group, alice, i) in
+    if checksig(v, (ad, ct), sig) = true then  (*-m-no-sig*)
+    let m = open(mkey(ck), ad, ct) in
+    event Accepted(i, m).
+
+process
+  (  Alice | Bob
+   (* Carol, malicious; and Dave, who joined late, too *)
+   | (in(toCarol, x: bitstring); out(c, x))  (*-carol-honest*) (*-m-rewind*)
+(*+carol-honest
+   | (in(toCarol, x: bitstring); 0)
+*)
+(*+m-rewind
+   | (in(toCarol, x: bitstring); 0)
+*)
+   | (in(toDave, x: bitstring); out(c, x))
+   (* the attacker may also send in the group under keys of its own *)
+  )

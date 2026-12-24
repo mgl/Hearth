@@ -1,0 +1,67 @@
+(* Primitives shared by every Hearth model (ProVerif 2.05).
+
+   Symbolic (Dolev-Yao) model: the attacker controls the network (the relay
+   and anything on the path), runs any number of sessions, and computes every
+   public function below. Primitives are perfect: a value is learned only by
+   knowing the key, and hashes have no collisions. Each comment names the Rust
+   code that the function stands for. *)
+
+free c: channel.
+
+(* ---------------------------------------------------------------- X25519 *)
+(* crates/crypto/src/prims.rs: XKeyPair::dh. One group with the usual
+   commutation equation. The low-order point check is not modelled: the
+   attacker gains nothing from it in the symbolic model. *)
+type G.
+type exponent.
+const g: G [data].
+fun exp(G, exponent): G.
+equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
+
+(* A quantum computer: whoever runs it learns the exponent behind any public
+   key. Never public by itself: a model hands it to the attacker through
+   [QuantumComputer], in a later phase ("record now, decrypt later"). *)
+reduc forall x: exponent; dlog(exp(g, x)) = x [private].
+let QuantumComputer = ! in(c, y: G); out(c, dlog(y)).
+
+(* --------------------------------------------------------------- Ed25519 *)
+(* crates/crypto/src/identity.rs: Identity::sign, verify. *)
+type sigkey.
+type verkey.
+fun vk(sigkey): verkey.
+fun sign(sigkey, bitstring): bitstring.
+reduc forall k: sigkey, m: bitstring; checksig(vk(k), m, sign(k, m)) = true.
+
+(* -------------------------------------------------------------- ML-KEM-768 *)
+(* crates/crypto/src/prims.rs: KemSecret, encapsulate. Decapsulating a
+   ciphertext made for another key gives an unrelated secret (implicit
+   rejection), never an error: here, a failure, since that secret then
+   opens nothing. *)
+type kemsk.
+type kempk.
+fun kempub(kemsk): kempk.
+fun kemct(kempk, bitstring): bitstring.
+fun kemss(bitstring): bitstring.
+reduc forall sk: kemsk, r: bitstring; kemdec(sk, kemct(kempub(sk), r)) = kemss(r).
+
+(* ------------------------------------------------------ Hashes and KDFs *)
+(* SHA-256, HMAC-SHA256 and HKDF-SHA256 are random oracles. *)
+type key.
+fun hkdf(bitstring, bitstring, bitstring): key.     (* salt, ikm, info *)
+fun hkdf2(bitstring, bitstring, bitstring): key.    (* second half of a longer output *)
+fun hmac(key, bitstring): key.
+fun hash(bitstring): bitstring.
+fun k2b(key): bitstring [data, typeConverter].
+fun g2b(G): bitstring [data, typeConverter].
+fun v2b(verkey): bitstring [data, typeConverter].
+
+(* ------------------------------------------------------------ AES-256-GCM *)
+(* prims.rs: Aead::seal/open. The nonce is folded into the key: a key and
+   nonce pair is never used twice in Hearth (each one is derived, counted or
+   random), and the models do not reason about nonce reuse. Opening fails
+   unless key and associated data match. *)
+fun aead(key, bitstring, bitstring): bitstring.     (* key, ad, plaintext *)
+reduc forall k: key, ad: bitstring, m: bitstring; open(k, ad, aead(k, ad, m)) = m.
+
+(* An honest party's long-term keys, handed to the attacker. *)
+event Compromised(verkey).

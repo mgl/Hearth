@@ -1,0 +1,162 @@
+(* The Double Ratchet, over four messages: Alice, Bob, Alice, Bob.
+
+   Code: crates/crypto/src/ratchet.rs (init_initiator, init_responder,
+   encrypt, decrypt_inner, dh_ratchet, kdf_rk, kdf_ck).
+
+   The session key comes from PQXDH (pqxdh.pv): here a secret that only
+   Alice and Bob hold, with Bob's signed prekey as his first ratchet key.
+   Each message turns the ratchet: a fresh X25519 key, a root key step,
+   a new chain.
+
+   Variants:
+     fs   forward secrecy: once the four messages are read, the whole state
+          of both (root key, chain keys after their step, current X25519
+          secrets) leaks.
+          Every message stays secret: its keys are gone.
+     pcs  post-compromise security: Alice's state leaks right after her
+          first message, and the attacker then only listens while the
+          ratchet turns (an active one could step in for good, as in
+          Signal). The message under the leaked keys is lost, the next
+          ones are secret again.
+     m-no-dh-step (with the leak of pcs)
+          a mutant whose Alice keeps her first ratchet key: no message
+          recovers. *)
+
+free sk: key [private].
+free spkb: exponent [private].
+free m1, m2, m3, m4: bitstring [private].
+(* Where the ratchet keys travel when the attacker only listens: one way
+   each, numbered, as the counters of the headers do. *)
+free toBob, toAlice: channel [private].
+
+event Sent(bitstring, bitstring).
+event Received(bitstring, bitstring).
+
+query attacker(m1).
+query attacker(m2).
+query attacker(m3).
+query attacker(m4).
+(* each message is taken only as the one that was sent with that number *)
+query i: bitstring, m: bitstring; event(Received(i, m)) ==> event(Sent(i, m)).
+
+const info_root, one, two, ad, n1, n2, n3, n4: bitstring.
+
+letfun root_key(rk: key, dh: G) = hkdf(k2b(rk), g2b(dh), info_root).
+letfun chain_key(rk: key, dh: G) = hkdf2(k2b(rk), g2b(dh), info_root).
+letfun msg_key(ck: key) = hmac(ck, one).
+
+(* A message and its ratchet key: the key goes out with it, in the header,
+   and in [pcs] the receiver takes it from the channel the attacker only
+   hears. *)
+letfun header(R: G) = (ad, R).
+
+let Alice =
+  new ra1: exponent; new ra2: exponent;
+  (*+m-no-dh-step
+  let ra2 = ra1 in
+  *)
+  let SPK = exp(g, spkb) in
+  (* init_initiator *)
+  let rk1 = root_key(sk, exp(SPK, ra1)) in
+  let cks1 = chain_key(sk, exp(SPK, ra1)) in
+  event Sent(n1, m1);
+  out(c, (exp(g, ra1), aead(msg_key(cks1), header(exp(g, ra1)), m1)));
+  (*+pcs
+  out(toBob, (n1, exp(g, ra1)));
+  out(c, (rk1, hmac(cks1, two), ra1));
+  *)
+  (*+m-no-dh-step
+  out(toBob, (n1, exp(g, ra1)));
+  out(c, (rk1, hmac(cks1, two), ra1));
+  *)
+  (* Bob's answer: a DH ratchet step, then Alice's own *)
+  in(c, (RB1: G, ct2: bitstring));
+  (*+pcs
+  in(toAlice, (=n2, =RB1));
+  *)
+  (*+m-no-dh-step
+  in(toAlice, (=n2, =RB1));
+  *)
+  let rk2 = root_key(rk1, exp(RB1, ra1)) in
+  let ckr2 = chain_key(rk1, exp(RB1, ra1)) in
+  let x2 = open(msg_key(ckr2), header(RB1), ct2) in
+  event Received(n2, x2);
+  let rk3 = root_key(rk2, exp(RB1, ra2)) in
+  let cks3 = chain_key(rk2, exp(RB1, ra2)) in
+  event Sent(n3, m3);
+  out(c, (exp(g, ra2), aead(msg_key(cks3), header(exp(g, ra2)), m3)));
+  (*+pcs
+  out(toBob, (n3, exp(g, ra2)));
+  *)
+  (*+m-no-dh-step
+  out(toBob, (n3, exp(g, ra2)));
+  *)
+  in(c, (RB2: G, ct4: bitstring));
+  (*+pcs
+  in(toAlice, (=n4, =RB2));
+  *)
+  (*+m-no-dh-step
+  in(toAlice, (=n4, =RB2));
+  *)
+  let rk4 = root_key(rk3, exp(RB2, ra2)) in
+  let ckr4 = chain_key(rk3, exp(RB2, ra2)) in
+  let x4 = open(msg_key(ckr4), header(RB2), ct4) in
+  event Received(n4, x4)
+  (*+fs
+  ; phase 1; out(c, (rk4, hmac(ckr4, two), ra2))
+  *)
+  .
+
+let Bob =
+  new rb1: exponent; new rb2: exponent;
+  in(c, (RA1: G, ct1: bitstring));
+  (*+pcs
+  in(toBob, (=n1, =RA1));
+  *)
+  (*+m-no-dh-step
+  in(toBob, (=n1, =RA1));
+  *)
+  (* init_responder, then the DH ratchet step of the first message *)
+  let rk1 = root_key(sk, exp(RA1, spkb)) in
+  let ckr1 = chain_key(sk, exp(RA1, spkb)) in
+  let x1 = open(msg_key(ckr1), header(RA1), ct1) in
+  event Received(n1, x1);
+  let rk2 = root_key(rk1, exp(RA1, rb1)) in
+  let cks2 = chain_key(rk1, exp(RA1, rb1)) in
+  event Sent(n2, m2);
+  out(c, (exp(g, rb1), aead(msg_key(cks2), header(exp(g, rb1)), m2)));
+  (*+pcs
+  out(toAlice, (n2, exp(g, rb1)));
+  *)
+  (*+m-no-dh-step
+  out(toAlice, (n2, exp(g, rb1)));
+  *)
+  in(c, (RA2: G, ct3: bitstring));
+  (*+pcs
+  in(toBob, (=n3, =RA2));
+  *)
+  (*+m-no-dh-step
+  in(toBob, (=n3, =RA2));
+  *)
+  let rk3 = root_key(rk2, exp(RA2, rb1)) in
+  let ckr3 = chain_key(rk2, exp(RA2, rb1)) in
+  let x3 = open(msg_key(ckr3), header(RA2), ct3) in
+  event Received(n3, x3);
+  let rk4 = root_key(rk3, exp(RA2, rb2)) in
+  let cks4 = chain_key(rk3, exp(RA2, rb2)) in
+  event Sent(n4, m4);
+  out(c, (exp(g, rb2), aead(msg_key(cks4), header(exp(g, rb2)), m4)))
+  (*+pcs
+  ; out(toAlice, (n4, exp(g, rb2)))
+  *)
+  (*+m-no-dh-step
+  ; out(toAlice, (n4, exp(g, rb2)))
+  *)
+  (*+fs
+  ; phase 1; out(c, (rk4, hmac(cks4, two), rb2))
+  *)
+  .
+
+process
+  out(c, exp(g, spkb));
+  (Alice | Bob)

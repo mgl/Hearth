@@ -1,0 +1,56 @@
+(* What the relay learns from sealed envelopes: observational equivalence.
+
+   Code: crates/crypto/src/seal.rs (seal_direct, GroupSeal::seal).
+
+   The attacker (the relay, and anyone on the path) sees envelopes and knows
+   every public key. It must not tell apart:
+     1. an envelope that Alice seals to Bob from one that Carol seals to Bob
+        (who sent it);
+     2. a direct envelope to Bob from a group envelope (what it is);
+     3. two envelopes of one group from envelopes of two groups (that they
+        belong together).
+   The sealed contents are the same on both sides: what is hidden is who
+   and which, not what. Lengths are not modelled: padding makes them equal
+   in Hearth (crates/crypto/src/prims.rs, pad), up to the number of
+   recipients, which the relay sees anyway.
+
+   Mutant: m-sender-in-clear (the sender's identity outside the sealed
+   block): ProVerif then finds that the envelopes differ. *)
+
+free ikA, ikB, ikC: sigkey [private].
+free ixA, ixB, ixC: exponent [private].
+free gs1, gs2: key [private].
+
+const ctx_x, info_sender, info_direct, group_key, group_hint: bitstring.
+
+letfun seal_direct(ik: sigkey, ix: exponent, RX: G, eph: exponent, inner: bitstring) =
+  let EPH = exp(g, eph) in
+  let k1 = hkdf((EPH, RX), g2b(exp(RX, eph)), info_sender) in
+  let chain = hkdf2((EPH, RX), g2b(exp(RX, eph)), info_sender) in
+  let sender = aead(k1, g2b(EPH), (vk(ik), exp(g, ix), sign(ik, (ctx_x, exp(g, ix))))) in
+  (*+m-sender-in-clear
+  let sender = (vk(ik), aead(k1, g2b(EPH), (exp(g, ix), sign(ik, (ctx_x, exp(g, ix)))))) in
+  *)
+  let k2 = hkdf(k2b(chain), g2b(exp(RX, ix)), info_direct) in
+  (g2b(EPH), sender, aead(k2, (EPH, sender), inner)).
+
+(* GroupSeal: a key and a hint key from the group secret; a random nonce,
+   its keyed hint, and the content sealed under the key. *)
+letfun seal_group(gsec: key, nonce: bitstring, inner: bitstring) =
+  let hint = hmac(hmac(gsec, group_hint), nonce) in
+  (nonce, k2b(hint), aead(hmac(gsec, group_key), (nonce, hint), inner)).
+
+process
+  out(c, (vk(ikA), exp(g, ixA), sign(ikA, (ctx_x, exp(g, ixA)))));
+  out(c, (vk(ikB), exp(g, ixB), sign(ikB, (ctx_x, exp(g, ixB)))));
+  out(c, (vk(ikC), exp(g, ixC), sign(ikC, (ctx_x, exp(g, ixC)))));
+  (  (* 1. who sent it *)
+     (! new eph: exponent; new m: bitstring;
+        out(c, seal_direct(choice[ikA, ikC], choice[ixA, ixC], exp(g, ixB), eph, m)))
+     (* 2. direct or group *)
+   | (! new eph: exponent; new nonce: bitstring; new m: bitstring;
+        out(c, choice[seal_direct(ikA, ixA, exp(g, ixB), eph, m), seal_group(gs1, nonce, m)]))
+     (* 3. one group or two *)
+   | (! new n1: bitstring; new n2: bitstring; new m1: bitstring; new m2: bitstring;
+        out(c, (seal_group(gs1, n1, m1), seal_group(choice[gs1, gs2], n2, m2))))
+  )
