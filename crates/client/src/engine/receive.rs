@@ -96,7 +96,7 @@ impl Engine {
                 self.st
                     .pending_group
                     .push_back(PendingGroup { msg: gm, ts });
-                while self.st.pending_group.len() > PENDING_GROUP_MAX {
+                if self.st.pending_group.len() > PENDING_GROUP_MAX {
                     self.st.pending_group.pop_front();
                 }
             }

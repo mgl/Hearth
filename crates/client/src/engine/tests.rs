@@ -631,3 +631,22 @@ async fn a_file_sent_again_does_not_replace_the_first() {
         assert_eq!(b.e.st.files[&id].blob, [1; 16]);
     }
 }
+
+#[tokio::test]
+async fn a_passphrase_is_set_and_removed() {
+    let mut b = Bench::new("passphrase");
+    let secret: String = hearth_crypto::prims::random::<8>()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    for p in [Some(Passphrase(secret)), None] {
+        let set = p.is_some();
+        b.told();
+        b.e.dirty = false;
+        b.e.command(Command::SetPassphrase(p));
+        assert_eq!(b.e.storage.sealer.has_passphrase(), set);
+        assert!(b.e.dirty, "the profile is sealed again");
+        let told = |e: &Event| matches!(e, Event::Passphrase(on) if *on == set);
+        assert!(b.told().iter().any(told));
+    }
+}

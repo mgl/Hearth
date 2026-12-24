@@ -389,3 +389,41 @@ async fn another_device_is_used_at_once_and_only_then() {
     d.camera = None;
     assert_eq!(choose(&mut b, &d), (false, false), "it is off");
 }
+
+#[cfg(native_video)]
+#[tokio::test]
+async fn only_the_end_of_the_current_video_is_told() {
+    let mut b = Bench::new("video-ended");
+    b.e.command(Command::StartCall(*PEER));
+    b.e.command(Command::ShowCamera(true));
+    let before = b.e.video.runs();
+    b.e.command(Command::ShowCamera(true));
+    let run = b.e.video.runs();
+    assert!(run > before);
+    let source = Source::Camera;
+    let ended = |run| {
+        let error = Some("unplugged".into());
+        Internal::VideoEnded { source, run, error }
+    };
+    b.told();
+    b.e.internal(ended(before));
+    assert!(b.told().is_empty() && b.e.video.on(source), "replaced");
+    b.e.internal(ended(run));
+    let told = b.told();
+    assert!(failed(&told) && !b.e.video.on(source));
+    let off = |e: &Event| matches!(e, Event::Call(Some(c)) if !c.camera);
+    assert!(told.iter().any(off));
+}
+
+#[tokio::test]
+async fn deafening_reaches_the_sound_and_the_interface() {
+    let mut b = Bench::new("deafened");
+    b.e.command(Command::StartCall(*PEER));
+    for deafened in [true, false] {
+        b.told();
+        b.e.command(Command::SetDeafened(deafened));
+        assert_eq!(b.e.media.deafened.load(Ordering::Relaxed), deafened);
+        let shown = |e: &Event| matches!(e, Event::Call(Some(c)) if c.deafened == deafened);
+        assert!(b.told().iter().any(shown));
+    }
+}
