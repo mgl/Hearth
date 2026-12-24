@@ -38,6 +38,7 @@ exclude_globs = [
     "crates/client/src/net/proxy/sspi.rs",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
+    "crates/client/src/audio/native/**",
     # cameras and screens: PipeWire and the desktop portal, which CI has none
     # of, and Windows and macOS (what they share is tested: raw.rs, slot.rs)
     "crates/video/src/capture/camera.rs",
@@ -65,7 +66,7 @@ exclude_re = [
     # memory, and CI loses the machine, before they time out
     "replace Interval::tick with \\(\\)",
     # browser-only storage (IndexedDB), not compiled natively
-    "idb_store::",
+    "store/browser\\.rs",
     # diagnostics only
     "impl (std::fmt::)?(Debug|Display)",
     # calls the RTT probe forwards to the wrapped congestion controller and
@@ -97,7 +98,7 @@ exclude_re = [
     # diagnostics only: what the log says of videos
     "Stats::decoded",
     "replace \\+= with .= in decode$",
-    "replace \\|\\| with && in adapt_rate",
+    "replace \\|\\| with && in Adapter::report",
     # the picture that stands for a camera or a screen in the tests
     " in Pattern::start",
     # cameras and screens, which CI has none of
