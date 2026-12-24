@@ -88,6 +88,11 @@ impl Store {
         std::mem::take(&mut self.dirty)
     }
 
+    /// What [`Self::take_dirty`] announced is not on disk after all.
+    pub fn not_saved(&mut self) {
+        self.dirty = true;
+    }
+
     pub fn touch(&mut self, who: &IdentityKey, now: u64) {
         if let Some(b) = self.bundles.get_mut(who) {
             b.last_seen = now;
