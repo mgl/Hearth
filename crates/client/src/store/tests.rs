@@ -170,8 +170,11 @@ fn a_passphrase_is_set_changed_and_removed() {
     st.display_name = "alice".into();
     s.set_passphrase(Some("first")).unwrap();
     assert!(s.sealer.has_passphrase());
+    let other = dir.join("state-notes");
+    std::fs::write(&other, b"").unwrap();
     save(&mut s, &mut st);
     assert_eq!(keys(&dir).len(), 0, "the passphrase replaces it");
+    assert!(other.exists(), "not a key");
     drop(s);
     assert!(Storage::open(&dir, None, 0).is_err());
     let (mut s, mut st) = Storage::open(&dir, Some("first"), 0).unwrap();
@@ -339,7 +342,6 @@ fn attachments_survive_a_save() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A profile saved with a message in each of two conversations.
 /// The files of random keys.
 fn keys(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let files = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path());
@@ -403,6 +405,7 @@ fn a_save_cut_anywhere_leaves_the_last_one_or_the_new_one() {
     }
 }
 
+/// A profile saved with a message in each of two conversations.
 fn two_conversations() -> (std::path::PathBuf, Storage, State) {
     let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
     let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
