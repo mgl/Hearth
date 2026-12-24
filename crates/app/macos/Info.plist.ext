@@ -1,5 +1,7 @@
 <key>NSMicrophoneUsageDescription</key>
 <string>Hearth uses the microphone for end-to-end encrypted voice calls.</string>
+<key>NSCameraUsageDescription</key>
+<string>Hearth uses the camera for end-to-end encrypted video calls, when you turn it on.</string>
 <key>LSApplicationCategoryType</key>
 <string>public.app-category.social-networking</string>
 <key>CFBundleURLTypes</key>

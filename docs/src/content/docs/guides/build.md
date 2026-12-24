@@ -8,12 +8,13 @@ description: Build the desktop app, the relay and the browser client from source
 - **Rust 1.100**: install [rustup](https://rustup.rs). The toolchain is
   pinned in `rust-toolchain.toml` and installs itself on the first `cargo`
   command.
-- **cmake** and **clang** on every system.
+- **cmake** and **clang** on every system, and [**nasm**](https://www.nasm.us)
+  on x86-64: without its assembly, AV1 is too slow for a call.
 - **Linux**: the Wayland, xkbcommon, ALSA/PipeWire, fontconfig and Vulkan
   development packages. On Ubuntu:
 
   ```bash
-  sudo apt install build-essential cmake pkg-config clang llvm lld libclang-dev \
+  sudo apt install build-essential cmake nasm pkg-config clang llvm lld libclang-dev \
     libwayland-dev libxkbcommon-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
     libasound2-dev libpipewire-0.3-dev
   ```

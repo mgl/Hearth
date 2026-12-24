@@ -4,7 +4,7 @@
 //! `PROTOCOL_VERSION` (or add variants at the end of an enum only), then
 //! re-record with `HEARTH_BLESS=1 cargo test -p hearth-proto --test wire_format`.
 
-use hearth_proto::media::{MediaHeader, stamp, unstamp};
+use hearth_proto::media::{MediaHeader, MediaKind, stamp, unstamp};
 use hearth_proto::*;
 use std::fmt::Write;
 
@@ -270,6 +270,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             ServerMsg::RateCap {
                 room: [0xEF; 16],
                 bps: rate::MAX_WIRE,
+                video_bps: 1_250_000,
                 loss_pct: 21,
             },
         ),
@@ -400,6 +401,7 @@ fn every_variant_is_recorded() {
 fn media_and_framing_layouts_as_recorded() {
     let mut lines = Vec::new();
     let h = MediaHeader {
+        kind: MediaKind::Voice,
         epoch: 0x0102_0304,
         sender: [20; 8],
         counter: 0x1122_3344_5566_7788,
@@ -452,8 +454,8 @@ fn media_and_framing_layouts_as_recorded() {
     lines.push((
         "constants".into(),
         format!(
-            "proto={PROTOCOL_VERSION} media={} alpn={}",
-            media::MEDIA_VERSION,
+            "proto={PROTOCOL_VERSION} media={:?} alpn={}",
+            [MediaKind::Voice, MediaKind::Video, MediaKind::Control].map(|k| k as u8),
             String::from_utf8_lossy(ALPN)
         ),
     ));

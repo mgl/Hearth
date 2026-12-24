@@ -8,7 +8,7 @@ profile=release
 dir=$([[ $profile == dev ]] && echo debug || echo release)
 strip=()
 [[ $profile == release ]] && strip=(--remove-name-section --remove-producers-section)
-cargo build -p hearth-app --lib --target wasm32-unknown-unknown --profile "$profile"
+cargo rustc -p hearth-app --lib --crate-type cdylib --target wasm32-unknown-unknown --profile "$profile"
 wasm-bindgen --target web --no-typescript --out-dir web/pkg \
   ${strip[@]+"${strip[@]}"} \
   "target/wasm32-unknown-unknown/$dir/hearth_app.wasm"

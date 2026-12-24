@@ -55,8 +55,9 @@ pub const BLOB_RATE: (f64, f64) = (8.0 * 1024.0 * 1024.0, 32.0 * 1024.0 * 1024.0
 /// Blob chunks buffered for a connection's writer: a slow reader holds back
 /// its own downloads, and the relay holds at most this many chunks for it.
 pub const BULK_OUTBOX: usize = 4;
-/// Media datagrams per second (burst) per connection (Opus 10 ms frames = 100/s).
-pub const DATAGRAM_RATE: (f64, f64) = (150.0, 300.0);
+/// Media datagrams per second (burst) per connection: voice (50/s), the most
+/// video (`hearth_proto::rate::MAX_VIDEO`, 450/s) and what is sent again.
+pub const DATAGRAM_RATE: (f64, f64) = (700.0, 1400.0);
 /// Outgoing control frames buffered per connection before it is considered stuck.
 pub const OUTBOX: usize = 4096;
 
@@ -128,6 +129,6 @@ mod tests {
         assert_eq!(BYTES_RATE, (2.0 * MIB, 8.0 * MIB));
         assert_eq!(BYTES_RATE, (2_097_152.0, 8_388_608.0));
         assert_eq!(BLOB_RATE, (8_388_608.0, 33_554_432.0));
-        assert_eq!(DATAGRAM_RATE, (150.0, 300.0));
+        assert_eq!(DATAGRAM_RATE, (700.0, 1400.0));
     }
 }

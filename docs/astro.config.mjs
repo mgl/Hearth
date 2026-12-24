@@ -39,6 +39,7 @@ export default defineConfig({
 						{ slug: 'reference/architecture' },
 						{ slug: 'reference/security' },
 						{ slug: 'reference/voice' },
+						{ slug: 'reference/video' },
 						{ slug: 'reference/bad-networks' },
 						{ slug: 'reference/web' },
 						{ slug: 'reference/testing' },
