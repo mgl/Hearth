@@ -92,12 +92,21 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Several relays that make one service (`[cluster]`, or `relay.replicas` in
+  the Helm chart), for more people than one takes, and to go on when one
+  stops: queues, prekeys and files are each on two of them, and calls cross
+  them. When a relay's name has several addresses, the desktop app tries them
+  in turn.
 - Calls: show your camera and your screen, or a window, in calls between two
   and in groups, on the desktop and in the browser. Video is AV1, end-to-end
   encrypted under keys of its own, and goes after voice: it takes what the
   network has left, lowers its size and rate, and stops before the voice
   suffers. The settings choose the camera, and Ctrl+Shift+E turns it on or
   off. Protocol version 8. Building needs nasm on x86-64.
+- Formal verification: ProVerif models of PQXDH, the Double Ratchet, sealed
+  envelopes, groups, files, calls, several devices and signing in to the
+  relay, proved in CI with a mutant for each check of the code
+  (`formal/README.md`).
 - Several administrators in a group. They manage it alike; over each other,
   the one named first decides. Changes they make at the same time are both
   kept.
@@ -212,6 +221,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A relay stops within seconds even when a client gave up connecting to it
+  just before: it could take 35 s.
+- Security: a first message that the relay replays is refused, also once
+  the session it opened has made way for newer ones. It could open that
+  session again, and the conversation then went on in a session that the
+  other side may no longer have. Earlier profiles are not read.
 - A call on a very slow uplink (16 kb/s) no longer starts too fast, seconds
   behind, when the link was already busy before it.
 - Messages older than the last 500 of a conversation could no longer be seen

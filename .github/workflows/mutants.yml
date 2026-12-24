@@ -28,7 +28,8 @@ jobs:
     name: Changed code (${{ matrix.shard }})
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # about 170 mutants in two hours
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:

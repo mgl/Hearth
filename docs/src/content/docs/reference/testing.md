@@ -16,6 +16,7 @@ Valgrind and Miri on changes to the crates
 | End to end, native | A real relay and real clients over local QUIC and TLS/TCP | `crates/client/tests/` |
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
 | Relay | Admission, the control protocol's checks and limits, as a client sees them | `crates/server/tests/` |
+| Several relays | Clients on different relays of a cluster; relays that crash, restart, come back empty | `crates/server/tests/cluster.rs`, `crates/client/tests/e2e.rs` |
 | Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
 | Memory | Invalid accesses, uninitialised reads, leaks across C (Valgrind); undefined behaviour (Miri) | `memory.yml` |
 | Fuzzing | Everything that reads bytes from the network or from a peer | `scripts/fuzz.sh` |
@@ -23,6 +24,7 @@ Valgrind and Miri on changes to the crates
 | Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates, compared with `main` |
 | Coverage | Lines, functions and regions per crate | `perf/coverage.json` floors |
 | Mutation | Every surviving mutant is a missing test | `cargo mutants` |
+| Formal | The protocols, proved in ProVerif, with a mutant per check of the code | `scripts/formal.sh` |
 | Deployment | Container images, Helm chart, alert rules, dashboard | `scripts/image-smoke.sh` |
 
 ## Running the tests
@@ -43,6 +45,14 @@ QUIC, and covers:
 - offline delivery across a client restart, with persisted state;
 - a 1:1 call with end-to-end encrypted media, and a three-way group call;
 - that a member removed from a group can no longer decrypt.
+
+It then runs the same with each client on another relay of a cluster.
+
+`crates/server/tests/cluster.rs` covers what only shows with several relays,
+each in a runtime that a test can end at once, as a crash does: no message or
+file is lost when one of three crashes, nor when it comes back empty and
+another crashes; no copy reaches a client twice; no one-time prekey is handed
+out twice and no upload token spent twice; a call goes on across relays.
 
 `crates/client/tests/files.rs` covers files: a multi-chunk file and an image
 in a 1:1 conversation, a 1 MB file in a group, a relay restart (stored blobs
@@ -175,6 +185,22 @@ fuzz/target/x86_64-unknown-linux-gnu/release/note fuzz/artifacts/note/crash-…
 
 Once the bug is fixed, add a unit test, and move the input to
 `fuzz/seeds/<target>`: every run starts from those files.
+
+## Formal verification
+
+[formal/](https://github.com/mgl/hearth/blob/main/formal/README.md) models the
+protocols in ProVerif: PQXDH, the Double Ratchet, sealed envelopes, groups,
+files, calls, devices and signing in to the relay. `scripts/formal.sh` proves
+each model, its scenarios and its mutants, and compares what ProVerif answers
+with `formal/proverif/results`; `HEARTH_BLESS=1` records them again. A mutant
+drops one check that the code makes, and must break a property. CI
+([formal.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/formal.yml))
+runs them on changes to `crates/crypto` or to the models, and every week.
+
+```bash
+scripts/formal.sh            # all of them, a few minutes on four cores
+scripts/formal.sh ratchet    # one model, its scenarios and mutants
+```
 
 ## Regression
 

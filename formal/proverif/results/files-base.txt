@@ -1,0 +1,4 @@
+RESULT event(Assembled(id,x,y)) ==> event(Sealed(id,x,y)) is true.
+RESULT not (event(Sealed(id,f,y)) && attacker(f)) is true.
+RESULT not (event(Sealed(id,x,f)) && attacker(f)) is true.
+RESULT not event(Assembled(id,x,y)) is false.
