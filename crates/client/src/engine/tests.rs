@@ -538,3 +538,40 @@ async fn a_file_sent_again_does_not_replace_the_first() {
         assert_eq!(b.e.st.files[&id].blob, [1; 16]);
     }
 }
+
+#[tokio::test]
+async fn messages_are_acknowledged_once_saved() {
+    let mut b = Bench::new("saved");
+    for r in [Ok(()), Err("disk full".to_string())] {
+        let failure = r.is_err();
+        (b.e.saving, b.e.dirty) = (true, false);
+        b.e.acks_after_save = vec![1, 2];
+        b.e.to_ack = vec![3];
+        b.told();
+        b.e.internal(Internal::Saved(r));
+        assert!(!b.e.saving);
+        assert_eq!(b.e.to_ack, [1, 2, 3], "the oldest first");
+        assert!(b.e.acks_after_save.is_empty());
+        assert_eq!(b.e.dirty, failure, "saved again after a failure");
+        assert_eq!(failed(&b.told()), failure);
+    }
+}
+
+#[tokio::test]
+async fn a_passphrase_is_set_and_removed() {
+    let mut b = Bench::new("passphrase");
+    let secret: String = hearth_crypto::prims::random::<8>()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    for p in [Some(Passphrase(secret)), None] {
+        let set = p.is_some();
+        b.told();
+        b.e.dirty = false;
+        b.e.command(Command::SetPassphrase(p));
+        assert_eq!(b.e.storage.sealer.has_passphrase(), set);
+        assert!(b.e.dirty, "the profile is sealed again");
+        let told = |e: &Event| matches!(e, Event::Passphrase(on) if *on == set);
+        assert!(b.told().iter().any(told));
+    }
+}

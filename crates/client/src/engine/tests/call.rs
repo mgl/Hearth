@@ -414,3 +414,16 @@ async fn only_the_end_of_the_current_video_is_told() {
     let off = |e: &Event| matches!(e, Event::Call(Some(c)) if !c.camera);
     assert!(told.iter().any(off));
 }
+
+#[tokio::test]
+async fn deafening_reaches_the_sound_and_the_interface() {
+    let mut b = Bench::new("deafened");
+    b.e.command(Command::StartCall(*PEER));
+    for deafened in [true, false] {
+        b.told();
+        b.e.command(Command::SetDeafened(deafened));
+        assert_eq!(b.e.media.deafened.load(Ordering::Relaxed), deafened);
+        let shown = |e: &Event| matches!(e, Event::Call(Some(c)) if c.deafened == deafened);
+        assert!(b.told().iter().any(shown));
+    }
+}
