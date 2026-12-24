@@ -442,6 +442,11 @@ mod tests {
                     let refused = rx.open(&bad).err().unwrap();
                     assert!(matches!(refused, CryptoError::BadSignature));
                 }
+                // two differences do not make up for each other
+                let mut bad = p.clone();
+                bad[at] ^= 1;
+                bad[at + 1] ^= 1;
+                assert!(rx.open(&bad).is_err());
                 assert_eq!(rx.open(&p).unwrap().payload, frame);
             }
         }
