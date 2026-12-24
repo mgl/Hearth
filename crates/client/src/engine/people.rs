@@ -1,0 +1,197 @@
+//! People: our contacts, those we block, and what we tell them of us.
+
+use super::*;
+
+impl Engine {
+    pub(super) fn ensure_contact(&mut self, id: IdentityKey, accepted: bool) {
+        if id == self.me() {
+            return;
+        }
+        let c = self.st.contacts.entry(id).or_insert_with(|| Contact {
+            name: short(&id),
+            announced: None,
+            picture: None,
+            accepted,
+            unread: 0,
+            muted: false,
+            pinned: false,
+            lifetime: None,
+            profile_sent: false,
+        });
+        c.accepted |= accepted;
+        self.dirty = true;
+        if accepted {
+            self.unblock(&id);
+        }
+    }
+
+    pub(super) fn remove_contact(&mut self, id: IdentityKey) {
+        self.st.contacts.remove(&id);
+        self.forget(&ConvId::Direct(id));
+        self.drop_waiting(&id);
+        self.dirty = true;
+        self.emit(Event::ContactRemoved(id));
+    }
+
+    pub(super) fn block(&mut self, id: IdentityKey) {
+        if id == self.me() || self.st.blocked.contains_key(&id) {
+            return;
+        }
+        let contact = self.st.contacts.get(&id);
+        let name = contact.map_or_else(|| short(&id), |c| c.name.clone());
+        self.st.blocked.insert(id, name);
+        self.remove_contact(id);
+        // in a group's voice channel, their next keys are dropped
+        self.media.receiver.lock().remove_sender(&id);
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|c| c.conv == ConvId::Direct(id))
+        {
+            self.leave_call();
+        }
+        for (call, _) in self.ringing.extract_if(|_, (from, _)| *from == id) {
+            let _ = self.events.try_send(Event::IncomingCallCancelled { call });
+        }
+        let invitations: Vec<GroupId> = self
+            .st
+            .groups
+            .iter()
+            .filter(|(_, g)| !g.accepted && g.by == id)
+            .map(|(g, _)| *g)
+            .collect();
+        for g in invitations {
+            self.drop_group(&g);
+        }
+        self.emit_blocked();
+    }
+
+    pub(super) fn unblock(&mut self, id: &IdentityKey) {
+        if self.st.blocked.remove(id).is_some() {
+            self.dirty = true;
+            self.emit_blocked();
+        }
+    }
+
+    pub(super) fn blocked(&self) -> Vec<(IdentityKey, String)> {
+        let all = self.st.blocked.iter();
+        all.map(|(id, name)| (*id, name.clone())).collect()
+    }
+
+    fn emit_blocked(&self) {
+        self.emit(Event::Blocked(self.blocked()));
+    }
+
+    pub(super) fn send_profile_if_needed(&mut self, peer: IdentityKey) {
+        let (name, picture) = (self.st.display_name.clone(), self.st.picture.clone());
+        if !name.is_empty()
+            && let Some(c) = self.st.contacts.get_mut(&peer)
+            && c.accepted
+            && !c.profile_sent
+        {
+            c.profile_sent = true;
+            self.send_direct(peer, DirectContent::Profile { name, picture }, None);
+        }
+    }
+
+    /// Our name or picture is another: tell our contacts and our groups.
+    pub(super) fn profile_changed(&mut self) {
+        self.dirty = true;
+        let contacts = self.st.contacts.iter_mut().filter(|(_, c)| c.accepted);
+        let peers: Vec<IdentityKey> = contacts
+            .map(|(id, c)| {
+                c.profile_sent = false;
+                *id
+            })
+            .collect();
+        for p in peers {
+            self.send_profile_if_needed(p);
+        }
+        let groups = self.st.groups.iter().filter(|(_, g)| g.accepted);
+        let members = groups.flat_map(|(g, gr)| gr.state.members.iter().map(|m| (*m, *g)));
+        for (m, g) in members.collect::<Vec<_>>() {
+            self.tell_member(m, g, false);
+        }
+        self.emit(Event::Profile {
+            display_name: self.st.display_name.clone(),
+            picture: self.st.picture.clone(),
+        });
+    }
+
+    pub(super) fn add_contact(&mut self, id: IdentityKey, name: &str) {
+        if id == self.me() {
+            self.error("That is your own ID.");
+            return;
+        }
+        self.ensure_contact(id, true);
+        self.name_contact(&id, name);
+        self.send_profile_if_needed(id);
+        self.emit_contact(&id);
+    }
+
+    pub(super) fn rename_contact(&mut self, id: IdentityKey, name: &str) {
+        self.name_contact(&id, name);
+        self.emit_contact(&id);
+    }
+
+    /// Give a contact a name, unless it is empty.
+    fn name_contact(&mut self, id: &IdentityKey, name: &str) {
+        let name = clean_name(name);
+        if let Some(c) = self.st.contacts.get_mut(id)
+            && !name.is_empty()
+        {
+            c.name = name;
+            self.dirty = true;
+        }
+    }
+
+    /// Someone tells how they are called, and gives their picture.
+    pub(super) fn peer_profile(
+        &mut self,
+        from: IdentityKey,
+        name: &str,
+        picture: Option<Arc<Vec<u8>>>,
+    ) {
+        self.ensure_contact(from, false);
+        let name = clean_name(name);
+        if let Some(c) = self.st.contacts.get_mut(&from) {
+            if !c.accepted && c.name == short(&from) && !name.is_empty() {
+                c.name = format!("{name} (?)");
+            }
+            c.announced = (!name.is_empty()).then_some(name);
+            c.picture = picture.filter(|p| is_picture(p));
+        }
+        self.send_profile_if_needed(from);
+        self.emit_contact(&from);
+    }
+
+    /// Accept a stranger, or the group we were invited to.
+    pub(super) fn accept(&mut self, conv: ConvId) {
+        match conv {
+            ConvId::Direct(id) => {
+                if self.st.contacts.contains_key(&id) {
+                    self.ensure_contact(id, true);
+                    self.send_profile_if_needed(id);
+                    self.emit_contact(&id);
+                }
+            }
+            ConvId::Group(g) => {
+                if let Some(gr) = self.st.groups.get_mut(&g) {
+                    gr.accepted = true;
+                    self.dirty = true;
+                    self.emit_group(&g);
+                    self.introduce(&g);
+                }
+            }
+        }
+    }
+
+    pub(super) fn set_picture(&mut self, p: Option<Vec<u8>>) {
+        if p.as_ref().is_some_and(|p| !is_picture(p)) {
+            self.error("This picture cannot be used.");
+            return;
+        }
+        self.st.picture = p.map(Arc::new);
+        self.profile_changed();
+    }
+}

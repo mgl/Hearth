@@ -86,6 +86,7 @@ impl Engine {
 mod tests {
     use super::super::bench::{Bench, PEER};
     use super::*;
+    use hearth_crypto::media::OwnKey;
 
     impl Bench {
         fn with_bob(name: &str) -> Self {

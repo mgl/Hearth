@@ -258,6 +258,7 @@ async fn put_record(wallet: &Wallet, record: Record) -> Result<(), ErrorCode> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::bench::Bench;
+    use super::super::send::PENDING_ENVELOPES_MAX;
     use super::*;
     use hearth_crypto::devices::{Device, Root, SignedDevices};
 

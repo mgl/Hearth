@@ -1,0 +1,272 @@
+//! The two sessions with the relay: what they tell us, and what they are
+//! told again when they come back.
+
+use super::*;
+
+pub(super) const MIN_ONE_TIME: u32 = 40;
+
+pub(super) const ONE_TIME_BATCH: usize = 100;
+
+impl Engine {
+    /// Connect to the profile's relay, which just changed.
+    pub(super) fn relay_changed(&mut self) {
+        if let Some(r) = &self.st.relay {
+            self.net.set_target(r, Some(self.id.clone()));
+            // it follows once the signed-in session is there
+            self.anon.clear_target();
+            self.emit(Event::Relay(r.clone()));
+            self.dirty = true;
+        }
+    }
+
+    pub(super) fn net_event(&mut self, e: NetEvent) {
+        match e {
+            NetEvent::Connecting { attempt } => {
+                self.emit(Event::Connection(ConnState::Connecting { attempt }))
+            }
+            NetEvent::Offline {
+                retry_in_ms,
+                reason,
+            } => {
+                self.connected = false;
+                self.emit(Event::Connection(ConnState::Offline {
+                    retry_in_ms,
+                    reason,
+                }));
+            }
+            NetEvent::Rtt(rtt_ms) => self.emit(Event::Connection(ConnState::Connected {
+                rtt_ms,
+                tcp: self.over_tcp,
+            })),
+            NetEvent::Pins => {
+                // not those of a relay left since
+                let pins = self.net.pins();
+                if let Some(r) = self.st.relay.as_mut().filter(|r| r.pins != pins) {
+                    r.pins = pins;
+                    let r = r.clone();
+                    self.dirty = true;
+                    if self.connected {
+                        // the anonymous session checks the same certificates
+                        self.anon.set_target(&r, None);
+                    }
+                    self.emit(Event::Relay(r));
+                }
+            }
+            NetEvent::Connected {
+                one_time_remaining,
+                has_bundle,
+                tcp,
+            } => {
+                self.connected = true;
+                self.over_tcp = tcp;
+                // Only now: two handshakes at once overflow a slow link, and
+                // the relay's certificate may just have been learnt.
+                if let Some(r) = &self.st.relay
+                    && !self.anon.targets(&r.addr, &r.pins)
+                {
+                    self.anon.set_target(r, None);
+                }
+                if !has_bundle {
+                    // fresh server (or it lost its state): our old one-time keys are gone
+                    self.st.prekeys.clear_one_time();
+                }
+                self.publish_bundle();
+                if one_time_remaining < MIN_ONE_TIME || !has_bundle {
+                    self.upload_one_time();
+                }
+            }
+            NetEvent::Msg(m) => self.server_msg(*m),
+        }
+    }
+
+    /// The anonymous session's events. The signed-in one tells the user how
+    /// the connection is doing and learns the relay's certificate.
+    pub(super) fn anon_event(&mut self, e: NetEvent) {
+        match e {
+            NetEvent::Connected { .. } => {
+                self.anon_connected = true;
+                self.stocked = false;
+                self.publish_devices();
+                self.join_room();
+                self.send_waiting();
+            }
+            NetEvent::Offline { .. } => {
+                self.anon_connected = false;
+                self.inflight.clear();
+                self.st.outbox.iter_mut().for_each(|o| o.sent = false);
+            }
+            NetEvent::Msg(m) => self.server_msg(*m),
+            NetEvent::Connecting { .. } | NetEvent::Rtt(_) | NetEvent::Pins => {}
+        }
+    }
+
+    pub(super) fn publish_bundle(&mut self) {
+        let spk = self.st.prekeys.signed_prekey(&self.id);
+        self.net.send(ClientMsg::PublishBundle {
+            identity_x: self.id.x.public,
+            identity_x_sig: self.id.x_sig,
+            signed_prekey: Box::new(spk),
+        });
+        self.dirty = true;
+    }
+
+    fn upload_one_time(&mut self) {
+        let keys = self.st.prekeys.generate_one_time(ONE_TIME_BATCH);
+        // persist the secrets before the public halves can be handed out
+        self.dirty = true;
+        self.flush();
+        self.net.send(ClientMsg::UploadOneTime { keys });
+    }
+
+    /// Send what this connection has not carried yet, and ask again for the
+    /// prekey bundles that messages wait for. A message goes once per
+    /// connection: on a slow link, a copy only delays what comes after.
+    pub(super) fn send_waiting(&mut self) {
+        if !self.anon_connected {
+            return;
+        }
+        let waiting: Vec<IdentityKey> = self.st.pending_plain.keys().copied().collect();
+        let people = self.st.pending_envelopes.keys().copied();
+        let waiting: HashSet<_> = waiting.into_iter().chain(people).collect();
+        for p in waiting {
+            self.request_keys(p);
+        }
+        for o in self.st.outbox.iter_mut().filter(|o| !o.sent) {
+            o.sent = self.anon.send(ClientMsg::Send {
+                req: o.req,
+                to: o.to.clone(),
+                payload: o.payload.clone(),
+            });
+        }
+    }
+
+    pub(super) fn server_msg(&mut self, m: ServerMsg) {
+        match m {
+            ServerMsg::Deliver { id, ts, payload } => {
+                self.to_ack.push(id);
+                self.dirty = true;
+                self.deliver(ts, payload.into());
+            }
+            ServerMsg::Sent { req } => {
+                if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
+                    let o = self.st.outbox.remove(pos).unwrap();
+                    self.dirty = true;
+                    if let Some((conv, id)) = o.msg {
+                        self.set_status(conv, id, MessageStatus::Sent);
+                    }
+                }
+            }
+            ServerMsg::Error { req, code } => {
+                if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
+                    match code {
+                        // tried again by maintenance
+                        ErrorCode::RateLimited => self.st.outbox[pos].sent = false,
+                        _ => {
+                            self.st.outbox.remove(pos);
+                            self.dirty = true;
+                            self.error(format!("Message refused by the server ({code:?})"));
+                        }
+                    }
+                } else if code == ErrorCode::RoomFull {
+                    self.error("The voice channel is full.");
+                    self.leave_call();
+                }
+            }
+            ServerMsg::OneTimeLow { .. } => self.upload_one_time(),
+            ServerMsg::RoomPeers { room, peers } => self.room_peers(room, peers),
+            ServerMsg::RateCap {
+                video_bps,
+                room,
+                bps,
+                loss_pct,
+            } => {
+                if self.call.as_ref().is_some_and(|c| c.room == room) {
+                    self.media.set_rate_cap(bps, loss_pct.into());
+                    self.media.video.set_cap(video_bps);
+                }
+            }
+            ServerMsg::Welcome { .. }
+            | ServerMsg::Bundle { .. }
+            | ServerMsg::Pong { .. }
+            | ServerMsg::Replaced
+            | ServerMsg::Challenge { .. }
+            | ServerMsg::WebCerts { .. }
+            | ServerMsg::BlobCreated { .. }
+            | ServerMsg::BlobStored { .. }
+            | ServerMsg::BlobData { .. }
+            | ServerMsg::Tokens { .. }
+            | ServerMsg::TokenKey { .. }
+            | ServerMsg::RecordStored { .. }
+            | ServerMsg::Record { .. } => {}
+        }
+    }
+
+    pub(super) fn request_bundle(&mut self, peer: IdentityKey) {
+        if !self.anon_connected || !self.inflight.insert(peer) {
+            return;
+        }
+        let req = self.st.alloc_req();
+        let (net, tx) = (self.anon.clone(), self.internal_tx.clone());
+        rt::spawn(async move {
+            let r = net
+                .request(
+                    req,
+                    ClientMsg::FetchBundle {
+                        req,
+                        identity: peer,
+                    },
+                    Duration::from_secs(8),
+                )
+                .await;
+            let bundle = match r {
+                Some(ServerMsg::Bundle { bundle, .. }) => bundle,
+                _ => None,
+            };
+            let _ = tx.send(Internal::Bundle(peer, bundle));
+        });
+    }
+
+    pub(super) fn set_relay(&mut self, addr: &str) {
+        match self.st.use_relay(addr) {
+            Ok(_) => self.relay_changed(),
+            Err(e) => self.error(format!("relay: {e:#}")),
+        }
+    }
+
+    /// Someone gave us a link: take their relay if we have none yet, or say
+    /// that `who` cannot be reached from ours.
+    pub(super) fn use_relay_of(&mut self, theirs: Option<Relay>, who: &str) {
+        match (theirs, &self.st.relay) {
+            (Some(theirs), None) => {
+                self.st.relay = Some(theirs);
+                self.relay_changed();
+            }
+            (Some(theirs), Some(mine)) if theirs.addr != mine.addr => {
+                self.error(format!(
+                    "{who} uses the relay {}, and you use {}: you cannot reach each other \
+                     until you use the same one (Settings).",
+                    theirs.addr, mine.addr
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    /// The keys of a device, if the relay has them: write what waited for them.
+    pub(super) fn bundle_answer(&mut self, peer: IdentityKey, bundle: Option<Box<PrekeyBundle>>) {
+        self.inflight.remove(&peer);
+        let Some(b) = bundle.filter(|b| b.identity == peer) else {
+            return;
+        };
+        match self.st.sessions.start(&self.id, &b) {
+            Ok(()) => {
+                self.dirty = true;
+                let waiting = self.st.pending_plain.remove(&peer).unwrap_or_default();
+                for p in waiting {
+                    self.send_to_device(peer, p.content, p.msg);
+                }
+            }
+            Err(e) => self.error(format!("Invalid keys for {}: {e}", short(&peer))),
+        }
+    }
+}

@@ -234,6 +234,15 @@ impl Engine {
         }
     }
 
+    pub(super) fn mark_read(&mut self, conv: ConvId) {
+        self.told.remove(&Some(conv));
+        if let Some(n) = self.unread(&conv).filter(|n| **n > 0) {
+            *n = 0;
+            self.dirty = true;
+            self.emit_conv(&conv);
+        }
+    }
+
     pub(super) fn emit_conv(&self, conv: &ConvId) {
         match conv {
             ConvId::Direct(p) => self.emit_contact(p),

@@ -161,7 +161,7 @@ impl Bench {
         assert!(st.contacts.keys().all(|c| *c != me));
         assert!(st.blocked.keys().all(|b| !st.contacts.contains_key(b)));
         assert!(st.requests() <= REQUESTS_MAX);
-        assert!(st.pending_group.len() <= PENDING_GROUP_MAX);
+        assert!(st.pending_group.len() <= receive::PENDING_GROUP_MAX);
         assert_eq!(st.seen.len(), st.seen_set.len());
     }
 

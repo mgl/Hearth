@@ -1,0 +1,422 @@
+//! Dialogs: one at a time, each made in a module of its own. A dialog keeps
+//! what is typed in its [`Modal`], shows it, and applies it when it is
+//! accepted.
+
+use super::*;
+use gpui_component::dialog::{Dialog, DialogFooter};
+use std::cell::Cell;
+
+mod devices;
+mod groups;
+mod people;
+mod profile;
+mod settings;
+
+use groups::NewGroupDialog;
+pub(super) use groups::fmt_lifetime;
+use people::AddContactDialog;
+use profile::PassphraseDialog;
+pub(super) use settings::SettingsDialog;
+
+/// The open dialog, and what was typed or chosen in it.
+pub(super) enum Modal {
+    AddContact(AddContactDialog),
+    CreateGroup(NewGroupDialog),
+    AddMembers {
+        group: GroupId,
+        selected: BTreeSet<IdentityKey>,
+    },
+    AddChannel {
+        group: GroupId,
+        name: Entity<InputState>,
+    },
+    RenameGroup {
+        group: GroupId,
+        name: Entity<InputState>,
+    },
+    /// Remove a channel, for everyone.
+    RemoveChannel(GroupId, String),
+    Settings(Box<SettingsDialog>),
+    /// Choose the screen or the window to show.
+    ShareScreen,
+    /// The passphrase of a backup, to restore it.
+    Restore {
+        backup: Vec<u8>,
+        passphrase: Entity<InputState>,
+    },
+    Passphrase(PassphraseDialog),
+    /// Our devices, and adding one.
+    Devices,
+    RemoveDevice(IdentityKey, SharedString),
+    /// Become a device of someone: the code, and the name of this one.
+    Join([Entity<InputState>; 2]),
+    ContactInfo(IdentityKey),
+    /// Everyone blocked.
+    Blocked,
+    GroupInfo(GroupId),
+    /// Take back a message we sent.
+    DeleteMessage(ConvId, MsgId),
+    ClearHistory(ConvId),
+    /// Send what was pasted.
+    Paste(Pasted),
+}
+
+impl Modal {
+    /// The field that has the focus when the dialog opens.
+    fn first_field(&self) -> Option<&Entity<InputState>> {
+        match self {
+            Self::AddContact(d) => Some(&d.id),
+            Self::CreateGroup(d) => Some(&d.name),
+            Self::AddChannel { name, .. } | Self::RenameGroup { name, .. } => Some(name),
+            Self::Settings(d) => Some(&d.name),
+            Self::Restore { passphrase, .. } => Some(passphrase),
+            Self::Passphrase(d) => Some(&d.new[0]),
+            Self::Join([code, _]) => Some(code),
+            Self::AddMembers { .. }
+            | Self::RemoveChannel(..)
+            | Self::ShareScreen
+            | Self::Devices
+            | Self::RemoveDevice(..)
+            | Self::ContactInfo(_)
+            | Self::Blocked
+            | Self::GroupInfo(_)
+            | Self::DeleteMessage(..)
+            | Self::ClearHistory(_)
+            | Self::Paste(_) => None,
+        }
+    }
+
+    /// The people being chosen for a group.
+    fn selected(&mut self) -> Option<&mut BTreeSet<IdentityKey>> {
+        match self {
+            Self::CreateGroup(d) => Some(&mut d.selected),
+            Self::AddMembers { selected, .. } => Some(selected),
+            _ => None,
+        }
+    }
+
+    /// Whether it shows how linking a device goes.
+    fn links(&self) -> bool {
+        matches!(self, Self::Devices | Self::Join(_))
+    }
+}
+
+/// What a text field holds, without the spaces around it.
+fn typed(field: &Entity<InputState>, cx: &App) -> String {
+    field.read(cx).value().trim().to_string()
+}
+
+/// A dialog's explanation.
+fn note(text: impl Into<SharedString>, p: Pal) -> Div {
+    div().text_sm().text_color(p.muted_fg).child(text.into())
+}
+
+/// Why what was typed is refused.
+fn refusal(error: Option<&'static str>, p: Pal) -> Option<Div> {
+    error.map(|e| div().text_sm().text_color(p.danger).child(e))
+}
+
+impl HearthApp {
+    pub(super) fn text_input(
+        placeholder: &str,
+        value: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let placeholder = placeholder.to_string();
+        cx.new(|cx| {
+            let s = InputState::new(window, cx).placeholder(placeholder);
+            match value {
+                Some(v) => s.default_value(v),
+                None => s,
+            }
+        })
+    }
+
+    /// Show a dialog in place of the one open, if any.
+    pub(super) fn open_modal(&mut self, modal: Modal, window: &mut Window, cx: &mut Context<Self>) {
+        window.close_all_dialogs(cx);
+        self.choosing_key = None;
+        self.talk(Held::Here, false); // the dialog takes the keys
+        // the browser end-to-end test waits for these `ui:` lines
+        tracing::debug!("ui: dialog open");
+        let first_focus = Cell::new(modal.first_field().cloned());
+        self.modal = Some(modal);
+        let view = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if let Some(input) = first_focus.take() {
+                input.update(cx, |s, cx| s.focus(window, cx));
+            }
+            let (ok_view, cancel_view) = (view.clone(), view.clone());
+            let dialog = dialog.on_ok(move |_, window, cx| {
+                ok_view
+                    .update(cx, |this, cx| this.submit_modal(window, cx))
+                    .unwrap_or(true)
+            });
+            // Escape, which keeps `modal` as it is
+            let dialog = dialog.on_cancel(move |_, _, cx| {
+                let _ = cancel_view.update(cx, |this, _| {
+                    if this.modal.as_ref().is_some_and(Modal::links) {
+                        this.stop_linking();
+                    }
+                });
+                true
+            });
+            match view.upgrade() {
+                Some(v) => v.update(cx, |this, cx| this.show_modal(dialog, cx)),
+                None => dialog,
+            }
+        });
+        cx.notify();
+    }
+
+    pub(super) fn close_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.take().is_some_and(|m| m.links()) {
+            self.stop_linking();
+        }
+        self.choosing_key = None;
+        window.close_dialog(cx);
+        cx.notify();
+    }
+
+    /// Validate and apply the open dialog. Returns whether it should close.
+    fn submit_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(mut modal) = self.modal.take() else {
+            return true;
+        };
+        let close = self.apply_modal(&mut modal, window, cx);
+        if close {
+            tracing::debug!("ui: dialog done");
+            self.choosing_key = None;
+            // The dialog gives the focus back only once it has faded out:
+            // until then, nothing would take the shortcuts.
+            if !self.focus.contains_focused(window, cx) {
+                window.focus(&self.focus, cx);
+            }
+        } else {
+            self.modal = Some(modal);
+        }
+        cx.notify();
+        close
+    }
+
+    /// Do what the dialog asks. Returns whether it is over.
+    fn apply_modal(
+        &mut self,
+        modal: &mut Modal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // a name to give: nothing happens without one
+        let named = |name: &Entity<InputState>, command: &dyn Fn(String) -> Command| {
+            let name = typed(name, cx);
+            let given = !name.is_empty();
+            if given {
+                self.client.send(command(name));
+            }
+            given
+        };
+        match modal {
+            Modal::AddContact(d) => return self.apply_add_contact(d, window, cx),
+            Modal::Settings(d) => return self.apply_settings(d, cx),
+            Modal::Passphrase(d) => return self.apply_passphrase(d, cx),
+            Modal::CreateGroup(d) => {
+                return named(&d.name, &|name| Command::CreateGroup {
+                    name,
+                    members: d.selected.iter().copied().collect(),
+                });
+            }
+            Modal::AddChannel { group, name } => {
+                let group = *group;
+                return named(name, &|name| Command::AddChannel { group, name });
+            }
+            Modal::RenameGroup { group, name } => {
+                let group = *group;
+                return named(name, &|name| Command::RenameGroup { group, name });
+            }
+            Modal::Restore { backup, passphrase } => {
+                self.client.send(Command::Restore {
+                    backup: backup.clone(),
+                    passphrase: Passphrase(passphrase.read(cx).value().to_string()),
+                });
+                return false; // until it opened
+            }
+            Modal::Join(fields) => {
+                let [code, name] = fields.each_ref().map(|i| i.read(cx).value().to_string());
+                self.client.send(Command::JoinIdentity { code, name });
+                return false; // until the profile is there
+            }
+            Modal::AddMembers { group, selected } => {
+                if !selected.is_empty() {
+                    self.client.send(Command::AddGroupMembers {
+                        group: *group,
+                        members: selected.iter().copied().collect(),
+                    });
+                }
+            }
+            Modal::RemoveChannel(group, name) => self.client.send(Command::RemoveChannel {
+                group: *group,
+                name: name.clone(),
+            }),
+            Modal::Devices => self.stop_linking(),
+            Modal::RemoveDevice(key, _) => self.client.send(Command::RemoveDevice(*key)),
+            Modal::DeleteMessage(conv, id) => self.client.send(Command::DeleteMessage {
+                conv: *conv,
+                id: *id,
+            }),
+            Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
+            Modal::Paste(pasted) => self.send_pasted(pasted, window, cx),
+            Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::Blocked | Modal::ShareScreen => {}
+        }
+        true
+    }
+
+    /// Draw the open dialog.
+    fn show_modal(&mut self, dialog: Dialog, cx: &mut Context<Self>) -> Dialog {
+        let p = Pal::of(cx);
+        let dialog = dialog.w(px(460.));
+        // put back below: drawing it needs the rest of the view
+        let Some(modal) = self.modal.take() else {
+            return dialog;
+        };
+        let dialog = match &modal {
+            Modal::AddContact(d) => self.add_contact_dialog(dialog, d, p, cx),
+            Modal::CreateGroup(d) => self.new_group_dialog(dialog, d, p, cx),
+            Modal::AddMembers { group, selected } => {
+                self.add_members_dialog(dialog, group, selected, p, cx)
+            }
+            Modal::AddChannel { name, .. } => dialog
+                .title("New channel")
+                .child(field("Channel name", Input::new(name), p))
+                .footer(self.footer(Some("Create"), cx)),
+            Modal::RenameGroup { name, .. } => dialog
+                .title("Rename the group")
+                .child(field("Group name", Input::new(name), p))
+                .footer(self.footer(Some("Rename"), cx)),
+            Modal::RemoveChannel(_, name) => dialog
+                .title(format!("Remove #{name}?"))
+                .child(note(
+                    "Its messages go with it, for every member of the group.",
+                    p,
+                ))
+                .footer(self.danger_footer("Remove", cx)),
+            Modal::Settings(d) => self.settings_dialog(dialog, d, p, cx),
+            Modal::ShareScreen => dialog
+                .title("Share a screen or a window")
+                .child(self.render_screens(p, cx))
+                .footer(self.footer(None, cx)),
+            Modal::Restore { passphrase, .. } => self.restore_dialog(dialog, passphrase, p, cx),
+            Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),
+            Modal::Devices => self.devices_dialog(dialog, p, cx),
+            Modal::RemoveDevice(_, name) => dialog
+                .title("Remove this device?")
+                .child(div().text_sm().child(format!(
+                    "“{name}” gets nothing more and stays offline. What it had received stays on \
+                     it. To use it again, start it with a new profile and link it again."
+                )))
+                .footer(self.danger_footer("Remove", cx)),
+            Modal::Join(fields) => self.join_dialog(dialog, fields, p, cx),
+            Modal::ContactInfo(id) => self.contact_dialog(dialog, *id, p, cx),
+            Modal::Blocked => self.blocked_dialog(dialog, p, cx),
+            Modal::GroupInfo(g) => self.group_dialog(dialog, *g, p, cx),
+            Modal::DeleteMessage(..) => dialog
+                .title("Delete this message?")
+                .child(note(
+                    "It goes from everyone's conversation. Those who have read it may have kept a \
+                     copy.",
+                    p,
+                ))
+                .footer(self.danger_footer("Delete", cx)),
+            Modal::ClearHistory(conv) => dialog
+                .title("Clear this conversation?")
+                .child(note(
+                    format!(
+                        "Every message with {} goes from this device, and only from it.",
+                        self.conv_title(conv)
+                    ),
+                    p,
+                ))
+                .footer(self.danger_footer("Clear", cx)),
+            Modal::Paste(pasted) => self.paste_dialog(dialog, pasted, cx),
+        };
+        self.modal = Some(modal);
+        dialog
+    }
+
+    fn paste_dialog(&self, dialog: Dialog, pasted: &Pasted, cx: &mut Context<Self>) -> Dialog {
+        let (title, what) = match pasted {
+            Pasted::Image(i) => (
+                "Send this picture?".to_string(),
+                gpui::img(i.clone())
+                    .max_w_full()
+                    .max_h(px(PREVIEW_H))
+                    .object_fit(gpui::ObjectFit::Contain)
+                    .into_any_element(),
+            ),
+            Pasted::Files(paths) => {
+                let names = paths.iter().filter_map(|p| p.file_name());
+                let names = names.map(|n| n.to_string_lossy().into_owned());
+                let title = match paths.len() {
+                    1 => "Send this file?".into(),
+                    n => format!("Send these {n} files?"),
+                };
+                let list = v_flex()
+                    .id("pasted")
+                    .max_h(px(PREVIEW_H))
+                    .overflow_y_scroll()
+                    .text_sm()
+                    .children(names);
+                (title, list.into_any_element())
+            }
+        };
+        dialog
+            .title(title)
+            .child(what)
+            .footer(self.footer(Some("Send"), cx))
+    }
+
+    /// The buttons of a dialog: `accept` applies it, if there is something to.
+    fn footer(&self, accept: Option<&'static str>, cx: &mut Context<Self>) -> DialogFooter {
+        self.footer_after(None, accept, cx)
+    }
+
+    /// [`Self::footer`], after a button of the dialog's own.
+    fn footer_after(
+        &self,
+        first: Option<Button>,
+        accept: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> DialogFooter {
+        // Enter does what was asked for
+        let cancel = if accept.is_some() { "Cancel" } else { "Close" };
+        let cancel = Self::cancel_button(cancel, cx).tab_index(accept.is_some().into());
+        DialogFooter::new()
+            .children(first)
+            .child(cancel)
+            .children(accept.map(|label| Self::accept_button(label, cx).primary()))
+    }
+
+    /// The buttons of a dialog that destroys something: Enter does not.
+    fn danger_footer(&self, accept: &'static str, cx: &mut Context<Self>) -> DialogFooter {
+        DialogFooter::new()
+            .child(Self::cancel_button("Cancel", cx))
+            .child(Self::accept_button(accept, cx).danger())
+    }
+
+    fn cancel_button(label: &'static str, cx: &mut Context<Self>) -> Button {
+        Button::new("dlg-cancel")
+            .label(label)
+            .outline()
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close_modal(window, cx)))
+    }
+
+    fn accept_button(label: &'static str, cx: &mut Context<Self>) -> Button {
+        Button::new("dlg-ok").label(label).on_click(cx.listener(
+            |this, _: &ClickEvent, window, cx| {
+                if this.submit_modal(window, cx) {
+                    window.close_dialog(cx);
+                }
+            },
+        ))
+    }
+}

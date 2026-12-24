@@ -1,0 +1,217 @@
+//! Small pieces of the interface that several views share, and how values
+//! are written.
+
+use super::*;
+
+/// A voice message's length or position: `m:ss`, to the nearest second.
+pub(super) fn fmt_ms(ms: u32) -> String {
+    let s = (ms + 500) / 1000;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+pub(super) fn fmt_size(n: u64) -> String {
+    match n {
+        0..1_000 => format!("{n} B"),
+        1_000..1_000_000 => format!("{:.1} KB", n as f64 / 1e3),
+        1_000_000..1_000_000_000 => format!("{:.1} MB", n as f64 / 1e6),
+        _ => format!("{:.2} GB", n as f64 / 1e9),
+    }
+}
+
+/// Colours read once per render from the active theme.
+#[derive(Clone, Copy)]
+pub(super) struct Pal {
+    pub(super) bg: Hsla,
+    pub(super) fg: Hsla,
+    pub(super) muted: Hsla,
+    pub(super) muted_fg: Hsla,
+    pub(super) border: Hsla,
+    pub(super) side: Hsla,
+    pub(super) side_fg: Hsla,
+    pub(super) side_active: Hsla,
+    pub(super) side_active_fg: Hsla,
+    pub(super) side_border: Hsla,
+    pub(super) primary: Hsla,
+    pub(super) primary_fg: Hsla,
+    pub(super) success: Hsla,
+    pub(super) warning: Hsla,
+    pub(super) danger: Hsla,
+    pub(super) popover: Hsla,
+    pub(super) radius: gpui::Pixels,
+}
+
+impl Pal {
+    pub(super) fn of(cx: &App) -> Self {
+        let t = cx.theme();
+        Self {
+            bg: t.background,
+            fg: t.foreground,
+            muted: t.muted,
+            muted_fg: t.muted_foreground,
+            border: t.border,
+            side: t.sidebar,
+            side_fg: t.sidebar_foreground,
+            side_active: t.sidebar_accent,
+            side_active_fg: t.sidebar_accent_foreground,
+            side_border: t.sidebar_border,
+            primary: t.primary,
+            primary_fg: t.primary_foreground,
+            success: t.success,
+            warning: t.warning,
+            danger: t.danger,
+            popover: t.popover,
+            radius: t.radius,
+        }
+    }
+}
+
+pub(super) fn short(id: &IdentityKey) -> String {
+    identity_to_string(id).chars().take(8).collect()
+}
+
+pub(super) fn fmt_time(ts: u64) -> String {
+    let Ok(t) = jiff::Timestamp::from_millisecond(ts as i64) else {
+        return String::new();
+    };
+    let tz = jiff::tz::TimeZone::system();
+    let z = t.to_zoned_datetime(tz.clone());
+    let today = jiff::Timestamp::now().to_zoned_datetime(tz).date();
+    if z.date() == today {
+        z.strftime("%H:%M").to_string()
+    } else {
+        z.strftime("%Y-%m-%d %H:%M").to_string()
+    }
+}
+
+pub(super) fn hex(b: &[u8]) -> String {
+    b.iter().take(12).map(|x| format!("{x:02x}")).collect()
+}
+
+pub(super) fn icon(name: I, size: f32, color: Hsla) -> Icon {
+    Icon::new(name).size(px(size)).text_color(color)
+}
+
+/// Initials come from words that start with a letter or digit
+/// ("Alice (web)" -> "AW", not "A(").
+pub(super) fn avatar(name: &str, size: f32) -> Avatar {
+    let clean: String = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean = if clean.is_empty() {
+        name.to_string()
+    } else {
+        clean
+    };
+    Avatar::new()
+        .name(SharedString::from(clean))
+        .with_size(px(size))
+}
+
+/// Avatar with a ring that lights up while the person is speaking.
+pub(super) fn voice_ring(avatar: Avatar, speaking: bool, p: Pal) -> Div {
+    div()
+        .flex_none()
+        .rounded_full()
+        .border_2()
+        .border_color(if speaking {
+            p.success
+        } else {
+            gpui::transparent_black()
+        })
+        .child(avatar)
+}
+
+pub(super) fn count_pill(n: u32, p: Pal) -> Div {
+    div()
+        .flex_none()
+        .min_w(px(18.))
+        .h(px(18.))
+        .px_1p5()
+        .rounded_full()
+        .bg(p.primary)
+        .text_color(p.primary_fg)
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(if n > 99 {
+            "99+".to_string()
+        } else {
+            n.to_string()
+        })
+}
+
+pub(super) fn dot(color: Hsla, size: f32) -> Div {
+    div().flex_none().size(px(size)).rounded_full().bg(color)
+}
+
+pub(super) fn section(label: &str, p: Pal) -> Div {
+    h_flex().px_2().pt_4().pb_1().justify_between().child(
+        div()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.muted_fg)
+            .child(label.to_string()),
+    )
+}
+
+pub(super) fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> Stateful<Div> {
+    let hover = p.side_active.opacity(0.6);
+    h_flex()
+        .id(id)
+        .gap_2()
+        .px_2()
+        .h(px(32.))
+        .rounded(p.radius)
+        .text_sm()
+        .cursor_pointer()
+        .when(selected, |d| {
+            d.bg(p.side_active).text_color(p.side_active_fg)
+        })
+        .when(!selected, move |d| {
+            d.text_color(p.side_fg).hover(move |s| s.bg(hover))
+        })
+}
+
+pub(super) fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
+    v_flex()
+        .gap_1p5()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.fg)
+                .child(label.to_string()),
+        )
+        .child(body)
+}
+
+pub(super) fn section_title(label: &str, p: Pal) -> Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.muted_fg)
+        .child(label.to_uppercase())
+}
+
+pub(super) fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
+    div()
+        .px_3()
+        .py_2()
+        .rounded(p.radius)
+        .border_1()
+        .border_color(p.border)
+        .bg(p.muted.opacity(0.5))
+        .font_family("monospace")
+        .text_xs()
+        .text_color(p.fg)
+        .child(text.into())
+}
+
+/// Small, less visible text: a help, a detail.
+pub(super) fn small(text: impl Into<SharedString>, p: Pal) -> Div {
+    div().text_xs().text_color(p.muted_fg).child(text.into())
+}
