@@ -120,7 +120,7 @@ async fn watch(c: ClientHandle) {
             }
             let n = seen.entry(source).or_insert(0u32);
             *n += 1;
-            if n.is_multiple_of(20) {
+            if *n <= 10 || n.is_multiple_of(20) {
                 println!(
                     "webpeer {source:?}: {} x {}, {n} pictures",
                     p.width, p.height

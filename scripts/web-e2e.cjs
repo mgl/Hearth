@@ -187,11 +187,21 @@ const { chromium } = require('playwright');
   // decodes them and counts the pictures.
   await waitLog(/ui: Camera of theirs/, "the peer's camera", at);
   await waitLog(/ui: Screen of theirs/, "the peer's screen", at);
-  const received = async (re, what) => {
-    for (let end = Date.now() + 30000; !re.test(require('fs').readFileSync(`${out}/peer.log`, 'utf8')); ) {
+  // However slow the machine, what fails is 30 s without a new picture: one
+  // without a GPU may show less than one a second.
+  const received = async (source, what) => {
+    let last = 0;
+    for (let end = Date.now() + 30000; last < 10; ) {
+      const log = require('fs').readFileSync(`${out}/peer.log`, 'utf8');
+      const seen = [...log.matchAll(new RegExp(`webpeer ${source}: \\d+ x \\d+, (\\d+) pictures`, 'g'))];
+      const n = Number(seen.at(-1)?.[1] ?? 0);
+      if (n > last) {
+        last = n;
+        end = Date.now() + 30000;
+      }
       if (Date.now() > end) {
         await shot(page, `${out}/web-timeout.png`);
-        console.error(`the peer did not receive ${what}\n` + pageLog.slice(-12).join('\n'));
+        console.error(`the peer received ${last} pictures of ${what}, then none for 30 s\n` + pageLog.slice(-12).join('\n'));
         process.exit(1);
       }
       await page.waitForTimeout(100);
@@ -200,9 +210,9 @@ const { chromium } = require('playwright');
   at = mark();
   await press('Control+Shift+KeyE');
   await waitLog(/ui: Camera of ours/, 'our camera', at);
-  await received(/webpeer Camera: \d+ x \d+, 40 pictures/, 'our camera');
+  await received('Camera', 'our camera');
   await click(183, 673); // "Share the screen", in the call bar
-  await received(/webpeer Screen: \d+ x \d+, 20 pictures/, 'our screen');
+  await received('Screen', 'our screen');
   await shot(page, `${out}/web-video.png`);
   await press('Control+Shift+KeyE');
   await click(183, 673); // "Stop sharing the screen"
