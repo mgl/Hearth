@@ -15,15 +15,22 @@ What comes next, roughly in this order. What is already there is in the
 4. **Several relays**, for capacity and availability: messages, prekeys,
    offline queues and voice rooms routed or shared across them, and a Helm
    chart that scales out.
-6. **Formal verification** of the design and of the code. For the protocols,
-   a model in ProVerif or Tamarin: secrecy and authentication of PQXDH and
-   the Double Ratchet, integrity of files and sender keys. For the code,
-   [Aeneas](https://github.com/AeneasVerif/aeneas), which translates safe
-   Rust into Lean, is a candidate to prove that the parsers, the replay
+5. **Formal verification of the code.** The protocols are modelled and
+   proved in ProVerif ([formal/](formal/README.md)). What remains is the
+   code: [Aeneas](https://github.com/AeneasVerif/aeneas), which translates
+   safe Rust into Lean, is a candidate to prove that the parsers, the replay
    window, the file chunking and the client's state machine behave as
-   specified.
+   specified. Also left: the unlinkability of upload tokens, and a check
+   that a message is taken once, which the ProVerif models leave out.
 
 Smaller:
+
+- Calls where no participant can pass for another: today each participant
+  holds the media keys of the others, and a malicious one could make frames
+  that the others take as another's, while it is in the call
+  ([formal/README.md](formal/README.md#what-the-models-found)). Signed
+  frames, or a key per pair of participants, would close it. After video,
+  which changes the same code.
 
 - Post-quantum signatures, sealing and ratchet: the contents of messages are
   already protected.
