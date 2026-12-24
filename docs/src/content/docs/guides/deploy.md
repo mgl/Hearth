@@ -93,6 +93,8 @@ hearth-server --config relay.toml
 | `files.keep` | `30 days` | how long a file waits for its recipients |
 | `files.daily_upload` | `1 GiB` | what one identity may upload per day; each file counts in whole MiB |
 | `browsers.certificate`, `.key`, `.hosts` | | a CA certificate for browsers (below) |
+| `cluster.nodes`, `.node`, `.secret` | | [several relays](#several-relays) that make one service |
+| `cluster.copy_files_after` | `5 minutes` | how long a relay is gone before its files are copied to another |
 | `log.level` | `info` | a level, or one per module: `info,quinn=warn` |
 | `log.format` | `text` | `text` or `json` |
 
@@ -103,11 +105,65 @@ and `HEARTH_CONFIG` names the file like `--config`.
 
 The relay reads the file and the certificates again every few seconds, and
 applies what changed without closing a connection. A mistake is logged, and
-the previous settings stay. Only `listen`, `data` and `log.format` need a
-restart.
+the previous settings stay. Only `listen`, `data`, `log.format` and
+`[cluster]` need a restart.
 
 The relay stops cleanly on <kbd>Ctrl</kbd>+<kbd>C</kbd> or `SIGTERM`: it
 closes the connections and saves its state.
+
+## Several relays
+
+One relay is enough for most. Run several for more people than one machine
+can take, or so that the service goes on when a machine stops. They work as one: clients
+connect to any of them, and reach everyone.
+
+Three is a good number. Each queue, device list and file is on two of the relays, and
+what a relay held is copied again when it stops: after a few seconds for
+messages, after `cluster.copy_files_after` for files. Two relays that stop at
+the same moment can take messages and files with them.
+
+Put them on a fast network: a call between relays sends each voice and each
+video, up to 4 Mb/s, once to every relay with people in it.
+
+Give all of them the same list and the same secret, and each its own place in
+the list:
+
+```toml title="relay.toml"
+[cluster]
+nodes = ["10.0.0.1:7443", "10.0.0.2:7443", "10.0.0.3:7443"]
+node = "10.0.0.1:7443" # this one
+secret = "/etc/hearth/cluster-secret"
+```
+
+```bash
+openssl rand -hex 32 > /etc/hearth/cluster-secret # once, then copy it
+```
+
+- **Between them**, the relays talk over UDP on the port of `listen`,
+  encrypted. Keep them close to each other, in one data center or region:
+  messages cross that network several times. Their clocks must agree, as NTP
+  keeps them.
+- **Clients** need one address for all. Give a name one DNS record per
+  relay: the desktop app tries the next address when one does not answer. Or
+  put a load balancer in front that forwards UDP and TCP and keeps each
+  connection on one relay; clients' own addresses must reach the relays, for the
+  limit per address.
+- **The certificate** comes from the secret: every relay has the same, and
+  it is not that of the relay you had before. The data folder no longer holds
+  it, so back up the secret.
+- **To add or remove a relay**, change the list on all of them and restart
+  them one after the other, 20 seconds apart. Each brings what it holds to
+  where it now belongs. The data folder of one you remove may hold messages
+  and files: restart the others first, and stop it last.
+- `connections.max`, `connections.per_ip` and `files.storage` are for each
+  relay. `files.daily_upload` is for all of them together.
+
+On Kubernetes, `--set relay.replicas=3` does all of this.
+
+A relay that stops cuts its clients off for a moment: they connect to another
+within seconds when it shuts down or its machine refuses connections, and in up
+to 40 seconds when the machine disappears from the network. Calls resume by
+themselves.
 
 ## Restrictive networks
 

@@ -60,6 +60,8 @@ jobs:
           helm lint deploy/helm/hearth --set "$all"
           helm template test deploy/helm/hearth > /dev/null
           helm template test deploy/helm/hearth --set "$all" > /dev/null
+          helm lint deploy/helm/hearth --set "$all,relay.replicas=3"
+          helm template test deploy/helm/hearth --set "$all,relay.replicas=3" > /dev/null
 
   deny:
     name: Dependencies (advisories, licenses, sources)

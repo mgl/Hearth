@@ -88,6 +88,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Several relays that make one service (`[cluster]`, or `relay.replicas` in
+  the Helm chart), for more people than one takes, and to go on when one
+  stops: queues, prekeys and files are each on two of them, and calls cross
+  them. When a relay's name has several addresses, the desktop app tries them
+  in turn.
 - Calls: show your camera and your screen, or a window, in calls between two
   and in groups, on the desktop and in the browser. Video is AV1, end-to-end
   encrypted under keys of its own, and goes after voice: it takes what the
@@ -212,6 +217,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A relay stops within seconds even when a client gave up connecting to it
+  just before: it could take 35 s.
 - Security: a first message that the relay replays is refused, also once
   the session it opened has made way for newer ones. It could open that
   session again, and the conversation then went on in a session that the

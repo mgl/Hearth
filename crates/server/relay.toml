@@ -7,8 +7,8 @@
 # `hearth-server config` checks the result and prints it.
 #
 # The relay reads the file again when it changes. Everything applies at once,
-# without closing a connection, except `listen`, `data` and `log.format`,
-# which need a restart.
+# without closing a connection, except `listen`, `data`, `log.format` and
+# [cluster], which need a restart.
 
 # Address and port, over UDP (QUIC) and TCP (networks that block UDP).
 listen = "0.0.0.0:7443"
@@ -42,6 +42,22 @@ daily_upload = "1 GiB"
 certificate = ""
 key = ""
 hosts = []
+
+[cluster]
+# Several relays that make one service: clients connect to any of them, and it
+# goes on without one that stops. The addresses (host:port) at which the relays
+# reach each other, the same list for all, this one included. They link up over
+# UDP, on the port of `listen`. Empty: this relay is alone.
+nodes = []
+# Which of them this relay is, as in the list.
+node = ""
+# File with the secret that the relays share, at least 32 characters, for
+# example from `openssl rand -hex 32`. Their certificates come from it, so
+# that clients take them for one relay. Whoever has it can pass for a relay.
+secret = ""
+# Each file is on two relays. When one of them has been gone this long, the
+# other copies its files to a third.
+copy_files_after = "5 minutes"
 
 [log]
 # error, warn, info, debug or trace; or per module: "info,quinn=warn".

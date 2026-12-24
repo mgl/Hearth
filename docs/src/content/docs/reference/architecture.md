@@ -237,7 +237,7 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
 
 ## Relay
 
-`hearth-server` is a single Tokio process:
+`hearth-server` is a single Tokio process, or [several](#several-relays):
 
 - It listens on one UDP port (QUIC and WebTransport, told apart by ALPN) and
   on the same TCP port number (TLS fallback).
@@ -251,6 +251,45 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
 - Telemetry: OpenTelemetry metrics and traces over OTLP (`otel` feature),
   with aggregate counts only. No identity, room, address or per-user size is
   ever a label. See [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md).
+
+### Several relays
+
+Relays that share a secret make one service (`crates/server/src/cluster`),
+without a database or a leader. A relay alone runs the same code, with itself
+as the only owner of everything.
+
+- **Links.** Each relay keeps a QUIC connection to each other, with ALPN
+  `hearth-cluster/1`, on the port clients use. The certificates derive from the
+  secret, so they are the same everywhere; the relay that connects proves that
+  it knows the secret with a code bound to the TLS session. A relay silent for
+  4 s is gone.
+- **Owners.** Each identity, device list, file and upload token has two owners, the first
+  two relays of a ranking that every relay computes alike from the key's hash,
+  among those it reaches (rendezvous hashing). A relay that comes or goes only
+  moves what it owns.
+- **Messages.** The relay that a sender is connected to queues the message
+  with both owners of each recipient, under the same random id, and answers
+  `Sent`. The recipient's relay told both owners where it is: each pushes the
+  message, and the relay passes on the first copy. The acknowledgement goes to
+  both.
+- **Prekeys.** Both owners have the bundle. One-time prekeys are with the first
+  one only, so that none is handed out twice, even by relays that lost sight
+  of each other; meanwhile sessions start without one.
+- **Device lists** are written to both owners and read from both; the one with
+  the highest version counts, as a relay that comes back may have an old one.
+- **Files** are written to both owners, and read from either.
+- **Calls.** The relays tell each other who is in which room. A talker's relay
+  sends each datagram once to every relay with listeners, which stamps it with
+  its own clock and forwards it. They also share what each downlink can take,
+  of voice and of each video, and loses, so that `RateCap` counts everyone.
+- **Repair.** When the owners change, each relay copies what the new ones miss:
+  messages, bundles and device lists at once, files after `cluster.copy_files_after`. A
+  message may reach a client twice that way, as after a lost
+  acknowledgement; the ratchets drop the copy.
+- **Upload tokens** are signed with a key that derives from the secret and the
+  day. The first owner of the identity counts them, and the first owner of the
+  token remembers that it was spent. If that relay stops, both start again from
+  zero until midnight.
 
 ## Client
 

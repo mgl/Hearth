@@ -89,23 +89,52 @@ async fn text(p: &Peer, body: &str) -> MessageView {
     .await
 }
 
+fn relay_config(listen: &str) -> hearth_server::Config {
+    hearth_server::Config {
+        listen: listen.parse().unwrap(),
+        ..Default::default()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn full_scenario() {
+    let config = relay_config("127.0.0.1:0");
+    scenario(vec![hearth_server::start(config).await.unwrap()]).await;
+}
+
+/// The same with each client on another relay of a cluster.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn full_scenario_across_relays() {
+    let free = || {
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        udp.local_addr().unwrap().to_string()
+    };
+    let nodes = [free(), free(), free()];
+    let secret = tmp();
+    std::fs::write(&secret, format!("{:032x}", rand_u64())).unwrap();
+    let mut relays = Vec::new();
+    for node in &nodes {
+        let mut config = relay_config(node);
+        config.cluster.nodes = nodes.to_vec();
+        config.cluster.node = node.clone();
+        config.cluster.secret = Some(secret.clone());
+        relays.push(hearth_server::start(config).await.unwrap());
+    }
+    scenario(relays).await;
+    std::fs::remove_file(secret).unwrap();
+}
+
+async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
     let _ = tracing_subscriber::fmt()
         .with_env_filter("hearth=debug")
         .with_test_writer()
         .try_init();
-    let server = hearth_server::start(hearth_server::Config {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        ..Default::default()
-    })
-    .await
-    .unwrap();
-    let addr = server.addr.to_string();
+    let addrs: Vec<_> = relays.iter().map(|r| r.addr.to_string()).collect();
+    let addr = |i: usize| addrs[i % addrs.len()].as_str();
 
-    let a = start(&addr, tmp());
-    let b = start(&addr, tmp());
-    let c = start(&addr, tmp());
+    let a = start(addr(0), tmp());
+    let b = start(addr(1), tmp());
+    let c = start(addr(2), tmp());
     for p in [&a, &b, &c] {
         connected(p).await;
     }
@@ -226,10 +255,13 @@ async fn full_scenario() {
 
     // ---- offline delivery + restart with persisted state
     let d_dir = tmp();
-    let d = start(&addr, d_dir.clone());
+    let d = start(addr(1), d_dir.clone());
     connected(&d).await;
     let d_id = d.h.me;
-    until(|| server.records() == 4).await;
+    // each device list is kept by two relays
+    let copies = relays.len().min(2);
+    let records = || relays.iter().map(|r| r.records()).sum::<usize>();
+    until(|| records() == 4 * copies).await;
     stop(d).await;
     a.h.send(Command::SendText {
         conv: ConvId::Direct(d_id),
@@ -240,8 +272,9 @@ async fn full_scenario() {
     wait(&a, "queued on server", |e| matches!(e, Event::MessageStatus { status: MessageStatus::Sent, conv: ConvId::Direct(x), .. } if *x == d_id).then_some(())).await;
     // the message, and the profile a sends to a new contact before it
     // (its queue is under the key of d's device, which only a knows)
-    until(|| server.queued_messages() == 2).await;
-    let d = start(&addr, d_dir.clone());
+    let queued = || relays.iter().map(|r| r.queued_messages()).sum::<usize>();
+    until(|| queued() == 2 * copies).await;
+    let d = start(addr(2), d_dir.clone());
     assert_eq!(d.h.me, d_id, "identity persisted");
     text(&d, "you were offline").await;
     d.h.send(Command::SendText {
@@ -253,7 +286,7 @@ async fn full_scenario() {
     text(&a, "got it").await;
     // restart again: ratchet state must survive
     stop(d).await;
-    let d = start(&addr, d_dir.clone());
+    let d = start(addr(2), d_dir.clone());
     connected(&d).await;
     a.h.send(Command::SendText {
         conv: ConvId::Direct(d_id),
@@ -481,5 +514,7 @@ async fn full_scenario() {
     for p in [a, b, c, d] {
         let _ = std::fs::remove_dir_all(&p.dir);
     }
-    server.shutdown().await;
+    for r in relays {
+        r.shutdown().await;
+    }
 }

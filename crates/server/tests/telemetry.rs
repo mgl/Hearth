@@ -44,6 +44,8 @@ async fn refusals_and_gauges_are_exported() {
             ("connection_limit", 77),
             ("queued_messages", 0),
             ("blobs", 0),
+            ("cluster.relays", 1),
+            ("cluster.reachable", 1),
             ("blob.stored_bytes", 0),
             (
                 "blob.storage_limit_bytes",

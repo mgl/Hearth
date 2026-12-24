@@ -26,6 +26,17 @@ groups:
             {{ $labels.instance }} reported metrics in the last hour but no
             longer does.
 
+      - alert: HearthRelayUnreachable
+        expr: hearth_relay_cluster_reachable < hearth_relay_cluster_relays
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} does not reach all the others"
+          description: >-
+            It reaches {{ $value }} relays, itself included. Those that are
+            left serve everyone, but one more that stops may lose messages.
+
       - alert: HearthRelayFileStorageNearLimit
         expr: |
           max by (job, instance) (hearth_relay_blob_stored_bytes)
