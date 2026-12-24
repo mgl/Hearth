@@ -30,8 +30,7 @@ pub trait Link: Clone + MaybeSend + MaybeSync + 'static {
     fn over_tcp(&self) -> bool {
         false
     }
-    /// Nothing known by default (the browser exposes no path statistics; it
-    /// bounds its datagram queue itself, see `wt.rs`).
+    /// Nothing known by default: the browser exposes no path statistics.
     fn path(&self) -> PathStats {
         PathStats::default()
     }

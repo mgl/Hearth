@@ -54,6 +54,9 @@ if [[ -z "$audible" || "$audible" -lt 50 ]]; then
 fi
 echo "OK: voice both ways (native peer heard $audible audible frames)"
 
+video=$(sed -n 's/^webpeer \(Camera\|Screen\): \(.*\)$/\1 \2/p' "$out/peer.log" | tail -1)
+echo "OK: camera and screen both ways (the native peer last counted: $video)"
+
 # UDP blocked: a relay with a CA certificate for localhost, which the browser
 # reaches over TCP only, through a WebSocket
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \

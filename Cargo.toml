@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/proto", "crates/crypto", "crates/voice", "crates/dsp", "crates/server", "crates/client", "crates/client-web", "crates/app", "crates/web-server"]
+members = ["crates/proto", "crates/crypto", "crates/voice", "crates/dsp", "crates/video", "crates/server", "crates/client", "crates/client-web", "crates/app", "crates/web-server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -48,6 +48,10 @@ lto = false
 codegen-units = 16
 
 [profile.dev.package."*"]
+opt-level = 2
+
+# every pixel of every picture goes through it
+[profile.dev.package.hearth-video]
 opt-level = 2
 
 # Mutation testing (cargo-mutants, see .cargo/mutants.toml): dependencies

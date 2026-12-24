@@ -27,6 +27,8 @@
   previews, drag and drop, and resumable transfers
 - **Voice calls**: 1:1 (ring, accept, decline) and persistent group voice
   rooms, with push-to-talk
+- **Video and screen sharing** in every call, 1:1 or group: AV1, which voice
+  always goes before ([video](https://mgl.github.io/hearth/reference/video/))
 - **No sign-up**: your identity is an Ed25519 key pair generated on your device,
   shared as a base58 ID
 - **End-to-end encryption** for messages, group state and voice: PQXDH
@@ -146,7 +148,8 @@ Details and the full network matrix: [docs/testing.md](https://mgl.github.io/hea
 
 ## Building from source
 
-Requirements: Rust 1.100 (installed by `rust-toolchain.toml`), cmake and clang;
+Requirements: Rust 1.100 (installed by `rust-toolchain.toml`), cmake, clang and,
+on x86-64, nasm;
 on Linux also `libwayland-dev`, `libxkbcommon-dev`, `libasound2-dev`,
 `libpipewire-0.3-dev` and `libvulkan-dev`. The first build downloads the
 DeepFilterNet3 model (36 MB, pinned by hash) from raw.githubusercontent.com;
@@ -178,8 +181,7 @@ Contributing, tests and the release process: [CONTRIBUTING.md](CONTRIBUTING.md).
 Hearth is young. Read [known limits](https://mgl.github.io/hearth/reference/security/#known-limits) before
 relying on it: the relay sees metadata (who receives messages and when, from
 which addresses), and the cryptography has not been independently audited. Report vulnerabilities privately:
-[SECURITY.md](SECURITY.md). Next on the [roadmap](ROADMAP.md): installers,
-then video calls and screen sharing.
+[SECURITY.md](SECURITY.md). Next on the [roadmap](ROADMAP.md): installers.
 
 ## License
 
