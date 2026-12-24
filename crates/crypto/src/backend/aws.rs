@@ -18,8 +18,19 @@ pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
 }
 
 pub fn hmac256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let k = hmac::Key::new(hmac::HMAC_SHA256, key);
-    hmac::sign(&k, data).as_ref().try_into().unwrap()
+    MacKey::new(key).sign(data)
+}
+
+/// HMAC-SHA256.
+pub struct MacKey(hmac::Key);
+
+impl MacKey {
+    pub fn new(key: &[u8]) -> Self {
+        Self(hmac::Key::new(hmac::HMAC_SHA256, key))
+    }
+    pub fn sign(&self, data: &[u8]) -> [u8; 32] {
+        hmac::sign(&self.0, data).as_ref().try_into().unwrap()
+    }
 }
 
 struct Len(usize);

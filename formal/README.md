@@ -41,7 +41,7 @@ stands for at its top.
 | [seal-privacy](proverif/seal-privacy.pv) | `seal.rs` | Equivalence: the relay cannot tell who sent an envelope, whether it is a direct or a group one, or whether two envelopes belong to one group | 1 s |
 | [groups](proverif/groups.pv) | `sender_key.rs`, `seal.rs` (`GroupSeal`), group changes in the engine | A removed member reads nothing afterwards, a newcomer nothing before; no member can pass for another, though all of them hold each other's chain keys | 1 s |
 | [files](proverif/files.pv) | `file.rs`, `transfer.rs` | A file stays secret, and is put together only as it was sealed, each chunk in its place | 1 s |
-| [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice or video, are taken only as the kind and at the place they were sent, once the call holds no one malicious (see below) | 1 s |
+| [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice or video, are taken only from the participant who sent them, as the kind and at the place they were sent, even with someone malicious in the call | 1 s |
 | [devices](proverif/devices.pv) | `devices.rs`, `link.rs`, `engine/linking.rs` | A device counts as Alice's only if her root signed it in and it agreed to belong to her; the main device adds only the device on which its code was typed; the new device takes the ID and the profile only from it, and the profile stays secret | 1 s |
 | [relay-auth](proverif/relay-auth.pv) | `net/native.rs`, `net/web.rs`, `server/src/conn.rs` | The relay lets Alice in only on a connection that she opened to it: a malicious relay cannot pass her signature on, natively (TLS exporter) or in a browser (nonce and certificate) | 1 s |
 
@@ -89,14 +89,13 @@ some line  (*-name*)   a line that the variant removes
   `a_first_message_is_never_taken_twice` (`session.rs`) reproduced it. The
   prekey store now remembers the first messages taken under each signed
   prekey (up to 4,096 each), as long as it keeps that prekey.
-- **A participant of a call can make frames that others take as another
-  participant's (by design, not fixed).** Media keys are symmetric: each
-  participant gives its key to the others, who can then seal frames under
-  it. A malicious participant can thus speak in another's name, through the
-  relay, for as long as that key serves (one epoch). It cannot once it has
-  left. Signing frames, or a key per pair of participants, would close it,
-  at a cost on every packet ([media](proverif/media.pv), first query). It
-  is on the [roadmap](../ROADMAP.md).
+- **A participant of a call could make frames that others took as another
+  participant's (fixed).** Media keys are symmetric: each participant gives
+  its key to the others, who could then seal frames under it and speak in
+  another's name for as long as that key served. Each packet of a call of
+  three or more now ends with a proof for each of the others, under a key
+  that only the sender and that one share ([media](proverif/media.pv),
+  first query, and the mutants `m-no-proof` and `m-shared-proof`).
 - **Key compromise impersonation, as in X3DH and Signal (by design).**
   Whoever has all of Bob's keys can start a session with him in anyone's
   name, as is known of X3DH, and seal envelopes to him in anyone's name

@@ -10,13 +10,13 @@
 
 use bytes::Bytes;
 use hearth_proto::IdentityKey;
-use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET};
+use hearth_proto::media::MAX_FRAME;
 use serde::{Deserialize, Serialize};
 
 /// All but the AV1 above.
 const PIECE_HEADER: usize = 13;
 /// Bytes of a frame in each packet but its last.
-pub const PIECE: usize = MAX_MEDIA_PACKET - HEADER_LEN - 16 - PIECE_HEADER;
+pub const PIECE: usize = MAX_FRAME - PIECE_HEADER;
 /// Most pieces of a frame: about 1 MB, far above what the rates allow.
 pub const MAX_PIECES: usize = 1024;
 /// Most pieces asked for at once.
@@ -163,7 +163,7 @@ mod tests {
         let mut back = Vec::new();
         for (i, p) in pieces.iter().enumerate() {
             p.write(&mut out);
-            assert!(HEADER_LEN + 16 + out.len() <= MAX_MEDIA_PACKET);
+            assert!(out.len() <= MAX_FRAME);
             let q = Piece::parse(out.clone().into()).unwrap();
             assert_eq!(&q, p);
             assert_eq!((q.index, q.count, q.key), (i as u16, 3, true));

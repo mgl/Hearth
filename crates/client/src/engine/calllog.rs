@@ -149,7 +149,7 @@ mod tests {
         let key = DirectContent::CallKey {
             call: answered,
             epoch: 1,
-            key: random(),
+            key: OwnKey::new(1).given_to(0),
         };
         b.peer_says(now_millis(), key);
         let talking = &mut b.e.call.as_mut().unwrap().talking;

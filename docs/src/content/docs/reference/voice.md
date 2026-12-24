@@ -171,7 +171,9 @@ The choice is saved with the profile, in a second extension block.
   RTT also contains our downlink's queue (ACKs wait there): it is measured
   separately (below) and subtracted. The budget counts everything that goes
   on the link: each datagram carries about 95 bytes of headers (media header
-  and tag, QUIC, UDP/IP), 38 kb/s at one packet every 20 ms. Below 62 kb/s
+  and tag, QUIC, UDP/IP), 38 kb/s at one packet every 20 ms. A group call adds
+  4 bytes per other participant, the [proofs](../security/#encryption) of who
+  sent it: 1.6 kb/s each, which the voice gives up. With one other, below 62 kb/s
   packets therefore become 40 ms long, 60 ms below 35 kb/s, and 120 ms below
   23 kb/s. The media counter counts 20 ms frames, and the receiver places
   each packet on the timeline whatever its length. The lifeline floor,

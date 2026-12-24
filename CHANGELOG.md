@@ -8,6 +8,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Security: in a group call, a participant can no longer make voice or video
+  that the others take as someone else's. Each packet now proves to each of
+  the others who sent it, with 4 bytes per other participant; nothing changes
+  in a call of two. Protocol version 9.
 - Identities: an ID now names a person, who can have up to eight devices. Each
   has keys of its own, and a message goes to all of them. The main device adds
   another with a code to type on it, gives it a copy of the profile, and can

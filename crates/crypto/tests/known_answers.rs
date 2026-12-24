@@ -9,7 +9,7 @@
 use hearth_crypto::devices::{Device, Root, record_slot};
 use hearth_crypto::identity::{Identity, IdentitySecret, verify};
 use hearth_crypto::link::LinkCode;
-use hearth_crypto::media::{MediaReceiver, MediaSender};
+use hearth_crypto::media::{MediaReceiver, MediaSender, OwnKey};
 use hearth_crypto::prims::{
     XKeyPair, hkdf, hmac256, open_with_message_key, pad, seal_with_message_key, sha256, unpad,
 };
@@ -94,10 +94,15 @@ fn known_answers() {
     );
     l.push(("message_key.seal", hex(&ct)));
 
-    // call media: header, counter nonce, AES-256-GCM under the per-epoch key
-    let mut tx = MediaSender::new(&alice.public, 7, &bytes32(5));
+    // call media: header, counter nonce, AES-256-GCM under the per-epoch key,
+    // then the proofs for the others when there are several
+    let own = |proofs| OwnKey {
+        secret: bytes32(5),
+        proofs,
+    };
+    let mut tx = MediaSender::new(&alice.public, 7, &own(vec![]));
     let mut rx = MediaReceiver::default();
-    rx.add_key(alice.public, 7, &bytes32(5));
+    rx.add_key(alice.public, 7, &own(vec![]).given_to(0));
     let mut pkt = Vec::new();
     tx.seal(b"opus frame 1", &mut pkt);
     assert_eq!(rx.open(&pkt).unwrap().payload, b"opus frame 1");
@@ -106,6 +111,12 @@ fn known_answers() {
     let opened = rx.open(&pkt).unwrap();
     assert_eq!(opened.payload, b"opus frames 2-4");
     l.push(("media.frame2", hex(&pkt)));
+    let key = own(vec![bytes32(6), bytes32(7)]);
+    let mut rx = MediaReceiver::default();
+    rx.add_key(alice.public, 7, &key.given_to(1));
+    MediaSender::new(&alice.public, 7, &key).seal(b"opus frame 1", &mut pkt);
+    assert_eq!(rx.open(&pkt).unwrap().payload, b"opus frame 1");
+    l.push(("media.group_frame", hex(&pkt)));
 
     // an identity on two devices, and where the relay keeps their list
     let root: Root =

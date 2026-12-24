@@ -215,11 +215,18 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
 - Each participant draws a random AES-256-GCM media key per epoch and sends
   it end to end to the others. A new epoch starts when members join or
   leave.
-- One datagram is `kind | epoch | sender_tag | counter | ciphertext`. The kind is voice, video or
+- One datagram is `kind | epoch | sender_tag | counter | ciphertext | proofs`. The kind is voice, video or
   what members tell each other about their videos; voice and video each have
   a key derived from the media key. The tag is
   derived from the media key, and changes with it. Every header field is authenticated as associated data, and a sliding window
   rejects replays.
+- With several others in the call, the sender gives each, with the media key, a
+  secret proof key of its own and its place among the proofs. A proof is the
+  first 4 bytes of HMAC-SHA256 over the hash of all that comes before the
+  proofs, and is checked before the packet is opened. Signatures would cost 64
+  bytes per packet in every call, against 4 per other participant, and none in
+  a call of two. The rate control takes the proofs from the voice's and the
+  video's budgets.
 - The relay works as an SFU that never decodes: it forwards each datagram to
   the other members verbatim, behind a 4-byte timestamp of its own, which
   receivers use to measure jitter.

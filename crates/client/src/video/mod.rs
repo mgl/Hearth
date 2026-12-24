@@ -24,7 +24,7 @@ use crate::rt::{self, Instant};
 use bytes::Bytes;
 use hearth_crypto::media::MediaSender;
 use hearth_proto::IdentityKey;
-use hearth_proto::media::MediaKind;
+use hearth_proto::media::{MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN};
 use hearth_proto::rate::{MAX_VIDEO, MAX_WIRE, MIN_VIDEO, TRANSPORT_OVERHEAD_BYTES};
 use hearth_video::Source;
 use hearth_video::packet::{Control, Piece, split};
@@ -178,6 +178,8 @@ pub struct Video {
     budget: AtomicU32,
     /// What the relay says the others can take.
     cap: AtomicU32,
+    /// Bytes of proofs in each packet we send.
+    proof_bytes: AtomicU32,
     said: Mutex<Said>,
     on_change: Mutex<Option<OnChange>>,
     pub packets_sent: AtomicU64,
@@ -226,6 +228,9 @@ impl Video {
     /// ([`MediaShared::set_sender`]).
     pub fn set_sender(&self, me: IdentityKey, s: MediaSender, delay: Option<Duration>) {
         *self.me.lock() = me;
+        self.proof_bytes
+            .store(s.proof_bytes() as u32, Ordering::Relaxed);
+        self.share_budget();
         let mut out = self.out.lock();
         match delay {
             Some(d) if out.sender.is_some() => out.next_sender = Some((Instant::now() + d, s)),
@@ -294,8 +299,12 @@ impl Video {
             }
             (false, false) => (0, 0),
         };
+        // the proofs of a group call come on top of a full packet
+        let packet = (MAX_MEDIA_PACKET - MAX_PROOFS * PROOF_LEN) as u64;
+        let packet = packet + TRANSPORT_OVERHEAD_BYTES as u64;
+        let proofs = self.proof_bytes.load(Ordering::Relaxed) as u64;
         for (s, bps) in [(Source::Camera, camera), (Source::Screen, screen)] {
-            let bps = (bps as u64 * PAYLOAD_PCT as u64 / 100) as u32;
+            let bps = (bps as u64 * PAYLOAD_PCT as u64 / 100 * packet / (packet + proofs)) as u32;
             let before = self.ours(s).bps.swap(bps, Ordering::Relaxed);
             if before == 0 && bps > 0 {
                 self.ours(s).key_wanted.store(true, Ordering::Relaxed);
@@ -688,6 +697,7 @@ pub(crate) async fn run(net: Arc<crate::net::Net>, media: Arc<MediaShared>) {
 mod tests {
     use super::*;
     use crate::net::{Net, Tap};
+    use hearth_crypto::media::OwnKey;
     use hearth_crypto::prims::random;
     use hearth_proto::media::{HEADER_LEN, stamp};
     use std::sync::atomic::AtomicUsize;
@@ -790,10 +800,13 @@ mod tests {
     fn pair() -> (Member, Member) {
         let (a, b) = (Member::new(), Member::new());
         for (from, to) in [(&a, &b), (&b, &a)] {
-            let key = random();
+            let key = OwnKey::new(1);
             let sender = MediaSender::video(&from.id, 1, &key);
             from.video().set_sender(from.id, sender, None);
-            to.media.receiver.lock().add_key(from.id, 1, &key);
+            to.media
+                .receiver
+                .lock()
+                .add_key(from.id, 1, &key.given_to(0));
         }
         (a, b)
     }
@@ -912,6 +925,23 @@ mod tests {
     }
 
     #[test]
+    fn the_proofs_of_a_group_call_come_out_of_the_videos_rate() {
+        let (a, _) = pair();
+        let v = a.video();
+        v.show(CAMERA, true);
+        v.set_budget(MAX_WIRE + 1_000_000);
+        let rate = |others| {
+            let s = MediaSender::video(&a.id, 2, &OwnKey::new(others));
+            v.set_sender(a.id, s, None);
+            v.encoder_rate(CAMERA).unwrap()
+        };
+        assert_eq!(rate(1), 880_000);
+        // full packets are 1034 bytes on the wire, and 4 more for each proof
+        assert_eq!(rate(2), 873_243);
+        assert_eq!(rate(MAX_PROOFS), 785_768);
+    }
+
+    #[test]
     fn frames_get_there_in_pieces_and_at_the_rate() {
         let (mut a, b) = pair();
         assert!(a.tick(5000).is_empty(), "nothing shown, nothing to say");
@@ -953,7 +983,7 @@ mod tests {
         b.tick(5);
         a.frame(CAMERA, true, 100);
         b.get(&a.tick(5));
-        a.frame(CAMERA, false, 3000);
+        a.frame(CAMERA, false, 2700);
         let lost = videos(&a.tick(5));
         assert_eq!(lost.len(), 3);
         b.get(&lost[..2]);
@@ -977,7 +1007,7 @@ mod tests {
         assert_eq!(again.len(), 1, "only the piece that is missing, once");
         assert_eq!(a.video().packets_resent.load(Ordering::Relaxed), 1);
         b.get(&again);
-        assert_eq!(b.seen(), [(CAMERA, 1, 3000), (CAMERA, 2, 200)]);
+        assert_eq!(b.seen(), [(CAMERA, 1, 2700), (CAMERA, 2, 200)]);
     }
 
     #[test]
@@ -1111,7 +1141,7 @@ mod tests {
                 .map(|(_, k)| u32::from_be_bytes(k.pieces[0].0[1..5].try_into().unwrap()))
         };
         assert_eq!(epoch(&a), None, "no key, nothing sent");
-        let sender = |e| MediaSender::video(&a.id, e, &random());
+        let sender = |e| MediaSender::video(&a.id, e, &OwnKey::new(1));
         let later = Some(Duration::from_secs(60));
         a.video().set_sender(a.id, sender(1), later);
         assert_eq!(epoch(&a), Some(1));

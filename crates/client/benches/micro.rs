@@ -12,7 +12,7 @@
 
 use hearth_crypto::Identity;
 use hearth_crypto::file::{CHUNK, FileCipher};
-use hearth_crypto::media::{MediaReceiver, MediaSender};
+use hearth_crypto::media::{MediaReceiver, MediaSender, OwnKey};
 use hearth_crypto::prims::{XKeyPair, random};
 use hearth_crypto::ratchet::Ratchet;
 use hearth_crypto::seal::{GroupSeal, open_direct, seal_direct};
@@ -112,14 +112,21 @@ fn encryption() {
     const VOICE: usize = 1000;
     let (from, to) = (Identity::generate(), Identity::generate());
     let (me, key) = (from.public, random());
-    let mut tx = MediaSender::new(&me, 1, &key);
-    let mut rx = MediaReceiver::default();
-    rx.add_key(me, 1, &key);
-    let mut packets: Vec<_> = (0..=VOICE).map(|_| Vec::with_capacity(200)).collect();
-    case("media_seal", VOICE, |i| tx.seal(&voice, &mut packets[i]));
-    case("media_open", VOICE, |i| {
-        black_box(rx.open(&packets[i]).unwrap());
-    });
+    // in a call of two, then of five
+    for (seal, open, others) in [
+        ("media_seal", "media_open", 1),
+        ("media_group_seal", "media_group_open", 4),
+    ] {
+        let own = OwnKey::new(others);
+        let mut tx = MediaSender::new(&me, 1, &own);
+        let mut rx = MediaReceiver::default();
+        rx.add_key(me, 1, &own.given_to(others - 1));
+        let mut packets: Vec<_> = (0..=VOICE).map(|_| Vec::with_capacity(200)).collect();
+        case(seal, VOICE, |i| tx.seal(&voice, &mut packets[i]));
+        case(open, VOICE, |i| {
+            black_box(rx.open(&packets[i]).unwrap());
+        });
+    }
 
     const TEXT: usize = 200;
     let (secret, bob_ratchet) = (random(), XKeyPair::generate());

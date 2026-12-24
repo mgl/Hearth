@@ -1,8 +1,12 @@
-//! Media datagram layout (all fields are authenticated as AEAD associated data):
+//! Media datagram layout (the header is authenticated as AEAD associated data):
 //!
 //! ```text
-//! | kind u8 | epoch u32 BE | sender_tag [u8; 8] | counter u64 BE | ciphertext (frame || tag16) |
+//! | kind u8 | epoch u32 BE | sender_tag [u8; 8] | counter u64 BE | ciphertext (frame || tag16) | proofs [u8; 4] x n |
 //! ```
+//!
+//! Every member has the key that opens the ciphertext, so that key does not
+//! tell which member made it: the proofs do, one for each of the `n` others,
+//! that only the sender and that one can make. There is none in a call of two.
 //!
 //! The kind is all the relay reads: it lets video wait, or go, before voice.
 //!
@@ -40,6 +44,12 @@ impl MediaKind {
 pub const HEADER_LEN: usize = 1 + 4 + 8 + 8;
 /// Conservative bound that fits inside a QUIC datagram on any sane path MTU.
 pub const MAX_MEDIA_PACKET: usize = 1100;
+/// A proof of who sent the packet, for one of the other members.
+pub const PROOF_LEN: usize = 4;
+/// Most proofs in a packet: one for each other member of a full room.
+pub const MAX_PROOFS: usize = crate::MAX_ROOM_SIZE - 1;
+/// Largest frame that fits a packet, whatever the size of the call.
+pub const MAX_FRAME: usize = MAX_MEDIA_PACKET - HEADER_LEN - 16 - MAX_PROOFS * PROOF_LEN;
 /// The relay's timestamp in front of forwarded datagrams.
 pub const STAMP_LEN: usize = 4;
 
@@ -73,6 +83,7 @@ impl MediaHeader {
         out.extend_from_slice(&self.counter.to_be_bytes());
     }
 
+    /// The header, its bytes, and all that follows it.
     pub fn parse(pkt: &[u8]) -> Result<(MediaHeader, &[u8], &[u8]), ProtoError> {
         if pkt.len() < HEADER_LEN + 16 || pkt.len() > MAX_MEDIA_PACKET {
             return Err(ProtoError::BadMedia);

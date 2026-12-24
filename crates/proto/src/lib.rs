@@ -35,9 +35,8 @@ pub type MemberId = [u8; 32];
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 8: video in calls ([`media::MediaKind`],
-/// [`ServerMsg::RateCap`]).
-pub const PROTOCOL_VERSION: u16 = 8;
+/// Version 9: media packets prove which member sent them ([`media`]).
+pub const PROTOCOL_VERSION: u16 = 9;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";

@@ -295,6 +295,7 @@ where a timing on a shared runner hides it.
 | Metric | One operation |
 |---|---|
 | `media_seal`, `media_open` | 20 ms of voice, encrypted and decrypted |
+| `media_group_seal`, `media_group_open` | the same in a call of five, with the proofs of who sent it |
 | `ratchet_*`, `direct_*` | a 200-byte message in the Double Ratchet, and its sealed envelope |
 | `group_encrypt`, `group_decrypt`, `group_seal`, `group_open` | the same for a group: sender key, then envelope |
 | `file_seal`, `file_open` | a 64 KiB chunk of a file |

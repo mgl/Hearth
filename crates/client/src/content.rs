@@ -6,6 +6,7 @@
 
 use crate::api::{CallId, Command, ConvId, MsgId};
 use hearth_crypto::devices::SignedDevices;
+use hearth_crypto::media::MediaKey;
 use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
 use hearth_proto::{BlobId, IdentityKey};
@@ -306,7 +307,8 @@ pub enum DirectContent {
     CallKey {
         call: CallId,
         epoch: u32,
-        key: [u8; 32],
+        /// Not the same for each participant: see [`MediaKey`].
+        key: MediaKey,
     },
     /// Voice-channel presence for a group (E2E, so the relay can't link rooms to groups).
     VoicePresence {
