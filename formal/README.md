@@ -41,7 +41,7 @@ stands for at its top.
 | [seal-privacy](proverif/seal-privacy.pv) | `seal.rs` | Equivalence: the relay cannot tell who sent an envelope, whether it is a direct or a group one, or whether two envelopes belong to one group | 1 s |
 | [groups](proverif/groups.pv) | `sender_key.rs`, `seal.rs` (`GroupSeal`), group changes in the engine | A removed member reads nothing afterwards, a newcomer nothing before; no member can pass for another, though all of them hold each other's chain keys | 1 s |
 | [files](proverif/files.pv) | `file.rs`, `transfer.rs` | A file stays secret, and is put together only as it was sealed, each chunk in its place | 1 s |
-| [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; frames are taken only where they were sent, once the call holds no one malicious (see below) | 1 s |
+| [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice or video, are taken only as the kind and at the place they were sent, once the call holds no one malicious (see below) | 1 s |
 | [devices](proverif/devices.pv) | `devices.rs`, `link.rs`, `engine/linking.rs` | A device counts as Alice's only if her root signed it in and it agreed to belong to her; the main device adds only the device on which its code was typed; the new device takes the ID and the profile only from it, and the profile stays secret | 1 s |
 | [relay-auth](proverif/relay-auth.pv) | `net/native.rs`, `net/web.rs`, `server/src/conn.rs` | The relay lets Alice in only on a connection that she opened to it: a malicious relay cannot pass her signature on, natively (TLS exporter) or in a browser (nonce and certificate) | 1 s |
 
@@ -70,7 +70,7 @@ some line  (*-name*)   a line that the variant removes
 - **Mutants**, named `m-…`, each drop one check or one input that the code
   has: the ML-KEM key under the signature of the signed prekey, the ML-KEM
   secret in the session key, the rotation
-  of keys when someone leaves, the chunk index of a file, the exporter in
+  of keys when someone leaves, the chunk index of a file, the key of its own for video, the exporter in
   the relay sign-in, and so on. The script fails if a mutant breaks no
   property that holds without it (or with the variant that a line
   `(*@ m-name: variant *)` names): every check that the code makes is seen

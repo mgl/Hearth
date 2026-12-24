@@ -272,8 +272,8 @@ address or per-user message size is ever an attribute.
 - A message that disappears, or that its author deletes, goes from the devices
   that run Hearth unmodified: someone who wants to keep it can.
 - In a call, each participant holds the media keys of the others, and a
-  malicious participant could make frames that the others take as another
-  participant's, while it is in the call.
+  malicious participant could make voice or video packets that the others
+  take as another participant's, while it is in the call.
 - The cryptography has not been independently audited.
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.
