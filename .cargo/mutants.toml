@@ -160,6 +160,9 @@ exclude_re = [
     "Held::to_send",
     # equivalent: no two clock readings are the same
     "replace < with <= in Engine::flush$",
+    # messages sent already go again without end: a test fails, but others
+    # that wait for silence never finish, and it counts as a timeout
+    "replace && with \\|\\| in Engine::send_outbox",
     # diagnostics only: what the log says of an entry cut short
     "delete ! in Log::open",
     # how often the log repeats that a relay cannot be reached
