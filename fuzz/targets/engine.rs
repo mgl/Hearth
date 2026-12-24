@@ -7,6 +7,7 @@ use hearth_client::fuzz::{
     Admin, Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
 };
 use hearth_client::{Command, ConvId, GroupId, GroupInvite, IdentityKey};
+use hearth_crypto::media::{MediaKey, ProofKey};
 use hearth_crypto::sender_key::OwnSenderKey;
 use hearth_proto::encode;
 use libfuzzer_sys::{Corpus, fuzz_target};
@@ -240,7 +241,13 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 10 => bench.direct(from, DirectContent::CallCancel { call }),
                 11 => bench.direct(from, DirectContent::CallDecline { call }),
                 12 => {
-                    let (epoch, key) = (b.into(), [1; 32]);
+                    let proof = (a > 0).then_some(ProofKey {
+                        key: [2; 32],
+                        place: a / 8,
+                        of: a,
+                    });
+                    let secret = [1; 32];
+                    let (epoch, key) = (b.into(), MediaKey { secret, proof });
                     bench.direct(from, DirectContent::CallKey { call, epoch, key })
                 }
                 13 => {

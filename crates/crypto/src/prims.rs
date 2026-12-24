@@ -19,6 +19,19 @@ pub fn hmac256(key: &[u8], data: &[u8]) -> [u8; 32] {
     backend::hmac256(key, data)
 }
 
+/// A key for many [`hmac256`]: half of the work is done once.
+pub struct MacKey(backend::MacKey);
+
+impl MacKey {
+    pub fn new(key: &[u8; 32]) -> Self {
+        Self(backend::MacKey::new(key))
+    }
+
+    pub fn sign(&self, data: &[u8]) -> [u8; 32] {
+        self.0.sign(data)
+    }
+}
+
 /// HKDF-SHA256 extract-and-expand into `out`.
 pub fn hkdf(salt: &[u8], ikm: &[u8], info: &[u8], out: &mut [u8]) {
     backend::hkdf(salt, ikm, info, out)
@@ -178,6 +191,14 @@ pub fn unpad(mut data: Vec<u8>) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mac_key_makes_the_same_hmac_each_time() {
+        let key = MacKey::new(&[7; 32]);
+        for data in [&b"one"[..], b"two"] {
+            assert_eq!(key.sign(data), hmac256(&[7; 32], data));
+        }
+    }
 
     #[test]
     fn x25519_agrees() {

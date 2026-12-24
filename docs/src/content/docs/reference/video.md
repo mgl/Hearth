@@ -84,7 +84,8 @@ when its sender stops it or has been silent for 5 s.
 ## Encryption
 
 Each member's media key gives one key for voice and one for video, with their
-own counters. The header, with the kind of the packet, is authenticated. A
+own counters. The header, with the kind of the packet, is authenticated. In a
+group call, each packet also proves to each viewer who sent it. A
 video packet is accepted up to 1024 packets late, once. See
 [Security](../security/).
 

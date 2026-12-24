@@ -551,7 +551,7 @@ pub async fn start_web(cfg: ClientConfig) -> Result<ClientHandle> {
 mod tests {
     use super::*;
     use congestion::{MAX_WIRE, START_WIRE};
-    use hearth_crypto::media::MediaSender;
+    use hearth_crypto::media::{MediaSender, OwnKey};
     use hearth_crypto::prims::random;
     use hearth_proto::ClientMsg;
     use std::time::Duration;
@@ -603,7 +603,7 @@ mod tests {
         let call = Call::start();
         call.media.set_rate_cap(20_000, 0);
         let q = call.quality().await;
-        let t = congestion::Tuning::for_budget(20_000, 0);
+        let t = congestion::Tuning::for_budget(20_000, 0, 0);
         assert!(t.frames > 1);
         assert_eq!((q.bitrate, q.packet_ms), (t.bitrate, t.frames * 20));
         assert!(q.capped, "our uplink could take more");
@@ -620,9 +620,12 @@ mod tests {
     #[tokio::test]
     async fn the_relay_is_told_what_our_downlink_can_take() {
         let mut call = Call::start();
-        let (peer, key) = (random(), random());
+        let (peer, key) = (random(), OwnKey::new(1));
         let mut talker = MediaSender::new(&peer, 1, &key);
-        call.media.receiver.lock().add_key(peer, 1, &key);
+        call.media
+            .receiver
+            .lock()
+            .add_key(peer, 1, &key.given_to(0));
         let start = rt::Instant::now();
         let mut packet = Vec::new();
         let mut told = Vec::new();
