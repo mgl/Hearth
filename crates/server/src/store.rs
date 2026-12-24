@@ -5,7 +5,7 @@ use anyhow::Result;
 use bytes::Bytes;
 use hearth_proto::{
     ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, Record, RecordSlot,
-    ServerMsg, SignedPrekey,
+    SignedPrekey,
 };
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
@@ -28,23 +28,38 @@ pub struct StoredBundle {
     #[serde(with = "BigArray")]
     pub identity_x_sig: [u8; 64],
     pub spk: SignedPrekey,
+    /// Of the copies on several relays, the one published last counts.
+    pub published: u64,
     pub last_seen: u64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queued {
+    /// Drawn at random: the same on every relay that holds the message.
     pub id: u64,
     pub ts: u64,
     /// Shared by the queues of all its recipients.
     pub payload: Bytes,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-struct StoredRecord {
-    writer: [u8; 32],
-    version: u64,
-    data: Bytes,
-    last_used: u64,
+/// A [`Record`] whose signature was checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredRecord {
+    pub writer: [u8; 32],
+    pub version: u64,
+    pub data: Bytes,
+    pub last_used: u64,
+}
+
+impl StoredRecord {
+    pub fn new(r: Record, now: u64) -> Self {
+        Self {
+            writer: r.writer,
+            version: r.version,
+            data: r.data.into(),
+            last_used: now,
+        }
+    }
 }
 
 /// Cloning it copies no payload, so that a snapshot holds the lock briefly.
@@ -54,7 +69,6 @@ pub struct Store {
     bundles: HashMap<IdentityKey, StoredBundle>,
     one_time: HashMap<IdentityKey, VecDeque<OneTimePrekey>>,
     records: HashMap<RecordSlot, StoredRecord>,
-    next_id: u64,
     #[serde(skip)]
     queue_bytes: HashMap<IdentityKey, usize>,
     #[serde(skip)]
@@ -80,28 +94,33 @@ impl Store {
         }
     }
 
-    pub fn enqueue(
-        &mut self,
-        to: IdentityKey,
-        ts: u64,
-        payload: Bytes,
-    ) -> Result<ServerMsg, ErrorCode> {
+    /// Add `m` to the queue of `to`.
+    pub fn enqueue(&mut self, to: IdentityKey, m: Queued) -> Result<(), ErrorCode> {
         let bytes = self.queue_bytes.entry(to).or_default();
         let q = self.queues.entry(to).or_default();
-        if q.len() >= MAX_QUEUE_MSGS || *bytes + payload.len() > MAX_QUEUE_BYTES {
+        if q.len() >= MAX_QUEUE_MSGS || *bytes + m.payload.len() > MAX_QUEUE_BYTES {
             return Err(ErrorCode::QueueFull);
         }
-        self.next_id += 1;
-        let id = self.next_id;
-        *bytes += payload.len();
-        let msg = ServerMsg::Deliver {
-            id,
-            ts,
-            payload: payload.clone(),
-        };
-        q.push_back(Queued { id, ts, payload });
+        *bytes += m.payload.len();
+        q.push_back(m);
         self.dirty = true;
-        Ok(msg)
+        Ok(())
+    }
+
+    /// Whether message `id` is in the queue of `to`.
+    pub fn holds(&self, to: &IdentityKey, id: u64) -> bool {
+        let q = self.queues.get(to);
+        q.is_some_and(|q| q.iter().any(|m| m.id == id))
+    }
+
+    /// Those of `messages` that the queue of `to` does not hold yet.
+    pub fn missing(&self, to: &IdentityKey, messages: Vec<Queued>) -> Vec<Queued> {
+        let Some(q) = self.queues.get(to) else {
+            return messages;
+        };
+        let here: HashSet<u64> = q.iter().map(|m| m.id).collect();
+        let new = messages.into_iter().filter(|m| !here.contains(&m.id));
+        new.collect()
     }
 
     /// Messages waiting for offline recipients, all queues together.
@@ -113,19 +132,38 @@ impl Store {
         self.queues.get(who).map_or(0, VecDeque::len)
     }
 
-    pub fn pending(&self, who: &IdentityKey) -> Vec<ServerMsg> {
-        self.queues
+    pub fn pending(&self, who: &IdentityKey) -> Vec<Queued> {
+        let q = self.queues.get(who);
+        q.map_or_else(Vec::new, |q| q.iter().cloned().collect())
+    }
+
+    /// Everyone something is kept for.
+    pub fn identities(&self) -> HashSet<IdentityKey> {
+        let queues = self.queues.keys().chain(self.bundles.keys());
+        queues.chain(self.one_time.keys()).copied().collect()
+    }
+
+    pub fn bundle(&self, who: &IdentityKey) -> Option<StoredBundle> {
+        self.bundles.get(who).cloned()
+    }
+
+    /// The one-time prekeys of `who`, which are no longer here.
+    pub fn take_one_time(&mut self, who: &IdentityKey) -> Vec<OneTimePrekey> {
+        let keys: Vec<_> = self.one_time.remove(who).unwrap_or_default().into();
+        self.dirty |= !keys.is_empty();
+        keys
+    }
+
+    /// Forget the bundle of `who`, unless it is newer than `published`.
+    pub fn forget_bundle(&mut self, who: &IdentityKey, published: u64) {
+        if self
+            .bundles
             .get(who)
-            .map(|q| {
-                q.iter()
-                    .map(|m| ServerMsg::Deliver {
-                        id: m.id,
-                        ts: m.ts,
-                        payload: m.payload.clone(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+            .is_some_and(|b| b.published <= published)
+        {
+            self.bundles.remove(who);
+            self.dirty = true;
+        }
     }
 
     pub fn ack(&mut self, who: &IdentityKey, ids: &[u64]) {
@@ -153,7 +191,14 @@ impl Store {
         }
     }
 
+    /// Keep `b`, unless a newer one is there.
     pub fn publish_bundle(&mut self, who: IdentityKey, b: StoredBundle) {
+        if let Some(old) = self.bundles.get_mut(&who)
+            && old.published > b.published
+        {
+            old.last_seen = old.last_seen.max(b.last_seen);
+            return;
+        }
         let rotated_identity_x = self
             .bundles
             .get(&who)
@@ -217,36 +262,44 @@ impl Store {
         self.records() < MAX_RECORDS
     }
 
-    /// Keep `r`, whose signature was checked: in an empty slot, or in place
-    /// of an older one of the same writer. The same one again is fine: each
-    /// connection of the writer sends it, which keeps it from expiring.
-    pub fn put_record(&mut self, r: Record, now: u64) -> Result<(), ErrorCode> {
+    /// Keep `r`: in an empty slot, or in place of an older one of the same
+    /// writer. The same one again is fine: each connection of the writer
+    /// sends it, which keeps it from expiring.
+    pub fn put_record(&mut self, slot: RecordSlot, r: StoredRecord) -> Result<(), ErrorCode> {
         let full = !self.has_room_for_records();
-        match self.records.get_mut(&r.slot) {
+        match self.records.get_mut(&slot) {
             None if full => return Err(ErrorCode::QuotaExceeded),
             Some(old) if old.writer != r.writer => return Err(ErrorCode::BadRequest),
             Some(old) if old.version == r.version && old.data == r.data => {
-                old.last_used = now;
+                old.last_used = old.last_used.max(r.last_used);
                 return Ok(());
             }
             Some(old) if old.version >= r.version => return Err(ErrorCode::BadRequest),
             _ => {}
         }
-        let kept = StoredRecord {
-            writer: r.writer,
-            version: r.version,
-            data: r.data.into(),
-            last_used: now,
-        };
-        self.records.insert(r.slot, kept);
+        self.records.insert(slot, r);
         self.dirty = true;
         Ok(())
     }
 
-    pub fn record(&mut self, slot: &RecordSlot, now: u64) -> Option<Vec<u8>> {
+    /// What `slot` holds, for a client that asks at `now`.
+    pub fn record(&mut self, slot: &RecordSlot, now: u64) -> Option<StoredRecord> {
         let r = self.records.get_mut(slot)?;
         r.last_used = now;
-        Some(r.data.to_vec())
+        Some(r.clone())
+    }
+
+    /// All of them, to copy: that does not count as a use.
+    pub fn all_records(&self) -> Vec<(RecordSlot, StoredRecord)> {
+        self.records.iter().map(|(s, r)| (*s, r.clone())).collect()
+    }
+
+    /// Forget what `slot` holds, unless it is newer than `version`.
+    pub fn forget_record(&mut self, slot: &RecordSlot, version: u64) {
+        if self.records.get(slot).is_some_and(|r| r.version <= version) {
+            self.records.remove(slot);
+            self.dirty = true;
+        }
     }
 
     pub fn expire(&mut self, now: u64) {
@@ -316,7 +369,7 @@ pub async fn load(dir: &Path) -> Result<Store> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use hearth_proto::KEM_PUBLIC;
 
@@ -325,7 +378,7 @@ mod tests {
     const C: IdentityKey = [3; 32];
     const DAY: u64 = 24 * 3600 * 1000;
 
-    fn bundle(x: u8, last_seen: u64) -> StoredBundle {
+    pub fn bundle(x: u8, last_seen: u64) -> StoredBundle {
         StoredBundle {
             identity_x: [x; 32],
             identity_x_sig: [x; 64],
@@ -335,24 +388,28 @@ mod tests {
                 kem: [x; KEM_PUBLIC],
                 sig: [x; 64],
             },
+            published: 0,
             last_seen,
         }
     }
 
-    fn otk(id: u32) -> OneTimePrekey {
+    pub fn otk(id: u32) -> OneTimePrekey {
         OneTimePrekey {
             id,
             key: [id as u8; 32],
         }
     }
 
-    fn ids(msgs: &[ServerMsg]) -> Vec<u64> {
-        msgs.iter()
-            .map(|m| match m {
-                ServerMsg::Deliver { id, .. } => *id,
-                other => panic!("{other:?}"),
-            })
-            .collect()
+    fn message(id: u64, ts: u64, payload: impl Into<Vec<u8>>) -> Queued {
+        Queued {
+            id,
+            ts,
+            payload: Bytes::from(payload.into()),
+        }
+    }
+
+    fn ids(msgs: &[Queued]) -> Vec<u64> {
+        msgs.iter().map(|m| m.id).collect()
     }
 
     #[test]
@@ -366,23 +423,16 @@ mod tests {
     }
 
     #[test]
-    fn queues_number_their_messages_and_count_them() {
+    fn queues_keep_their_messages_in_order_and_count_them() {
         let mut s = Store::default();
         assert!(!s.take_dirty());
-        let m = s.enqueue(A, 7, b"one".as_slice().into()).unwrap();
-        assert_eq!(
-            m,
-            ServerMsg::Deliver {
-                id: 1,
-                ts: 7,
-                payload: b"one".as_slice().into()
-            }
-        );
+        s.enqueue(A, message(9, 7, b"one")).unwrap();
+        assert_eq!(s.pending(&A), [message(9, 7, b"one")]);
         assert!(s.take_dirty());
         assert!(!s.take_dirty());
-        s.enqueue(A, 8, b"two".as_slice().into()).unwrap();
-        s.enqueue(B, 9, b"three".as_slice().into()).unwrap();
-        assert_eq!(ids(&s.pending(&A)), vec![1, 2]);
+        s.enqueue(A, message(2, 8, b"two")).unwrap();
+        s.enqueue(B, message(3, 9, b"three")).unwrap();
+        assert_eq!(ids(&s.pending(&A)), vec![9, 2]);
         assert_eq!(ids(&s.pending(&B)), vec![3]);
         assert!(s.pending(&C).is_empty());
         assert_eq!(s.queued_total(), 3);
@@ -395,38 +445,92 @@ mod tests {
     }
 
     #[test]
+    fn what_another_relay_holds_is_told_apart() {
+        let mut s = Store::default();
+        let both = [message(1, 0, b"one"), message(2, 0, b"two")];
+        assert_eq!(s.missing(&A, both.to_vec()), both);
+        s.enqueue(A, both[0].clone()).unwrap();
+        assert_eq!(s.missing(&A, both.to_vec()), both[1..]);
+        assert_eq!(s.missing(&B, both.to_vec()), both);
+        assert!(s.holds(&A, 1) && !s.holds(&A, 2) && !s.holds(&B, 1));
+    }
+
+    #[test]
+    fn the_bundle_published_last_counts() {
+        let published = |x, published| StoredBundle {
+            published,
+            ..bundle(x, 0)
+        };
+        let mut s = Store::default();
+        s.publish_bundle(A, published(1, 5));
+        s.upload_one_time(A, vec![otk(1)]);
+        let mut old = published(2, 4);
+        old.last_seen = 9;
+        s.publish_bundle(A, old);
+        let kept = s.bundle(&A).unwrap();
+        assert_eq!((kept.identity_x, kept.last_seen), ([1; 32], 9));
+        assert_eq!(s.one_time_count(&A), 1);
+        s.publish_bundle(A, published(3, 5));
+        assert_eq!(s.bundle(&A).unwrap().identity_x, [3; 32]);
+        s.take_dirty();
+        s.forget_bundle(&A, 4);
+        assert!(s.has_bundle(&A) && !s.take_dirty());
+        s.forget_bundle(&A, 5);
+        assert!(!s.has_bundle(&A) && s.take_dirty());
+    }
+
+    #[test]
+    fn everyone_something_is_kept_for_is_listed() {
+        let mut s = Store::default();
+        assert!(s.identities().is_empty());
+        s.enqueue(A, message(1, 0, [])).unwrap();
+        s.publish_bundle(B, bundle(1, 0));
+        s.publish_bundle(A, bundle(1, 0));
+        s.upload_one_time(C, vec![otk(1), otk(2)]);
+        assert_eq!(s.identities(), HashSet::from([A, B, C]));
+        s.take_dirty();
+        assert!(s.take_one_time(&A).is_empty() && !s.take_dirty());
+        assert_eq!(s.take_one_time(&C), [otk(1), otk(2)]);
+        assert!(s.take_dirty());
+        assert_eq!(s.identities(), HashSet::from([A, B]));
+    }
+
+    #[test]
     fn a_queue_holds_at_most_its_bytes() {
         let mut s = Store::default();
         // exactly the limit fits, one byte more does not
-        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 1].into())
+        s.enqueue(A, message(1, 0, vec![0; MAX_QUEUE_BYTES - 1]))
             .unwrap();
-        s.enqueue(A, 0, vec![0; 1].into()).unwrap();
+        s.enqueue(A, message(2, 0, vec![0; 1])).unwrap();
         assert_eq!(
-            s.enqueue(A, 0, vec![0; 1].into()),
+            s.enqueue(A, message(3, 0, vec![0; 1])),
             Err(ErrorCode::QueueFull)
         );
-        assert_eq!(s.enqueue(A, 0, vec![].into()).map(|_| ()), Ok(()));
+        assert_eq!(s.enqueue(A, message(4, 0, [])).map(|_| ()), Ok(()));
         // other recipients are not affected
-        s.enqueue(B, 0, vec![0; 10].into()).unwrap();
+        s.enqueue(B, message(5, 0, vec![0; 10])).unwrap();
     }
 
     #[test]
     fn a_queue_holds_at_most_its_messages() {
         let mut s = Store::default();
         for _ in 0..MAX_QUEUE_MSGS {
-            s.enqueue(A, 0, vec![1].into()).unwrap();
+            s.enqueue(A, message(1, 0, vec![1])).unwrap();
         }
-        assert_eq!(s.enqueue(A, 0, vec![1].into()), Err(ErrorCode::QueueFull));
+        assert_eq!(
+            s.enqueue(A, message(2, 0, vec![1])),
+            Err(ErrorCode::QueueFull)
+        );
         assert_eq!(s.queued_total(), MAX_QUEUE_MSGS);
     }
 
     #[test]
     fn acks_remove_messages_and_free_their_bytes() {
         let mut s = Store::default();
-        s.enqueue(A, 0, vec![0; 10].into()).unwrap();
-        s.enqueue(A, 0, vec![0; 20].into()).unwrap();
-        s.enqueue(A, 0, vec![0; 40].into()).unwrap();
-        s.enqueue(B, 0, vec![0; 5].into()).unwrap();
+        s.enqueue(A, message(1, 0, vec![0; 10])).unwrap();
+        s.enqueue(A, message(2, 0, vec![0; 20])).unwrap();
+        s.enqueue(A, message(3, 0, vec![0; 40])).unwrap();
+        s.enqueue(B, message(4, 0, vec![0; 5])).unwrap();
         s.take_dirty();
         // unknown ids, or someone else's: nothing changes
         s.ack(&A, &[4, 99]);
@@ -438,7 +542,7 @@ mod tests {
         assert_eq!(ids(&s.pending(&A)), vec![1, 3]);
         assert_eq!(s.queue_bytes[&A], 50);
         // the freed bytes are usable again
-        s.enqueue(A, 0, vec![0; MAX_QUEUE_BYTES - 50].into())
+        s.enqueue(A, message(5, 0, vec![0; MAX_QUEUE_BYTES - 50]))
             .unwrap();
         s.ack(&A, &[1, 3, 5]);
         assert!(s.pending(&A).is_empty());
@@ -488,9 +592,9 @@ mod tests {
     fn old_messages_and_silent_identities_expire() {
         let t = 1_000 * DAY;
         let mut s = Store::default();
-        s.enqueue(A, t, vec![0; 10].into()).unwrap();
-        s.enqueue(A, t + 1, vec![0; 20].into()).unwrap();
-        s.enqueue(B, t + 1, vec![0; 30].into()).unwrap();
+        s.enqueue(A, message(1, t, vec![0; 10])).unwrap();
+        s.enqueue(A, message(2, t + 1, vec![0; 20])).unwrap();
+        s.enqueue(B, message(3, t + 1, vec![0; 30])).unwrap();
         s.publish_bundle(A, bundle(1, t));
         s.publish_bundle(B, bundle(2, t));
         s.upload_one_time(B, vec![otk(1)]);
@@ -523,14 +627,22 @@ mod tests {
         assert!(!s.has_bundle(&A));
     }
 
-    fn record(slot: u8, writer: u8, version: u64, data: u8) -> Record {
-        Record {
-            slot: [slot; 32],
-            writer: [writer; 32],
+    pub fn record(slot: u8, version: u64, data: u8) -> (RecordSlot, StoredRecord) {
+        let r = StoredRecord {
+            writer: [7; 32],
             version,
-            data: vec![data; 3],
-            sig: [0; 64],
-        }
+            data: vec![data; 3].into(),
+            last_used: 0,
+        };
+        ([slot; 32], r)
+    }
+
+    fn put(s: &mut Store, (slot, r): (RecordSlot, StoredRecord)) -> Result<(), ErrorCode> {
+        s.put_record(slot, r)
+    }
+
+    fn data(s: &mut Store) -> Option<Bytes> {
+        s.record(&[1; 32], 0).map(|r| r.data)
     }
 
     #[test]
@@ -538,20 +650,34 @@ mod tests {
         let mut s = Store::default();
         assert_eq!(s.record(&[1; 32], 0), None);
         assert!(!s.has_record(&[1; 32]));
-        assert_eq!(s.put_record(record(1, 7, 5, 1), 0), Ok(()));
+        assert_eq!(put(&mut s, record(1, 5, 1)), Ok(()));
         assert!(s.has_record(&[1; 32]) && !s.has_record(&[2; 32]));
         assert!(s.take_dirty());
         let refused = Err(ErrorCode::BadRequest);
-        assert_eq!(s.put_record(record(1, 8, 6, 2), 0), refused, "not theirs");
-        assert_eq!(s.put_record(record(1, 7, 4, 2), 0), refused, "older");
-        assert_eq!(s.put_record(record(1, 7, 4, 1), 0), refused, "older");
-        assert_eq!(s.put_record(record(1, 7, 5, 2), 0), refused, "not newer");
-        assert_eq!(s.put_record(record(1, 7, 5, 1), 0), Ok(()), "sent again");
-        assert_eq!(s.record(&[1; 32], 0), Some(vec![1; 3]));
+        let mut other = record(1, 6, 2);
+        other.1.writer = [8; 32];
+        assert_eq!(put(&mut s, other), refused, "not theirs");
+        assert_eq!(put(&mut s, record(1, 4, 2)), refused, "older");
+        assert_eq!(put(&mut s, record(1, 4, 1)), refused, "older");
+        assert_eq!(put(&mut s, record(1, 5, 2)), refused, "not newer");
+        assert_eq!(put(&mut s, record(1, 5, 1)), Ok(()), "sent again");
+        assert_eq!(data(&mut s), Some(vec![1; 3].into()));
         assert!(!s.take_dirty());
-        assert_eq!(s.put_record(record(1, 7, 6, 2), 0), Ok(()));
-        assert_eq!(s.record(&[1; 32], 0), Some(vec![2; 3]));
+        assert_eq!(put(&mut s, record(1, 6, 2)), Ok(()));
+        assert_eq!(data(&mut s), Some(vec![2; 3].into()));
         assert!(s.take_dirty());
+    }
+
+    #[test]
+    fn a_record_is_forgotten_unless_a_newer_one_came() {
+        let mut s = Store::default();
+        put(&mut s, record(1, 5, 1)).unwrap();
+        s.take_dirty();
+        s.forget_record(&[1; 32], 4);
+        assert!(s.has_record(&[1; 32]) && !s.take_dirty());
+        assert_eq!(s.all_records(), [record(1, 5, 1)]);
+        s.forget_record(&[1; 32], 5);
+        assert!(!s.has_record(&[1; 32]) && s.take_dirty());
     }
 
     #[test]
@@ -559,25 +685,28 @@ mod tests {
         let mut s = Store::default();
         for i in 0..MAX_RECORDS {
             assert!(s.has_room_for_records());
-            let mut r = record(0, 7, 1, 1);
-            r.slot[..8].copy_from_slice(&i.to_be_bytes());
-            s.put_record(r, 0).unwrap();
+            let (mut slot, r) = record(0, 1, 1);
+            slot[..8].copy_from_slice(&i.to_be_bytes());
+            s.put_record(slot, r).unwrap();
         }
         assert!(!s.has_room_for_records());
         let full = Err(ErrorCode::QuotaExceeded);
-        assert_eq!(s.put_record(record(9, 7, 1, 1), 0), full);
-        assert_eq!(s.put_record(record(0, 7, 2, 1), 0), Ok(()), "a later one");
+        assert_eq!(put(&mut s, record(9, 1, 1)), full);
+        assert_eq!(put(&mut s, record(0, 2, 1)), Ok(()), "a later one");
     }
 
     #[test]
     fn a_record_nobody_uses_expires() {
         assert_eq!(RECORD_TTL_MS, 180 * DAY);
         let mut s = Store::default();
-        s.put_record(record(1, 7, 1, 1), 0).unwrap();
-        s.put_record(record(2, 7, 1, 1), 0).unwrap();
-        s.put_record(record(3, 7, 1, 1), 0).unwrap();
+        put(&mut s, record(1, 1, 1)).unwrap();
+        put(&mut s, record(2, 1, 1)).unwrap();
+        put(&mut s, record(3, 1, 1)).unwrap();
         s.record(&[2; 32], DAY);
-        s.put_record(record(3, 7, 1, 1), DAY).unwrap();
+        let (slot, mut again) = record(3, 1, 1);
+        again.last_used = DAY;
+        s.put_record(slot, again).unwrap();
+        put(&mut s, record(3, 1, 1)).unwrap();
         s.take_dirty();
         s.expire(RECORD_TTL_MS);
         assert!(!s.take_dirty() && s.has_record(&[1; 32]));
@@ -594,26 +723,24 @@ mod tests {
         // nothing saved yet: empty
         assert_eq!(load(&dir).await.unwrap().queued_total(), 0);
         let mut s = Store::default();
-        s.enqueue(A, 5, vec![7; MAX_QUEUE_BYTES - 10].into())
+        s.enqueue(A, message(1, 5, vec![7; MAX_QUEUE_BYTES - 10]))
             .unwrap();
-        s.enqueue(A, 6, b"hello".as_slice().into()).unwrap();
+        s.enqueue(A, message(2, 6, b"hello")).unwrap();
         s.publish_bundle(B, bundle(2, 9));
         s.upload_one_time(B, vec![otk(4), otk(5)]);
-        s.put_record(record(1, 7, 5, 1), 0).unwrap();
+        put(&mut s, record(1, 5, 1)).unwrap();
         save(&dir, s.clone()).await.unwrap();
         let mut l = load(&dir).await.unwrap();
         assert_eq!(l.pending(&A), s.pending(&A));
         assert_eq!(l.fetch_bundle(&B), s.fetch_bundle(&B));
         assert_eq!(l.one_time_count(&B), 1);
-        assert_eq!(l.record(&[1; 32], 0), Some(vec![1; 3]));
+        assert_eq!(data(&mut l), Some(vec![1; 3].into()));
         // the byte counts are rebuilt, not saved
         assert_eq!(l.queue_bytes[&A], MAX_QUEUE_BYTES - 5);
         assert_eq!(
-            l.enqueue(A, 0, vec![0; 6].into()),
+            l.enqueue(A, message(3, 0, vec![0; 6])),
             Err(ErrorCode::QueueFull)
         );
-        // and numbering goes on
-        assert_eq!(ids(&[l.enqueue(B, 0, vec![].into()).unwrap()]), vec![3]);
         // a corrupt file is an error, not an empty relay
         std::fs::write(dir.join("state.bin"), [0xff; 3]).unwrap();
         assert!(load(&dir).await.is_err());

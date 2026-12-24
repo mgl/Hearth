@@ -122,7 +122,10 @@ impl Peer {
 
     async fn greet(addr: SocketAddr, id: hearth_crypto::identity::Identity, sign_in: bool) -> Self {
         use hearth_proto::*;
-        let tls = tcp(addr).await.expect("TLS/TCP");
+        let tls = tokio::time::timeout(std::time::Duration::from_secs(10), tcp(addr))
+            .await
+            .expect("no answer from the relay")
+            .expect("TLS/TCP");
         let mut binding = [0u8; 32];
         tls.get_ref()
             .1

@@ -12,7 +12,7 @@ timeout_multiplier = 3
 # package, but a mutant is tested over the whole workspace with
 # --test-workspace=true (pull requests): give that run time to reach the
 # failing test instead of reporting a timeout.
-minimum_test_timeout = 120
+minimum_test_timeout = 240
 # slow, timing-based benchmark: no use as a mutant killer
 additional_cargo_test_args = ["--", "--skip", "voice_over_weak_networks"]
 exclude_globs = [
@@ -152,4 +152,8 @@ exclude_re = [
     # reopening the devices with the microphone (`mic && !self.notes.mic`):
     # no devices on CI
     "(delete !|replace && with \\|\\|) in Engine::note_audio",
+    # equivalent: a relay never compares one of its members with itself
+    "replace > with >= in Room::set_remote",
+    # how often the log repeats that a relay cannot be reached
+    "replace != with == in keep",
 ]

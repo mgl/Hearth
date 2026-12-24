@@ -13,16 +13,27 @@ relay:
     # defaults to the chart's appVersion
     tag: ""
     pullPolicy: IfNotPresent
-  # The relay keeps calls and offline queues in memory and on its volume:
-  # it runs as a single instance (clients would otherwise not meet).
+  # Relays that make one service: clients connect to any of them, and each
+  # queue and file is on two of them. With 3, one can stop, or be updated,
+  # without anyone noticing for more than a few seconds. At most 32. Going
+  # from 1 to more changes the certificate that clients pinned.
+  replicas: 1
   port: 7443
+  cluster:
+    # Name of a Secret whose key `secret` holds what the relays share, at
+    # least 32 characters. Empty: the chart makes one, and keeps it across
+    # upgrades. Name one if you render the chart without access to the cluster
+    # (helm template, Argo CD): a new one would be made each time.
+    secretName: ""
+    # Kubernetes' own domain, for the addresses of the relays.
+    domain: cluster.local
   # The relay's settings, as the text of its configuration file; the defaults
   # are in crates/server/relay.toml (`hearth-server config --default`). A
   # change applies without restarting the relay. The chart sets `listen`,
   # `data`, `log.format` (json) and, with webCertificate, [browsers].
   config: |
     [files]
-    storage = "10 GiB" # keep it below persistence.size
+    storage = "10 GiB" # of each relay; keep it below persistence.size
 
   service:
     # UDP (QUIC, WebTransport) and TCP (fallback) on the same port: a
@@ -67,8 +78,13 @@ relay:
   resources:
     requests: { cpu: 250m, memory: 128Mi }
     limits: { memory: 1Gi }
+  # With several replicas: how many Kubernetes may stop at once, to drain nodes.
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
   nodeSelector: {}
   tolerations: []
+  # Empty: several replicas prefer different nodes.
   affinity: {}
   podAnnotations: {}
   podLabels: {}

@@ -1,5 +1,6 @@
 {{- if .Values.relay.enabled }}
 {{- $r := .Values.relay }}
+{{- $several := gt (int $r.replicas) 1 }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -8,10 +9,13 @@ metadata:
     {{- include "hearth.labels" . | nindent 4 }}
     app.kubernetes.io/component: relay
 spec:
-  # one instance: call rooms and offline queues live in it
-  replicas: 1
-  serviceName: {{ include "hearth.fullname" . }}-relay
+  replicas: {{ $r.replicas }}
+  serviceName: {{ include "hearth.fullname" . }}-relay-nodes
   podManagementPolicy: Parallel
+  {{- if $several }}
+  # one after the other, with time to get from the others what it missed
+  minReadySeconds: 20
+  {{- end }}
   selector:
     matchLabels:
       {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 6 }}
@@ -92,6 +96,14 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- if $several }}
+            - name: HEARTH_CLUSTER_NODES
+              value: {{ include "hearth.relayNodes" . | quote }}
+            - name: HEARTH_CLUSTER_NODE
+              value: {{ include "hearth.relayNode" (dict "ctx" . "pod" "$(POD_NAME)") | quote }}
+            - name: HEARTH_CLUSTER_SECRET
+              value: /cluster/secret
+            {{- end }}
             {{- with $r.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -121,6 +133,11 @@ spec:
             - name: config
               mountPath: /etc/hearth
               readOnly: true
+            {{- if $several }}
+            - name: cluster
+              mountPath: /cluster
+              readOnly: true
+            {{- end }}
             {{- if $r.webCertificate.secretName }}
             - name: certs
               mountPath: /certs
@@ -133,6 +150,11 @@ spec:
         {{- if not $r.persistence.enabled }}
         - name: data
           emptyDir: {}
+        {{- end }}
+        {{- if $several }}
+        - name: cluster
+          secret:
+            secretName: {{ include "hearth.clusterSecretName" . }}
         {{- end }}
         {{- if $r.webCertificate.secretName }}
         - name: certs
@@ -147,9 +169,19 @@ spec:
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with $r.affinity }}
+      {{- if $r.affinity }}
       affinity:
-        {{- toYaml . | nindent 8 }}
+        {{- toYaml $r.affinity | nindent 8 }}
+      {{- else if $several }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 20 }}
       {{- end }}
   {{- if $r.persistence.enabled }}
   persistentVolumeClaimRetentionPolicy:

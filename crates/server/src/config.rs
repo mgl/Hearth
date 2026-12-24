@@ -22,6 +22,7 @@ pub struct Config {
     pub connections: Connections,
     pub files: Files,
     pub browsers: Browsers,
+    pub cluster: Cluster,
     pub log: Log,
 }
 
@@ -52,6 +53,17 @@ pub struct Browsers {
     pub key: Option<PathBuf>,
     /// Bound into the browsers' authentication.
     pub hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Cluster {
+    /// Empty: this relay is alone.
+    pub nodes: Vec<String>,
+    pub node: String,
+    #[serde(deserialize_with = "path")]
+    pub secret: Option<PathBuf>,
+    #[serde(deserialize_with = "duration")]
+    pub copy_files_after: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -93,10 +105,33 @@ impl Config {
             b.certificate.is_none() || !b.hosts.is_empty(),
             "browsers.certificate needs the names of browsers.hosts"
         );
+        c.cluster.check()?;
         c.log
             .filter()
             .with_context(|| format!("log.level = {:?}", c.log.level))?;
         Ok(c)
+    }
+}
+
+/// Every relay has a link to each of the others.
+const MAX_NODES: usize = 32;
+
+impl Cluster {
+    fn check(&self) -> Result<()> {
+        if self.nodes.is_empty() {
+            return Ok(());
+        }
+        let n = self.nodes.len();
+        ensure!(n <= MAX_NODES, "cluster.nodes names {n}, above {MAX_NODES}");
+        let distinct: std::collections::HashSet<_> = self.nodes.iter().collect();
+        ensure!(distinct.len() == n, "cluster.nodes names a relay twice");
+        ensure!(
+            self.nodes.contains(&self.node),
+            "cluster.node = {:?} is not one of cluster.nodes",
+            self.node
+        );
+        ensure!(self.secret.is_some(), "cluster.nodes needs cluster.secret");
+        Ok(())
     }
 }
 
@@ -296,6 +331,12 @@ mod tests {
                     daily_upload: 1 << 30,
                 },
                 browsers: Browsers::default(),
+                cluster: Cluster {
+                    nodes: vec![],
+                    node: String::new(),
+                    secret: None,
+                    copy_files_after: Duration::from_secs(300),
+                },
                 log: Log {
                     level: "info".into(),
                     format: LogFormat::Text
@@ -338,6 +379,23 @@ mod tests {
     }
 
     #[test]
+    fn a_cluster_has_at_most_32_relays() {
+        let nodes = |n: usize| (0..n).map(|i| format!("r{i}:1,")).collect::<String>();
+        let set = |n| {
+            let nodes = nodes(n);
+            let set = [
+                ("cluster.nodes", nodes.as_str()),
+                ("cluster.node", "r3:1"),
+                ("cluster.secret", "/s"),
+            ];
+            read("", &[], &set)
+        };
+        let c = set(32).unwrap().cluster;
+        assert_eq!((c.nodes.len(), c.node.as_str()), (32, "r3:1"));
+        assert!(format!("{:#}", set(33).unwrap_err()).contains("names 33"));
+    }
+
+    #[test]
     fn mistakes_are_named() {
         for (file, says) in [
             (
@@ -357,6 +415,18 @@ mod tests {
             (
                 "[browsers]\nkey = \"k\"\ncertificate = \"c\"",
                 "browsers.hosts",
+            ),
+            (
+                "[cluster]\nnodes = [\"a:1\", \"b:1\"]\nnode = \"c:1\"\nsecret = \"s\"",
+                "\"c:1\" is not one of",
+            ),
+            (
+                "[cluster]\nnodes = [\"a:1\", \"a:1\"]\nnode = \"a:1\"\nsecret = \"s\"",
+                "names a relay twice",
+            ),
+            (
+                "[cluster]\nnodes = [\"a:1\"]\nnode = \"a:1\"",
+                "needs cluster.secret",
             ),
         ] {
             let e = error(file, &[], &[]);

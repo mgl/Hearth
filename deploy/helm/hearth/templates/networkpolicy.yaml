@@ -17,10 +17,19 @@ spec:
         - { port: {{ .Values.relay.port }}, protocol: UDP }
         - { port: {{ .Values.relay.port }}, protocol: TCP }
   egress:
-    # the relay only answers; it opens connections to DNS and the collector
+    # the relay only answers; it opens connections to DNS, the collector and
+    # the other relays
     - ports:
         - { port: 53, protocol: UDP }
         - { port: 53, protocol: TCP }
+    {{- if gt (int .Values.relay.replicas) 1 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 14 }}
+      ports:
+        - { port: {{ .Values.relay.port }}, protocol: UDP }
+    {{- end }}
     {{- if .Values.relay.opentelemetry.endpoint }}
     - to:
         - podSelector:

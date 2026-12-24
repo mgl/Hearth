@@ -165,6 +165,16 @@ Clients ask for 128 tokens at a time, more than the largest file takes, and
 those who send files fill up in the background when they connect: most
 uploads do not follow a request for tokens. The first one does.
 
+## Several relays
+
+[Relays that make one service](../../guides/deploy/#several-relays) are as
+untrusted as one: they pass each other what any of them could see, over
+encrypted links, and nothing more. Together they still see that a client's
+signed-in and anonymous connections, which may be with different relays, come
+from the same address. Whoever has their secret can pass for one of them, to
+clients and to the other relays: that is, do what a malicious relay can, not
+read anything.
+
 ## Authentication to the relay
 
 - **Desktop**: an Ed25519 signature over a TLS exporter (channel binding), so

@@ -42,6 +42,24 @@ app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 {{- end -}}
 
+{{/* the addresses at which the relays reach each other, separated by commas */}}
+{{- define "hearth.relayNodes" -}}
+{{- $nodes := list -}}
+{{- range $i := until (int .Values.relay.replicas) -}}
+{{- $nodes = append $nodes (include "hearth.relayNode" (dict "ctx" $ "pod" (printf "%s-relay-%d" (include "hearth.fullname" $) $i))) -}}
+{{- end -}}
+{{- join "," $nodes -}}
+{{- end -}}
+
+{{/* the address of one: (dict "ctx" $ "pod" "hearth-relay-0") */}}
+{{- define "hearth.relayNode" -}}
+{{- printf "%s.%s-relay-nodes.%s.svc.%s:%d" .pod (include "hearth.fullname" .ctx) .ctx.Release.Namespace .ctx.Values.relay.cluster.domain (int .ctx.Values.relay.port) -}}
+{{- end -}}
+
+{{- define "hearth.clusterSecretName" -}}
+{{- default (printf "%s-relay-cluster" (include "hearth.fullname" .)) .Values.relay.cluster.secretName -}}
+{{- end -}}
+
 {{- define "hearth.image" -}}
 {{- printf "%s:%s" .image.repository (default .ctx.Chart.AppVersion .image.tag) -}}
 {{- end -}}

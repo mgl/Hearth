@@ -51,13 +51,20 @@ helm install hearth deploy/helm/hearth \
   --set prometheusRule.enabled=true --set prometheusRule.labels.release=kube-prometheus-stack
 ```
 
-The relay runs as a single-replica StatefulSet (its TLS identity, the
+The relay runs as a StatefulSet (its TLS identity, the
 offline message queues and the encrypted files live on a persistent volume,
 12 GiB by default) behind a `LoadBalancer`
 service with `externalTrafficPolicy: Local`, so the relay sees client
 addresses (needed for per-address limits). To serve the web client too, set
 `web.enabled=true` and `web.ingress.*`. Every option is documented in
 [`values.yaml`](helm/hearth/values.yaml).
+
+`relay.replicas=3` runs three relays as [one
+service](https://mgl.github.io/hearth/guides/deploy/#several-relays): any one
+of them can stop. The chart makes the secret they share, and Kubernetes updates
+them one after the other. Decide it before clients connect: their certificate
+is not the one of a single relay. With `externalTrafficPolicy: Local`, the load
+balancer only sends clients to machines that run a relay.
 
 `relay.config` holds the relay's own settings, as the text of its
 [configuration file](../crates/server/relay.toml). After a `helm upgrade`
@@ -95,6 +102,7 @@ images (`HEARTH_LOG_FORMAT=json`).
 | `hearth_relay_blob_bytes_total` | counter | `direction` (`upload`, `download`) |
 | `hearth_relay_blobs`, `hearth_relay_blob_stored_bytes` | gauge | |
 | `hearth_relay_blob_storage_limit_bytes` | gauge | |
+| `hearth_relay_cluster_relays`, `hearth_relay_cluster_reachable` | gauge | relays there should be, and those this one reaches |
 
 `job` is the service name (`hearth-relay`) and `instance` the pod or
 container name.
@@ -108,6 +116,7 @@ creates a ConfigMap that Grafana's dashboard sidecar loads; otherwise import
 the JSON file.
 
 **Alerts.** `HearthRelayAbsent` (no relay reports), `HearthRelayStoppedReporting`,
+`HearthRelayUnreachable` (a relay of several does not reach the others),
 `HearthRelayFull` (clients turned away at the connection limit),
 `HearthRelayConnectionsNearLimit` (over 90 %), `HearthRelayHandshakeFailures`
 and `HearthRelayMediaDrops` (over 5 % of media dropped).

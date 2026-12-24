@@ -1,10 +1,16 @@
 //! Call rooms: forward sealed media datagrams to the other members.
+//!
+//! The members of a room may be connected to several relays of a cluster. Each
+//! relay tells the others who is in its rooms ([`Elsewhere`]), sends the media
+//! of its members once to each relay with others in the room, and forwards what
+//! it gets from them to its own members.
 
 use bytes::Bytes;
 use hearth_proto::media::MediaKind;
 use hearth_proto::rate::{LossMeter, MAX_CALL, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE};
 use hearth_proto::{MAX_ROOM_SIZE, MemberId, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -21,6 +27,31 @@ pub struct Member {
     pub tx: mpsc::Sender<ServerMsg>,
     pub pace: Pace,
     pub rate: Mutex<DownlinkRate>,
+    /// When it joined, ms: the last to take a seat has it.
+    pub joined: u64,
+}
+
+/// A member connected to another relay, as that relay describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Elsewhere {
+    pub id: MemberId,
+    pub seat: [u8; 16],
+    pub joined: u64,
+    /// What its downlink can take, b/s.
+    pub budget: u32,
+    /// The loss on its downlink.
+    pub loss_pct: u8,
+    pub talking: bool,
+    /// It sends video.
+    pub showing: bool,
+    /// What its downlink can take of each video, b/s; `None`: it gets none.
+    pub video: Option<u32>,
+}
+
+/// The members of a room connected to relay `node`.
+struct Remote {
+    node: usize,
+    members: Vec<Elsewhere>,
 }
 
 /// What a member's downlink can take, as it reported it
@@ -31,6 +62,8 @@ pub struct DownlinkRate {
     /// The connection's packet counters at the last measure.
     counters: Option<(u64, u64)>,
     loss: LossMeter,
+    /// What it can take of each video sent to it; `None`: it gets none.
+    video: Option<u32>,
     cap_sent: u32,
     video_sent: u32,
     loss_sent: u32,
@@ -42,6 +75,7 @@ impl Default for DownlinkRate {
             reported: None,
             counters: None,
             loss: LossMeter::default(),
+            video: Some(MAX_VIDEOS),
             cap_sent: MAX_WIRE,
             video_sent: MAX_VIDEO,
             loss_sent: 0,
@@ -152,12 +186,139 @@ impl Pace {
     }
 }
 
+/// No connection has this number.
+const NOT_OURS: u64 = 0;
+
+impl Member {
+    fn talking(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.pace.talked_ms.load(Ordering::Relaxed)) < 1000
+    }
+
+    fn showing(&self, now_ms: u64) -> bool {
+        now_ms.saturating_sub(self.pace.showed_ms.load(Ordering::Relaxed)) < 1000
+    }
+}
+
+/// Everyone in a room, sorted.
+fn ids(members: &[Member], remote: &[Remote]) -> Vec<MemberId> {
+    let theirs = remote.iter().flat_map(|r| &r.members).map(|m| m.id);
+    let mut ids: Vec<_> = members.iter().map(|m| m.id).chain(theirs).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// These members of ours, for the other relays. It takes no lock on the room:
+/// whoever calls it may hold one, and taking it twice can block for ever.
+fn ours_at(members: &[Member], now: Instant, now_ms: u64) -> Vec<Elsewhere> {
+    let ours = members.iter().map(|m| {
+        let r = m.rate.lock();
+        Elsewhere {
+            id: m.id,
+            seat: m.seat,
+            joined: m.joined,
+            budget: r.budget(now),
+            loss_pct: r.loss.pct().min(100) as u8,
+            talking: m.talking(now_ms),
+            showing: m.showing(now_ms),
+            video: r.video,
+        }
+    });
+    ours.collect()
+}
+
 pub struct Room {
     pub id: RoomId,
     pub members: RwLock<Vec<Member>>,
+    /// Locked after `members`.
+    remote: RwLock<Vec<Remote>>,
+    /// What the other relays were last told about our members.
+    told: Mutex<Vec<Elsewhere>>,
 }
 
 impl Room {
+    fn new(id: RoomId) -> Self {
+        Self {
+            id,
+            members: RwLock::default(),
+            remote: RwLock::default(),
+            told: Mutex::default(),
+        }
+    }
+
+    /// Call `f` for each of the other relays with members in the room.
+    pub fn each_relay(&self, f: impl FnMut(usize)) {
+        self.remote.read().iter().map(|r| r.node).for_each(f);
+    }
+
+    /// Our members, for the other relays.
+    pub fn ours(&self) -> Vec<Elsewhere> {
+        ours_at(&self.members.read(), Instant::now(), now_ms())
+    }
+
+    /// The same if it is worth telling the relays with members in the room:
+    /// it changed since the last time, and there are some.
+    fn news(&self) -> Option<Vec<Elsewhere>> {
+        if self.remote.read().is_empty() {
+            return None;
+        }
+        let ours = self.ours();
+        let mut told = self.told.lock();
+        (*told != ours).then(|| {
+            told.clone_from(&ours);
+            ours
+        })
+    }
+
+    /// Take what relay `node` says about its members; `me` is our number.
+    /// Returns whether one of ours lost its seat to one of them.
+    fn set_remote(&self, me: usize, node: usize, mut theirs: Vec<Elsewhere>) -> bool {
+        let (changed, lost) = {
+            let mut members = self.members.write();
+            let mut remote = self.remote.write();
+            let before = ids(&members, &remote);
+            remote.retain(|r| r.node != node);
+            let mut lost = false;
+            // someone whose connection moved to another relay is in both
+            // until the first one notices
+            theirs.retain(|t| {
+                let later = |joined, at| (t.joined, node) > (joined, at);
+                let kept = members.len();
+                members.retain(|m| m.seat != t.seat || !later(m.joined, me));
+                lost |= members.len() != kept;
+                for r in remote.iter_mut() {
+                    let at = r.node;
+                    r.members
+                        .retain(|m| m.seat != t.seat || !later(m.joined, at));
+                }
+                let others = remote.iter().flat_map(|r| &r.members).map(|m| m.seat);
+                !members
+                    .iter()
+                    .map(|m| m.seat)
+                    .chain(others)
+                    .any(|s| s == t.seat)
+            });
+            remote.push(Remote {
+                node,
+                members: theirs,
+            });
+            remote.retain(|r| !r.members.is_empty());
+            (before != ids(&members, &remote), lost)
+        };
+        if changed {
+            self.broadcast_peers();
+        }
+        lost
+    }
+
+    fn is_empty(&self) -> bool {
+        self.members.read().is_empty() && self.remote.read().is_empty()
+    }
+
+    /// Forward what a member connected to another relay sent, to ours.
+    pub fn forward_remote(&self, data: Bytes) -> (u64, u64) {
+        self.forward(NOT_OURS, data)
+    }
+
     /// Hot path: one read lock, refcounted `Bytes` clones, no allocation.
     /// Returns how many members it was sent to, and how many it was dropped
     /// for (their queue was full).
@@ -219,60 +380,51 @@ impl Room {
 
     fn adapt_rates_at(&self, now: Instant, now_ms: u64) {
         let members = self.members.read();
-        let (budgets, losses): (Vec<u32>, Vec<u32>) = members
-            .iter()
-            .map(|m| {
-                let r = m.rate.lock();
-                (r.budget(now), r.loss.pct().min(100))
-            })
-            .unzip();
-        let talking: Vec<bool> = members
-            .iter()
-            .map(|m| now_ms.saturating_sub(m.pace.talked_ms.load(Ordering::Relaxed)) < 1000)
-            .collect();
-        let showing: Vec<bool> = members
-            .iter()
-            .map(|m| now_ms.saturating_sub(m.pace.showed_ms.load(Ordering::Relaxed)) < 1000)
-            .collect();
-        // what each member can take of each video, if it gets any
-        let videos: Vec<Option<u32>> = members
-            .iter()
-            .enumerate()
-            .map(|(j, m)| {
-                let senders = (0..members.len())
-                    .filter(|&k| k != j && showing[k])
-                    .count()
-                    .max(1) as u32;
-                let each = m.rate.lock().video_budget(now) / senders;
-                let without = m.pace.no_video.load(Ordering::Relaxed);
-                let enough = each >= if without { RESUME_VIDEO } else { MIN_VIDEO };
-                m.pace.no_video.store(!enough, Ordering::Relaxed);
-                enough.then_some(each)
-            })
-            .collect();
+        // ours first, then those connected to the other relays, which say
+        // themselves what they can take
+        let mut all = ours_at(&members, now, now_ms);
+        for r in self.remote.read().iter() {
+            all.extend_from_slice(&r.members);
+        }
+        // what each of ours can take of each video, if it gets any
+        for (j, m) in members.iter().enumerate() {
+            let senders = (0..all.len())
+                .filter(|&k| k != j && all[k].showing)
+                .count()
+                .max(1) as u32;
+            let mut r = m.rate.lock();
+            let each = r.video_budget(now) / senders;
+            let least = match r.video {
+                Some(_) => MIN_VIDEO,
+                None => RESUME_VIDEO,
+            };
+            r.video = (each >= least).then_some(each);
+            m.pace.no_video.store(r.video.is_none(), Ordering::Relaxed);
+            all[j].video = r.video;
+        }
         for (i, sender) in members.iter().enumerate() {
-            let video = (0..members.len())
+            let video = (0..all.len())
                 .filter(|&j| j != i)
-                .filter_map(|j| videos[j])
+                .filter_map(|j| all[j].video)
                 .min()
                 // none can take any, or there is nobody
-                .unwrap_or(if members.len() > 1 { 0 } else { MAX_VIDEO })
+                .unwrap_or(if all.len() > 1 { 0 } else { MAX_VIDEO })
                 .min(MAX_VIDEO);
-            let cap = (0..members.len())
+            let cap = (0..all.len())
                 .filter(|&j| j != i)
                 .map(|j| {
-                    let talkers = (0..members.len())
-                        .filter(|&k| k != j && (talking[k] || k == i))
+                    let talkers = (0..all.len())
+                        .filter(|&k| k != j && (all[k].talking || k == i))
                         .count()
                         .max(1) as u32;
-                    budgets[j] / talkers
+                    all[j].budget / talkers
                 })
                 .min()
                 .unwrap_or(MAX_WIRE)
                 .clamp(MIN_WIRE, MAX_WIRE);
-            let loss = (0..members.len())
+            let loss = (0..all.len())
                 .filter(|&j| j != i)
-                .map(|j| losses[j])
+                .map(|j| u32::from(all[j].loss_pct))
                 .max()
                 .unwrap_or(0);
             let mut st = sender.rate.lock();
@@ -299,7 +451,7 @@ impl Room {
 
     fn broadcast_peers(&self) {
         let members = self.members.read();
-        let peers: Vec<MemberId> = members.iter().map(|m| m.id).collect();
+        let peers = ids(&members, &self.remote.read());
         for m in members.iter() {
             let _ = m.tx.try_send(ServerMsg::RoomPeers {
                 room: self.id,
@@ -315,40 +467,98 @@ pub struct Rooms {
 }
 
 impl Rooms {
-    /// Rooms in use, and their members all together.
+    /// Rooms with members connected here, and those members all together.
     pub fn counts(&self) -> (usize, usize) {
         let rooms = self.rooms.lock();
-        let members = rooms.values().map(|r| r.members.read().len()).sum();
-        (rooms.len(), members)
+        let members = rooms.values().map(|r| r.members.read().len());
+        let ours: Vec<usize> = members.filter(|&n| n > 0).collect();
+        (ours.len(), ours.iter().sum())
     }
 
-    /// Rate control tick for every call in progress.
-    pub fn adapt_rates(&self) {
-        let rooms: Vec<Arc<Room>> = self.rooms.lock().values().cloned().collect();
-        for r in rooms {
+    fn all(&self) -> Vec<Arc<Room>> {
+        self.rooms.lock().values().cloned().collect()
+    }
+
+    /// Rate control tick for every call in progress. `tell` gets what
+    /// changed for the other relays with members in the room.
+    pub fn adapt_rates(&self, tell: impl Fn(&Room, Vec<Elsewhere>)) {
+        for r in self.all() {
             r.adapt_rates();
+            if let Some(news) = r.news() {
+                tell(&r, news);
+            }
         }
     }
 
-    pub fn join(&self, id: RoomId, member: Member) -> Option<Arc<Room>> {
+    pub fn get(&self, id: &RoomId) -> Option<Arc<Room>> {
+        self.rooms.lock().get(id).cloned()
+    }
+
+    /// Our members of every room that has some, for a relay that links up.
+    pub fn ours(&self) -> Vec<(RoomId, Vec<Elsewhere>)> {
+        let all = self.all().into_iter().map(|r| (r.id, r.ours()));
+        all.filter(|(_, m)| !m.is_empty()).collect()
+    }
+
+    /// Relay `node` says which of its members are in room `id`. Returns
+    /// whether one of ours lost its seat, to tell the other relays.
+    pub fn set_remote(&self, me: usize, node: usize, id: RoomId, members: Vec<Elsewhere>) -> bool {
+        let room = {
+            let mut rooms = self.rooms.lock();
+            if members.is_empty() && !rooms.contains_key(&id) {
+                return false;
+            }
+            let room = rooms.entry(id).or_insert_with(|| Arc::new(Room::new(id)));
+            room.clone()
+        };
+        let lost = room.set_remote(me, node, members);
+        self.forget_empty(&room);
+        lost
+    }
+
+    /// The link to relay `node` is down: its members are out of reach.
+    pub fn drop_relay(&self, me: usize, node: usize) {
+        for r in self.all() {
+            r.set_remote(me, node, Vec::new());
+            self.forget_empty(&r);
+        }
+    }
+
+    fn forget_empty(&self, room: &Arc<Room>) {
+        let mut rooms = self.rooms.lock();
+        if rooms
+            .get(&room.id)
+            .is_some_and(|r| Arc::ptr_eq(r, room) && r.is_empty())
+        {
+            rooms.remove(&room.id);
+        }
+    }
+
+    pub fn join(&self, id: RoomId, mut member: Member) -> Option<Arc<Room>> {
         let room = {
             let mut rooms = self.rooms.lock();
             let room = rooms
                 .entry(id)
-                .or_insert_with(|| {
-                    Arc::new(Room {
-                        id,
-                        members: RwLock::new(Vec::new()),
-                    })
-                })
+                .or_insert_with(|| Arc::new(Room::new(id)))
                 .clone();
-            let mut members = room.members.write();
-            members.retain(|m| m.seat != member.seat);
-            if members.len() >= MAX_ROOM_SIZE {
-                return None;
+            {
+                let mut members = room.members.write();
+                let mut remote = room.remote.write();
+                members.retain(|m| m.seat != member.seat);
+                for r in remote.iter_mut() {
+                    // whatever the clock of the other relay says
+                    let old = r.members.iter().filter(|m| m.seat == member.seat);
+                    let after = old.map(|m| m.joined + 1).max();
+                    member.joined = member.joined.max(after.unwrap_or(0));
+                    r.members.retain(|m| m.seat != member.seat);
+                }
+                remote.retain(|r| !r.members.is_empty());
+                let theirs: usize = remote.iter().map(|r| r.members.len()).sum();
+                if members.len() + theirs >= MAX_ROOM_SIZE {
+                    return None;
+                }
+                members.push(member);
             }
-            members.push(member);
-            drop(members);
             room
         };
         room.broadcast_peers();
@@ -362,13 +572,7 @@ impl Rooms {
             members.is_empty()
         };
         if empty {
-            let mut rooms = self.rooms.lock();
-            if rooms
-                .get(&room.id)
-                .is_some_and(|r| Arc::ptr_eq(r, room) && r.members.read().is_empty())
-            {
-                rooms.remove(&room.id);
-            }
+            self.forget_empty(room);
         } else {
             room.broadcast_peers();
         }
@@ -402,15 +606,15 @@ mod tests {
             tx,
             pace: Pace::default(),
             rate: Mutex::new(DownlinkRate::default()),
+            joined: 0,
         };
         (m, peer_end, rx)
     }
 
     fn room(members: Vec<Member>) -> Room {
-        Room {
-            id: [9; 16],
-            members: RwLock::new(members),
-        }
+        let r = Room::new([9; 16]);
+        *r.members.write() = members;
+        r
     }
 
     /// The caps sent so far, newest last.
@@ -757,7 +961,7 @@ mod tests {
         assert_eq!(caps(&mut ra), vec![MIN_WIRE]);
         // the periodic tick covers every room
         r.members.read()[1].rate.lock().reported = Some((30_000, Instant::now()));
-        rooms.adapt_rates();
+        rooms.adapt_rates(|_, _| panic!("no other relay"));
         assert_eq!(caps(&mut ra), vec![30_000]);
         rooms.leave(&r, 1);
         assert_eq!(rooms.counts(), (2, 2));
@@ -780,10 +984,7 @@ mod tests {
         let (m, _p, _rx) = member(1);
         let old = rooms.join([1; 16], m).unwrap();
         // the id now names another room, empty for the moment
-        let other = Arc::new(Room {
-            id: [1; 16],
-            members: RwLock::new(Vec::new()),
-        });
+        let other = Arc::new(Room::new([1; 16]));
         rooms.rooms.lock().insert([1; 16], other.clone());
         rooms.leave(&old, 1);
         assert!(Arc::ptr_eq(&rooms.rooms.lock()[&[1; 16]], &other));
@@ -809,5 +1010,172 @@ mod tests {
         assert_eq!(rooms.counts(), (1, MAX_ROOM_SIZE));
         assert!(r.members.read().iter().any(|m| m.conn_id == 200));
         assert!(!r.members.read().iter().any(|m| m.conn_id == 1));
+    }
+
+    fn elsewhere(id: u8, seat: u8, joined: u64) -> Elsewhere {
+        Elsewhere {
+            id: [id; 32],
+            seat: [seat; 16],
+            joined,
+            budget: MAX_WIRE,
+            loss_pct: 0,
+            talking: false,
+            showing: false,
+            video: Some(MAX_VIDEOS),
+        }
+    }
+
+    fn peers(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<Vec<u8>> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|m| match m {
+                ServerMsg::RoomPeers { peers, .. } => Some(peers.iter().map(|p| p[0]).collect()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const ROOM: RoomId = [1; 16];
+
+    #[tokio::test]
+    async fn members_on_other_relays_are_in_the_room() {
+        let rooms = Rooms::default();
+        // known before anyone joins here
+        rooms.set_remote(0, 1, ROOM, vec![elsewhere(7, 7, 5)]);
+        assert_eq!(rooms.counts(), (0, 0), "nobody of ours");
+        assert!(rooms.ours().is_empty());
+        let (a, pa, mut ra) = member(1);
+        let r = rooms.join(ROOM, a).unwrap();
+        assert_eq!(rooms.counts(), (1, 1));
+        assert_eq!(peers(&mut ra), [[1, 7]]);
+        assert_eq!(rooms.ours(), [(ROOM, r.ours())]);
+        rooms.set_remote(0, 2, ROOM, vec![elsewhere(8, 8, 5)]);
+        assert_eq!(peers(&mut ra), [[1, 7, 8]]);
+        let mut to = vec![];
+        r.each_relay(|n| to.push(n));
+        assert_eq!(to, [1, 2]);
+        // the same members again: nobody needs to hear of it
+        rooms.set_remote(0, 2, ROOM, vec![elsewhere(8, 8, 5)]);
+        assert!(peers(&mut ra).is_empty());
+        // what they say reaches our member, timed by our clock
+        assert_eq!(r.forward_remote(Bytes::from_static(b"opus")), (1, 0));
+        let d = tokio::time::timeout(Duration::from_secs(5), pa.recv_datagram());
+        let d = d.await.unwrap().unwrap();
+        assert_eq!(hearth_proto::media::unstamp(&d).unwrap().1, b"opus");
+        rooms.drop_relay(0, 1);
+        assert_eq!(peers(&mut ra), [[1, 8]]);
+        rooms.leave(&r, 1);
+        assert!(rooms.get(&ROOM).is_some());
+        rooms.set_remote(0, 2, ROOM, vec![]);
+        assert!(rooms.get(&ROOM).is_none(), "empty everywhere");
+        rooms.set_remote(0, 2, ROOM, vec![]);
+        assert!(rooms.get(&ROOM).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_seat_is_whose_took_it_last() {
+        let rooms = Rooms::default();
+        // seat 1 moves here from relay 1, whose clock is ahead of ours
+        rooms.set_remote(0, 1, ROOM, vec![elsewhere(7, 1, 500)]);
+        let (mut a, _pa, mut ra) = member(1);
+        a.joined = 100;
+        let r = rooms.join(ROOM, a).unwrap();
+        assert_eq!(r.ours()[0].joined, 501);
+        assert_eq!(peers(&mut ra), [[1]]);
+        // relay 1 has not noticed yet
+        assert!(!rooms.set_remote(0, 1, ROOM, vec![elsewhere(7, 1, 500)]));
+        assert!(peers(&mut ra).is_empty());
+        // of two other relays, the last one too
+        rooms.set_remote(0, 1, ROOM, vec![elsewhere(8, 8, 10)]);
+        rooms.set_remote(0, 2, ROOM, vec![elsewhere(9, 8, 11)]);
+        assert_eq!(peers(&mut ra), [[1, 8], [1, 9]]);
+        rooms.set_remote(0, 1, ROOM, vec![elsewhere(8, 8, 10)]);
+        assert!(peers(&mut ra).is_empty());
+        // at the same time: the relay with the highest number, on all of them
+        let (b, _pb, _rb) = member(2);
+        rooms.join(ROOM, b).unwrap();
+        let tie = || vec![elsewhere(5, 2, 0)];
+        assert!(!rooms.set_remote(3, 1, ROOM, tie()));
+        assert!(rooms.set_remote(0, 1, ROOM, tie()), "ours lost it");
+        assert_eq!(rooms.counts(), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn a_room_is_bounded_across_relays() {
+        let rooms = Rooms::default();
+        let theirs = (0..MAX_ROOM_SIZE as u8 - 1).map(|i| elsewhere(i, i, 0));
+        rooms.set_remote(0, 1, ROOM, theirs.collect());
+        let (a, _pa, _ra) = member(100);
+        assert!(rooms.join(ROOM, a).is_some());
+        let (b, _pb, _rb) = member(101);
+        assert!(rooms.join(ROOM, b).is_none());
+    }
+
+    #[tokio::test]
+    async fn members_on_other_relays_count_for_the_rates() {
+        let rooms = Rooms::default();
+        let (a, _pa, mut ra) = member(1);
+        let r = rooms.join(ROOM, a).unwrap();
+        let mut slow = elsewhere(7, 7, 0);
+        (slow.budget, slow.loss_pct) = (50_000, 10);
+        let mut talker = elsewhere(8, 8, 0);
+        talker.talking = true;
+        rooms.set_remote(0, 1, ROOM, vec![slow, talker]);
+        let told = std::cell::RefCell::new(vec![]);
+        let tick = || {
+            rooms.adapt_rates(|r, ours| told.borrow_mut().push((r.id, ours)));
+            told.take()
+        };
+        assert_eq!(tick(), [(ROOM, r.ours())]);
+        let caps = std::iter::from_fn(|| ra.try_recv().ok()).filter_map(|m| match m {
+            ServerMsg::RateCap { bps, loss_pct, .. } => Some((bps, loss_pct)),
+            _ => None,
+        });
+        assert_eq!(caps.collect::<Vec<_>>(), [(25_000, 10)]);
+        assert!(tick().is_empty(), "nothing new");
+        r.set_downlink(1, 40_000);
+        let news = tick();
+        assert_eq!(news[0].1[0].budget, 40_000);
+        rooms.drop_relay(0, 1);
+        r.set_downlink(1, 60_000);
+        assert!(tick().is_empty(), "nobody to tell");
+    }
+
+    #[tokio::test]
+    async fn videos_cross_relays() {
+        let rooms = Rooms::default();
+        let (a, pa, mut ra) = member(1);
+        let r = rooms.join(ROOM, a).unwrap();
+        let theirs = |showing, videos: [Option<u32>; 2]| {
+            let mut all = vec![elsewhere(7, 7, 0), elsewhere(8, 8, 0)];
+            for (m, v) in all.iter_mut().zip(videos) {
+                (m.showing, m.video) = (showing, v);
+            }
+            rooms.set_remote(0, 1, ROOM, all);
+            rooms.adapt_rates(|_, _| {});
+        };
+        // what their relay says of their downlinks is what counts
+        theirs(false, [Some(900_000), Some(600_000)]);
+        assert_eq!(video_caps(&mut ra), [600_000]);
+        theirs(false, [Some(900_000), None]);
+        assert_eq!(video_caps(&mut ra), [900_000], "the other gets none");
+        theirs(false, [None, None]);
+        assert_eq!(video_caps(&mut ra), [0]);
+        // their videos share the downlink of ours, whose share we tell
+        r.set_downlink(1, MAX_WIRE + 400_000);
+        assert_eq!(r.ours()[0].video, Some(400_000));
+        theirs(true, [None, None]);
+        assert_eq!(r.ours()[0].video, Some(200_000));
+        let video = Bytes::from_static(&[MediaKind::Video as u8; 40]);
+        assert_eq!(r.forward_remote(video.clone()), (1, 0));
+        let d = tokio::time::timeout(Duration::from_secs(5), pa.recv_datagram());
+        assert_eq!(d.await.unwrap().unwrap().len(), 44);
+        // no room for both
+        r.set_downlink(1, MAX_WIRE + 2 * MIN_VIDEO - 2);
+        assert_eq!(r.ours()[0].video, None);
+        assert_eq!(r.forward_remote(video.clone()), (0, 0));
+        // ours is seen to send one
+        assert!(!ours_at(&r.members.read(), Instant::now(), now_ms() + 2000)[0].showing);
+        r.forward(1, video);
+        assert!(r.ours()[0].showing);
     }
 }

@@ -1,12 +1,12 @@
 //! Per-connection protocol handling.
 
+use crate::Shared;
+use crate::cluster::{self, front};
 use crate::limits::*;
 use crate::rooms::{Member, Room};
-use crate::store::{OTK_LOW_WATERMARK, StoredBundle};
+use crate::sessions::Session as SignedIn;
+use crate::store::StoredBundle;
 use crate::wire::Wire;
-use crate::{Online, Shared};
-use bytes::Bytes;
-use hearth_crypto::devices::verify_record;
 use hearth_crypto::identity::{verify, verify_identity_x};
 use hearth_crypto::token::Grant;
 use hearth_crypto::x3dh::verify_signed_prekey;
@@ -49,13 +49,23 @@ pub fn ip_release(shared: &Shared, ip: IpAddr) {
     }
 }
 
-pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection) {
+pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection, over: Option<&'static str>) {
     let remote = conn.remote_address();
-    let web = conn
+    let protocol = conn
         .handshake_data()
         .and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
-        .and_then(|d| d.protocol)
-        .is_some_and(|p| p == WEB_ALPN);
+        .and_then(|d| d.protocol);
+    if protocol.as_deref() == Some(cluster::ALPN) {
+        return cluster::link::accept(shared, conn).await;
+    }
+    // a client at the address of another relay
+    if let Some(limit) = over {
+        crate::telemetry::rejected("quic", limit);
+        conn.close(1u32.into(), b"limit");
+        return;
+    }
+    shared.cluster.ready().await;
+    let web = protocol.is_some_and(|p| p == WEB_ALPN);
     let session = if web {
         match tokio::time::timeout(HELLO_TIMEOUT, accept_web(conn.clone())).await {
             Ok(Ok(s)) => s,
@@ -110,6 +120,7 @@ pub async fn handle_tcp(
     tls: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
     remote: std::net::SocketAddr,
 ) {
+    shared.cluster.ready().await;
     let (_, session) = tls.get_ref();
     let web = match session.alpn_protocol() {
         Some(ALPN) => false,
@@ -305,52 +316,36 @@ where
         let _ = send.shutdown().await;
     });
 
-    // register (replacing any previous connection of the same identity)
-    let previous = identity.and_then(|identity| {
-        shared.online.lock().insert(
-            identity,
-            Online {
-                conn_id,
-                tx: tx.clone(),
-                conn: conn.clone(),
-            },
-        )
+    // in place of any previous connection of the same identity
+    let session = identity.map(|identity| {
+        let twice = !shared.cluster.alone();
+        let (tx, conn) = (tx.clone(), conn.clone());
+        let session = SignedIn::new(identity, conn_id, now_millis(), tx, conn, twice);
+        shared.sessions.open(&session);
+        session
     });
-    if let Some(prev) = previous {
-        let _ = prev.tx.try_send(ServerMsg::Replaced);
-        let c = prev.conn.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            c.close(2, b"replaced");
-        });
-    }
-
-    let (pending, otk, has_bundle) = match identity {
-        Some(identity) => {
-            let mut st = shared.store.lock();
-            st.touch(&identity, now_millis());
-            (
-                st.pending(&identity),
-                st.one_time_count(&identity) as u32,
-                st.has_bundle(&identity),
-            )
-        }
-        None => (Vec::new(), 0, false),
+    let mailbox = match &session {
+        Some(session) => front::sign_in(&shared, session).await,
+        None => Default::default(),
     };
-    tx.send(ServerMsg::Welcome {
-        one_time_remaining: otk,
-        has_bundle,
-    })
-    .await?;
-    if web {
-        let hashes = shared.certs.web_hashes();
-        if !hashes.is_empty() {
-            tx.send(ServerMsg::WebCerts { hashes }).await?;
+    let greeting = async {
+        tx.send(ServerMsg::Welcome {
+            one_time_remaining: mailbox.one_time,
+            has_bundle: mailbox.has_bundle,
+        })
+        .await?;
+        if web {
+            let hashes = shared.certs.web_hashes();
+            if !hashes.is_empty() {
+                tx.send(ServerMsg::WebCerts { hashes }).await?;
+            }
         }
-    }
-    for m in pending {
-        tx.send(m).await?;
-    }
+        match &session {
+            Some(session) => session.catch_up(mailbox.pending).await,
+            None => Ok(()),
+        }
+    };
+    let greeted = greeting.await;
 
     let room: Arc<Mutex<Option<Arc<Room>>>> = Arc::default();
 
@@ -358,6 +353,7 @@ where
     let dgram_task = {
         let conn = conn.clone();
         let room = room.clone();
+        let shared = shared.clone();
         tokio::spawn(async move {
             let mut bucket = TokenBucket::new(DATAGRAM_RATE.0, DATAGRAM_RATE.1);
             let m = &crate::telemetry::METRICS;
@@ -377,27 +373,29 @@ where
                 }
                 let r = room.lock().clone();
                 if let Some(r) = r {
+                    r.each_relay(|n| shared.cluster.send_media(n, &r.id, &d));
                     r.forward(conn_id, d);
                 }
             }
         })
     };
 
-    let result = control_loop(
-        &shared, &conn, identity, conn_id, &tx, &bulk_tx, &mut recv, &room,
-    )
-    .await;
+    let result = match greeted {
+        Ok(()) => {
+            let me = session.as_deref();
+            control_loop(&shared, &conn, me, conn_id, &tx, &bulk_tx, &mut recv, &room).await
+        }
+        Err(e) => Err(e),
+    };
 
     // cleanup
     dgram_task.abort();
     if let Some(r) = room.lock().take() {
-        shared.rooms.leave(&r, conn_id);
+        front::leave(&shared, &r, conn_id);
     }
-    if let Some(identity) = identity {
-        let mut online = shared.online.lock();
-        if online.get(&identity).is_some_and(|o| o.conn_id == conn_id) {
-            online.remove(&identity);
-        }
+    // with its share of `tx`, which the writer waits to see gone
+    if let Some(session) = session {
+        front::sign_out(&shared, &session);
     }
     metrics.connections.add(-1, &transport);
     drop(tx);
@@ -410,7 +408,7 @@ where
 async fn control_loop<R: AsyncRead + Unpin>(
     shared: &Arc<Shared>,
     conn: &Wire,
-    me: Option<IdentityKey>,
+    me: Option<&SignedIn>,
     conn_id: u64,
     tx: &mpsc::Sender<ServerMsg>,
     bulk_tx: &mpsc::Sender<ServerMsg>,
@@ -437,7 +435,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
             )?;
             continue;
         }
-        // `me`: the identity of a signed-in connection, None on an anonymous
+        // `me`: the session of a signed-in connection, None on an anonymous
         // one. Sending, fetching bundles and files are for anonymous
         // connections only, so that clients never tell the relay who does
         // them; the rest acts as the connection's identity.
@@ -453,22 +451,8 @@ async fn control_loop<R: AsyncRead + Unpin>(
             }
             (ClientMsg::Ping { t }, _) => reply(tx, ServerMsg::Pong { t })?,
             (ClientMsg::FetchBundle { req, identity }, None) => {
-                let (bundle, remaining) = shared.store.lock().fetch_bundle(&identity);
-                if bundle.is_some()
-                    && remaining < OTK_LOW_WATERMARK
-                    && let Some(o) = shared.online.lock().get(&identity)
-                {
-                    let _ = o.tx.try_send(ServerMsg::OneTimeLow {
-                        remaining: remaining as u32,
-                    });
-                }
-                reply(
-                    tx,
-                    ServerMsg::Bundle {
-                        req,
-                        bundle: bundle.map(Box::new),
-                    },
-                )?;
+                let bundle = front::fetch_bundle(shared, identity).await;
+                reply(tx, ServerMsg::Bundle { req, bundle })?;
             }
             (ClientMsg::Send { req, to, payload }, None) => {
                 if payload.len() > MAX_PAYLOAD || to.len() > MAX_RECIPIENTS || to.is_empty() {
@@ -491,57 +475,17 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     )?;
                     continue;
                 }
-                let ts = now_millis();
-                // one copy, whatever the number of recipients
-                let payload = Bytes::from(payload);
-                let mut deliveries = Vec::with_capacity(to.len());
-                let mut failed = false;
-                {
-                    let mut st = shared.store.lock();
-                    let mut seen = std::collections::HashSet::with_capacity(to.len());
-                    for r in &to {
-                        if !seen.insert(*r) {
-                            continue;
-                        }
-                        match st.enqueue(*r, ts, payload.clone()) {
-                            Ok(m) => deliveries.push((*r, m)),
-                            Err(_) => failed = true,
-                        }
-                    }
-                }
-                let metrics = &crate::telemetry::METRICS;
-                metrics
-                    .message_bytes
-                    .add((payload.len() * deliveries.len()) as u64, &[]);
-                for (r, m) in deliveries {
-                    let delivery = match shared.online.lock().get(&r) {
-                        Some(o) if o.tx.try_send(m).is_ok() => "online",
-                        Some(o) => {
-                            // stuck reader: drop it, the message stays queued
-                            o.conn.close(3, b"backpressure");
-                            "queued"
-                        }
-                        None => "queued",
-                    };
-                    metrics
-                        .messages
-                        .add(1, &[KeyValue::new("delivery", delivery)]);
-                }
-                reply(
-                    tx,
-                    if failed {
-                        ServerMsg::Error {
-                            req,
-                            code: ErrorCode::QueueFull,
-                        }
-                    } else {
-                        ServerMsg::Sent { req }
-                    },
-                )?;
+                let mut seen = std::collections::HashSet::with_capacity(to.len());
+                let to = to.into_iter().filter(|r| seen.insert(*r)).collect();
+                let m = match front::send(shared, to, payload.into()).await {
+                    Ok(()) => ServerMsg::Sent { req },
+                    Err(code) => ServerMsg::Error { req, code },
+                };
+                reply(tx, m)?;
             }
             (ClientMsg::BlobGet { req, blob, index }, None) => {
                 blob_bytes.take_when_ready(BLOB_CHUNK as f64).await;
-                match shared.blobs.get(blob, index).await {
+                match front::get_blob(shared, blob, index).await {
                     Ok(data) => {
                         crate::telemetry::METRICS
                             .blob_bytes
@@ -554,12 +498,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 }
             }
             (ClientMsg::GetTokens { req, blinded }, Some(me)) => {
-                let (shared, now) = (shared.clone(), now_millis());
-                let grant = tokio::task::spawn_blocking(move || {
-                    let daily = shared.blobs.limits.read().daily_upload;
-                    shared.tokens.grant(me, &blinded, daily, now)
-                });
-                let m = match grant.await? {
+                let m = match front::grant_tokens(shared, me.identity, blinded).await {
                     Ok(Grant { evaluated, proof }) => ServerMsg::Tokens {
                         req,
                         evaluated,
@@ -574,21 +513,21 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 reply(tx, ServerMsg::TokenKey { req, key })?;
             }
             (ClientMsg::BlobCreate { req, size, tokens }, None) => {
-                let m = match create_blob(shared, size, tokens, now_millis()).await? {
+                let m = match front::create_blob(shared, size, tokens).await {
                     Ok(blob) => ServerMsg::BlobCreated { req, blob },
                     Err(code) => ServerMsg::Error { req, code },
                 };
                 reply(tx, m)?;
             }
             (ClientMsg::PutRecord { req, record, token }, None) => {
-                let m = match put_record(shared, *record, token, now_millis()).await? {
+                let m = match front::put_record(shared, *record, token).await {
                     Ok(()) => ServerMsg::RecordStored { req },
                     Err(code) => ServerMsg::Error { req, code },
                 };
                 reply(tx, m)?;
             }
             (ClientMsg::GetRecord { req, slot }, None) => {
-                let data = shared.store.lock().record(&slot, now_millis());
+                let data = front::get_record(shared, slot).await;
                 reply(tx, ServerMsg::Record { req, data })?;
             }
             (
@@ -602,7 +541,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
             ) => {
                 let len = data.len().min(BLOB_CHUNK);
                 blob_bytes.take_when_ready(len.max(1024) as f64).await;
-                let m = match shared.blobs.put(blob, index, data, now_millis()).await {
+                let m = match front::put_blob(shared, blob, index, data).await {
                     Ok(()) => {
                         crate::telemetry::METRICS
                             .blob_bytes
@@ -621,7 +560,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 },
                 Some(me),
             ) => {
-                if !signed_by(&me, &identity_x, &identity_x_sig, &signed_prekey) {
+                if !signed_by(&me.identity, &identity_x, &identity_x_sig, &signed_prekey) {
                     reply(
                         tx,
                         ServerMsg::Error {
@@ -631,15 +570,15 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     )?;
                     continue;
                 }
-                shared.store.lock().publish_bundle(
-                    me,
-                    StoredBundle {
-                        identity_x,
-                        identity_x_sig,
-                        spk: *signed_prekey,
-                        last_seen: now_millis(),
-                    },
-                );
+                let now = now_millis();
+                let bundle = StoredBundle {
+                    identity_x,
+                    identity_x_sig,
+                    spk: *signed_prekey,
+                    published: now,
+                    last_seen: now,
+                };
+                front::publish(shared, me.identity, bundle).await;
             }
             (ClientMsg::UploadOneTime { keys }, Some(me)) => {
                 if keys.len() > MAX_ONE_TIME_PREKEYS {
@@ -652,11 +591,11 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     )?;
                     continue;
                 }
-                shared.store.lock().upload_one_time(me, keys);
+                front::upload_one_time(shared, me.identity, keys).await;
             }
             (ClientMsg::Ack { ids }, Some(me)) => {
                 if ids.len() <= 10_000 {
-                    shared.store.lock().ack(&me, &ids);
+                    front::acknowledged(shared, me, ids);
                 }
             }
             (
@@ -668,7 +607,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
                 None,
             ) => {
                 if let Some(old) = room.lock().take() {
-                    shared.rooms.leave(&old, conn_id);
+                    front::leave(shared, &old, conn_id);
                 }
                 let member = Member {
                     conn_id,
@@ -678,8 +617,9 @@ async fn control_loop<R: AsyncRead + Unpin>(
                     tx: tx.clone(),
                     pace: Default::default(),
                     rate: Default::default(),
+                    joined: now_millis(),
                 };
-                match shared.rooms.join(id, member) {
+                match front::join(shared, id, member) {
                     Some(r) => *room.lock() = Some(r),
                     None => reply(
                         tx,
@@ -692,7 +632,7 @@ async fn control_loop<R: AsyncRead + Unpin>(
             }
             (ClientMsg::LeaveRoom, None) => {
                 if let Some(old) = room.lock().take() {
-                    shared.rooms.leave(&old, conn_id);
+                    front::leave(shared, &old, conn_id);
                 }
             }
             (ClientMsg::DownlinkBudget { bps }, None) => {
@@ -710,65 +650,6 @@ async fn control_loop<R: AsyncRead + Unpin>(
             )?,
         }
     }
-}
-
-/// Reserve a blob of `size` bytes, paid with `tokens`: spent only if there is
-/// room for it.
-async fn create_blob(
-    shared: &Arc<Shared>,
-    size: u64,
-    tokens: Vec<Token>,
-    now: u64,
-) -> anyhow::Result<Result<BlobId, ErrorCode>> {
-    let blob = match shared.blobs.create(size, now) {
-        Ok(blob) => blob,
-        Err(code) => return Ok(Err(code)),
-    };
-    let paid = tokens.len() == blob_tokens(size);
-    let spending = shared.clone();
-    let spent = tokio::task::spawn_blocking(move || {
-        if paid {
-            spending.tokens.spend(&tokens, now)
-        } else {
-            Err(ErrorCode::BadRequest)
-        }
-    });
-    let spent = spent.await?;
-    if spent.is_err() {
-        shared.blobs.cancel(blob);
-    }
-    Ok(spent.map(|()| blob))
-}
-
-/// Keep `record`. A slot not used yet is paid with `token`, spent only if
-/// there is room for it.
-async fn put_record(
-    shared: &Arc<Shared>,
-    record: Record,
-    token: Option<Token>,
-    now: u64,
-) -> anyhow::Result<Result<(), ErrorCode>> {
-    if verify_record(&record).is_err() {
-        return Ok(Err(ErrorCode::BadRequest));
-    }
-    let (new, room) = {
-        let st = shared.store.lock();
-        (!st.has_record(&record.slot), st.has_room_for_records())
-    };
-    if new {
-        if !room {
-            return Ok(Err(ErrorCode::QuotaExceeded));
-        }
-        let spending = shared.clone();
-        let spent = tokio::task::spawn_blocking(move || match token {
-            Some(t) => spending.tokens.spend(&[t], now),
-            None => Err(ErrorCode::BadToken),
-        });
-        if let Err(code) = spent.await? {
-            return Ok(Err(code));
-        }
-    }
-    Ok(shared.store.lock().put_record(record, now))
 }
 
 fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> anyhow::Result<()> {
