@@ -37,7 +37,7 @@ stands for at its top.
 |---|---|---|---|
 | [pqxdh](proverif/pqxdh.pv) | `x3dh.rs`, `ratchet.rs`, `session.rs` | First message and answer stay secret, also once both identity keys leak (forward secrecy), and once a quantum computer breaks every X25519 key ever used ("record now, decrypt later") or, instead, ML-KEM; each side takes a message as the other's only if the other sent it to them | 3 to 7 min |
 | [ratchet](proverif/ratchet.pv) | `ratchet.rs` | Four messages, two turns of the ratchet: secret, and taken only as sent; secret once the whole state leaks afterwards (forward secrecy); secret again one turn after a leak (post-compromise security) | 1 min |
-| [seal](proverif/seal.pv) | `seal.rs`, `engine.rs` (`deliver`) | A direct envelope opens only for its recipient, who takes it as Alice's only if she sealed it | 1 s |
+| [seal](proverif/seal.pv) | `seal.rs`, `engine/receive.rs` (`deliver`) | A direct envelope opens only for its recipient, who takes it as Alice's only if she sealed it | 1 s |
 | [seal-privacy](proverif/seal-privacy.pv) | `seal.rs` | Equivalence: the relay cannot tell who sent an envelope, whether it is a direct or a group one, or whether two envelopes belong to one group | 1 s |
 | [groups](proverif/groups.pv) | `sender_key.rs`, `seal.rs` (`GroupSeal`), group changes in the engine | A removed member reads nothing afterwards, a newcomer nothing before; no member can pass for another, though all of them hold each other's chain keys | 1 s |
 | [files](proverif/files.pv) | `file.rs`, `transfer.rs` | A file stays secret, and is put together only as it was sealed, each chunk in its place | 1 s |

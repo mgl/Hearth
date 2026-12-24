@@ -1,0 +1,120 @@
+//! What the user interface is shown of the state.
+
+use super::*;
+
+impl Engine {
+    pub(super) fn contact_view(&self, id: &IdentityKey) -> Option<ContactView> {
+        let c = self.st.contacts.get(id)?;
+        Some(ContactView {
+            id: *id,
+            name: c.name.clone(),
+            announced_name: c.announced.clone(),
+            picture: c.picture.clone().filter(|_| c.accepted),
+            accepted: c.accepted,
+            unread: c.unread,
+            muted: c.muted,
+            pinned: c.pinned,
+            lifetime: c.lifetime,
+        })
+    }
+
+    pub(super) fn group_view(&self, g: &GroupId) -> Option<GroupView> {
+        let gr = self.st.groups.get(g)?;
+        Some(GroupView {
+            id: *g,
+            name: gr.state.name.clone(),
+            picture: gr.state.picture.clone(),
+            admins: gr.state.active().copied().collect(),
+            by: gr.by,
+            link: gr.state.link,
+            people: gr.people.iter().map(|(p, who)| (*p, who.clone())).collect(),
+            accepted: gr.accepted,
+            members: gr.state.members.clone(),
+            channels: gr.state.channels.clone(),
+            unread: gr.unread,
+            muted: gr.muted,
+            pinned: gr.pinned,
+            lifetime: gr.state.lifetime,
+            voice: self
+                .voice
+                .get(g)
+                .map(|v| v.iter().copied().collect())
+                .unwrap_or_default(),
+        })
+    }
+
+    pub(super) fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            me: self.me(),
+            own_devices: self.own_devices(),
+            removed: self.st.removed,
+            display_name: self.st.display_name.clone(),
+            picture: self.st.picture.clone(),
+            relay: self.st.relay.clone(),
+            voice: self.st.voice,
+            push_to_talk: self.st.push_to_talk.clone(),
+            updates: self.st.updates,
+            devices: self.st.devices.clone(),
+            alerts: self.st.alerts,
+            volumes: self.st.volumes.iter().map(|(id, v)| (*id, *v)).collect(),
+            passphrase: self.storage.sealer.has_passphrase(),
+            contacts: self
+                .st
+                .contacts
+                .keys()
+                .filter_map(|k| self.contact_view(k))
+                .collect(),
+            groups: self
+                .st
+                .groups
+                .keys()
+                .filter_map(|g| self.group_view(g))
+                .collect(),
+            blocked: self.blocked(),
+            history: self
+                .st
+                .history
+                .iter()
+                .map(|(c, h)| {
+                    let older = h.len().saturating_sub(SNAPSHOT_HISTORY);
+                    (*c, h.range(older..).cloned().collect())
+                })
+                .collect(),
+        }
+    }
+
+    pub(super) fn emit_contact(&self, id: &IdentityKey) {
+        if let Some(v) = self.contact_view(id) {
+            self.emit(Event::Contact(v));
+        }
+    }
+
+    pub(super) fn emit_group(&self, g: &GroupId) {
+        if let Some(v) = self.group_view(g) {
+            self.emit(Event::Group(v));
+        }
+    }
+
+    pub(super) fn emit_call(&self) {
+        let v = self.call.as_ref().map(|c| CallView {
+            id: c.id,
+            conv: c.conv,
+            phase: c.phase.clone(),
+            participants: c.keyed.iter().copied().collect(),
+            muted: c.muted,
+            deafened: c.deafened,
+            audio_error: c.audio_error.clone(),
+            camera: self.video.on(Source::Camera),
+            screen: self.video.on(Source::Screen),
+            videos: (self.media.video.theirs().into_iter())
+                .filter(|(who, ..)| c.keyed.contains(who))
+                .map(|(who, source, stalled)| VideoView {
+                    who,
+                    source,
+                    stalled,
+                })
+                .collect(),
+        });
+        self.emit(Event::Call(v));
+    }
+}

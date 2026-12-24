@@ -341,7 +341,7 @@ impl Engine {
             return;
         }
         let person = Person {
-            name: clean(&person.name, 48, false),
+            name: clean_name(&person.name),
             picture: person.picture.filter(|p| is_picture(p)),
         };
         let accepted = gr.accepted;
@@ -353,6 +353,30 @@ impl Engine {
         if hello && accepted {
             self.tell_member(from, g, false);
         }
+    }
+
+    /// `member` is out of the group: they are heard and shown no more, and
+    /// our next message there takes a new key, which they do not get.
+    pub(super) fn member_left(&mut self, g: &GroupId, member: &IdentityKey) {
+        for d in self.devices_of(member).to_vec() {
+            self.st.group_keys.remove_member(g, &d);
+        }
+        self.st.own_keys.remove(g);
+        if let Some(v) = self.voice.get_mut(g) {
+            v.remove(member);
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn drop_group(&mut self, g: &GroupId) {
+        self.st.groups.remove(g);
+        self.st.own_keys.remove(g);
+        self.st.group_keys.remove_group(g);
+        self.forget(&ConvId::Group(*g));
+        self.st.pending_group.retain(|p| &p.msg.group != g);
+        self.voice.remove(g);
+        self.dirty = true;
+        self.emit(Event::GroupRemoved(*g));
     }
 }
 

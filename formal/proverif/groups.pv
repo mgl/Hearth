@@ -2,7 +2,7 @@
 
    Code: crates/crypto/src/sender_key.rs (OwnSenderKey, GroupKeyStore,
    aad), crates/crypto/src/seal.rs (GroupSeal), the rotation on removal
-   in crates/client/src/engine.rs (group_state) and engine/groups.rs.
+   in crates/client/src/engine/groups.rs (group_state).
 
    Alice writes in a group with Bob and Carol. Each member has a chain key
    and a signing key of their own for the group, and gives both to the
