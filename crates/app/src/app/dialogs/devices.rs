@@ -4,7 +4,7 @@
 use super::*;
 
 /// What the main device calls this one unless the user says otherwise.
-pub(super) fn default_name() -> &'static str {
+fn default_name() -> &'static str {
     match std::env::consts::OS {
         "windows" => "Windows computer",
         "macos" => "Mac",
@@ -20,12 +20,19 @@ impl HearthApp {
     }
 
     /// What this device is for our identity, in the settings.
-    pub(super) fn role(&self) -> &'static str {
+    pub(in crate::app) fn role(&self) -> &'static str {
         if self.is_main() {
             "Main device"
         } else {
             "Linked device"
         }
+    }
+
+    pub(in crate::app) fn open_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = Self::text_input("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X", None, window, cx);
+        let name = Some(default_name().to_string());
+        let name = Self::text_input("Laptop", name, window, cx);
+        self.open_modal(Modal::Join([code, name]), window, cx);
     }
 
     /// A dialog that shows how linking goes was closed.
@@ -36,7 +43,7 @@ impl HearthApp {
         }
     }
 
-    pub(super) fn linking_changed(&mut self, step: LinkStep) {
+    pub(in crate::app) fn linking_changed(&mut self, step: LinkStep) {
         tracing::debug!(
             "ui: linking {}",
             match step {
@@ -52,7 +59,6 @@ impl HearthApp {
 
     pub(super) fn devices_dialog(&self, dialog: Dialog, p: Pal, cx: &mut Context<Self>) -> Dialog {
         let main = self.is_main();
-        let muted = |text: SharedString| div().text_sm().text_color(p.muted_fg).child(text);
         let devices = self.own_devices.iter().enumerate().map(|(i, d)| {
             let name = match (&*d.name, d.main) {
                 ("", true) => "Main device",
@@ -84,7 +90,7 @@ impl HearthApp {
                             .outline()
                             .small()
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                let kind = ModalKind::RemoveDevice(key, shown.clone());
+                                let kind = Modal::RemoveDevice(key, shown.clone());
                                 this.open_modal(kind, window, cx)
                             })),
                     )
@@ -93,11 +99,11 @@ impl HearthApp {
         let step = match &self.linking {
             LinkStep::Code(code) => v_flex()
                 .gap_2()
-                .child(muted(
+                .child(note(
                     "On the new device, start Hearth with the same relay, choose “Link to my \
                      other device” and type this code. It serves once, for ten minutes. Show it \
-                     to nobody."
-                        .into(),
+                     to nobody.",
+                    p,
                 ))
                 .child({
                     let copied = code.clone();
@@ -118,12 +124,12 @@ impl HearthApp {
                 let name = if name.is_empty() { "A device" } else { name };
                 v_flex()
                     .gap_3()
-                    .child(muted(
+                    .child(note(
                         format!(
                             "“{name}” typed the code. Add it only if it is yours: it gets your \
                              contacts, groups and messages, and writes in your name."
-                        )
-                        .into(),
+                        ),
+                        p,
                     ))
                     .child(
                         h_flex()
@@ -132,34 +138,27 @@ impl HearthApp {
                                 Button::new("device-add")
                                     .label("Add it")
                                     .primary()
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
-                                        this.client.send(Command::ConfirmDevice)
-                                    })),
+                                    .on_click(self.sends(Command::ConfirmDevice)),
                             )
                             .child(
                                 Button::new("device-refuse")
                                     .label("Refuse")
                                     .outline()
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
-                                        this.client.send(Command::CancelLinking)
-                                    })),
+                                    .on_click(self.sends(Command::CancelLinking)),
                             ),
                     )
             }
-            LinkStep::Copying => {
-                v_flex().child(muted("Copying your profile to the new device…".into()))
-            }
+            LinkStep::Copying => v_flex().child(note("Copying your profile to the new device…", p)),
             LinkStep::Idle | LinkStep::Waiting if main => v_flex().child(
                 Button::new("device-link")
                     .icon(I::Plus)
                     .label("Add a device")
                     .outline()
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
-                        this.client.send(Command::LinkDevice)
-                    })),
+                    .on_click(self.sends(Command::LinkDevice)),
             ),
-            LinkStep::Idle | LinkStep::Waiting => v_flex().child(muted(
-                "Devices are added and removed from your main device.".into(),
+            LinkStep::Idle | LinkStep::Waiting => v_flex().child(note(
+                "Devices are added and removed from your main device.",
+                p,
             )),
         };
         dialog
@@ -167,10 +166,10 @@ impl HearthApp {
             .child(
                 v_flex()
                     .gap_4()
-                    .child(muted(
+                    .child(note(
                         "Your messages come to all of them. One that you remove gets nothing \
-                         more, and keeps what it has."
-                            .into(),
+                         more, and keeps what it has.",
+                        p,
                     ))
                     .child(v_flex().gap_2().children(devices))
                     .child(div().h_px().bg(p.border))
@@ -197,18 +196,13 @@ impl HearthApp {
         let idle = self.linking == LinkStep::Idle;
         dialog
             .title("Link to my other device")
-            .child(
-                v_flex()
-                    .gap_4()
-                    .child(div().text_sm().text_color(p.muted_fg).child(text))
-                    .when(idle, |d| {
-                        d.child(field("Code", Input::new(code), p)).child(field(
-                            "Name of this device",
-                            Input::new(name),
-                            p,
-                        ))
-                    }),
-            )
-            .footer(self.footer(idle.then_some(("Link", false)), cx))
+            .child(v_flex().gap_4().child(note(text, p)).when(idle, |d| {
+                d.child(field("Code", Input::new(code), p)).child(field(
+                    "Name of this device",
+                    Input::new(name),
+                    p,
+                ))
+            }))
+            .footer(self.footer(idle.then_some("Link"), cx))
     }
 }

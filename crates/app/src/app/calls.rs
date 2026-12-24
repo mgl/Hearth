@@ -1,0 +1,327 @@
+//! Calls: the one that rings, and the controls of the one in progress.
+
+use super::*;
+use gpui_component::button::ButtonVariant;
+use gpui_component::slider::{Slider, SliderEvent};
+
+pub(super) const SPEAKING: f32 = 0.08;
+
+/// How good the link is; the details under the pointer.
+fn render_quality(q: CallQuality, p: Pal) -> Stateful<Div> {
+    let (signal, color, label) = match q.grade() {
+        QualityGrade::Good => (I::SignalHigh, p.success, "Good"),
+        QualityGrade::Fair => (I::SignalMedium, p.warning, "Fair"),
+        QualityGrade::Poor => (I::SignalLow, p.danger, "Poor"),
+    };
+    div()
+        .id("call-quality")
+        .child(icon(signal, 14., color))
+        .tooltip(move |window, cx| {
+            let lines = quality_details(&q, label);
+            Tooltip::element(move |_, _| v_flex().gap_0p5().children(lines.clone()))
+                .build(window, cx)
+        })
+}
+
+/// Tooltip of the call quality indicator.
+fn quality_details(q: &CallQuality, label: &str) -> Vec<String> {
+    let mut lines = vec![
+        format!("{label} quality"),
+        format!(
+            "Sending: {} kb/s, {} ms packets",
+            q.bitrate / 1000,
+            q.packet_ms
+        ),
+    ];
+    if let Some(rtt) = q.rtt_ms {
+        lines.push(format!("Round trip: {rtt} ms"));
+    }
+    lines.push(format!(
+        "Received loss: {} %, concealed audio: {} %",
+        q.loss_pct, q.concealed_pct
+    ));
+    if q.downlink_queue_ms >= 50 {
+        lines.push(format!(
+            "Congested downlink: {} ms queued",
+            q.downlink_queue_ms
+        ));
+    }
+    if q.video_bps > 0 {
+        lines.push(format!("Video: {} kb/s", q.video_bps / 1000));
+    }
+    if q.capped {
+        lines.push("Bitrate lowered for a participant on a slow connection".into());
+    }
+    lines
+}
+
+impl HearthApp {
+    /// Answer or decline a call that rings; one that no longer does is left.
+    pub(super) fn answer(&mut self, call: CallId, yes: bool, cx: &mut Context<Self>) {
+        if self.incoming.iter().any(|(c, _)| *c == call) {
+            self.client.send(if yes {
+                Command::AcceptCall(call)
+            } else {
+                Command::DeclineCall(call)
+            });
+            self.call_answered(call, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn call_answered(&mut self, call: CallId, cx: &App) {
+        self.incoming.retain(|(c, _)| *c != call);
+        self.dismiss(|a| *a == About::Call(call), cx);
+    }
+
+    pub(super) fn level_of(&self, id: &IdentityKey) -> f32 {
+        if *id == self.me {
+            self.levels.get(&None)
+        } else {
+            self.levels.get(&Some(*id))
+        }
+        .copied()
+        .unwrap_or(0.0)
+    }
+
+    /// The call in progress: who is in it, how it goes, and its controls.
+    pub(super) fn render_call_panel(&self, call: &CallView, p: Pal, cx: &mut Context<Self>) -> Div {
+        let title = self.conv_title(&call.conv);
+        let title = match &call.conv {
+            ConvId::Group(_) => format!("{title} · Voice"),
+            ConvId::Direct(_) => title,
+        };
+        let alone = call.participants.is_empty();
+        let (status, color) = match call.phase {
+            CallPhase::Outgoing => ("Calling…", p.warning),
+            CallPhase::Active if alone => ("Waiting", p.warning),
+            CallPhase::Active => ("Connected", p.success),
+        };
+        let connected = call.phase == CallPhase::Active && !alone;
+        let quality = self.quality.filter(|_| connected);
+        v_flex()
+            .flex_none()
+            .mx_2()
+            .mb_2()
+            .p_3()
+            .gap_2()
+            .rounded(p.radius)
+            .border_1()
+            .border_color(p.side_border)
+            .bg(p.bg)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(dot(color, 8.))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.fg)
+                                    .child(status),
+                            )
+                            .child(small(title, p).truncate()),
+                    )
+                    .children(quality.map(|q| render_quality(q, p)))
+                    .child(icon(I::Lock, 13., p.muted_fg)),
+            )
+            .when(!alone, |d| {
+                let people = call.participants.iter();
+                let people = people.map(|m| self.render_participant(*m, p, cx));
+                d.child(h_flex().flex_wrap().gap_1().children(people))
+            })
+            .when(self.push_to_talk.on, |d| {
+                d.child(match self.talking.any() {
+                    true => small("You are heard", p).text_color(p.success),
+                    false => {
+                        let key = key_name(&self.push_to_talk.key);
+                        small(format!("Hold {key} to talk"), p)
+                    }
+                })
+            })
+            .child(self.call_controls(call, cx))
+    }
+
+    fn call_controls(&self, call: &CallView, cx: &mut Context<Self>) -> Div {
+        let context = Some("HearthApp");
+        let button = |id, icon| Button::new(id).icon(icon).small().flex_1();
+        // in red while others do not hear us, or we do not hear them
+        let cut = |b: Button, off: bool| {
+            b.with_variant(match off {
+                true => ButtonVariant::Danger,
+                false => ButtonVariant::Secondary,
+            })
+        };
+        let (icon, tip) = match call.muted {
+            true => (I::MicOff, "Unmute"),
+            false => (I::Mic, "Mute"),
+        };
+        let mute = cut(button("mute", icon), call.muted)
+            .tooltip_with_action(tip, &ToggleMute, context)
+            .on_click(self.sends(Command::SetMuted(!call.muted)));
+        let (icon, tip) = match call.deafened {
+            true => (I::HeadphoneOff, "Undeafen"),
+            false => (I::Headphones, "Deafen"),
+        };
+        let deafen = cut(button("deafen", icon), call.deafened)
+            .tooltip_with_action(tip, &ToggleDeafen, context)
+            .on_click(self.sends(Command::SetDeafened(!call.deafened)));
+        let (icon, tip) = match call.camera {
+            true => (I::Video, "Turn the camera off"),
+            false => (I::VideoOff, "Turn the camera on"),
+        };
+        let camera = button("camera", icon)
+            .selected(call.camera)
+            .tooltip_with_action(tip, &ToggleCamera, context)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.toggle_camera()));
+        let (icon, tip) = match call.screen {
+            true => (I::ScreenShareOff, "Stop sharing the screen"),
+            false => (I::ScreenShare, "Share the screen"),
+        };
+        let screen = button("share-screen", icon)
+            .selected(call.screen)
+            .tooltip(tip)
+            .on_click(
+                cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_screen(window, cx)),
+            );
+        let hangup = button("hangup", I::PhoneOff)
+            .danger()
+            .tooltip("Hang up")
+            .on_click(self.sends(Command::LeaveCall));
+        h_flex()
+            .gap_1()
+            .children([mute, deafen, camera, screen, hangup])
+    }
+
+    /// Someone in the call; a click shows their volume.
+    fn render_participant(&self, id: IdentityKey, p: Pal, cx: &mut Context<Self>) -> Popover {
+        let name = self.name_of(&id);
+        let percent = self.volumes.get(&id).copied().unwrap_or(100);
+        let slider = self.volume.as_ref().filter(|(of, _)| *of == id);
+        let slider = slider.map(|(_, s)| s.clone());
+        let avatar = self.voice_face(&id, 24., self.level_of(&id) > SPEAKING, p);
+        Popover::new(format!("volume-{}", hex(&id)))
+            .anchor(gpui::Anchor::BottomLeft)
+            .open(slider.is_some())
+            .on_open_change(cx.listener(move |this, open: &bool, _, cx| {
+                this.volume = open.then(|| (id, this.volume_slider(id, percent, cx)));
+                cx.notify();
+            }))
+            .trigger(
+                Button::new(format!("in-call-{}", hex(&id)))
+                    .child(avatar.when(percent == 0, |d| d.opacity(0.4)))
+                    .ghost()
+                    .compact()
+                    .tooltip(name.clone()),
+            )
+            .content(move |_, _, _| {
+                v_flex()
+                    .w(px(180.))
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .gap_2()
+                            .text_sm()
+                            .child(div().truncate().child(name.clone()))
+                            .child(format!("{percent} %")),
+                    )
+                    .children(slider.as_ref().map(Slider::new))
+            })
+    }
+
+    fn volume_slider(
+        &mut self,
+        id: IdentityKey,
+        percent: u8,
+        cx: &mut Context<Self>,
+    ) -> Entity<SliderState> {
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .max(MAX_VOLUME.into())
+                .step(5.)
+                .default_value(f32::from(percent))
+        });
+        cx.subscribe(&slider, move |this, _, e: &SliderEvent, cx| {
+            let (SliderEvent::Change(v) | SliderEvent::Release(v)) = e;
+            let percent = v.end() as u8;
+            if this.volumes.insert(id, percent) != Some(percent) {
+                this.client.send(Command::SetVolume { id, percent });
+            }
+            cx.notify();
+        })
+        .detach();
+        slider
+    }
+
+    pub(super) fn render_incoming(
+        &mut self,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let (call, from) = *self.incoming.last()?;
+        let name = self.name_of(&from);
+        Some(
+            h_flex()
+                .absolute()
+                .top_4()
+                .left_0()
+                .w_full()
+                .justify_center()
+                .child(
+                    h_flex()
+                        .w(px(380.))
+                        .p_3()
+                        .gap_3()
+                        .rounded(px(12.))
+                        .bg(p.popover)
+                        .border_1()
+                        .border_color(p.border)
+                        .shadow_lg()
+                        .child(self.voice_face(&from, 36., true, p))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.fg)
+                                        .truncate()
+                                        .child(name),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_1()
+                                        .text_xs()
+                                        .text_color(p.muted_fg)
+                                        .child(icon(I::PhoneIncoming, 12., p.muted_fg))
+                                        .child("Incoming call"),
+                                ),
+                        )
+                        .child(
+                            Button::new("decline")
+                                .icon(I::PhoneOff)
+                                .danger()
+                                .tooltip("Decline")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.answer(call, false, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("accept")
+                                .icon(I::Phone)
+                                .success()
+                                .tooltip("Answer")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.answer(call, true, cx)
+                                })),
+                        ),
+                ),
+        )
+    }
+}
