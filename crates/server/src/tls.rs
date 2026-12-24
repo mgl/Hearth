@@ -716,14 +716,16 @@ mod tests {
     fn a_relay_keeps_its_endpoint_keys_to_itself() {
         let dir = temp_dir("endpoint");
         let new = |dir| Certs::new(dir, &Browsers::default(), None).unwrap();
-        let first = new(Some(&*dir)).endpoint_keys("a:1");
-        assert_eq!(
-            new(Some(&*dir)).endpoint_keys("a:1"),
-            first,
-            "after a restart"
-        );
-        let other_node = new(Some(&*dir)).endpoint_keys("b:1");
-        for other in [other_node, new(None).endpoint_keys("a:1")] {
+        let node = || {
+            let rng = aws_lc_rs::rand::SystemRandom::new();
+            hex(&aws_lc_rs::rand::generate::<[u8; 8]>(&rng).unwrap().expose())
+        };
+        let (a, b) = (node(), node());
+        let first = new(Some(&*dir)).endpoint_keys(&a);
+        let again = new(Some(&*dir)).endpoint_keys(&a);
+        assert_eq!(again, first, "after a restart");
+        let other_node = new(Some(&*dir)).endpoint_keys(&b);
+        for other in [other_node, new(None).endpoint_keys(&a)] {
             assert!(other.0 != first.0 && other.1 != first.1);
         }
         assert_ne!(first.0[..8], first.1);
