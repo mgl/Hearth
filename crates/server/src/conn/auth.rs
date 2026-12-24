@@ -32,8 +32,9 @@ pub(super) async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
     let mut first: Option<ClientMsg> = read_frame(recv, scratch).await?;
     let mut nonce = None;
     if web && matches!(first, Some(ClientMsg::Challenge)) {
-        let mut n = [0u8; 32];
-        aws_lc_rs::rand::fill(&mut n).map_err(|_| anyhow!("rng"))?;
+        let rng = aws_lc_rs::rand::SystemRandom::new();
+        let n = aws_lc_rs::rand::generate::<[u8; 32]>(&rng);
+        let n = n.map_err(|_| anyhow!("rng"))?.expose();
         write_frame(send, &ServerMsg::Challenge { nonce: n }).await?;
         nonce = Some(n);
         first = read_frame(recv, scratch).await?;
