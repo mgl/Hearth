@@ -303,8 +303,8 @@ async fn the_proxy_is_kept_but_not_in_a_backup() {
     // another network may have another
     let backup = b.e.st.backup("pass").unwrap();
     let mut c = Bench::new("proxy-restored");
-    assert!(c.e.restore(&backup, "pass"));
-    assert_eq!(c.e.st.proxy, ProxySettings::default());
+    let inside = c.e.storage.restore(&backup, "pass").unwrap();
+    assert_eq!(inside.proxy, ProxySettings::default());
     let mut d = Bench::new("proxy-there");
     d.e.command(Command::SetProxy(proxy.clone()));
     assert!(d.e.restore(&backup, "pass"));
