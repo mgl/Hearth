@@ -66,16 +66,21 @@ fn now_ms() -> u64 {
     START.elapsed().as_millis() as u64
 }
 
+/// Whether `last`, 0 for never, is less than a second before `now`.
+fn recent(last: u64, now: u64) -> bool {
+    last != 0 && now.saturating_sub(last) < 1000
+}
+
 /// No connection has this number.
 const NOT_OURS: u64 = 0;
 
 impl Member {
     fn talking(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.pace.talked_ms.load(Ordering::Relaxed)) < 1000
+        recent(self.pace.talked_ms.load(Ordering::Relaxed), now_ms)
     }
 
     fn showing(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.pace.showed_ms.load(Ordering::Relaxed)) < 1000
+        recent(self.pace.showed_ms.load(Ordering::Relaxed), now_ms)
     }
 }
 
@@ -215,7 +220,7 @@ impl Room {
                 } else {
                     &m.pace.talked_ms
                 };
-                last.store(now, Ordering::Relaxed);
+                last.store(now.max(1), Ordering::Relaxed);
                 continue;
             }
             if video && m.pace.no_video.load(Ordering::Relaxed) {
@@ -506,6 +511,13 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn who_never_talked_did_not_just_talk() {
+        // the clock starts with the relay's first call
+        assert!(!recent(0, 0) && !recent(0, 999));
+        assert!(recent(1, 1) && recent(1, 1000) && !recent(1, 1001));
     }
 
     #[test]
