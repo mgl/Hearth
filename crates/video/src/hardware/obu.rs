@@ -60,17 +60,18 @@ type Unit<'a> = (u8, &'a [u8], &'a [u8], &'a [u8]);
 
 /// The first unit (5.3).
 fn unit(data: &[u8]) -> Option<Unit<'_>> {
-    let first = *data.first()?;
-    let extension = first & 4 != 0;
-    let at = 1 + extension as usize;
-    let (at, len) = if first & 2 != 0 {
-        let (used, len) = length(data.get(at..)?)?;
-        (at + used, len)
-    } else {
-        (at, data.len().checked_sub(at)?)
-    };
-    let body = data.get(at..)?.get(..len)?;
-    let (whole, rest) = data.split_at(at + len);
+    let (first, mut left) = data.split_first()?;
+    if first & 4 != 0 {
+        left = left.get(1..)?; // the extension
+    }
+    let mut len = left.len();
+    if first & 2 != 0 {
+        let used;
+        (used, len) = length(left)?;
+        left = &left[used..];
+    }
+    let (body, rest) = left.split_at_checked(len)?;
+    let whole = &data[..data.len() - rest.len()];
     Some((first >> 3 & 15, body, whole, rest))
 }
 
@@ -84,7 +85,7 @@ fn length(data: &[u8]) -> Option<(usize, usize)> {
 }
 
 fn unit_header(kind: u8, len: usize) -> Vec<u8> {
-    let mut out = vec![kind << 3 | 2];
+    let mut out = vec![(kind << 3) + 2];
     let mut len = len;
     while len >= 0x80 {
         out.push(len as u8 | 0x80);
