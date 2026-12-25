@@ -274,8 +274,8 @@ To use another proxy, choose **Another proxy** in **Settings › Connection**, o
 **Set a proxy…** when Hearth first starts, and type its address and port, for
 example `proxy.example.com:3128`. If it asks for a password, add your user name
 (`DOMAIN\name` for a Windows account) and the password, which is kept in your
-encrypted profile. Hearth then reaches the relay only through that proxy, calls
-included, and stays offline if it does not work. **No proxy** ignores the one of
+encrypted profile. Hearth then goes only through that proxy, for calls and
+updates too, and stays offline if it does not work. **No proxy** ignores the one of
 the computer.
 
 With **Same as this computer**, the environment variables `HTTPS_PROXY` and

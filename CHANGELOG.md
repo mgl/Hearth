@@ -26,5 +26,10 @@ The first release. Hearth has:
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers. A light and
   a dark theme, sounds for calls and messages, a title bar in the app's
   colors, and one pane at a time in a narrow window.
+- **Installation in one step**: one click on Windows, a disk image or one
+  command on macOS, one command or a package on Linux.
+- **Updates that install themselves**: signed, downloaded in the background,
+  and put in place at the next start. A version that fails to start twice
+  gives its place back to the one before.
 - **A relay** configured by one file, that runs alone or with others as one
   service, with metrics, alerts, a dashboard, container images and a Helm chart.
