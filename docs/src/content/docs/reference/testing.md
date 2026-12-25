@@ -387,24 +387,27 @@ the duration in seconds.
 The *Coverage* job runs the same suite as the test jobs, instrumented with
 [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) on
 `ubuntu-latest`. It adds line, function and region coverage per crate to the
-job summary, keeps `lcov.info` as the `coverage` artifact, and fails when a
+job summary, keeps `lcov.info` as the `coverage` artifact, sends it to
+[Codecov](https://app.codecov.io/gh/mgl/hearth), and fails when a
 crate's line coverage drops below its floor in
 [perf/coverage.json](https://github.com/mgl/hearth/blob/main/perf/coverage.json).
 
 | Crate | Lines | Floor |
 |---|---:|---:|
-| `crypto` | 99.3 % | 97 % |
-| `proto` | 99.5 % | 97 % |
-| `voice` | 98.0 % | 96 % |
-| `dsp` | 90.7 % | 88 % |
-| `server` | 75.8 % | 73 % |
-| `web-server` | 68.3 % | 66 % |
-| `client` | 66.2 % | 64 % |
-| `app` | 0 % | none |
+| `crypto` | 99.5 % | 97 % |
+| `proto` | 99.7 % | 97 % |
+| `voice` | 97.5 % | 96 % |
+| `dsp` | 96.6 % | 94 % |
+| `server` | 95.9 % | 93 % |
+| `web-server` | 68.4 % | 66 % |
+| `client` | 92.3 % | 90 % |
+| `video` | 82.6 % | none |
+| `app` | 3.9 % | none |
 
 :::note
 The `app` crate is the GPUI interface: the browser end-to-end test and the
-screenshots check it, not unit tests. Coverage says which lines ran, not that
+screenshots check it, not unit tests, so Codecov leaves it out of its total.
+Codecov only informs: the floors decide. Coverage says which lines ran, not that
 a test checked what they did; mutation testing (below) answers that.
 :::
 
