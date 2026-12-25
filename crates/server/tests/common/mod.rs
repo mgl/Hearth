@@ -249,7 +249,11 @@ pub async fn tokens(peer: &mut Peer, anon: &mut Peer, count: usize) -> Vec<heart
     let request = Request::new(count).unwrap();
     let blinded = request.blinded.clone();
     peer.send(&ClientMsg::GetTokens { req: 1, blinded }).await;
-    let m = peer.next().await;
+    let mut m = peer.next().await;
+    // the relay that holds its prekeys may take a while to say it has none
+    while matches!(m, ServerMsg::OneTimeLow { .. }) {
+        m = peer.next().await;
+    }
     let ServerMsg::Tokens {
         evaluated, proof, ..
     } = m
