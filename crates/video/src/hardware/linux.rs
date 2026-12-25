@@ -1,12 +1,11 @@
 //! NVENC and VA-API. Their libraries come with the driver and are looked for
 //! when needed: Hearth starts without them.
 
-use super::{Backend, Encoder, Open};
+use super::{Backend, Encoder, Open, OpenDecoder};
+use crate::Codec;
 use crate::codec::Config;
 use crate::picture::I420;
-use hwcodec::{
-    Codec, EncoderConfig, HardwareEncoder, I420Frame, VideoEncoder, open_hardware_encoder,
-};
+use hwcodec::{EncoderConfig, HardwareEncoder, I420Frame, VideoEncoder, open_hardware_encoder};
 use std::sync::Arc;
 
 struct Driver {
@@ -19,7 +18,11 @@ fn text(e: hwcodec::Error) -> String {
     e.to_string()
 }
 
-pub fn encoders() -> Vec<(String, Open)> {
+/// AV1 only, which is what the library that calls the drivers makes.
+pub fn encoders(codec: Codec) -> Vec<(String, Open)> {
+    if codec != Codec::Av1 {
+        return Vec::new();
+    }
     [HardwareEncoder::Nvenc, HardwareEncoder::Vaapi]
         .into_iter()
         .map(|which| {
@@ -27,8 +30,9 @@ pub fn encoders() -> Vec<(String, Open)> {
                 let mut config = EncoderConfig::new(c.width, c.height, c.fps, c.bps / 1000);
                 // the relay drops no frame by itself
                 config.temporal_layers = Some(1);
-                let encoder = open_hardware_encoder(which, Codec::Av1, config).map_err(text)?;
-                Ok(Encoder::new(Driver { encoder, given: 0 }, c))
+                let encoder =
+                    open_hardware_encoder(which, hwcodec::Codec::Av1, config).map_err(text)?;
+                Ok(Encoder::new(Driver { encoder, given: 0 }, Codec::Av1, c))
             };
             (which.to_string(), Arc::new(open) as Open)
         })
@@ -56,6 +60,6 @@ impl Backend for Driver {
     }
 }
 
-pub fn decoders() -> Vec<(String, super::OpenDecoder)> {
+pub fn decoders(_: Codec) -> Vec<(String, OpenDecoder)> {
     Vec::new()
 }

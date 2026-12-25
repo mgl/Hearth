@@ -26,13 +26,13 @@ use hearth_crypto::media::{MediaSender, OwnKey};
 use hearth_proto::IdentityKey;
 use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN};
 use hearth_proto::rate::{MAX_VIDEO, MAX_WIRE, MIN_VIDEO, TRANSPORT_OVERHEAD_BYTES};
-use hearth_video::Source;
 use hearth_video::packet::{Control, Piece, split};
 use hearth_video::receive::{Ask, Frame, Receiver};
+use hearth_video::{Codec, Codecs, Source};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// How often packets leave, and lost ones are looked for.
@@ -47,6 +47,12 @@ const RESEND_EVERY: Duration = Duration::from_millis(40);
 /// Nor is a key frame made more often, whoever asks.
 const KEY_EVERY: Duration = Duration::from_millis(700);
 const SAY_EVERY: Duration = Duration::from_secs(1);
+/// The codecs we read are said this often to those who show something, and no
+/// more than so often when they send another.
+const READ_EVERY: Duration = Duration::from_secs(5);
+const READ_AGAIN: Duration = Duration::from_millis(200);
+/// A member who did not say it for this long gets nothing from us.
+const READ_FOR: Duration = Duration::from_secs(16);
 /// A member who said nothing for this long shows nothing any more.
 const SILENT: Duration = Duration::from_secs(5);
 /// A video without a new picture for this long, though there are some, is
@@ -101,6 +107,8 @@ pub(crate) trait Decode: rt::MaybeSend {
 /// Makes a [`Decode`] for each video that starts.
 pub(crate) trait DecoderFactory: rt::MaybeSend + rt::MaybeSync {
     fn open(&self, of: IdentityKey, source: Source) -> Box<dyn Decode>;
+    /// The codecs it decodes, which may change.
+    fn reads(&self) -> Codecs;
 }
 
 /// Tells the engine that who shows what changed.
@@ -176,6 +184,8 @@ struct Theirs {
 struct Incoming {
     videos: HashMap<(IdentityKey, Source), Theirs>,
     heard: HashMap<IdentityKey, Instant>,
+    /// The codecs that each decodes, and when they said so.
+    reads: HashMap<IdentityKey, (Codecs, Instant)>,
     decoders: Option<Arc<dyn DecoderFactory>>,
 }
 
@@ -200,6 +210,10 @@ pub struct Video {
     /// Whether the graphics card may encode and decode.
     pub card: Arc<AtomicBool>,
     said: Mutex<Said>,
+    /// The codecs that all who get our videos decode ([`Codecs::bits`]).
+    read_by_all: AtomicU8,
+    /// Those we were last said to decode.
+    we_read: Mutex<(Codecs, Said)>,
     on_change: Mutex<Option<OnChange>>,
     pub packets_sent: AtomicU64,
     pub packets_resent: AtomicU64,
@@ -237,7 +251,11 @@ impl Video {
         let mut i = self.incoming.lock();
         i.videos.clear();
         i.heard.clear();
+        i.reads.clear();
         drop(i);
+        self.read_by_all
+            .store(Codecs::AV1.bits(), Ordering::Relaxed);
+        *self.we_read.lock() = Default::default();
         self.budget.store(0, Ordering::Relaxed);
         self.cap.store(MAX_VIDEO, Ordering::Relaxed);
         *self.said.lock() = Said::default();
@@ -431,8 +449,29 @@ impl Video {
         self.ours(s).key_wanted.load(Ordering::Relaxed)
     }
 
-    /// Seal an encoded frame, and queue it.
-    pub fn send(&self, source: Source, key: bool, time_ms: u32, data: Bytes) {
+    /// The codecs that all who get our videos decode. Until someone said it,
+    /// AV1.
+    pub fn read_by_all(&self) -> Codecs {
+        Codecs::from_bits(self.read_by_all.load(Ordering::Relaxed))
+    }
+
+    /// Work it out again, once someone said something else or left.
+    fn agree(&self, i: &Incoming) {
+        // whoever decodes nothing is no reason to encode for nobody
+        let all = i.reads.values().map(|(c, _)| *c);
+        let all = all.filter(|c| !c.is_empty()).reduce(Codecs::and);
+        let all = all.unwrap_or(Codecs::AV1).bits();
+        if self.read_by_all.swap(all, Ordering::Relaxed) != all {
+            // even for a screen that is still
+            for s in Source::ALL {
+                self.ours(s).key_wanted.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Seal an encoded frame, and queue it; `what`: its codec, and whether it
+    /// is a key frame.
+    pub fn send(&self, source: Source, what: (Codec, bool), time_ms: u32, data: Bytes) {
         if !self.shows(source) {
             return;
         }
@@ -446,7 +485,7 @@ impl Video {
         let number = self.ours(source).next.load(Ordering::Relaxed);
         let (mut plain, mut sealed) = (Vec::new(), Vec::new());
         let mut pieces = Vec::new();
-        for p in split(source, key, number, time_ms, data) {
+        for p in split(source, what, number, time_ms, data) {
             p.write(&mut plain);
             sender.video.seal_as(MediaKind::Video, &plain, &mut sealed);
             let packet = Bytes::copy_from_slice(&sealed);
@@ -528,6 +567,8 @@ impl Video {
         let mut i = self.incoming.lock();
         i.videos.retain(|(id, _), _| id != who);
         i.heard.remove(who);
+        i.reads.remove(who);
+        self.agree(&i);
     }
 
     /// A packet of someone in the call, opened.
@@ -561,6 +602,11 @@ impl Video {
                 Some(Control::Refresh { of, source }) if of == *self.me.lock() => {
                     self.ours(source).key_wanted.store(true, Ordering::Relaxed);
                 }
+                Some(Control::Decodes(codecs)) => {
+                    let mut i = self.incoming.lock();
+                    i.reads.insert(from, (codecs, now));
+                    self.agree(&i);
+                }
                 _ => {}
             },
         }
@@ -587,14 +633,22 @@ impl Video {
         }
         drop(i);
         if changed {
+            // they have to know what we read
+            self.we_read.lock().1.changed = true;
             self.changed();
         }
     }
 
     fn decode_ready(&self, i: &mut Incoming, at: (IdentityKey, Source)) {
         let decoders = i.decoders.clone();
+        let reads = decoders.as_ref().map(|d| d.reads()).unwrap_or_default();
         let v = i.video(at);
         while let Some(f) = v.frames.take() {
+            if !reads.has(f.codec) {
+                self.we_read.lock().1.changed = true;
+                v.frames.start_over();
+                return;
+            }
             if v.decoder.is_none() {
                 v.decoder = decoders.as_ref().map(|d| d.open(at.0, at.1));
             }
@@ -619,6 +673,7 @@ impl Video {
     fn tick(&self, media: &MediaShared, now: Instant, dt: Duration, rtt: Duration) {
         self.pace(media, dt, now);
         self.look_after_incoming(media, now, rtt);
+        self.say_what_we_read(media, now);
         let shown = self.showing();
         let mut said = self.said.lock();
         // once more after the last video stopped, then nothing
@@ -638,6 +693,32 @@ impl Video {
                     at: Some(now),
                 };
             }
+        }
+    }
+
+    /// To those who show something.
+    fn say_what_we_read(&self, media: &MediaShared, now: Instant) {
+        let reads = {
+            let mut i = self.incoming.lock();
+            let before = i.reads.len();
+            i.reads.retain(|_, (_, t)| within(READ_FOR, *t, now));
+            if i.reads.len() != before {
+                self.agree(&i);
+            }
+            if !i.videos.values().any(|v| v.showing) {
+                return;
+            }
+            i.decoders.as_ref().map(|d| d.reads()).unwrap_or_default()
+        };
+        let mut told = self.we_read.lock();
+        let every = match told.1.changed {
+            true => READ_AGAIN,
+            false => READ_EVERY,
+        };
+        let due = told.0 != reads || told.1.at.is_none_or(|t| !within(every, t, now));
+        if due && self.say(media, &Control::Decodes(reads)) {
+            let at = Some(now);
+            *told = (reads, Said { changed: false, at });
         }
     }
 
@@ -735,7 +816,7 @@ impl Video {
     }
 }
 
-/// What the others were told about our videos.
+/// What the others were told: our videos, or the codecs we read.
 #[derive(Default)]
 struct Said {
     /// Something else is true since.
@@ -799,9 +880,13 @@ pub(crate) mod tests {
         }
     }
 
-    struct Factory(Seen, Arc<AtomicBool>);
+    struct Factory(Seen, Arc<AtomicBool>, Arc<Mutex<Codecs>>);
 
     impl DecoderFactory for Factory {
+        fn reads(&self) -> Codecs {
+            *self.2.lock()
+        }
+
         fn open(&self, _: IdentityKey, source: Source) -> Box<dyn Decode> {
             Box::new(Notes {
                 seen: self.0.clone(),
@@ -817,6 +902,7 @@ pub(crate) mod tests {
         pub tap: Tap,
         seen: Seen,
         refuse: Arc<AtomicBool>,
+        reads: Arc<Mutex<Codecs>>,
         changes: Arc<AtomicUsize>,
         now: Instant,
     }
@@ -827,10 +913,11 @@ pub(crate) mod tests {
             let tap = net.tap();
             let media = MediaShared::new(Arc::new(net));
             let (seen, refuse, changes) = (Seen::default(), Arc::default(), Arc::default());
+            let reads = Arc::new(Mutex::new(Codecs::AV1));
             media.video.reset();
             let told: Arc<AtomicUsize> = Arc::clone(&changes);
             media.video.wire(
-                Arc::new(Factory(seen.clone(), Arc::clone(&refuse))),
+                Arc::new(Factory(seen.clone(), Arc::clone(&refuse), reads.clone())),
                 Box::new(move || {
                     told.fetch_add(1, Ordering::Relaxed);
                 }),
@@ -842,6 +929,7 @@ pub(crate) mod tests {
                 tap,
                 seen,
                 refuse,
+                reads,
                 changes,
                 now: Instant::now(),
             }
@@ -852,7 +940,8 @@ pub(crate) mod tests {
         }
 
         fn frame(&self, s: Source, key: bool, len: usize) {
-            self.video().send(s, key, 0, vec![1; len].into());
+            self.video()
+                .send(s, (Codec::Av1, key), 0, vec![1; len].into());
         }
 
         /// One tick, `ms` later: the packets that left.
@@ -900,6 +989,90 @@ pub(crate) mod tests {
 
     const CAMERA: Source = Source::Camera;
     const SCREEN: Source = Source::Screen;
+
+    fn set(all: &[Codec]) -> Codecs {
+        all.iter().copied().collect()
+    }
+
+    #[test]
+    fn members_agree_on_what_all_of_them_read() {
+        let (mut a, mut b) = pair();
+        let all = set(&Codec::ALL);
+        *b.reads.lock() = all;
+        assert!(b.tick(50).is_empty(), "nobody shows anything");
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + 800_000);
+        b.get(&a.tick(5));
+        assert_eq!(a.video().read_by_all(), Codecs::AV1, "not known yet");
+        a.video().camera.key_wanted.store(false, Ordering::Relaxed);
+        let said = b.tick(5);
+        assert_eq!(kinds(&said), [MediaKind::Control], "at once");
+        a.get(&said);
+        assert_eq!(a.video().read_by_all(), all);
+        let key = |a: &Member| (a.video().camera.key_wanted).swap(false, Ordering::Relaxed);
+        assert!(key(&a), "in the new codec");
+        // when it changes, and now and then
+        b.get(&a.tick(1000));
+        assert!(b.tick(1000).is_empty());
+        *b.reads.lock() = set(&[Codec::Av1, Codec::H264]);
+        a.get(&b.tick(5));
+        assert_eq!(a.video().read_by_all(), set(&[Codec::Av1, Codec::H264]));
+        assert!(key(&a));
+        let before = b.now - READ_EVERY + Duration::from_millis(10);
+        b.video().we_read.lock().1.at = Some(before);
+        assert!(b.tick(9).is_empty());
+        let again = b.tick(1);
+        assert_eq!(kinds(&again), [MediaKind::Control]);
+        a.get(&again);
+        assert!(!key(&a), "it is the same");
+        // a third one, who reads nothing, then something else
+        let third = |c| {
+            let body = Control::Decodes(c).write();
+            a.video().on_packet([3; 32], MediaKind::Control, body);
+            a.video().read_by_all()
+        };
+        assert_eq!(third(Codecs::default()), set(&[Codec::Av1, Codec::H264]));
+        assert_eq!(third(set(&[Codec::Hevc, Codec::H264])), set(&[Codec::H264]));
+        assert!(key(&a));
+        a.video().remove(&[3; 32]);
+        assert_eq!(a.video().read_by_all(), set(&[Codec::Av1, Codec::H264]));
+        assert!(key(&a));
+        // b has gone without a word
+        a.now = Instant::now();
+        a.tick(15_000);
+        assert_eq!(a.video().read_by_all(), set(&[Codec::Av1, Codec::H264]));
+        a.tick(1100);
+        assert_eq!(a.video().read_by_all(), Codecs::AV1);
+        a.video().reset();
+        assert_eq!(a.video().read_by_all(), Codecs::AV1);
+    }
+
+    #[test]
+    fn a_frame_nobody_here_reads_is_answered() {
+        let (mut a, mut b) = pair();
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + 800_000);
+        b.get(&a.tick(5));
+        a.get(&b.tick(5));
+        let send = |a: &mut Member, codec| {
+            a.video().send(CAMERA, (codec, true), 0, vec![1; 9].into());
+            videos(&a.tick(50))
+        };
+        b.get(&send(&mut a, Codec::Hevc));
+        assert!(b.seen().is_empty());
+        assert!(!has_decodes(&mut b, &a, 100), "it was said just now");
+        assert!(has_decodes(&mut b, &a, 100));
+        b.get(&send(&mut a, Codec::Av1));
+        assert_eq!(b.seen(), [(CAMERA, 1, 9)]);
+    }
+
+    /// Whether `b` tells `a` what it reads.
+    fn has_decodes(b: &mut Member, a: &Member, ms: u64) -> bool {
+        let said = b.tick(ms);
+        a.video().incoming.lock().reads.clear();
+        a.get(&said);
+        !a.video().incoming.lock().reads.is_empty()
+    }
 
     #[test]
     fn a_burst_is_bounded_and_nothing_leaves_without_a_rate() {
@@ -1112,6 +1285,7 @@ pub(crate) mod tests {
         b.tick(5);
         a.frame(CAMERA, true, 100);
         b.get(&a.tick(5));
+        b.tick(1); // what it reads
         a.frame(CAMERA, false, 2700);
         let lost = videos(&a.tick(5));
         assert_eq!(lost.len(), 3);
@@ -1146,6 +1320,7 @@ pub(crate) mod tests {
         a.video().set_budget(MAX_WIRE + MAX_VIDEO);
         a.frame(CAMERA, true, 100);
         b.get(&a.tick(5));
+        b.tick(1); // what it reads
         a.frame(CAMERA, false, 100);
         a.tick(5); // lost
         a.frame(CAMERA, false, 100);
@@ -1170,6 +1345,7 @@ pub(crate) mod tests {
         assert!(!wanted(&a));
         a.frame(CAMERA, true, 100);
         b.get(&a.tick(5));
+        b.tick(1); // what it reads
         // the decoder fails: from there on, only a key frame will do
         b.refuse.store(true, Ordering::Relaxed);
         a.frame(CAMERA, false, 100);
@@ -1305,6 +1481,10 @@ pub(crate) mod tests {
 
     #[cfg(native_video)]
     impl DecoderFactory for Keys {
+        fn reads(&self) -> Codecs {
+            Codecs::AV1
+        }
+
         fn open(&self, _: IdentityKey, _: Source) -> Box<dyn Decode> {
             Box::new(Keys(self.0.clone()))
         }

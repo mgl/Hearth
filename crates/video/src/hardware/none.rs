@@ -1,11 +1,12 @@
-//! Systems whose cards do not encode AV1.
+//! Systems whose cards are not used.
 
-use super::Open;
+use super::{Open, OpenDecoder};
+use crate::Codec;
 
-pub fn encoders() -> Vec<(String, Open)> {
+pub fn encoders(_: Codec) -> Vec<(String, Open)> {
     Vec::new()
 }
 
-pub fn decoders() -> Vec<(String, super::OpenDecoder)> {
+pub fn decoders(_: Codec) -> Vec<(String, OpenDecoder)> {
     Vec::new()
 }

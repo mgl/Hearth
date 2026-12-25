@@ -60,6 +60,10 @@ impl DecoderFactory for Decoders {
     fn open(&self, _of: IdentityKey, _source: Source) -> Box<dyn Decode> {
         Box::new(Dropped)
     }
+
+    fn reads(&self) -> Codecs {
+        Codecs::default()
+    }
 }
 
 struct Dropped;

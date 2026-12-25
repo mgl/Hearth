@@ -1,12 +1,14 @@
-//! AV1 on the graphics card: NVENC and VA-API on Linux to encode, Media
-//! Foundation on Windows to encode and to decode, VideoToolbox on macOS to
-//! decode. No Mac encodes AV1.
+//! Video on the graphics card: NVENC and VA-API on Linux to encode AV1, Media
+//! Foundation on Windows and VideoToolbox on macOS to encode and to decode.
 //!
 //! There are many drivers, and some make frames that nobody can read. So the
 //! first video starts on the processor while a thread of its own makes the
-//! card encode a few pictures, and looks at them with our decoder. The card is
-//! used only if they are right, and no more after its first error. It decodes
-//! under the same terms (see [`Player`]).
+//! card encode a few pictures, and looks at them once decoded. The card is used
+//! only if they are right, and no more after its first error. It decodes under
+//! the same terms (see [`Player`]).
+//!
+//! We have a decoder of our own for AV1 only: the frames of the other codecs
+//! are looked at with the card's, itself tried on a video made elsewhere.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -24,15 +26,18 @@ use macos as platform;
 mod none;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 use none as platform;
+mod bits;
 mod decode;
+#[cfg_attr(not(any(windows, target_os = "macos", test)), allow(dead_code))]
+mod nal;
 mod obu;
 
+pub use bits::Sequence;
 pub use decode::{DecodeWith, OpenDecoder, Player, check_decoder, decoders};
-pub use obu::{Sequence, start};
 
-use crate::Source;
-use crate::codec::{Config, Decoder};
+use crate::codec::Config;
 use crate::picture::{I420, Planes};
+use crate::{Codec, Codecs, Source};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Pixels per second from which the card is worth it: 720p at 30 pictures per
@@ -50,18 +55,27 @@ pub trait Backend {
 /// Opens an encoder.
 pub type Open = Arc<dyn Fn(Config) -> Result<Encoder, String> + Send + Sync>;
 
+/// What makes the driver's frames ready for others.
+enum Stream {
+    Av1(obu::Stream),
+    Other(nal::Stream),
+}
+
 pub struct Encoder {
     backend: Box<dyn Backend>,
-    stream: obu::Stream,
+    stream: Stream,
     size: (u32, u32),
     bps: u32,
 }
 
 impl Encoder {
-    pub fn new(backend: impl Backend + 'static, c: Config) -> Self {
+    pub fn new(backend: impl Backend + 'static, codec: Codec, c: Config) -> Self {
         Self {
             backend: Box::new(backend),
-            stream: obu::Stream::default(),
+            stream: match codec {
+                Codec::Av1 => Stream::Av1(obu::Stream::default()),
+                other => Stream::Other(nal::Stream::new(other)),
+            },
             size: (c.width, c.height),
             bps: c.bps,
         }
@@ -84,7 +98,10 @@ impl Encoder {
         let (w, h) = (p.width as usize, p.height as usize);
         assert!(p.y.len() >= w * h && p.u.len() >= w * h / 4 && p.v.len() >= w * h / 4);
         let data = self.backend.encode(p, key)?;
-        self.stream.frame(&data)
+        match &mut self.stream {
+            Stream::Av1(s) => s.frame(&data),
+            Stream::Other(s) => s.frame(&data),
+        }
     }
 }
 
@@ -97,7 +114,8 @@ enum State<T> {
     Useless,
 }
 
-/// This machine's graphics card, for one of its uses: what opens it.
+/// This machine's graphics card, for one of its uses and one codec: what opens
+/// it.
 pub struct Card<T: 'static> {
     state: Mutex<State<T>>,
     trial: Trial<T>,
@@ -106,21 +124,51 @@ pub struct Card<T: 'static> {
 /// What there is to try, and how.
 struct Trial<T> {
     does: &'static str,
-    all: fn() -> Vec<(String, T)>,
-    check: fn(&T) -> Result<(), String>,
+    codec: Codec,
+    all: fn(Codec) -> Vec<(String, T)>,
+    check: fn(Codec, &T) -> Result<(), String>,
 }
 
-pub static ENCODES: Card<Open> = Card::new(Trial {
-    does: "encodes",
-    all: encoders,
-    check: |open| check(&**open),
-});
+static ENCODES: [Card<Open>; 3] = {
+    const fn card(codec: Codec) -> Card<Open> {
+        Card::new(Trial {
+            does: "encodes",
+            codec,
+            all: encoders,
+            check: |codec, open| check(codec, &**open),
+        })
+    }
+    [card(Codec::Av1), card(Codec::Hevc), card(Codec::H264)]
+};
 
-pub static DECODES: Card<OpenDecoder> = Card::new(Trial {
-    does: "decodes",
-    all: decoders,
-    check: check_decoder,
-});
+static DECODES: [Card<OpenDecoder>; 3] = {
+    const fn card(codec: Codec) -> Card<OpenDecoder> {
+        Card::new(Trial {
+            does: "decodes",
+            codec,
+            all: decoders,
+            check: check_decoder,
+        })
+    }
+    [card(Codec::Av1), card(Codec::Hevc), card(Codec::H264)]
+};
+
+/// The card, to encode this.
+pub fn encodes(codec: Codec) -> &'static Card<Open> {
+    &ENCODES[codec as usize]
+}
+
+/// The card, to decode this.
+pub fn decodes(codec: Codec) -> &'static Card<OpenDecoder> {
+    &DECODES[codec as usize]
+}
+
+/// The codecs this machine reads: our own decoder's, and the card's if it may
+/// be used. Like [`Card::works`], it never waits.
+pub fn reads(card: bool) -> Codecs {
+    let read = |c: &Codec| *c == Codec::Av1 || card && decodes(*c).works();
+    Codec::ALL.into_iter().filter(read).collect()
+}
 
 impl<T: Clone + Send> Card<T> {
     const fn new(trial: Trial<T>) -> Self {
@@ -142,7 +190,7 @@ impl<T: Clone + Send> Card<T> {
             *state = State::Trying;
             let tried = std::thread::Builder::new()
                 .name("hearth-card".into())
-                .spawn(|| self.try_all((self.trial.all)()));
+                .spawn(|| self.try_all((self.trial.all)(self.trial.codec)));
             if tried.is_err() {
                 *state = State::Useless;
             }
@@ -152,14 +200,17 @@ impl<T: Clone + Send> Card<T> {
 
     /// Keeps the first that works.
     fn try_all(&self, all: Vec<(String, T)>) {
+        let Trial {
+            does, codec, check, ..
+        } = self.trial;
         for (name, open) in all {
-            match (self.trial.check)(&open) {
+            match check(codec, &open) {
                 Ok(()) => {
-                    tracing::info!("video: {name} {}", self.trial.does);
+                    tracing::info!("video: {name} {does} {codec}");
                     *self.state() = State::Works(open);
                     return;
                 }
-                Err(e) => tracing::info!("video: not used: {name}: {e}"),
+                Err(e) => tracing::info!("video: {name} not used for {codec}: {e}"),
             }
         }
         *self.state() = State::Useless;
@@ -180,7 +231,11 @@ impl<T: Clone + Send> Card<T> {
 
     /// It failed: not used any more.
     pub fn give_up(&self, why: &str) {
-        tracing::warn!("video: back to the processor: {why}");
+        tracing::warn!(
+            "video: the card {} no more {}: {why}",
+            self.trial.does,
+            self.trial.codec
+        );
         *self.state() = State::Useless;
     }
 }
@@ -198,7 +253,7 @@ pub fn worth_it(c: &Config) -> bool {
     c.width * c.height * c.fps >= WORTH_IT
 }
 
-const CHECKED: Config = Config {
+pub const CHECKED: Config = Config {
     source: Source::Camera,
     width: 1280,
     height: 720,
@@ -206,26 +261,42 @@ const CHECKED: Config = Config {
     bps: 1_500_000,
 };
 /// A key frame is asked for here.
-const KEY_AT: u32 = 6;
-const FRAMES: u32 = 10;
+pub const KEY_AT: u32 = 6;
+pub const FRAMES: u32 = 10;
 /// Least likeness of a picture to what was encoded, in dB: a right one has 35
 /// and more, one with a wrong band or wrong colors 25 at most.
 const LIKE: f64 = 28.0;
 
 /// The encoders of this machine's cards, by name, the best first.
-pub fn encoders() -> Vec<(String, Open)> {
-    platform::encoders()
+pub fn encoders(codec: Codec) -> Vec<(String, Open)> {
+    platform::encoders(codec)
 }
 
-/// Whether each picture makes a frame at once, which our decoder reads as
-/// that picture; also from the second key frame on, as those who come late do.
-pub fn check(open: &dyn Fn(Config) -> Result<Encoder, String>) -> Result<(), String> {
+/// Whether each picture makes a frame at once, which reads as that picture;
+/// also from the second key frame on, as those who come late do.
+pub fn check(codec: Codec, open: &dyn Fn(Config) -> Result<Encoder, String>) -> Result<(), String> {
+    let reads = match codec {
+        Codec::Av1 => None,
+        other => {
+            let right = |(_, open): &(_, OpenDecoder)| check_decoder(other, open).is_ok();
+            let found = decoders(other).into_iter().find(right);
+            Some(found.ok_or("nothing here to look at its frames with")?.1)
+        }
+    };
+    check_with(codec, open, reads.as_ref())
+}
+
+fn check_with(
+    codec: Codec,
+    open: &dyn Fn(Config) -> Result<Encoder, String>,
+    reads: Option<&OpenDecoder>,
+) -> Result<(), String> {
     let mut encoder = open(CHECKED)?;
-    let (mut all, mut late) = (Decoder::new()?, None);
+    let (mut all, mut late) = (Player::default(), None);
     for n in 0..FRAMES {
         if n == KEY_AT {
             encoder.set_rate(CHECKED.bps / 2)?;
-            late = Some(Decoder::new()?);
+            late = Some(Player::default());
         }
         let picture = scene(n);
         let (frame, key) = encoder.encode(&picture, n == KEY_AT)?;
@@ -234,7 +305,7 @@ pub fn check(open: &dyn Fn(Config) -> Result<Encoder, String>) -> Result<(), Str
         }
         for d in [Some(&mut all), late.as_mut()].into_iter().flatten() {
             let mut seen = Vec::new();
-            d.decode(&frame, |p| seen.push(likeness(&picture, p)))?;
+            d.decode(codec, &frame, reads, |p| seen.push(likeness(&picture, p)))?;
             match seen[..] {
                 [db] if db >= LIKE => {}
                 _ => return Err(format!("frame {n}: looks like {seen:.0?} dB")),
@@ -244,8 +315,8 @@ pub fn check(open: &dyn Fn(Config) -> Result<Encoder, String>) -> Result<(), Str
     Ok(())
 }
 
-/// Bars and a gradient, which move, in all colors.
-fn scene(n: u32) -> I420 {
+/// What cards are tried with: bars and a gradient, which move, in all colors.
+pub fn scene(n: u32) -> I420 {
     let (w, h) = (CHECKED.width, CHECKED.height);
     let plane = |w: u32, h: u32, f: &dyn Fn(u32, u32) -> u32| -> Vec<u8> {
         let rows = (0..h).flat_map(|y| (0..w).map(move |x| (x, y)));
@@ -348,6 +419,7 @@ mod tests {
                     flaw,
                     n: 0,
                 },
+                Codec::Av1,
                 c,
             ))
         })
@@ -382,7 +454,7 @@ mod tests {
 
     #[test]
     fn a_card_is_used_only_if_its_frames_are_right() {
-        assert_eq!(check(&*fake(Flaw::None)), Ok(()));
+        assert_eq!(check(Codec::Av1, &*fake(Flaw::None)), Ok(()));
         for (flaw, why) in [
             (Flaw::NoKeyFrame, "frame 6: key frame: false"),
             (Flaw::TooManyKeyFrames, "frame 1: key frame: true"),
@@ -391,7 +463,7 @@ mod tests {
             (Flaw::FailsLater, "lost"),
             (Flaw::NoOtherRate, "refused"),
         ] {
-            let e = check(&*fake(flaw)).unwrap_err();
+            let e = check(Codec::Av1, &*fake(flaw)).unwrap_err();
             assert!(e.starts_with(why), "{e}");
         }
     }
@@ -399,8 +471,9 @@ mod tests {
     fn trying() -> Card<Open> {
         let card = Card::new(Trial {
             does: "encodes",
-            all: Vec::new,
-            check: |open: &Open| check(&**open),
+            codec: Codec::Av1,
+            all: |_| Vec::new(),
+            check: |codec, open: &Open| check(codec, &**open),
         });
         *card.state() = State::Trying;
         card
@@ -439,8 +512,9 @@ mod tests {
     fn a_card_is_ready_once_it_was_tried() {
         static CARD: Card<Open> = Card::new(Trial {
             does: "encodes",
-            all: || vec![(String::new(), fake(Flaw::None))],
-            check: |_| Ok(()),
+            codec: Codec::Av1,
+            all: |_| vec![(String::new(), fake(Flaw::None))],
+            check: |_, _| Ok(()),
         });
         assert!(CARD.ready().is_none(), "not known yet");
         for _ in 0..600 {
@@ -457,19 +531,27 @@ mod tests {
     /// With a card or without, as on CI.
     #[test]
     fn this_machines_card_is_tried_without_waiting() {
-        assert!(!ENCODES.works() && !DECODES.works(), "not known yet");
-        let trying = || {
-            matches!(*ENCODES.state(), State::Trying) || matches!(*DECODES.state(), State::Trying)
-        };
-        for _ in 0..600 {
-            if !trying() {
-                break;
+        assert_eq!(reads(true), Codecs::AV1, "nothing else is known yet");
+        for codec in Codec::ALL {
+            let (encodes, decodes) = (encodes(codec), decodes(codec));
+            assert!(!encodes.works() && !decodes.works(), "not known yet");
+            let trying = || {
+                matches!(*encodes.state(), State::Trying)
+                    || matches!(*decodes.state(), State::Trying)
+            };
+            for _ in 0..600 {
+                if !trying() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(!trying());
+            assert_eq!(encodes.works(), encodes.open(CHECKED).is_ok());
+            assert_eq!(decodes.works(), decodes.opener().is_some());
+            let read = codec == Codec::Av1 || decodes.works();
+            assert_eq!(reads(true).has(codec), read);
         }
-        assert!(!trying());
-        assert_eq!(ENCODES.works(), ENCODES.open(CHECKED).is_ok());
-        assert_eq!(DECODES.works(), DECODES.opener().is_some());
+        assert_eq!(reads(false), Codecs::AV1);
     }
 
     #[test]
@@ -489,7 +571,7 @@ mod tests {
             bps: 1000,
             ..CHECKED
         };
-        let mut e = Encoder::new(Rates(set.clone()), c);
+        let mut e = Encoder::new(Rates(set.clone()), Codec::Av1, c);
         for bps in [1000, 1049, 951, 1050, 1000, 990, 500] {
             e.set_rate(bps).unwrap();
         }

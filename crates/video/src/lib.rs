@@ -7,14 +7,16 @@
 //! - [`picture`]: pixels, their conversions and sizes;
 //! - [`ladder`]: the size and rate a video is encoded at, from its bit rate;
 //! - [`timing`]: when a video needs its next frame;
-//! - `codec`: AV1;
-//! - `hardware`: AV1 made by the graphics card;
+//! - [`codecs`]: which codec a video takes;
+//! - `codec`: AV1 on the processor;
+//! - `hardware`: the codecs of the graphics card;
 //! - `capture`: cameras and screens.
 
 #[cfg(all(feature = "capture", not(target_arch = "wasm32")))]
 pub mod capture;
 #[cfg(all(feature = "codec", not(target_arch = "wasm32")))]
 pub mod codec;
+pub mod codecs;
 #[cfg(all(feature = "hardware", not(target_arch = "wasm32")))]
 pub mod hardware;
 pub mod ladder;
@@ -23,4 +25,5 @@ pub mod picture;
 pub mod receive;
 pub mod timing;
 
+pub use codecs::{Codec, Codecs};
 pub use packet::Source;

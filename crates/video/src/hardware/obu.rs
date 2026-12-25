@@ -1,9 +1,11 @@
-//! What the drivers' frames lack for ours: AV1 leaves to the application what
+//! AV1. What the drivers' frames lack for ours: it leaves to the application what
 //! the colors are, and some drivers write the sequence header once. And what
 //! has to be known of a video before a driver decodes it.
 //!
 //! Section numbers are those of the AV1 specification.
 
+use super::bits::{Reader, Sequence};
+use crate::Codec;
 use crate::picture::Colors;
 
 const SEQUENCE_HEADER: u8 = 1;
@@ -102,37 +104,6 @@ fn is_key(body: &[u8]) -> Option<bool> {
     Some(existing == 0 && kind == 0)
 }
 
-struct Reader<'a> {
-    data: &'a [u8],
-    at: usize,
-}
-
-impl Reader<'_> {
-    fn bit(&mut self) -> Option<bool> {
-        let byte = self.data.get(self.at / 8)?;
-        let bit = byte >> (7 - self.at % 8) & 1;
-        self.at += 1;
-        Some(bit == 1)
-    }
-
-    fn bits(&mut self, n: u32) -> Option<u32> {
-        (0..n).try_fold(0, |v, _| Some(v * 2 + self.bit()? as u32))
-    }
-}
-
-/// What a sequence header says of its video.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Sequence {
-    pub width: u32,
-    pub height: u32,
-    pub colors: Colors,
-    /// What it needs of a decoder, as `seq_level_idx` and `seq_tier` say it.
-    pub level: u8,
-    pub tier: bool,
-    /// The whole header.
-    pub header: Vec<u8>,
-}
-
 /// Of a key frame that comes with its sequence header, from which a decoder
 /// can start; `None` for the others, and for what is not 8 bit 4:2:0.
 pub fn start(frame: &[u8]) -> Option<Sequence> {
@@ -168,6 +139,7 @@ fn sequence(body: &[u8]) -> Option<Sequence> {
     }
     let full = r.bit()?;
     Some(Sequence {
+        codec: Codec::Av1,
         width,
         height,
         colors: Colors { bt601, full },
@@ -436,6 +408,7 @@ mod tests {
         let begin = unit_header(TEMPORAL_DELIMITER, 0);
         for h in [&plain, &header(&told)] {
             let expected = Sequence {
+                codec: Codec::Av1,
                 width: 1280,
                 height: 720,
                 colors: Colors::OURS,

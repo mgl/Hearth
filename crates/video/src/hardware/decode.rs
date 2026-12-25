@@ -1,7 +1,8 @@
 //! The videos of others, decoded by the graphics card.
 
-use super::obu::{self, Sequence};
-use super::{CHECKED, FRAMES, KEY_AT, likeness, platform, scene};
+use super::bits::Sequence;
+use super::{CHECKED, FRAMES, KEY_AT, LIKE, likeness, nal, obu, platform, scene};
+use crate::Codec;
 use crate::codec::{Decoder, Encoder, MAX_PIXELS};
 use crate::picture::{I420, Planes};
 use std::sync::Arc;
@@ -20,14 +21,57 @@ pub trait DecodeWith {
 pub type OpenDecoder = Arc<dyn Fn(&Sequence) -> Result<Box<dyn DecodeWith>, String> + Send + Sync>;
 
 /// The decoders of this machine's cards, by name, the best first.
-pub fn decoders() -> Vec<(String, OpenDecoder)> {
-    platform::decoders()
+pub fn decoders(codec: Codec) -> Vec<(String, OpenDecoder)> {
+    platform::decoders(codec)
 }
 
-/// Whether the card makes the pictures that our decoder makes, each at once,
-/// from the first key frame and from another. The very same: AV1 leaves
-/// decoders no freedom.
-pub fn check_decoder(open: &OpenDecoder) -> Result<(), String> {
+/// [`scene`]s encoded by x264 and x265, each frame after a delimiter: see the
+/// example `scene`.
+const HEVC: &[u8] = include_bytes!("scene.h265");
+const H264: &[u8] = include_bytes!("scene.h264");
+
+/// What a key frame says of its video, if a decoder can start from it.
+fn start(codec: Codec, frame: &[u8]) -> Option<Sequence> {
+    match codec {
+        Codec::Av1 => obu::start(frame),
+        other => nal::start(other, frame),
+    }
+}
+
+/// Whether the card makes the right pictures, each at once, from the first key
+/// frame and from another.
+pub fn check_decoder(codec: Codec, open: &OpenDecoder) -> Result<(), String> {
+    match codec {
+        Codec::Av1 => check_av1(open),
+        Codec::Hevc => check_scene(codec, HEVC, open),
+        Codec::H264 => check_scene(codec, H264, open),
+    }
+}
+
+/// The pictures look like what was encoded.
+fn check_scene(codec: Codec, video: &[u8], open: &OpenDecoder) -> Result<(), String> {
+    let (mut all, mut late) = (None, None);
+    let mut made = I420::default();
+    for (n, frame) in (0..).zip(nal::frames(codec, video)) {
+        for (from, d) in [(0, &mut all), (KEY_AT, &mut late)] {
+            if n == from {
+                let start = start(codec, &frame).ok_or("the sample starts with no key frame")?;
+                *d = Some(open(&start)?);
+            }
+        }
+        for d in [&mut all, &mut late].into_iter().flatten() {
+            d.decode(&frame, &mut made)?;
+            let db = likeness(&scene(n), made.planes());
+            if db < LIKE {
+                return Err(format!("frame {n}: looks like {db:.0} dB"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The pictures are those that our decoder makes, to the bit.
+fn check_av1(open: &OpenDecoder) -> Result<(), String> {
     let mut encoder = Encoder::new(CHECKED)?;
     let mut ours = Decoder::new()?;
     let (mut all, mut late) = (None, None);
@@ -99,8 +143,9 @@ pub fn from_nv12(
     Ok(())
 }
 
-/// Decodes one video: on the card if it is large enough and the card works,
-/// otherwise with our own decoder, as when the card fails on it.
+/// Decodes one video. AV1: on the card if it is large enough and the card
+/// works, otherwise with our own decoder, as when the card fails on it. The
+/// others: on the card only.
 #[derive(Default)]
 pub struct Player {
     card: Option<(Box<dyn DecodeWith>, Sequence)>,
@@ -117,11 +162,12 @@ impl Player {
     /// once, which is an error between key frames.
     pub fn decode(
         &mut self,
+        codec: Codec,
         frame: &[u8],
         card: Option<&OpenDecoder>,
         mut show: impl FnMut(Planes),
     ) -> Result<(), String> {
-        let start = obu::start(frame);
+        let start = start(codec, frame);
         if let Some(s) = &start {
             self.start(s, card.filter(|_| !self.failed));
         } else if self.card.is_some() && card.is_none() {
@@ -139,13 +185,16 @@ impl Player {
                 }
                 made => {
                     let why = made.err().unwrap_or("another size".into());
-                    tracing::warn!("video: decoded by the processor from now on: {why}");
+                    tracing::warn!("video: this one is no more decoded by the card: {why}");
                     (self.card, self.failed) = (None, true);
                     if start.is_none() {
                         return Err(why);
                     }
                 }
             }
+        }
+        if codec != Codec::Av1 {
+            return Err(format!("no card to decode {codec}"));
         }
         let ours = match &mut self.ours {
             Some(d) => d,
@@ -154,9 +203,15 @@ impl Player {
         ours.decode(frame, show)
     }
 
+    /// Whether the card failed on this video.
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
     fn start(&mut self, s: &Sequence, card: Option<&OpenDecoder>) {
         let pixels = u64::from(s.width) * u64::from(s.height);
-        let sizes = u64::from(WORTH_IT)..=u64::from(MAX_PIXELS);
+        let least = if s.codec == Codec::Av1 { WORTH_IT } else { 1 };
+        let sizes = u64::from(least)..=u64::from(MAX_PIXELS);
         let even = s.width.is_multiple_of(2) && s.height.is_multiple_of(2);
         let Some(open) = card.filter(|_| even && sizes.contains(&pixels)) else {
             self.card = None;
@@ -247,14 +302,14 @@ mod tests {
 
     #[test]
     fn a_card_is_used_only_if_its_pictures_are_ours() {
-        assert_eq!(check_decoder(&fake(Flaw::None).0), Ok(()));
+        assert_eq!(check_decoder(Codec::Av1, &fake(Flaw::None).0), Ok(()));
         for (flaw, why) in [
             (Flaw::Wrong, "frame 0: like ours by"),
             (Flaw::Late, "later"),
             (Flaw::OnlyFirst, "no room"),
             (Flaw::FailsAt(8), "lost"),
         ] {
-            let e = check_decoder(&fake(flaw).0).unwrap_err();
+            let e = check_decoder(Codec::Av1, &fake(flaw).0).unwrap_err();
             assert!(e.starts_with(why), "{e}");
         }
     }
@@ -287,7 +342,7 @@ mod tests {
     /// The sizes shown for a frame, or none after an error.
     fn seen(p: &mut Player, frame: &[u8], card: Option<&OpenDecoder>) -> Vec<(u32, u32)> {
         let mut sizes = Vec::new();
-        let r = p.decode(frame, card, |p| {
+        let r = p.decode(Codec::Av1, frame, card, |p| {
             assert!(p.y[0].abs_diff(90) < 4 && p.v[0].abs_diff(150) < 4);
             sizes.push((p.width, p.height));
         });
@@ -349,6 +404,80 @@ mod tests {
             p.start(&s, Some(&fake(Flaw::None).0));
             assert_eq!(p.card.is_some(), on_card, "{width}x{height}");
         }
+    }
+
+    /// A card that knows by heart what the samples show, or says it does.
+    fn knows(shift: u32) -> OpenDecoder {
+        struct Knows(u32);
+        impl DecodeWith for Knows {
+            fn decode(&mut self, frame: &[u8], to: &mut I420) -> Result<(), String> {
+                if frame.len() < 9 {
+                    return Err("lost".into());
+                }
+                *to = scene(self.0);
+                self.0 += 1;
+                Ok(())
+            }
+        }
+        let opened = Mutex::new(0);
+        Arc::new(move |_| {
+            let mut opened = opened.lock().unwrap();
+            *opened += 1;
+            let from = if *opened == 1 { 0 } else { KEY_AT };
+            Ok(Box::new(Knows(from + shift)) as Box<dyn DecodeWith>)
+        })
+    }
+
+    #[test]
+    fn a_card_is_tried_with_a_video_made_elsewhere() {
+        for codec in [Codec::Hevc, Codec::H264] {
+            assert_eq!(check_decoder(codec, &knows(0)), Ok(()));
+            let e = check_decoder(codec, &knows(3)).unwrap_err();
+            assert!(e.starts_with("frame 0: looks like"), "{e}");
+            assert!(check_decoder(codec, &fake(Flaw::OnlyFirst).0).is_err());
+        }
+        for (codec, file) in [(Codec::Hevc, HEVC), (Codec::H264, H264)] {
+            let frames: Vec<_> = nal::frames(codec, file).collect();
+            assert_eq!(frames.len(), FRAMES as usize);
+            for (n, f) in (0..).zip(frames) {
+                let size = start(codec, &f).map(|s| (s.width, s.height, s.colors));
+                let expected = (1280, 720, crate::picture::Colors::OURS);
+                assert_eq!(size, (n == 0 || n == KEY_AT).then_some(expected));
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_card_decodes_the_other_codecs() {
+        let frames: Vec<_> = nal::frames(Codec::H264, H264).collect();
+        let mut p = Player::default();
+        let decode = |p: &mut Player, frame: &[u8], card: Option<&OpenDecoder>| {
+            let mut shown = 0;
+            p.decode(Codec::H264, frame, card, |_| shown += 1)?;
+            Ok::<_, String>(shown)
+        };
+        assert!(decode(&mut p, &frames[0], None).is_err() && !p.failed());
+        let card = knows(0);
+        assert!(decode(&mut p, &frames[1], Some(&card)).is_err() && !p.failed());
+        assert_eq!(decode(&mut p, &frames[0], Some(&card)), Ok(1));
+        assert_eq!(decode(&mut p, &frames[1], Some(&card)), Ok(1));
+        assert!(decode(&mut p, &[0, 0, 1], Some(&card)).is_err() && p.failed());
+        assert!(decode(&mut p, &frames[0], Some(&card)).is_err());
+        // AV1 goes on
+        let av1 = &video(960, 540, 1, &[])[0];
+        assert_eq!(seen(&mut p, av1, Some(&card)), [(960, 540)]);
+        // of any size
+        let mut p = Player::default();
+        let small = |codec| Sequence {
+            codec,
+            width: 320,
+            height: 180,
+            ..start(Codec::H264, &frames[0]).unwrap()
+        };
+        p.start(&small(Codec::Av1), Some(&card));
+        assert!(p.card.is_none());
+        p.start(&small(Codec::H264), Some(&card));
+        assert!(p.card.is_some());
     }
 
     #[test]

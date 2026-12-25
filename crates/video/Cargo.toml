@@ -10,9 +10,9 @@ description = "Video of calls: how frames travel in packets, AV1, and pictures. 
 ## AV1 (libaom to encode, rav1d to decode), built from source: needs nasm on
 ## x86-64.
 codec = ["dep:libaom-sys", "dep:rav1d"]
-## AV1 on the graphics card, checked with `codec`: NVENC and VA-API on Linux
+## Video on the graphics card, checked with `codec`: NVENC and VA-API on Linux
 ## (libclang reads their headers, and the drivers are looked for when needed),
-## Media Foundation on Windows.
+## Media Foundation on Windows, VideoToolbox on macOS.
 hardware = ["codec", "dep:hwcodec", "dep:tracing", "dep:windows", "dep:objc2-core-foundation", "dep:objc2-core-media", "dep:objc2-core-video", "dep:objc2-video-toolbox"]
 ## Cameras and screens: PipeWire and the desktop portal on Linux, Media
 ## Foundation and Windows Graphics Capture, AVFoundation and ScreenCaptureKit.
@@ -79,6 +79,10 @@ cpal = { version = "0.18", features = ["pipewire"] }
 
 [[example]]
 name = "card"
+required-features = ["hardware"]
+
+[[example]]
+name = "scene"
 required-features = ["hardware"]
 
 [[example]]

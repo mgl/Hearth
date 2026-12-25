@@ -12,16 +12,16 @@ use super::{Decode, DecoderFactory, Picture, Pictures, Shown, What};
 use crate::api::{AudioDevice, Event, ScreenView};
 use crate::engine::Internal;
 use crate::media::MediaShared;
-use encoding::{Encoded, Encoding};
+use encoding::{Encoded, Encoding, Terms};
 use hearth_proto::IdentityKey;
-use hearth_video::Source;
 use hearth_video::capture::{self, Slot, Taken};
 use hearth_video::codec::Config;
-use hearth_video::hardware::{DECODES, Player};
+use hearth_video::hardware::{self, Player, decodes};
 use hearth_video::ladder::{Ladder, largest};
 use hearth_video::picture::{I420, Order, Pixels, Scaler, fit, to_bgra};
 use hearth_video::receive::Frame;
 use hearth_video::timing::Timing;
+use hearth_video::{Codec, Codecs, Source};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -243,21 +243,24 @@ impl Job {
                 bps,
             };
             let key = video.take_key_wanted(self.source);
-            let allowed = video.card.load(Ordering::Relaxed);
-            let Encoded::Frame(frame) = encoding.encode(picture, config, allowed, key)? else {
+            let terms = Terms {
+                read: video.read_by_all(),
+                card: video.card.load(Ordering::Relaxed),
+            };
+            let Encoded::Frame(frame) = encoding.encode(picture, config, terms, key)? else {
                 // the processor goes on, with a key frame
                 fresh = true;
                 continue;
             };
-            let made = frame.as_ref().map(|(data, key)| (data.len(), *key));
+            let made = frame.as_ref().map(|(data, (_, key))| (data.len(), *key));
             timing.made(now, format.fps, fresh, made);
             fresh = ladder.encoded(now.elapsed());
             if fresh {
                 encoding.too_slow();
             }
-            if let Some((data, key)) = frame {
+            if let Some((data, what)) = frame {
                 let time = started.elapsed().as_millis() as u32;
-                self.unless_stopped(|| video.send(self.source, key, time, data.into()));
+                self.unless_stopped(|| video.send(self.source, what, time, data.into()));
             }
         }
     }
@@ -347,6 +350,10 @@ impl DecoderFactory for Decoders {
         }
         Box::new(Decoding { frames, broken })
     }
+
+    fn reads(&self) -> Codecs {
+        hardware::reads(self.1.load(Ordering::Relaxed))
+    }
 }
 
 struct Decoding {
@@ -418,9 +425,11 @@ fn decode(
         let waiting = queue.try_recv().ok();
         let show = worth_showing(waiting.is_some(), shown.elapsed());
         let start = Instant::now();
-        let card = card.load(Ordering::Relaxed).then(|| DECODES.ready());
+        let card = card
+            .load(Ordering::Relaxed)
+            .then(|| decodes(f.codec).ready());
         let card = card.flatten();
-        let decoded = player.decode(&f.data, card.as_ref(), |p| {
+        let decoded = player.decode(f.codec, &f.data, card.as_ref(), |p| {
             if show {
                 stats.shown += 1;
                 shown = Instant::now();
@@ -437,6 +446,10 @@ fn decode(
         if let Err(e) = decoded {
             tracing::debug!("{:?}: frame {}: {e}", of.1, f.number);
             broken.store(true, Ordering::Relaxed);
+            // nothing else reads these: the others have to know
+            if player.failed() && f.codec != Codec::Av1 {
+                decodes(f.codec).give_up(&e);
+            }
         }
         stats.decoded(of.1, start.elapsed());
         next = waiting.or_else(|| queue.recv().ok());
@@ -514,6 +527,7 @@ mod tests {
         };
         let mut take = |key| {
             d.frame(Frame {
+                codec: Codec::Av1,
                 key,
                 number: 0,
                 time_ms: 0,
@@ -570,6 +584,7 @@ mod tests {
             let data = data.clone();
             let (key, number, time_ms) = (false, 0, 0);
             (frames.send(Frame {
+                codec: Codec::Av1,
                 key,
                 number,
                 time_ms,
