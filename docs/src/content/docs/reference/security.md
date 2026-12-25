@@ -196,9 +196,9 @@ read anything.
   Argon2id (64 MiB, 3 passes) from a passphrase the app asks for at start,
   or, without one, under a random key stored beside the state. A
   passphrase can be set, changed or removed in the settings: the state is
-  sealed again under the new key, and the stored key is written before the
-  state it opens and deleted after a passphrase replaces it, so the state
-  always opens whenever the save stops.
+  sealed again under the new key. A stored key is written before the state it
+  opens, in a file of its own, and the one it replaces is deleted after, so
+  the state always opens whenever the save stops.
 - The messages of each conversation are in a file of their own, sealed under
   a random key that only the state holds. Whoever reads the disk without the
   key of the state sees how many conversations there are, their sizes and

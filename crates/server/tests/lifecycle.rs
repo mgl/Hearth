@@ -80,3 +80,36 @@ async fn a_relay_saves_what_changed_while_it_runs() {
     let _ = std::fs::remove_dir_all(&dir);
     saved.expect("only saved at the end");
 }
+
+/// The connections of a relay that crashed end as soon as another answers,
+/// not once they have been silent for 30 s.
+#[tokio::test]
+async fn a_relay_that_crashed_ends_its_connections_when_it_is_back() {
+    let dir = std::env::temp_dir().join(format!("hearth-lifecycle-crash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let first = runtime.spawn(hearth_server::start(config(&dir)));
+    let first = first.await.unwrap().unwrap();
+    let addr = first.addr;
+    let client = common::quic(addr).await.unwrap();
+    runtime.shutdown_background();
+    drop(first);
+    let again = loop {
+        let config = hearth_server::Config {
+            listen: addr,
+            ..config(&dir)
+        };
+        match hearth_server::start(config).await {
+            Ok(relay) => break relay,
+            // the port takes a moment to be free
+            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
+    };
+    let mut stream = client.open_uni().await.unwrap();
+    stream.write_all(&[0; 100]).await.unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(10), client.closed());
+    let ended = ended.await.expect("the connection still waits");
+    assert_eq!(ended, quinn::ConnectionError::Reset);
+    again.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

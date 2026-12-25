@@ -3582,6 +3582,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "postcard",
  "quinn",
+ "quinn-proto",
  "rcgen",
  "rustls",
  "serde",

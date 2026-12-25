@@ -1,5 +1,6 @@
 //! Profiles in files, for the desktop.
 
+use super::cut;
 use super::history::{History, PageId, Pages};
 use super::*;
 use crate::api::ConvId;
@@ -13,7 +14,7 @@ pub struct Storage {
     pub sealer: Sealer,
     /// The pages that go with the state on disk.
     pages: Pages,
-    /// The key file does not match the sealer yet: the next save fixes it.
+    /// The key files do not match the sealer yet: the next save fixes it.
     key_changed: bool,
     _lock: File,
 }
@@ -24,9 +25,23 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    cut::step()?;
     let mut f = o.open(path)?;
-    f.write_all(data)?;
+    let (start, end) = data.split_at(data.len() / 2);
+    f.write_all(start)?;
+    cut::step()?;
+    f.write_all(end)?;
     f.sync_all()
+}
+
+/// The same in place of the file there, if any: whatever stops it, `path` has
+/// the old content or the new one.
+fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    write_private(Path::new(&tmp), data)?;
+    cut::step()?;
+    std::fs::rename(tmp, path)
 }
 
 /// Makes the files just created in `dir`, or renamed there, survive a
@@ -39,9 +54,36 @@ pub(super) fn sync_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn hex(id: &[u8; 16]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn page_file(dir: &Path, id: &PageId) -> PathBuf {
-    let name: String = id.iter().map(|b| format!("{b:02x}")).collect();
-    dir.join("history").join(name)
+    dir.join("history").join(hex(id))
+}
+
+/// The random key of the state that has this salt. A new key has a file of
+/// its own, so that the state on disk keeps its key until another replaces
+/// it.
+fn key_file(dir: &Path, salt: &[u8; 16]) -> PathBuf {
+    dir.join(format!("state-{}.key", hex(salt)))
+}
+
+/// Remove the keys that `sealer`, which sealed the state on disk, does not
+/// use.
+fn remove_old_keys(dir: &Path, sealer: &Sealer) -> std::io::Result<()> {
+    let used = sealer.stored_key().map(|_| key_file(dir, sealer.salt()));
+    for f in std::fs::read_dir(dir)? {
+        let f = f?;
+        let name = f.file_name();
+        let name = name.to_string_lossy();
+        let key = name.starts_with("state-") && name.ends_with(".key");
+        if key && Some(f.path()) != used {
+            cut::step()?;
+            std::fs::remove_file(f.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// The messages of each conversation. A page that is gone or damaged
@@ -85,18 +127,17 @@ impl Storage {
         let path = dir.join("state.hearth");
         if path.exists() {
             let bytes = std::fs::read(&path)?;
-            let (sealer, mut pages, mut st) = Sealer::open(
-                &bytes,
-                passphrase,
-                std::fs::read(dir.join("state.key")).ok(),
-            )?;
+            let key = |salt: &_| std::fs::read(key_file(dir, salt)).ok();
+            let (sealer, mut pages, mut st) = Sealer::open(&bytes, passphrase, key)?;
             st.history = read_pages(dir, &mut pages)?;
+            // left by a save that did not finish
+            let key_changed = remove_old_keys(dir, &sealer).is_err();
             Ok((
                 Storage {
                     dir: dir.to_path_buf(),
                     sealer,
                     pages,
-                    key_changed: false,
+                    key_changed,
                     _lock: lock,
                 },
                 st,
@@ -141,9 +182,8 @@ impl Storage {
     }
 
     /// Save what changed since the last save. A new random key is written
-    /// before the state it opens, and a key a passphrase replaced is
-    /// removed after: whatever stops the save, the state on disk still
-    /// opens. A key that cannot be removed fails the save (the next one
+    /// before the state it opens, beside the last one, which is removed
+    /// after: whatever stops the save, the state on disk still opens. A key that cannot be removed fails the save (the next one
     /// tries again): left next to the state, it would open it without the
     /// passphrase.
     pub fn save(&mut self, st: &mut State) -> Result<()> {
@@ -157,13 +197,9 @@ impl Storage {
         // for good, before what the state replaced goes
         sync_dir(&self.dir)?;
         self.remove_pages(&changes.old);
-        if self.key_changed && self.sealer.has_passphrase() {
-            match std::fs::remove_file(self.dir.join("state.key")) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    bail!("could not remove the old state key: {e}")
-                }
-                _ => {}
-            }
+        if self.key_changed {
+            remove_old_keys(&self.dir, &self.sealer)
+                .context("could not remove the old state key")?;
         }
         self.key_changed = false;
         Ok(())
@@ -179,17 +215,16 @@ impl Storage {
         if self.key_changed
             && let Some(k) = self.sealer.stored_key()
         {
-            write_private(&self.dir.join("state.key"), k)?;
+            replace(&key_file(&self.dir, self.sealer.salt()), k)?;
+            sync_dir(&self.dir)?;
         }
-        let tmp = self.dir.join("state.hearth.tmp");
-        write_private(&tmp, state)?;
-        Ok(std::fs::rename(&tmp, self.dir.join("state.hearth"))?)
+        Ok(replace(&self.dir.join("state.hearth"), state)?)
     }
 
     /// One that cannot be removed now is at the next start.
     fn remove_pages<'a>(&self, ids: impl IntoIterator<Item = &'a PageId>) {
         for id in ids {
-            let _ = std::fs::remove_file(page_file(&self.dir, id));
+            let _ = cut::step().and_then(|()| std::fs::remove_file(page_file(&self.dir, id)));
         }
     }
 

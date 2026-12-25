@@ -57,6 +57,10 @@ use linking::{Joining, Linking};
 use notes::Notes;
 
 const MAX_BODY: usize = 8000;
+/// How often what changed is saved, unless something waits to be sent.
+const SAVE_EVERY: Duration = Duration::from_millis(150);
+/// How long after a save that failed, as when the disk is full.
+const SAVE_AGAIN: Duration = Duration::from_secs(5);
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
 /// Longest name of a person, in characters.
@@ -77,6 +81,8 @@ pub enum Internal {
     CopyTaken(Result<Vec<u8>, String>),
     /// The record of a person.
     Devices(IdentityKey, Option<Vec<u8>>),
+    /// The relay does not have our devices: tell it again.
+    DevicesNotKept,
     /// An asynchronous state write finished (browser storage).
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     Saved(Result<(), String>),
@@ -115,6 +121,34 @@ pub enum Internal {
     },
 }
 
+/// What must not leave before the state it comes from is saved. A crash would
+/// otherwise bring back a state from before: it would encrypt other messages
+/// with the keys of those already sent, which their recipients then take for
+/// copies, or miss the secrets of prekeys that others use.
+#[derive(Default)]
+struct Held {
+    /// Messages from the relay that the state holds.
+    acks: Vec<u64>,
+    /// Prekeys, for the signed-in session.
+    prekeys: Vec<ClientMsg>,
+    /// Requests of the outbox.
+    outbox: HashSet<u32>,
+}
+
+impl Held {
+    /// Whether there is more than acknowledgements, which nobody waits for.
+    fn to_send(&self) -> bool {
+        !self.prekeys.is_empty() || !self.outbox.is_empty()
+    }
+
+    /// Hold `earlier` too.
+    fn put_back(&mut self, earlier: Held) {
+        self.acks.splice(0..0, earlier.acks);
+        self.prekeys.splice(0..0, earlier.prekeys);
+        self.outbox.extend(earlier.outbox);
+    }
+}
+
 pub struct Engine {
     pub st: State,
     pub storage: Storage,
@@ -129,10 +163,15 @@ pub struct Engine {
     pub audio_enabled: bool,
     video: video::platform::Devices,
     dirty: bool,
-    /// An asynchronous save is in flight; `acks_after_save` waits for it.
-    saving: bool,
-    acks_after_save: Vec<u64>,
-    to_ack: Vec<u64>,
+    /// What to send once the present state is saved.
+    held: Held,
+    /// What to send once the asynchronous save in flight ends.
+    saving: Option<Held>,
+    /// When the last save started, and how long it took.
+    saved_at: Instant,
+    save_took: Duration,
+    /// The last save failed: the next one is then.
+    save_again: Option<Instant>,
     inflight: HashSet<IdentityKey>,
     call: Option<Call>,
     ringing: HashMap<CallId, (IdentityKey, Instant)>,
@@ -159,6 +198,8 @@ pub struct Engine {
     joined: bool,
     /// Our devices may have changed without a word: ask the relay.
     check_devices: bool,
+    /// The relay did not take our devices.
+    publish_again: bool,
     /// We do what another of our devices did: nobody is told.
     mirroring: bool,
     talk: Talk,
@@ -239,9 +280,11 @@ impl Engine {
             audio_enabled,
             video,
             dirty: false,
-            saving: false,
-            acks_after_save: Vec::new(),
-            to_ack: Vec::new(),
+            held: Held::default(),
+            saving: None,
+            saved_at: Instant::now(),
+            save_took: Duration::ZERO,
+            save_again: None,
             inflight: HashSet::new(),
             call: None,
             ringing: HashMap::new(),
@@ -261,6 +304,7 @@ impl Engine {
             joining: None,
             joined: false,
             check_devices: false,
+            publish_again: false,
             mirroring: false,
             talk: Talk::default(),
         }
@@ -290,7 +334,7 @@ impl Engine {
             self.files_dir.clone(),
             self.st.files.values().map(|f| f.blob).collect(),
         ));
-        let mut flush = rt::Interval::new(Duration::from_millis(150));
+        let mut flush = rt::Interval::new(SAVE_EVERY);
         let mut maint = rt::Interval::new(Duration::from_secs(15));
         self.tell_restored();
         let restored = loop {
@@ -322,14 +366,16 @@ impl Engine {
                 }
                 _ = maint.tick() => self.maintenance(now_millis()),
             }
+            self.flush_early();
         };
         self.leave_call();
         self.stop_linking();
         self.dirty = true;
         // final save, waiting for an asynchronous one if needed
         for _ in 0..3 {
+            self.save_again = None;
             self.flush();
-            if !self.saving {
+            if self.saving.is_none() {
                 break;
             }
             match rt::timeout(Duration::from_secs(3), internal_rx.recv()).await {
@@ -345,48 +391,70 @@ impl Engine {
         }
     }
 
+    /// What is sent does not wait for the next tick, as long as saves take
+    /// at most half of the time.
+    fn flush_early(&mut self) {
+        if self.held.to_send() && self.saved_at.elapsed() >= 2 * self.save_took {
+            self.flush();
+        }
+    }
+
+    /// Save what changed, then send what waited for it.
     fn flush(&mut self) {
-        if self.saving {
+        if self.saving.is_some() || self.save_again.is_some_and(|t| Instant::now() < t) {
             return;
         }
         if self.dirty {
+            self.saved_at = Instant::now();
             match self.storage.persist(&mut self.st, &self.internal_tx) {
-                Persist::Done(Ok(())) => self.dirty = false,
-                Persist::Done(Err(e)) => {
-                    self.error(format!("Could not save: {e:#}"));
-                    return; // do not ack what we could not persist
+                Persist::Done(Ok(())) => {
+                    self.dirty = false;
+                    self.save_took = self.saved_at.elapsed();
                 }
+                Persist::Done(Err(e)) => return self.not_saved(&format!("{e:#}")),
                 Persist::Pending => {
                     self.dirty = false;
-                    self.saving = true;
-                    self.acks_after_save = std::mem::take(&mut self.to_ack);
+                    self.saving = Some(std::mem::take(&mut self.held));
                     return;
                 }
             }
         }
-        // Ack only after the state that consumed the messages is on disk:
-        // a crash can never lose a message nor desynchronise a ratchet.
-        if !self.to_ack.is_empty()
-            && self.net.send(ClientMsg::Ack {
-                ids: self.to_ack.clone(),
-            })
-        {
-            self.to_ack.clear();
-        }
+        let held = std::mem::take(&mut self.held);
+        self.release(held);
     }
 
-    /// An asynchronous save ended: what it holds may be acknowledged, or is
-    /// to be saved again.
-    fn saved(&mut self, r: Result<(), String>) {
-        self.saving = false;
-        self.storage.save_ended(r.is_ok());
-        let mut acks = std::mem::take(&mut self.acks_after_save);
-        if let Err(e) = r {
-            self.error(format!("Could not save: {e}"));
-            self.dirty = true;
+    fn not_saved(&mut self, e: &str) {
+        self.dirty = true;
+        self.save_again = Some(Instant::now() + SAVE_AGAIN);
+        self.error(format!("Could not save: {e}"));
+    }
+
+    /// The state that `held` waited for is saved.
+    fn release(&mut self, held: Held) {
+        self.save_again = None;
+        let Held { acks, prekeys, .. } = held;
+        if !acks.is_empty() && !self.net.send(ClientMsg::Ack { ids: acks.clone() }) {
+            self.held.acks.splice(0..0, acks);
         }
-        acks.append(&mut self.to_ack);
-        self.to_ack = acks;
+        for m in prekeys {
+            // a connection that ended is told again by the next one
+            self.net.send(m);
+        }
+        self.send_outbox();
+    }
+
+    /// An asynchronous save ended.
+    fn saved(&mut self, r: Result<(), String>) {
+        self.storage.save_ended(r.is_ok());
+        self.save_took = self.saved_at.elapsed();
+        let held = self.saving.take().unwrap_or_default();
+        match r {
+            Ok(()) => self.release(held),
+            Err(e) => {
+                self.held.put_back(held);
+                self.not_saved(&e);
+            }
+        }
     }
 
     fn set_passphrase(&mut self, p: Option<Passphrase>) {
@@ -421,6 +489,9 @@ impl Engine {
         if self.connected && self.st.prekeys.needs_rotation(now) {
             self.st.prekeys.rotate_signed(now);
             self.publish_bundle();
+        }
+        if self.anon_connected && std::mem::take(&mut self.publish_again) {
+            self.publish_devices();
         }
         self.send_waiting();
         if self.connected && self.anon_connected && self.wallet.used() && !self.stocked {
@@ -462,6 +533,7 @@ impl Engine {
             Internal::Asked { id, payload } => self.asked(id, &payload),
             Internal::CopyGiven { key, code, result } => self.copy_given(key, &code, result),
             Internal::CopyTaken(copy) => self.copy_taken(copy),
+            Internal::DevicesNotKept => self.publish_again = true,
             Internal::Devices(person, data) => self.devices_answer(person, data),
             Internal::Bundle(peer, bundle) => self.bundle_answer(peer, bundle),
         }

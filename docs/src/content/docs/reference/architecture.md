@@ -108,8 +108,8 @@ upload tokens go over the signed-in connection.
 5. A `Send` carries one opaque payload to up to 256 recipients. The relay
    delivers it at once to connected recipients, or queues it for offline
    ones. A recipient acknowledges with `Ack`, and only then does the relay
-   drop it. The relay snapshots its queues and prekeys to disk and restores
-   them when it restarts.
+   drop it. The relay says that a message is sent once it is
+   [on disk](#what-survives-a-crash).
 
 ### Device lists
 
@@ -250,7 +250,7 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
   on the same TCP port number (TLS fallback).
 - Limits: total and per-IP connections, frame and payload sizes, offline
   queue depth, room size. Every rejection is counted in a metric.
-- State: prekeys and offline queues are snapshotted to the data directory.
+- State: prekeys and offline queues are kept in the data directory.
   Everything stored is public key material or end-to-end ciphertext.
 - Blobs (files) live in `blobs/` in the data directory, or in memory without
   one. Limits: size per file, total storage, tokens per identity per day,
@@ -258,6 +258,26 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
 - Telemetry: OpenTelemetry metrics and traces over OTLP (`otel` feature),
   with aggregate counts only. No identity, room, address or per-user size is
   ever a label. See [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md).
+
+### What survives a crash
+
+- Every 15 s, if something changed, the relay replaces `state.bin` with a
+  snapshot of its queues, prekeys and device lists.
+- What it queues in between goes to a journal, `queue-<n>.log`, before it
+  answers `Sent`. Messages that arrive while the disk is busy share the next
+  write. A snapshot starts another file, and removes the earlier ones once it
+  is saved. After a crash, messages acknowledged since the snapshot come back;
+  the ratchets drop the copies.
+- One-time prekeys only outlive a relay that stopped in order. After a crash,
+  the snapshot may hold some that were handed out since, and the second
+  session to use one could not be read: they all go, sessions start without
+  one, and the clients bring others.
+- A state that makes no sense is kept as `state.bin.damaged`, and the relay
+  starts empty. One that cannot be read stops the start.
+- The keys of the QUIC endpoint derive from the certificate's, so a relay that
+  starts again answers the packets of earlier connections with a stateless
+  reset. The clients reconnect within seconds, not after the 30 s of silence
+  that end a connection.
 
 ### Several relays
 
@@ -334,6 +354,10 @@ The client state is encrypted with AES-256-GCM:
 
 - The key comes from a random key file kept apart from the state, or from a
   passphrase through Argon2id.
+- What the state produces only leaves once the state is saved: messages,
+  whose keys would otherwise serve again after a crash, public prekeys, whose
+  secrets would be gone, and acknowledgements. When a save fails, because the
+  disk is full for example, messages wait, and it is tried again every 5 s.
 - On desktop, writes go through a temporary file, fsync and an atomic rename,
   and an OS lock keeps a second instance away. Two processes on one identity
   would fork its ratchets.

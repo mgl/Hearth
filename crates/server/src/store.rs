@@ -1,7 +1,8 @@
 //! Server state: prekey bundles, one-time prekeys, offline queues and records.
 //! Everything stored here is either public key material or E2E ciphertext.
 
-use anyhow::Result;
+use crate::cut;
+use anyhow::{Context, Result};
 use bytes::Bytes;
 use hearth_proto::{
     ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, Record, RecordSlot,
@@ -69,6 +70,8 @@ pub struct Store {
     bundles: HashMap<IdentityKey, StoredBundle>,
     one_time: HashMap<IdentityKey, VecDeque<OneTimePrekey>>,
     records: HashMap<RecordSlot, StoredRecord>,
+    /// Nothing changed after this was saved: the relay had stopped.
+    last: bool,
     #[serde(skip)]
     queue_bytes: HashMap<IdentityKey, usize>,
     #[serde(skip)]
@@ -342,34 +345,88 @@ pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    cut::step()?;
     let mut f = opts.open(path)?;
-    f.write_all(data)?;
+    let (start, end) = data.split_at(data.len() / 2);
+    f.write_all(start)?;
+    cut::step()?;
+    f.write_all(end)?;
     f.sync_all()
 }
 
-/// Crash-safe write: temp file + fsync + atomic rename.
-pub async fn save(dir: &Path, store: Store) -> Result<()> {
-    let dir = dir.to_path_buf();
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        let data = postcard::to_allocvec(&store)?;
-        std::fs::create_dir_all(&dir)?;
-        let tmp = dir.join("state.bin.tmp");
-        write_private(&tmp, &data)?;
-        std::fs::rename(&tmp, dir.join("state.bin"))?;
-        Ok(())
-    })
-    .await??;
+/// Makes the files just created in `dir`, or renamed there, survive a power
+/// cut. (NTFS does it on its own, and cannot open a directory.)
+pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
     Ok(())
 }
 
+/// Write `data` in `dir` as `name`, in place of the file there, if any:
+/// whatever stops it, the file has the old content or the new one. Once this
+/// returns, a power cut does not bring the old one back.
+pub fn replace(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    write_private(&tmp, data)?;
+    cut::step()?;
+    std::fs::rename(&tmp, dir.join(name))?;
+    sync_dir(dir)
+}
+
+const FILE: &str = "state.bin";
+
+/// Save `store`, which changes no more: the relay stops.
+pub async fn save_last(dir: &Path, mut store: Store) -> Result<()> {
+    store.last = true;
+    save(dir, store).await
+}
+
+/// Save a snapshot of a store.
+pub async fn save(dir: &Path, store: Store) -> Result<()> {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || write(&dir, &store)).await?
+}
+
+fn write(dir: &Path, store: &Store) -> Result<()> {
+    let data = postcard::to_allocvec(store)?;
+    std::fs::create_dir_all(dir)?;
+    Ok(replace(dir, FILE, &data)?)
+}
+
+/// The store saved in `dir`, or an empty one. A file that cannot be read is an
+/// error: it may be the next time. One that makes no sense is set aside, for
+/// the next save not to replace it.
 pub async fn load(dir: &Path) -> Result<Store> {
-    let path = dir.join("state.bin");
-    if !path.exists() {
-        return Ok(Store::default());
-    }
-    let bytes = tokio::fs::read(path).await?;
-    let mut s: Store = postcard::from_bytes(&bytes)?;
+    let path = dir.join(FILE);
+    let bytes = match tokio::fs::read(&path).await {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Store::default()),
+        r => r.with_context(|| format!("read {}", path.display()))?,
+    };
+    let mut s: Store = match postcard::from_bytes(&bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            let aside = dir.join(format!("{FILE}.damaged"));
+            tracing::error!(
+                "{} is damaged ({e}): kept as {}, starting empty",
+                path.display(),
+                aside.display()
+            );
+            std::fs::rename(&path, aside).context("set the damaged state aside")?;
+            return Ok(Store::default());
+        }
+    };
     s.recompute();
+    // Whoever got a one-time prekey after the snapshot uses it: given again,
+    // it would start a session that its owner cannot read. Without one,
+    // sessions start all the same, and the clients bring others. So they
+    // only outlive a relay that stopped in order, once.
+    let first = std::mem::take(&mut s.last);
+    if !first || save(dir, s.clone()).await.is_err() {
+        s.dirty = !s.one_time.is_empty();
+        s.one_time.clear();
+    }
     Ok(s)
 }
 
@@ -734,7 +791,7 @@ pub(crate) mod tests {
         s.publish_bundle(B, bundle(2, 9));
         s.upload_one_time(B, vec![otk(4), otk(5)]);
         put(&mut s, record(1, 5, 1)).unwrap();
-        save(&dir, s.clone()).await.unwrap();
+        save_last(&dir, s.clone()).await.unwrap();
         let mut l = load(&dir).await.unwrap();
         assert_eq!(l.pending(&A), s.pending(&A));
         assert_eq!(l.fetch_bundle(&B), s.fetch_bundle(&B));
@@ -746,9 +803,81 @@ pub(crate) mod tests {
             l.enqueue(A, message(3, 0, vec![0; 6])),
             Err(ErrorCode::QueueFull)
         );
-        // a corrupt file is an error, not an empty relay
-        std::fs::write(dir.join("state.bin"), [0xff; 3]).unwrap();
-        assert!(load(&dir).await.is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_dir() -> std::path::PathBuf {
+        let name: [u8; 8] = hearth_crypto::prims::random();
+        std::env::temp_dir().join(format!("hearth-store-{}", crate::hex(&name)))
+    }
+
+    #[tokio::test]
+    async fn a_save_cut_anywhere_leaves_the_last_one_or_the_new_one() {
+        let dir = temp_dir();
+        let mut s = Store::default();
+        s.enqueue(A, message(1, 0, vec![1; 100])).unwrap();
+        save(&dir, s.clone()).await.unwrap();
+        s.enqueue(A, message(2, 0, vec![2; 100])).unwrap();
+        for n in 0.. {
+            cut::before(n);
+            let saved = write(&dir, &s).is_ok();
+            cut::before(usize::MAX);
+            let l = load(&dir).await.unwrap();
+            let expected = if saved { vec![1, 2] } else { vec![1] };
+            assert_eq!(ids(&l.pending(&A)), expected, "cut before step {n}");
+            if saved {
+                assert!(n >= 3, "nothing was cut");
+                break;
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_cannot_be_synced_is_an_error() {
+        assert!(sync_dir(&std::env::temp_dir()).is_ok());
+        assert!(sync_dir(&temp_dir()).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_state_that_makes_no_sense_is_set_aside() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE), [0xff; 3]).unwrap();
+        assert_eq!(load(&dir).await.unwrap().identities().len(), 0);
+        save(&dir, Store::default()).await.unwrap();
+        let aside = std::fs::read(dir.join("state.bin.damaged")).unwrap();
+        assert_eq!(aside, [0xff; 3]);
+        // one that cannot be read stays where it is
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        std::fs::create_dir(dir.join(FILE)).unwrap();
+        assert!(load(&dir).await.is_err());
+        assert!(dir.join(FILE).is_dir());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn one_time_prekeys_only_outlive_a_relay_that_stopped_once() {
+        let dir = temp_dir();
+        let mut s = Store::default();
+        s.publish_bundle(A, bundle(1, 0));
+        s.upload_one_time(A, vec![otk(1), otk(2)]);
+        save_last(&dir, s.clone()).await.unwrap();
+        let mut l = load(&dir).await.unwrap();
+        assert_eq!(l.one_time_count(&A), 2);
+        assert!(!l.take_dirty());
+        // it crashes: one may have been given since
+        let mut l = load(&dir).await.unwrap();
+        assert_eq!((l.one_time_count(&A), l.has_bundle(&A)), (0, true));
+        assert!(l.take_dirty());
+        // a snapshot, then a crash
+        save(&dir, s.clone()).await.unwrap();
+        assert_eq!(load(&dir).await.unwrap().one_time_count(&A), 0);
+        // it stopped, but cannot note that it runs again
+        save_last(&dir, s).await.unwrap();
+        std::fs::create_dir(dir.join("state.bin.tmp")).unwrap();
+        assert_eq!(load(&dir).await.unwrap().one_time_count(&A), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

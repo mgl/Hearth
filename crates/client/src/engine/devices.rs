@@ -198,7 +198,10 @@ impl Engine {
                     let data = get_record(&wallet.anon, &me).await;
                     let _ = tx.send(Internal::Devices(me, data));
                 }
-                Err(e) => tracing::warn!("the relay did not take our devices: {e:?}"),
+                Err(e) => {
+                    tracing::warn!("the relay did not take our devices: {e:?}");
+                    let _ = tx.send(Internal::DevicesNotKept);
+                }
             }
         });
     }
@@ -233,6 +236,7 @@ async fn get_record(net: &Net, person: &IdentityKey) -> Option<Vec<u8>> {
 /// with `BadRequest` one it has a later one for.
 async fn put_record(wallet: &Wallet, record: Record) -> Result<(), ErrorCode> {
     let mut token = None;
+    let mut refused = false;
     loop {
         let (req, paid) = (transfer::next_req(), token.is_some());
         let record = Box::new(record.clone());
@@ -242,11 +246,15 @@ async fn put_record(wallet: &Wallet, record: Record) -> Result<(), ErrorCode> {
             Some(ServerMsg::RecordStored { .. }) => return Ok(()),
             Some(ServerMsg::Error { code, .. }) if code == ErrorCode::BadToken => {
                 if paid {
-                    // they are of another day: the next connection gets others
+                    // they are of another day, or of the relay before it
+                    // started again: get others
                     wallet.clear();
-                    return Err(code);
+                    if refused {
+                        return Err(code);
+                    }
+                    refused = true;
                 }
-                // none, or the relay cannot be reached: later as well
+                // none, or the relay cannot be reached: later
                 token = wallet.take(1).await.map_err(|_| code)?.pop();
             }
             Some(ServerMsg::Error { code, .. }) => return Err(code),
@@ -261,6 +269,7 @@ pub(super) mod tests {
     use super::super::send::PENDING_ENVELOPES_MAX;
     use super::*;
     use hearth_crypto::devices::{Device, Root, SignedDevices};
+    use hearth_crypto::token::{Grant, Issuer};
 
     impl Bench {
         pub(in crate::engine) fn device(&self) -> IdentityKey {
@@ -277,6 +286,7 @@ pub(super) mod tests {
 
         /// What the relay was asked since the last call.
         pub(in crate::engine) async fn relay_asked(&mut self) -> Vec<ClientMsg> {
+            self.saved();
             tokio::task::yield_now().await;
             std::iter::from_fn(|| self.anon_out.try_recv().ok()).collect()
         }
@@ -768,6 +778,86 @@ pub(super) mod tests {
         let odd = |req| ServerMsg::Record { req, data: None };
         let (r, _) = answered(vec![odd], 0, put).await;
         assert_eq!(r, Err(ErrorCode::Internal));
+    }
+
+    /// As a relay that started again without its state does.
+    #[tokio::test(start_paused = true)]
+    async fn a_relay_that_refuses_our_tokens_is_asked_for_others() {
+        let root = Root::generate();
+        let device = Device::joining(&Identity::generate(), &root.public());
+        let record = root.record(&root.sign(1, vec![device]).unwrap()).unwrap();
+        for stored in [true, false] {
+            let (net, mut out) = Net::fake();
+            let (anon, mut asked) = Net::fake();
+            let wallet = Wallet::new(Arc::new(net), Arc::new(anon), Arc::default());
+            let old = Token {
+                nonce: random(),
+                mac: random(),
+            };
+            wallet.put_back(vec![old]);
+            let issuer = Issuer::generate().unwrap();
+            let mut puts = 0;
+            let relay = async {
+                loop {
+                    let (net, req, answer) = tokio::select! {
+                        Some(m) = asked.recv() => match m {
+                            ClientMsg::GetTokenKey { req } => {
+                                let key = issuer.public();
+                                (&wallet.anon, req, ServerMsg::TokenKey { req, key })
+                            }
+                            ClientMsg::PutRecord { req, token, .. } => {
+                                puts += 1;
+                                let good = token.is_some_and(|t| issuer.granted(&t));
+                                let code = ErrorCode::BadToken;
+                                let answer = match good && stored {
+                                    true => ServerMsg::RecordStored { req },
+                                    false => ServerMsg::Error { req, code },
+                                };
+                                (&wallet.anon, req, answer)
+                            }
+                            m => panic!("{m:?}"),
+                        },
+                        Some(ClientMsg::GetTokens { req, blinded }) = out.recv() => {
+                            let Grant { evaluated, proof } = issuer.grant(&blinded).unwrap();
+                            (&wallet.net, req, ServerMsg::Tokens { req, evaluated, proof })
+                        }
+                    };
+                    net.answer(req, answer);
+                }
+            };
+            let result = tokio::select! {
+                r = put_record(&wallet, record.clone()) => r,
+                () = relay => unreachable!(),
+            };
+            let expected = if stored {
+                Ok(())
+            } else {
+                Err(ErrorCode::BadToken)
+            };
+            assert_eq!(
+                (result, puts),
+                (expected, 3),
+                "without, the old one, a new one"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn devices_the_relay_did_not_take_are_sent_again() {
+        let mut b = Bench::new("devices-again");
+        let puts = async |b: &mut Bench| {
+            b.e.maintenance(now_millis());
+            let asked = b.relay_asked().await;
+            let put = |m: &&ClientMsg| matches!(m, ClientMsg::PutRecord { .. });
+            asked.iter().filter(put).count()
+        };
+        assert_eq!(puts(&mut b).await, 0);
+        b.e.internal(Internal::DevicesNotKept);
+        b.e.anon_connected = false;
+        assert_eq!(puts(&mut b).await, 0, "offline");
+        b.e.anon_connected = true;
+        assert_eq!(puts(&mut b).await, 1);
+        assert_eq!(puts(&mut b).await, 0, "once");
     }
 
     #[tokio::test(start_paused = true)]

@@ -17,6 +17,7 @@ Valgrind and Miri on changes to the crates
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
 | Relay | Admission, the control protocol's checks and limits, as a client sees them | `crates/server/tests/` |
 | Several relays | Clients on different relays of a cluster; relays that crash, restart, come back empty | `crates/server/tests/cluster.rs`, `crates/client/tests/e2e.rs` |
+| Crashes | Writes cut at every step; a client and a relay killed while they work | `crates/client/tests/crash.rs`, the unit tests of `store` and `journal` |
 | Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
 | Memory | Invalid accesses, uninitialised reads, leaks across C (Valgrind); undefined behaviour (Miri) | `memory.yml` |
 | Fuzzing | Everything that reads bytes from the network or from a peer | `scripts/fuzz.sh` |
@@ -96,6 +97,30 @@ pnpm exec playwright install --with-deps chromium
 scripts/build-web.sh --dev
 scripts/web-e2e.sh
 ```
+
+## Crashes and power cuts
+
+Whatever stops a client or a relay, what it had on disk opens again, and no
+message is lost or comes twice.
+
+- **Every step of a write.** In the unit tests, each function that changes the
+  disk first asks `cut::step`, which a test can have fail from the n-th step
+  on: nothing more is written, half a file included. The profile
+  (`crates/client/src/store/tests.rs`: a new message, and a passphrase set,
+  replaced or removed), the relay's snapshot, its journal and its certificates
+  are each cut before every step in turn. The next start must find the state
+  from before or the new one, whole.
+- **Killed at any moment.** `crates/client/tests/crash.rs` runs a client or a
+  relay in a process of its own and ends it with `SIGKILL`. A client killed
+  ten times while it writes must have sent exactly the messages of its
+  history, once each and in order. A relay killed six times, with the
+  recipient connected or not, must still deliver every message that it said it
+  had, and its clients must find it again.
+- **Disks that refuse.** A save, a snapshot or an upload that fails is tried
+  again, and nothing that depends on it leaves meanwhile.
+
+A real power cut can also lose what was written and not synced; the tests
+cannot see a missing `fsync`.
 
 ## Leaks
 

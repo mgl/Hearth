@@ -115,6 +115,94 @@ async fn an_old_prekey_is_replaced_once_connected() {
     assert_eq!(current(&b), new, "it is recent");
 }
 
+/// What each session was asked to send, as is.
+fn left(b: &mut Bench) -> (Vec<ClientMsg>, Vec<ClientMsg>) {
+    let out = std::iter::from_fn(|| b.out.try_recv().ok()).collect();
+    (
+        out,
+        std::iter::from_fn(|| b.anon_out.try_recv().ok()).collect(),
+    )
+}
+
+fn payloads(sent: Vec<ClientMsg>) -> Vec<u8> {
+    let payload = |m| match m {
+        ClientMsg::Send { payload, .. } => payload[0],
+        m => panic!("{m:?}"),
+    };
+    sent.into_iter().map(payload).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_leaves_before_the_state_it_comes_from_is_saved() {
+    let mut b = Bench::new("held");
+    b.e.connected = true;
+    b.e.enqueue(vec![*PEER], vec![1], None, false);
+    b.e.publish_bundle();
+    b.e.held.acks.push(7);
+    b.e.maintenance(now_millis());
+    assert_eq!(left(&mut b), (vec![], vec![]));
+    // the disk is full: here a directory takes the place of the file
+    let tmp = b.dir.join("state.hearth.tmp");
+    std::fs::create_dir(&tmp).unwrap();
+    b.e.flush();
+    assert!(failed(&b.told()));
+    assert_eq!(left(&mut b), (vec![], vec![]));
+    // it is not tried again at once
+    std::fs::remove_dir(&tmp).unwrap();
+    b.e.flush();
+    assert_eq!(left(&mut b), (vec![], vec![]));
+    assert!(b.e.dirty && b.told().is_empty());
+    b.e.save_again = Some(Instant::now());
+    b.e.flush();
+    let (out, anon) = left(&mut b);
+    let [ClientMsg::Ack { ids }, ClientMsg::PublishBundle { .. }] = &out[..] else {
+        panic!("{out:?}");
+    };
+    assert_eq!((&ids[..], payloads(anon)), (&[7][..], vec![1]));
+    assert!(!b.e.dirty);
+    b.e.flush();
+    assert_eq!(left(&mut b), (vec![], vec![]), "once");
+}
+
+/// As in the browser.
+#[tokio::test]
+async fn what_changes_during_a_save_waits_for_the_next() {
+    let mut b = Bench::new("saving");
+    b.e.enqueue(vec![*PEER], vec![1], None, false);
+    b.e.held.acks.push(1);
+    b.e.saving = Some(std::mem::take(&mut b.e.held));
+    b.e.enqueue(vec![*PEER], vec![2], None, false);
+    b.e.held.acks.push(2);
+    b.e.dirty = false;
+    b.e.flush();
+    b.e.internal(Internal::Saved(Err("full".into())));
+    assert!(b.e.dirty && b.e.saving.is_none() && failed(&b.told()));
+    assert_eq!(b.e.held.acks, [1, 2]);
+    assert_eq!(left(&mut b), (vec![], vec![]));
+    b.e.saving = Some(std::mem::take(&mut b.e.held));
+    b.e.enqueue(vec![*PEER], vec![3], None, false);
+    b.e.internal(Internal::Saved(Ok(())));
+    let (out, anon) = left(&mut b);
+    assert_eq!(out, [ClientMsg::Ack { ids: vec![1, 2] }]);
+    assert_eq!(payloads(anon), [1, 2]);
+    b.saved();
+    assert_eq!(payloads(left(&mut b).1), [3]);
+}
+
+#[tokio::test]
+async fn prekeys_are_for_the_connection_they_were_made_for() {
+    let mut b = Bench::new("prekeys");
+    b.e.net_event(connected());
+    b.e.saving = Some(std::mem::take(&mut b.e.held));
+    b.e.net_event(connected());
+    b.e.net_event(connected());
+    b.e.saved(Ok(()));
+    b.saved();
+    let sent = left(&mut b).0;
+    let keys = |m: &&ClientMsg| matches!(m, ClientMsg::UploadOneTime { .. });
+    assert_eq!((sent.len(), sent.iter().filter(keys).count()), (2, 1));
+}
+
 #[tokio::test]
 async fn the_whole_outbox_is_sent_again_when_the_session_is_back() {
     let mut b = Bench::new("outbox");
@@ -199,6 +287,7 @@ async fn a_bundle_is_asked_for_once_per_connection() {
             .count()
     };
     let mut b = Bench::new("bundle");
+    b.e.anon_connected = false;
     b.e.request_bundle(*PEER);
     assert_eq!(fetches(b.sent().await), 0, "offline");
     b.e.anon_event(connected());
@@ -216,6 +305,7 @@ async fn a_bundle_is_asked_for_once_per_connection() {
 impl Bench {
     /// What the anonymous session was asked to send so far.
     async fn sent(&mut self) -> Vec<ClientMsg> {
+        self.saved();
         // requests are sent from tasks of their own
         tokio::task::yield_now().await;
         let all = std::iter::from_fn(|| self.anon_out.try_recv().ok());
@@ -360,6 +450,7 @@ async fn the_relay_gets_one_time_keys_when_it_runs_low() {
             has_bundle,
             tcp: false,
         });
+        b.saved();
         let kept = usize::from(has_bundle);
         assert_eq!(b.e.st.prekeys.one_time_count(), kept + sent);
         let uploads = std::iter::from_fn(|| b.out.try_recv().ok())
@@ -394,6 +485,7 @@ async fn the_relay_s_answer_is_for_the_message_it_names() {
 #[tokio::test]
 async fn the_keys_of_someone_else_are_not_used() {
     let mut b = Bench::new("keys");
+    b.e.anon_connected = false;
     let id = Identity::generate();
     let bundle = PrekeyBundle {
         identity: id.public,
@@ -410,6 +502,7 @@ async fn the_keys_of_someone_else_are_not_used() {
     b.send_text(ConvId::Direct(id.public), "hello");
     b.e.internal(Internal::Bundle(id.public, bundle));
     assert!(b.e.st.sessions.has_session(&id.public));
+    b.e.anon_connected = true;
     assert_eq!(b.sent().await.len(), 1);
 }
 
@@ -536,24 +629,6 @@ async fn a_file_sent_again_does_not_replace_the_first() {
         };
         b.e.direct(from, 0, DirectContent::Message(m));
         assert_eq!(b.e.st.files[&id].blob, [1; 16]);
-    }
-}
-
-#[tokio::test]
-async fn messages_are_acknowledged_once_saved() {
-    let mut b = Bench::new("saved");
-    for r in [Ok(()), Err("disk full".to_string())] {
-        let failure = r.is_err();
-        (b.e.saving, b.e.dirty) = (true, false);
-        b.e.acks_after_save = vec![1, 2];
-        b.e.to_ack = vec![3];
-        b.told();
-        b.e.internal(Internal::Saved(r));
-        assert!(!b.e.saving);
-        assert_eq!(b.e.to_ack, [1, 2, 3], "the oldest first");
-        assert!(b.e.acks_after_save.is_empty());
-        assert_eq!(b.e.dirty, failure, "saved again after a failure");
-        assert_eq!(failed(&b.told()), failure);
     }
 }
 

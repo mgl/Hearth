@@ -19,7 +19,7 @@ pub struct Bench {
     /// What the anonymous session was asked to send.
     pub(crate) anon_out: mpsc::UnboundedReceiver<ClientMsg>,
     pub(crate) events: async_channel::Receiver<Event>,
-    dir: std::path::PathBuf,
+    pub(crate) dir: std::path::PathBuf,
 }
 
 impl Bench {
@@ -33,7 +33,7 @@ impl Bench {
         let media = MediaShared::new(anon.clone());
         let (events_tx, events) = async_channel::unbounded();
         let (internal, _) = mpsc::unbounded_channel();
-        Self {
+        let mut b = Self {
             e: Engine::new(
                 st,
                 storage,
@@ -50,7 +50,17 @@ impl Bench {
             anon_out,
             events,
             dir,
-        }
+        };
+        // the relay is there unless told otherwise
+        b.e.anon_connected = true;
+        b
+    }
+
+    /// As if the present state was saved: what waited for that is sent.
+    #[cfg(test)]
+    pub(crate) fn saved(&mut self) {
+        let held = std::mem::take(&mut self.e.held);
+        self.e.release(held);
     }
 
     /// We know that `person` has these devices, as of this `version`.
@@ -80,6 +90,7 @@ impl Bench {
         self.e.ringing.clear();
         self.e.voice.clear();
         self.e.told.clear();
+        self.e.held = Held::default();
         self.e.st = State::new(self.e.id.to_secret(), now_millis());
         while self.out.try_recv().is_ok() {}
         while self.anon_out.try_recv().is_ok() {}

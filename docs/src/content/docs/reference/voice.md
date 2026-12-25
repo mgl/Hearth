@@ -223,11 +223,12 @@ Also:
 - Automatic reconnection (exponential backoff with jitter) and resumption of
   ongoing calls
 - A persisted outbox: messages survive a restart while offline
-- Receipts sent **after** the write to disk: a crash loses no message and
-  desynchronizes no ratchet
+- Messages and receipts sent **after** the write to disk: a crash loses no
+  message and desynchronizes no ratchet
 - Relay: bounded queues (10,000 messages or 64 MB per recipient, 30-day
   retention), rate limits per connection (frames, bytes, datagrams), limits per
-  IP address, disconnection of stalled readers, atomic snapshots every 15 s
+  IP address, disconnection of stalled readers, atomic snapshots every 15 s and a
+  [journal](../architecture/#what-survives-a-crash) in between
 
 ## Voice messages
 

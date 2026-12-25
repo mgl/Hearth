@@ -73,12 +73,18 @@ impl Sealer {
         self.kdf == 1
     }
 
-    /// Existing profile: derive or load the key and decrypt the state, with
-    /// the list of the pages that hold its messages.
+    /// Names the key: each has another.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn salt(&self) -> &[u8; 16] {
+        &self.salt
+    }
+
+    /// Existing profile: derive the key or load the one with this salt, and
+    /// decrypt the state, with the list of the pages that hold its messages.
     pub(super) fn open(
         bytes: &[u8],
         passphrase: Option<&str>,
-        key_file: Option<Vec<u8>>,
+        key: impl FnOnce(&[u8; 16]) -> Option<Vec<u8>>,
     ) -> Result<(Self, Pages, State)> {
         if bytes.len() < 5 + 1 + 16 + 12 + 16 || &bytes[..5] != MAGIC {
             bail!("state file corrupted");
@@ -90,7 +96,7 @@ impl Sealer {
             (1, Some(p)) => argon2_key(p, &salt)?,
             (1, None) => bail!(Locked::NeedsPassphrase),
             (0, _) => {
-                let k = key_file.context("missing state key")?;
+                let k = key(&salt).context("missing state key")?;
                 Zeroizing::new(k.as_slice().try_into().context("bad state key")?)
             }
             _ => bail!("unknown key derivation"),
@@ -109,7 +115,7 @@ impl Sealer {
 
     /// What [`State::backup`] made.
     pub(super) fn open_backup(backup: &[u8], passphrase: &str) -> Result<(Self, State)> {
-        let (sealer, pages, st) = Self::open(backup, Some(passphrase), None)?;
+        let (sealer, pages, st) = Self::open(backup, Some(passphrase), |_| None)?;
         anyhow::ensure!(pages.is_empty(), "this is a profile, not a backup");
         Ok((sealer, st))
     }

@@ -248,7 +248,11 @@ impl Blobs {
                     let created = Duration::from_millis(created);
                     let f = std::fs::OpenOptions::new().write(true).open(&part)?;
                     f.set_modified(std::time::UNIX_EPOCH + created)?;
-                    std::fs::rename(part, full)
+                    // whole on disk before it is taken for complete, also
+                    // after a power cut
+                    f.sync_all()?;
+                    std::fs::rename(&part, &full)?;
+                    full.parent().map_or(Ok(()), crate::store::sync_dir)
                 })
                 .await?;
             }
@@ -448,6 +452,32 @@ mod tests {
         reopened.expire(T0 + 31 * 24 * 3600 * 1000).await;
         assert_eq!(reopened.stored(), (0, 0));
         assert_eq!(std::fs::read_dir(dir.join("blobs")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A full disk, say.
+    #[tokio::test]
+    async fn an_upload_goes_on_once_the_disk_takes_it_again() {
+        let dir = std::env::temp_dir().join(format!("hearth-blobs-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let b = Blobs::open(&dir, limits()).unwrap();
+        let data = content(BLOB_CHUNK + 10);
+        let (first, last) = data.split_at(BLOB_CHUNK);
+        let id = create(&b, data.len() as u64, T0).unwrap();
+        // directories in the place of the files
+        let (part, full) = (b.path(&id, true).unwrap(), b.path(&id, false).unwrap());
+        std::fs::create_dir(&part).unwrap();
+        let refused = Err(ErrorCode::Internal);
+        assert_eq!(b.put(id, 0, first.to_vec(), T0).await, refused);
+        std::fs::remove_dir(&part).unwrap();
+        b.put(id, 0, first.to_vec(), T0).await.unwrap();
+        std::fs::create_dir(&full).unwrap();
+        assert_eq!(b.put(id, 1, last.to_vec(), T0).await, refused);
+        assert_eq!(b.get(id, 0).await, Err(ErrorCode::NotFound), "not complete");
+        std::fs::remove_dir(&full).unwrap();
+        b.put(id, 1, last.to_vec(), T0).await.unwrap();
+        assert_eq!(download(&b, id, data.len()).await, data);
+        assert_eq!(b.stored(), (1, data.len() as u64), "counted once");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -16,7 +16,8 @@ impl Engine {
         self.emit(Event::MessageStatus { conv, id, status });
     }
 
-    /// Send a sealed envelope to devices, and keep it until the relay has it.
+    /// Send a sealed envelope to devices once the state it comes from is
+    /// saved, and keep it until the relay has it.
     pub(super) fn enqueue(
         &mut self,
         to: Vec<IdentityKey>,
@@ -30,11 +31,7 @@ impl Engine {
         }
         for to in to.chunks(MAX_RECIPIENTS) {
             let req = self.st.alloc_req();
-            let sent = self.anon.send(ClientMsg::Send {
-                req,
-                to: to.to_vec(),
-                payload: payload.clone(),
-            });
+            self.held.outbox.insert(req);
             self.st.outbox.push_back(OutboxItem {
                 req,
                 to: to.to_vec(),
@@ -42,7 +39,7 @@ impl Engine {
                 msg,
                 created: now_millis(),
                 ephemeral,
-                sent,
+                sent: false,
             });
         }
         self.dirty = true;

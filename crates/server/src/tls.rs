@@ -16,7 +16,10 @@
 
 use crate::cluster::Secret;
 use crate::config::Browsers;
+use crate::cut;
+use crate::store::replace;
 use anyhow::{Context, Result, ensure};
+use hearth_crypto::prims::hkdf;
 use hearth_proto::{ALPN, WEB_ALPN, WebBinding};
 use parking_lot::RwLock;
 use rustls::crypto::CryptoProvider;
@@ -50,11 +53,22 @@ pub fn load_or_create(dir: Option<&Path>) -> Result<(Vec<u8>, Vec<u8>)> {
     let cert = params.self_signed(&key)?;
     let (cert_der, key_der) = (cert.der().to_vec(), key.serialize_der());
     if let Some(dir) = dir {
-        std::fs::create_dir_all(dir)?;
-        crate::store::write_private(&dir.join("tls.key.der"), &key_der)?;
-        std::fs::write(dir.join("tls.cert.der"), &cert_der)?;
+        save_pair(dir, "tls", &cert_der, &key_der)?;
     }
     Ok((cert_der, key_der))
+}
+
+/// Save `<name>.cert.der` and `<name>.key.der`. Whatever stops it, both are
+/// there only if they go together.
+fn save_pair(dir: &Path, name: &str, cert: &[u8], key: &[u8]) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let cert_file = format!("{name}.cert.der");
+    cut::step()?;
+    if dir.join(&cert_file).exists() {
+        std::fs::remove_file(dir.join(&cert_file))?;
+    }
+    replace(dir, &format!("{name}.key.der"), key)?;
+    Ok(replace(dir, &cert_file, cert)?)
 }
 
 /// The same for a relay of a cluster: every one makes the same.
@@ -158,6 +172,8 @@ pub struct Certs {
     provider: Arc<CryptoProvider>,
     native: Arc<CertifiedKey>,
     pub native_der: Vec<u8>,
+    /// What [`Certs::endpoint_config`] derives its keys from.
+    seed: [u8; 32],
     source: Source,
     web: RwLock<Web>,
 }
@@ -199,6 +215,8 @@ impl Certs {
             Some(secret) => shared_native(secret)?,
             None => load_or_create(data_dir)?,
         };
+        let mut seed = [0; 32];
+        hkdf(&[], &key_der, b"hearth-quic-endpoint-v1", &mut seed);
         let native = certified(
             &provider,
             vec![CertificateDer::from(cert_der.clone())],
@@ -216,9 +234,38 @@ impl Certs {
             provider,
             native,
             native_der: cert_der,
+            seed,
             source,
             web: RwLock::new(web),
         }))
+    }
+
+    /// The same keys at each start, so that the relay recognises the
+    /// connections of the one that crashed, and ends them at the clients'
+    /// next packet: they would otherwise wait 30 s for an answer. They differ
+    /// from those of any other `node` of a cluster, which could otherwise be
+    /// made to end the connections of this one.
+    pub fn endpoint_config(&self, node: &str) -> quinn::EndpointConfig {
+        let (reset, ids) = self.endpoint_keys(node);
+        let reset = aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, &reset);
+        let mut config = quinn::EndpointConfig::new(Arc::new(reset));
+        // all the clients come at once after a crash; what ends a connection
+        // is smaller than the packet it answers
+        config.min_reset_interval(Duration::from_millis(1));
+        config.cid_generator(move || {
+            let ids = u64::from_le_bytes(ids);
+            Box::new(quinn_proto::HashedConnectionIdGenerator::from_key(ids))
+        });
+        config
+    }
+
+    /// For the stateless resets, and for the connection ids.
+    fn endpoint_keys(&self, node: &str) -> ([u8; 32], [u8; 8]) {
+        let mut keys = ([0; 32], [0; 8]);
+        let salt = node.as_bytes();
+        hkdf(salt, &self.seed, b"stateless reset", &mut keys.0);
+        hkdf(salt, &self.seed, b"connection ids", &mut keys.1);
+        keys
     }
 
     /// Serve browsers what the settings and the certificate files now say.
@@ -384,10 +431,8 @@ fn slot_cert(
             (cert.der().to_vec(), pkcs8.as_bytes().to_vec())
         }
     };
-    if let Some((c, kp)) = &paths {
-        std::fs::create_dir_all(c.parent().unwrap())?;
-        crate::store::write_private(kp, &pair.1)?;
-        std::fs::write(c, &pair.0)?;
+    if let Some(dir) = source.dir() {
+        save_pair(dir, &k.to_string(), &pair.0, &pair.1)?;
     }
     mem.insert(k, pair.clone());
     Ok(pair)
@@ -665,6 +710,52 @@ mod tests {
         // and kept from then on
         assert_eq!(load_or_create(Some(&dir)).unwrap(), (cert, key));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_relay_keeps_its_endpoint_keys_to_itself() {
+        let dir = temp_dir("endpoint");
+        let new = |dir| Certs::new(dir, &Browsers::default(), None).unwrap();
+        let node = || {
+            let rng = aws_lc_rs::rand::SystemRandom::new();
+            hex(&aws_lc_rs::rand::generate::<[u8; 8]>(&rng).unwrap().expose())
+        };
+        let (a, b) = (node(), node());
+        let first = new(Some(&*dir)).endpoint_keys(&a);
+        let again = new(Some(&*dir)).endpoint_keys(&a);
+        assert_eq!(again, first, "after a restart");
+        let other_node = new(Some(&*dir)).endpoint_keys(&b);
+        for other in [other_node, new(None).endpoint_keys(&a)] {
+            assert!(other.0 != first.0 && other.1 != first.1);
+        }
+        assert_ne!(first.0[..8], first.1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_identity_cut_while_it_is_saved_is_made_again() {
+        let (dir, provider) = (temp_dir("cut"), provider());
+        for (n, stale) in (0..).flat_map(|n| [(n, false), (n, true)]) {
+            std::fs::create_dir_all(&dir).unwrap();
+            if stale {
+                std::fs::write(dir.join("tls.cert.der"), b"stale").unwrap();
+            }
+            cut::before(n);
+            let first = load_or_create(Some(&dir));
+            cut::before(usize::MAX);
+            let (cert, key) = load_or_create(Some(&dir)).unwrap();
+            let chain = vec![CertificateDer::from(cert.clone())];
+            let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.clone()));
+            let certified = certified(&provider, chain, key_der).unwrap();
+            assert!(certified.keys_match().is_ok(), "cut before step {n}");
+            std::fs::remove_dir_all(&dir).unwrap();
+            if let Ok(first) = first {
+                assert_eq!(first, (cert, key), "kept");
+                if stale {
+                    break;
+                }
+            }
+        }
     }
 
     #[test]
