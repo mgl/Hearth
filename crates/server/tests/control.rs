@@ -169,6 +169,8 @@ async fn acknowledged_messages_are_not_delivered_again() {
         .await;
         assert_eq!(a.next().await, ServerMsg::Sent { req });
     }
+    assert_eq!(server.queued_for(&b.id.public).await, 2);
+    assert_eq!(server.queued_for(&[1; 32]).await, 0);
     let mut ids = Vec::new();
     for _ in 0..2 {
         match b.next().await {

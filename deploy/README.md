@@ -53,7 +53,7 @@ helm install hearth deploy/helm/hearth \
 
 The relay runs as a StatefulSet (its TLS identity, the
 offline message queues and the encrypted files live on a persistent volume,
-12 GiB by default) behind a `LoadBalancer`
+20 GiB by default) behind a `LoadBalancer`
 service with `externalTrafficPolicy: Local`, so the relay sees client
 addresses (needed for per-address limits). To serve the web client too, set
 `web.enabled=true` and `web.ingress.*`. Every option is documented in
@@ -96,6 +96,7 @@ images (`HEARTH_LOG_FORMAT=json`).
 | `hearth_relay_message_bytes_total` | counter | |
 | `hearth_relay_refusals_total` | counter | `code` |
 | `hearth_relay_queued_messages` | gauge | |
+| `hearth_relay_queued_bytes`, `hearth_relay_queued_limit_bytes` | gauge | |
 | `hearth_relay_rooms`, `hearth_relay_room_members` | gauge | |
 | `hearth_relay_datagrams_received_total`, `hearth_relay_datagrams_forwarded_total` | counter | |
 | `hearth_relay_datagrams_dropped_total` | counter | `reason` (`pacing`, `rate_limit`, `oversize`) |
@@ -118,5 +119,6 @@ the JSON file.
 **Alerts.** `HearthRelayAbsent` (no relay reports), `HearthRelayStoppedReporting`,
 `HearthRelayUnreachable` (a relay of several does not reach the others),
 `HearthRelayFull` (clients turned away at the connection limit),
-`HearthRelayConnectionsNearLimit` (over 90 %), `HearthRelayHandshakeFailures`
+`HearthRelayConnectionsNearLimit` (over 90 %),
+`HearthRelayMessageStorageNearLimit` (over 80 %), `HearthRelayHandshakeFailures`
 and `HearthRelayMediaDrops` (over 5 % of media dropped).

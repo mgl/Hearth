@@ -32,6 +32,7 @@ tokio-util = { version = "0.7", features = ["rt"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 quinn.workspace = true
+socket2 = "0.6"
 quinn-proto.workspace = true
 rustls.workspace = true
 rcgen.workspace = true
@@ -40,6 +41,8 @@ parking_lot.workspace = true
 serde.workspace = true
 postcard.workspace = true
 anyhow.workspace = true
+# the store: mailboxes and device lists
+fjall = { version = "3.1", features = ["bytes_1"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["json"] }
 mimalloc.workspace = true
@@ -60,5 +63,7 @@ http = "1"
 # paused clock for the rate limiter tests
 tokio = { workspace = true, features = ["test-util"] }
 url = "2"
+# results of the stress tests
+serde_json = "1"
 # in-memory metrics exporter for the telemetry tests
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }

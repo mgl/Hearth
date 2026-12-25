@@ -153,7 +153,27 @@ pub(crate) fn register_gauges(shared: &Arc<crate::Shared>) {
         .with_description("Messages stored for offline recipients")
         .with_callback(move |o| {
             if let Some(s) = s.upgrade() {
-                o.observe(s.store.lock().queued_total() as u64, &[]);
+                o.observe(s.store.queued().0, &[]);
+            }
+        })
+        .build();
+    let s: Weak<crate::Shared> = Arc::downgrade(shared);
+    m.u64_observable_gauge("hearth.relay.queued_bytes")
+        .with_description("Bytes of the messages stored for offline recipients")
+        .with_unit("By")
+        .with_callback(move |o| {
+            if let Some(s) = s.upgrade() {
+                o.observe(s.store.queued().1, &[]);
+            }
+        })
+        .build();
+    let s: Weak<crate::Shared> = Arc::downgrade(shared);
+    m.u64_observable_gauge("hearth.relay.queued_limit_bytes")
+        .with_description("Most bytes of messages the relay stores")
+        .with_unit("By")
+        .with_callback(move |o| {
+            if let Some(s) = s.upgrade() {
+                o.observe(s.config.read().messages.storage, &[]);
             }
         })
         .build();

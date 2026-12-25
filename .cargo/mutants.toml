@@ -168,9 +168,15 @@ exclude_re = [
     # that wait for silence never finish, and it counts as a timeout
     "replace && with \\|\\| in Engine::send_outbox",
     # where a test cuts a write in two does not matter
-    "replace / with % in (write_private|Log::write)$",
-    # diagnostics only: what the log says of an entry cut short
-    "delete ! in Log::open",
+    "replace / with % in write_private$",
+    # the sizes of buffers, in memory and of the socket: only speed
+    "server/src/(kv|socket)\\.rs:.* replace << with >>$",
+    # diagnostics only: the log says how to have a larger buffer
+    "replace < with .* in widen$",
+    # equivalent: without messages there, those here are read for nothing
+    "delete match arm \\[\\] in missing$",
+    # diagnostics only: the log says once that the disk fails
+    "delete ! in Kv::fail$",
     # how often the log repeats that a relay cannot be reached
     "replace != with == in keep",
 ]

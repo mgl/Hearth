@@ -24,6 +24,11 @@ max = 50_000
 # Open at once from one IP address.
 per_ip = 32
 
+[messages]
+# Disk space for the messages that wait for people who are away. Beyond it,
+# messages to them are refused until some have been read.
+storage = "4 GiB"
+
 [files]
 # Largest file, at most 100 MiB.
 max_size = "100 MiB"

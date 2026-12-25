@@ -241,7 +241,7 @@ fn tell_owners(shared: &Shared, session: &Session, event: impl Fn(IdentityKey) -
     for (node, link) in session.attached() {
         if (node, link) == shared.cluster.here() {
             match event(session.identity) {
-                Event::Ack { identity, ids } => shared.store.lock().ack(&identity, &ids),
+                Event::Ack { identity, ids } => shared.store.ack(identity, ids),
                 Event::Detach { identity, conn } => owner::detach_here(shared, &identity, conn),
                 _ => {}
             }
@@ -524,7 +524,7 @@ mod tests {
     use super::*;
     use crate::cluster::tests::{message, owned_by, relays, until};
     use crate::sessions::tests::session;
-    use crate::store::tests::otk;
+    use crate::store::{Share, tests::otk};
 
     #[test]
     fn the_client_is_told_the_reason_that_says_most() {
@@ -573,41 +573,50 @@ mod tests {
         let slot = r1.slot;
         let ranking = view.ranking(&slot);
         let [first, second, other] = [0, 1, 2].map(|i| &relays[ranking[i].0].shared);
-        let keep = |shared: &Shared, r: &Record| {
-            let r = StoredRecord::new(r.clone(), now_millis());
-            shared.store.lock().put_record(slot, r).unwrap();
+        let put = async |shared: &Shared, r: StoredRecord| {
+            let put = move |s: &mut Share| s.put_record(&slot, &r);
+            shared.store.with(&slot, put).await.unwrap();
         };
-        let forget = |shared: &Shared| shared.store.lock().forget_record(&slot, u64::MAX);
-        let has = |shared: &Shared| shared.store.lock().has_record(&slot);
+        let keep = async |shared: &Shared, r: &Record| {
+            put(shared, StoredRecord::new(r.clone(), now_millis())).await;
+        };
+        let forget = async |shared: &Shared| {
+            let forget = move |s: &mut Share| s.forget_record(&slot, u64::MAX);
+            shared.store.with(&slot, forget).await.unwrap();
+        };
+        let has = async |shared: &Shared| {
+            let has = shared.store.with(&slot, move |s| s.has_record(&slot));
+            has.await.unwrap()
+        };
         let unpaid = Err(ErrorCode::BadToken);
         assert_eq!(put_record(here, r1.clone(), None).await, unpaid);
         assert_eq!(get_record(here, slot).await, None);
 
         // paid already, at a relay that owned it
-        keep(other, &r1);
+        keep(other, &r1).await;
         assert_eq!(get_record(here, slot).await, Some(r1.data.clone()));
         assert_eq!(put_record(here, r2.clone(), None).await, Ok(()));
-        assert!(has(first) && has(second));
+        assert!(has(first).await && has(second).await);
         // but not by someone else
         let mut theirs = StoredRecord::new(r1.clone(), now_millis());
         theirs.writer = [0; 32];
         for s in [first, second, other] {
-            forget(s);
+            forget(s).await;
         }
-        other.store.lock().put_record(slot, theirs).unwrap();
+        put(other, theirs).await;
         assert_eq!(put_record(here, r2.clone(), None).await, unpaid);
 
         // an owner came back with nothing, or with an old one
-        keep(first, &r2);
+        keep(first, &r2).await;
         assert_eq!(get_record(here, slot).await, Some(r2.data.clone()));
         assert_eq!(put_record(here, r3.clone(), None).await, Ok(()));
-        assert!(has(second));
+        assert!(has(second).await);
         for (one, two) in [(first, second), (second, first)] {
             for s in [one, two] {
-                forget(s);
+                forget(s).await;
             }
-            keep(one, &r2);
-            keep(two, &r3);
+            keep(one, &r2).await;
+            keep(two, &r3).await;
             assert_eq!(get_record(here, slot).await, Some(r3.data.clone()));
             let old = put_record(here, r2.clone(), None).await;
             assert_eq!(old, Err(ErrorCode::BadRequest));
@@ -651,7 +660,8 @@ mod tests {
             both(here, &who, request).await;
         }
         for r in &relays {
-            assert_eq!(r.shared.store.lock().pending(&who), [message(5)]);
+            let queue = r.shared.store.with(&who, move |s| s.pending(&who));
+            assert_eq!(queue.await, Ok(vec![message(5)]));
         }
     }
 
@@ -689,7 +699,8 @@ mod tests {
             let s = s.of(who);
             here.sessions.open(&s);
             let keys = (0..stock as u32).map(otk).collect();
-            here.store.lock().upload_one_time(who, keys);
+            let upload = move |s: &mut Share| s.upload_one_time(&who, keys);
+            here.store.with(&who, upload).await.unwrap();
             // the other relay knows already
             let known = here.cluster.view().owners(&who);
             s.attach(known.into_iter().filter(|n| n.0 != 0).collect());

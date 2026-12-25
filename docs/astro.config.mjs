@@ -35,6 +35,7 @@ export default defineConfig({
 						{ label: 'Install', slug: 'guides/install' },
 						{ slug: 'guides/user-guide' },
 						{ slug: 'guides/deploy' },
+						{ slug: 'guides/scale' },
 						{ label: 'Build from source', slug: 'guides/build' },
 					],
 				},

@@ -210,12 +210,16 @@ async fn a_device_joins_an_identity_and_leaves_it() {
     say(&main, club, "it left");
     hears(&bob, &main, "it left").await;
     // what it did not acknowledge as it left
-    let queued = relay.queued_for(&laptop);
+    let queued = relay.queued_for(&laptop).await;
     for (conv, text) in [(us, "one of you"), (club, "one in the club")] {
         say(&bob, conv, text);
         hears(&main, &bob, text).await;
     }
-    assert_eq!(relay.queued_for(&laptop), queued, "nothing more for it");
+    assert_eq!(
+        relay.queued_for(&laptop).await,
+        queued,
+        "nothing more for it"
+    );
 
     // and stays offline once started again
     assert!(new.stop(Duration::from_secs(30)));

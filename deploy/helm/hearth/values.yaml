@@ -32,8 +32,11 @@ relay:
   # change applies without restarting the relay. The chart sets `listen`,
   # `data`, `log.format` (json) and, with webCertificate, [browsers].
   config: |
+    # of each relay; together, keep them well below persistence.size
+    [messages]
+    storage = "4 GiB"
     [files]
-    storage = "10 GiB" # of each relay; keep it below persistence.size
+    storage = "10 GiB"
 
   service:
     # UDP (QUIC, WebTransport) and TCP (fallback) on the same port: a
@@ -58,7 +61,7 @@ relay:
   persistence:
     # TLS identity (desktop clients pin it), offline message queues and files.
     enabled: true
-    size: 12Gi
+    size: 20Gi
     storageClassName: ""
     accessModes: [ReadWriteOnce]
 
@@ -77,7 +80,8 @@ relay:
   extraEnv: []
   resources:
     requests: { cpu: 250m, memory: 128Mi }
-    limits: { memory: 1Gi }
+    # 80 KiB for each connection, up to `connections.max` (50,000)
+    limits: { memory: 5Gi }
   # With several replicas: how many Kubernetes may stop at once, to drain nodes.
   podDisruptionBudget:
     enabled: true

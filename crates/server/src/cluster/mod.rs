@@ -275,6 +275,21 @@ pub struct Mailbox {
     pub has_bundle: bool,
 }
 
+/// What a relay has in a mailbox, for another to say what it lacks.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Holds {
+    /// When the bundle was, if there is one.
+    pub published: Option<u64>,
+    /// Their ids.
+    pub messages: Vec<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Lacks {
+    pub bundle: bool,
+    pub messages: Vec<u64>,
+}
+
 /// Asked by one relay of another, each on a stream of its own.
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Request {
@@ -320,6 +335,16 @@ pub enum Request {
         one_time: Vec<OneTimePrekey>,
         messages: Vec<Queued>,
     },
+    /// What is not here of these mailboxes, whose identities start with the
+    /// same byte.
+    MailMissing {
+        mailboxes: Vec<(IdentityKey, Holds)>,
+    },
+    /// Which of these device lists are not here, or older. Their slots start
+    /// with the same byte.
+    RecordsMissing {
+        slots: Vec<(RecordSlot, u64)>,
+    },
     /// Keep a device list. A slot that is empty must be paid, and the answer
     /// is [`ErrorCode::BadToken`] if it was not.
     PutRecord {
@@ -362,6 +387,9 @@ pub enum Reply {
     /// `None`: the identity signed in elsewhere since.
     Attached(Option<Mailbox>),
     Bundle(Option<Box<PrekeyBundle>>),
+    /// In the order of the mailboxes.
+    MailMissing(Vec<Lacks>),
+    RecordsMissing(Vec<(RecordSlot, u64)>),
     Record(Option<StoredRecord>),
     Granted {
         evaluated: Vec<[u8; 32]>,
