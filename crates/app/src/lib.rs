@@ -14,10 +14,10 @@ mod web;
 
 pub use assets::Assets;
 pub use boot::{OnStart, Starter};
-pub use gpui_component::ThemeMode;
 
 use gpui::{App, AppContext, Entity, Window};
 use gpui_component::Root;
+use hearth_client::Appearance;
 
 /// Global UI setup (components, fonts, key bindings).
 pub fn init(cx: &mut App) {
@@ -38,14 +38,11 @@ pub fn main_view(
     start: Starter,
     on_start: OnStart,
     passphrase: Option<String>,
-    theme: Option<ThemeMode>,
+    theme: Option<Appearance>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Root> {
-    match theme {
-        Some(mode) => theme::force(mode, window, cx),
-        None => theme::follow_system(window, cx),
-    }
+    theme::start(theme, window, cx);
     let view = cx.new(|cx| boot::Boot::new(start, on_start, passphrase, window, cx));
     cx.new(|cx| Root::new(view, window, cx))
 }

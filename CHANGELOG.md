@@ -120,6 +120,13 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The settings are a page in parts, and what you change applies at once. Light
+  and dark themes with their own colors, chosen there or by the system. The
+  window works from 360 × 480 up: a narrow one shows the conversations or the
+  open one. Messages are grouped by day, and pin, mute and details are in a
+  menu, also with a right click.
+- Sounds: a call goes out, it ends, someone joins or leaves it, a message
+  arrives. Each kind has its switch.
 - Several relays that make one service (`[cluster]`, or `relay.replicas` in
   the Helm chart), for more people than one takes, and to go on when one
   stops: queues, prekeys and files are each on two of them, and calls cross

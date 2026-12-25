@@ -39,7 +39,6 @@ impl HearthApp {
                         I::Play
                     })
                     .ghost()
-                    .small()
                     .tooltip(if playing.is_some() { "Stop" } else { "Play" })
                     .disabled(m.status == MessageStatus::Failed)
                     .on_click(self.sends(match playing {
@@ -79,7 +78,6 @@ impl HearthApp {
         Button::new("record")
             .icon(I::Mic)
             .ghost()
-            .small()
             .tooltip(if self.call.is_some() {
                 "No voice messages during a call"
             } else {
@@ -110,7 +108,6 @@ impl HearthApp {
                 Button::new("voice-drop")
                     .icon(I::Trash)
                     .ghost()
-                    .small()
                     .tooltip("Drop")
                     .on_click(self.sends(Command::StopRecording { send: false })),
             )
@@ -118,7 +115,6 @@ impl HearthApp {
                 Button::new("voice-send")
                     .icon(I::SendHorizontal)
                     .primary()
-                    .small()
                     .tooltip("Send the voice message")
                     .on_click(self.sends(Command::StopRecording { send: true })),
             )

@@ -51,16 +51,23 @@ impl Panes {
         Self { sidebar, main }
     }
 
-    /// Both, side by side.
-    pub(super) fn render(&self) -> Div {
+    /// Both, side by side, or in a narrow window the sidebar or the other.
+    pub(super) fn render(&self, sidebar_alone: Option<bool>) -> Div {
         let main = StyleRefinement::default().flex_1().min_w_0().h_full();
         let sidebar = StyleRefinement::default();
-        let sidebar = sidebar.w(px(SIDEBAR_W)).h_full().flex_none();
+        let sidebar = match sidebar_alone {
+            Some(_) => sidebar.size_full(),
+            None => sidebar.w(px(SIDEBAR_W)).h_full().flex_none(),
+        };
         h_flex()
             .size_full()
             .items_start()
-            .child(self.sidebar.clone().cached(sidebar))
-            .child(self.main.clone().cached(main))
+            .when(sidebar_alone != Some(false), |d| {
+                d.child(self.sidebar.clone().cached(sidebar))
+            })
+            .when(sidebar_alone != Some(true), |d| {
+                d.child(self.main.clone().cached(main))
+            })
     }
 
     pub(super) fn draw_sidebar(&self, cx: &mut App) {

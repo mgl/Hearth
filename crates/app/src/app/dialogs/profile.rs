@@ -20,7 +20,7 @@ fn secret(placeholder: &'static str, window: &mut Window, cx: &mut App) -> Entit
 
 impl HearthApp {
     /// Ask for a passphrase: that of the profile, or of a backup to make.
-    pub(super) fn open_passphrase(
+    pub(in crate::app) fn open_passphrase(
         &mut self,
         backup: bool,
         window: &mut Window,

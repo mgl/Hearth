@@ -144,81 +144,99 @@ impl HearthApp {
         let conv = ConvId::Group(g);
         let admin = group.admins.contains(&self.me);
         let link = self.group_link(group);
-        let channels = h_flex()
-            .gap_2()
-            .child(section_title("Channels", p))
-            .child(div().flex_1())
-            .when(admin, |d| {
-                d.child(
-                    Button::new("rename-group")
-                        .label("Rename the group")
-                        .icon(I::Pencil)
-                        .ghost()
-                        .small()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.open_rename_group(g, window, cx)
-                        })),
-                )
-            });
+        // a title, and what can be added under it
+        let titled = |title: &str, add: Option<Button>| {
+            h_flex()
+                .min_h(px(32.))
+                .gap_2()
+                .child(section_title(title, p).flex_1().min_w_0())
+                .children(add)
+        };
+        let new_channel = admin.then(|| {
+            Button::new("add-channel")
+                .label("New channel")
+                .icon(I::Plus)
+                .ghost()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_new_channel(g, window, cx)
+                }))
+        });
+        let add_members = admin.then(|| {
+            Button::new("add-members")
+                .label("Add")
+                .icon(I::UserPlus)
+                .ghost()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    let selected = BTreeSet::new();
+                    let modal = Modal::AddMembers { group: g, selected };
+                    this.open_modal(modal, window, cx)
+                }))
+        });
+        let rename = admin.then(|| {
+            Button::new("rename-group")
+                .label("Rename")
+                .icon(I::Pencil)
+                .outline()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_rename_group(g, window, cx)
+                }))
+        });
+        let leave = Button::new("leave-group")
+            .label("Leave the group")
+            .icon(I::LogOut)
+            .danger()
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.client.send(Command::LeaveGroup(g));
+                this.close_modal(window, cx);
+            }));
+        let members = match group.members.len() {
+            1 => "1 member".to_string(),
+            count => format!("{count} members"),
+        };
         dialog
             .title(
                 h_flex()
+                    .pb_2()
                     .gap_3()
-                    .child(self.group_face(&g, 32., p))
+                    .child(self.group_face(&g, 40., p))
                     .child(div().min_w_0().truncate().child(group.name.clone())),
             )
             .child(
                 v_flex()
-                    .gap_2()
-                    .when(admin, |d| d.child(self.picture_buttons(Some(g), cx)))
+                    .gap_4()
+                    .when(admin, |d| {
+                        d.child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(self.picture_buttons(Some(g), cx))
+                                .children(rename),
+                        )
+                    })
                     .when(admin || link.is_some(), |d| {
                         d.child(self.link_field(g, link, admin, p, cx))
                     })
-                    .child(channels)
-                    .child(self.channel_list(group, admin, p, cx))
-                    .child(self.lifetime_field(conv, admin, p))
-                    .child(section_title(
-                        &format!("{} members", group.members.len()),
-                        p,
-                    ))
-                    .child(self.member_list(group, p)),
-            )
-            .footer(
-                self.footer(None, cx)
-                    .child(self.clear_button(conv, cx))
-                    .when(admin, |f| {
-                        f.child(
-                            Button::new("add-channel")
-                                .label("New channel")
-                                .icon(I::Hash)
-                                .outline()
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                    this.open_new_channel(g, window, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("add-members")
-                                .label("Add")
-                                .icon(I::UserPlus)
-                                .primary()
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                    let selected = BTreeSet::new();
-                                    let modal = Modal::AddMembers { group: g, selected };
-                                    this.open_modal(modal, window, cx)
-                                })),
-                        )
-                    })
                     .child(
-                        Button::new("leave-group")
-                            .label("Leave")
-                            .icon(I::LogOut)
-                            .danger()
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.client.send(Command::LeaveGroup(g));
-                                this.close_modal(window, cx);
-                            })),
+                        v_flex()
+                            .child(titled(&members, add_members))
+                            .child(self.member_list(group, p)),
+                    )
+                    .child(
+                        v_flex()
+                            .child(titled("Channels", new_channel))
+                            .child(self.channel_list(group, admin, p, cx)),
+                    )
+                    .child(self.lifetime_field(conv, admin, p))
+                    .child(div().h_px().bg(p.border))
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(self.clear_button(conv, cx))
+                            .child(leave),
                     ),
             )
+            .footer(self.footer(None, cx))
     }
 
     fn channel_list(
@@ -233,13 +251,11 @@ impl HearthApp {
         let removable = admin && group.channels.len() > 1;
         v_flex()
             .id("channels")
-            .max_h(px(140.))
-            .overflow_y_scroll()
             .children(group.channels.iter().enumerate().map(|(i, c)| {
                 let name = c.clone();
                 h_flex()
                     .gap_2()
-                    .h(px(28.))
+                    .h(px(34.))
                     .text_sm()
                     .child(icon(I::Hash, 14., p.muted_fg))
                     .child(div().flex_1().min_w_0().truncate().child(c.clone()))
@@ -248,7 +264,6 @@ impl HearthApp {
                             Button::new(("remove-channel", i))
                                 .icon(I::Trash)
                                 .ghost()
-                                .small()
                                 .tooltip("Remove this channel")
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     let modal = Modal::RemoveChannel(g, name.clone());
@@ -263,15 +278,13 @@ impl HearthApp {
     fn member_list(&self, group: &GroupView, p: Pal) -> Stateful<Div> {
         v_flex()
             .id("members")
-            .max_h(px(320.))
-            .overflow_y_scroll()
             .gap_0p5()
             .children(group.members.iter().enumerate().map(|(i, &m)| {
                 let admin = group.admins.contains(&m);
                 h_flex()
                     .gap_3()
                     .py_1()
-                    .child(self.face(&m, 28.))
+                    .child(self.face(&m, 32.))
                     .child(
                         div()
                             .flex_1()
@@ -283,7 +296,7 @@ impl HearthApp {
                     .when(admin, |d| d.child(small("Admin", p)))
                     .when(m != self.me, |d| d.child(self.block_button(i, m)))
                     .when(overrules(&group.admins, &self.me, &m), |d| {
-                        let promote = Button::new(("promote", i)).icon(I::Crown).small();
+                        let promote = Button::new(("promote", i)).icon(I::Crown);
                         let promote = match admin {
                             true => promote.primary().tooltip("No longer admin"),
                             false => promote.ghost().tooltip("Make admin"),
@@ -297,7 +310,6 @@ impl HearthApp {
                             Button::new(("kick", i))
                                 .icon(I::UserMinus)
                                 .ghost()
-                                .small()
                                 .tooltip("Remove from group")
                                 .on_click(self.sends(Command::RemoveGroupMember {
                                     group: group.id,
@@ -309,7 +321,7 @@ impl HearthApp {
     }
 
     fn block_button(&self, i: usize, id: IdentityKey) -> Button {
-        let b = Button::new(("block", i)).icon(I::Ban).small();
+        let b = Button::new(("block", i)).icon(I::Ban);
         if self.blocked.contains_key(&id) {
             let unblock = self.sends(Command::Unblock(id));
             b.danger().tooltip("Unblock").on_click(unblock)
@@ -337,7 +349,7 @@ impl HearthApp {
             let make = Button::new("link-make")
                 .label("Create a link")
                 .icon(I::Link);
-            return field("Invite link", h_flex().child(set(make.small(), true)), p);
+            return field("Invite link", h_flex().child(set(make, true)), p);
         };
         let copied = link.clone();
         let row = h_flex()
@@ -372,7 +384,7 @@ impl HearthApp {
     pub(super) fn lifetime_field(&self, conv: ConvId, ours: bool, p: Pal) -> Div {
         let now = self.lifetime_of(&conv);
         let choices = LIFETIMES.map(|(secs, label)| {
-            let b = Button::new(label).label(label).small();
+            let b = Button::new(("lifetime", secs.unwrap_or(0) as usize)).label(label);
             let b = if secs == now {
                 b.primary()
             } else {
@@ -381,15 +393,15 @@ impl HearthApp {
             b.disabled(!ours && secs != now)
                 .on_click(self.sends(Command::SetLifetime { conv, secs }))
         });
-        let choices = h_flex().gap_1().children(choices);
+        let choices = h_flex().flex_wrap().gap_1().children(choices);
         field("New messages disappear after", choices, p)
     }
 
     pub(super) fn clear_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
         Button::new("clear-history")
             .icon(I::Eraser)
+            .label("Clear the conversation")
             .outline()
-            .tooltip("Clear the conversation")
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.open_modal(Modal::ClearHistory(conv), window, cx)
             }))

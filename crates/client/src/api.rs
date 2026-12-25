@@ -329,6 +329,11 @@ pub enum Command {
     /// Whether the desktop app looks for updates (`update`), saved with the
     /// profile.
     SetUpdates(bool),
+    /// Play the sound of a new message: the app knows if the user already
+    /// sees it ([`Event::Alert`]).
+    MessageSound,
+    /// Light or dark, saved with the profile. The app applies it.
+    SetAppearance(Appearance),
     /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
     ListAudioDevices,
     /// Microphone and speakers to use; applies at once, including to a call
@@ -656,6 +661,15 @@ impl VoiceSettings {
     }
 }
 
+/// Light or dark, or as the system is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 /// How the user is told of what happens while they look elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSettings {
@@ -663,6 +677,11 @@ pub struct AlertSettings {
     pub do_not_disturb: bool,
     /// Alerts show the text of messages.
     pub preview: bool,
+    /// Heard when a message arrives.
+    pub message_sound: bool,
+    /// Heard when a call goes out or ends, and when someone joins or leaves
+    /// it.
+    pub call_sounds: bool,
 }
 
 impl Default for AlertSettings {
@@ -670,6 +689,8 @@ impl Default for AlertSettings {
         Self {
             do_not_disturb: false,
             preview: true,
+            message_sound: true,
+            call_sounds: true,
         }
     }
 }
@@ -745,6 +766,7 @@ pub struct Snapshot {
     pub push_to_talk: PushToTalk,
     /// Whether the desktop app looks for updates.
     pub updates: bool,
+    pub appearance: Appearance,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// Those not at 100 % ([`Command::SetVolume`]).

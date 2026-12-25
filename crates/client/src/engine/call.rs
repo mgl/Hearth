@@ -248,6 +248,7 @@ impl Engine {
             return;
         }
         let left: Vec<IdentityKey> = c.in_room.difference(&now_in).copied().collect();
+        let joined = now_in.difference(&c.in_room).next().is_some();
         let had_peers = !c.in_room.is_empty();
         c.in_room = now_in.clone();
         for l in &left {
@@ -271,9 +272,10 @@ impl Engine {
         }
         if direct_ended {
             self.emit(Event::Notice("Call ended.".into()));
-            self.leave_call();
+            self.end_call();
             return;
         }
+        self.sound_of_peers(joined, !left.is_empty());
         self.emit_call();
     }
 
@@ -351,7 +353,7 @@ impl Engine {
         if self.call.as_ref().is_some_and(ours) {
             self.log_call(from, &call, now_millis(), true, CallEnd::Declined);
             self.emit(Event::Notice("Call declined.".into()));
-            self.leave_call();
+            self.end_call();
         }
     }
 
@@ -401,7 +403,7 @@ impl Engine {
             && c.started.elapsed() > RING_TIMEOUT
         {
             self.emit(Event::Notice("No answer.".into()));
-            self.leave_call();
+            self.end_call();
         }
     }
 

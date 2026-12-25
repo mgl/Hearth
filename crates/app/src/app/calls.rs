@@ -55,6 +55,19 @@ fn quality_details(q: &CallQuality, label: &str) -> Vec<String> {
     lines
 }
 
+/// Tells a call from another on screen.
+fn call_number(call: &CallId) -> u64 {
+    call.iter().take(8).fold(0, |n, b| n << 8 | u64::from(*b))
+}
+
+fn call_status(call: &CallView, p: Pal) -> (&'static str, Hsla) {
+    match call.phase {
+        CallPhase::Outgoing => ("Calling…", p.warning),
+        CallPhase::Active if call.participants.is_empty() => ("Waiting", p.warning),
+        CallPhase::Active => ("Connected", p.success),
+    }
+}
+
 impl HearthApp {
     /// Answer or decline a call that rings; one that no longer does is left.
     pub(super) fn answer(&mut self, call: CallId, yes: bool, cx: &mut Context<Self>) {
@@ -92,11 +105,7 @@ impl HearthApp {
             ConvId::Direct(_) => title,
         };
         let alone = call.participants.is_empty();
-        let (status, color) = match call.phase {
-            CallPhase::Outgoing => ("Calling…", p.warning),
-            CallPhase::Active if alone => ("Waiting", p.warning),
-            CallPhase::Active => ("Connected", p.success),
-        };
+        let (status, color) = call_status(call, p);
         let connected = call.phase == CallPhase::Active && !alone;
         let quality = self.quality.filter(|_| connected);
         v_flex()
@@ -108,7 +117,7 @@ impl HearthApp {
             .rounded(p.radius)
             .border_1()
             .border_color(p.side_border)
-            .bg(p.bg)
+            .bg(p.card)
             .child(
                 h_flex()
                     .gap_2()
@@ -146,9 +155,44 @@ impl HearthApp {
             .child(self.call_controls(call, cx))
     }
 
+    /// The call in progress, above what takes the place of the sidebar.
+    pub(super) fn render_call_bar(
+        &self,
+        call: &CallView,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (status, color) = call_status(call, p);
+        let bar = h_flex()
+            .flex_none()
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .bg(p.card)
+            .border_b_1()
+            .border_color(p.border)
+            .child(dot(color, 8.))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(self.conv_title(&call.conv)),
+                    )
+                    .child(small(status, p).truncate()),
+            )
+            .child(self.call_controls(call, cx).flex_none().w(px(216.)));
+        appear("call-bar", bar)
+    }
+
     fn call_controls(&self, call: &CallView, cx: &mut Context<Self>) -> Div {
         let context = Some("HearthApp");
-        let button = |id, icon| Button::new(id).icon(icon).small().flex_1();
+        let button = |id, icon| Button::new(id).icon(icon).flex_1();
         // in red while others do not hear us, or we do not hear them
         let cut = |b: Button, off: bool| {
             b.with_variant(match off {
@@ -203,7 +247,7 @@ impl HearthApp {
         let percent = self.volumes.get(&id).copied().unwrap_or(100);
         let slider = self.volume.as_ref().filter(|(of, _)| *of == id);
         let slider = slider.map(|(_, s)| s.clone());
-        let avatar = self.voice_face(&id, 24., self.level_of(&id) > SPEAKING, p);
+        let avatar = self.voice_face(&id, 28., self.level_of(&id) > SPEAKING, p);
         Popover::new(format!("volume-{}", hex(&id)))
             .anchor(gpui::Anchor::BottomLeft)
             .open(slider.is_some())
@@ -265,63 +309,64 @@ impl HearthApp {
     ) -> Option<impl IntoElement> {
         let (call, from) = *self.incoming.last()?;
         let name = self.name_of(&from);
-        Some(
-            h_flex()
-                .absolute()
-                .top_4()
-                .left_0()
-                .w_full()
-                .justify_center()
-                .child(
-                    h_flex()
-                        .w(px(380.))
-                        .p_3()
-                        .gap_3()
-                        .rounded(px(12.))
-                        .bg(p.popover)
-                        .border_1()
-                        .border_color(p.border)
-                        .shadow_lg()
-                        .child(self.voice_face(&from, 36., true, p))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.fg)
-                                        .truncate()
-                                        .child(name),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap_1()
-                                        .text_xs()
-                                        .text_color(p.muted_fg)
-                                        .child(icon(I::PhoneIncoming, 12., p.muted_fg))
-                                        .child("Incoming call"),
-                                ),
-                        )
-                        .child(
-                            Button::new("decline")
-                                .icon(I::PhoneOff)
-                                .danger()
-                                .tooltip("Decline")
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.answer(call, false, cx)
-                                })),
-                        )
-                        .child(
-                            Button::new("accept")
-                                .icon(I::Phone)
-                                .success()
-                                .tooltip("Answer")
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.answer(call, true, cx)
-                                })),
-                        ),
-                ),
-        )
+        let banner = h_flex()
+            .absolute()
+            .top_4()
+            .left_0()
+            .w_full()
+            .justify_center()
+            .child(
+                h_flex()
+                    .w_full()
+                    .max_w(px(400.))
+                    .mx_3()
+                    .p_3()
+                    .gap_3()
+                    .rounded(px(12.))
+                    .bg(p.popover)
+                    .border_1()
+                    .border_color(p.border)
+                    .shadow_lg()
+                    .child(self.voice_face(&from, 36., true, p))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.fg)
+                                    .truncate()
+                                    .child(name),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(p.muted_fg)
+                                    .child(icon(I::PhoneIncoming, 12., p.muted_fg))
+                                    .child("Incoming call"),
+                            ),
+                    )
+                    .child(
+                        Button::new("decline")
+                            .icon(I::PhoneOff)
+                            .danger()
+                            .tooltip("Decline")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.answer(call, false, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("accept")
+                            .icon(I::Phone)
+                            .success()
+                            .tooltip("Answer")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.answer(call, true, cx)
+                            })),
+                    ),
+            );
+        Some(appear(("incoming", call_number(&call)), banner))
     }
 }

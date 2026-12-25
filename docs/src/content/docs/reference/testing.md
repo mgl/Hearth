@@ -83,7 +83,7 @@ Chromium through Playwright (`scripts/web-e2e.cjs`):
   attach button, downloaded and checked by the peer;
 - a second tab on the same profile is refused;
 - a voice call with the native peer;
-- the settings dialog, device switching, and a simulated unplug and replug
+- the settings, in a wide and in a narrow window, device switching, and a simulated unplug and replug
   of the microphone;
 - UDP blocked (`scripts/web-e2e-ws.cjs`): a second relay with a CA
   certificate for `localhost`, reached through a forwarder that passes TCP

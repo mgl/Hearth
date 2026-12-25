@@ -388,7 +388,8 @@ fn percent(done: u64, total: u64) -> u64 {
 fn picture_frame((w, h): (f32, f32), p: Pal) -> Div {
     div()
         .w(px(w))
-        .h(px(h))
+        .max_w_full()
+        .aspect_ratio(w / h)
         .rounded(px(8.))
         .overflow_hidden()
         .bg(p.muted.opacity(0.5))
@@ -450,6 +451,7 @@ fn file_card(
     h_flex()
         .w(px(340.))
         .max_w_full()
+        .max_w_full()
         .gap_3()
         .px_3()
         .py_2()
@@ -490,7 +492,6 @@ fn file_card(
             Button::new(SharedString::from(format!("save-{}", hex(&m.id))))
                 .icon(I::Download)
                 .ghost()
-                .small()
                 .tooltip("Save")
                 .disabled(m.status == MessageStatus::Failed)
                 .on_click(

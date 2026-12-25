@@ -53,7 +53,7 @@ the DeepFilterNet repository, at a pinned commit, checks its SHA-256 and caches
 it in `$CARGO_HOME/hearth-models`. Offline, `HEARTH_DFN_MODEL` can point at a
 local copy.
 
-Each stage can be turned off in **Settings › Voice** (Ctrl+, or the gear):
+Each stage can be turned off in **Settings › Voice and video** (Ctrl+, or the gear):
 
 - echo cancellation is useless with a headset;
 - noise suppression is best off to share music;
@@ -69,7 +69,7 @@ older version ignores blocks it does not know (test
 
 ## Devices
 
-**Settings › Voice** also picks the microphone and the speakers, with a
+**Settings › Voice and video** also picks the microphone and the speakers, with a
 "System default" entry that follows the system's default device (under
 PipeWire and in Chromium, even when it changes during a call). The lists update
 themselves when a device is plugged in or out while the dialog is open. A

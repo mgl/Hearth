@@ -2,6 +2,8 @@
 //! are written.
 
 use super::*;
+use gpui::{Animation, AnimationExt, ease_out_quint};
+use std::time::Duration;
 
 /// A voice message's length or position: `m:ss`, to the nearest second.
 pub(super) fn fmt_ms(ms: u32) -> String {
@@ -37,6 +39,8 @@ pub(super) struct Pal {
     pub(super) warning: Hsla,
     pub(super) danger: Hsla,
     pub(super) popover: Hsla,
+    /// What is set apart from the background: a card, a field.
+    pub(super) card: Hsla,
     pub(super) radius: gpui::Pixels,
 }
 
@@ -60,6 +64,7 @@ impl Pal {
             warning: t.warning,
             danger: t.danger,
             popover: t.popover,
+            card: t.group_box,
             radius: t.radius,
         }
     }
@@ -69,18 +74,61 @@ pub(super) fn short(id: &IdentityKey) -> String {
     identity_to_string(id).chars().take(8).collect()
 }
 
+/// A time here, and today's date.
+fn local(ts: u64) -> Option<(jiff::ZonedDateTime, jiff::civil::Date)> {
+    let tz = jiff::tz::TimeZone::system();
+    let t = jiff::Timestamp::from_millisecond(ts as i64).ok()?;
+    let today = jiff::Timestamp::now().to_zoned_datetime(tz.clone()).date();
+    Some((t.to_zoned_datetime(tz), today))
+}
+
+/// The time of day.
+pub(super) fn fmt_clock(ts: u64) -> String {
+    local(ts).map_or_else(String::new, |(t, _)| t.strftime("%H:%M").to_string())
+}
+
+/// The time, with its date unless it is today.
 pub(super) fn fmt_time(ts: u64) -> String {
-    let Ok(t) = jiff::Timestamp::from_millisecond(ts as i64) else {
+    let Some((t, today)) = local(ts) else {
         return String::new();
     };
-    let tz = jiff::tz::TimeZone::system();
-    let z = t.to_zoned_datetime(tz.clone());
-    let today = jiff::Timestamp::now().to_zoned_datetime(tz).date();
-    if z.date() == today {
-        z.strftime("%H:%M").to_string()
-    } else {
-        z.strftime("%Y-%m-%d %H:%M").to_string()
+    let format = match t.date() {
+        d if d == today => "%H:%M",
+        d if d.year() == today.year() => "%b %-d, %H:%M",
+        _ => "%b %-d, %Y, %H:%M",
+    };
+    t.strftime(format).to_string()
+}
+
+/// The day, as it separates messages.
+pub(super) fn fmt_day(ts: u64) -> String {
+    local(ts).map_or_else(String::new, |(t, today)| day_name(t.date(), today))
+}
+
+fn day_name(day: jiff::civil::Date, today: jiff::civil::Date) -> String {
+    match day {
+        _ if day == today => "Today".into(),
+        _ if day.tomorrow().is_ok_and(|d| d == today) => "Yesterday".into(),
+        _ if day.year() == today.year() => day.strftime("%A, %B %-d").to_string(),
+        _ => day.strftime("%A, %B %-d, %Y").to_string(),
     }
+}
+
+/// Whether two messages are of the same day here.
+pub(super) fn same_day(a: u64, b: u64) -> bool {
+    match (local(a), local(b)) {
+        (Some((a, _)), Some((b, _))) => a.date() == b.date(),
+        _ => true,
+    }
+}
+
+/// Fade in what just appeared: short enough not to be waited for.
+pub(super) fn appear<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    element: E,
+) -> impl IntoElement {
+    let fade = Animation::new(Duration::from_millis(140)).with_easing(ease_out_quint());
+    element.with_animation(id, fade, |e, shown| e.opacity(shown))
 }
 
 pub(super) fn hex(b: &[u8]) -> String {
@@ -126,8 +174,8 @@ pub(super) fn voice_ring(avatar: Avatar, speaking: bool, p: Pal) -> Div {
 pub(super) fn count_pill(n: u32, p: Pal) -> Div {
     div()
         .flex_none()
-        .min_w(px(18.))
-        .h(px(18.))
+        .min_w(px(20.))
+        .h(px(20.))
         .px_1p5()
         .rounded_full()
         .bg(p.primary)
@@ -151,7 +199,7 @@ pub(super) fn dot(color: Hsla, size: f32) -> Div {
 pub(super) fn section(label: &str, p: Pal) -> Div {
     h_flex().px_2().pt_4().pb_1().justify_between().child(
         div()
-            .text_xs()
+            .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.muted_fg)
             .child(label.to_string()),
@@ -164,7 +212,8 @@ pub(super) fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> State
         .id(id)
         .gap_2()
         .px_2()
-        .h(px(32.))
+        .h(px(38.))
+        .flex_none()
         .rounded(p.radius)
         .text_sm()
         .cursor_pointer()
@@ -204,7 +253,7 @@ pub(super) fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
         .rounded(p.radius)
         .border_1()
         .border_color(p.border)
-        .bg(p.muted.opacity(0.5))
+        .bg(p.muted)
         .font_family("monospace")
         .text_xs()
         .text_color(p.fg)
@@ -214,4 +263,23 @@ pub(super) fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
 /// Small, less visible text: a help, a detail.
 pub(super) fn small(text: impl Into<SharedString>, p: Pal) -> Div {
     div().text_xs().text_color(p.muted_fg).child(text.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::day_name;
+    use jiff::civil::date;
+
+    #[test]
+    fn days_have_a_name() {
+        let today = date(2026, 1, 1);
+        for (day, name) in [
+            (today, "Today"),
+            (date(2025, 12, 31), "Yesterday"),
+            (date(2025, 12, 30), "Tuesday, December 30, 2025"),
+            (date(2026, 1, 3), "Saturday, January 3"),
+        ] {
+            assert_eq!(day_name(day, today), name);
+        }
+    }
 }

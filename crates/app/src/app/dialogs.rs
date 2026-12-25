@@ -10,13 +10,14 @@ mod devices;
 mod groups;
 mod people;
 mod profile;
-mod settings;
+mod setup;
 
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
 use people::AddContactDialog;
 use profile::PassphraseDialog;
-pub(super) use settings::SettingsDialog;
+use setup::SetupDialog;
+pub(super) use setup::{RELAY_EXAMPLE, RELAY_HELP};
 
 /// The open dialog, and what was typed or chosen in it.
 pub(super) enum Modal {
@@ -36,7 +37,8 @@ pub(super) enum Modal {
     },
     /// Remove a channel, for everyone.
     RemoveChannel(GroupId, String),
-    Settings(Box<SettingsDialog>),
+    /// The first questions: a name and a relay.
+    Setup(SetupDialog),
     /// Choose the screen or the window to show.
     ShareScreen,
     /// The passphrase of a backup, to restore it.
@@ -45,14 +47,10 @@ pub(super) enum Modal {
         passphrase: Entity<InputState>,
     },
     Passphrase(PassphraseDialog),
-    /// Our devices, and adding one.
-    Devices,
     RemoveDevice(IdentityKey, SharedString),
     /// Become a device of someone: the code, and the name of this one.
     Join([Entity<InputState>; 2]),
     ContactInfo(IdentityKey),
-    /// Everyone blocked.
-    Blocked,
     GroupInfo(GroupId),
     /// Take back a message we sent.
     DeleteMessage(ConvId, MsgId),
@@ -68,17 +66,15 @@ impl Modal {
             Self::AddContact(d) => Some(&d.id),
             Self::CreateGroup(d) => Some(&d.name),
             Self::AddChannel { name, .. } | Self::RenameGroup { name, .. } => Some(name),
-            Self::Settings(d) => Some(&d.name),
+            Self::Setup(d) => Some(&d.name),
             Self::Restore { passphrase, .. } => Some(passphrase),
             Self::Passphrase(d) => Some(&d.new[0]),
             Self::Join([code, _]) => Some(code),
             Self::AddMembers { .. }
             | Self::RemoveChannel(..)
             | Self::ShareScreen
-            | Self::Devices
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
-            | Self::Blocked
             | Self::GroupInfo(_)
             | Self::DeleteMessage(..)
             | Self::ClearHistory(_)
@@ -97,7 +93,7 @@ impl Modal {
 
     /// Whether it shows how linking a device goes.
     fn links(&self) -> bool {
-        matches!(self, Self::Devices | Self::Join(_))
+        matches!(self, Self::Join(_))
     }
 }
 
@@ -218,7 +214,7 @@ impl HearthApp {
         };
         match modal {
             Modal::AddContact(d) => return self.apply_add_contact(d, window, cx),
-            Modal::Settings(d) => return self.apply_settings(d, cx),
+            Modal::Setup(d) => return self.apply_setup(d, cx),
             Modal::Passphrase(d) => return self.apply_passphrase(d, cx),
             Modal::CreateGroup(d) => {
                 return named(&d.name, &|name| Command::CreateGroup {
@@ -258,7 +254,6 @@ impl HearthApp {
                 group: *group,
                 name: name.clone(),
             }),
-            Modal::Devices => self.stop_linking(),
             Modal::RemoveDevice(key, _) => self.client.send(Command::RemoveDevice(*key)),
             Modal::DeleteMessage(conv, id) => self.client.send(Command::DeleteMessage {
                 conv: *conv,
@@ -266,7 +261,7 @@ impl HearthApp {
             }),
             Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
             Modal::Paste(pasted) => self.send_pasted(pasted, window, cx),
-            Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::Blocked | Modal::ShareScreen => {}
+            Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::ShareScreen => {}
         }
         true
     }
@@ -274,7 +269,7 @@ impl HearthApp {
     /// Draw the open dialog.
     fn show_modal(&mut self, dialog: Dialog, cx: &mut Context<Self>) -> Dialog {
         let p = Pal::of(cx);
-        let dialog = dialog.w(px(460.));
+        let dialog = dialog.w(px(480.));
         // put back below: drawing it needs the rest of the view
         let Some(modal) = self.modal.take() else {
             return dialog;
@@ -300,14 +295,13 @@ impl HearthApp {
                     p,
                 ))
                 .footer(self.danger_footer("Remove", cx)),
-            Modal::Settings(d) => self.settings_dialog(dialog, d, p, cx),
+            Modal::Setup(d) => self.setup_dialog(dialog, d, p, cx),
             Modal::ShareScreen => dialog
                 .title("Share a screen or a window")
                 .child(self.render_screens(p, cx))
                 .footer(self.footer(None, cx)),
             Modal::Restore { passphrase, .. } => self.restore_dialog(dialog, passphrase, p, cx),
             Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),
-            Modal::Devices => self.devices_dialog(dialog, p, cx),
             Modal::RemoveDevice(_, name) => dialog
                 .title("Remove this device?")
                 .child(div().text_sm().child(format!(
@@ -317,7 +311,6 @@ impl HearthApp {
                 .footer(self.danger_footer("Remove", cx)),
             Modal::Join(fields) => self.join_dialog(dialog, fields, p, cx),
             Modal::ContactInfo(id) => self.contact_dialog(dialog, *id, p, cx),
-            Modal::Blocked => self.blocked_dialog(dialog, p, cx),
             Modal::GroupInfo(g) => self.group_dialog(dialog, *g, p, cx),
             Modal::DeleteMessage(..) => dialog
                 .title("Delete this message?")
