@@ -334,6 +334,7 @@ pub enum Command {
     MessageSound,
     /// Light or dark, saved with the profile. The app applies it.
     SetAppearance(Appearance),
+    SetPicker(PickerSettings),
     /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
     ListAudioDevices,
     /// Microphone and speakers to use; applies at once, including to a call
@@ -670,6 +671,16 @@ pub enum Appearance {
     Dark,
 }
 
+/// What the user picks emojis with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PickerSettings {
+    /// The emojis used last, the latest first.
+    pub recent: Vec<String>,
+    /// The skin tone of emojis: 0 for the usual yellow, then 1, the lightest,
+    /// to 5.
+    pub tone: u8,
+}
+
 /// How the user is told of what happens while they look elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSettings {
@@ -767,6 +778,7 @@ pub struct Snapshot {
     /// Whether the desktop app looks for updates.
     pub updates: bool,
     pub appearance: Appearance,
+    pub picker: PickerSettings,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// Those not at 100 % ([`Command::SetVolume`]).

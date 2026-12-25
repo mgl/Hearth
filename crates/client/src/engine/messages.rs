@@ -9,6 +9,8 @@ use crate::seen;
 /// characters: an emoji can take several.
 pub(super) const MAX_REACTIONS: usize = 20;
 const MAX_EMOJI: usize = 12;
+/// Letters that are emojis.
+const LETTERS: &str = "ℹⓂ🅰🅱🅾🅿";
 
 /// Messages a search finds at most.
 const MAX_FOUND: usize = 100;
@@ -65,7 +67,8 @@ fn holds(m: &MessageView, words: &[&str]) -> bool {
 /// Short, and no text: a reaction is no way around the limits of messages.
 fn is_emoji(s: &str) -> bool {
     let n = s.chars().count();
-    let text = |c: char| c.is_alphanumeric() && !c.is_ascii_digit() || c.is_whitespace();
+    let letter = |c: char| c.is_alphanumeric() && !c.is_ascii_digit() && !LETTERS.contains(c);
+    let text = |c: char| letter(c) || c.is_whitespace();
     (1..=MAX_EMOJI).contains(&n) && !s.is_ascii() && !s.chars().any(|c| text(c) || c.is_control())
 }
 
@@ -432,6 +435,19 @@ mod tests {
     fn react(emoji: &str, on: bool) -> Change {
         let emoji = emoji.into();
         Change::React { emoji, on }
+    }
+
+    #[test]
+    fn every_emoji_is_a_reaction_and_no_text_is() {
+        let toned = |e: &'static emojis::Emoji| e.skin_tones().into_iter().flatten();
+        for e in emojis::iter().flat_map(|e| std::iter::once(e).chain(toned(e))) {
+            assert!(is_emoji(e.as_str()), "{}", e.name());
+        }
+        for text in ["", "a", "é", "ok", "日本", "🔥 🔥", "🔥a", "1", "🔥\n"] {
+            assert!(!is_emoji(text), "{text:?}");
+        }
+        assert!(is_emoji(&"🔥".repeat(MAX_EMOJI)));
+        assert!(!is_emoji(&"🔥".repeat(MAX_EMOJI + 1)));
     }
 
     #[tokio::test]

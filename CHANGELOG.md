@@ -11,7 +11,8 @@ The first release. Hearth has:
 - **Conversations** between two people, and groups with text channels, several
   administrators, invite links and pictures.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
-  replied to, or set to disappear. Mentions, and requests from strangers.
+  replied to, or set to disappear. Mentions, requests from strangers, and every
+  emoji, found by name.
 - **Files** up to 100 MB, images, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing,
   push-to-talk, echo cancellation and neural noise suppression. They hold on

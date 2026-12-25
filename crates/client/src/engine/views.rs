@@ -55,6 +55,7 @@ impl Engine {
             push_to_talk: self.st.push_to_talk.clone(),
             updates: self.st.updates,
             appearance: self.st.appearance,
+            picker: self.st.picker.clone(),
             devices: self.st.devices.clone(),
             alerts: self.st.alerts,
             volumes: self.st.volumes.iter().map(|(id, v)| (*id, *v)).collect(),

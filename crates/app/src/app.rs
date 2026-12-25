@@ -39,6 +39,7 @@ mod messages;
 mod names;
 mod panes;
 mod parts;
+mod picker;
 mod search;
 mod settings;
 mod sidebar;
@@ -54,6 +55,7 @@ use files::{FileSlot, PREVIEW_H};
 use messages::{Composing, Pasted};
 use panes::Panes;
 use parts::*;
+use picker::Picking;
 use settings::Settings;
 use sidebar::SIDEBAR_W;
 use talk::{Held, Talking, key_name};
@@ -179,8 +181,9 @@ pub struct HearthApp {
     reacting: Option<MsgId>,
     /// The message under the pointer, which shows what can be done with it.
     hovered: Option<MsgId>,
-    /// Whether an emoji is being picked for the composer.
-    picking: bool,
+    /// The emoji being picked, for the composer or as a reaction.
+    picking: Option<Picking>,
+    picker_settings: PickerSettings,
     /// Which of the names offered for an `@` is selected, `None` once they
     /// are refused.
     mention: Option<usize>,
@@ -278,6 +281,7 @@ impl HearthApp {
         });
         let resized = cx.observe_window_bounds(window, |this, window, cx| {
             fit_notices(window, cx);
+            this.picker_resized(window, cx);
             let narrow = is_narrow(window);
             if std::mem::replace(&mut this.narrow, narrow) != narrow {
                 this.settings_resized();
@@ -336,7 +340,8 @@ impl HearthApp {
             drafts: HashMap::new(),
             reacting: None,
             hovered: None,
-            picking: false,
+            picking: None,
+            picker_settings: PickerSettings::default(),
             mention: None,
             modal: None,
             settings: None,
@@ -403,8 +408,9 @@ impl HearthApp {
 }
 
 impl Render for HearthApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
+        let picker = self.render_picker(window, cx);
         let incoming = self.render_incoming(p, cx).map(|e| e.into_any_element());
         let settings = self.settings.as_ref();
         let settings = settings.map(|s| self.render_settings(s, p, cx));
@@ -464,6 +470,7 @@ impl Render for HearthApp {
             .relative()
             .bg(p.bg)
             .text_color(p.fg)
+            .children(picker)
             .children(incoming)
     }
 }

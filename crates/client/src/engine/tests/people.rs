@@ -279,3 +279,17 @@ async fn the_theme_is_kept() {
     assert!(b.changed());
     assert_eq!(b.e.snapshot().appearance, Appearance::Dark);
 }
+
+#[tokio::test]
+async fn what_emojis_are_picked_with_is_kept() {
+    let mut b = Bench::new("picker");
+    assert_eq!(b.e.snapshot().picker, PickerSettings::default());
+    b.changed();
+    let picker = PickerSettings {
+        recent: vec!["🔥".into()],
+        tone: 3,
+    };
+    b.e.command(Command::SetPicker(picker.clone()));
+    assert!(b.changed());
+    assert_eq!(b.e.snapshot().picker, picker);
+}

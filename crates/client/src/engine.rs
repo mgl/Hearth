@@ -659,6 +659,10 @@ impl Engine {
                 self.st.appearance = a;
                 self.dirty = true;
             }
+            Command::SetPicker(p) => {
+                self.st.picker = p;
+                self.dirty = true;
+            }
             Command::ListAudioDevices => crate::audio::list_devices(self.events.clone()),
             Command::SetAudioDevices(d) => self.set_devices(d),
             Command::ShowCamera(on) => {
