@@ -1119,6 +1119,9 @@ mod tests {
             "socks5://proxy:1080",
             "http://user:password@proxy:3128",
             "a proxy:3128",
+            "a/proxy:3128",
+            "user@proxy:3128",
+            "a\u{7}proxy:3128",
             "proxy:3128/path",
         ] {
             assert_eq!(server(wrong), None, "{wrong}");
