@@ -17,6 +17,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   used only once its pictures proved right, and the processor takes over when
   it fails. **Video on the graphics card**, in the settings, turns it off.
   Earlier profiles are not read.
+- Relay: it keeps queues, prekeys and device lists in an embedded store on
+  disk instead of in memory. With a million messages waiting, it takes 340 MiB
+  of memory instead of 3.9 GiB, and no longer writes them all again every
+  15 s. One-time prekeys survive a crash. `messages.storage` (4 GiB) is the
+  space for the messages that wait, with metrics, a dashboard panel and an
+  alert; the chart's volume is now 20 GiB. Relays that make one service only
+  send each other what is missing. Thousands of clients that reconnect at once
+  get in within a tenth of a second instead of seconds. Earlier relay state is
+  not read, but for the certificate and the files.
+- Relay: stress tests (`stress`) that start relays and measure what they take,
+  in small on every change, and a guide to size a relay.
 - A new logo: a flame that is a speech bubble, with a keyhole. The app shows it
   too. `scripts/demo.sh` starts a relay, a few friends and the app in one
   command, to try Hearth alone.

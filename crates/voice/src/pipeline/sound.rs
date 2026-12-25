@@ -129,6 +129,22 @@ mod tests {
     }
 
     #[test]
+    fn it_is_silent_once_it_told_so() {
+        let mut enc = SoundEncoder::new().unwrap();
+        let mut hear = |volume| {
+            let told = enc.process(&[volume; FRAME], 64_000).unwrap().is_some();
+            (told, enc.is_silent())
+        };
+        assert_eq!(hear(0.0), (false, false), "half a packet");
+        assert_eq!(hear(0.0), (false, true));
+        // the least that is a sound
+        assert_eq!(hear(SILENCE), (false, false));
+        assert_eq!(hear(SILENCE), (true, false));
+        assert_eq!(hear(SILENCE / 2.0), (false, false));
+        assert_eq!(hear(SILENCE / 2.0), (true, true));
+    }
+
+    #[test]
     fn the_rate_is_followed() {
         let mut enc = SoundEncoder::new().unwrap();
         let mut noise = 1u32;

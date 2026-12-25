@@ -217,6 +217,9 @@ mod tests {
         // speakers, and a program that records
         p.program(70, "9", "Audio/Sink", &["FL", "FR"]);
         p.program(80, "9", INPUT, &["FL", "FR"]);
+        // and a picture
+        p.program(90, "9", "Stream/Output/Video", &["FL"]);
+        assert!([71, 91].iter().all(|n| !p.nodes.contains_key(n)));
         p.told(81, &[]);
         assert_eq!(p.pairs(), [(22, 12), (23, 13)]);
         p.remove(22);

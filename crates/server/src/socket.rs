@@ -21,6 +21,11 @@ use tokio_util::sync::CancellationToken;
 const PORT_TRIES: usize = 100;
 /// The first of the ports for anyone's use, which go up to the last.
 const DYNAMIC_PORTS: u16 = 49152;
+/// Bytes of packets that wait to be read, and as many to be sent: the first
+/// that the system takes.
+const SIZES: [usize; 4] = [8 << 20, 4 << 20, 1 << 20, 1 << 18];
+/// With less, the log says how to have more.
+const ENOUGH: usize = 2 << 20;
 
 /// Runs quinn's tasks until the token is cancelled. quinn has no other way to
 /// end them, and keeps for 30 s a connection whose first packet to arrive
@@ -65,6 +70,7 @@ pub async fn bind(addr: SocketAddr, runtime: &Arc<dyn Runtime>) -> io::Result<Bo
         let tcp = TcpListener::bind(at).await;
         match std::net::UdpSocket::bind(at) {
             Ok(udp) if addr.port() != 0 || tcp.is_ok() => {
+                widen(&udp);
                 let (udp, udp_closed) = wrap(runtime.wrap_udp_socket(udp)?);
                 return Ok(Bound {
                     udp,
@@ -77,6 +83,28 @@ pub async fn bind(addr: SocketAddr, runtime: &Arc<dyn Runtime>) -> io::Result<Bo
         }
     }
     Err(error.expect("tried at least once"))
+}
+
+/// Have the system keep more of the packets that arrive while the relay is
+/// busy, as when many clients come back at once: with the usual 200 KiB, most
+/// are lost, and those clients wait for seconds. It may allow less.
+fn widen(udp: &std::net::UdpSocket) {
+    let socket = socket2::SockRef::from(udp);
+    // some systems refuse what is too much, others give what they can
+    let _ = SIZES
+        .iter()
+        .find(|b| socket.set_recv_buffer_size(**b).is_ok());
+    let _ = SIZES
+        .iter()
+        .find(|b| socket.set_send_buffer_size(**b).is_ok());
+    let got = socket.recv_buffer_size().unwrap_or(0);
+    if got < ENOUGH {
+        tracing::info!(
+            "the system keeps {} KiB of incoming packets: for thousands of clients, \
+             raise its limit (net.core.rmem_max on Linux)",
+            got / 1024
+        );
+    }
 }
 
 /// The wrapper around `inner`, and its signal.
@@ -221,6 +249,21 @@ mod tests {
         }
         fn may_fragment(&self) -> bool {
             self.fragment
+        }
+    }
+
+    #[test]
+    fn the_socket_keeps_as_much_as_the_system_allows() {
+        let udp = || std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (plain, wide) = (udp(), udp());
+        widen(&wide);
+        let size = |s| socket2::SockRef::from(s).recv_buffer_size().unwrap();
+        assert!(size(&wide) >= size(&plain));
+        // what the system gives to who asks for the most
+        let most = udp();
+        let most = socket2::SockRef::from(&most);
+        if most.set_recv_buffer_size(SIZES[0]).is_ok() {
+            assert_eq!(size(&wide), most.recv_buffer_size().unwrap());
         }
     }
 

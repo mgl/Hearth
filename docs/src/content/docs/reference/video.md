@@ -178,7 +178,7 @@ cargo test --release -p hearth-client --test weak_network beside_a_camera -- --n
 ## Known limits
 
 - Capture on macOS compiles, and was never run on a real machine. On Windows,
-  cameras and screens were tried on one.
+  cameras, screens and their sound were tried on one.
 - With speakers, the microphone of who shares a screen also picks up the sound
   shared, and the echo canceller, which only knows the voices of the call,
   leaves it in. A headset avoids it.

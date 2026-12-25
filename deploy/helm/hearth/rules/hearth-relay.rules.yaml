@@ -37,6 +37,20 @@ groups:
             It reaches {{ $value }} relays, itself included. Those that are
             left serve everyone, but one more that stops may lose messages.
 
+      - alert: HearthRelayMessageStorageNearLimit
+        expr: |
+          max by (job, instance) (hearth_relay_queued_bytes)
+          / on (job, instance) max by (job, instance) (hearth_relay_queued_limit_bytes)
+          > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Relay {{ $labels.instance }} has used 80% of its message storage"
+          description: >-
+            Messages to people who are away are refused once the limit is
+            reached. Raise `messages.storage` (and the volume), or add relays.
+
       - alert: HearthRelayFileStorageNearLimit
         expr: |
           max by (job, instance) (hearth_relay_blob_stored_bytes)

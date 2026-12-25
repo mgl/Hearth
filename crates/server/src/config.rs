@@ -20,6 +20,7 @@ pub struct Config {
     #[serde(deserialize_with = "path")]
     pub data: Option<PathBuf>,
     pub connections: Connections,
+    pub messages: Messages,
     pub files: Files,
     pub browsers: Browsers,
     pub cluster: Cluster,
@@ -30,6 +31,12 @@ pub struct Config {
 pub struct Connections {
     pub max: usize,
     pub per_ip: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Messages {
+    #[serde(deserialize_with = "bytes")]
+    pub storage: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -324,6 +331,7 @@ mod tests {
                     max: 50_000,
                     per_ip: 32
                 },
+                messages: Messages { storage: 4 << 30 },
                 files: Files {
                     max_size: hearth_crypto::file::MAX_FILE,
                     storage: 10 << 30,
