@@ -656,6 +656,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_hundredth_of_the_space_is_freed_at_once() {
+        let b = Blobs::memory(Files {
+            storage: 1000,
+            keep_at_least: Duration::ZERO,
+            ..limits()
+        });
+        for n in 0..100 {
+            upload(&b, &[n; 10], T0 + u64::from(n)).await;
+        }
+        create(&b, 10, T0 + 1000).unwrap();
+        assert_eq!(b.stored(), (98, 980));
+        create(&b, 10, T0 + 1000).unwrap();
+        assert_eq!(b.stored(), (98, 980), "there was room left");
+    }
+
+    #[tokio::test]
     async fn files_go_to_the_bucket_and_come_back() {
         use crate::bucket::{dated, tests};
         let fake = tests::Fake::start().await;
