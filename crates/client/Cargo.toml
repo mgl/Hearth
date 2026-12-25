@@ -81,6 +81,8 @@ windows-sys = { version = "0.101", features = [
 
 # CFNetwork runs the proxies' scripts
 [target.'cfg(target_os = "macos")'.dependencies]
+# an update takes the app's place in one step
+libc = "0.2"
 objc2-core-foundation = { version = "0.3", default-features = false, features = [
     "std", "CFArray", "CFDate", "CFDictionary", "CFError", "CFNumber", "CFRunLoop", "CFStream", "CFString", "CFURL",
 ] }

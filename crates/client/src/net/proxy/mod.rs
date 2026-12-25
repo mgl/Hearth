@@ -95,7 +95,7 @@ impl Route {
     }
 
     /// `http://host:port`, `host:port` or `direct://`.
-    fn parse(s: &str) -> Option<Self> {
+    pub(crate) fn parse(s: &str) -> Option<Self> {
         if s == "direct://" {
             return Some(Self::Direct);
         }

@@ -6,7 +6,8 @@
 #   the desktop app, hearth-<version>-<platform>:
 #     Linux: .deb, .rpm (both need nfpm), and .tar.gz for the others, with
 #            install.sh (~/.local)
-#     macOS: .zip of Hearth.app (ad-hoc signed; not notarized)
+#     macOS: .dmg to install, .zip for updates: Hearth.app (ad-hoc signed; not
+#            notarized)
 #     Windows: -setup.exe, the installer (needs Inno Setup 6)
 #   hearth-relay-<version>-<platform>.tar.gz|.zip  hearth-server and hearth-web
 set -euo pipefail
@@ -99,6 +100,17 @@ PLIST
     # Gatekeeper asks for confirmation on first launch
     codesign --force --deep --sign - "$bundle"
     (cd "$work/$app" && ditto -c -k --keepParent Hearth.app "$out/$app.zip")
+    # the disk image: drag one onto the other
+    image=$work/image
+    mkdir "$image"
+    ditto "$bundle" "$image/Hearth.app"
+    ln -s /Applications "$image/Applications"
+    # the system's indexer sometimes holds the volume
+    for try in 1 2 3; do
+      hdiutil create -quiet -ov -volname Hearth -srcfolder "$image" -format ULFO "$out/$app.dmg" && break
+      [[ $try != 3 ]] || exit 1
+      sleep 5
+    done
     cp "$bin/hearth-server" "$bin/hearth-web" "$work/$relay/"
     tgz "$relay" "$relay.tar.gz"
     ;;

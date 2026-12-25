@@ -36,7 +36,7 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 /// The same in place of the file there, if any: whatever stops it, `path` has
 /// the old content or the new one.
-fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     write_private(Path::new(&tmp), data)?;

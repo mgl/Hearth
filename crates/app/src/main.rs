@@ -2,14 +2,20 @@
 
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use hearth_app::ThemeMode;
-use hearth_client::{ClientConfig, ClientHandle, Command, Link, Locked, instance};
+use hearth_client::{ClientConfig, ClientHandle, Command, Link, Locked, instance, update};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// The profile was opened, or waits for its passphrase.
+static HEALTHY: AtomicBool = AtomicBool::new(false);
+/// How long a new version must then run to be kept.
+const TRIAL: Duration = Duration::from_secs(10);
 
 /// What the app was started with.
 struct Launch {
@@ -71,6 +77,11 @@ struct Links {
 }
 
 fn main() {
+    // also how the installer finds out whether the app can run
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -83,6 +94,10 @@ fn main() {
     });
     // Hand the invite to the app already open on this profile, if any.
     if instance::forward(&launch.cfg.data_dir, &launch.message) {
+        return;
+    }
+    // Not when an invite link was opened: it would be lost.
+    if update::start(&launch.cfg.data_dir, launch.invite.is_none()) {
         return;
     }
     let (sender, opened) = async_channel::unbounded::<String>();
@@ -143,7 +158,7 @@ fn starter(cfg: ClientConfig, message: String) -> hearth_app::Starter {
         };
         let (message, data_dir) = (message.clone(), cfg.data_dir.clone());
         cx.background_executor().spawn(async move {
-            hearth_client::start(cfg).map_err(|e| {
+            let started = hearth_client::start(cfg).map_err(|e| {
                 let e = format!("{e:#}");
                 // another app may be starting on this profile: it took the
                 // profile, its listener is not up yet
@@ -156,7 +171,19 @@ fn starter(cfg: ClientConfig, message: String) -> hearth_app::Starter {
                     }
                 }
                 e
-            })
+            });
+            if started
+                .as_ref()
+                .err()
+                .is_none_or(|e| Locked::of(e).is_some())
+            {
+                HEALTHY.store(true, Ordering::Relaxed);
+                std::thread::spawn(|| {
+                    std::thread::sleep(TRIAL);
+                    update::works();
+                });
+            }
+            started
         })
     })
 }
@@ -222,6 +249,10 @@ fn quit_with_window(client: Client, cx: &mut App) {
         {
             eprintln!("Hearth: the client did not stop within 3 s");
         }
+        if HEALTHY.load(Ordering::Relaxed) {
+            update::works();
+        }
+        update::finish();
         async {}
     })
     .detach();

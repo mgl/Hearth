@@ -58,7 +58,14 @@ SH
     ditto -x -k "$dir/$app.zip" "$work"
     codesign --verify --deep --strict "$work/Hearth.app"
     [[ -x $work/Hearth.app/Contents/MacOS/hearth ]] || fail "no program in Hearth.app"
-    echo "OK: $app.zip"
+    mkdir "$work/image"
+    hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/image" "$dir/$app.dmg"
+    ok=true
+    codesign --verify --deep --strict "$work/image/Hearth.app" || ok=false
+    [[ $(readlink "$work/image/Applications") == /Applications ]] || ok=false
+    hdiutil detach -quiet "$work/image" || hdiutil detach -force "$work/image"
+    $ok || fail "$app.dmg"
+    echo "OK: $app.zip, $app.dmg"
     ;;
   *) echo "unknown platform $platform" >&2; exit 1 ;;
 esac
