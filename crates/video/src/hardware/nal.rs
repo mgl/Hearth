@@ -73,9 +73,9 @@ pub fn units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut left = after_start(data);
     std::iter::from_fn(move || {
         let from = left?;
-        let end = from.windows(3).position(|w| w == [0, 0, 1]);
-        let unit = &from[..end.unwrap_or(from.len())];
-        left = end.map(|end| &from[end + 3..]);
+        let end = from.windows(3).position(|w| *w == START[1..]);
+        let (unit, rest) = from.split_at(end.unwrap_or(from.len()));
+        left = rest.strip_prefix(&START[1..]);
         // zeros before the next start code are not part of it
         let len = unit
             .iter()
@@ -86,8 +86,8 @@ pub fn units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
 }
 
 fn after_start(data: &[u8]) -> Option<&[u8]> {
-    let at = data.windows(3).position(|w| w == [0, 0, 1])?;
-    Some(&data[at + 3..])
+    let at = data.windows(3).position(|w| *w == START[1..])?;
+    data[at..].strip_prefix(&START[1..])
 }
 
 /// `None` without a picture.
@@ -670,20 +670,21 @@ mod tests {
         }
     }
 
-    /// With what it needs of decoders for three layers.
+    /// With what it needs of decoders for four layers.
     fn hevc_sps(order_bits: u32, lists: u64) -> Writer {
         let mut w = Writer::default();
-        w.bits(16, 0x4201).bits(4, 0).bits(3, 2).bits(1, 1);
+        w.bits(16, 0x4201).bits(4, 0).bits(3, 3).bits(1, 1);
         w.bits(64, 0x0160_0000_0000_0000).bits(32, 0x5A);
-        // the first says its profile, the second its level
-        w.bits(16, 0b10_01 << 12)
-            .bits(64, u64::MAX)
-            .bits(24, 0xFF_FFFF);
-        w.bits(8, 90).numbers(&[0, 1, 1280, 720]);
+        // the first says its profile, the others their level too
+        w.bits(16, 0b10_11_11 << 10);
+        for _ in 0..88 + 2 * 96 {
+            w.bits(1, 1);
+        }
+        w.numbers(&[0, 1, 1280, 720]);
         w.bits(1, 1).numbers(&[1, 2, 3, 4]).numbers(&[0, 0]);
         w.numbers(&[order_bits - 4])
             .bits(1, 1)
-            .numbers(&[4, 1, 2].repeat(3));
+            .numbers(&[4, 1, 2].repeat(4));
         w.numbers(&[0, 3, 0, 3, 1, 1]).bits(1, lists);
         w
     }
