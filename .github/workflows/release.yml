@@ -7,9 +7,13 @@ name: Release
 #   - multi-arch relay and web images on ghcr.io (amd64 and arm64)
 #   - the Helm chart, as an OCI artifact on ghcr.io and as a .tgz
 # and a GitHub release with all files, SHA256SUMS and the CHANGELOG section.
+#
+# Started by hand, it is a dry run: everything is built and signed with a key
+# thrown away, and nothing is published. The files are in the run's artifacts.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -21,11 +25,14 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
+  PUBLISH: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
 
 jobs:
   version:
     name: Check the version
     runs-on: ubuntu-latest
+    # holds the private key, for v* tags alone; none in a dry run
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'release' || '' }}
     outputs:
       version: ${{ steps.v.outputs.version }}
       prerelease: ${{ steps.v.outputs.prerelease }}
@@ -33,16 +40,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: v
         run: |
-          v=${GITHUB_REF_NAME#v}
           crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          v=$crate
+          [[ $PUBLISH != true ]] || v=${GITHUB_REF_NAME#v}
           chart=$(sed -n 's/^appVersion: "\{0,1\}\([^"]*\)"\{0,1\}/\1/p' deploy/helm/hearth/Chart.yaml)
           [[ $v == "$crate" ]] || { echo "::error::tag $v, Cargo.toml $crate"; exit 1; }
           [[ $v == "$chart" ]] || { echo "::error::tag $v, Chart.yaml appVersion $chart"; exit 1; }
+          [[ $PUBLISH != true ]] || grep -qF "## [$v]" CHANGELOG.md \
+            || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "prerelease=$([[ $v == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
+      # now rather than after an hour of builds: an app published without the
+      # key would never update itself
+      - name: Check the update key
+        if: env.PUBLISH == 'true'
+        env:
+          PRIVATE: ${{ secrets.HEARTH_UPDATE_PRIVATE_KEY }}
+          PUBLIC: ${{ vars.HEARTH_UPDATE_KEY }}
+        run: |
+          echo test > "$RUNNER_TEMP/test"
+          scripts/sign.sh "$RUNNER_TEMP/test" \
+            || { echo "::error::the update key is missing or wrong: see CONTRIBUTING.md"; exit 1; }
+
   ci:
     needs: version
+    # a called workflow gets no more than its caller: `actions` is for the
+    # comparison with main's performance
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
 
   desktop:
@@ -100,7 +127,8 @@ jobs:
       - name: Unpack the browser build
         run: tar -xzf target/dist/hearth-web-client-*.tar.gz --strip-components=1 -C web
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      - if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -129,7 +157,7 @@ jobs:
           context: .
           target: relay
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ env.PUBLISH == 'true' }}
           tags: ${{ steps.relay-meta.outputs.tags }}
           labels: ${{ steps.relay-meta.outputs.labels }}
           annotations: ${{ steps.relay-meta.outputs.annotations }}
@@ -143,7 +171,7 @@ jobs:
           context: .
           target: web
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ env.PUBLISH == 'true' }}
           tags: ${{ steps.web-meta.outputs.tags }}
           labels: ${{ steps.web-meta.outputs.labels }}
           annotations: ${{ steps.web-meta.outputs.annotations }}
@@ -160,12 +188,16 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Package and push (oci://ghcr.io/${{ github.repository_owner }}/charts)
+      - name: Package
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: helm package deploy/helm/hearth --version "$VERSION" --app-version "$VERSION" -d dist
+      - name: Push (oci://ghcr.io/${{ github.repository_owner }}/charts)
+        if: env.PUBLISH == 'true'
         env:
           VERSION: ${{ needs.version.outputs.version }}
           OWNER: ${{ github.repository_owner }}
         run: |
-          helm package deploy/helm/hearth --version "$VERSION" --app-version "$VERSION" -d dist
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
           helm push "dist/hearth-$VERSION.tgz" "oci://ghcr.io/${OWNER,,}/charts"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -178,6 +210,7 @@ jobs:
     name: GitHub release
     needs: [version, desktop, images, chart]
     runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && github.ref_type == 'tag' && 'release' || '' }}
     permissions:
       contents: write
       id-token: write
@@ -201,19 +234,19 @@ jobs:
       # what the desktop app checks before it updates itself: signed with the
       # secret, and checked here with the public key built into the app
       - name: Sign the checksums
-        if: vars.HEARTH_UPDATE_KEY != ''
-        working-directory: dist
         env:
           PRIVATE: ${{ secrets.HEARTH_UPDATE_PRIVATE_KEY }}
           PUBLIC: ${{ vars.HEARTH_UPDATE_KEY }}
         run: |
-          openssl pkeyutl -sign -rawin -inkey <(echo "$PRIVATE") -in SHA256SUMS -out SHA256SUMS.sig
-          base64 -d <<< "$PUBLIC" > ../public.der
-          openssl pkeyutl -verify -rawin -pubin -inkey ../public.der -in SHA256SUMS -sigfile SHA256SUMS.sig
+          if [[ $PUBLISH != true ]]; then
+            PRIVATE=$(openssl genpkey -algorithm ed25519)
+            PUBLIC=$(openssl pkey -pubout <<< "$PRIVATE" | sed '1d;$d')
+          fi
+          scripts/sign.sh dist/SHA256SUMS
       # build provenance (Sigstore); GitHub offers it to public repositories
       # (and to private ones on Enterprise Cloud)
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: github.event.repository.visibility == 'public'
+        if: env.PUBLISH == 'true' && github.event.repository.visibility == 'public'
         with:
           subject-path: dist/*
       - name: Release notes
@@ -232,7 +265,16 @@ jobs:
 
           Verify downloads with \`sha256sum -c SHA256SUMS\`.
           EOF
+      - name: Keep the files of a dry run
+        if: env.PUBLISH != 'true'
+        run: cp notes.md dist/ && ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.PUBLISH != 'true'
+        with:
+          name: dry-run
+          path: dist/
       - name: Publish
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}

@@ -8,6 +8,7 @@ use crate::api::{
 };
 use crate::content::{DirectContent, FileRef};
 use crate::group::Group;
+use crate::seen::{self, Seen};
 use crate::wallet::Stock;
 use anyhow::Result;
 use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
@@ -23,7 +24,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 pub const HISTORY_PER_CONV: usize = 5000;
-pub(super) const SEEN_IDS: usize = 20_000;
 /// Envelopes no group could open yet, kept until the invite arrives: at most
 /// this many, and this many bytes.
 pub const PENDING_SEALED_MAX: usize = 256;
@@ -139,9 +139,7 @@ pub struct State {
     pub pending_group: VecDeque<PendingGroup>,
     pub pending_sealed: VecDeque<PendingSealed>,
     pub relay: Option<Relay>,
-    pub seen: VecDeque<MsgId>,
-    #[serde(skip)]
-    pub seen_set: HashSet<MsgId>,
+    pub seen: Seen,
     pub next_req: u32,
     pub voice: VoiceSettings,
     pub push_to_talk: PushToTalk,
@@ -181,7 +179,7 @@ pub struct ProfileCopy {
     blocked: BTreeMap<IdentityKey, String>,
     pub(super) history: HashMap<ConvId, Vec<MessageView>>,
     pub(super) files: HashMap<MsgId, FileRef>,
-    seen: VecDeque<MsgId>,
+    seen: Seen,
 }
 
 /// The largest [`ProfileCopy`], as encoded; older messages stay out of it.
@@ -220,8 +218,7 @@ impl State {
             pending_group: VecDeque::new(),
             pending_sealed: VecDeque::new(),
             relay: None,
-            seen: VecDeque::new(),
-            seen_set: HashSet::new(),
+            seen: Seen::default(),
             next_req: 1,
             voice: VoiceSettings::default(),
             push_to_talk: PushToTalk::default(),
@@ -309,7 +306,6 @@ impl State {
             blocked: c.blocked,
             history: history.collect(),
             files: c.files,
-            seen_set: c.seen.iter().copied().collect(),
             seen: c.seen,
             // told of the identity this device leaves
             list_sent: HashMap::new(),
@@ -405,16 +401,7 @@ impl State {
 
     /// Returns false if the message id was already seen (dedup).
     pub fn mark_seen(&mut self, id: MsgId) -> bool {
-        if !self.seen_set.insert(id) {
-            return false;
-        }
-        self.seen.push_back(id);
-        if self.seen.len() > SEEN_IDS
-            && let Some(old) = self.seen.pop_front()
-        {
-            self.seen_set.remove(&old);
-        }
-        true
+        seen::mark(&mut self.seen, id)
     }
 
     /// Keeps the last [`HISTORY_PER_CONV`] messages; older ones take their

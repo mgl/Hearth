@@ -3,7 +3,8 @@
 The protocols of Hearth, modelled in [ProVerif](https://bblanche.gitlabpages.inria.fr/proverif/)
 and proved against an attacker who holds the network: the relay, and
 anyone on the path. ProVerif either proves a property for any number of
-sessions, or shows an attack.
+sessions, or shows an attack. Part of the Rust code itself is translated to
+Lean and [proved there](#the-code).
 
 ```bash
 scripts/formal.sh                  # every model and variant, compared with results/
@@ -43,6 +44,7 @@ stands for at its top.
 | [files](proverif/files.pv) | `file.rs`, `transfer.rs` | A file stays secret, and is put together only as it was sealed, each chunk in its place | 1 s |
 | [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice or video, are taken only from the participant who sent them, as the kind and at the place they were sent, even with someone malicious in the call | 1 s |
 | [devices](proverif/devices.pv) | `devices.rs`, `link.rs`, `engine/linking.rs` | A device counts as Alice's only if her root signed it in and it agreed to belong to her; the main device adds only the device on which its code was typed; the new device takes the ID and the profile only from it, and the profile stays secret | 1 s |
+| [tokens](proverif/tokens.pv) | `token.rs`, `wallet.rs`, `server/src/tokens.rs` | Equivalence: a relay that signs the tokens of two people cannot tell whose token pays for an upload, as long as it shows both the same key | 1 s |
 | [relay-auth](proverif/relay-auth.pv) | `net/native.rs`, `net/web.rs`, `server/src/conn.rs` | The relay lets Alice in only on a connection that she opened to it: a malicious relay cannot pass her signature on, natively (TLS exporter) or in a browser (nonce and certificate) | 1 s |
 
 [proverif/results](proverif/results) holds what ProVerif answers for each
@@ -113,27 +115,97 @@ some line  (*-name*)   a line that the variant removes
   keys both rotate when a member leaves, while either one alone would keep
   them out (`groups:m-no-rotation` drops both).
 
+- **A relay with a key per person could tell upload tokens apart.** The
+  unlinkability of tokens rests on everyone being given the same key
+  (`tokens:two-keys`). The app asks for the key over its anonymous
+  connection, so the relay does not know whom it answers; but one that
+  guesses it can give that person a key of their own, and know their uploads
+  later. The tokens are asked for right after the key, signed in, which helps
+  it guess. Nothing in the app compares the key with the one that others
+  get.
+
 ## What the models leave out
 
 - **The symbolic model.** Primitives are perfect, keys are not guessed,
   lengths are not modelled (padding hides them in Hearth), nor is nonce
   reuse (each nonce is derived, counted or random), nor timing.
 - **State that grows or rolls back.** ProVerif reasons about any number of
-  sessions by forgetting their order: that a message is taken only once,
-  that a group state or a device list is never replaced by an older one,
-  and the replay window of calls, are left to the code and its tests
-  (`session.rs`, `x3dh.rs`, `devices.rs`, `media.rs`, the engine's group
-  tests, and the `session` and `group` fuzz targets).
+  sessions by forgetting their order. The replay window of calls, that a
+  message id is taken once and which state of a group wins are proved
+  [on the code](#the-code). That a first message is taken once
+  (`x3dh.rs`, `session.rs`) and that a device list is never replaced by an
+  older one are left to the tests and the `session` fuzz target.
 - **PQXDH** is proved with Alice starting sessions and Bob answering
   anyone. Sessions that Alice starts with someone whose keys the attacker
   holds, and Alice answering sessions at the same time, are left out: with
   them ProVerif does not finish within hours. The ratchet is proved for one
   session of four messages, with leaks at one point; skipped and
   out-of-order messages are not modelled.
-- **Upload tokens** (VOPRF, `token.rs`): their unlinkability is not
-  modelled.
-- **The code itself.** The models are written by hand from the code, and
-  nothing ties them to it mechanically: a change to a protocol needs a
-  change to its model. Proving the Rust code (the parsers, the replay
-  window, the file chunking, the client's state machine) is the next step
-  ([ROADMAP](../ROADMAP.md)).
+- **The code.** The models are written by hand from the code, and nothing
+  ties them to it mechanically: a change to a protocol needs a change to its
+  model.
+
+## The code
+
+[Charon and Aeneas](https://github.com/AeneasVerif/aeneas) translate Rust to
+[Lean](https://lean-lang.org), where the proofs in [aeneas/](aeneas) are about
+the functions that the app runs, not about a copy: a change to one of them
+changes its translation, and the proof fails if it no longer holds.
+
+```bash
+scripts/aeneas.sh             # translate, then check the proofs
+scripts/aeneas.sh translate   # translate only, to work on the proofs
+```
+
+CI runs it on pull requests that touch this code or the proofs, and every week
+([aeneas.yml](../.github/workflows/aeneas.yml)). `Hearth.lean` fails if a
+theorem rests on anything but the axioms of Lean: no `sorry` goes through.
+
+| Proofs | Code | Proved |
+|---|---|---|
+| [Media](aeneas/Hearth/Proto/Media.lean) | `proto/src/media.rs` | A media packet is read if and only if it is one that the writer makes, and gives back the same fields; reading never panics, whatever the bytes |
+| [Record](aeneas/Hearth/Proto/Record.lean) | `proto/src/record.rs` | However a stream of records is cut on its way, the reader gives the same records, whole and in order; it never panics |
+| [Replay](aeneas/Hearth/Crypto/Replay.lean) | `crypto/src/replay.rs` | For any sequence of packets, each counter is taken once at most, and `check` and `mark` never panic |
+| [Pad](aeneas/Hearth/Crypto/Pad.lean) | `prims.rs` (`pad`, `unpad`) | `unpad` gives back what `pad` was given, and refuses what is not padded |
+| [File](aeneas/Hearth/Crypto/File.lean) | `crypto/src/file.rs` | A file up to 100 MiB comes back the same; what opens is exactly what was sealed, each chunk in its place, with none missing or added; no nonce serves twice for a file; no chunk size or offset overflows |
+| [Seen](aeneas/Hearth/Client/Seen.lean) | `client/src/seen.rs` | A message id that was taken is refused as long as fewer than 20,000 others came after it, and memory stays bounded |
+| [Admins](aeneas/Hearth/Client/Admins.lean) | `client/src/admins.rs` | Whatever the order in which members hear of lists of administrators, all end with the same one; a change replaces the list that it was made from, and those who have that list accept it; nobody takes the role from an administrator named before them unless their list tells of another change by one of those |
+
+### What the proofs trust
+
+- Charon, Aeneas and the kernel of Lean. The Rust compiler is not verified.
+- The models of what is not translated, written by hand in
+  `TypesExternal.lean` and `FunsExternal.lean` of each crate: functions of the
+  standard library that Aeneas does not know (hash sets, queues, some
+  iterators), and the cryptographic primitives. Of AES-GCM the proofs use only
+  that the tag adds 16 bytes and that two plaintexts never give the same
+  ciphertext under one key, nonce and associated data. That nobody else can
+  make a ciphertext that opens is ProVerif's side.
+- 64-bit counters that do not overflow, where a theorem says so (`room`).
+
+### What they found
+
+- **An administrator can claim a change by one named before them.** A list
+  counts the changes of each administrator, but nothing proves them. A
+  malicious administrator can tell of a change that an older one did not make,
+  in which that one leaves, and members accept it (`claimed_change` in
+  [Admins](aeneas/Hearth/Client/Admins.lean)). The older one sees it, and any
+  administrator can name them again. Changes signed by whoever makes them
+  would close it.
+
+### What is not proved
+
+The rest of the client: the engine is asynchronous, and works on hash maps and
+on the network, which Aeneas does not translate. Also left: sessions and first
+messages (`session.rs`, `x3dh.rs`), the decoding of messages by `serde` and
+`postcard`, and the relay. Tests and fuzzing cover them.
+
+### Install Aeneas
+
+The release that [lakefile.toml](aeneas/lakefile.toml) names holds `aeneas`,
+`charon` and `charon-driver`: put them in the `PATH`, or name them with `AENEAS`
+and `CHARON`. Charon also needs its Rust toolchain (`rustup toolchain install
+nightly-2026-11-25 --component rustc-dev,llvm-tools,rust-src`), and the proofs
+need [elan](https://github.com/leanprover/elan), which installs Lean. Run `lake
+exe cache get` in `formal/aeneas` once, to download mathlib instead of
+building it.
