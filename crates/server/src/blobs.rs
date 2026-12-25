@@ -656,6 +656,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_makes_room_leaves_the_disk() {
+        let dir = std::env::temp_dir().join(format!("hearth-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tight = Files {
+            storage: 100,
+            keep_at_least: Duration::ZERO,
+            ..limits()
+        };
+        let b = Blobs::open(&dir, tight).unwrap();
+        let id = upload(&b, &[1; 90], T0).await;
+        let file = b.path(&id, false).unwrap();
+        assert!(file.exists());
+        create(&b, 90, T0 + 1000).unwrap();
+        let gone = async {
+            while file.exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let gone = tokio::time::timeout(Duration::from_secs(10), gone).await;
+        gone.expect("it still takes room");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_hundredth_of_the_space_is_freed_at_once() {
         let b = Blobs::memory(Files {
             storage: 1000,

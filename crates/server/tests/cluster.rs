@@ -501,7 +501,7 @@ async fn relays_with_a_bucket_keep_no_file() {
     let fake = common::s3::Fake::start().await;
     let day = now_millis() / (24 * 3600 * 1000);
     let old = |d: u64| format!("{}/{:032x}", day - d, d);
-    for d in [29, 32, 40, 50] {
+    for d in [29, 30, 32, 40, 50] {
         fake.objects.lock().insert(old(d), vec![1]);
     }
     let (endpoint, secret) = fake.access();
@@ -534,6 +534,7 @@ async fn relays_with_a_bucket_keep_no_file() {
     assert!(names.contains(&old(29)), "{names:?}");
     c.start(0).await;
     drop(c);
+    fake.objects.lock().insert(old(60), vec![1]);
     let alone = hearth_server::start(Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         data: Some(std::env::temp_dir().join(format!("hearth-alone-{}", std::process::id()))),
@@ -549,13 +550,16 @@ async fn relays_with_a_bucket_keep_no_file() {
     .await
     .unwrap();
     let left = async {
-        while fake.objects.lock().len() > 2 {
+        while fake.objects.lock().len() > 3 {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
     let left = tokio::time::timeout(Duration::from_secs(10), left).await;
     left.expect("old files stay");
-    assert!(fake.objects.lock().contains_key(&old(29)));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for d in [29, 30] {
+        assert!(fake.objects.lock().contains_key(&old(d)), "{d}");
+    }
     alone.shutdown().await;
 }
 

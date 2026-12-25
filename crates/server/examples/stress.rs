@@ -200,7 +200,8 @@ impl Relays {
         let program = args.program.clone();
         let mut all = Self {
             program: program.unwrap_or_else(|| beside.join("hearth-server")),
-            dir: std::env::temp_dir().join(format!("hearth-stress-{}", std::process::id())),
+            // not the folder for temporary files, which may be in memory
+            dir: beside.join(format!("stress-{}", std::process::id())),
             ours: Vec::new(),
             addrs: args.at.clone(),
         };

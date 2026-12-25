@@ -655,13 +655,15 @@ mod tests {
     use hearth_proto::TOKEN_BATCH;
     use parking_lot::Mutex;
 
+    /// The start of a picture, 3 by 2.
+    const PNG: [u8; 29] = [
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
+        0, 3, 0, 0, 0, 2, 8, 6, 0, 0, 0,
+    ];
+
     #[test]
     fn sniffs_images_and_extensions() {
-        // 1x1 PNG header
-        let png = [
-            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0,
-            0, 0, 3, 0, 0, 0, 2, 8, 6, 0, 0, 0,
-        ];
+        let png = PNG;
         assert_eq!(sniff("x.bin", &png), ("image/png".into(), Some((3, 2))));
         assert_eq!(
             sniff("Notes.PDF", b"%PDF-1.7"),
@@ -1321,10 +1323,13 @@ mod tests {
         assert!(out.on_disk.is_some(), "it can go on after a restart");
         for (size, at_once) in [(16 << 20, true), ((16 << 20) + 1, false)] {
             let path = dir.join("b");
-            std::fs::File::create(&path).unwrap().set_len(size).unwrap();
-            let source = OutFile::at(path).await.unwrap().source;
-            assert_eq!(source.size(), size);
-            assert_eq!(matches!(source, Source::Memory(_)), at_once);
+            std::fs::write(&path, PNG).unwrap();
+            let file = std::fs::File::options().write(true).open(&path);
+            file.unwrap().set_len(size).unwrap();
+            let out = OutFile::at(path).await.unwrap();
+            assert_eq!((&*out.mime, out.dims), ("image/png", Some((3, 2))));
+            assert_eq!(out.source.size(), size);
+            assert_eq!(matches!(out.source, Source::Memory(_)), at_once);
         }
         for path in [dir.join("missing"), dir.clone()] {
             let e = OutFile::at(path).await.err().unwrap();
