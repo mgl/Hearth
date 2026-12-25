@@ -66,6 +66,7 @@ default relay into the page, so users do not have to type it.
 | `pins=hash,hash` | SHA-256 hashes of the relay's browser certificates, for relays without a CA certificate (see below). |
 | `profile=name` | Profile to open (default `default`); each profile is a separate identity in the browser's storage. |
 | `audio=0` | No microphone or speaker: text only. |
+| `lang=fr` | Language of the interface, instead of that of the browser: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN`. |
 | `debug=1` | Debug logs in the console, in release builds too: connection, storage, and per-second voice statistics. |
 
 ### Relay certificates for browsers

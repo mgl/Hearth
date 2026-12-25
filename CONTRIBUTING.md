@@ -71,7 +71,11 @@ Also run what matches your change:
 
 ## Guidelines
 
-- **English only**: code, comments, UI text, docs, commit messages.
+- **English only**: code, comments, docs, commit messages.
+- **The interface is translated.** The code holds the English text, in
+  `t!("Hello %{name}", name = name)`, or `counted("1 file", "%{count} files", n)`
+  for a number. Add the other languages in `crates/app/locales/`: a test fails
+  when one is missing.
 - **Nothing blocks the UI thread or an audio callback.** The client core is
   an actor; the UI only sends commands and renders events. The sound card
   callbacks neither lock nor allocate.

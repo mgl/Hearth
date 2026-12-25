@@ -120,6 +120,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The app follows the language of the system or of the browser. German,
+  Spanish, French, Polish, Portuguese, Russian, Japanese, Korean and Chinese
+  start with the screen that asks for the passphrase.
+- Browser: Chinese, Japanese and Korean messages are readable, with the fonts
+  of the browser.
 - Several relays that make one service (`[cluster]`, or `relay.replicas` in
   the Helm chart), for more people than one takes, and to go on when one
   stops: queues, prekeys and files are each on two of them, and calls cross
