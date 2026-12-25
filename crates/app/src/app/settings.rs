@@ -968,10 +968,15 @@ impl HearthApp {
             let set = |this: &mut Self, on| {
                 this.updates = on;
                 this.client.send(Command::SetUpdates(on));
+                #[cfg(not(target_arch = "wasm32"))]
+                if !on {
+                    hearth_client::update::forget();
+                }
             };
             let text = (
-                "Look for updates",
-                "Asks GitHub once a day for the latest version, which shows it your IP address.",
+                "Keep Hearth up to date",
+                "Downloads new versions, and installs them when Hearth starts. Asks GitHub once \
+                 a day, which shows it your IP address.",
             );
             let updates = self.option("updates", text, self.updates, set, p, cx);
             rows.push(updates.into_any_element());

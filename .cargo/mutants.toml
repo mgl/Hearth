@@ -150,9 +150,11 @@ exclude_re = [
     # stopping the ringtone, which needs a sound device to have started
     "(replace && with \\|\\||replace == with !=) in Engine::ring$",
     # updates: the addresses of the real releases, looked up only by a build
-    # that has the key, and what replaces the app on Windows and macOS (the
-    # latter is tested there)
-    "replace (check|Update::download|install|replace_app) -> ",
+    # that has the key, and what replaces the app that runs and starts it
+    # again (on macOS, the replacement is tested there)
+    "client/src/update(/install|/fetch)?\\.rs:.* replace (look|page|key|start|forget|works|now|finish|install|again|run|place|obstacle|replace|replace_app|swap|tunnel|<impl Connector<\\(\\)> for Proxied>::connect) (-> |with )",
+    # the same functions, and what Windows and macOS ask there
+    "client/src/update(/install)?\\.rs:.* in (finish|obstacle|start)$",
     # voice messages through sound devices, which CI has none of (the
     # recorder and the player are tested in hearth_voice::note)
     "Engine::(release_note_audio|stop_recording|recorded|end_notes|notes_progress)",
