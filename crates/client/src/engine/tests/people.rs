@@ -243,6 +243,20 @@ async fn who_is_blocked_hangs_up_and_adding_them_unblocks_them() {
 }
 
 #[tokio::test]
+async fn the_graphics_card_is_used_unless_turned_off() {
+    let mut b = Bench::new("card");
+    let used = |b: &Bench| b.e.media.video.card.load(Ordering::Relaxed);
+    assert!(b.e.st.graphics_card && used(&b));
+    for on in [false, true] {
+        b.changed();
+        b.e.command(Command::SetGraphicsCard(on));
+        assert!(b.changed());
+        assert_eq!((b.e.st.graphics_card, used(&b)), (on, on));
+        assert_eq!(b.e.snapshot().graphics_card, on);
+    }
+}
+
+#[tokio::test]
 async fn settings_are_saved_when_they_change() {
     let mut b = Bench::new("settings");
     let voice = VoiceSettings {

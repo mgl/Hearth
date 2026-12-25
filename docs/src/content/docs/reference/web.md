@@ -140,7 +140,7 @@ See [Video](../video/) for the rest.
 | Storage | Files encrypted with AES-256-GCM, crash-safe writes, OS file lock | IndexedDB, same encryption, Web Locks against a second tab |
 | Execution | Multi-threaded Tokio runtime | Client core in a Web Worker, UI on the page thread |
 | Audio | cpal, AEC3, DeepFilterNet3, AGC2 | AudioWorklet, Chromium's processing |
-| Video | libaom and rav1d, on the processor | WebCodecs AV1 |
+| Video | libaom and rav1d, or the graphics card | WebCodecs AV1 |
 | Files | Native file dialogs, drag and drop, sealed cache on disk | The browser's file picker and downloads, memory cache only |
 
 ## Implementation notes

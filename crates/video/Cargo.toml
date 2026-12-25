@@ -13,7 +13,7 @@ codec = ["dep:libaom-sys", "dep:rav1d"]
 ## AV1 on the graphics card, checked with `codec`: NVENC and VA-API on Linux
 ## (libclang reads their headers, and the drivers are looked for when needed),
 ## Media Foundation on Windows.
-hardware = ["codec", "dep:hwcodec", "dep:tracing", "dep:windows"]
+hardware = ["codec", "dep:hwcodec", "dep:tracing", "dep:windows", "dep:objc2-core-foundation", "dep:objc2-core-media", "dep:objc2-core-video", "dep:objc2-video-toolbox"]
 ## Cameras and screens: PipeWire and the desktop portal on Linux, Media
 ## Foundation and Windows Graphics Capture, AVFoundation and ScreenCaptureKit.
 capture = ["dep:zune-jpeg", "dep:tracing", "dep:ashpd", "dep:futures-lite", "dep:pipewire", "dep:nokhwa", "dep:windows-capture", "dep:xcap"]
@@ -56,5 +56,9 @@ windows = { version = "0.62.2", features = [
 ], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", optional = true }
+objc2-core-media = { version = "0.3.2", optional = true }
+objc2-core-video = { version = "0.3.2", optional = true }
+objc2-video-toolbox = { version = "0.3.2", optional = true }
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-avfoundation"], optional = true }
 xcap = { version = "0.11.0", default-features = false, optional = true }

@@ -4,7 +4,7 @@
 //! card that decodes AV1.
 
 use super::super::decode::from_nv12;
-use super::super::{DecodeWith, OpenDecoder};
+use super::super::{DecodeWith, OpenDecoder, Sequence};
 use super::{Started, name, sample, two, why};
 use crate::picture::I420;
 use ::windows::Win32::Foundation::HMODULE;
@@ -20,7 +20,8 @@ use std::sync::Arc;
 const EVERY: i64 = super::SECOND / 30;
 
 pub fn decoders() -> Vec<(String, OpenDecoder)> {
-    let open = |w, h| Ok(Box::new(Transform::open(w, h)?) as Box<dyn DecodeWith>);
+    let open =
+        |s: &Sequence| Ok(Box::new(Transform::open(s.width, s.height)?) as Box<dyn DecodeWith>);
     vec![("Direct3D 11".into(), Arc::new(open) as OpenDecoder)]
 }
 
@@ -205,7 +206,8 @@ impl Transform {
             let (stride, rows) = (at.RowPitch as usize, size.1 as usize);
             // the colors follow the rows of the texture, not of the picture
             let all = std::slice::from_raw_parts(at.pData.cast::<u8>(), stride * (rows + rows / 2));
-            let r = from_nv12(all.split_at(stride * rows), stride, self.size, to);
+            let (y, uv) = all.split_at(stride * rows);
+            let r = from_nv12((y, stride), (uv, stride), self.size, to);
             self.context.Unmap(readable, 0);
             r
         }

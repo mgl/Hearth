@@ -16,8 +16,8 @@ pub trait DecodeWith {
     fn decode(&mut self, frame: &[u8], to: &mut I420) -> Result<(), String>;
 }
 
-/// Opens a decoder for pictures of a width and a height, both even.
-pub type OpenDecoder = Arc<dyn Fn(u32, u32) -> Result<Box<dyn DecodeWith>, String> + Send + Sync>;
+/// Opens a decoder for a video, of an even width and height.
+pub type OpenDecoder = Arc<dyn Fn(&Sequence) -> Result<Box<dyn DecodeWith>, String> + Send + Sync>;
 
 /// The decoders of this machine's cards, by name, the best first.
 pub fn decoders() -> Vec<(String, OpenDecoder)> {
@@ -27,22 +27,22 @@ pub fn decoders() -> Vec<(String, OpenDecoder)> {
 /// Whether the card makes the pictures that our decoder makes, each at once,
 /// from the first key frame and from another. The very same: AV1 leaves
 /// decoders no freedom.
-pub fn check_decoder(
-    open: &dyn Fn(u32, u32) -> Result<Box<dyn DecodeWith>, String>,
-) -> Result<(), String> {
-    let (width, height) = (CHECKED.width, CHECKED.height);
+pub fn check_decoder(open: &OpenDecoder) -> Result<(), String> {
     let mut encoder = Encoder::new(CHECKED)?;
     let mut ours = Decoder::new()?;
-    let (mut all, mut late) = (open(width, height)?, None);
+    let (mut all, mut late) = (None, None);
     let (mut right, mut made) = (I420::default(), I420::default());
     for n in 0..FRAMES {
         let frame = encoder.encode(&scene(n), n == KEY_AT)?;
         let (frame, _) = frame.ok_or("our encoder skipped a frame")?;
         ours.decode(&frame, |p| copy(p, &mut right))?;
-        if n == KEY_AT {
-            late = Some(open(width, height)?);
+        for (from, d) in [(0, &mut all), (KEY_AT, &mut late)] {
+            if n == from {
+                let start = obu::start(&frame).ok_or("our encoder made no key frame")?;
+                *d = Some(open(&start)?);
+            }
         }
-        for d in [Some(&mut all), late.as_mut()].into_iter().flatten() {
+        for d in [&mut all, &mut late].into_iter().flatten() {
             d.decode(&frame, &mut made)?;
             if (&made.y, &made.u, &made.v) != (&right.y, &right.u, &right.v) {
                 let db = likeness(&right, made.planes());
@@ -68,28 +68,30 @@ fn copy(p: Planes, to: &mut I420) {
     }
 }
 
-/// What cards make: the two colors together, in rows of `stride` bytes.
+/// What cards make: the two colors together, in rows of so many bytes.
 /// Refused if there is not enough for the picture.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub fn from_nv12(
-    (y, uv): (&[u8], &[u8]),
-    stride: usize,
+    (y, y_stride): (&[u8], usize),
+    (uv, uv_stride): (&[u8], usize),
     (width, height): (u32, u32),
     to: &mut I420,
 ) -> Result<(), String> {
     let (w, h) = (width as usize, height as usize);
-    let enough = |plane: &[u8], rows: usize| plane.len() >= stride * (rows - 1) + w;
-    if w > stride || !enough(y, h) || !enough(uv, h / 2) {
+    let enough = |plane: &[u8], stride: usize, rows: usize| {
+        stride >= w && plane.len() >= stride * (rows - 1) + w
+    };
+    if !enough(y, y_stride, h) || !enough(uv, uv_stride, h / 2) {
         return Err("the picture is not whole".into());
     }
     (to.width, to.height) = (width, height);
     for plane in [&mut to.y, &mut to.u, &mut to.v] {
         plane.clear();
     }
-    for row in y.chunks(stride).take(h) {
+    for row in y.chunks(y_stride).take(h) {
         to.y.extend(&row[..w]);
     }
-    for row in uv.chunks(stride).take(h / 2) {
+    for row in uv.chunks(uv_stride).take(h / 2) {
         let pairs = row[..w].as_chunks::<2>().0;
         to.u.extend(pairs.iter().map(|p| p[0]));
         to.v.extend(pairs.iter().map(|p| p[1]));
@@ -120,7 +122,7 @@ impl Player {
         mut show: impl FnMut(Planes),
     ) -> Result<(), String> {
         let start = obu::start(frame);
-        if let Some(s) = start {
+        if let Some(s) = &start {
             self.start(s, card.filter(|_| !self.failed));
         } else if self.card.is_some() && card.is_none() {
             self.card = None;
@@ -152,7 +154,7 @@ impl Player {
         ours.decode(frame, show)
     }
 
-    fn start(&mut self, s: Sequence, card: Option<&OpenDecoder>) {
+    fn start(&mut self, s: &Sequence, card: Option<&OpenDecoder>) {
         let pixels = u64::from(s.width) * u64::from(s.height);
         let sizes = u64::from(WORTH_IT)..=u64::from(MAX_PIXELS);
         let even = s.width.is_multiple_of(2) && s.height.is_multiple_of(2);
@@ -160,14 +162,14 @@ impl Player {
             self.card = None;
             return;
         };
-        if self.card.as_ref().is_some_and(|(_, before)| *before == s) {
+        if self.card.as_ref().is_some_and(|(_, before)| before == s) {
             return;
         }
         // the one before first: a card has room for so many
         self.card = None;
-        match open(s.width, s.height) {
+        match open(s) {
             Ok(d) => {
-                self.card = Some((d, s));
+                self.card = Some((d, s.clone()));
                 self.ours = None;
             }
             Err(e) => {
@@ -224,9 +226,9 @@ mod tests {
     fn fake(flaw: Flaw) -> (OpenDecoder, Sizes) {
         let opened = Arc::new(Mutex::new(Vec::new()));
         let list = opened.clone();
-        let open = move |w, h| {
+        let open = move |s: &Sequence| {
             let mut list = list.lock().unwrap();
-            list.push((w, h));
+            list.push((s.width, s.height));
             if flaw == Flaw::OnlyFirst && list.len() > 1 {
                 return Err("no room".into());
             }
@@ -242,14 +244,14 @@ mod tests {
 
     #[test]
     fn a_card_is_used_only_if_its_pictures_are_ours() {
-        assert_eq!(check_decoder(&*fake(Flaw::None).0), Ok(()));
+        assert_eq!(check_decoder(&fake(Flaw::None).0), Ok(()));
         for (flaw, why) in [
             (Flaw::Wrong, "frame 0: like ours by"),
             (Flaw::Late, "later"),
             (Flaw::OnlyFirst, "no room"),
             (Flaw::FailsAt(8), "lost"),
         ] {
-            let e = check_decoder(&*fake(flaw).0).unwrap_err();
+            let e = check_decoder(&fake(flaw).0).unwrap_err();
             assert!(e.starts_with(why), "{e}");
         }
     }
@@ -323,7 +325,7 @@ mod tests {
         assert_eq!(opened.lock().unwrap().len(), 1);
         // no room for it
         let (open, _) = fake(Flaw::OnlyFirst);
-        assert!(open(2, 2).is_ok());
+        assert!(open(&obu::start(&frames[0]).unwrap()).is_ok());
         assert_eq!(
             seen(&mut Player::default(), &frames[0], Some(&open)).len(),
             1
@@ -350,7 +352,7 @@ mod tests {
         let y: Vec<u8> = (0..24).collect();
         let uv: Vec<u8> = (100..112).collect();
         let mut to = I420::default();
-        from_nv12((&y, &uv), 6, (4, 4), &mut to).unwrap();
+        from_nv12((&y, 6), (&uv, 6), (4, 4), &mut to).unwrap();
         assert_eq!((to.width, to.height), (4, 4));
         assert_eq!(
             to.y,
@@ -361,9 +363,10 @@ mod tests {
             (vec![100, 102, 106, 108], vec![101, 103, 107, 109])
         );
         let mut to = I420::default();
-        assert!(from_nv12((&y[..22], &uv[..10]), 6, (4, 4), &mut to).is_ok());
-        assert!(from_nv12((&y[..21], &uv), 6, (4, 4), &mut to).is_err());
-        assert!(from_nv12((&y, &uv[..9]), 6, (4, 4), &mut to).is_err());
-        assert!(from_nv12((&y, &uv), 3, (4, 4), &mut to).is_err());
+        assert!(from_nv12((&y[..22], 6), (&uv[..10], 6), (4, 4), &mut to).is_ok());
+        assert!(from_nv12((&y[..21], 6), (&uv, 6), (4, 4), &mut to).is_err());
+        assert!(from_nv12((&y, 6), (&uv[..9], 6), (4, 4), &mut to).is_err());
+        assert!(from_nv12((&y, 3), (&uv, 6), (4, 4), &mut to).is_err());
+        assert!(from_nv12((&y, 6), (&uv, 3), (4, 4), &mut to).is_err());
     }
 }

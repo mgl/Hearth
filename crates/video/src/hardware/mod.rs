@@ -1,5 +1,6 @@
 //! AV1 on the graphics card: NVENC and VA-API on Linux to encode, Media
-//! Foundation on Windows to encode and to decode. No Mac encodes AV1.
+//! Foundation on Windows to encode and to decode, VideoToolbox on macOS to
+//! decode. No Mac encodes AV1.
 //!
 //! There are many drivers, and some make frames that nobody can read. So the
 //! first video starts on the processor while a thread of its own makes the
@@ -15,14 +16,19 @@ use linux as platform;
 mod windows;
 #[cfg(windows)]
 use self::windows as platform;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod none;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 use none as platform;
 mod decode;
 mod obu;
 
 pub use decode::{DecodeWith, OpenDecoder, Player, check_decoder, decoders};
+pub use obu::{Sequence, start};
 
 use crate::Source;
 use crate::codec::{Config, Decoder};
@@ -113,7 +119,7 @@ pub static ENCODES: Card<Open> = Card::new(Trial {
 pub static DECODES: Card<OpenDecoder> = Card::new(Trial {
     does: "decodes",
     all: decoders,
-    check: |open| check_decoder(&**open),
+    check: check_decoder,
 });
 
 impl<T: Clone + Send> Card<T> {

@@ -8,6 +8,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Video on the graphics card, in the desktop app: it encodes AV1 on Windows and
+  Linux, and decodes it on Windows and on Macs with an M3 and later. The card is
+  used only once its pictures proved right, and the processor takes over when
+  it fails. **Video on the graphics card**, in the settings, turns it off.
+  Earlier profiles are not read.
 - A new logo: a flame that is a speech bubble, with a keyhole. The app shows it
   too. `scripts/demo.sh` starts a relay, a few friends and the app in one
   command, to try Hearth alone.

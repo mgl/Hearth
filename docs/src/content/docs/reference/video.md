@@ -26,14 +26,46 @@ made for screens (palettes, copies within a picture), which keep text sharp.
   decodes: what comes from others is better read by Rust. The last release of
   rav1d, 1.1.0, stops the program on some malformed frames, so Hearth uses
   `turbo-dom-rav1d`, the same code with that fixed. If the decoder panics on
-  a frame, that video ends and nothing else does. Both run on the processor.
-  Hearth does not use the graphics card's encoder yet. In a debug build run
-  with `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder
-  otherwise captures a backtrace per borrow, about a second per picture.
+  a frame, that video ends and nothing else does. In a debug build run with
+  `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder otherwise
+  captures a backtrace per borrow, about a second per picture.
 - **Browser**: WebCodecs, in a worker of its own. The browser decides whether
   the hardware does the work.
 
 Pictures of more than 4096 × 2304 pixels are refused.
+
+### On the graphics card
+
+The desktop app gives the largest videos to the graphics card when it can:
+
+| | Encodes | Decodes |
+|---|---|---|
+| Windows | Media Foundation, with the driver of the card | Media Foundation and Direct3D 11, with the *AV1 Video Extension* of Windows |
+| macOS | no Mac encodes AV1 | VideoToolbox, on an M3 and later |
+| Linux | NVENC, or VA-API | not yet |
+| From | 1280 × 720 at 30 per second, 1920 × 1080 at 15 | 960 × 540 |
+
+Drivers differ, and some make frames that nobody can read, so none is
+trusted:
+
+- The first video starts on the processor. Meanwhile, a thread of its own has
+  the card work on a few pictures. What it encodes must look like the
+  original once decoded by rav1d, with key frames where they were asked for.
+  What it decodes must be, to the bit, what rav1d makes.
+- At the first error of the encoder, the processor goes on with a key frame,
+  and the card encodes no more until the app starts again.
+- When the card fails to decode a video, rav1d takes that video over from the
+  next key frame.
+
+**Video on the graphics card**, in the settings, turns off both. A driver that
+decodes reads what other members of the call send, in C and in the process of
+the app; turned off, only Rust does. See [Security](../security/).
+
+To see what a card does, and how long it takes:
+
+```bash
+cargo run --release -p hearth-video --features hardware --example card
+```
 
 ## Size and rate
 
@@ -120,6 +152,7 @@ cargo test --release -p hearth-client --test weak_network beside_a_camera -- --n
 ## Known limits
 
 - Capture on Windows and macOS compiles, and was never run on a real machine.
-- The desktop app encodes on the processor.
+- On the graphics card, only decoding on Windows was tried on a real one (an
+  NVIDIA RTX 3080). On Linux, the processor decodes.
 - The sender makes one version of each video, at the rate of the slowest
   viewer that has room for it.

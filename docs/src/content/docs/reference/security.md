@@ -286,6 +286,10 @@ address or per-user message size is ever an attribute.
   sessions with everyone.
 - A message that disappears, or that its author deletes, goes from the devices
   that run Hearth unmodified: someone who wants to keep it can.
+- The desktop app has the graphics card decode the large videos of a call when
+  it can: a member of the call then reaches the driver, which is not written in
+  Rust and runs in the app. **Video on the graphics card**, in the settings,
+  turns that off.
 - The cryptography has not been independently audited.
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.

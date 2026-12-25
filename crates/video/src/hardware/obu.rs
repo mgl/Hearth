@@ -122,11 +122,16 @@ impl Reader<'_> {
 }
 
 /// What a sequence header says of its video.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sequence {
     pub width: u32,
     pub height: u32,
     pub colors: Colors,
+    /// What it needs of a decoder, as `seq_level_idx` and `seq_tier` say it.
+    pub level: u8,
+    pub tier: bool,
+    /// The whole header.
+    pub header: Vec<u8>,
 }
 
 /// Of a key frame that comes with its sequence header, from which a decoder
@@ -146,8 +151,17 @@ pub fn start(frame: &[u8]) -> Option<Sequence> {
 }
 
 fn sequence(body: &[u8]) -> Option<Sequence> {
-    let (width, height, at) = layout(body)?;
-    let mut r = Reader { data: body, at };
+    let Layout {
+        width,
+        height,
+        level,
+        tier,
+        colors_at,
+    } = layout(body)?;
+    let mut r = Reader {
+        data: body,
+        at: colors_at,
+    };
     let mut bt601 = false;
     if r.bit()? {
         r.bits(16)?; // primaries and transfer
@@ -158,19 +172,32 @@ fn sequence(body: &[u8]) -> Option<Sequence> {
         width,
         height,
         colors: Colors { bt601, full },
+        level,
+        tier,
+        header: [&unit_header(SEQUENCE_HEADER, body.len()), body].concat(),
     })
 }
 
-/// Of a sequence header (5.5): the size of the pictures, and where it tells
-/// the colors, at its `color_description_present_flag`. `None` if it is not
-/// one of 8 bit 4:2:0.
-fn layout(body: &[u8]) -> Option<(u32, u32, usize)> {
+/// What a sequence header (5.5) says up to its colors.
+struct Layout {
+    width: u32,
+    height: u32,
+    level: u8,
+    tier: bool,
+    /// Where it tells the colors: its `color_description_present_flag`.
+    colors_at: usize,
+}
+
+/// `None` if it is not one of 8 bit 4:2:0.
+fn layout(body: &[u8]) -> Option<Layout> {
     let mut r = Reader { data: body, at: 0 };
     let profile = r.bits(3)?;
     r.bit()?; // still_picture
     let reduced = r.bit()?;
+    // of the first operating point, the whole video
+    let mut needs = None;
     if reduced {
-        r.bits(5)?;
+        needs = Some((r.bits(5)?, false));
     } else {
         let mut delay_bits = None;
         if r.bit()? {
@@ -193,9 +220,9 @@ fn layout(body: &[u8]) -> Option<(u32, u32, usize)> {
         let display_delay = r.bit()?;
         for _ in 0..=r.bits(5)? {
             r.bits(12)?;
-            if r.bits(5)? > 7 {
-                r.bit()?;
-            }
+            let level = r.bits(5)?;
+            let tier = level > 7 && r.bit()?;
+            needs.get_or_insert((level, tier));
             if let Some(n) = delay_bits
                 && r.bit()?
             {
@@ -232,13 +259,20 @@ fn layout(body: &[u8]) -> Option<(u32, u32, usize)> {
     }
     r.bits(3)?;
     let (deep, grey) = (r.bit()?, r.bit()?);
-    (profile == 0 && !deep && !grey).then_some((width, height, r.at))
+    let (level, tier) = needs?;
+    (profile == 0 && !deep && !grey).then_some(Layout {
+        width,
+        height,
+        level: level as u8,
+        tier,
+        colors_at: r.at,
+    })
 }
 
 /// The same sequence header, saying that the colors are those of
 /// [`crate::picture`]: BT.709, from 16 to 235.
 fn with_colors(body: &[u8]) -> Option<Vec<u8>> {
-    let (.., at) = layout(body)?;
+    let at = layout(body)?.colors_at;
     let mut r = Reader { data: body, at };
     if r.bit()? {
         r.bits(24)?;
@@ -281,7 +315,7 @@ mod tests {
     #[test]
     fn a_sequence_header_tells_our_colors() {
         let plain = hex(PLAIN);
-        let (.., at) = layout(&plain).unwrap();
+        let at = layout(&plain).unwrap().colors_at;
         // the last bits: colors, range, 2 of position, 2 flags, the end
         assert_eq!(plain[at / 8] >> (7 - at % 8) & 1, 0);
         let told = with_colors(&plain).unwrap();
@@ -303,7 +337,7 @@ mod tests {
     #[test]
     fn only_8_bit_colors_in_420() {
         let plain = hex(PLAIN);
-        let (.., at) = layout(&plain).unwrap();
+        let at = layout(&plain).unwrap().colors_at;
         for bit in [at - 2, at - 1] {
             let mut other = plain.clone();
             other[bit / 8] |= 1 << (7 - bit % 8);
@@ -321,20 +355,23 @@ mod tests {
         let key = [unit_header(FRAME, 2), vec![0x10, 1]].concat();
         let inter = [unit_header(FRAME, 2), vec![0x30, 1]].concat();
         let plain = header(&hex(PLAIN));
-        let expected = Sequence {
-            width: 1280,
-            height: 720,
-            colors: Colors::OURS,
-        };
         let begin = unit_header(TEMPORAL_DELIMITER, 0);
         for h in [&plain, &header(&told)] {
+            let expected = Sequence {
+                width: 1280,
+                height: 720,
+                colors: Colors::OURS,
+                level: 5,
+                tier: false,
+                header: h.clone(),
+            };
             assert_eq!(start(&[&begin[..], h, &key].concat()), Some(expected));
         }
         for no in [&[&plain[..], &inter].concat(), &key, &plain, &plain[..5]] {
             assert_eq!(start(no), None);
         }
         // as cameras in a browser may be: BT.601, from 0 to 255
-        let (.., at) = layout(&told).unwrap();
+        let at = layout(&told).unwrap().colors_at;
         for (matrix, bt601) in [(1, false), (4, false), (5, true), (6, true)] {
             let mut other = told.clone();
             let bits = (0..8).map(|i| matrix >> (7 - i) & 1).chain([1]);

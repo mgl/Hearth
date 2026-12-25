@@ -52,6 +52,7 @@ exclude_globs = [
     # drivers of graphics cards, which CI has none of (what is done with
     # their frames is tested: mod.rs, obu.rs)
     "crates/video/src/hardware/linux.rs",
+    "crates/video/src/hardware/macos.rs",
     "crates/video/src/hardware/none.rs",
     "crates/video/src/hardware/windows.rs",
     "crates/video/src/hardware/windows/**",
