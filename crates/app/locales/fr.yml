@@ -1,0 +1,7 @@
+"Hearth could not start: %{error}": "Hearth n’a pas pu démarrer : %{error}"
+"Hearth is locked": "Hearth est verrouillé"
+"Opening profile…": "Ouverture du profil…"
+"Passphrase": "Phrase secrète"
+"Type the passphrase of this profile to open it.": "Saisissez la phrase secrète de ce profil pour l’ouvrir."
+"Unlock": "Déverrouiller"
+"Wrong passphrase.": "Phrase secrète incorrecte."

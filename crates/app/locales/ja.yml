@@ -1,0 +1,7 @@
+"Hearth could not start: %{error}": "Hearth を起動できませんでした: %{error}"
+"Hearth is locked": "Hearth はロックされています"
+"Opening profile…": "プロフィールを開いています…"
+"Passphrase": "パスフレーズ"
+"Type the passphrase of this profile to open it.": "このプロフィールを開くには、パスフレーズを入力してください。"
+"Unlock": "ロックを解除"
+"Wrong passphrase.": "パスフレーズが違います。"

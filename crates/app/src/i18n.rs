@@ -1,0 +1,242 @@
+//! The language of the interface: that of the system or of the browser, or
+//! English when Hearth is not translated into it.
+//!
+//! The code holds the English texts, which are also the keys of the
+//! translations in `locales/`: `t!("Hello %{name}", name = name)`. A text
+//! with a number goes through [`counted`]. The tests below check that the
+//! languages and the code hold the same texts.
+
+use gpui::SharedString;
+
+/// The languages of the interface, by their own name, with the tag of their
+/// file in `locales/`.
+pub const LANGUAGES: [(&str, &str); 10] = [
+    ("en", "English"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("pl", "Polski"),
+    ("pt-BR", "Português (Brasil)"),
+    ("ru", "Русский"),
+    ("ja", "日本語"),
+    ("ko", "한국어"),
+    ("zh-CN", "简体中文"),
+];
+
+/// Chooses the language: `forced` if Hearth speaks it, else the first that
+/// the user prefers.
+pub fn init(forced: Option<String>) {
+    rust_i18n::extend!(gpui_component);
+    let tag = choose(forced.into_iter().chain(sys_locale::get_locales()));
+    rust_i18n::set_locale(tag);
+    #[cfg(target_arch = "wasm32")]
+    if let Some(page) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.document_element())
+    {
+        // for screen readers, and for the browser's choice of Han glyphs
+        let _ = page.set_attribute("lang", tag);
+    }
+}
+
+/// The first of the wanted languages (BCP 47 tags, best first) that Hearth
+/// speaks, whatever the region: Hearth has one variant of each.
+fn choose(wanted: impl IntoIterator<Item = String>) -> &'static str {
+    let base = |tag: &str| {
+        let end = tag.find(['-', '_', '.', '@']).unwrap_or(tag.len());
+        tag[..end].to_ascii_lowercase()
+    };
+    wanted
+        .into_iter()
+        .find_map(|w| LANGUAGES.iter().find(|(tag, _)| base(tag) == base(&w)))
+        .map_or("en", |(tag, _)| tag)
+}
+
+/// The form of a text that goes with `n` in a language: a CLDR plural
+/// category, for whole numbers.
+fn category(tag: &str, n: u64) -> &'static str {
+    let (tens, units) = (n % 100, n % 10);
+    let few = (2..=4).contains(&units) && !(12..=14).contains(&tens);
+    match tag {
+        "ja" | "ko" | "zh-CN" => "other",
+        "fr" | "pt-BR" if n < 2 => "one",
+        "ru" if units == 1 && tens != 11 => "one",
+        "ru" | "pl" if few => "few",
+        "ru" => "many",
+        "pl" if n != 1 => "many",
+        _ if n == 1 => "one",
+        _ => "other",
+    }
+}
+
+/// A text with a number: `one` and `other` are the English forms, and
+/// `other` is the key of the forms in the other languages. `%{count}` is the
+/// number.
+#[allow(dead_code, reason = "used once the texts are extracted")]
+pub fn counted(one: &'static str, other: &'static str, n: u64) -> SharedString {
+    counted_in(&rust_i18n::locale(), one, other, n)
+}
+
+fn counted_in(tag: &str, one: &'static str, other: &'static str, n: u64) -> SharedString {
+    let key = format!("{other}.{}", category(tag, n));
+    let text = crate::_rust_i18n_try_translate(tag, &key)
+        .unwrap_or_else(|| if n == 1 { one } else { other }.into());
+    text.replace("%{count}", &n.to_string()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::Path;
+
+    fn chosen(wanted: &[&str]) -> &'static str {
+        choose(wanted.iter().map(|w| w.to_string()))
+    }
+
+    #[test]
+    fn the_first_language_hearth_speaks_is_chosen() {
+        assert_eq!(chosen(&["fr-CA", "en"]), "fr");
+        assert_eq!(chosen(&["sv", "de_AT.UTF-8", "en"]), "de");
+        assert_eq!(chosen(&["pt-PT"]), "pt-BR");
+        assert_eq!(chosen(&["zh-Hans-CN"]), "zh-CN");
+        assert_eq!(chosen(&["EN-gb", "fr"]), "en");
+        // not Spanish: "est" is Estonian
+        assert_eq!(chosen(&["est"]), "en");
+        assert_eq!(chosen(&["C", ""]), "en");
+        assert_eq!(chosen(&[]), "en");
+    }
+
+    #[test]
+    fn numbers_take_the_form_of_the_language() {
+        let forms = |tag, numbers: &[u64]| {
+            let forms = numbers.iter().map(|n| category(tag, *n));
+            forms.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(forms("en", &[0, 1, 2, 21]), "other one other other");
+        assert_eq!(forms("de", &[0, 1, 2]), "other one other");
+        assert_eq!(forms("fr", &[0, 1, 2]), "one one other");
+        assert_eq!(forms("ja", &[0, 1, 2]), "other other other");
+        assert_eq!(
+            forms("ru", &[0, 1, 2, 5, 11, 12, 21, 22, 111, 112]),
+            "many one few many many many one few many many"
+        );
+        assert_eq!(
+            forms("pl", &[0, 1, 2, 5, 11, 12, 21, 22, 111, 112]),
+            "many one few many many many many few many many"
+        );
+    }
+
+    #[test]
+    fn an_untranslated_number_is_in_english() {
+        let text = |n| counted_in("fr", "%{count} test", "%{count} tests", n);
+        assert_eq!(text(1), "1 test");
+        assert_eq!(text(3), "3 tests");
+    }
+
+    /// The texts of the code, and for those with a number, whether they are.
+    fn texts() -> BTreeMap<String, bool> {
+        fn files(dir: &Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    files(&path, found);
+                } else if !path.ends_with("i18n.rs") {
+                    found.push(std::fs::read_to_string(path).unwrap());
+                }
+            }
+        }
+        let mut sources = Vec::new();
+        files(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut sources,
+        );
+        let mut texts = BTreeMap::new();
+        for source in &sources {
+            for (call, number) in [("t!(", false), ("counted(", true)] {
+                for (at, _) in source.match_indices(call) {
+                    // not `print!(`
+                    if source[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let mut rest = &source[at + call.len()..];
+                    let mut text = literal(&mut rest);
+                    if number && text.is_some() {
+                        rest = rest.trim_start().trim_start_matches(',');
+                        text = literal(&mut rest);
+                    }
+                    let line = source[..at].lines().count();
+                    let text = text.unwrap_or_else(|| panic!("line {line}: not a literal text"));
+                    texts.insert(text, number);
+                }
+            }
+        }
+        texts
+    }
+
+    /// Takes the string literal at the start of `code`.
+    fn literal(code: &mut &str) -> Option<String> {
+        let mut chars = code.trim_start().strip_prefix('"')?.chars();
+        let mut text = String::new();
+        loop {
+            match chars.next()? {
+                '"' => break,
+                '\\' => match chars.next()? {
+                    '\n' => {
+                        let rest = chars.as_str().trim_start();
+                        chars = rest.chars();
+                    }
+                    'n' => text.push('\n'),
+                    c => text.push(c),
+                },
+                c => text.push(c),
+            }
+        }
+        *code = chars.as_str();
+        Some(text)
+    }
+
+    /// The `%{names}` of a text.
+    fn names(text: &str) -> BTreeSet<&str> {
+        let parts = text.split("%{").skip(1);
+        parts.map(|p| p.split('}').next().unwrap()).collect()
+    }
+
+    /// Every text is in every language, with the same names, and in the
+    /// forms that numbers take there; no language holds a text that the code
+    /// has lost.
+    #[test]
+    fn every_text_is_in_every_language() {
+        let texts = texts();
+        let mut wrong = Vec::new();
+        for (tag, _) in LANGUAGES.iter().filter(|(tag, _)| *tag != "en") {
+            let mut wanted = BTreeMap::new();
+            for (text, number) in &texts {
+                if *number {
+                    for n in 0..200 {
+                        wanted.insert(format!("{text}.{}", category(tag, n)), text);
+                    }
+                } else {
+                    wanted.insert(text.clone(), text);
+                }
+            }
+            for (key, text) in &wanted {
+                match crate::_rust_i18n_try_translate(tag, key) {
+                    None => wrong.push(format!("{tag}: missing: {key}")),
+                    Some(t) if names(&t) != names(text) => {
+                        wrong.push(format!("{tag}: not the names of the English: {key}"));
+                    }
+                    Some(_) => {}
+                }
+            }
+            let messages =
+                rust_i18n::Backend::messages_for_locale(crate::_rust_i18n_backend(), tag);
+            for (key, _) in messages.expect("no file for the language") {
+                if !key.starts_with("gpui_component.") && !wanted.contains_key(&*key) {
+                    wrong.push(format!("{tag}: no longer in the code: {key}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+}

@@ -6,6 +6,7 @@ mod assets;
 mod boot;
 mod frame;
 mod hotkey;
+mod i18n;
 mod notify;
 mod theme;
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,8 +21,12 @@ use gpui::{App, AppContext, Entity, Window};
 use gpui_component::Root;
 use hearth_client::Appearance;
 
-/// Global UI setup (components, fonts, key bindings).
-pub fn init(cx: &mut App) {
+rust_i18n::i18n!("locales", fallback = "en");
+
+/// Global UI setup (language, components, fonts, key bindings). `language`
+/// replaces that of the system.
+pub fn init(language: Option<String>, cx: &mut App) {
+    i18n::init(language);
     #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
     if let Err(e) = cx.text_system().add_fonts(assets::fonts()) {
         tracing::error!("fonts: {e:#}");

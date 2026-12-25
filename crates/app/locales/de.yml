@@ -1,0 +1,49 @@
+"Hearth could not start: %{error}": "Hearth konnte nicht gestartet werden: %{error}"
+"Hearth is locked": "Hearth ist gesperrt"
+"Opening profile…": "Profil wird geöffnet…"
+"Passphrase": "Passphrase"
+"Type the passphrase of this profile to open it.": "Gib die Passphrase dieses Profils ein, um es zu öffnen."
+"Unlock": "Entsperren"
+"Wrong passphrase.": "Falsche Passphrase."
+
+# what the component library does not translate into this language
+gpui_component:
+  "Attachment":
+    "Remove": "Entfernen"
+    "Retry": "Erneut versuchen"
+  "ComboBox":
+    "placeholder": "Bitte auswählen"
+    "search_placeholder": "Suchen…"
+    "empty": "Keine Ergebnisse"
+  "Copy": "Kopieren"
+  "Dialog":
+    "ok": "OK"
+    "cancel": "Abbrechen"
+  "DropdownButton":
+    "more_options": "Weitere Optionen"
+  "Input":
+    "Clear": "Leeren"
+    "Copy": "Kopieren"
+    "Cut": "Ausschneiden"
+    "Paste": "Einfügen"
+    "Select All": "Alles auswählen"
+    "No Guesses Found": "Keine Vorschläge"
+    "Learn Spelling": "Schreibweise lernen"
+    "Show Password": "Passwort anzeigen"
+    "Hide Password": "Passwort verbergen"
+    "Decrement": "Verringern"
+    "Increment": "Erhöhen"
+  "List":
+    "search_placeholder": "Suchen…"
+  "Select":
+    "placeholder": "Bitte auswählen"
+  "Settings":
+    "search_placeholder": "Suchen…"
+    "no_results": "Keine passenden Einstellungen"
+    "no_results_description": "Versuche es mit einem anderen Suchwort."
+    "Reset All": "Alle zurücksetzen"
+  "TitleBar":
+    "minimize": "Minimieren"
+    "maximize": "Maximieren"
+    "restore": "Wiederherstellen"
+    "close": "Schließen"
