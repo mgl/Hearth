@@ -8,8 +8,6 @@ the same Rust code as the desktop app. GPUI draws through WebGPU, with a
 WebGL2 fallback; the client core, the cryptography and the voice engine are
 the desktop crates compiled to WebAssembly.
 
-![Hearth running in Chromium](../../../assets/screenshot-web.png)
-
 ## Building
 
 ```bash

@@ -1,6 +1,7 @@
 //! What the relay does as long as it runs: take connections, share the
 //! downlinks of calls, clean up and save.
 
+use crate::journal::Journal;
 use crate::store::{self, Store};
 use crate::telemetry::rejected;
 use crate::{Shared, cluster, conn};
@@ -98,36 +99,52 @@ pub async fn adapt_rates(shared: Arc<Shared>) {
     }
 }
 
-/// Drop what expired and save what changed.
+/// Drop what expired and save what changed, until the relay stops: a save
+/// under way is finished.
 pub async fn maintain(shared: Arc<Shared>) {
     let mut tick = tokio::time::interval(MAINTENANCE);
     loop {
-        tick.tick().await;
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = shared.closing.cancelled() => return,
+        }
         if let Err(e) = shared.certs.rotate() {
             tracing::error!("browser certificate rotation failed: {e:#}");
         }
         shared.blobs.expire(hearth_proto::now_millis()).await;
         shared.store.lock().expire(hearth_proto::now_millis());
         if let Some(dir) = &shared.data {
-            save_changes(&shared.store, dir).await;
+            save_changes(&shared.store, dir, shared.journal.as_ref()).await;
         }
     }
 }
 
 /// Save the store in `dir` if it changed since it was last saved. After a
 /// failure, the next call tries again.
-async fn save_changes(store: &Mutex<Store>, dir: &Path) {
-    let changed = {
-        let mut st = store.lock();
-        st.take_dirty().then(|| st.clone())
-    };
-    let Some(changed) = changed else {
+async fn save_changes(store: &Mutex<Store>, dir: &Path, journal: Option<&Journal>) {
+    if !store.lock().take_dirty() {
         return;
-    };
-    if let Err(e) = store::save(dir, changed).await {
-        tracing::error!("snapshot failed: {e:#}");
-        store.lock().not_saved();
     }
+    match store::save(dir, snapshot(store, journal)).await {
+        Ok(()) => {
+            if let Some(j) = journal {
+                j.saved().await;
+            }
+        }
+        Err(e) => {
+            tracing::error!("snapshot failed: {e:#}");
+            store.lock().not_saved();
+        }
+    }
+}
+
+/// A copy of the store to save. The journal goes on from there.
+pub fn snapshot(store: &Mutex<Store>, journal: Option<&Journal>) -> Store {
+    let st = store.lock();
+    if let Some(j) = journal {
+        j.snapshot();
+    }
+    st.clone()
 }
 
 #[cfg(test)]
@@ -146,13 +163,17 @@ mod tests {
 
         // a file where the folder should be
         std::fs::write(&dir, b"").unwrap();
-        save_changes(&store, &dir).await;
+        save_changes(&store, &dir, None).await;
         std::fs::remove_file(&dir).unwrap();
 
         // nothing changed since, and yet
-        save_changes(&store, &dir).await;
+        save_changes(&store, &dir, None).await;
         assert!(store::load(&dir).await.unwrap().has_bundle(&to));
         assert!(!store.lock().take_dirty());
+
+        // only what changed is saved
         std::fs::remove_dir_all(&dir).unwrap();
+        save_changes(&store, &dir, None).await;
+        assert!(!dir.exists());
     }
 }

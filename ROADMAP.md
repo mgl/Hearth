@@ -1,26 +1,20 @@
 # Roadmap
 
-What comes next, roughly in this order. What is already there is in the
-[changelog](CHANGELOG.md).
+What comes next. What is already there is in the [changelog](CHANGELOG.md).
 
-1. **Installers and updates**: a Windows installer, Linux packages, and an
-   in-app updater that installs signed releases.
-2. **Detailed performance analysis**: input latency, frame rate, memory, CPU
-   and system calls of the desktop app and the browser client, idle, in a
-   chat and in a call, tracked in CI; and micro-benchmarks of the hot paths
-   (encryption, framing, the jitter buffer), compared with `main` on every
-   pull request.
-3. **Hardware video**: encoding and decoding by the graphics card in the
-   desktop app, where the platform has it, and the sound of a shared screen.
-4. **Formal verification of the code.** The protocols are modelled and
-   proved in ProVerif ([formal/](formal/README.md)). What remains is the
-   code: [Aeneas](https://github.com/AeneasVerif/aeneas), which translates
-   safe Rust into Lean, is a candidate to prove that the parsers, the replay
-   window, the file chunking and the client's state machine behave as
-   specified. Also left: the unlinkability of upload tokens, and a check
-   that a message is taken once, which the ProVerif models leave out.
-
-Smaller:
-
-- Post-quantum signatures, sealing and ratchet: the contents of messages are
-  already protected.
+- **First release**: signed desktop packages, container images and the Helm
+  chart. The release process is ready; the signing key is not.
+- **Android app**: a prototype, from the same code.
+- **Relays for many users**: how relays share their state and storage, tested
+  under heavy load.
+- **Hardware video**: encoding and decoding on the graphics card in the desktop
+  app, and the sound of a shared screen.
+- **Independent audit** of the cryptography.
+- **Verification of the code.** The protocols are
+  [proved in ProVerif](formal/README.md). What remains is the code: with
+  [Aeneas](https://github.com/AeneasVerif/aeneas), which translates safe Rust
+  into Lean, prove that the parsers, the replay window, the file chunking and
+  the client's state machine behave as specified. Also the unlinkability of
+  upload tokens, and that a message is taken once.
+- **Post-quantum signatures, sealing and ratchet.** The contents of messages
+  are already protected.

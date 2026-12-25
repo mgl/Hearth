@@ -8,6 +8,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A new logo: a flame that is a speech bubble, with a keyhole. The app shows it
+  too. `scripts/demo.sh` starts a relay, a few friends and the app in one
+  command, to try Hearth alone.
 - Security: in a group call, a participant can no longer make voice or video
   that the others take as someone else's. Each packet now proves to each of
   the others who sent it, with 4 bytes per other participant; nothing changes
@@ -25,7 +28,14 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   cannot start, the call says so. Building the browser client now takes
   Node.js and pnpm.
 - Relay: when saving its state fails, it tries again 15 s later, not only once
-  something else has changed.
+  something else has changed. A message is told to be sent once it is on disk,
+  so a relay that crashes loses none; before, it lost those of the last 15 s.
+  A damaged state is kept aside instead of being replaced.
+- Reliability: an app that crashes no longer forgets messages it just sent, and
+  the next ones can always be read: nothing leaves before it is saved. When the
+  disk is full, messages wait. After a relay crashes, the apps reconnect as
+  soon as it is back instead of up to 30 s later, and new contacts can write
+  to them again. Earlier profiles without a passphrase are not read.
 - Performance: a new message no longer writes the whole profile to disk, only
   its conversation: 5 ms instead of 120 ms with 250,000 messages. Earlier
   profiles are not read. Messages and files take 5 to 10 times less work to
