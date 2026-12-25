@@ -60,7 +60,7 @@ addresses (needed for per-address limits). To serve the web client too, set
 [`values.yaml`](helm/hearth/values.yaml).
 
 `relay.replicas=3` runs three relays as [one
-service](https://mgl.github.io/hearth/guides/deploy/#several-relays): any one
+service](https://mgl.github.io/Hearth/guides/deploy/#several-relays): any one
 of them can stop. The chart makes the secret they share, and Kubernetes updates
 them one after the other. Decide it before clients connect: their certificate
 is not the one of a single relay. With `externalTrafficPolicy: Local`, the load
