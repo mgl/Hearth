@@ -201,14 +201,15 @@ fn transcript(
     ephemeral: &[u8; 32],
     kem_ct: &[u8],
 ) -> [u8; 32] {
-    let (with, opk) = opk.map_or(([0], [0; 32]), |k| ([1], *k));
+    let with = [u8::from(opk.is_some())];
+    let opk = opk.map_or(&[][..], |k| k);
     sha256(&[
         b"hearth-pqxdh-transcript-v2",
         ad,
         spk,
         kem,
         &with,
-        &opk,
+        opk,
         ephemeral,
         kem_ct,
     ])

@@ -95,7 +95,7 @@ impl Engine {
             NetEvent::Connected { .. } => {
                 self.anon_connected = true;
                 self.stocked = false;
-                if !self.devices_kept() {
+                if !self.devices_kept(rt::Instant::now()) {
                     self.publish_devices();
                 }
                 self.join_room();

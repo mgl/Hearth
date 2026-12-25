@@ -581,7 +581,7 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn the_root_key_depends_on_the_ml_kem_secret() {
-        let (rk, dh) = ([1; 32], [2; 32]);
+        let (rk, dh) = (crate::prims::random(), [2; 32]);
         let step = |ss: Option<[u8; 32]>| kdf_rk(&rk, &dh, ss.map(Shared));
         let all = [step(None), step(Some([3; 32])), step(Some([4; 32]))];
         assert!(all[0] != all[1] && all[1] != all[2] && all[0] != all[2]);

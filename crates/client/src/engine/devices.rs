@@ -179,11 +179,11 @@ impl Engine {
         }
     }
 
-    /// Whether the relay has our present list.
-    pub(super) fn devices_kept(&self) -> bool {
+    /// Whether the relay has our present list, at `now`.
+    pub(super) fn devices_kept(&self, now: Instant) -> bool {
         let version = self.st.own_devices.version();
         self.devices_kept
-            .is_some_and(|(v, at)| v == version && at.elapsed() < RECORD_AGAIN)
+            .is_some_and(|(v, at)| v == version && now.duration_since(at) < RECORD_AGAIN)
     }
 
     /// Have the relay keep our list, for those who only have our ID. Only
@@ -604,7 +604,7 @@ pub(super) mod tests {
         assert!(light(&alice) && alice.e.claim_for(&device, false).is_none());
 
         let now = now_millis();
-        alice.e.maintenance(now);
+        alice.e.maintenance(now + 59 * 60_000);
         assert!(light(&alice));
         alice.e.maintenance(now + HANDSHAKE_AGAIN_MS + 1);
         assert!(!light(&alice), "an hour later");
@@ -935,9 +935,10 @@ pub(super) mod tests {
         let version = b.e.st.own_devices.version();
         b.e.internal(Internal::DevicesKept(version));
         assert!(!puts(&mut b).await);
-        let taken = Instant::now().checked_sub(RECORD_AGAIN).unwrap();
-        b.e.devices_kept = Some((version, taken));
-        assert!(puts(&mut b).await, "it may forget it");
+        let (_, since) = b.e.devices_kept.unwrap();
+        let day = Duration::from_hours(24);
+        assert!(b.e.devices_kept(since + day - Duration::from_millis(1)));
+        assert!(!b.e.devices_kept(since + day), "it may forget it");
         b.e.internal(Internal::DevicesKept(version - 1));
         assert!(puts(&mut b).await, "an old one");
         b.e.internal(Internal::DevicesKept(version));
