@@ -181,8 +181,13 @@ pub fn obstacle() -> Option<&'static str> {
         return (!writable(&place))
             .then_some("Move Hearth to the Applications folder: it can then update itself.");
     }
-    let ours = place.ends_with("bin/hearth") && !place.starts_with("/usr/bin");
-    (!ours || !writable(&place)).then_some(PACKAGE)
+    (!ours(&place)).then_some(PACKAGE)
+}
+
+/// Whether the script of the archive put the Linux app at `place`, where this
+/// user can do it again.
+fn ours(place: &Path) -> bool {
+    place.ends_with("bin/hearth") && !place.starts_with("/usr/bin") && writable(place)
 }
 
 /// Whether files can be made beside `place`.
@@ -443,6 +448,13 @@ mod tests {
         assert!(writable(&dir.join("hearth")));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         assert!(!writable(&dir.join("missing/hearth")));
+        let bin = dir.join("bin");
+        assert!(!ours(&bin.join("hearth")));
+        std::fs::create_dir(&bin).unwrap();
+        assert!(ours(&bin.join("hearth")));
+        assert!(!ours(&bin.join("other")));
+        assert!(!ours(&dir.join("hearth")));
+        assert!(!ours(Path::new("/usr/bin/hearth")));
         // the program of the tests is in no place an update could go
         assert!(obstacle().is_some());
         remove(&dir);

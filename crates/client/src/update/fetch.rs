@@ -173,31 +173,34 @@ fn server(uri: &Uri) -> Option<String> {
     Some(format!("{}:{}", uri.host()?, uri.port_u16().unwrap_or(443)))
 }
 
-/// A connection to `server` through the first proxy that gives one, or none
-/// when it is reached directly.
+/// A connection to `server` through the system's proxies, or none when it is
+/// reached directly.
 fn tunnel(server: &str) -> Result<Option<TcpStream>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(async {
-        let mut last = None;
-        for route in Route::find(server).await {
-            let Route::Proxy(proxy) = route else {
-                return Ok(None);
-            };
-            let limit = Duration::from_secs(20);
-            match tokio::time::timeout(limit, proxy.tunnel(server)).await {
-                Ok(Ok(stream)) => {
-                    let stream = stream.into_std()?;
-                    stream.set_nonblocking(false)?;
-                    return Ok(Some(stream));
-                }
-                Ok(Err(e)) => last = Some(e),
-                Err(e) => last = Some(e.into()),
+    rt.block_on(async { through(Route::find(server).await, server).await })
+}
+
+/// The first of `routes` that leads to `server`.
+async fn through(routes: Vec<Route>, server: &str) -> Result<Option<TcpStream>> {
+    let mut last = None;
+    for route in routes {
+        let Route::Proxy(proxy) = route else {
+            return Ok(None);
+        };
+        let limit = Duration::from_secs(20);
+        match tokio::time::timeout(limit, proxy.tunnel(server)).await {
+            Ok(Ok(stream)) => {
+                let stream = stream.into_std()?;
+                stream.set_nonblocking(false)?;
+                return Ok(Some(stream));
             }
+            Ok(Err(e)) => last = Some(e),
+            Err(e) => last = Some(e.into()),
         }
-        Err(last.context("no way out")?)
-    })
+    }
+    Err(last.context("no way out")?)
 }
 
 /// Behind a proxy, the names of the internet may be unknown: the proxy finds
@@ -255,7 +258,10 @@ mod tests {
                 asked.push(byte[0]);
             }
             stream.write_all(answer).unwrap();
-            // until the client has gone
+            // until the client has gone, or should have
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let _ = stream.read(&mut [0]);
             asked
         });
@@ -285,6 +291,59 @@ mod tests {
     fn a_tunnel_that_goes_silent_ends() {
         let error = ask(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nli").unwrap_err();
         assert!(matches!(error, ureq::Error::Timeout(_)), "{error}");
+    }
+
+    #[test]
+    fn a_tunnel_tells_data_from_the_end() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let buffers = LazyBuffers::new(16, 16);
+        let mut tunnel = Tunnel { stream, buffers };
+        server.write_all(b"data").unwrap();
+        assert!(tunnel.await_input(NextTimeout::default()).unwrap());
+        assert_eq!(tunnel.buffers.input(), b"data");
+        drop(server);
+        assert!(!tunnel.await_input(NextTimeout::default()).unwrap());
+        // never used again
+        assert!(!tunnel.is_open());
+    }
+
+    #[tokio::test]
+    async fn the_first_proxy_that_answers_is_used() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proxy = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                asked.push(byte[0]);
+            }
+            stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nhello").unwrap();
+            asked
+        });
+        // nothing listens on the first
+        let closed = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let to = |a: SocketAddr| Route::parse(&format!("http://{a}")).unwrap();
+        let server = "releases.invalid:443";
+        let stream = through(vec![to(closed), to(addr)], server).await.unwrap();
+        let mut hello = [0; 5];
+        stream.unwrap().read_exact(&mut hello).unwrap();
+        assert_eq!(&hello, b"hello");
+        assert!(
+            proxy
+                .join()
+                .unwrap()
+                .starts_with(b"CONNECT releases.invalid:443 ")
+        );
+        assert!(through(vec![to(closed)], server).await.is_err());
+        let direct = through(vec![Route::Direct, to(closed)], server).await;
+        assert!(direct.unwrap().is_none());
     }
 
     #[test]

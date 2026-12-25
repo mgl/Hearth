@@ -454,8 +454,9 @@ mod tests {
         let key = Identity::generate();
         let dir = folder("resume");
         let part = dir.join(format!("{}.part", name()));
-        // the start of the file, all of it, more than it, and another file
+        // nothing, the start of the file, all of it, and more than it
         for (left, asked) in [
+            ("", vec![""]),
             ("the", vec!["3"]),
             ("the app", vec![]),
             ("the app and more", vec!["16", ""]),
