@@ -23,6 +23,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keeps the sealed list of someone's devices: it cannot tell whose list it is,
   nor how many devices are on it. Protocol version 7; earlier profiles and
   relay state are not read, so everyone gets a new ID.
+- Relay: when saving its state fails, it tries again 15 s later, not only once
+  something else has changed.
 - Performance: a new message no longer writes the whole profile to disk, only
   its conversation: 5 ms instead of 120 ms with 250,000 messages. Earlier
   profiles are not read. Messages and files take 5 to 10 times less work to

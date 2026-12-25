@@ -15,6 +15,11 @@
 //! the state so they open without the network and outlive the relay's
 //! retention.
 
+pub mod disk;
+mod memory;
+
+pub use memory::MemoryCache;
+
 use crate::api::{AttachmentView, ConvId, Event, MAX_FILE, MsgId};
 use crate::content::FileRef;
 use crate::engine::Internal;
@@ -36,11 +41,6 @@ pub const WINDOW: usize = 8;
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A transfer that makes no progress for this long fails.
 const GIVE_UP: Duration = Duration::from_secs(600);
-/// Plaintext kept in memory for files sent or opened.
-const MEMORY_CACHE: usize = 128 << 20;
-/// Sealed files kept on disk (desktop).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-const DISK_CACHE: u64 = 2 << 30;
 const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 /// Longest voice message (`hearth_voice::note::MAX_MS`).
 pub(crate) const MAX_VOICE_MS: u32 = 10 * 60 * 1000;
@@ -515,132 +515,6 @@ pub fn spawn_download(
     })
 }
 
-/// Plaintext of recent files, most recent last.
-#[derive(Default)]
-pub struct MemoryCache {
-    files: VecDeque<(BlobId, Arc<Vec<u8>>)>,
-    bytes: usize,
-}
-
-impl MemoryCache {
-    pub fn get(&mut self, blob: &BlobId) -> Option<Arc<Vec<u8>>> {
-        let i = self.files.iter().position(|(b, _)| b == blob)?;
-        let e = self.files.remove(i)?;
-        let data = e.1.clone();
-        self.files.push_back(e);
-        Some(data)
-    }
-
-    pub fn put(&mut self, blob: BlobId, data: Arc<Vec<u8>>) {
-        if self.get(&blob).is_some() || data.len() > MEMORY_CACHE / 2 {
-            return;
-        }
-        self.bytes += data.len();
-        self.files.push_back((blob, data));
-        while self.bytes > MEMORY_CACHE {
-            let Some((_, d)) = self.files.pop_front() else {
-                break;
-            };
-            self.bytes -= d.len();
-        }
-    }
-}
-
-/// Sealed copies of files on disk (desktop). Files are named after their
-/// blob and sealed with their own key, so the cache is as private as the
-/// relay's copy; the keys stay in the encrypted state.
-pub mod disk {
-    use super::*;
-    use std::path::PathBuf;
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn hex(b: &BlobId) -> String {
-        b.iter().map(|x| format!("{x:02x}")).collect()
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn path(dir: &std::path::Path, blob: &BlobId) -> PathBuf {
-        dir.join(hex(blob))
-    }
-
-    pub async fn read(dir: Option<PathBuf>, f: FileRef) -> Option<Vec<u8>> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let dir = dir?;
-            tokio::task::spawn_blocking(move || {
-                let sealed = std::fs::read(path(&dir, &f.blob)).ok()?;
-                FileCipher::new(&f.key, f.size)
-                    .open_all(&sealed, f.size)
-                    .ok()
-            })
-            .await
-            .ok()
-            .flatten()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (dir, f);
-            None
-        }
-    }
-
-    /// Seal and store a file, in the background.
-    pub fn write(dir: Option<PathBuf>, f: FileRef, data: Arc<Vec<u8>>) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(dir) = dir {
-            tokio::task::spawn_blocking(move || {
-                let sealed = FileCipher::new(&f.key, f.size).seal_all(&data);
-                let p = path(&dir, &f.blob);
-                let tmp = p.with_extension("tmp");
-                let r = std::fs::create_dir_all(&dir)
-                    .and_then(|()| std::fs::write(&tmp, &sealed))
-                    .and_then(|()| std::fs::rename(&tmp, &p));
-                if let Err(e) = r {
-                    tracing::debug!("could not cache a file: {e}");
-                    let _ = std::fs::remove_file(&tmp);
-                }
-            });
-        }
-        #[cfg(target_arch = "wasm32")]
-        let _ = (dir, f, data);
-    }
-
-    /// Delete cached files no message refers to any more, then the oldest
-    /// ones beyond [`DISK_CACHE`].
-    pub async fn prune(dir: Option<PathBuf>, keep: std::collections::HashSet<BlobId>) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(dir) = dir {
-            let _ = tokio::task::spawn_blocking(move || {
-                let Ok(rd) = std::fs::read_dir(&dir) else {
-                    return;
-                };
-                let keep: std::collections::HashSet<String> = keep.iter().map(hex).collect();
-                let mut kept = Vec::new();
-                for e in rd.flatten() {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    let Ok(meta) = e.metadata() else { continue };
-                    if keep.contains(&name) {
-                        kept.push((meta.modified().ok(), meta.len(), e.path()));
-                    } else {
-                        let _ = std::fs::remove_file(e.path());
-                    }
-                }
-                kept.sort_by_key(|k| std::cmp::Reverse(k.0));
-                let mut total = 0u64;
-                for (_, len, p) in kept {
-                    total += len;
-                    if total > DISK_CACHE {
-                        let _ = std::fs::remove_file(p);
-                    }
-                }
-            })
-            .await;
-        }
-        #[cfg(target_arch = "wasm32")]
-        let _ = (dir, keep);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -779,41 +653,6 @@ mod tests {
             ..voice
         };
         assert_eq!(accept(not_audio).unwrap().1.duration_ms, None);
-    }
-
-    #[test]
-    fn memory_cache_is_bounded_and_recent_first() {
-        let mut c = MemoryCache::default();
-        let big = Arc::new(vec![0u8; MEMORY_CACHE / 3]);
-        c.put([1; 16], big.clone());
-        c.put([2; 16], big.clone());
-        assert!(c.get(&[1; 16]).is_some()); // 1 is now the most recent
-        c.put([3; 16], big.clone());
-        c.put([4; 16], big);
-        // the least recently used went first
-        assert!(c.get(&[2; 16]).is_none());
-        assert!(c.get(&[1; 16]).is_some());
-        assert!(c.get(&[3; 16]).is_some() && c.get(&[4; 16]).is_some());
-        // too large to keep
-        c.put([5; 16], Arc::new(vec![0u8; MEMORY_CACHE / 2 + 1]));
-        assert!(c.get(&[5; 16]).is_none());
-        assert!(c.bytes <= MEMORY_CACHE);
-    }
-
-    #[test]
-    fn memory_cache_fills_to_the_byte_and_counts_what_it_evicts() {
-        let mut c = MemoryCache::default();
-        let half = Arc::new(vec![0u8; MEMORY_CACHE / 2]);
-        c.put([1; 16], half.clone());
-        c.put([2; 16], half.clone());
-        assert_eq!(c.bytes, MEMORY_CACHE, "two halves fit exactly");
-        assert!(c.get(&[1; 16]).is_some() && c.get(&[2; 16]).is_some());
-        c.put([3; 16], Arc::new(vec![0u8; 10]));
-        assert!(c.get(&[1; 16]).is_none(), "the oldest went");
-        assert_eq!(c.bytes, MEMORY_CACHE / 2 + 10);
-        // already there: neither counted twice nor reordered
-        c.put([3; 16], Arc::new(vec![0u8; 10]));
-        assert_eq!(c.bytes, MEMORY_CACHE / 2 + 10);
     }
 
     fn progress() -> (Progress, async_channel::Receiver<Event>) {
@@ -1184,37 +1023,6 @@ mod tests {
         r.lock().unwrap().get_error = Some(ErrorCode::NotFound);
         assert!(fetch(&net, blob).await.unwrap_err().contains("no longer"));
         assert!(fetch(&net, [9; 16]).await.is_err());
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[tokio::test]
-    async fn the_disk_cache_keeps_referenced_files_up_to_its_size() {
-        let dir = std::env::temp_dir().join(format!("hearth-prune-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let t0 = std::time::SystemTime::now();
-        // sparse files: sizes without the disk space
-        let file = |b: u8, gib: u64, age: u64| {
-            let f = std::fs::File::create(dir.join(disk_name(&[b; 16]))).unwrap();
-            f.set_len(gib << 30).unwrap();
-            f.set_modified(t0 - Duration::from_secs(age)).unwrap();
-        };
-        file(1, 1, 30); // oldest: over the limit
-        file(2, 1, 20);
-        file(3, 1, 10); // with 2, exactly the limit
-        file(4, 0, 0); // no message refers to it
-        let keep = [[1; 16], [2; 16], [3; 16]].into_iter().collect();
-        disk::prune(Some(dir.clone()), keep).await;
-        let mut left: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        left.sort();
-        assert_eq!(left, [disk_name(&[2; 16]), disk_name(&[3; 16])]);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    fn disk_name(b: &BlobId) -> String {
-        b.iter().map(|x| format!("{x:02x}")).collect()
     }
 
     #[test]

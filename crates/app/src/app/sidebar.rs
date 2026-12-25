@@ -183,13 +183,6 @@ impl HearthApp {
     fn render_group(&self, group: &GroupView, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let g = group.id;
         let open = !self.collapsed.contains(&g);
-        let in_voice = self
-            .call
-            .as_ref()
-            .is_some_and(|c| c.conv == ConvId::Group(g));
-        let current_channel = (self.current == Some(ConvId::Group(g)))
-            .then(|| self.channel.clone())
-            .flatten();
         let hover = p.side_active.opacity(0.6);
         v_flex()
             .child(
@@ -235,77 +228,80 @@ impl HearthApp {
                         cx.notify();
                     })),
             )
-            .when(open, |d| {
-                d.child(
-                    v_flex()
-                        .pl_3()
-                        .children(group.channels.iter().enumerate().map(|(i, ch)| {
-                            let selected = current_channel.as_ref() == Some(ch);
-                            let ch2 = ch.clone();
-                            nav_row(
-                                ElementId::Name(format!("ch-{}-{i}", hex(&g)).into()),
-                                selected,
-                                p,
-                            )
-                            .h(px(28.))
-                            .child(icon(I::Hash, 14., p.muted_fg))
-                            .child(div().flex_1().min_w_0().truncate().child(ch.clone()))
-                            .on_click(cx.listener(
-                                move |this, _: &ClickEvent, window, cx| {
-                                    this.select(
-                                        Some(ConvId::Group(g)),
-                                        Some(ch2.clone()),
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            ))
-                        }))
-                        .child(
-                            nav_row(
-                                ElementId::Name(format!("v-{}", hex(&g)).into()),
-                                in_voice,
-                                p,
-                            )
-                            .h(px(28.))
-                            .child(icon(
-                                I::AudioLines,
-                                14.,
-                                if group.voice.is_empty() {
-                                    p.muted_fg
-                                } else {
-                                    p.success
-                                },
-                            ))
-                            .child(div().flex_1().child("Voice"))
-                            .when(!group.voice.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(p.muted_fg)
-                                        .child(group.voice.len().to_string()),
-                                )
-                            })
-                            .on_click(self.sends(Command::JoinVoice(g))),
-                        )
-                        .children(group.voice.iter().map(|m| {
-                            let speaking = self.level_of(m) > SPEAKING;
-                            let name = self.name_of(m);
-                            h_flex()
-                                .gap_2()
-                                .pl_6()
-                                .h(px(26.))
-                                .text_xs()
-                                .text_color(if speaking { p.side_fg } else { p.muted_fg })
-                                .child(self.voice_face(m, 18., speaking, p))
-                                .child(div().truncate().child(name))
-                        })),
-                )
-            })
+            .when(open, |d| d.child(self.render_channels(group, p, cx)))
     }
 
-    fn render_user_panel(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
-        let (color, status) = match &self.conn {
+    /// The channels of a group, its voice channel, and who is in it.
+    fn render_channels(&self, group: &GroupView, p: Pal, cx: &mut Context<Self>) -> Div {
+        let g = group.id;
+        let in_voice = self
+            .call
+            .as_ref()
+            .is_some_and(|c| c.conv == ConvId::Group(g));
+        let current_channel = (self.current == Some(ConvId::Group(g)))
+            .then(|| self.channel.clone())
+            .flatten();
+        v_flex()
+            .pl_3()
+            .children(group.channels.iter().enumerate().map(|(i, ch)| {
+                let selected = current_channel.as_ref() == Some(ch);
+                let ch2 = ch.clone();
+                nav_row(
+                    ElementId::Name(format!("ch-{}-{i}", hex(&g)).into()),
+                    selected,
+                    p,
+                )
+                .h(px(28.))
+                .child(icon(I::Hash, 14., p.muted_fg))
+                .child(div().flex_1().min_w_0().truncate().child(ch.clone()))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.select(Some(ConvId::Group(g)), Some(ch2.clone()), window, cx);
+                }))
+            }))
+            .child(
+                nav_row(
+                    ElementId::Name(format!("v-{}", hex(&g)).into()),
+                    in_voice,
+                    p,
+                )
+                .h(px(28.))
+                .child(icon(
+                    I::AudioLines,
+                    14.,
+                    if group.voice.is_empty() {
+                        p.muted_fg
+                    } else {
+                        p.success
+                    },
+                ))
+                .child(div().flex_1().child("Voice"))
+                .when(!group.voice.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .text_color(p.muted_fg)
+                            .child(group.voice.len().to_string()),
+                    )
+                })
+                .on_click(self.sends(Command::JoinVoice(g))),
+            )
+            .children(group.voice.iter().map(|m| {
+                let speaking = self.level_of(m) > SPEAKING;
+                let name = self.name_of(m);
+                h_flex()
+                    .gap_2()
+                    .pl_6()
+                    .h(px(26.))
+                    .text_xs()
+                    .text_color(if speaking { p.side_fg } else { p.muted_fg })
+                    .child(self.voice_face(m, 18., speaking, p))
+                    .child(div().truncate().child(name))
+            }))
+    }
+
+    /// How the connection is, and its color.
+    fn status(&self, p: Pal) -> (Hsla, String) {
+        match &self.conn {
             _ if self.removed => (p.danger, "Offline · removed".to_string()),
             ConnState::Connected { rtt_ms, tcp: false } => {
                 (p.success, format!("Online · {rtt_ms} ms"))
@@ -325,7 +321,11 @@ impl HearthApp {
                     None => "In use on another device".to_string(),
                 },
             ),
-        };
+        }
+    }
+
+    fn render_user_panel(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let (color, status) = self.status(p);
         let name = self.name_of(&self.me);
         let speaking = self.level_of(&self.me) > SPEAKING;
         h_flex()
