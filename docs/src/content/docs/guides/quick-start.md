@@ -3,12 +3,11 @@ title: Quick start
 description: Run a relay and two apps on one computer, then message and call between them, in five minutes.
 ---
 
-This walk-through runs everything on one computer: a relay, and two copies of
-the app with two separate profiles, Alice and Bob. It takes about five
-minutes, once built. To use Hearth with other people, put the relay where they can reach
-it: see [Deploy a relay](../deploy/).
+Run a relay and two copies of the app, Alice and Bob, on one computer. It takes
+five minutes, once built. To talk to other people,
+[deploy a relay](../deploy/) that they can reach.
 
-:::tip[In a hurry?]
+:::tip[In one command]
 `git clone https://github.com/mgl/hearth && hearth/scripts/demo.sh` does it all
 on Linux and macOS, with friends who write and talk by themselves.
 :::
