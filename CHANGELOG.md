@@ -14,7 +14,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   start twice gives its place back to the one before. This also works on Linux
   when Hearth was installed with its script, and behind the proxies the relay
   is reached by.
-- Desktop: the Windows installer takes one click, in 14 languages. macOS has a
+- Desktop: the Windows installer takes one click, in the language of Windows. macOS has a
   disk image, and one command installs Hearth on Linux and macOS.
 - Relay: it keeps queues, prekeys and device lists in an embedded store on
   disk instead of in memory. With a million messages waiting, it takes 340 MiB
