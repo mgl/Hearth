@@ -117,3 +117,42 @@ async fn a_relay_that_crashed_ends_its_connections_when_it_is_back() {
     again.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_expired_goes_while_the_relay_runs() {
+    use hearth_proto::{ClientMsg, ServerMsg};
+    let mut config = hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    };
+    config.files.keep = Duration::from_millis(1);
+    let server = hearth_server::start(config).await.unwrap();
+    let mut peer = common::Peer::new(server.addr).await;
+    let mut anon = common::Peer::anonymous(server.addr).await;
+    let tokens = common::tokens(&mut peer, &mut anon, 1).await;
+    let (req, size, index) = (1, 1, 0);
+    anon.send(&ClientMsg::BlobCreate { req, size, tokens })
+        .await;
+    let blob = match anon.next().await {
+        ServerMsg::BlobCreated { blob, .. } => blob,
+        m => panic!("{m:?}"),
+    };
+    let data = vec![1];
+    anon.send(&ClientMsg::BlobPut {
+        req,
+        blob,
+        index,
+        data,
+    })
+    .await;
+    assert_eq!(anon.next().await, ServerMsg::BlobStored { req });
+    // every 15 s
+    let gone = async {
+        while server.files().0 > 0 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let gone = tokio::time::timeout(Duration::from_secs(40), gone).await;
+    server.shutdown().await;
+    gone.expect("it is still there");
+}
