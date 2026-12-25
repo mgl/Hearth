@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 const WORTH_IT: u32 = 20_000_000;
 
 /// One way to encode with a card.
-trait Backend {
+pub trait Backend {
     /// A frame, as the driver makes it.
     fn encode(&mut self, p: &I420, key: bool) -> Result<Vec<u8>, String>;
     fn set_rate(&mut self, bps: u32) -> Result<(), String>;
@@ -58,7 +58,7 @@ pub struct Encoder {
 }
 
 impl Encoder {
-    fn new(backend: impl Backend + 'static, c: Config) -> Self {
+    pub fn new(backend: impl Backend + 'static, c: Config) -> Self {
         Self {
             backend: Box::new(backend),
             stream: obu::Stream::default(),
@@ -165,8 +165,13 @@ impl<T: Clone + Send> Card<T> {
         *self.state() = State::Useless;
     }
 
+    /// What opens it, once [it works](Self::works).
+    pub fn ready(&'static self) -> Option<T> {
+        self.works().then(|| self.opener()).flatten()
+    }
+
     /// What opens it, if it works.
-    pub fn opener(&self) -> Option<T> {
+    fn opener(&self) -> Option<T> {
         match &*self.state() {
             State::Works(open) => Some(open.clone()),
             _ => None,
@@ -180,8 +185,9 @@ impl<T: Clone + Send> Card<T> {
     }
 }
 
+#[cfg(test)]
 impl Card<Open> {
-    pub fn open(&self, c: Config) -> Result<Encoder, String> {
+    fn open(&self, c: Config) -> Result<Encoder, String> {
         let open = self.opener().ok_or("the graphics card is not used")?;
         open(c)
     }
@@ -399,6 +405,25 @@ mod tests {
         let card = trying();
         card.try_all(vec![(String::new(), fake(Flaw::Colors))]);
         assert!(card.open(c).is_err());
+    }
+
+    #[test]
+    fn a_card_is_ready_once_it_was_tried() {
+        static CARD: Card<Open> = Card::new(Trial {
+            does: "encodes",
+            all: || vec![(String::new(), fake(Flaw::None))],
+            check: |_| Ok(()),
+        });
+        assert!(CARD.ready().is_none(), "not known yet");
+        for _ in 0..600 {
+            if CARD.works() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(CARD.works() && CARD.ready().is_some());
+        CARD.give_up("a test");
+        assert!(!CARD.works() && CARD.ready().is_none());
     }
 
     /// With a card or without, as on CI.

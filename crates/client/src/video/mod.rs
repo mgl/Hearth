@@ -770,7 +770,7 @@ pub(crate) async fn run(net: Arc<crate::net::Net>, media: Arc<MediaShared>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::net::{Net, Tap};
     use hearth_crypto::media::OwnKey;
@@ -809,10 +809,10 @@ mod tests {
         }
     }
 
-    struct Member {
+    pub(crate) struct Member {
         id: IdentityKey,
-        media: Arc<MediaShared>,
-        tap: Tap,
+        pub media: Arc<MediaShared>,
+        pub tap: Tap,
         seen: Seen,
         refuse: Arc<AtomicBool>,
         changes: Arc<AtomicUsize>,
@@ -861,7 +861,7 @@ mod tests {
             std::mem::take(&mut *self.tap.0.lock())
         }
 
-        fn get(&self, packets: &[Bytes]) {
+        pub fn get(&self, packets: &[Bytes]) {
             for p in packets {
                 self.media.on_datagram(stamp(0, p).into());
             }
@@ -873,7 +873,7 @@ mod tests {
     }
 
     /// Two members of a call, with each other's key.
-    fn pair() -> (Member, Member) {
+    pub(crate) fn pair() -> (Member, Member) {
         let (a, b) = (Member::new(), Member::new());
         for (from, to) in [(&a, &b), (&b, &a)] {
             let key = OwnKey::new(1);

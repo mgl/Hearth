@@ -13,6 +13,8 @@ use std::time::Duration;
 
 /// Without a sample for this long, nothing plays.
 const SILENT: Duration = Duration::from_millis(60);
+/// Added to what was heard then: enough for a packet that says so.
+const PAUSE: usize = 2 * FRAME;
 /// Pieces of sound on their way: about half a second, more than is ever late.
 const QUEUE: usize = 50;
 
@@ -80,11 +82,10 @@ fn send(media: &MediaShared, from: &Receiver<Samples>, on: impl Fn() -> bool) ->
     while on() {
         match from.recv_timeout(SILENT) {
             Ok(s) => waiting.extend(s),
-            // the end of what was heard, and one packet to say so
-            Err(RecvTimeoutError::Timeout) if !encoder.is_silent() || !waiting.is_empty() => {
-                waiting.resize(waiting.len().next_multiple_of(FRAME) + 2 * FRAME, 0.0);
+            // the end of what was heard; more silence costs nothing
+            Err(RecvTimeoutError::Timeout) => {
+                waiting.resize(waiting.len().next_multiple_of(FRAME) + PAUSE, 0.0);
             }
-            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
         let (frames, rest) = waiting.as_chunks::<FRAME>();
@@ -112,20 +113,100 @@ impl Drop for Tone {
     }
 }
 
-/// The A of a tuning fork.
+/// 400 Hz: eight periods per frame, which are all the same.
 fn tone(mut to: impl FnMut(&[f32]) + Send + 'static) -> Tone {
     let over = Arc::new(AtomicBool::new(false));
     let stop = over.clone();
     thread::spawn(move || {
-        for n in 0usize.. {
-            if stop.load(Ordering::Acquire) {
-                return;
-            }
-            let at = |i: usize| ((n * FRAME + i) % RATE as usize) as f32 / RATE as f32;
-            let wave = |i| (at(i) * 440.0 * std::f32::consts::TAU).sin() * 0.25;
-            to(&std::array::from_fn::<f32, FRAME, _>(wave));
+        let step = 400.0 * std::f32::consts::TAU / RATE as f32;
+        let frame: [f32; FRAME] = std::array::from_fn(|i| (i as f32 * step).sin() * 0.25);
+        while !stop.load(Ordering::Acquire) {
+            to(&frame);
             thread::sleep(Duration::from_millis(20));
         }
     });
     Tone(over)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::video::tests::{Member, pair};
+    use hearth_video::Source;
+
+    const SOON: Duration = Duration::from_secs(10);
+
+    /// Shows a screen, with room for it.
+    fn sharing() -> (Member, Member) {
+        let (a, b) = pair();
+        a.media.video.set_sound(true);
+        a.media.video.show(Source::Screen, true);
+        a.media.video.set_budget(4_000_000);
+        assert!(a.media.video.sound_rate().is_some());
+        (a, b)
+    }
+
+    #[test]
+    fn what_was_heard_is_sent_whole_and_then_its_end() {
+        for (samples, packets) in [(4 * FRAME, 3), (5 * FRAME + 100, 4)] {
+            let (a, b) = sharing();
+            let (to, from) = mpsc::sync_channel(QUEUE);
+            to.send(vec![0.2; samples]).unwrap();
+            let mut turns = 0..6;
+            let on = std::cell::RefCell::new(&mut turns);
+            send(&a.media, &from, || on.borrow_mut().next().is_some()).unwrap();
+            b.get(&std::mem::take(&mut *a.tap.0.lock()));
+            let inbox = b.media.inbox.lock();
+            assert!(inbox.iter().all(|f| f.sound));
+            let sizes: Vec<_> = inbox.iter().map(|f| f.payload.len()).collect();
+            assert_eq!(sizes.len(), packets, "{sizes:?}");
+            let (end, heard) = sizes.split_last().unwrap();
+            assert!(*end == 1 && heard.iter().all(|n| *n > 1), "{sizes:?}");
+        }
+    }
+
+    #[test]
+    fn it_is_captured_only_while_it_is_shared() {
+        struct Told(mpsc::Sender<()>);
+        impl Drop for Told {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let (a, _) = sharing();
+        let (media, over) = (a.media.clone(), AtomicBool::new(false));
+        let (opened, opens) = mpsc::channel();
+        let (closed, closes) = mpsc::channel();
+        let open = move |to| -> Result<Box<dyn std::any::Any>, String> {
+            opened.send(to).unwrap();
+            Ok(Box::new(Told(closed.clone())))
+        };
+        let seen = thread::scope(|s| {
+            s.spawn(|| run(&media, &over, open));
+            // kept: what is captured does not end by itself
+            let first = opens.recv_timeout(SOON);
+            media.video.set_sound(false);
+            let paused = closes.recv_timeout(SOON);
+            media.video.set_sound(true);
+            let second = opens.recv_timeout(SOON);
+            over.store(true, Ordering::Release);
+            let ended = closes.recv_timeout(SOON);
+            media.video.set_sound(false);
+            [first.is_ok(), paused.is_ok(), second.is_ok(), ended.is_ok()]
+        });
+        assert_eq!(seen, [true; 4]);
+    }
+
+    #[test]
+    fn the_tone_is_a_tone() {
+        let (to, from) = mpsc::channel();
+        let tone = tone(move |s| drop(to.send(s.to_vec())));
+        let (a, b) = (from.recv().unwrap(), from.recv().unwrap());
+        assert_eq!((a.len(), &a), (FRAME, &b));
+        for (at, value) in [(0, 0.0), (30, 0.25), (60, 0.0), (90, -0.25), (930, -0.25)] {
+            assert!((a[at] - value).abs() < 0.001, "{at}: {}", a[at]);
+        }
+        drop(tone);
+        while from.recv().is_ok() {}
+    }
 }

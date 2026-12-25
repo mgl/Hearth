@@ -2,6 +2,8 @@
 //! videos, which captures and encodes it, and one for each we get, which
 //! decodes it.
 
+#[path = "encoding.rs"]
+mod encoding;
 #[cfg(native_audio)]
 #[path = "sound.rs"]
 mod sound;
@@ -10,11 +12,12 @@ use super::{Decode, DecoderFactory, Picture, Pictures, Shown, What};
 use crate::api::{AudioDevice, Event, ScreenView};
 use crate::engine::Internal;
 use crate::media::MediaShared;
+use encoding::{Encoded, Encoding};
 use hearth_proto::IdentityKey;
 use hearth_video::Source;
 use hearth_video::capture::{self, Slot, Taken};
-use hearth_video::codec::{self, Config};
-use hearth_video::hardware::{self, DECODES, ENCODES, Player};
+use hearth_video::codec::Config;
+use hearth_video::hardware::{DECODES, Player};
 use hearth_video::ladder::{Ladder, largest};
 use hearth_video::picture::{I420, Order, Pixels, Scaler, fit, to_bgra};
 use hearth_video::receive::Frame;
@@ -138,43 +141,6 @@ impl Devices {
     }
 }
 
-/// Encodes one format.
-enum Encoder {
-    Processor(Box<codec::Encoder>),
-    Card(hardware::Encoder),
-}
-
-impl Encoder {
-    fn new(c: Config, card: bool) -> Result<Self, String> {
-        if card {
-            match ENCODES.open(c) {
-                Ok(e) => return Ok(Self::Card(e)),
-                Err(e) => ENCODES.give_up(&e),
-            }
-        }
-        codec::Encoder::new(c).map(|e| Self::Processor(Box::new(e)))
-    }
-
-    /// One frame, at `bps`; whether it is a key frame, which `key` asks for.
-    /// `None` if there is none for this picture.
-    fn encode(&mut self, p: &I420, bps: u32, key: bool) -> Result<Option<(Vec<u8>, bool)>, String> {
-        match self {
-            Self::Processor(e) => {
-                e.set_rate(bps);
-                e.encode(p, key)
-            }
-            Self::Card(e) => {
-                e.set_rate(bps)?;
-                e.encode(p, key).map(Some)
-            }
-        }
-    }
-}
-
-/// What an encoder was made for: a size, a number of frames per second, and
-/// the card or the processor.
-type Made = ((u32, u32), u32, bool);
-
 struct Job {
     source: Source,
     media: Arc<MediaShared>,
@@ -221,9 +187,7 @@ impl Job {
         let video = &self.media.video;
         let started = Instant::now();
         let mut ladder: Option<Ladder> = None;
-        let mut encoder: Option<(Encoder, Made)> = None;
-        // the processor was too slow for a format
-        let mut slow = false;
+        let mut encoding = Encoding::new();
         let (mut scaler, mut scaled) = (Scaler::default(), I420::default());
         let mut latest: Option<I420> = None;
         // not encoded yet, or not at this size
@@ -278,40 +242,19 @@ impl Job {
                 fps: format.fps,
                 bps,
             };
-            let card = video.card.load(Ordering::Relaxed)
-                && (slow || hardware::worth_it(&config))
-                && ENCODES.works();
-            let made_for = (size, format.fps, card);
-            let current = match &mut encoder {
-                Some((e, made)) if *made == made_for => e,
-                other => {
-                    tracing::debug!(
-                        "{:?}: {}x{}, {} frames/s, {} kb/s, {}",
-                        self.source,
-                        size.0,
-                        size.1,
-                        format.fps,
-                        bps / 1000,
-                        if card { "graphics card" } else { "processor" },
-                    );
-                    &mut other.insert((Encoder::new(config, card)?, made_for)).0
-                }
-            };
             let key = video.take_key_wanted(self.source);
-            let frame = match current.encode(picture, bps, key) {
-                Err(e) if card => {
-                    // the processor goes on, with a key frame
-                    ENCODES.give_up(&e);
-                    encoder = None;
-                    fresh = true;
-                    continue;
-                }
-                made => made?,
+            let allowed = video.card.load(Ordering::Relaxed);
+            let Encoded::Frame(frame) = encoding.encode(picture, config, allowed, key)? else {
+                // the processor goes on, with a key frame
+                fresh = true;
+                continue;
             };
             let made = frame.as_ref().map(|(data, key)| (data.len(), *key));
             timing.made(now, format.fps, fresh, made);
             fresh = ladder.encoded(now.elapsed());
-            slow |= fresh && !card;
+            if fresh {
+                encoding.too_slow();
+            }
             if let Some((data, key)) = frame {
                 let time = started.elapsed().as_millis() as u32;
                 self.unless_stopped(|| video.send(self.source, key, time, data.into()));
@@ -475,8 +418,8 @@ fn decode(
         let waiting = queue.try_recv().ok();
         let show = worth_showing(waiting.is_some(), shown.elapsed());
         let start = Instant::now();
-        let card = card.load(Ordering::Relaxed) && DECODES.works();
-        let card = card.then(|| DECODES.opener()).flatten();
+        let card = card.load(Ordering::Relaxed).then(|| DECODES.ready());
+        let card = card.flatten();
         let decoded = player.decode(&f.data, card.as_ref(), |p| {
             if show {
                 stats.shown += 1;
