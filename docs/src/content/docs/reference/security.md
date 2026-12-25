@@ -3,16 +3,15 @@ title: Security model
 description: Protocol, threat model and known limits.
 ---
 
-The relay is untrusted by design: it stores and forwards ciphertext, and a
-malicious relay can deny service but cannot read messages, listen to calls or
-impersonate users.
+A malicious relay can refuse service. It cannot read messages, listen to calls
+or impersonate users.
 
 ## Encryption
 
 - **1:1 messages**: PQXDH, then the Double Ratchet. PQXDH is X3DH (signed
   prekey and one-time prekeys) with an ML-KEM-768 key next to the signed
   prekey, under the same signature (see [post-quantum](#post-quantum)). The
-  Double Ratchet uses (AES-256-GCM, padding to 64 bytes). Decryption is transactional: a
+  Double Ratchet uses AES-256-GCM, with padding to 64 bytes. Decryption is transactional: a
   forged or corrupted message never changes the state. Skipped keys are capped
   (against denial of service), replays are detected and simultaneous
   initiation is handled.
@@ -42,8 +41,8 @@ impersonate users.
 
 ### Group administrators
 
-The relay knows nothing of groups, so nobody orders the changes that two
-administrators make at once: each member must reach the same group by itself.
+The relay knows nothing of groups, so each member works out by itself the result
+of changes that two administrators make at once.
 
 - The state of a group lists its administrators, oldest first, each with the
   number of changes they made. Of two states, members take the one where the
@@ -58,6 +57,9 @@ administrators make at once: each member must reach the same group by itself.
 - Members take a state only from an administrator of the one they have, and
   one that takes the role from none of those before them. One who was removed,
   or lost the role, changes nothing any more.
+- Nothing proves the number of changes. A malicious administrator can claim one
+  that an older one did not make, in which that one leaves the role, and
+  members take it. Another administrator can name them again.
 - Any administrator can add members, and remove those who are not older
   administrators.
   Name only people you trust with that.
@@ -76,8 +78,8 @@ most 12 KiB, and refused if they are not JPEG images of that size.
 
 ## Post-quantum
 
-A quantum computer able to break X25519 does not exist yet, but traffic
-recorded today could be decrypted once one does. Hearth's answer:
+Traffic recorded today could be decrypted once a quantum computer can break
+X25519. Against that:
 
 - **Every session starts with a hybrid key agreement** (PQXDH, as in Signal).
   The signed prekey carries an ML-KEM-768 (FIPS 203) key; the first message
@@ -233,14 +235,22 @@ and proved against an attacker who holds the network, the relay included
 - **Several devices**: a device counts as someone's only if their root key
   listed it and it agreed; the code that adds a device lets in that device
   only.
+- **Upload tokens**: the relay cannot tell who got the token that pays for an
+  upload, as long as it gives everyone the same key.
 - **Signing in to the relay**: a malicious relay cannot pass a client's
   signature on to another.
 
 Each model also comes with mutants of the code, which drop one check each:
 every one of them must break a property, so the models see what the checks
 prevent. CI runs them on changes to the cryptography and every week. What
-the models leave out (state such as replay windows and version numbers,
-the code itself) is listed with them.
+the models leave out is listed with them.
+
+Part of the Rust code is proved too: Aeneas translates it to Lean, where the
+proofs are checked at each change. They cover the media and record parsers, the
+replay window (a packet is taken once), padding, the sealing of files (what
+opens is what was sealed, whole), the message ids already taken, and the rules of
+a group's administrators. The same page says what the proofs trust, and what
+is not proved.
 
 ## Telemetry
 
@@ -289,12 +299,5 @@ address or per-user message size is ever an attribute.
 - The cryptography has not been independently audited.
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.
-- The desktop audio path (microphone and speakers through cpal) has not been
-  exercised with real hardware in development, which has no sound card.
-  Device selection was checked against PipeWire with virtual nodes. The
-  encrypted media path is tested with synthetic frames, the Opus pipeline with
-  real signals, echo cancellation and noise suppression with synthetic
-  signals and a simulated room. In the browser, voice is tested end to end
-  with Chromium's fake microphone and audio output.
 
 Report vulnerabilities as described in [SECURITY.md](https://github.com/mgl/hearth/blob/main/SECURITY.md).

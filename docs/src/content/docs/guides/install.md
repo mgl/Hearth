@@ -3,9 +3,9 @@ title: Install
 description: Install the desktop app, run a relay and serve the browser client.
 ---
 
-Hearth has two parts: the **app**, on the desktop or in the browser, and a
-**relay** that routes encrypted messages and voice between apps. Everyone in
-a conversation connects to the same relay.
+Hearth has an **app**, on the desktop or in the browser, and a **relay** that
+carries messages and calls between apps. Everyone in a conversation uses the
+same relay.
 
 :::note[No release yet]
 The packages and images below come with the first release. Until then,
@@ -56,7 +56,7 @@ SHA-256 hash: `host:port#<sha256>`.
 | `HEARTH_DATA` | profile folder |
 | `HEARTH_PASSPHRASE` | passphrase of the profile, instead of typing it at start |
 | `HEARTH_NO_AUDIO` | no audio devices |
-| `HEARTH_LANG` | Language of the interface: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN` (default: that of the system) |
+| `HEARTH_LANG` | language of the interface: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN` (default: that of the system) |
 | `HEARTH_THEME` | `light` or `dark` (default: follow the system) |
 
 The [keyboard shortcuts](../user-guide/#keyboard-shortcuts) are in

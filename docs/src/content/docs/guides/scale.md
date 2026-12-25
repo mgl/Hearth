@@ -3,8 +3,7 @@ title: Size a relay
 description: What a Hearth relay needs for thousands of people, measured; how it stores and synchronises, and how to measure your own machine.
 ---
 
-One relay on a small machine serves thousands of people. This page says what
-each of them costs, when to add relays, and how to check it on your hardware.
+One relay on a small machine serves thousands of people.
 
 ## What to plan for
 
@@ -43,9 +42,8 @@ counter for each person with something waiting.
 
 ## What was measured
 
-One machine with 4 cores ran both the relays and the clients, which take
-more than half of it: a relay on a machine of its own does better. The
-clients speak the real protocol over QUIC, without encrypting the content.
+One machine with 4 cores ran the relays and the clients, which take more than
+half of it. The clients speak the real protocol over QUIC, without encrypting.
 
 | Test | Result | Relay |
 |---|---|---|
@@ -66,33 +64,18 @@ Run [several relays](../deploy/#several-relays) for one of two reasons:
 - **For more people** than one machine can hold. Connections and calls spread
   over the relays, and so does what is stored.
 
-More relays do not make each message cheaper: two of them store it, and it
-travels between them. The work for 4,000 messages per second, all relays
-together:
-
-| Relays | Processor | 99 % confirmed within |
-|---:|---:|---:|
-| 1 | 0.7 core | 2 ms |
-| 2 | 1.5 cores | 3 ms |
-| 4 | 1.9 cores | 32 ms (8 processes on 4 cores with the clients: noisy) |
-| 8 | 2.2 cores | 5 ms |
-
-From two relays on, a message costs almost the same however many there are, so
-capacity grows with their number. A service has at most 32, as each keeps a
-connection to all the others.
+Two relays store each message, so a service of several uses about twice the
+processor of a single one per message: 1.5 cores for 4,000 messages per second,
+against 0.7 for one relay. Beyond two, that cost barely grows, and capacity
+follows the number of relays, up to 32.
 
 ## How it synchronises and stores
 
-- **No shared database.** Each person's queue belongs to two relays, chosen
-  from the hash of their key, and both store a message before its sender is
-  told that it is sent. A database would hold every message once more, be one
-  more service to run and back up, and have to scale too. Hearth needs no
-  transaction across people: a queue only grows at one end and shrinks at the
-  other, and the apps drop a message that comes twice.
-- **An embedded store on each relay.** It writes one journal, one entry after
-  the other, and sorts in the background
-  ([fjall](https://github.com/fjall-rs/fjall), a log-structured merge tree in
-  Rust). What a message costs does not depend on how many wait.
+- Each person's queue is on two relays, chosen from the hash of their key. Both
+  store a message before its sender is told that it is sent. There is no
+  database to run.
+- Each relay has an embedded store ([fjall](https://github.com/fjall-rs/fjall)).
+  What a message costs does not depend on how many wait.
 
 [Architecture](../../reference/architecture/#what-the-relay-stores) has the
 details.
