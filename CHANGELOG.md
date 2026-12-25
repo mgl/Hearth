@@ -15,7 +15,8 @@ The first release. Hearth has:
 - **Files** up to 100 MB, images, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing,
   push-to-talk, echo cancellation and neural noise suppression. They hold on
-  slow and lossy networks, and without UDP.
+  slow and lossy networks, without UDP, and through an HTTP proxy, that of the
+  system or another.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender

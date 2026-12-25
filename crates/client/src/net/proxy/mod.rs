@@ -7,6 +7,7 @@ mod ntlm;
 mod sspi;
 mod system;
 
+use crate::api::{ProxyMode, ProxySettings};
 use anyhow::{Context, Result, bail};
 use base64::prelude::{BASE64_STANDARD as BASE64, Engine};
 use hyper_util::client::proxy::matcher::Matcher;
@@ -61,12 +62,32 @@ enum Login {
     Session,
 }
 
+impl Login {
+    /// For a proxy we were given no credentials for.
+    fn unasked() -> Self {
+        if cfg!(windows) {
+            Self::Session
+        } else {
+            Self::None
+        }
+    }
+}
+
 impl Route {
-    /// The ways to `server` (`host:port`) to try in turn. `HTTPS_PROXY` or
-    /// `ALL_PROXY` decide if set. Else the system's script does, then the
+    /// The ways to `server` (`host:port`) to try in turn: those the user chose,
+    /// or those of the system. For these, `HTTPS_PROXY` or `ALL_PROXY` decide if set. Else the system's script does, then the
     /// system's proxy (Windows, macOS). `NO_PROXY` and the system's
     /// exceptions exempt the relay.
-    pub async fn find(server: &str) -> Vec<Self> {
+    pub async fn find(proxy: &ProxySettings, server: &str) -> Vec<Self> {
+        match proxy.mode {
+            ProxyMode::System => Self::of_system(server).await,
+            ProxyMode::Off => vec![Self::Direct],
+            // never direct
+            ProxyMode::Manual => Proxy::chosen(proxy).map(Self::Proxy).into_iter().collect(),
+        }
+    }
+
+    async fn of_system(server: &str) -> Vec<Self> {
         let found = if settled(|n| std::env::var(n).ok(), server) {
             system::Found::default()
         } else {
@@ -119,6 +140,19 @@ fn exempts(no: &str, server: &str) -> bool {
 }
 
 impl Proxy {
+    /// The one of the settings.
+    fn chosen(p: &ProxySettings) -> Option<Self> {
+        let login = match &p.user[..] {
+            "" => Login::unasked(),
+            user => Login::Password(Credentials {
+                user: user.into(),
+                password: p.password.clone(),
+            }),
+        };
+        let addr = p.server()?.into();
+        Some(Self { addr, login })
+    }
+
     fn matching(m: &Matcher, server: &str) -> Option<Self> {
         let found = m.intercept(&format!("https://{server}").parse().ok()?)?;
         let mut p = Self::at(found.uri())?;
@@ -141,11 +175,7 @@ impl Proxy {
         };
         Some(Self {
             addr: format!("{host}:{}", uri.port_u16().unwrap_or(80)),
-            login: if cfg!(windows) {
-                Login::Session
-            } else {
-                Login::None
-            },
+            login: Login::unasked(),
         })
     }
 
@@ -163,7 +193,10 @@ impl Proxy {
         }
         REFUSED.lock().retain(|(_, at)| at.elapsed() < REFUSED_FOR);
         if REFUSED.lock().iter().any(|(p, _)| p == self) {
-            bail!("proxy {} refused our credentials recently", self.addr);
+            bail!(
+                "proxy {} refused this user name and password a moment ago",
+                self.addr
+            );
         }
         let mut method = self.method(&answer)?;
         // many proxies close the connection of a first refusal
@@ -188,7 +221,7 @@ impl Proxy {
             answer.skip_body(&mut s).await?;
         }
         REFUSED.lock().push((self.clone(), Instant::now()));
-        bail!("proxy {} refused our credentials", self.addr)
+        bail!("proxy {} refused this user name and password", self.addr)
     }
 
     async fn connect(&self) -> Result<TcpStream> {

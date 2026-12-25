@@ -7,6 +7,7 @@
 //! the signed list, must be newer than this one, so an old release cannot be
 //! passed off as an update.
 
+use crate::api::{ProxyMode, ProxySettings};
 use anyhow::{Context, Result, ensure};
 use hearth_crypto::prims::sha256;
 use std::path::{Path, PathBuf};
@@ -49,16 +50,22 @@ const fn given(key: Option<&str>) -> Option<&str> {
 /// Whether this build looks for updates.
 pub const ENABLED: bool = KEY.is_some();
 
-/// The latest release, when it is newer than this app. Blocks.
-pub fn check() -> Result<Option<Update>> {
+/// The latest release, when it is newer than this app, looked for through
+/// `proxy`. Blocks.
+pub fn check(proxy: &ProxySettings) -> Result<Option<Update>> {
     let Some(key) = KEY else { return Ok(None) };
     let key = public_key(key).context("HEARTH_UPDATE_KEY")?;
-    check_at(LATEST, &key, env!("CARGO_PKG_VERSION"))
+    check_at(LATEST, &key, env!("CARGO_PKG_VERSION"), proxy)
 }
 
-fn check_at(base: &str, key: &[u8; 32], current: &str) -> Result<Option<Update>> {
-    let list = get(&format!("{base}/SHA256SUMS"), MAX_LIST)?;
-    let signature = get(&format!("{base}/SHA256SUMS.sig"), 64)?;
+fn check_at(
+    base: &str,
+    key: &[u8; 32],
+    current: &str,
+    proxy: &ProxySettings,
+) -> Result<Option<Update>> {
+    let list = get(&format!("{base}/SHA256SUMS"), MAX_LIST, proxy)?;
+    let signature = get(&format!("{base}/SHA256SUMS.sig"), 64, proxy)?;
     let signature = signature[..].try_into().context("size of the signature")?;
     hearth_crypto::identity::verify(key, &list, signature)
         .map_err(|_| anyhow::anyhow!("the list of files is not signed by Hearth"))?;
@@ -119,12 +126,12 @@ fn unhex(s: &str) -> Option<[u8; 32]> {
 
 impl Update {
     /// Download the update to `dir`. Blocks.
-    pub fn download(&self, dir: &Path) -> Result<PathBuf> {
-        self.download_from(LATEST, dir)
+    pub fn download(&self, dir: &Path, proxy: &ProxySettings) -> Result<PathBuf> {
+        self.download_from(LATEST, dir, proxy)
     }
 
-    fn download_from(&self, base: &str, dir: &Path) -> Result<PathBuf> {
-        let bytes = get(&format!("{base}/{}", self.file), MAX_FILE)?;
+    fn download_from(&self, base: &str, dir: &Path, proxy: &ProxySettings) -> Result<PathBuf> {
+        let bytes = get(&format!("{base}/{}", self.file), MAX_FILE, proxy)?;
         ensure!(sha256(&[&bytes]) == self.sha256, "{} is damaged", self.file);
         let path = dir.join(&self.file);
         std::fs::write(&path, bytes)?;
@@ -189,7 +196,28 @@ fn replace_app(zip: &Path, app: &Path) -> Result<()> {
     done
 }
 
-fn get(url: &str, max: u64) -> Result<Vec<u8>> {
+/// The proxy to download through, as for the relay.
+fn proxy_of(p: &ProxySettings) -> Result<Option<ureq::Proxy>> {
+    Ok(match p.mode {
+        ProxyMode::System => ureq::Proxy::try_from_env(),
+        ProxyMode::Off => None,
+        ProxyMode::Manual => {
+            let server = p.server().context("not the address of an HTTP proxy")?;
+            let (host, port) = server.rsplit_once(':').context("no port")?;
+            let mut proxy = ureq::Proxy::builder(ureq::ProxyProtocol::Http)
+                .host(host)
+                .port(port.parse()?)
+                // it looks the name up
+                .resolve_target(false);
+            if !p.user.is_empty() {
+                proxy = proxy.username(&p.user).password(&p.password);
+            }
+            Some(proxy.build()?)
+        }
+    })
+}
+
+fn get(url: &str, max: u64, proxy: &ProxySettings) -> Result<Vec<u8>> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -197,6 +225,7 @@ fn get(url: &str, max: u64) -> Result<Vec<u8>> {
         .build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
+        .proxy(proxy_of(proxy)?)
         .https_only(!cfg!(test))
         .user_agent("hearth")
         .timeout_connect(Some(Duration::from_secs(20)))
@@ -214,6 +243,32 @@ mod tests {
     use hearth_crypto::identity::Identity;
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
+
+    const NONE: ProxySettings = ProxySettings {
+        mode: ProxyMode::Off,
+        address: String::new(),
+        user: String::new(),
+        password: String::new(),
+    };
+
+    #[test]
+    fn downloads_go_through_the_chosen_proxy() {
+        assert!(proxy_of(&NONE).unwrap().is_none());
+        let mut p = ProxySettings {
+            mode: ProxyMode::Manual,
+            address: "http://proxy.corp:3128".into(),
+            ..NONE
+        };
+        let proxy = proxy_of(&p).unwrap().unwrap();
+        assert_eq!((proxy.host(), proxy.port()), ("proxy.corp", 3128));
+        assert!(proxy.username().is_none() && !proxy.resolve_target());
+        (p.user, p.password) = ("alice".into(), "open sesame".into());
+        let proxy = proxy_of(&p).unwrap().unwrap();
+        let login = (proxy.username(), proxy.password());
+        assert_eq!(login, (Some("alice"), Some("open sesame")));
+        p.address.clear();
+        assert!(proxy_of(&p).is_err(), "rather nothing than direct");
+    }
 
     /// Serves `files` over HTTP, and returns its address.
     fn site(files: HashMap<String, Vec<u8>>) -> String {
@@ -265,14 +320,14 @@ mod tests {
         let key = Identity::generate();
         let at = site(release(&key));
         for (current, newer) in [("0.1.9", true), ("0.2.0", false), ("0.10.0", false)] {
-            let found = check_at(&at, &key.public, current).unwrap();
+            let found = check_at(&at, &key.public, current, &NONE).unwrap();
             assert_eq!(found.is_some(), newer, "{current}");
         }
-        let update = check_at(&at, &key.public, "0.1.0").unwrap().unwrap();
+        let update = check_at(&at, &key.public, "0.1.0", &NONE).unwrap().unwrap();
         assert_eq!(update.version, "0.2.0");
         let dir = std::env::temp_dir().join(format!("hearth-update-{}", hex(&key.public[..8])));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = update.download_from(&at, &dir).unwrap();
+        let path = update.download_from(&at, &dir, &NONE).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"the app");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -280,7 +335,7 @@ mod tests {
     #[test]
     fn only_what_the_key_signed_is_accepted() {
         let key = Identity::generate();
-        let refused = |files| check_at(&site(files), &key.public, "0.1.0").unwrap_err();
+        let refused = |files| check_at(&site(files), &key.public, "0.1.0", &NONE).unwrap_err();
         assert!(
             refused(release(&Identity::generate()))
                 .to_string()
@@ -298,8 +353,8 @@ mod tests {
     fn a_file_over_the_limit_is_refused_not_cut() {
         let at = site(HashMap::from([("ten".into(), vec![b'0'; 10])]));
         let ten = format!("{at}/ten");
-        assert_eq!(get(&ten, 10).unwrap().len(), 10);
-        get(&ten, 9).unwrap_err();
+        assert_eq!(get(&ten, 10, &NONE).unwrap().len(), 10);
+        get(&ten, 9, &NONE).unwrap_err();
     }
 
     #[test]
@@ -308,9 +363,9 @@ mod tests {
         let mut files = release(&key);
         files.insert(format!("hearth-0.2.0{SUFFIX}"), b"another app".to_vec());
         let at = site(files);
-        let update = check_at(&at, &key.public, "0.1.0").unwrap().unwrap();
+        let update = check_at(&at, &key.public, "0.1.0", &NONE).unwrap().unwrap();
         let dir = std::env::temp_dir();
-        let error = update.download_from(&at, &dir).unwrap_err();
+        let error = update.download_from(&at, &dir, &NONE).unwrap_err();
         assert!(error.to_string().contains("damaged"));
     }
 
