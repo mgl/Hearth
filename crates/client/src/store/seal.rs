@@ -108,8 +108,7 @@ impl Sealer {
                 _ => anyhow::anyhow!("cannot decrypt the state with its key"),
             })?;
         let pt = Zeroizing::new(pt);
-        let (pages, mut st): (Pages, State) = postcard::from_bytes(&pt).context("decode state")?;
-        st.seen_set = st.seen.iter().copied().collect();
+        let (pages, st): (Pages, State) = postcard::from_bytes(&pt).context("decode state")?;
         Ok((Self { key, kdf, salt }, pages, st))
     }
 

@@ -1,0 +1,76 @@
+name: Proofs of the code
+
+# The Rust code translated to Lean by Aeneas, and the proofs about it
+# (formal/README.md): on pull requests that touch either, and every week.
+on:
+  pull_request:
+    paths:
+      - "formal/aeneas/**"
+      - "scripts/aeneas.sh"
+      - "crates/proto/src/**"
+      - "crates/crypto/src/**"
+      - "crates/client/src/admins.rs"
+      - "crates/client/src/seen.rs"
+      - "Cargo.lock"
+      - ".github/workflows/aeneas.yml"
+  push:
+    branches: [main]
+    paths:
+      - "formal/aeneas/**"
+      - "scripts/aeneas.sh"
+      - "crates/proto/src/**"
+      - "crates/crypto/src/**"
+      - "crates/client/src/admins.rs"
+      - "crates/client/src/seen.rs"
+      - "Cargo.lock"
+      - ".github/workflows/aeneas.yml"
+  schedule:
+    - cron: "47 4 * * 2"
+  workflow_dispatch:
+
+concurrency:
+  group: aeneas-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # the version that formal/aeneas/lakefile.toml names
+  AENEAS_VERSION: nightly-2026.12.24-e70d34e
+  AENEAS_SHA256: f23699501b10209661fd5f21882d1d51f474cb82cee581a7829e5e7ebeff2607
+  # the toolchain that its Charon is built with
+  CHARON_TOOLCHAIN: nightly-2026-11-25
+  ELAN_VERSION: v4.2.1
+  ELAN_SHA256: 4e717523217af592fa2d7b9c479410a31816c065d66ccbf0c2149337cfec0f5c
+
+jobs:
+  lean:
+    name: Lean proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Aeneas and Charon
+        run: |
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o "$RUNNER_TEMP/aeneas.tar.gz" \
+            "https://github.com/AeneasVerif/aeneas/releases/download/$AENEAS_VERSION/aeneas-linux-x86_64.tar.gz"
+          echo "$AENEAS_SHA256  $RUNNER_TEMP/aeneas.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/aeneas"
+          tar -xzf "$RUNNER_TEMP/aeneas.tar.gz" -C "$RUNNER_TEMP/aeneas" aeneas charon charon-driver
+          echo "$RUNNER_TEMP/aeneas" >> "$GITHUB_PATH"
+          rustup toolchain install "$CHARON_TOOLCHAIN" --profile minimal \
+            --component rustc-dev,llvm-tools,rust-src
+      - name: Lean
+        run: |
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o "$RUNNER_TEMP/elan.tar.gz" \
+            "https://github.com/leanprover/elan/releases/download/$ELAN_VERSION/elan-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Compiled mathlib
+        working-directory: formal/aeneas
+        run: lake exe cache get
+      - name: Translate and prove
+        run: scripts/aeneas.sh

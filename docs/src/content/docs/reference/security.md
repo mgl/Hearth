@@ -58,6 +58,9 @@ administrators make at once: each member must reach the same group by itself.
 - Members take a state only from an administrator of the one they have, and
   one that takes the role from none of those before them. One who was removed,
   or lost the role, changes nothing any more.
+- Nothing proves the number of changes. A malicious administrator can claim one
+  that an older one did not make, in which that one leaves the role, and
+  members take it. Another administrator can name them again.
 - Any administrator can add members, and remove those who are not older
   administrators.
   Name only people you trust with that.
@@ -234,14 +237,22 @@ and proved against an attacker who holds the network, the relay included
 - **Several devices**: a device counts as someone's only if their root key
   listed it and it agreed; the code that adds a device lets in that device
   only.
+- **Upload tokens**: the relay cannot tell who got the token that pays for an
+  upload, as long as it gives everyone the same key.
 - **Signing in to the relay**: a malicious relay cannot pass a client's
   signature on to another.
 
 Each model also comes with mutants of the code, which drop one check each:
 every one of them must break a property, so the models see what the checks
 prevent. CI runs them on changes to the cryptography and every week. What
-the models leave out (state such as replay windows and version numbers,
-the code itself) is listed with them.
+the models leave out is listed with them.
+
+Part of the Rust code is proved too: Aeneas translates it to Lean, where the
+proofs are checked at each change. They cover the media and record parsers, the
+replay window (a packet is taken once), padding, the sealing of files (what
+opens is what was sealed, whole), the message ids already taken, and the rules of
+a group's administrators. The same page says what the proofs trust, and what
+is not proved.
 
 ## Telemetry
 

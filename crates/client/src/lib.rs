@@ -5,6 +5,7 @@
 #![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
 
 mod adapt;
+mod admins;
 pub mod api;
 mod audio;
 mod calls;
@@ -19,6 +20,7 @@ pub mod mentions;
 mod net;
 mod picture;
 mod rt;
+mod seen;
 mod store;
 mod transfer;
 #[cfg(not(target_arch = "wasm32"))]
@@ -31,8 +33,9 @@ mod web;
 /// Private functions the fuzz targets call (`fuzz/`).
 #[cfg(fuzzing)]
 pub mod fuzz {
+    pub use crate::admins::Admin;
     pub use crate::content::{
-        Admin, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part,
+        Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part,
     };
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;

@@ -1,6 +1,5 @@
 use super::cut;
 use super::seal::argon2_key;
-use super::state::SEEN_IDS;
 use super::*;
 use crate::api::{AttachmentView, ConvId, MessageStatus, MessageView};
 use crate::content::{FileRef, GroupState, Message, Part};
@@ -234,21 +233,6 @@ fn a_state_file_cut_short_or_foreign_is_corrupted() {
     let mut foreign = empty;
     foreign[0] ^= 1;
     assert_eq!(error(&foreign), "state file corrupted");
-}
-
-#[test]
-fn message_ids_are_new_once_and_the_oldest_are_forgotten() {
-    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
-    let id = |n: usize| (n as u128).to_be_bytes();
-    for n in 0..SEEN_IDS {
-        assert!(st.mark_seen(id(n)));
-    }
-    assert!(!st.mark_seen(id(0)), "all of them are remembered");
-    assert_eq!(st.seen.len(), SEEN_IDS);
-    assert!(st.mark_seen(id(SEEN_IDS)));
-    assert_eq!((st.seen.len(), st.seen_set.len()), (SEEN_IDS, SEEN_IDS));
-    assert!(!st.mark_seen(id(1)));
-    assert!(st.mark_seen(id(0)), "the oldest made room");
 }
 
 #[test]

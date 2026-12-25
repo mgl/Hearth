@@ -145,6 +145,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   envelopes, groups, files, calls, several devices and signing in to the
   relay, proved in CI with a mutant for each check of the code
   (`formal/README.md`).
+- Formal verification of the code: the media and record parsers, the replay
+  window, padding, the sealing of files, the memory of messages already taken
+  and the rules of a group's administrators are translated from Rust to Lean by
+  Aeneas and proved there, in CI. A ProVerif model shows that the relay cannot
+  link an upload to who got the token that pays for it.
 - Several administrators in a group. They manage it alike; over each other,
   the one named first decides. Changes they make at the same time are both
   kept.

@@ -1,12 +1,13 @@
 //! File transfers with the relay's blob store.
 //!
-//! A file is sealed chunk by chunk with [`FileCipher`] under a fresh random
-//! key and uploaded as an opaque blob; the key, the blob id and what the UI
-//! shows (name, type, size, image dimensions) travel in the end-to-end
-//! encrypted message that announces the file. Up to [`WINDOW`] chunk
+//! A file is cut in parts of [`PART`] bytes. Each is sealed chunk by chunk
+//! with [`FileCipher`] under a fresh random key and uploaded as an opaque
+//! blob; the keys, the blob ids and what the UI shows (name, type, size,
+//! image dimensions) travel in the end-to-end encrypted message that
+//! announces the file. Up to [`WINDOW`] chunk
 //! requests are in flight at once. A dropped connection resumes where the
-//! relay stopped acknowledging; an upload the relay forgot (restart without
-//! a data directory, idle timeout) starts over. Both ways, files go over the
+//! relay stopped acknowledging; a part the relay forgot (restart without a
+//! data directory, idle timeout) starts over. Both ways, files go over the
 //! anonymous session; tokens pay for uploads ([`Wallet`]).
 //!
 //! Each transfer runs as its own task, outside the engine actor, and reports
