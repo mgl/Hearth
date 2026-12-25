@@ -24,6 +24,7 @@
 //!   them (`devices`). A code typed on a new device adds it (`link`).
 //! * Uploads: the relay grants an identity tokens it cannot recognise when they
 //!   are spent, over a connection without identity (`token`).
+//! * Releases of the desktop app are signed as identities sign (`release`).
 //! * Calls: each participant has its own media key per epoch (rotated on every
 //!   membership change), distributed E2E; frames are sealed with AES-256-GCM.
 
@@ -35,6 +36,7 @@ pub mod link;
 pub mod media;
 pub mod prims;
 pub mod ratchet;
+pub mod release;
 mod replay;
 pub mod safety;
 pub mod seal;

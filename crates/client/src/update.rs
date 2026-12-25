@@ -9,6 +9,7 @@
 
 use anyhow::{Context, Result, ensure};
 use hearth_crypto::prims::sha256;
+use hearth_crypto::{IdentityKey, parse_identity, release};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -52,15 +53,15 @@ pub const ENABLED: bool = KEY.is_some();
 /// The latest release, when it is newer than this app. Blocks.
 pub fn check() -> Result<Option<Update>> {
     let Some(key) = KEY else { return Ok(None) };
-    let key = public_key(key).context("HEARTH_UPDATE_KEY")?;
+    let key = parse_identity(key).context("HEARTH_UPDATE_KEY")?;
     check_at(LATEST, &key, env!("CARGO_PKG_VERSION"))
 }
 
-fn check_at(base: &str, key: &[u8; 32], current: &str) -> Result<Option<Update>> {
+fn check_at(base: &str, key: &IdentityKey, current: &str) -> Result<Option<Update>> {
     let list = get(&format!("{base}/SHA256SUMS"), MAX_LIST)?;
-    let signature = get(&format!("{base}/SHA256SUMS.sig"), 64)?;
-    let signature = signature[..].try_into().context("size of the signature")?;
-    hearth_crypto::identity::verify_ed25519(key, &list, signature)
+    let signature = format!("{base}/SHA256SUMS.sig");
+    let signature = get(&signature, release::MAX_SIGNATURE as u64)?;
+    release::verify(key, &list, &signature)
         .map_err(|_| anyhow::anyhow!("the list of files is not signed by Hearth"))?;
     let update = find(std::str::from_utf8(&list)?, SUFFIX).context("no file for this system")?;
     let newer = version(&update.version) > version(current);
@@ -88,23 +89,6 @@ fn version(v: &str) -> Option<[u32; 3]> {
         .map(|n| n.parse().ok())
         .collect::<Option<_>>()?;
     parts.try_into().ok()
-}
-
-/// The Ed25519 key in what `openssl pkey -pubout` prints, without its first
-/// and last lines: base64 of a fixed header and the key.
-fn public_key(base64: &str) -> Option<[u8; 32]> {
-    const DIGITS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let digits = base64.strip_suffix('=')?;
-    let mut bytes = Vec::with_capacity(45);
-    let mut bits = 0u32;
-    for (i, c) in digits.chars().enumerate() {
-        bits = (bits << 6) + DIGITS.find(c)? as u32;
-        if i % 4 > 0 {
-            bytes.push((bits >> (6 - 2 * (i % 4))) as u8);
-        }
-    }
-    let key = bytes.strip_prefix(b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00")?;
-    key.try_into().ok()
 }
 
 fn unhex(s: &str) -> Option<[u8; 32]> {
@@ -211,13 +195,13 @@ fn get(url: &str, max: u64) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
 
-    fn new_key() -> (Ed25519KeyPair, [u8; 32]) {
-        let key = Ed25519KeyPair::generate().unwrap();
-        let public = key.public_key().as_ref().try_into().unwrap();
+    /// The private and the public key, and the latter as the app has it.
+    fn new_key() -> ((String, String), IdentityKey) {
+        let key = release::generate();
+        let public = parse_identity(&key.1).unwrap();
         (key, public)
     }
 
@@ -252,7 +236,7 @@ mod tests {
     }
 
     /// A release `0.2.0` with a file for this system, signed by `key`.
-    fn release(key: &Ed25519KeyPair) -> HashMap<String, Vec<u8>> {
+    fn signed(key: &(String, String)) -> HashMap<String, Vec<u8>> {
         let file = format!("hearth-0.2.0{SUFFIX}");
         let list = format!(
             "{}  hearth-relay-0.9.0{SUFFIX}\n{}  {file}\n",
@@ -262,7 +246,7 @@ mod tests {
         HashMap::from([
             (
                 "SHA256SUMS.sig".into(),
-                key.sign(list.as_bytes()).as_ref().to_vec(),
+                release::sign(&key.0, &key.1, list.as_bytes()).unwrap(),
             ),
             ("SHA256SUMS".into(), list.into_bytes()),
             (file, b"the app".to_vec()),
@@ -272,7 +256,7 @@ mod tests {
     #[test]
     fn a_newer_release_is_found_and_downloaded() {
         let (key, public) = new_key();
-        let at = site(release(&key));
+        let at = site(signed(&key));
         for (current, newer) in [("0.1.9", true), ("0.2.0", false), ("0.10.0", false)] {
             let found = check_at(&at, &public, current).unwrap();
             assert_eq!(found.is_some(), newer, "{current}");
@@ -291,14 +275,14 @@ mod tests {
         let (key, public) = new_key();
         let refused = |files| check_at(&site(files), &public, "0.1.0").unwrap_err();
         assert!(
-            refused(release(&new_key().0))
+            refused(signed(&new_key().0))
                 .to_string()
                 .contains("not signed")
         );
-        let mut changed = release(&key);
+        let mut changed = signed(&key);
         changed.get_mut("SHA256SUMS").unwrap()[0] = b'1';
         assert!(refused(changed).to_string().contains("not signed"));
-        let mut unsigned = release(&key);
+        let mut unsigned = signed(&key);
         unsigned.remove("SHA256SUMS.sig");
         refused(unsigned);
     }
@@ -314,7 +298,7 @@ mod tests {
     #[test]
     fn a_damaged_file_is_not_kept() {
         let (key, public) = new_key();
-        let mut files = release(&key);
+        let mut files = signed(&key);
         files.insert(format!("hearth-0.2.0{SUFFIX}"), b"another app".to_vec());
         let at = site(files);
         let update = check_at(&at, &public, "0.1.0").unwrap().unwrap();
@@ -366,27 +350,5 @@ mod tests {
             assert_eq!(unhex(s), None, "{s}");
         }
         assert_eq!(find("no list", SUFFIX), None);
-    }
-
-    #[test]
-    fn a_signature_made_by_openssl_is_accepted() {
-        // the commands of CONTRIBUTING.md and release.yml, with a key thrown away
-        let key =
-            public_key("MCowBQYDK2VwAyEATjXn84Zw5NxSlXjxnllwF5qSl5xOYaSqQf1w2uvc8e8=").unwrap();
-        let signature = [
-            65, 95, 59, 20, 52, 66, 32, 232, 102, 132, 240, 196, 62, 115, 191, 15, 71, 165, 182, 5,
-            122, 69, 108, 210, 31, 9, 183, 4, 91, 63, 79, 62, 251, 142, 15, 127, 38, 22, 91, 115,
-            88, 225, 195, 195, 222, 211, 118, 29, 109, 186, 38, 160, 33, 37, 55, 29, 203, 208, 200,
-            31, 147, 42, 11, 15,
-        ];
-        hearth_crypto::identity::verify_ed25519(&key, b"abc\n", &signature).unwrap();
-        for wrong in [
-            "",
-            "=",
-            "!CowBQYDK2VwAyEATjXn84Zw5NxSlXjxnllwF5qSl5xOYaSqQf1w2uvc8e8=",
-            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        ] {
-            assert_eq!(public_key(wrong), None, "{wrong}");
-        }
     }
 }

@@ -120,12 +120,6 @@ pub fn verify(key: &PublicKey, msg: &[u8], sig: &Signature) -> Result<IdentityKe
     Ok(id)
 }
 
-/// Check a plain Ed25519 signature, for what other tools sign: a quantum
-/// computer could make one.
-pub fn verify_ed25519(key: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Result<()> {
-    ed25519_verify(key, msg, sig)
-}
-
 /// [`verify`], when we know who should have signed.
 pub fn verify_from(who: &IdentityKey, key: &PublicKey, msg: &[u8], sig: &Signature) -> Result<()> {
     match verify(key, msg, sig)? == *who {

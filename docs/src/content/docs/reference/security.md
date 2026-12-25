@@ -317,8 +317,8 @@ address or per-user message size is ever an attribute.
   relay, whose TLS certificate is classical like all of them: it then sees what
   the relay sees. It could make itself upload tokens, or replace the sealed
   device list of someone on the relay with bytes that nobody accepts, which a
-  relay can do anyway. Updates of the desktop app are signed with Ed25519
-  only.
+  relay can do anyway. Updates of the desktop app are signed as identities
+  sign, with both algorithms.
 - A session proves who started it, to anyone the other side shows it to (see
   [what differs from Signal](#what-differs-from-signal)).
 - Only the main device can add and remove devices. If it is lost, only a

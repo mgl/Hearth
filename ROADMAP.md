@@ -17,5 +17,3 @@ What comes next. What is already there is in the [changelog](CHANGELOG.md).
   first message is taken once, and more of the client's state machine.
 - **Changes of a group signed by who makes them**, so that no administrator
   can claim one by another ([why](formal/README.md#what-they-found)).
-- **Post-quantum release signatures**: updates of the desktop app are signed with
-  Ed25519 only.

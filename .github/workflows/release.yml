@@ -60,7 +60,7 @@ jobs:
           PUBLIC: ${{ vars.HEARTH_UPDATE_KEY }}
         run: |
           echo test > "$RUNNER_TEMP/test"
-          scripts/sign.sh "$RUNNER_TEMP/test" \
+          scripts/release-key.sh sign "$RUNNER_TEMP/test" \
             || { echo "::error::the update key is missing or wrong: see CONTRIBUTING.md"; exit 1; }
 
   ci:
@@ -239,10 +239,9 @@ jobs:
           PUBLIC: ${{ vars.HEARTH_UPDATE_KEY }}
         run: |
           if [[ $PUBLISH != true ]]; then
-            PRIVATE=$(openssl genpkey -algorithm ed25519)
-            PUBLIC=$(openssl pkey -pubout <<< "$PRIVATE" | sed '1d;$d')
+            { read -r PRIVATE; read -r PUBLIC; } <<< "$(scripts/release-key.sh generate)"
           fi
-          scripts/sign.sh dist/SHA256SUMS
+          scripts/release-key.sh sign dist/SHA256SUMS
       # build provenance (Sigstore); GitHub offers it to public repositories
       # (and to private ones on Enterprise Cloud)
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

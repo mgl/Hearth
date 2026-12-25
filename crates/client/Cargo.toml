@@ -117,7 +117,6 @@ hearth-voice = { path = "../voice" }
 tracing-subscriber.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-aws-lc-rs.workspace = true
 # paused time for retry delays
 tokio = { workspace = true, features = ["test-util"] }
 

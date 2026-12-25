@@ -11,7 +11,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Security: Hearth now resists quantum computers throughout, not only for what
   was recorded. Identities sign with Ed25519 and ML-DSA-44 together, envelopes
   hide who writes with ML-KEM too, and a conversation whose keys leaked heals
-  with ML-KEM exchanges. Whoever steals someone's identity key can no longer
+  with ML-KEM exchanges. Updates of the desktop app are signed with both too.
+  Whoever steals someone's identity key can no longer
   write to them in the name of others, nor learn who had written to them. The
   proof of who writes in a group now takes 16 bytes per member instead of a
   signature. A new contact costs about 10 kB more, once, and clients no longer

@@ -3514,7 +3514,6 @@ dependencies = [
  "anyhow",
  "argon2",
  "async-channel",
- "aws-lc-rs",
  "base64 0.23.1",
  "bytes",
  "cpal",
