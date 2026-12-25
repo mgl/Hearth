@@ -8,6 +8,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The sound of a shared screen: from the desktop app, the others hear what your
+  other programs play, without the voices of the call. On Windows, sharing a
+  window shares the sound of its program alone. **Share the sound of your
+  screen**, in the settings, turns it off. Protocol version 10.
 - Video on the graphics card, in the desktop app: it encodes AV1 on Windows and
   Linux, and decodes it on Windows and on Macs with an M3 and later. The card is
   used only once its pictures proved right, and the processor takes over when

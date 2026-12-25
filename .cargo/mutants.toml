@@ -45,10 +45,13 @@ exclude_globs = [
     # of, and Windows and macOS (what they share is tested: raw.rs, slot.rs)
     "crates/video/src/capture/camera.rs",
     "crates/video/src/capture/linux.rs",
+    "crates/video/src/capture/linux/sound.rs",
     "crates/video/src/capture/macos.rs",
+    "crates/video/src/capture/macos/**",
     "crates/video/src/capture/mod.rs",
     "crates/video/src/capture/none.rs",
     "crates/video/src/capture/windows.rs",
+    "crates/video/src/capture/windows/**",
     # drivers of graphics cards, which CI has none of (what is done with
     # their frames is tested: mod.rs, obu.rs)
     "crates/video/src/hardware/linux.rs",

@@ -2,6 +2,10 @@
 //! videos, which captures and encodes it, and one for each we get, which
 //! decodes it.
 
+#[cfg(native_audio)]
+#[path = "sound.rs"]
+mod sound;
+
 use super::{Decode, DecoderFactory, Picture, Pictures, Shown, What};
 use crate::api::{AudioDevice, Event, ScreenView};
 use crate::engine::Internal;
@@ -205,6 +209,11 @@ impl Job {
         if !self.unless_stopped(|| self.media.video.show(self.source, true)) {
             return Ok(());
         }
+        #[cfg(native_audio)]
+        let _sound = match what {
+            What::Screen(id) => Some(sound::Sound::start(self.media.clone(), id.clone(), real)),
+            What::Camera(_) => None,
+        };
         self.encode(&slot)
     }
 

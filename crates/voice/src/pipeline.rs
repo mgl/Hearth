@@ -4,12 +4,14 @@
 
 mod encoder;
 mod mixer;
+mod sound;
 mod stream;
 #[cfg(test)]
 mod tests;
 
 pub use encoder::VoiceEncoder;
 pub use mixer::{Mixer, Recovered, desktop_complexity};
+pub use sound::SoundEncoder;
 
 /// Largest Opus payload that still fits a sealed media datagram.
 pub const MAX_OPUS_BYTES: usize = hearth_proto::media::MAX_FRAME;

@@ -214,6 +214,7 @@ impl HearthApp {
         self.removed = s.removed;
         self.updates = s.updates;
         self.graphics_card = s.graphics_card;
+        self.screen_sound = s.screen_sound;
         #[cfg(not(target_arch = "wasm32"))]
         self.look_for_updates(window, cx);
         if !self.is_set_up() {

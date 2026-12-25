@@ -332,6 +332,9 @@ pub enum Command {
     /// Whether the desktop app may use the graphics card for video; applies
     /// at once, and is saved with the profile.
     SetGraphicsCard(bool),
+    /// Whether a screen we show is heard too (desktop); applies at once, and
+    /// is saved with the profile.
+    SetScreenSound(bool),
     /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
     ListAudioDevices,
     /// Microphone and speakers to use; applies at once, including to a call
@@ -750,6 +753,8 @@ pub struct Snapshot {
     pub updates: bool,
     /// Whether the desktop app may use the graphics card for video.
     pub graphics_card: bool,
+    /// Whether a screen we show is heard too (desktop).
+    pub screen_sound: bool,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// Those not at 100 % ([`Command::SetVolume`]).

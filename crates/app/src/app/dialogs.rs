@@ -304,6 +304,7 @@ impl HearthApp {
             Modal::ShareScreen => dialog
                 .title("Share a screen or a window")
                 .child(self.render_screens(p, cx))
+                .child(self.sound_switch(cx))
                 .footer(self.footer(None, cx)),
             Modal::Restore { passphrase, .. } => self.restore_dialog(dialog, passphrase, p, cx),
             Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),

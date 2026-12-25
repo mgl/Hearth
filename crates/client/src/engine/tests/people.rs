@@ -257,6 +257,20 @@ async fn the_graphics_card_is_used_unless_turned_off() {
 }
 
 #[tokio::test]
+async fn a_screen_is_heard_unless_turned_off() {
+    let mut b = Bench::new("sound");
+    let wanted = |b: &Bench| b.e.media.video.sound_wanted.load(Ordering::Relaxed);
+    assert!(b.e.st.screen_sound);
+    for on in [false, true] {
+        b.changed();
+        b.e.command(Command::SetScreenSound(on));
+        assert!(b.changed());
+        assert_eq!((b.e.st.screen_sound, wanted(&b)), (on, on));
+        assert_eq!(b.e.snapshot().screen_sound, on);
+    }
+}
+
+#[tokio::test]
 async fn settings_are_saved_when_they_change() {
     let mut b = Bench::new("settings");
     let voice = VoiceSettings {

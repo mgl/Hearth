@@ -22,9 +22,9 @@ pub use pictures::{Picture, Pictures, Shown};
 use crate::media::MediaShared;
 use crate::rt::{self, Instant};
 use bytes::Bytes;
-use hearth_crypto::media::MediaSender;
+use hearth_crypto::media::{MediaSender, OwnKey};
 use hearth_proto::IdentityKey;
-use hearth_proto::media::{MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN};
+use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN};
 use hearth_proto::rate::{MAX_VIDEO, MAX_WIRE, MIN_VIDEO, TRANSPORT_OVERHEAD_BYTES};
 use hearth_video::Source;
 use hearth_video::packet::{Control, Piece, split};
@@ -55,6 +55,11 @@ const STALLED: Duration = Duration::from_secs(3);
 /// Most video for a camera, and for a camera beside a screen.
 const CAMERA_BPS: u32 = 1_500_000;
 const CAMERA_BESIDE_BPS: u32 = 400_000;
+/// For the sound of a screen: an eighth of its rate, within these.
+const MIN_SOUND_BPS: u32 = 24_000;
+const MAX_SOUND_BPS: u32 = 64_000;
+/// Its packets per second, of 40 ms each.
+const SOUND_PACKETS: u32 = 25;
 /// Of a video's budget, what is not headers.
 const PAYLOAD_PCT: u32 = 88;
 
@@ -101,10 +106,17 @@ pub(crate) trait DecoderFactory: rt::MaybeSend + rt::MaybeSync {
 /// Tells the engine that who shows what changed.
 pub(crate) type OnChange = Box<dyn Fn() + Send + Sync>;
 
+/// Seal under one of our keys.
+struct Senders {
+    video: MediaSender,
+    #[cfg_attr(not(all(native_audio, native_video)), allow(dead_code))]
+    sound: MediaSender,
+}
+
 #[derive(Default)]
 struct Outgoing {
-    sender: Option<MediaSender>,
-    next_sender: Option<(Instant, MediaSender)>,
+    sender: Option<Senders>,
+    next_sender: Option<(Instant, Senders)>,
     queue: VecDeque<Queued>,
     queued: usize,
     /// Bytes that may leave now.
@@ -180,6 +192,11 @@ pub struct Video {
     cap: AtomicU32,
     /// Bytes of proofs in each packet we send.
     proof_bytes: AtomicU32,
+    /// Whether the sound of our screen is to be heard with it.
+    pub sound_wanted: AtomicBool,
+    /// Bits per second for that sound, headers aside; 0 when there is none to
+    /// send.
+    sound_bps: AtomicU32,
     /// Whether the graphics card may encode and decode.
     pub card: Arc<AtomicBool>,
     said: Mutex<Said>,
@@ -228,10 +245,14 @@ impl Video {
 
     /// Our new key, in use after `delay` like the voice's
     /// ([`MediaShared::set_sender`]).
-    pub fn set_sender(&self, me: IdentityKey, s: MediaSender, delay: Option<Duration>) {
+    pub fn set_key(&self, me: IdentityKey, epoch: u32, key: &OwnKey, delay: Option<Duration>) {
+        let s = Senders {
+            video: MediaSender::video(&me, epoch, key),
+            sound: MediaSender::sound(&me, epoch, key),
+        };
         *self.me.lock() = me;
         self.proof_bytes
-            .store(s.proof_bytes() as u32, Ordering::Relaxed);
+            .store(s.video.proof_bytes() as u32, Ordering::Relaxed);
         self.share_budget();
         let mut out = self.out.lock();
         match delay {
@@ -301,6 +322,7 @@ impl Video {
             }
             (false, false) => (0, 0),
         };
+        let screen = self.share_with_sound(screen);
         // the proofs of a group call come on top of a full packet
         let packet = (MAX_MEDIA_PACKET - MAX_PROOFS * PROOF_LEN) as u64;
         let packet = packet + TRANSPORT_OVERHEAD_BYTES as u64;
@@ -311,6 +333,58 @@ impl Video {
             if before == 0 && bps > 0 {
                 self.ours(s).key_wanted.store(true, Ordering::Relaxed);
             }
+        }
+    }
+
+    /// Of the screen's rate, what its sound leaves.
+    fn share_with_sound(&self, screen: u32) -> u32 {
+        let wanted = screen > 0 && self.sound_wanted.load(Ordering::Relaxed);
+        let bps = match wanted {
+            true => (screen / 8).clamp(MIN_SOUND_BPS, MAX_SOUND_BPS),
+            false => 0,
+        };
+        self.sound_bps.store(bps, Ordering::Relaxed);
+        let headers = HEADER_LEN as u32 + 16 + TRANSPORT_OVERHEAD_BYTES;
+        let headers = headers + self.proof_bytes.load(Ordering::Relaxed);
+        match wanted {
+            true => screen.saturating_sub(bps + headers * 8 * SOUND_PACKETS),
+            false => screen,
+        }
+    }
+
+    pub fn set_sound(&self, on: bool) {
+        self.sound_wanted.store(on, Ordering::Relaxed);
+        self.share_budget();
+    }
+
+    /// The rate for the encoder of our screen's sound, `None` when it is not
+    /// to be sent.
+    #[cfg_attr(not(all(native_audio, native_video)), allow(dead_code))]
+    pub fn sound_rate(&self) -> Option<u32> {
+        match self.sound_bps.load(Ordering::Relaxed) {
+            0 => None,
+            bps => Some(bps),
+        }
+    }
+
+    /// Send a packet of our screen's sound, of so many frames of 20 ms, ahead
+    /// of the pictures, whose rate it is part of.
+    #[cfg_attr(not(all(native_audio, native_video)), allow(dead_code))]
+    pub fn send_sound(&self, media: &MediaShared, opus: &[u8], frames: u64) {
+        let mut sealed = Vec::new();
+        {
+            let mut out = self.out.lock();
+            out.change_key(Instant::now());
+            let Some(s) = out.sender.as_mut() else {
+                return;
+            };
+            s.sound.seal_frames(opus, frames, &mut sealed);
+            out.allowance -= (sealed.len() + TRANSPORT_OVERHEAD_BYTES as usize) as f32;
+        }
+        let wire = sealed.len() as u64 + TRANSPORT_OVERHEAD_BYTES as u64;
+        if media.send_sealed(sealed.into(), self.queue_room()) {
+            self.packets_sent.fetch_add(1, Ordering::Relaxed);
+            self.bytes_sent.fetch_add(wire, Ordering::Relaxed);
         }
     }
 
@@ -374,7 +448,7 @@ impl Video {
         let mut pieces = Vec::new();
         for p in split(source, key, number, time_ms, data) {
             p.write(&mut plain);
-            sender.seal_as(MediaKind::Video, &plain, &mut sealed);
+            sender.video.seal_as(MediaKind::Video, &plain, &mut sealed);
             let packet = Bytes::copy_from_slice(&sealed);
             out.queued += packet.len();
             out.queue.push_back(Queued {
@@ -460,7 +534,7 @@ impl Video {
     pub fn on_packet(&self, from: IdentityKey, kind: MediaKind, body: Vec<u8>) {
         let now = Instant::now();
         match kind {
-            MediaKind::Voice => {}
+            MediaKind::Voice | MediaKind::Sound => {}
             MediaKind::Video => {
                 let Some(p) = Piece::parse(body.into()) else {
                     return;
@@ -653,7 +727,7 @@ impl Video {
             let Some(s) = out.sender.as_mut() else {
                 return false;
             };
-            s.seal_as(MediaKind::Control, &c.write(), &mut sealed);
+            s.video.seal_as(MediaKind::Control, &c.write(), &mut sealed);
         }
         media.send_sealed(sealed.into(), usize::MAX)
     }
@@ -803,8 +877,7 @@ mod tests {
         let (a, b) = (Member::new(), Member::new());
         for (from, to) in [(&a, &b), (&b, &a)] {
             let key = OwnKey::new(1);
-            let sender = MediaSender::video(&from.id, 1, &key);
-            from.video().set_sender(from.id, sender, None);
+            from.video().set_key(from.id, 1, &key, None);
             to.media
                 .receiver
                 .lock()
@@ -842,6 +915,59 @@ mod tests {
         let sent = len(&sent);
         assert!((14_000..17_000).contains(&sent), "{sent}");
         assert_eq!(a.video().waiting(), all - sent);
+    }
+
+    #[test]
+    fn the_sound_of_a_screen_takes_its_part_of_the_rate() {
+        let (a, _) = pair();
+        let v = a.video();
+        v.set_budget(MAX_WIRE + 1_000_000);
+        v.set_sound(true);
+        v.show(CAMERA, true);
+        assert_eq!(v.sound_rate(), None, "a camera has none");
+        assert_eq!(v.encoder_rate(CAMERA), Some(880_000));
+        v.show(CAMERA, false);
+        v.show(SCREEN, true);
+        // 64 kb/s, and 25 times per second the headers
+        let headers = (HEADER_LEN as u32 + 16 + TRANSPORT_OVERHEAD_BYTES) * 200;
+        let left = |rate, sound| (rate - sound - headers) / 100 * PAYLOAD_PCT;
+        for (rate, sound) in [(1_000_000, 64_000), (400_000, 50_000), (120_000, 24_000)] {
+            v.set_budget(MAX_WIRE + rate);
+            assert_eq!(v.sound_rate(), Some(sound));
+            let video = v.encoder_rate(SCREEN).unwrap();
+            assert!(video.abs_diff(left(rate, sound)) < 100, "{video}");
+        }
+        v.set_sound(false);
+        assert_eq!(v.sound_rate(), None);
+        assert_eq!(v.encoder_rate(SCREEN), Some(105_600));
+        v.set_sound(true);
+        v.set_budget(0);
+        assert_eq!(v.sound_rate(), None, "no room");
+    }
+
+    #[test]
+    fn the_sound_of_a_screen_goes_to_the_mixer_and_counts_as_sent() {
+        let (mut a, b) = pair();
+        a.video().show(SCREEN, true);
+        a.video().set_budget(MAX_WIRE + 1_000_000);
+        a.tick(20);
+        let before = a.video().bytes_sent.load(Ordering::Relaxed);
+        let allowed = a.video().out.lock().allowance;
+        a.video().send_sound(&a.media, b"opus", 2);
+        a.video().send_sound(&a.media, b"more", 2);
+        let sent = std::mem::take(&mut *a.tap.0.lock());
+        assert_eq!(kinds(&sent), [MediaKind::Sound; 2]);
+        let wire: usize = sent.iter().map(|p| p.len()).sum();
+        let wire = wire as u64 + 2 * TRANSPORT_OVERHEAD_BYTES as u64;
+        assert_eq!(a.video().bytes_sent.load(Ordering::Relaxed) - before, wire);
+        assert_eq!(a.video().packets_sent.load(Ordering::Relaxed), 2);
+        assert_eq!(allowed - a.video().out.lock().allowance, wire as f32);
+        b.get(&sent);
+        let inbox = b.media.inbox.lock();
+        let got: Vec<_> = (inbox.iter())
+            .map(|f| (f.sound, f.counter, &f.payload[..]))
+            .collect();
+        assert_eq!(got, [(true, 0, &b"opus"[..]), (true, 2, b"more")]);
     }
 
     #[test]
@@ -933,8 +1059,7 @@ mod tests {
         v.show(CAMERA, true);
         v.set_budget(MAX_WIRE + 1_000_000);
         let rate = |others| {
-            let s = MediaSender::video(&a.id, 2, &OwnKey::new(others));
-            v.set_sender(a.id, s, None);
+            v.set_key(a.id, 2, &OwnKey::new(others), None);
             v.encoder_rate(CAMERA).unwrap()
         };
         assert_eq!(rate(1), 880_000);
@@ -1143,15 +1268,15 @@ mod tests {
                 .map(|(_, k)| u32::from_be_bytes(k.pieces[0].0[1..5].try_into().unwrap()))
         };
         assert_eq!(epoch(&a), None, "no key, nothing sent");
-        let sender = |e| MediaSender::video(&a.id, e, &OwnKey::new(1));
+        let key = |e, delay| a.video().set_key(a.id, e, &OwnKey::new(1), delay);
         let later = Some(Duration::from_secs(60));
-        a.video().set_sender(a.id, sender(1), later);
+        key(1, later);
         assert_eq!(epoch(&a), Some(1));
-        a.video().set_sender(a.id, sender(2), later);
+        key(2, later);
         assert_eq!(epoch(&a), Some(1));
         (a.video().out.lock().next_sender.as_mut().unwrap()).0 = Instant::now();
         assert_eq!(epoch(&a), Some(2));
-        a.video().set_sender(a.id, sender(3), None);
+        key(3, None);
         assert_eq!(epoch(&a), Some(3));
         const { assert!(HEADER_LEN > 5) };
         a.video().reset();

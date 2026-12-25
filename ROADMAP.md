@@ -7,8 +7,8 @@ What comes next. What is already there is in the [changelog](CHANGELOG.md).
 - **Android app**: a prototype, from the same code.
 - **Relays for many users**: how relays share their state and storage, tested
   under heavy load.
-- **Hardware video**: encoding and decoding on the graphics card in the desktop
-  app, and the sound of a shared screen.
+- **Hardware video on Linux**: decoding on the graphics card, as on Windows and
+  macOS.
 - **Independent audit** of the cryptography.
 - **Verification of the code.** The protocols are
   [proved in ProVerif](formal/README.md). What remains is the code: with

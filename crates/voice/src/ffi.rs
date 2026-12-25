@@ -5,11 +5,11 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     pub use opusic_sys::{
-        OPUS_ALLOC_FAIL, OPUS_APPLICATION_VOIP, OPUS_BAD_ARG, OpusDRED, OpusDREDDecoder,
-        OpusDecoder, OpusEncoder, opus_decode_float, opus_decoder_create, opus_decoder_destroy,
-        opus_decoder_dred_decode_float, opus_dred_alloc, opus_dred_decoder_create,
-        opus_dred_decoder_destroy, opus_dred_free, opus_dred_parse, opus_encode_float,
-        opus_encoder_create, opus_encoder_destroy, opus_get_version_string,
+        OPUS_ALLOC_FAIL, OPUS_APPLICATION_AUDIO, OPUS_APPLICATION_VOIP, OPUS_BAD_ARG, OpusDRED,
+        OpusDREDDecoder, OpusDecoder, OpusEncoder, opus_decode_float, opus_decoder_create,
+        opus_decoder_destroy, opus_decoder_dred_decode_float, opus_dred_alloc,
+        opus_dred_decoder_create, opus_dred_decoder_destroy, opus_dred_free, opus_dred_parse,
+        opus_encode_float, opus_encoder_create, opus_encoder_destroy, opus_get_version_string,
         opus_packet_get_nb_samples, opus_packet_has_lbrr, opus_strerror,
     };
     use std::ffi::c_int;

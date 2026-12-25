@@ -141,6 +141,7 @@ See [Video](../video/) for the rest.
 | Execution | Multi-threaded Tokio runtime | Client core in a Web Worker, UI on the page thread |
 | Audio | cpal, AEC3, DeepFilterNet3, AGC2 | AudioWorklet, Chromium's processing |
 | Video | libaom and rav1d, or the graphics card | WebCodecs AV1 |
+| Sound of a shared screen | Sent and played | Played |
 | Files | Native file dialogs, drag and drop, sealed cache on disk | The browser's file picker and downloads, memory cache only |
 
 ## Implementation notes

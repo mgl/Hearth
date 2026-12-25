@@ -119,9 +119,7 @@ impl Engine {
         let me = self.me();
         self.media
             .set_sender(MediaSender::new(&me, epoch, key), delay);
-        self.media
-            .video
-            .set_sender(me, MediaSender::video(&me, epoch, key), delay);
+        self.media.video.set_key(me, epoch, key, delay);
     }
 
     /// Whether the microphone is heard in the call in progress.
