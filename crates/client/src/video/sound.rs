@@ -148,11 +148,14 @@ mod tests {
 
     #[test]
     fn what_was_heard_is_sent_whole_and_then_its_end() {
-        for (samples, packets) in [(4 * FRAME, 3), (5 * FRAME + 100, 4)] {
+        // at the first pause, and nothing more after it
+        let sounds = [(4 * FRAME, 3), (5 * FRAME + 100, 4)];
+        for (samples, packets, turns) in sounds.iter().flat_map(|(s, p)| [(*s, *p, 2), (*s, *p, 6)])
+        {
             let (a, b) = sharing();
             let (to, from) = mpsc::sync_channel(QUEUE);
             to.send(vec![0.2; samples]).unwrap();
-            let mut turns = 0..6;
+            let mut turns = 0..turns;
             let on = std::cell::RefCell::new(&mut turns);
             send(&a.media, &from, || on.borrow_mut().next().is_some()).unwrap();
             b.get(&std::mem::take(&mut *a.tap.0.lock()));
