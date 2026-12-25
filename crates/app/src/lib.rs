@@ -4,6 +4,7 @@
 mod app;
 mod assets;
 mod boot;
+mod frame;
 mod hotkey;
 mod notify;
 mod theme;
@@ -44,5 +45,6 @@ pub fn main_view(
 ) -> Entity<Root> {
     theme::start(theme, window, cx);
     let view = cx.new(|cx| boot::Boot::new(start, on_start, passphrase, window, cx));
-    cx.new(|cx| Root::new(view, window, cx))
+    let frame = cx.new(|_| frame::Frame::new(view));
+    cx.new(|cx| Root::new(frame, window, cx))
 }

@@ -13,8 +13,9 @@ impl HearthApp {
             .bg(p.side)
             .border_r_1()
             .border_color(p.side_border)
-            .child(
-                h_flex()
+            .child(match self.titled {
+                true => div().h_3(),
+                false => h_flex()
                     .h(px(56.))
                     .flex_none()
                     .px_4()
@@ -26,7 +27,7 @@ impl HearthApp {
                             .text_color(p.side_fg)
                             .child("Hearth"),
                     ),
-            )
+            })
             .child(self.render_search(cx))
             .child(
                 v_flex()
