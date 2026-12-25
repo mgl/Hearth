@@ -1,5 +1,5 @@
 //! The browser runs the client core in a dedicated Web Worker
-//! (`web/client-worker.js`), off the thread that renders the interface:
+//! (`web/src/worker.ts` starts it), off the thread that renders the interface:
 //! network, end-to-end crypto, storage and the media path never wait for a
 //! frame to be drawn, and drawing never waits for them.
 //!
@@ -18,9 +18,12 @@ mod audio_host;
 mod log;
 pub mod remote;
 mod video_host;
+mod video_worker;
+mod webcodecs;
 mod worker;
 
 pub use remote::start_remote;
+pub use video_worker::video_worker_main;
 pub(crate) use worker::post_ui;
 pub use worker::worker_main;
 
@@ -31,6 +34,16 @@ use wasm_bindgen::closure::Closure;
 /// A JS callback kept alive by its owner, installed once it exists.
 pub(crate) type Slot<A> = RefCell<Option<Closure<dyn FnMut(A)>>>;
 use wasm_bindgen::{JsCast, JsValue};
+use web_sys::{Worker, WorkerOptions, WorkerType};
+
+/// Every worker of the page is this file, and is what its name says
+/// (`web/src/worker.ts`).
+fn start_worker(name: &str) -> anyhow::Result<Worker> {
+    let options = WorkerOptions::new();
+    options.set_type(WorkerType::Module);
+    options.set_name(name);
+    Worker::new_with_options("worker.js", &options).map_err(js_err)
+}
 
 pub(crate) fn js_err(e: JsValue) -> anyhow::Error {
     let s = e

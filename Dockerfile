@@ -62,8 +62,8 @@ FROM ${BINARIES} AS binaries
 # the browser build, checked: an image without it would serve a blank page
 FROM --platform=$BUILDPLATFORM docker.io/library/rust:${RUST_VERSION}-slim-${DEBIAN} AS site
 COPY web/ /site/
-RUN test -f /site/pkg/hearth_app_bg.wasm \
-    || { echo "web/pkg is missing: run scripts/build-web.sh first" >&2; exit 1; }
+RUN test -f /site/pkg/hearth_app_bg.wasm && test -f /site/boot.js \
+    || { echo "the browser build is missing: run scripts/build-web.sh first" >&2; exit 1; }
 
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS relay
 LABEL org.opencontainers.image.title="Hearth relay" \
