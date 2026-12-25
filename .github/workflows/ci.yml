@@ -52,7 +52,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: scripts/ci-run.sh cargo doc --workspace --no-deps --locked
       - name: Shell scripts
-        run: scripts/ci-run.sh shellcheck scripts/*.sh
+        run: scripts/ci-run.sh shellcheck scripts/*.sh packaging/*.sh
       - name: Helm chart
         run: |
           all="web.enabled=true,web.ingress.enabled=true,web.ingress.host=chat.example.org,grafana.dashboards.enabled=true,prometheusRule.enabled=true,networkPolicy.enabled=true,relay.opentelemetry.endpoint=http://otel:4317"

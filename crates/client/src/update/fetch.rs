@@ -1,0 +1,290 @@
+//! Downloads, through the proxies the relay is reached by.
+
+use crate::net::proxy::Route;
+use anyhow::{Context, Result, ensure};
+use std::fs::OpenOptions;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+use ureq::config::Config;
+use ureq::http::{Response, Uri, header};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{
+    Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, RustlsConnector, TcpConnector,
+    Transport,
+};
+
+/// At most `max` bytes at `url`: more is an error, not a cut.
+pub fn get(url: &str, max: u64) -> Result<Vec<u8>> {
+    let mut response = agent().get(url).call()?;
+    Ok(response.body_mut().with_config().limit(max).read_to_vec()?)
+}
+
+/// Write what is at `url` to `path`, after what a download that stopped left
+/// there.
+pub fn download(url: &str, path: &Path, max: u64) -> Result<()> {
+    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let mut have = file.metadata()?.len();
+    let mut request = agent().get(url);
+    if have > 0 {
+        request = request.header(header::RANGE, format!("bytes={have}-"));
+    }
+    let response = match request.call() {
+        // there is nothing after it: it is not the start of this file
+        Err(ureq::Error::StatusCode(416)) => {
+            file.set_len(0)?;
+            agent().get(url).call()?
+        }
+        other => other?,
+    };
+    if resumes_at(&response) != Some(have) {
+        file.set_len(0)?;
+        have = 0;
+    }
+    let body = response.into_body().into_with_config().limit(u64::MAX);
+    let room = max.saturating_sub(have);
+    let mut body = body.reader().take(room.saturating_add(1));
+    let mut chunk = vec![0; 65_536];
+    let mut taken = 0;
+    loop {
+        let n = body.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        taken += n as u64;
+        ensure!(taken <= room, "the update is too large");
+        file.write_all(&chunk[..n])?;
+    }
+    Ok(file.sync_all()?)
+}
+
+/// Where a partial answer starts.
+fn resumes_at<T>(response: &Response<T>) -> Option<u64> {
+    let range = response.headers().get(header::CONTENT_RANGE)?;
+    let range = range.to_str().ok()?.strip_prefix("bytes ")?;
+    range.split_once('-')?.0.parse().ok()
+}
+
+fn agent() -> ureq::Agent {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let tls = ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .unversioned_rustls_crypto_provider(provider)
+        .build();
+    let config = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .https_only(super::RELEASES.starts_with("https:") && !cfg!(test))
+        .user_agent("hearth")
+        // `Proxied` does it
+        .proxy(None)
+        .timeout_connect(Some(Duration::from_secs(20)))
+        // what came before it is kept
+        .timeout_global(Some(Duration::from_mins(30)))
+        .build();
+    let connector =
+        ().chain(Proxied)
+            .chain(TcpConnector::default())
+            .chain(RustlsConnector::default());
+    ureq::Agent::with_parts(config, connector, Names::default())
+}
+
+/// Goes through the system's proxies. Without any, `TcpConnector` connects.
+#[derive(Debug)]
+struct Proxied;
+
+impl Connector<()> for Proxied {
+    type Out = Tunnel;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        _: Option<()>,
+    ) -> Result<Option<Tunnel>, ureq::Error> {
+        let Some(server) = server(details.uri) else {
+            return Ok(None);
+        };
+        let stream = tunnel(&server).map_err(|e| std::io::Error::other(format!("{e:#}")))?;
+        let Some(stream) = stream else {
+            return Ok(None);
+        };
+        let config = details.config;
+        let buffers = LazyBuffers::new(config.input_buffer_size(), config.output_buffer_size());
+        Ok(Some(Tunnel { stream, buffers }))
+    }
+}
+
+#[derive(Debug)]
+struct Tunnel {
+    stream: TcpStream,
+    buffers: LazyBuffers,
+}
+
+impl Transport for Tunnel {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        &mut self.buffers
+    }
+
+    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        self.stream.set_write_timeout(limit(timeout))?;
+        let sent = self.stream.write_all(&self.buffers.output()[..amount]);
+        sent.map_err(|e| late(e, timeout))
+    }
+
+    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        self.stream.set_read_timeout(limit(timeout))?;
+        let read = self.stream.read(self.buffers.input_append_buf());
+        let n = read.map_err(|e| late(e, timeout))?;
+        self.buffers.input_appended(n);
+        Ok(n > 0)
+    }
+
+    /// Each connection serves once.
+    fn is_open(&mut self) -> bool {
+        false
+    }
+}
+
+fn limit(timeout: NextTimeout) -> Option<Duration> {
+    // zero would be no limit at all
+    timeout
+        .not_zero()
+        .map(|t| (*t).max(Duration::from_millis(1)))
+}
+
+fn late(e: std::io::Error, timeout: NextTimeout) -> ureq::Error {
+    match e.kind() {
+        ErrorKind::WouldBlock | ErrorKind::TimedOut => ureq::Error::Timeout(timeout.reason),
+        _ => e.into(),
+    }
+}
+
+/// `host:port`. Only what is encrypted goes through a proxy.
+fn server(uri: &Uri) -> Option<String> {
+    (uri.scheme_str() == Some("https")).then_some(())?;
+    Some(format!("{}:{}", uri.host()?, uri.port_u16().unwrap_or(443)))
+}
+
+/// A connection to `server` through the first proxy that gives one, or none
+/// when it is reached directly.
+fn tunnel(server: &str) -> Result<Option<TcpStream>> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let mut last = None;
+        for route in Route::find(server).await {
+            let Route::Proxy(proxy) = route else {
+                return Ok(None);
+            };
+            let limit = Duration::from_secs(20);
+            match tokio::time::timeout(limit, proxy.tunnel(server)).await {
+                Ok(Ok(stream)) => {
+                    let stream = stream.into_std()?;
+                    stream.set_nonblocking(false)?;
+                    return Ok(Some(stream));
+                }
+                Ok(Err(e)) => last = Some(e),
+                Err(e) => last = Some(e.into()),
+            }
+        }
+        Err(last.context("no way out")?)
+    })
+}
+
+/// Behind a proxy, the names of the internet may be unknown: the proxy finds
+/// them. The address given instead is one that nothing answers at.
+#[derive(Debug, Default)]
+struct Names(DefaultResolver);
+
+impl Resolver for Names {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        self.0.resolve(uri, config, timeout).or_else(|_| {
+            let mut none = self.empty();
+            none.push(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)));
+            Ok(none)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// What a proxy gives: a connection to the server.
+    #[derive(Debug)]
+    struct Given(SocketAddr);
+
+    impl Connector<()> for Given {
+        type Out = Tunnel;
+
+        fn connect(
+            &self,
+            _: &ConnectionDetails,
+            _: Option<()>,
+        ) -> Result<Option<Tunnel>, ureq::Error> {
+            let stream = TcpStream::connect(self.0)?;
+            let buffers = LazyBuffers::new(1024, 1024);
+            Ok(Some(Tunnel { stream, buffers }))
+        }
+    }
+
+    fn ask(answer: &'static [u8]) -> Result<Vec<u8>, ureq::Error> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                asked.push(byte[0]);
+            }
+            stream.write_all(answer).unwrap();
+            // until the client has gone
+            let _ = stream.read(&mut [0]);
+            asked
+        });
+        let config = ureq::Agent::config_builder()
+            .proxy(None)
+            .timeout_global(Some(Duration::from_millis(500)))
+            .build();
+        let agent = ureq::Agent::with_parts(config, Given(addr), Names::default());
+        // a name only the proxy knows
+        let body = agent
+            .get("http://releases.invalid/list")
+            .call()
+            .and_then(|mut r| r.body_mut().read_to_vec());
+        drop(agent);
+        let asked = server.join().unwrap();
+        assert!(asked.starts_with(b"GET /list HTTP/1.1\r\n"));
+        body
+    }
+
+    #[test]
+    fn a_tunnel_carries_a_download() {
+        let answer = b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nlist";
+        assert_eq!(ask(answer).unwrap(), b"list");
+    }
+
+    #[test]
+    fn a_tunnel_that_goes_silent_ends() {
+        let error = ask(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nli").unwrap_err();
+        assert!(matches!(error, ureq::Error::Timeout(_)), "{error}");
+    }
+
+    #[test]
+    fn only_what_is_encrypted_goes_through_a_proxy() {
+        let at = |uri: &str| server(&uri.parse().unwrap());
+        assert_eq!(at("https://a.example/x").unwrap(), "a.example:443");
+        assert_eq!(at("https://a.example:8443/x").unwrap(), "a.example:8443");
+        assert_eq!(at("http://a.example/x"), None);
+    }
+}

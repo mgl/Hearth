@@ -156,3 +156,14 @@ the workflows of `v*` tags can read. The public key becomes the variable
 `HEARTH_UPDATE_KEY`. Keep a copy of the file offline: without it, the apps
 already installed accept no update. Builds without the variable never look for
 updates, and the release workflow refuses to publish them.
+
+To try an update without publishing one, build two versions with a key of your
+own and the address of a local server:
+
+```bash
+HEARTH_UPDATE_KEY=<public key> HEARTH_UPDATE_URL=http://127.0.0.1:8099/releases \
+  cargo build --release -p hearth-app
+```
+
+The server gives `latest/download/SHA256SUMS`, its `.sig`
+(`scripts/sign.sh`), and the package in `download/v<version>/`.
