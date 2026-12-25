@@ -177,15 +177,13 @@ pub fn pad(data: &[u8], block: usize) -> Vec<u8> {
 }
 
 pub fn unpad(mut data: Vec<u8>) -> Result<Vec<u8>> {
-    let pos = data
-        .iter()
-        .rposition(|&b| b != 0)
-        .ok_or(CryptoError::Malformed)?;
-    if data[pos] != 0x80 {
-        return Err(CryptoError::Malformed);
+    loop {
+        match data.pop() {
+            Some(0) => {}
+            Some(0x80) => return Ok(data),
+            _ => return Err(CryptoError::Malformed),
+        }
     }
-    data.truncate(pos);
-    Ok(data)
 }
 
 #[cfg(test)]

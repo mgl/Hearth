@@ -5,6 +5,7 @@
 //! do the same without telling anyone.
 
 use super::*;
+use crate::seen;
 
 impl Engine {
     /// Our devices but this one.
@@ -163,7 +164,7 @@ impl Engine {
 
     /// We said `m` from another device.
     pub(super) fn said_elsewhere(&mut self, conv: ConvId, channel: Option<String>, mut m: Message) {
-        if self.st.seen_set.contains(&m.id) {
+        if seen::contains(&self.st.seen, &m.id) {
             return;
         }
         m.ts = m.ts.min(now_millis()); // a clock ahead would keep it last

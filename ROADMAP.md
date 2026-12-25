@@ -12,10 +12,11 @@ What comes next. What is already there is in the [changelog](CHANGELOG.md).
   app, and the sound of a shared screen.
 - **Independent audit** of the cryptography.
 - **Verification of the code.** The protocols are
-  [proved in ProVerif](formal/README.md). What remains is the code: with
-  [Aeneas](https://github.com/AeneasVerif/aeneas), which translates safe Rust
-  into Lean, prove that the parsers, the replay window, the file chunking and
-  the client's state machine behave as specified. Also the unlinkability of
-  upload tokens, and that a message is taken once.
+  [proved in ProVerif](formal/README.md), and the media and record parsers, the
+  replay window, the files and the rules of a group's administrators
+  [in Lean](formal/README.md#the-code), from the Rust code. What remains: that a
+  first message is taken once, and more of the client's state machine.
+- **Changes of a group signed by who makes them**, so that no administrator
+  can claim one by another ([why](formal/README.md#what-they-found)).
 - **Post-quantum signatures, sealing and ratchet.** The contents of messages
   are already protected.
