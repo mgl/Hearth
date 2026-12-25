@@ -26,7 +26,10 @@ fuzz_target!(|i: Input| {
     assert!(dims.is_none_or(|(w, h)| w > 0 && h > 0));
 
     let announced = FileRef {
-        parts: vec![Part { blob: [0; 16], key: [0; 32] }],
+        parts: vec![Part {
+            blob: [0; 16],
+            key: [0; 32],
+        }],
         size: i.size,
         name: i.name.into(),
         mime: i.mime.into(),

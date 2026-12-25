@@ -111,10 +111,11 @@ impl OutFile {
     }
 
     fn open(path: &Path) -> io::Result<Self> {
-        let mut file = File::open(path)?;
-        if !file.metadata()?.is_file() {
+        // before it is opened: Windows refuses to open a folder
+        if !std::fs::metadata(path)?.is_file() {
             return Err(io::Error::other("it is not a file"));
         }
+        let mut file = File::open(path)?;
         let (size, on_disk) = (file.metadata()?.len(), OnDisk::of(path)?);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let read = if size <= AT_ONCE { AT_ONCE } else { HEAD };

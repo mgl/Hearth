@@ -43,7 +43,10 @@ fn number(n: u8) -> u64 {
 
 fn file(n: u8) -> FileRef {
     FileRef {
-        parts: vec![Part { blob: [1; 16], key: [1; 32] }],
+        parts: vec![Part {
+            blob: [1; 16],
+            key: [1; 32],
+        }],
         size: number(n),
         name: NAMES[usize::from(n % 4)].into(),
         mime: "image/png".into(),

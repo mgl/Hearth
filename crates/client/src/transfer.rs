@@ -1182,6 +1182,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_large_file_goes_from_disk_to_disk_and_on_where_it_stopped() {
+        // a file on disk is sent for as long as it takes
+        let limit = Duration::from_secs(60);
+        let done = tokio::time::timeout(limit, from_disk_to_disk()).await;
+        done.expect("a transfer without end");
+    }
+
+    async fn from_disk_to_disk() {
         let (dir, data) = (folder("parts"), large());
         let (from, to) = (dir.join("a.mov"), dir.join("b.mov"));
         std::fs::write(&from, &data).unwrap();
