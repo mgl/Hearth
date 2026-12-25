@@ -266,7 +266,7 @@ jobs:
 
           ### Install
 
-          - **Desktop**: Windows: run \`Hearth-Setup.exe\`. Linux and macOS: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/get-hearth.sh | sh\`. Or the \`.deb\`, the \`.rpm\` or \`Hearth.dmg\`: see [Install](https://${OWNER,,}.github.io/Hearth/guides/install/).
+          - **Desktop**: Windows: run \`Hearth-Setup.exe\`. Linux and macOS: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/get-hearth.sh | sh\`. Or the \`.deb\`, the \`.rpm\` or \`Hearth.dmg\`: see [Install](https://${OWNER,,}.github.io/hearth/guides/install/).
           - **Relay**: \`docker run -p 7443:7443/udp -p 7443:7443/tcp -v hearth:/data ghcr.io/${OWNER,,}/hearth-relay:$VERSION\`, or \`helm install hearth oci://ghcr.io/${OWNER,,}/charts/hearth --version $VERSION\`
           - **Web client**: \`ghcr.io/${OWNER,,}/hearth-web:$VERSION\`, or serve \`hearth-web-client-$VERSION.tar.gz\`
 
