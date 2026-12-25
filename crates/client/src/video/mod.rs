@@ -51,7 +51,7 @@ const SAY_EVERY: Duration = Duration::from_secs(1);
 /// more than so often when they send another.
 const READ_EVERY: Duration = Duration::from_secs(5);
 const READ_AGAIN: Duration = Duration::from_millis(200);
-/// A member who did not say it for this long gets nothing from us.
+/// What a member reads no longer counts once not said for this long.
 const READ_FOR: Duration = Duration::from_secs(16);
 /// A member who said nothing for this long shows nothing any more.
 const SILENT: Duration = Duration::from_secs(5);
