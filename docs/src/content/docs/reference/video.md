@@ -4,12 +4,12 @@ description: How cameras and screens are captured, encoded, sent and shown in ca
 ---
 
 In any call, each member can show a camera and a screen (or a window) at the
-same time. Video is AV1, end-to-end encrypted like voice, and always comes
+same time. Video is end-to-end encrypted like voice, and always comes
 after it: a call that has no room for video keeps its sound.
 
 ```
-camera, screen ─▶ latest picture ─▶ AV1 encode ─▶ pieces ─▶ seal ─▶ datagrams, paced
-datagrams ─▶ open ─▶ frames back in order ─▶ AV1 decode ─▶ latest picture ─▶ window
+camera, screen ─▶ latest picture ─▶ encode ─▶ pieces ─▶ seal ─▶ datagrams, paced
+datagrams ─▶ open ─▶ frames back in order ─▶ decode ─▶ latest picture ─▶ window
 ```
 
 Nothing queues on the way. Between two stages there is at most one picture,
@@ -18,46 +18,72 @@ behind.
 
 ## Codec
 
-AV1 is free of royalties, looks good at the rates calls have, and has tools
-made for screens (palettes, copies within a picture), which keep text sharp.
+Each video takes the most efficient codec that everyone in the call decodes:
 
-- **Desktop**: libaom encodes, with the settings WebRTC uses for calls.
-  [rav1d](https://github.com/memorysafety/rav1d), the Rust port of dav1d,
+| | Encoded | Decoded |
+|---|---|---|
+| AV1 | by the graphics card, or by the processor | by everyone, but some browsers on Apple devices |
+| HEVC | by the graphics card | by the graphics card |
+| H.264 | by the graphics card | by the graphics card, and by browsers |
+
+Members say which ones they decode when someone shows something, when that
+changes, and every 5 s. The sender picks:
+
+1. A video large enough for the card (1280 × 720 at 30 per second, 1920 × 1080
+   at 15) takes AV1 if the card encodes it, otherwise HEVC. For the same
+   picture, HEVC takes about a third more bits than AV1, and H.264 twice as many.
+2. Without either, and for smaller videos, AV1 on the processor. It keeps text
+   sharp, with its tools made for screens (palettes, copies within a picture).
+   If the processor cannot follow, H.264 on the card takes over.
+3. When someone does not decode AV1, HEVC, or else H.264.
+
+When someone comes or leaves, the video goes on in another codec if it has to,
+from a key frame. A member whose graphics card stops decoding a codec says so,
+and gets another one.
+
+- **AV1 on the processor**: libaom encodes, with the settings WebRTC uses for
+  calls. [rav1d](https://github.com/memorysafety/rav1d), the Rust port of dav1d,
   decodes: what comes from others is better read by Rust. The last release of
   rav1d, 1.1.0, stops the program on some malformed frames, so Hearth uses
   `turbo-dom-rav1d`, the same code with that fixed. If the decoder panics on
   a frame, that video ends and nothing else does. In a debug build run with
   `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder otherwise
   captures a backtrace per borrow, about a second per picture.
-- **Browser**: WebCodecs, in a worker of its own. The browser decides whether
-  the hardware does the work.
+- **HEVC and H.264**: the app has no encoder or decoder of its own for them. It
+  only uses those of the system, on the graphics card, and reads the size and
+  the colors in their headers itself, in Rust.
+- **Browser**: WebCodecs, in a worker of its own. The browser says what it
+  encodes and decodes, and whether the hardware does the work.
 
 Pictures of more than 4096 × 2304 pixels are refused.
 
 ### On the graphics card
 
-The desktop app gives the largest videos to the graphics card when it can:
-
 | | Encodes | Decodes |
 |---|---|---|
-| Windows | Media Foundation, with the driver of the card | Media Foundation and Direct3D 11, with the *AV1 Video Extension* of Windows |
-| macOS | no Mac encodes AV1 | VideoToolbox, on an M3 and later |
-| Linux | NVENC, or VA-API | not yet |
-| From | 1280 × 720 at 30 per second, 1920 × 1080 at 15 | 960 × 540 |
+| Windows | AV1, HEVC, H.264: Media Foundation, with the driver of the card | AV1, HEVC, H.264: Media Foundation and Direct3D 11. AV1 and HEVC take the *Video Extension* of Windows for them |
+| macOS | HEVC, H.264: VideoToolbox | HEVC, H.264, and AV1 on an M3 and later: VideoToolbox |
+| Linux | AV1: NVENC, or VA-API | not yet |
+
+AV1 is decoded by the card from 960 × 540, by the processor below. A call with a
+desktop app on Linux is therefore all in AV1.
 
 Drivers differ, and some make frames that nobody can read, so none is
 trusted:
 
 - The first video starts on the processor. Meanwhile, a thread of its own has
   the card work on a few pictures. What it encodes must look like the
-  original once decoded by rav1d, with key frames where they were asked for.
-  What it decodes must be, to the bit, what rav1d makes.
-- At the first error of the encoder, the processor goes on with a key frame,
-  and the card encodes no more until the app starts again.
-- When the card fails to decode a video, rav1d takes that video over from the
-  next key frame.
+  original once decoded, with key frames where they were asked for: AV1 is
+  decoded by rav1d, the others by the card, once it has decoded a sample made
+  with another encoder. AV1 decoded by the card must be, to the bit, what rav1d
+  makes.
+- At the first error of the encoder, another one goes on with a key frame, and
+  the card encodes that codec no more until the app starts again.
+- When the card fails to decode a video in AV1, rav1d takes that video over from
+  the next key frame.
 
-**Hardware acceleration for video**, in the settings, turns off both. A driver that
+**Hardware acceleration for video**, in the settings, is on by default, and
+recommended. Without it, the processor does both, in AV1. A driver that
 decodes reads what other members of the call send, in C and in the process of
 the app; turned off, only Rust does. See [Security](../security/).
 
@@ -105,7 +131,7 @@ sends at most 4 Mb/s of video.
 
 ## Losses
 
-An AV1 frame needs those before it. A receiver asks for the pieces it misses
+A frame needs those before it. A receiver asks for the pieces it misses
 15 ms after it sees the gap, then every 60 ms at most, and the sender has them
 at hand for 1.5 s. After 900 ms, or when the sender no longer has them, it
 makes a key frame, at most one every 700 ms whatever the number of viewers.

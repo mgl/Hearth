@@ -244,7 +244,7 @@ fn scaling_list(r: &mut Reader, len: u32) -> Option<()> {
     for _ in 0..len {
         let n = r.number()?;
         // se(v): 1, -1, 2, -2...
-        let change = (n / 2 + n % 2) as i32 * if n % 2 == 1 { 1 } else { -1 };
+        let change = i64::from(n / 2 + n % 2) * if n % 2 == 1 { 1 } else { -1 };
         last = (last + change).rem_euclid(256);
         if last == 0 {
             break; // the rest is as the last one
@@ -634,6 +634,38 @@ mod tests {
         w.numbers(&[5, 0, 6]);
         size(&mut w, 1).colors(Some(6), false);
         assert_eq!(told(H264, &w.unit()), Some(((634, 466), BT601)));
+    }
+
+    #[test]
+    fn whatever_a_header_says_it_is_read_or_refused() {
+        let mut large = sps(100);
+        large.numbers(&[1, 0, 0]).bits(1, 0).bits(2, 3);
+        large.numbers(&[u32::MAX - 1; 3]);
+        assert_eq!(told(H264, &large.unit()), None);
+        let samples = [
+            (
+                H264,
+                "6764000aacd94426c05a810102a0000003002000000641e244b2c0",
+            ),
+            (
+                Hevc,
+                "420101016000000300900000030000030078a003c480110724996566924caf016e04040a08000003000800000300c840",
+            ),
+        ];
+        let mut noise = 1u32;
+        for (codec, sps) in samples {
+            for _ in 0..20_000 {
+                let mut sps = hex(sps);
+                for _ in 0..3 {
+                    noise ^= noise << 13;
+                    noise ^= noise >> 17;
+                    noise ^= noise << 5;
+                    let at = 2 + noise as usize % (sps.len() - 2);
+                    sps[at] = (noise >> 16) as u8;
+                }
+                let _ = start(codec, &stream(&[&sps, &slice(codec, true)]));
+            }
+        }
     }
 
     /// With what it needs of decoders for three layers.

@@ -15,7 +15,8 @@ The first release. Hearth has:
 - **Files** up to 100 MB, images, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing
   with its sound, push-to-talk, echo cancellation and neural noise suppression.
-  Video uses the graphics card when it can. They hold on slow and lossy
+  Video takes the best codec that everyone in the call reads (AV1, HEVC or
+  H.264), on the graphics card when it can. They hold on slow and lossy
   networks, and without UDP. Everyone who can hear a call is shown in it.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase.

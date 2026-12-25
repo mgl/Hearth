@@ -25,7 +25,7 @@ in [known limits](../security/#known-limits).
 | `hearth-server` | The relay. |
 | `hearth-dsp` | Desktop microphone processing: high-pass, AEC3 echo cancellation, DeepFilterNet3 noise suppression, AGC2. |
 | `hearth-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
-| `hearth-video` | Video of calls: AV1 (libaom, rav1d), frames in packets and back, sizes and rates, capture of cameras and screens. |
+| `hearth-video` | Video of calls: which codec, AV1 (libaom, rav1d), the codecs of graphics cards, frames in packets and back, sizes and rates, capture of cameras and screens. |
 | `hearth-client` | Client core: the engine actor, networking, encrypted storage, calls, audio I/O and video. Everything except the UI. |
 | `hearth-client-web` | The client core, and the browser's video codec, built as a wasm module for two Web Workers. |
 | `hearth-app` | The GPUI interface, for the desktop app and the browser build. |
@@ -357,7 +357,7 @@ played goes back to the encoder thread, as the reference of the echo canceller.
 
 The page holds only what a window can have: the GPUI canvas, the
 microphone, the `AudioContext` and the AudioWorklet. The client core runs in
-a Web Worker, libopus in a second worker, and the browser's AV1 codec in a
+a Web Worker, libopus in a second worker, and the browser's video codecs in a
 third. See [Browser client](../web/).
 
 ## Performance
