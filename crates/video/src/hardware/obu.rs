@@ -313,6 +313,7 @@ mod tests {
         ] {
             let more = [bytes, &[9]].concat();
             assert_eq!(length(&more), Some((bytes.len(), len)));
+            assert_eq!(unit_header(0, len), [&[2], bytes].concat());
             assert_eq!(length(&bytes[..bytes.len() - 1]), None);
         }
         assert_eq!(length(&[0x80, 0x80, 0x80, 0x80, 1]), None);
