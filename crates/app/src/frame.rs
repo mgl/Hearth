@@ -1,0 +1,61 @@
+//! The window around the app: its title bar, in the app's colors, in the
+//! place of the system's.
+
+use crate::{assets, boot::Boot};
+use gpui::{Context, Decorations, Entity, MouseButton, Window, deferred, div, img, prelude::*, px};
+use gpui_component::{ActiveTheme, TitleBar, h_flex, v_flex};
+
+/// Above the dialogs, which cover the window: it can be moved and closed
+/// while one is open.
+const ABOVE_DIALOGS: usize = usize::MAX;
+
+pub struct Frame {
+    content: Entity<Boot>,
+}
+
+impl Frame {
+    pub fn new(content: Entity<Boot>) -> Self {
+        Self { content }
+    }
+}
+
+/// Not in a browser, nor in full screen, nor where the desktop insists on
+/// its own title bar (tiling ones on Linux, which may show none).
+pub fn has_title_bar(window: &Window) -> bool {
+    let system = cfg!(target_os = "linux") && window.window_decorations() == Decorations::Server;
+    !cfg!(target_arch = "wasm32") && !window.is_fullscreen() && !system
+}
+
+impl Render for Frame {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme();
+        let (bg, fg, border) = (t.sidebar, t.sidebar_foreground, t.sidebar_border);
+        let title = h_flex()
+            .gap_2()
+            .text_sm()
+            .child(img(assets::LOGO).size(px(16.)))
+            .child("Hearth");
+        let bar = TitleBar::new()
+            .bg(bg)
+            .text_color(fg)
+            .border_color(border)
+            .child(title);
+        v_flex()
+            .size_full()
+            .when(has_title_bar(window), |d| {
+                // a press there is not one beside the dialog, which closes it
+                let bar = div()
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(bar);
+                d.child(deferred(bar).with_priority(ABOVE_DIALOGS))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.content.clone()),
+            )
+    }
+}

@@ -6,8 +6,8 @@
 use crate::hotkey::Hotkey;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
-    FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, SharedString, Stateful,
-    Subscription, Task, Window, actions, div, list, prelude::*, px,
+    FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels, SharedString,
+    Stateful, Subscription, Task, Window, actions, div, list, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt,
@@ -19,7 +19,7 @@ use gpui_component::{
     popover::Popover,
     slider::SliderState,
     tooltip::Tooltip,
-    v_flex,
+    v_flex, window_paddings,
 };
 use gpui_kit_assets::IconName as I;
 use hearth_client::*;
@@ -36,6 +36,7 @@ mod files;
 mod invites;
 mod mention;
 mod messages;
+mod moving;
 mod names;
 mod panes;
 mod parts;
@@ -82,13 +83,19 @@ const MAX_MESSAGE_CHARS: usize = 8000;
 /// Narrower than that, the window shows the conversations or the open one.
 const NARROW: f32 = 720.;
 
+/// Width of what shows, without the shadow around the window on Linux.
+fn width(window: &Window) -> Pixels {
+    let around = window_paddings(window);
+    window.viewport_size().width - around.left - around.right
+}
+
 fn is_narrow(window: &Window) -> bool {
-    window.viewport_size().width < px(NARROW)
+    width(window) < px(NARROW)
 }
 
 /// Notices keep a margin on both sides of the narrowest windows.
 fn fit_notices(window: &Window, cx: &mut App) {
-    let width = (window.viewport_size().width - px(32.)).min(px(382.));
+    let width = (width(window) - px(32.)).min(px(382.));
     gpui_component::Theme::global_mut(cx).notification.width = width;
 }
 
@@ -192,6 +199,8 @@ pub struct HearthApp {
     /// The window has room for the conversations or for the open one, not for
     /// both ([`NARROW`]).
     narrow: bool,
+    /// The title bar shows the app's name.
+    titled: bool,
     /// Which of the two shows then.
     listing: bool,
     /// The message that just came, to fade it in.
@@ -275,6 +284,8 @@ impl HearthApp {
         .detach();
         let active = cx.observe_window_activation(window, |this, window, cx| {
             this.mark_read(window, cx);
+            // the pictures that move start again
+            this.panes.draw_main(cx);
             if !window.is_window_active() {
                 this.talk(Held::Here, false); // its release would go unseen
             }
@@ -346,6 +357,7 @@ impl HearthApp {
             modal: None,
             settings: None,
             narrow: is_narrow(window),
+            titled: crate::frame::has_title_bar(window),
             listing: false,
             arrived: None,
             call: None,
@@ -411,6 +423,10 @@ impl Render for HearthApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
         let picker = self.render_picker(window, cx);
+        let titled = crate::frame::has_title_bar(window);
+        if std::mem::replace(&mut self.titled, titled) != titled {
+            self.panes.draw_sidebar(cx);
+        }
         let incoming = self.render_incoming(p, cx).map(|e| e.into_any_element());
         let settings = self.settings.as_ref();
         let settings = settings.map(|s| self.render_settings(s, p, cx));

@@ -1,6 +1,9 @@
 //! Hearth desktop client (GPUI + gpui-component, GPU-rendered).
 
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px, size,
+};
+use gpui_component::TitleBar;
 use hearth_client::{Appearance, ClientConfig, ClientHandle, Command, Link, Locked, instance};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -123,13 +126,14 @@ fn window_options(cx: &mut App) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some("Hearth".into()),
-            ..Default::default()
+            ..TitleBar::title_bar_options()
         }),
+        window_decorations: Some(WindowDecorations::Client),
         window_min_size: Some(size(px(360.), px(480.))),
         // Wayland app id: matches the installed app.hearth.Hearth.desktop,
         // which gives the window its name and icon in the shell
         app_id: Some("app.hearth.Hearth".into()),
-        ..Default::default()
+        ..TitleBar::window_options()
     }
 }
 

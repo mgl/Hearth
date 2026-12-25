@@ -3508,14 +3508,12 @@ dependencies = [
  "js-sys",
  "log",
  "mimalloc",
- "raw-window-handle",
  "tracing",
  "tracing-subscriber",
  "unicode-segmentation",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "windows-sys 0.101.0",
  "winresource",
 ]
 
