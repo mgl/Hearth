@@ -2,7 +2,7 @@
 //! as the system is.
 
 use gpui::{App, Global, Window, px};
-use gpui_component::{Theme, ThemeMode, ThemeRegistry};
+use gpui_component::{Theme, ThemeMode, ThemeRegistry, scroll::ScrollbarMode};
 use hearth_client::Appearance;
 
 /// What the window shows.
@@ -21,6 +21,8 @@ fn apply_tweaks(cx: &mut App) {
     t.radius = px(8.);
     t.radius_lg = px(12.);
     t.shadow = true;
+    // that there is more below has to show
+    t.scrollbar_mode = ScrollbarMode::Always;
     // the browser has no system fonts for GPUI: use the embedded ones
     #[cfg(target_arch = "wasm32")]
     {
@@ -36,6 +38,13 @@ fn apply(window: &mut Window, cx: &mut App) {
         Appearance::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
     }
     apply_tweaks(cx);
+    #[cfg(windows)]
+    window
+        .spawn(cx, async |cx| {
+            // GPUI sets it too when the system's theme changes, after this
+            let _ = cx.update(|window, cx| title_bar(window, Theme::global(cx).is_dark()));
+        })
+        .detach();
     window.refresh();
 }
 
@@ -77,6 +86,30 @@ pub fn saved(appearance: Appearance, window: &mut Window, cx: &mut App) {
 pub fn choose(appearance: Appearance, window: &mut Window, cx: &mut App) {
     cx.default_global::<Chosen>().appearance = appearance;
     apply(window, cx);
+}
+
+/// Windows draws the title bar, as the system is unless told otherwise.
+#[cfg(windows)]
+fn title_bar(window: &Window, dark: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+    let handle = HasWindowHandle::window_handle(window).map(|h| h.as_raw());
+    let Ok(RawWindowHandle::Win32(handle)) = handle else {
+        return;
+    };
+    let dark = i32::from(dark);
+    // SAFETY: the window is open, and the attribute is a BOOL.
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            handle.hwnd.get() as _,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as _,
+            (&raw const dark).cast(),
+            size_of::<i32>() as u32,
+        )
+    };
+    if result < 0 {
+        tracing::debug!("title bar: {result:#x}");
+    }
 }
 
 /// What the window shows now.

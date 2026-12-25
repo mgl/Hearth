@@ -523,7 +523,7 @@ impl HearthApp {
         // only where they show: they would be a third of the work of a frame
         let shown = [self.hovered, self.reacting].contains(&Some(id));
         let actions = shown && !self.is_request(m.conv);
-        row.when(actions, |d| d.child(self.render_actions(m, p, cx)))
+        row.when(actions, |d| d.child(self.render_actions(m, grouped, p, cx)))
     }
 
     /// A call, among the messages.
@@ -739,8 +739,10 @@ impl HearthApp {
             }))
     }
 
-    /// What can be done with a message, shown under the pointer.
-    fn render_actions(&self, m: MessageView, p: Pal, cx: &mut Context<Self>) -> Div {
+    /// What can be done with a message, shown under the pointer: beside its
+    /// author if there is room, or else over the end of the message before.
+    fn render_actions(&self, m: MessageView, grouped: bool, p: Pal, cx: &mut Context<Self>) -> Div {
+        let top = if grouped { -14. } else { 4. };
         let (id, outgoing) = (m.id, m.outgoing);
         let button = |name: &str, what: I, tip: &'static str| {
             Button::new(format!("{name}-{}", hex(&id)))
@@ -794,7 +796,7 @@ impl HearthApp {
         }));
         h_flex()
             .absolute()
-            .top(px(-14.))
+            .top(px(top))
             .right(px(16.))
             .rounded(p.radius)
             .border_1()

@@ -810,7 +810,14 @@ impl HearthApp {
 
     fn calls_part(&self, s: &Settings, p: Pal, cx: &mut Context<Self>) -> Div {
         let list = |title: &'static str, list: &Entity<DeviceSelect>| {
-            let list = div().w(px(260.)).max_w_full().child(Select::new(list));
+            let list = div().w(px(260.)).max_w_full().child({
+                // what a device is called can be long
+                let select = Select::new(list);
+                match self.narrow {
+                    true => select,
+                    false => select.menu_width(px(380.)),
+                }
+            });
             row(title, "", list, p).into_any_element()
         };
         type Set = fn(&mut VoiceSettings, bool);
