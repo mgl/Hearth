@@ -36,6 +36,10 @@ val versionInCargo =
         .find(providers.fileContents(layout.settingsDirectory.file("../Cargo.toml")).asText.get())!!
         .groupValues[1]
 
+// arm64-v8a for phones; add x86_64 for an emulator on a computer:
+// ./gradlew assembleRelease -Phearth.abis=arm64-v8a,x86_64
+val abis = providers.gradleProperty("hearth.abis").getOrElse("arm64-v8a").split(",")
+
 android {
     namespace = "app.hearth"
     compileSdk {
@@ -49,6 +53,8 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = versionInCargo
+        // the libraries we use come for more phones than the core
+        ndk.abiFilters += abis
     }
 
     buildTypes {
@@ -80,9 +86,6 @@ android {
     }
 }
 
-// arm64-v8a for phones; add x86_64 for an emulator on a computer:
-// ./gradlew assembleRelease -Phearth.abis=arm64-v8a,x86_64
-val abis = providers.gradleProperty("hearth.abis").getOrElse("arm64-v8a").split(",")
 val bindings = tasks.register<Rust>("rustBindings") {
     words = listOf("bindings")
 }

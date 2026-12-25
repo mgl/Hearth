@@ -21,6 +21,8 @@ ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:?set it to the folder of the Android SDK}
 bin=$(echo "$ndk"/toolchains/llvm/prebuilt/*/bin)
 # minSdk in android/app/build.gradle.kts
 api=29
+# those of an earlier build for other phones
+rm -f "$out"/*/libhearth_mobile.so
 for abi in "$@"; do
   case $abi in
     arm64-v8a) target=aarch64-linux-android ;;
