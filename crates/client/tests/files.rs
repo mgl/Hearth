@@ -458,6 +458,11 @@ async fn a_large_file_survives_a_restart_on_both_sides() {
     let server = hearth_server::start(hearth_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
         data: Some(relay_dir.clone()),
+        // slow enough to be stopped on the way
+        files: hearth_server::config::Files {
+            rate: 12 << 20,
+            ..hearth_server::Config::default().files
+        },
         ..Default::default()
     })
     .await
@@ -476,7 +481,7 @@ async fn a_large_file_survives_a_restart_on_both_sides() {
         });
     }
     let part = 1024 * (64 * 1024 - 16);
-    let data = pattern(part as usize + (20 << 20), 3);
+    let data = pattern(part as usize + (60 << 20), 3);
     let files = tmp("large-files");
     std::fs::create_dir_all(&files).unwrap();
     let (from, to) = (files.join("film.mkv"), files.join("saved.mkv"));

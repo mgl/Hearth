@@ -19,12 +19,8 @@ pub async fn read(dir: Option<PathBuf>, f: FileRef) -> Option<Vec<u8>> {
     {
         let dir = dir?;
         tokio::task::spawn_blocking(move || {
-            // not one that would not have been kept
-            if f.size > MAX_IN_MEMORY {
-                return None;
-            }
             let sealed = std::fs::read(path(&dir, &f.id())).ok()?;
-            let mut out = Vec::with_capacity(f.size as usize);
+            let mut out = Vec::with_capacity(sealed.len());
             let mut parts = sealed.chunks(sealed_size(PART) as usize);
             for (n, Part { key, .. }) in f.parts.iter().enumerate() {
                 let (cipher, len) = cipher(key, f.size, n);

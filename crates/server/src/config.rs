@@ -52,6 +52,8 @@ pub struct Files {
     pub keep_at_least: Duration,
     #[serde(deserialize_with = "bytes")]
     pub daily_upload: u64,
+    #[serde(deserialize_with = "bytes")]
+    pub rate: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -116,6 +118,10 @@ impl Config {
         ensure!(
             c.files.max_size <= hearth_proto::MAX_FILE,
             "files.max_size is above 64 GiB, the most the apps accept"
+        );
+        ensure!(
+            c.files.rate >= hearth_proto::BLOB_CHUNK as u64,
+            "files.rate is below 64 KiB, one piece of a file per second"
         );
         let b = &c.browsers;
         ensure!(
@@ -359,6 +365,7 @@ mod tests {
                     keep: Duration::from_secs(30 * 86_400),
                     keep_at_least: Duration::from_secs(3 * 86_400),
                     daily_upload: 10 << 30,
+                    rate: 32 << 20,
                 },
                 bucket: Bucket {
                     region: "us-east-1".into(),
@@ -443,6 +450,7 @@ mod tests {
             ("[files]\nstorage = \"10 GX\"", "\"10 GX\" is not a size"),
             ("[files]\nkeep = \"30\"", "\"30\" is not a duration"),
             ("[files]\nmax_size = \"65 GiB\"", "above 64 GiB"),
+            ("[files]\nrate = \"63 KiB\"", "below 64 KiB"),
             ("[log]\nlevel = \"a=b=c\"", "log.level = \"a=b=c\""),
             ("[log]\nformat = \"xml\"", "unknown variant `xml`"),
             ("[browsers]\nkey = \"k\"", "go together"),

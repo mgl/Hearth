@@ -4,8 +4,8 @@
 //! with [`FileCipher`] under a fresh random key and uploaded as an opaque
 //! blob; the keys, the blob ids and what the UI shows (name, type, size,
 //! image dimensions) travel in the end-to-end encrypted message that
-//! announces the file. Up to [`WINDOW`] chunk
-//! requests are in flight at once. A dropped connection resumes where the
+//! announces the file. Up to [`MAX_WINDOW`] chunk
+//! requests are in flight at once, fewer on a slow network. A dropped connection resumes where the
 //! relay stopped acknowledging; a part the relay forgot (restart without a
 //! data directory, idle timeout) starts over. Both ways, files go over the
 //! anonymous session; tokens pay for uploads ([`Wallet`]).
@@ -41,9 +41,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-/// Chunk requests in flight per transfer: 512 KiB, enough to fill the
-/// relay's per-connection rate at a 60 ms round trip.
-pub const WINDOW: usize = 8;
+/// Chunk requests in flight per transfer, at first and at most: 512 KiB, up to
+/// 2 MiB, which fill 32 MiB per second at a round trip of 60 ms.
+const WINDOW: usize = 8;
+const MAX_WINDOW: usize = 32;
+/// There are more of them while answers come within this...
+const FAST: Duration = Duration::from_millis(250);
+/// ...and fewer when they take longer than this: the network is full, and the
+/// messages sent meanwhile wait behind them.
+const SLOW: Duration = Duration::from_millis(500);
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A transfer that makes no progress for this long fails.
 const GIVE_UP: Duration = Duration::from_secs(600);
@@ -242,7 +248,8 @@ impl Backoff {
 /// Requests in flight, in the order they were sent.
 struct Window<'a> {
     net: &'a Net,
-    q: VecDeque<(u32, u32, oneshot::Receiver<ServerMsg>)>,
+    q: VecDeque<(u32, u32, Instant, oneshot::Receiver<ServerMsg>)>,
+    size: usize,
 }
 
 enum Reply {
@@ -256,11 +263,21 @@ impl<'a> Window<'a> {
         Self {
             net,
             q: VecDeque::new(),
+            size: WINDOW,
         }
     }
 
     fn full(&self) -> bool {
-        self.q.len() >= WINDOW
+        self.q.len() >= self.size
+    }
+
+    /// An answer came after that long.
+    fn resize(&mut self, took: Duration) {
+        if took <= FAST {
+            self.size = MAX_WINDOW.min(self.size + 1);
+        } else if took >= SLOW {
+            self.size = WINDOW.max(self.size - 1);
+        }
     }
 
     /// Send a request for chunk `index`; false when offline.
@@ -268,7 +285,7 @@ impl<'a> Window<'a> {
         let req = next_req();
         match self.net.begin(req, msg(req)) {
             Some(rx) => {
-                self.q.push_back((index, req, rx));
+                self.q.push_back((index, req, Instant::now(), rx));
                 true
             }
             None => false,
@@ -277,9 +294,12 @@ impl<'a> Window<'a> {
 
     /// The reply to the oldest request, with its chunk index.
     async fn next(&mut self) -> Option<(u32, Reply)> {
-        let (index, req, rx) = self.q.pop_front()?;
+        let (index, req, sent, rx) = self.q.pop_front()?;
         let r = match rt::timeout(RESPONSE_TIMEOUT, rx).await {
-            Ok(Ok(m)) => Reply::Ok(m),
+            Ok(Ok(m)) => {
+                self.resize(sent.elapsed());
+                Reply::Ok(m)
+            }
             _ => {
                 self.net.forget(req);
                 Reply::Retry
@@ -289,7 +309,7 @@ impl<'a> Window<'a> {
     }
 
     fn clear(&mut self) {
-        for (_, req, _) in self.q.drain(..) {
+        for (_, req, ..) in self.q.drain(..) {
             self.net.forget(req);
         }
     }
@@ -964,8 +984,10 @@ mod tests {
         blob: [9; 16],
         key: [9; 32],
     };
-    /// Twice the window's worth of chunks, and a bit.
-    const SIZE: usize = 2 * WINDOW * hearth_proto::BLOB_CHUNK + 1000;
+    /// Twice the largest window's worth of chunks, and a bit.
+    const SIZE: usize = 2 * MAX_WINDOW * hearth_proto::BLOB_CHUNK + 1000;
+    /// What it costs: 4 MiB, and a bit.
+    const TOKENS: usize = 5;
 
     fn wallet(net: &Arc<Net>) -> Wallet {
         Wallet::new(net.clone(), net.clone(), Arc::default())
@@ -1020,9 +1042,25 @@ mod tests {
         );
         assert_eq!(get(&net, &blob).await.unwrap(), content());
         let r = r.lock().unwrap();
-        assert_eq!(r.window, WINDOW, "never more than a window in flight");
+        assert_eq!(r.window, MAX_WINDOW, "it grew, and no further");
         assert_eq!(r.beyond, 0, "no chunk past the end asked for");
         assert_eq!(net.in_flight(), 0);
+    }
+
+    #[test]
+    fn the_window_follows_the_network() {
+        let (net, _sent) = Net::fake();
+        let mut w = Window::new(&net);
+        let mut after = |ms, times| {
+            (0..times).for_each(|_| w.resize(Duration::from_millis(ms)));
+            w.size
+        };
+        assert_eq!(after(250, 1), 9);
+        assert_eq!(after(251, 5), 9, "neither fast nor slow");
+        assert_eq!(after(499, 5), 9);
+        assert_eq!(after(20, 100), 32);
+        assert_eq!(after(500, 1), 31);
+        assert_eq!(after(900, 100), 8);
     }
 
     #[test]
@@ -1102,13 +1140,13 @@ mod tests {
         for sent in 1..=2 {
             send_with(&wallet).await.0.unwrap();
             let r = r.lock().unwrap();
-            assert_eq!((r.granted, r.spent), (TOKEN_BATCH, sent * 2));
+            assert_eq!((r.granted, r.spent), (TOKEN_BATCH, sent * TOKENS));
         }
         assert!(wallet.used());
         // enough for the largest file: no need for more
         wallet.stock_up().await;
         assert_eq!(r.lock().unwrap().granted, TOKEN_BATCH);
-        drop(wallet.take(TOKEN_BATCH - 4 - 100).await.unwrap());
+        drop(wallet.take(TOKEN_BATCH - 2 * TOKENS - 100).await.unwrap());
         wallet.stock_up().await;
         assert_eq!(r.lock().unwrap().granted, 2 * TOKEN_BATCH);
         // a new day: the relay changed its key
@@ -1281,6 +1319,13 @@ mod tests {
         assert_eq!(out.mime, "text/plain");
         assert!(matches!(out.source, Source::Memory(d) if **d == *b"hello"));
         assert!(out.on_disk.is_some(), "it can go on after a restart");
+        for (size, at_once) in [(16 << 20, true), ((16 << 20) + 1, false)] {
+            let path = dir.join("b");
+            std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+            let source = OutFile::at(path).await.unwrap().source;
+            assert_eq!(source.size(), size);
+            assert_eq!(matches!(source, Source::Memory(_)), at_once);
+        }
         for path in [dir.join("missing"), dir.clone()] {
             let e = OutFile::at(path).await.err().unwrap();
             assert!(e.starts_with("Could not read"), "{e}");

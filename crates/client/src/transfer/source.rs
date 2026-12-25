@@ -118,11 +118,12 @@ impl OutFile {
         let mut file = File::open(path)?;
         let (size, on_disk) = (file.metadata()?.len(), OnDisk::of(path)?);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let read = if size <= AT_ONCE { AT_ONCE } else { HEAD };
+        let at_once = size <= AT_ONCE;
+        let read = if at_once { AT_ONCE } else { HEAD };
         let mut head = Vec::new();
         file.by_ref().take(read).read_to_end(&mut head)?;
         let mut out = Self::from_bytes(&name, head);
-        if size > AT_ONCE {
+        if !at_once {
             let file = Arc::new(Mutex::new(file));
             out.source = Source::Disk { file, size };
         }

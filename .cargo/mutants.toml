@@ -139,6 +139,8 @@ exclude_re = [
     # equivalent: which of two hashes wins does not matter, as long as it is
     # the same for everyone (the other comparisons there are tested)
     "replace > with < in GroupState::follows",
+    # what a power cut leaves of a file being saved, which no test can tell
+    "replace Partial::sync ",
     # saves are asynchronous in the browser only
     "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
     # signing in as the Windows user, not compiled elsewhere (tested there)

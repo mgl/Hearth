@@ -98,6 +98,7 @@ hearth-server --config relay.toml
 | `files.keep` | `30 days` | how long a file waits for its recipients |
 | `files.keep_at_least` | `3 days` | how long it stays even when the space is full; when no file is that old, new ones are refused |
 | `files.daily_upload` | `10 GiB` | what one identity may upload per day; each file counts in whole MiB |
+| `files.rate` | `32 MiB` | how much of files goes through one connection per second, so that calls keep their share; for new connections |
 | `browsers.certificate`, `.key`, `.hosts` | | a CA certificate for browsers (below) |
 | `bucket.endpoint`, `.name`, `.region`, `.key`, `.secret` | | [an S3 bucket](#files-in-a-bucket) for the files |
 | `cluster.nodes`, `.node`, `.secret` | | [several relays](#several-relays) that make one service |

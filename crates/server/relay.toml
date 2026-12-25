@@ -42,6 +42,9 @@ keep = "30 days"
 keep_at_least = "3 days"
 # What one person may upload per day. Each file counts in whole MiB.
 daily_upload = "10 GiB"
+# How much of files goes through one connection per second, at least 64 KiB:
+# what leaves room for the calls of others. It holds for new connections.
+rate = "32 MiB"
 
 [bucket]
 # Keep the files in an S3 bucket instead of the data folder: at Amazon, or
