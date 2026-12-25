@@ -1,6 +1,6 @@
 # Roadmap
 
-What comes next. What is already there is in the [changelog](CHANGELOG.md).
+What comes next. The [changelog](CHANGELOG.md) lists what is there.
 
 - **First release**: signed desktop packages, container images and the Helm
   chart. The release process is ready; the signing key is not.

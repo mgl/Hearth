@@ -1,15 +1,18 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
+import { satteri } from '@astrojs/markdown-satteri';
 import starlight from '@astrojs/starlight';
+import { tableLabels } from './src/plugins/table-labels.mjs';
 
 // Served by GitHub Pages at https://mgl.github.io/hearth/ (.github/workflows/docs.yml)
 export default defineConfig({
 	site: 'https://mgl.github.io',
 	base: '/hearth',
+	markdown: { processor: satteri({ hastPlugins: [tableLabels] }) },
 	integrations: [
 		starlight({
 			title: 'Hearth',
-			description: 'Discord, the way it should be. End-to-end encrypted, no account, native speed.',
+			description: 'Discord, the way it should be. End-to-end encrypted, no account, no identity check.',
 			logo: { src: './src/assets/hearth.svg' },
 			favicon: '/favicon.svg',
 			head: [
@@ -20,6 +23,8 @@ export default defineConfig({
 			editLink: { baseUrl: 'https://github.com/mgl/hearth/edit/main/docs/' },
 			lastUpdated: true,
 			components: { Hero: './src/components/Hero.astro' },
+			// Long commands wrap, so that they can be read on a phone
+			expressiveCode: { defaultProps: { wrap: true, hangingIndent: 2 } },
 			customCss: ['./src/styles/custom.css'],
 			sidebar: [
 				{

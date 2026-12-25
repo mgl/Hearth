@@ -3,13 +3,12 @@ title: Bad networks
 description: What Hearth's calls survive, measured, how they do it, and where they stop.
 ---
 
-Hearth is built for calls on hotel Wi-Fi, a train or the edge of a cell. This
-page says what a call survives and what it does not. How each mechanism works
-is in [Voice](../voice/#resilience).
+What a call survives, and what it does not. [Voice](../voice/#resilience)
+explains how.
 
 ## What a call survives
 
-Each scenario is 12 s of synthetic speech through a real relay and an emulated
+Each test is 12 s of synthetic speech through a real relay and an emulated
 link. "Concealed" is the share of the audio that nothing could rebuild, and
 that the decoder had to invent: speech sounds broken above 10 %, and is hard to
 follow above 30 %.
@@ -24,7 +23,7 @@ follow above 30 %.
 | Satellite, 600 ms round trip, 2 % loss | 1.0 % | the latency is the path's own |
 | Uplink 16 kb/s, 300 ms | 9 % | everything arrives, p95 latency 450 to 620 ms |
 
-To run them, very bad networks included:
+To run them:
 
 ```bash
 HEARTH_HARSH=1 cargo test --release -p hearth-client --test weak_network -- --nocapture
@@ -54,13 +53,3 @@ The usual weak networks run in CI with limits: see
 - **Kerberos proxies** are only supported on Windows.
 - **A browser behind a UDP block** needs a relay with a CA certificate: a
   WebSocket cannot pin one.
-
-## Considered
-
-- **Several links at once** (QUIC multipath, Wi-Fi with cellular): quinn does
-  not implement it. Worth another look when it does.
-- **QUIC through a proxy** (MASQUE, RFC 9298): few proxies support it.
-- **Another codec** (Codec2, Lyra): little gain over Opus at 6 kb/s with DRED
-  and OSCE, and twice the decoders on every platform.
-- **Error correction across packets** (Reed-Solomon, RaptorQ): DRED already
-  covers bursts of up to 1 s, for a fraction of the bitrate.

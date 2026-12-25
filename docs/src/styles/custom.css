@@ -46,7 +46,7 @@
 }
 .pillars {
 	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
 	gap: 2.5rem;
 	margin-bottom: 4rem;
 }
@@ -60,6 +60,7 @@
 }
 .pillars ul {
 	display: grid;
+	margin-top: 0.75rem;
 	gap: 0.6rem;
 	padding: 0;
 	list-style: none;
@@ -80,4 +81,88 @@
 	display: table;
 	width: 100%;
 	margin-bottom: 3rem;
+}
+
+/* The steps that a sound or a picture goes through: <ol class="flow"> */
+.sl-markdown-content ol.flow {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem 1.6rem;
+	padding: 0;
+	list-style: none;
+}
+.sl-markdown-content ol.flow li {
+	position: relative;
+	margin: 0;
+	padding: 0.4rem 0.8rem;
+	border: 1px solid var(--sl-color-gray-5);
+	border-radius: 0.6rem;
+	background: var(--sl-color-gray-6);
+	font-size: var(--sl-text-sm);
+	line-height: 1.4;
+}
+.sl-markdown-content ol.flow li + li::before {
+	content: '→';
+	position: absolute;
+	top: 50%;
+	right: calc(100% + 0.3rem);
+	color: var(--sl-color-text-accent);
+	translate: 0 -50%;
+}
+
+/* On a phone, each row of a table is a card. The labels come from
+   src/plugins/table-labels.mjs. The table of the home page fits as it is. */
+@media (max-width: 40rem) {
+	html:not([data-has-hero]) .sl-markdown-content table:not(:where(.not-content *)) {
+		&,
+		& tbody,
+		& tr,
+		& td {
+			display: block;
+			margin: 0;
+		}
+		& thead {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		& tr {
+			padding: 0.7rem 0;
+			border-bottom: 1px solid var(--sl-color-gray-5);
+			background: none;
+		}
+		& td {
+			padding: 0.1rem 0;
+			border: 0;
+			overflow-wrap: anywhere;
+			text-align: start !important;
+		}
+		& td:first-child {
+			color: var(--sl-color-white);
+			font-weight: 600;
+		}
+		& td:empty {
+			display: none;
+		}
+		& td[data-label]::before {
+			content: attr(data-label) ': ';
+			color: var(--sl-color-gray-3);
+		}
+	}
+	/* A step per line, and the arrows between them */
+	.sl-markdown-content ol.flow {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 1.5rem;
+	}
+	.sl-markdown-content ol.flow li + li::before {
+		content: '↓';
+		top: auto;
+		bottom: 100%;
+		right: auto;
+		left: 0.8rem;
+		translate: none;
+	}
 }

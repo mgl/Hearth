@@ -9,7 +9,7 @@ const { command, label = 'Terminal' } = Astro.props;
 
 <div class="command not-content">
 	<div class="bar"><span>{label}</span><button type="button" data-copy={command}>Copy</button></div>
-	<pre tabindex="0"><code>{command.split('\n').map((line) => <span class="line">{line}</span>)}</code></pre>
+	<pre><code>{command.split('\n').map((line) => <span class="line">{line}</span>)}</code></pre>
 </div>
 
 <script>
@@ -42,7 +42,7 @@ const { command, label = 'Terminal' } = Astro.props;
 		font-size: var(--sl-text-xs);
 	}
 	button {
-		padding: 0.25rem 0.75rem;
+		padding: 0.4rem 0.9rem;
 		border: 0;
 		border-radius: 0.5rem;
 		background: #ffffff14;
@@ -57,7 +57,8 @@ const { command, label = 'Terminal' } = Astro.props;
 	pre {
 		margin: 0;
 		padding: 0.9rem 1.1rem;
-		overflow-x: auto;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 		font-size: var(--sl-text-sm);
 		line-height: 1.75;
 	}
@@ -66,6 +67,8 @@ const { command, label = 'Terminal' } = Astro.props;
 	}
 	.line {
 		display: block;
+		padding-inline-start: 2ch;
+		text-indent: -2ch;
 	}
 	.line::before {
 		content: '$ ';
