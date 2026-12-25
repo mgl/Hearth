@@ -27,7 +27,8 @@ impl HearthApp {
             let mut retry = RETRY;
             // not before the first settings are saved: they say if it may
             while let Ok(on) = this.read_with(cx, |this, _| this.updates && this.is_set_up()) {
-                let mut wait = DAY;
+                // off, or no name yet: soon, as that may change
+                let mut wait = if on { DAY } else { RETRY };
                 if on {
                     match cx
                         .background_executor()

@@ -3,7 +3,7 @@
 use crate::net::proxy::Route;
 use anyhow::{Context, Result, ensure};
 use std::fs::OpenOptions;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
@@ -25,7 +25,13 @@ pub fn get(url: &str, max: u64) -> Result<Vec<u8>> {
 /// Write what is at `url` to `path`, after what a download that stopped left
 /// there.
 pub fn download(url: &str, path: &Path, max: u64) -> Result<()> {
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    // (not in append mode: Windows then refuses to cut the file)
+    let mut options = OpenOptions::new();
+    let mut file = options
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)?;
     let mut have = file.metadata()?.len();
     let mut request = agent().get(url);
     if have > 0 {
@@ -43,6 +49,7 @@ pub fn download(url: &str, path: &Path, max: u64) -> Result<()> {
         file.set_len(0)?;
         have = 0;
     }
+    file.seek(SeekFrom::Start(have))?;
     let body = response.into_body().into_with_config().limit(u64::MAX);
     let room = max.saturating_sub(have);
     let mut body = body.reader().take(room.saturating_add(1));
