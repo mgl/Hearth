@@ -255,7 +255,9 @@ impl Engine {
             }
             ConvId::Group(g) => {
                 self.tell_presence(g, &c.allowed, false);
-                if let Some(v) = self.voice.get_mut(&g).filter(|_| !self.mirroring) {
+                self.st.entered = None;
+                self.dirty = true;
+                if let Some(v) = self.st.in_voice.get_mut(&g).filter(|_| !self.mirroring) {
                     v.remove(&self.st.me);
                 }
                 self.emit_group(&g);
@@ -376,7 +378,9 @@ impl Engine {
         self.leave_call();
         self.enter_call(call, ConvId::Group(g), CallPhase::Active, members.clone());
         self.tell_presence(g, &members, true);
-        self.voice.entry(g).or_default().insert(me);
+        self.st.in_voice.entry(g).or_default().insert(me);
+        self.st.entered = Some(g);
+        self.dirty = true;
         self.emit_group(&g);
     }
 
@@ -387,6 +391,34 @@ impl Engine {
             self.send_direct(*m, presence, None);
         }
         self.tell_own(&Own::Voice { group, joined });
+    }
+
+    /// Tell `to`, who may not know it, that we are in the voice channel of
+    /// their group, if we are.
+    pub(super) fn tell_if_in_voice(&mut self, to: IdentityKey, group: GroupId) {
+        let call = self.call.as_ref();
+        if call.is_some_and(|c| c.conv == ConvId::Group(group)) {
+            let joined = true;
+            let here = DirectContent::VoicePresence { group, joined };
+            self.send_direct(to, here, None);
+        }
+    }
+
+    /// The app starts: if it stopped without leaving a voice channel, say now
+    /// that we are no longer there.
+    pub(super) fn not_in_voice(&mut self) {
+        let Some(g) = self.st.entered.take() else {
+            return;
+        };
+        self.dirty = true;
+        if let Some(gr) = self.st.groups.get(&g) {
+            let members = gr.state.members.iter().copied().collect();
+            self.tell_presence(g, &members, false);
+        }
+        if let Some(v) = self.st.in_voice.get_mut(&g) {
+            v.remove(&self.st.me);
+        }
+        self.emit_group(&g);
     }
 
     /// Someone calls us.
@@ -440,12 +472,13 @@ impl Engine {
         if !group.is_some_and(|gr| gr.state.members.contains(&from)) {
             return;
         }
-        let v = self.voice.entry(g).or_default();
+        let v = self.st.in_voice.entry(g).or_default();
         if joined {
             v.insert(from);
         } else {
             v.remove(&from);
         }
+        self.dirty = true;
         self.emit_group(&g);
     }
 

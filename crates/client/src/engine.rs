@@ -175,7 +175,6 @@ pub struct Engine {
     inflight: HashSet<IdentityKey>,
     call: Option<Call>,
     ringing: HashMap<CallId, (IdentityKey, Instant)>,
-    voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
     connected: bool,
     anon_connected: bool,
     /// The live session goes over TCP (UDP blocked).
@@ -288,7 +287,6 @@ impl Engine {
             inflight: HashSet::new(),
             call: None,
             ringing: HashMap::new(),
-            voice: HashMap::new(),
             connected: false,
             anon_connected: false,
             over_tcp: false,
@@ -337,6 +335,7 @@ impl Engine {
         let mut flush = rt::Interval::new(SAVE_EVERY);
         let mut maint = rt::Interval::new(Duration::from_secs(15));
         self.tell_restored();
+        self.not_in_voice();
         let restored = loop {
             tokio::select! {
                 biased;

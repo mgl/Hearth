@@ -151,7 +151,7 @@ async fn requests_are_kept_up_to_a_limit() {
     };
     b.e.direct(*OTHER, 0, joined);
     assert!(
-        b.e.voice[&g].contains(&*OTHER),
+        b.e.st.in_voice[&g].contains(&*OTHER),
         "a member who is no contact"
     );
 }
@@ -197,7 +197,7 @@ async fn nothing_more_is_heard_from_who_is_blocked() {
         joined: true,
     };
     b.e.direct(*PEER, 0, joined);
-    assert!(b.e.voice[&g].contains(&*PEER));
+    assert!(b.e.st.in_voice[&g].contains(&*PEER));
     let mut key = OwnSenderKey::generate();
     b.knows(*PEER);
     b.e.sender_key(*PEER, &key.distribution(g));

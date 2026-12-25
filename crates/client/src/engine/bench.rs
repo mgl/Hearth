@@ -88,7 +88,6 @@ impl Bench {
     pub fn reset(&mut self) {
         self.e.leave_call();
         self.e.ringing.clear();
-        self.e.voice.clear();
         self.e.told.clear();
         self.e.held = Held::default();
         self.e.st = State::new(self.e.id.to_secret(), now_millis());
@@ -145,7 +144,7 @@ impl Bench {
             assert!(s.members.len() <= MAX_RECIPIENTS);
             assert!(!s.channels.is_empty());
         }
-        for (g, there) in &self.e.voice {
+        for (g, there) in &st.in_voice {
             let members = st.groups.get(g).map(|gr| &gr.state.members);
             assert!(
                 there.iter().all(|p| members.is_some_and(|m| m.contains(p))),

@@ -95,12 +95,13 @@ impl Engine {
             Own::Voice { group, joined } => {
                 let me = self.me();
                 if self.st.groups.contains_key(&group) {
-                    let there = self.voice.entry(group).or_default();
+                    let there = self.st.in_voice.entry(group).or_default();
                     if joined {
                         there.insert(me);
                     } else {
                         there.remove(&me);
                     }
+                    self.dirty = true;
                     self.emit_group(&group);
                 }
             }
@@ -629,7 +630,7 @@ mod tests {
         main.e.command(Command::CreateGroup { name, members });
         carry(&mut [&mut bob, &mut main, &mut second]).await;
         let g = *main.e.st.groups.keys().next().unwrap();
-        let there = |b: &Bench| b.e.voice.get(&g).is_some_and(|v| v.contains(&us));
+        let there = |b: &Bench| b.e.st.in_voice.get(&g).is_some_and(|v| v.contains(&us));
         main.e.command(Command::JoinVoice(g));
         carry(&mut [&mut bob, &mut main, &mut second]).await;
         assert!(there(&main) && there(&bob) && there(&second));
