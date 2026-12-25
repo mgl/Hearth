@@ -1,26 +1,19 @@
 //! Messages of the open conversation, and what is done with one: answer it,
 //! react to it, edit it, delete it.
 
+use super::picker::PickFor;
 use super::*;
 use gpui::{Anchor, ClipboardEntry, HighlightStyle, InteractiveText, StyledText, UnderlineStyle};
 use gpui_component::popover::Popover;
 use std::ops::Range;
 
+/// After a sign, asks for it as an emoji.
+#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+const IN_COLOR: char = '\u{fe0f}';
+
 /// Reactions offered, six in a row.
 const REACTIONS: [&str; 12] = [
     "👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "🔥", "👀", "✅", "👎", "😡",
-];
-
-/// Emojis offered in the composer, eight in a row; the system has the others.
-const EMOJIS: [&str; 64] = [
-    "😀", "😄", "😂", "🤣", "😊", "😉", "😍", "😘", //
-    "😜", "🤔", "🤨", "😐", "🙄", "😏", "😴", "😎", //
-    "😮", "😢", "😭", "😱", "😡", "🤯", "🥳", "🤗", //
-    "👍", "👎", "👌", "👋", "👏", "🙌", "🙏", "💪", //
-    "🤝", "🤞", "👀", "🤷", "🤦", "❤️", "💔", "🔥", //
-    "✨", "🎉", "🎂", "🎁", "🏆", "✅", "❌", "❓", //
-    "⚠️", "💡", "🚀", "🐛", "🐱", "🐶", "🌞", "🌙", //
-    "🌧️", "❄️", "☕", "🍺", "🍕", "🎵", "🎮", "💤",
 ];
 
 /// What the composer is for, other than a new message.
@@ -48,11 +41,26 @@ pub(super) fn with_emojis<E: Styled>(mut e: E) -> E {
 }
 
 /// An emoji, in color even if the font has one in black and white.
-fn emoji(text: &str) -> Div {
+pub(super) fn emoji(text: &str) -> Div {
     let e = div().child(text.to_string());
     #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
     let e = e.font_family(crate::assets::EMOJI_FONT);
     e
+}
+
+/// Where a text asks for an emoji in color though its font may have the sign
+/// in black and white, like the heart, with the font that has it.
+fn in_color(text: &str) -> Vec<(Range<usize>, SharedString)> {
+    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+    if text.contains(IN_COLOR) {
+        use unicode_segmentation::UnicodeSegmentation;
+        let signs = (text.grapheme_indices(true)).filter(|(_, g)| g.contains(IN_COLOR));
+        return signs
+            .map(|(at, g)| (at..at + g.len(), crate::assets::EMOJI_FONT.into()))
+            .collect();
+    }
+    let _ = text;
+    Vec::new()
 }
 
 /// `emojis` in lines of `width`, each of which calls `pick`.
@@ -337,7 +345,7 @@ impl HearthApp {
         true
     }
 
-    fn react(&mut self, m: &MessageView, emoji: &str) {
+    pub(super) fn react(&mut self, m: &MessageView, emoji: &str) {
         let ours = |(e, who): &(String, Vec<_>)| e == emoji && who.contains(&self.me);
         self.client.send(Command::React {
             conv: m.conv,
@@ -579,7 +587,12 @@ impl HearthApp {
         let links = links(&m.body);
         let mut named = self.mentions_in(&m.body);
         named.retain(|(r, _)| !links.iter().any(|l| l.contains(&r.start)));
-        if links.is_empty() && named.is_empty() {
+        let mut colored = in_color(&m.body);
+        colored.retain(|(r, _)| {
+            let styled = links.iter().chain(named.iter().map(|(r, _)| r));
+            !styled.into_iter().any(|s| s.contains(&r.start))
+        });
+        if links.is_empty() && named.is_empty() && colored.is_empty() {
             return m.body.clone().into_any_element();
         }
         let warning = cx.theme().warning;
@@ -600,8 +613,12 @@ impl HearthApp {
         };
         let mut styles: Vec<_> = links.iter().map(|l| (l.clone(), style)).collect();
         styles.extend(named);
+        // a font is for a whole run: each of these is one
+        styles.extend((colored.iter()).map(|(r, _)| (r.clone(), HighlightStyle::default())));
         styles.sort_by_key(|(r, _)| r.start);
-        let text = StyledText::new(m.body.clone()).with_highlights(styles);
+        let text = StyledText::new(m.body.clone())
+            .with_highlights(styles)
+            .with_font_family_overrides(colored);
         let urls: Vec<_> = links
             .iter()
             .map(|l| m.body[l.clone()].to_string())
@@ -619,35 +636,14 @@ impl HearthApp {
     }
 
     /// Picks an emoji for the composer.
-    pub(super) fn emoji_button(&self, cx: &mut Context<Self>) -> Popover {
-        let view = cx.entity();
-        Popover::new("emojis")
-            .anchor(Anchor::BottomRight)
-            .open(self.picking)
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                this.picking = *open;
-                cx.notify();
+    pub(super) fn emoji_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("emoji")
+            .icon(I::FaceSlightlySmilingPlus)
+            .ghost()
+            .tooltip("Emoji")
+            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                this.open_picker(PickFor::Composer, ev.position(), window, cx)
             }))
-            .trigger(
-                Button::new("emoji")
-                    .icon(I::FaceSlightlySmilingPlus)
-                    .ghost()
-                    .small()
-                    .tooltip("Emoji"),
-            )
-            .content(move |_, _, _| {
-                let view = view.clone();
-                emoji_grid(&EMOJIS, 8, move |what, window, cx| {
-                    view.update(cx, |this, cx| {
-                        this.picking = false;
-                        this.composer.update(cx, |s, cx| {
-                            s.insert(what, window, cx);
-                            s.focus(window, cx);
-                        });
-                        cx.notify();
-                    })
-                })
-            })
     }
 
     /// Offer to send the picture or the files of the clipboard. Whether it
@@ -767,6 +763,7 @@ impl HearthApp {
             .trigger(button("add-reaction", I::FaceSlightlySmilingPlus, "React"))
             .content(move |_, _, _| {
                 let (view, m) = (view.clone(), picked.clone());
+                let (more, all) = (view.clone(), m.clone());
                 emoji_grid(&REACTIONS, 6, move |what, _, cx| {
                     view.update(cx, |this, cx| {
                         this.react(&m, what);
@@ -774,6 +771,19 @@ impl HearthApp {
                         cx.notify();
                     })
                 })
+                .child(
+                    Button::new("more-emojis")
+                        .label("All emojis")
+                        .ghost()
+                        .small()
+                        .on_click(move |ev, window, cx| {
+                            let what = PickFor::Reaction(Box::new(all.clone()));
+                            more.update(cx, |this, cx| {
+                                this.reacting = None;
+                                this.open_picker(what, ev.position(), window, cx)
+                            })
+                        }),
+                )
             });
         let copy = (!m.body.is_empty()).then(|| {
             let body = m.body.clone();
@@ -837,6 +847,16 @@ mod tests {
         ] {
             assert_eq!(fmt_length(secs), expected);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn signs_are_in_color_only_when_asked_for_and_whole() {
+        let text = "é ❤ ❤️ 🔥 👩‍❤️‍👨 1️⃣";
+        let found = in_color(text);
+        let signs: Vec<_> = found.iter().map(|(r, _)| &text[r.clone()]).collect();
+        assert_eq!(signs, ["❤️", "👩‍❤️‍👨", "1️⃣"]);
+        assert!(in_color("plain ❤").is_empty());
     }
 
     #[test]

@@ -153,6 +153,19 @@ const { chromium } = require('playwright');
   await waitLog(/ui: picture shown/, "the peer's picture", at);
   await shot(page, `${out}/web-chat.png`); // with the peer's picture inline
 
+  // Emojis: look for one by name, and take the first.
+  at = mark();
+  await click(1068, 709); // left of the microphone
+  await waitLog(/ui: emoji picker/, 'the emoji picker', at);
+  await type('heart');
+  await shot(page, `${out}/web-emojis.png`);
+  at = mark();
+  await press('Enter');
+  await waitLog(/ui: emoji picked/, 'the emoji to be picked', at);
+  await shot(page, `${out}/web-emoji-picked.png`);
+  await press('Control+a');
+  await press('Backspace');
+
   // Voice messages: play the peer's (a 2.5 s tone), then record one from the
   // fake microphone and send it. The peer decodes it and logs its length.
   at = mark();

@@ -32,6 +32,10 @@ if ! grep -q "webpeer got: Hello from the browser" "$out/peer.log"; then
   exit 1
 fi
 echo "OK: the native peer decrypted the browser's message"
+if grep -q "webpeer got: ❤" "$out/peer.log"; then
+  echo "FAIL: Enter picked an emoji and sent it too" >&2
+  exit 1
+fi
 expected=$(cat "$out/file.expected")
 if ! grep -q "webpeer file: $expected" "$out/peer.log"; then
   echo "FAIL: the native peer did not receive the browser's file ($expected)" >&2

@@ -114,6 +114,7 @@ url = "2"
 [dev-dependencies]
 hearth-server = { path = "../server" }
 hearth-voice = { path = "../voice" }
+emojis = "0.9"
 tracing-subscriber.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
