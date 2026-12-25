@@ -169,6 +169,12 @@ exclude_re = [
     "replace && with \\|\\| in Engine::send_outbox",
     # where a test cuts a write in two does not matter
     "replace / with % in write_private$",
+    # the sizes of buffers, in memory and of the socket: only speed
+    "server/src/(kv|socket)\\.rs:.* replace << with >>$",
+    # diagnostics only: the log says how to have a larger buffer
+    "replace < with .* in widen$",
+    # diagnostics only: the log says once that the disk fails
+    "delete ! in Kv::fail$",
     # how often the log repeats that a relay cannot be reached
     "replace != with == in keep",
 ]

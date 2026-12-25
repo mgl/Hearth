@@ -412,6 +412,26 @@ mod tests {
     }
 
     #[test]
+    fn what_the_system_refuses_is_not_taken_for_damage() {
+        use std::io::{Error, ErrorKind};
+        let io = |kind| unreadable(&fjall::Error::Io(Error::from(kind)));
+        assert!(io(ErrorKind::PermissionDenied));
+        // a file cut short
+        assert!(!io(ErrorKind::UnexpectedEof));
+        assert!(!unreadable(&fjall::Error::Poisoned));
+
+        let dir = temp_dir();
+        drop(Kv::open(&dir).unwrap());
+        // a folder cannot be read as a file
+        std::fs::remove_file(dir.join("version")).unwrap();
+        std::fs::create_dir(dir.join("version")).unwrap();
+        assert!(Kv::open(&dir).is_err());
+        assert!(dir.join("version").is_dir(), "not set aside");
+        assert!(!dir.with_extension("damaged").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn tables_that_make_no_sense_are_set_aside() {
         let dir = temp_dir();
         let kv = Kv::open(&dir).unwrap();
