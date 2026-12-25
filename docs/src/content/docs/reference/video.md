@@ -63,10 +63,9 @@ Pictures of more than 4096 × 2304 pixels are refused.
 |---|---|---|
 | Windows | AV1, HEVC, H.264: Media Foundation, with the driver of the card | AV1, HEVC, H.264: Media Foundation and Direct3D 11. AV1 and HEVC take the *Video Extension* of Windows for them |
 | macOS | HEVC, H.264: VideoToolbox | HEVC, H.264, and AV1 on an M3 and later: VideoToolbox |
-| Linux | AV1: NVENC, or VA-API | not yet |
+| Linux | AV1, HEVC, H.264: NVENC, or VA-API | AV1, HEVC, H.264: NVDEC. HEVC, H.264: VA-API |
 
-AV1 is decoded by the card from 960 × 540, by the processor below. A call with a
-desktop app on Linux is therefore all in AV1.
+AV1 is decoded by the card from 960 × 540, by the processor below.
 
 Drivers differ, and some make frames that nobody can read, so none is
 trusted:

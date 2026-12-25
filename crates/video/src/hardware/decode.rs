@@ -115,7 +115,10 @@ fn copy(p: Planes, to: &mut I420) {
 
 /// What cards make: the two colors together, in rows of so many bytes.
 /// Refused if there is not enough for the picture.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
 pub fn from_nv12(
     (y, y_stride): (&[u8], usize),
     (uv, uv_stride): (&[u8], usize),
@@ -204,9 +207,9 @@ impl Player {
         ours.decode(frame, show)
     }
 
-    /// Whether the card failed on this video.
-    pub fn failed(&self) -> bool {
-        self.failed
+    /// Whether the card failed on this video, and nothing else decodes it.
+    pub fn lost(&self, codec: Codec) -> bool {
+        self.failed && codec != Codec::Av1
     }
 
     fn start(&mut self, s: &Sequence, card: Option<&OpenDecoder>) {
@@ -457,12 +460,13 @@ mod tests {
             p.decode(Codec::H264, frame, card, |_| shown += 1)?;
             Ok::<_, String>(shown)
         };
-        assert!(decode(&mut p, &frames[0], None).is_err() && !p.failed());
+        assert!(decode(&mut p, &frames[0], None).is_err() && !p.lost(Codec::H264));
         let card = knows(0);
-        assert!(decode(&mut p, &frames[1], Some(&card)).is_err() && !p.failed());
+        assert!(decode(&mut p, &frames[1], Some(&card)).is_err() && !p.lost(Codec::H264));
         assert_eq!(decode(&mut p, &frames[0], Some(&card)), Ok(1));
         assert_eq!(decode(&mut p, &frames[1], Some(&card)), Ok(1));
-        assert!(decode(&mut p, &[0, 0, 1], Some(&card)).is_err() && p.failed());
+        assert!(decode(&mut p, &[0, 0, 1], Some(&card)).is_err() && p.lost(Codec::H264));
+        assert!(!p.lost(Codec::Av1), "ours decodes it");
         assert!(decode(&mut p, &frames[0], Some(&card)).is_err());
         // AV1 goes on
         let av1 = &video(960, 540, 1, &[])[0];

@@ -21,7 +21,7 @@ use hearth_video::ladder::{Ladder, largest};
 use hearth_video::picture::{I420, Order, Pixels, Scaler, fit, to_bgra};
 use hearth_video::receive::Frame;
 use hearth_video::timing::Timing;
-use hearth_video::{Codec, Codecs, Source};
+use hearth_video::{Codecs, Source};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -447,7 +447,7 @@ fn decode(
             tracing::debug!("{:?}: frame {}: {e}", of.1, f.number);
             broken.store(true, Ordering::Relaxed);
             // nothing else reads these: the others have to know
-            if player.failed() && f.codec != Codec::Av1 {
+            if player.lost(f.codec) {
                 decodes(f.codec).give_up(&e);
             }
         }
@@ -510,6 +510,7 @@ fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hearth_video::Codec;
 
     #[test]
     fn a_late_picture_is_shown_now_and_then() {
@@ -541,6 +542,12 @@ mod tests {
         assert!(take(true));
         queue.recv().unwrap();
         assert!(take(false));
+    }
+
+    #[test]
+    fn av1_is_always_read() {
+        let d = Decoders(Arc::default(), Arc::new(AtomicBool::new(false)));
+        assert!(d.reads() == Codecs::AV1);
     }
 
     #[test]
