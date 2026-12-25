@@ -33,8 +33,9 @@ mod web;
 /// Private functions the fuzz targets call (`fuzz/`).
 #[cfg(fuzzing)]
 pub mod fuzz {
+    pub use crate::admins::Admin;
     pub use crate::content::{
-        Admin, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
+        Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
     };
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;
