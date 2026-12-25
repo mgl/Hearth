@@ -1,84 +1,90 @@
 ---
 title: Hearth
-description: Chat and voice in the style of Discord, written in Rust. End-to-end encrypted everywhere. No account.
+description: Discord, the way it should be. Chat, voice and screen sharing, end-to-end encrypted, with no account, in a native Rust app.
 template: splash
 hero:
-  tagline: Chat and voice in the style of Discord, written in Rust. End-to-end encrypted everywhere. No account.
-  image:
-    file: ../../assets/hearth.svg
+  title: Discord, the way it should be.
+  tagline: Chat, voice and screen sharing for your people. All of it end-to-end encrypted, with no account, in a native app written in Rust.
   actions:
     - text: Quick start
       link: guides/quick-start/
-      icon: right-arrow
-    - text: Why Hearth
-      link: why/
-      variant: secondary
-    - text: View on GitHub
+    - text: GitHub
       link: https://github.com/mgl/hearth
-      icon: external
-      variant: minimal
+      variant: secondary
 ---
 
-import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
-import { Image } from 'astro:assets';
-import dark from '../../assets/screenshot-dark.png';
-import light from '../../assets/screenshot-light.png';
+import { LinkCard, CardGrid } from '@astrojs/starlight/components';
 
-<Image src={dark} alt="Hearth in the dark theme: a group with text channels and a voice room" />
+<dl class="numbers not-content">
+	<div><dt>0</dt><dd>accounts, emails or phone numbers</dd></div>
+	<div><dt>15 ms</dt><dd>for a voice to cross the relay on a clean link (p95)</dd></div>
+	<div><dt>32 kb/s</dt><dd>of uplink is enough for a call to lose nothing</dd></div>
+	<div><dt>100 %</dt><dd>of messages, files and calls encrypted end to end</dd></div>
+</dl>
 
-## Features
+<div class="pillars not-content">
+<section>
 
-<CardGrid stagger>
-	<Card title="Messages and channels" icon="comment">
-		Direct messages and groups with several text channels each.
-	</Card>
-	<Card title="Voice calls" icon="phone">
-		1:1 calls (ring, accept, decline) and persistent group voice rooms,
-		with cameras and screen sharing.
-	</Card>
-	<Card title="No sign-up" icon="seti:lock">
-		Your identity is an Ed25519 key pair generated on your device, shared
-		as a base58 ID.
-	</Card>
-	<Card title="End-to-end encryption" icon="approve-check">
-		PQXDH (post-quantum hybrid) and the Double Ratchet for 1:1, Sender Keys for groups,
-		per-participant media keys for calls. The relay only sees ciphertext.
-	</Card>
-	<Card title="Studio-grade voice" icon="star">
-		Opus 1.6 with DRED and OSCE, AEC3 echo cancelling, DeepFilterNet3 noise
-		suppression, adaptive bitrate from 12 to 48 kb/s.
-	</Card>
-	<Card title="Built for bad networks" icon="rocket">
-		Loss recovery, congestion control that keeps latency low, and a TLS/TCP
-		fallback when UDP is blocked.
-	</Card>
-	<Card title="GPU-rendered interface" icon="laptop">
-		GPUI and gpui-component on Vulkan, Metal, DX12 and WebGPU, with light
-		and dark themes that follow the system.
-	</Card>
-	<Card title="Desktop and browser" icon="seti:html">
-		The browser build runs the same interface, client core and voice
-		pipeline in WebAssembly.
-	</Card>
-</CardGrid>
+## Private
 
-Supported platforms: **Windows 11**, **macOS 27** (Apple Silicon), **current
-Linux on Wayland** (no X11), and **recent Chromium** for the browser build.
+The relay carries ciphertext, and nothing else.
 
-<Image src={light} alt="Hearth in the light theme, with the profile open" />
+- PQXDH and the Double Ratchet, against today's attackers and tomorrow's
+  quantum computers
+- The relay is not told who wrote a message, or who is in a call
+- Protocols modelled and [proved in ProVerif](reference/security/#formal-verification)
 
-## Learn more
+</section>
+<section>
+
+## Fast
+
+One Rust code base, drawn by your graphics card.
+
+- Vulkan, Metal, DirectX 12 and WebGPU: no Electron
+- Neural noise suppression for 8 % of one core
+- Calls that [survive bad networks](reference/testing/#weak-networks): loss,
+  narrow links, blocked UDP
+
+</section>
+<section>
+
+## Yours
+
+Your keys, your server, your rules.
+
+- Your identity is a key pair made on your device
+- The relay is one small program: [host it](guides/deploy/) anywhere
+- Apache-2.0, from the protocol to the interface
+
+</section>
+</div>
+
+## What you get
+
+| | Hearth | Discord |
+|---|---|---|
+| Groups, channels, voice rooms, screen sharing | Yes | Yes |
+| Calls encrypted end to end | Yes | [Yes](https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted) |
+| Messages and files encrypted end to end | **Yes** | No |
+| Starts without an account | **Yes** | No |
+| Runs on your own server | **Yes** | No |
+| Open source app and server | **Yes** | No |
+| Mobile apps, bots, public communities | No | Yes |
+
+## Start here
 
 <CardGrid>
-	<LinkCard title="User guide" href="guides/user-guide/" description="Contacts, groups and channels, files, calls, verification and settings." />
-	<LinkCard title="Deploy a relay" href="guides/deploy/" description="Ports, storage, certificates, limits, monitoring and upgrades." />
-	<LinkCard title="Architecture" href="reference/architecture/" description="How the clients, the relay and the crates fit together." />
-	<LinkCard title="Security model" href="reference/security/" description="Protocol, threat model and known limits." />
-	<LinkCard title="Voice" href="reference/voice/" description="Echo and noise, codec, jitter buffer and resilience." />
-	<LinkCard title="Video" href="reference/video/" description="Cameras and screens: codec, sizes, losses and capture." />
-	<LinkCard title="Testing" href="reference/testing/" description="Every suite, the benchmarks, fuzzing and mutation testing." />
+	<LinkCard title="Quick start" href="guides/quick-start/" description="Your own relay and a first call, in five minutes." />
+	<LinkCard title="User guide" href="guides/user-guide/" description="Contacts, groups, files, calls and settings." />
+	<LinkCard title="Deploy a relay" href="guides/deploy/" description="For your friends or your team, on one machine or several." />
+	<LinkCard title="Security model" href="reference/security/" description="What is encrypted, how, and what the relay still sees." />
 </CardGrid>
 
-Hearth is young. Read the [known limits](reference/security/#known-limits)
-before relying on it: the relay sees metadata (which connection writes to
-whom, while it runs), and the cryptography has not been independently audited.
+:::caution[Hearth is young]
+Its cryptography has not been independently audited, and the relay sees some
+metadata, such as who receives messages and when. Read the
+[known limits](reference/security/#known-limits) before you rely on it.
+:::
+
+<p class="legal">Hearth is an independent project, not affiliated with Discord Inc.</p>

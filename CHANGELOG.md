@@ -19,6 +19,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   not read, but for the certificate and the files.
 - Relay: stress tests (`stress`) that start relays and measure what they take,
   in small on every change, and a guide to size a relay.
+- A new logo: a flame that is a speech bubble, with a keyhole. The app shows it
+  too. `scripts/demo.sh` starts a relay, a few friends and the app in one
+  command, to try Hearth alone.
 - Security: in a group call, a participant can no longer make voice or video
   that the others take as someone else's. Each packet now proves to each of
   the others who sent it, with 4 bytes per other participant; nothing changes

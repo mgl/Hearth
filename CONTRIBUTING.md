@@ -5,21 +5,10 @@ pass, and how releases are made.
 
 ## Setup
 
-- **Rust**: [rustup](https://rustup.rs). The toolchain is pinned in
-  `rust-toolchain.toml` and installs itself on the first `cargo` command.
-- **Linux**: the Wayland, xkbcommon, ALSA/PipeWire, fontconfig and Vulkan
-  development packages. On Ubuntu:
-
-  ```bash
-  sudo apt install build-essential cmake nasm pkg-config clang llvm lld libclang-dev \
-    libwayland-dev libxkbcommon-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
-    libasound2-dev libpipewire-0.3-dev
-  ```
-
-- **Windows**: Visual Studio Build Tools with the C++ workload.
-- **macOS**: Xcode command line tools.
-- **Browser build**: the `wasm32-unknown-unknown` target, `wasm-bindgen-cli`,
-  `clang` and `llvm-ar` (see [docs/web.md](https://mgl.github.io/hearth/reference/web/#building)).
+- **Rust and libraries**: see
+  [Requirements](https://mgl.github.io/hearth/guides/build/#requirements), and
+  [Browser client](https://mgl.github.io/hearth/guides/build/#browser-client)
+  for the browser build.
 - **Browser tests**: Node.js 26 and pnpm. Run `pnpm install`, then
   `pnpm exec playwright install --with-deps chromium`.
 - **Git hooks**: [prek](https://prek.j178.dev) (`uv tool install prek`,
@@ -67,18 +56,18 @@ Also run what matches your change:
   explain the diff in the pull request. A change to the wire format needs a
   new `PROTOCOL_VERSION`.
 - **Voice, DSP or networking**: run the benchmarks and `perf-report`. See
-  [docs/testing.md](https://mgl.github.io/hearth/reference/testing/#performance).
+  [Testing](https://mgl.github.io/hearth/reference/testing/#performance).
 - **New logic**: run `cargo mutants --in-diff <(git diff main)`. No mutant of
   the new code should survive.
 - **Anything that reads bytes from the network or from a peer**: run
   `scripts/fuzz.sh`, and add a target for a new parser.
 - **Browser**: run `scripts/build-web.sh --dev && scripts/web-e2e.sh`.
 - **Documentation**: run `pnpm install && pnpm build` in `docs/` (see
-  [Build from source](https://mgl.github.io/hearth/guides/build/#this-documentation)).
+  [This documentation](https://mgl.github.io/hearth/guides/build/#this-documentation)).
 - **Deployment**: run `helm lint deploy/helm/hearth` and
   `scripts/image-smoke.sh`.
 
-[docs/testing.md](https://mgl.github.io/hearth/reference/testing/) describes every suite.
+[Testing](https://mgl.github.io/hearth/reference/testing/) describes every suite.
 
 ## Guidelines
 

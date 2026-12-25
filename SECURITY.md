@@ -42,5 +42,5 @@ Only the latest release receives security fixes.
 
 ## Design
 
-[docs/security.md](https://mgl.github.io/hearth/reference/security/) describes the protocol, the threat model
+[Security model](https://mgl.github.io/hearth/reference/security/) describes the protocol, the threat model
 and the known limits. The code has not been audited by a third party yet.
