@@ -1245,6 +1245,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_use_of_a_record_is_noted_once_a_day() {
+        let mut s = share();
+        let (slot, mut r) = record(1, 1, 1);
+        let mut noted = |at| {
+            r.last_used = at;
+            s.put_record(&slot, &r).unwrap();
+            s.read_record(&slot).unwrap().unwrap().last_used
+        };
+        assert_eq!(noted(5), 5);
+        assert_eq!(noted(DAY), 5);
+        assert_eq!(noted(DAY + 5), DAY + 5);
+    }
+
+    #[test]
     fn a_record_nobody_uses_expires() {
         let mut s = share();
         let mut again = |n: u8, at| {
