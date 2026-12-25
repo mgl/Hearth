@@ -3,7 +3,7 @@
 
 use hearth_video::codec::{self, Config};
 use hearth_video::codecs::{Load, Means, choose};
-use hearth_video::hardware::{self, Open, encodes, worth_it};
+use hearth_video::hardware::{self, Open, encodes};
 use hearth_video::picture::I420;
 use hearth_video::{Codec, Codecs};
 
@@ -93,11 +93,7 @@ impl Encoding {
         terms: Terms,
         key: bool,
     ) -> Result<Encoded, String> {
-        let load = match (self.slow, worth_it(&c)) {
-            (true, _) => Load::TooMuch,
-            (false, true) => Load::Heavy,
-            (false, false) => Load::Light,
-        };
+        let load = Load::of((c.width, c.height), c.fps, self.slow);
         // it is tried once there is something for it only
         let wanted = terms.card && (load != Load::Light || !terms.read.has(Codec::Av1));
         let works = |c: &Codec| wanted && terms.read.has(*c) && (self.card)(*c).is_some();

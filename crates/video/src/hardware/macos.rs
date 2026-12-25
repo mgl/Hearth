@@ -1,15 +1,23 @@
-//! VideoToolbox decodes AV1 on Macs with an M3 and later. No Mac encodes it.
+//! VideoToolbox. Every Mac encodes and decodes H.264 and HEVC; those with an
+//! M3 and later decode AV1, and none encodes it.
+
+mod encode;
+
+pub use encode::encoders;
 
 use super::decode::from_nv12;
-use super::{DecodeWith, Open, OpenDecoder, Sequence};
+use super::{DecodeWith, OpenDecoder, Sequence, nal};
+use crate::Codec;
 use crate::picture::I420;
 use objc2_core_foundation::{
     CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, Type,
 };
 use objc2_core_media::{
     CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMTime, CMVideoFormatDescriptionCreate,
-    kCMBlockBufferAssureMemoryNowFlag,
+    CMVideoFormatDescriptionCreateFromH264ParameterSets,
+    CMVideoFormatDescriptionCreateFromHEVCParameterSets, kCMBlockBufferAssureMemoryNowFlag,
     kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, kCMVideoCodecType_AV1,
+    kCMVideoCodecType_H264, kCMVideoCodecType_HEVC,
 };
 use objc2_core_video::{
     CVImageBuffer, CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane,
@@ -28,13 +36,18 @@ use std::ffi::c_void;
 use std::ptr::{NonNull, null, null_mut};
 use std::sync::Arc;
 
-pub fn encoders() -> Vec<(String, Open)> {
-    Vec::new()
+/// Video of this codec, as the system calls it.
+fn codec_type(codec: Codec) -> u32 {
+    match codec {
+        Codec::Av1 => kCMVideoCodecType_AV1,
+        Codec::Hevc => kCMVideoCodecType_HEVC,
+        Codec::H264 => kCMVideoCodecType_H264,
+    }
 }
 
-pub fn decoders() -> Vec<(String, OpenDecoder)> {
+pub fn decoders(codec: Codec) -> Vec<(String, OpenDecoder)> {
     // SAFETY: a plain call.
-    if !unsafe { VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) } {
+    if !unsafe { VTIsHardwareDecodeSupported(codec_type(codec)) } {
         return Vec::new();
     }
     let open = |s: &Sequence| Ok(Box::new(Session::open(s)?) as Box<dyn DecodeWith>);
@@ -44,6 +57,7 @@ pub fn decoders() -> Vec<(String, OpenDecoder)> {
 struct Session {
     session: CFRetained<VTDecompressionSession>,
     format: CFRetained<CMFormatDescription>,
+    codec: Codec,
     /// `kCVPixelFormatType_…` of the pictures.
     pixels: u32,
     size: (u32, u32),
@@ -85,22 +99,74 @@ fn description(s: &Sequence) -> Vec<u8> {
     [&needs[..], &s.header].concat()
 }
 
-impl Session {
-    fn open(s: &Sequence) -> Result<Self, String> {
-        let (width, height) = (s.width as i32, s.height as i32);
+/// The video, for a decoder.
+fn format(s: &Sequence) -> Result<CFRetained<CMFormatDescription>, String> {
+    let mut format: *const CMFormatDescription = null();
+    let to = NonNull::from(&mut format);
+    if s.codec == Codec::Av1 {
         let atom = CFDictionary::<CFString, CFType>::from_slices(
             &[&CFString::from_static_str("av1C")],
             &[&CFData::from_bytes(&description(s))],
         );
+        // SAFETY: a constant of the system.
+        let atoms = unsafe { kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms };
+        let more = CFDictionary::<CFString, CFType>::from_slices(&[atoms], &[&atom]);
+        let (width, height) = (s.width as i32, s.height as i32);
+        // SAFETY: valid pointers.
+        return unsafe {
+            let status = CMVideoFormatDescriptionCreate(
+                None,
+                kCMVideoCodecType_AV1,
+                width,
+                height,
+                Some(more.as_opaque()),
+                to,
+            );
+            made("format", status, format.cast_mut())
+        };
+    }
+    let sets: Vec<&[u8]> = nal::units(&s.header).collect();
+    let mut at: Vec<NonNull<u8>> = sets.iter().map(|s| NonNull::from(*s).cast()).collect();
+    let mut sizes: Vec<usize> = sets.iter().map(|s| s.len()).collect();
+    if sets.is_empty() {
+        return Err("no parameters".into());
+    }
+    let (at, sizes) = (NonNull::from(&mut at[0]), NonNull::from(&mut sizes[0]));
+    // SAFETY: as many pointers and sizes as it says, of bytes that are held;
+    // lengths of 4 bytes, as `nal::with_lengths` writes them.
+    unsafe {
+        let status = match s.codec {
+            Codec::Hevc => CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                None,
+                sets.len(),
+                at,
+                sizes,
+                4,
+                None,
+                to,
+            ),
+            _ => CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                None,
+                sets.len(),
+                at,
+                sizes,
+                4,
+                to,
+            ),
+        };
+        made("format", status, format.cast_mut())
+    }
+}
+
+impl Session {
+    fn open(s: &Sequence) -> Result<Self, String> {
         // SAFETY: the keys are constants of the system.
-        let (atoms, required, pixels_key) = unsafe {
+        let (required, pixels_key) = unsafe {
             (
-                kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms,
                 kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder,
                 kCVPixelBufferPixelFormatTypeKey,
             )
         };
-        let more = CFDictionary::<CFString, CFType>::from_slices(&[atoms], &[&atom]);
         let pixels = match s.colors.full {
             true => kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
             false => kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
@@ -114,19 +180,10 @@ impl Session {
             decompressionOutputCallback: Some(take),
             decompressionOutputRefCon: (&raw mut *made_in).cast(),
         };
+        let format = format(s)?;
         // SAFETY: valid pointers; the session keeps the address of `made_in`,
         // which stays until it is over.
-        let (format, session) = unsafe {
-            let mut format: *const CMFormatDescription = null();
-            let status = CMVideoFormatDescriptionCreate(
-                None,
-                kCMVideoCodecType_AV1,
-                width,
-                height,
-                Some(more.as_opaque()),
-                NonNull::from(&mut format),
-            );
-            let format = made("format", status, format.cast_mut())?;
+        let session = unsafe {
             let mut session = null_mut();
             let status = VTDecompressionSession::create(
                 None,
@@ -136,11 +193,12 @@ impl Session {
                 &to,
                 NonNull::from(&mut session),
             );
-            (format, made("decoder", status, session)?)
+            made("decoder", status, session)?
         };
         Ok(Self {
             session,
             format,
+            codec: s.codec,
             pixels,
             size: (s.width, s.height),
             made: made_in,
@@ -237,9 +295,11 @@ unsafe extern "C-unwind" fn take(
 
 impl DecodeWith for Session {
     fn decode(&mut self, frame: &[u8], to: &mut I420) -> Result<(), String> {
-        // files have no temporal delimiters: they say that a frame starts
-        let frame = frame.strip_prefix(&[0x12, 0]).unwrap_or(frame);
-        let sample = self.sample(frame)?;
+        let sample = match self.codec {
+            // files have no temporal delimiters: they say that a frame starts
+            Codec::Av1 => self.sample(frame.strip_prefix(&[0x12, 0]).unwrap_or(frame)),
+            other => self.sample(&nal::with_lengths(other, frame)),
+        }?;
         // SAFETY: without flags, it calls back before it returns.
         let status = unsafe {
             (self.session).decode_frame(&sample, VTDecodeFrameFlags(0), null_mut(), null_mut())

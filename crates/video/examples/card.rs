@@ -1,10 +1,10 @@
 //! What this machine's graphics card does with videos, and how fast:
 //! `cargo run --release -p hearth-video --features hardware --example card`.
 
-use hearth_video::Source;
 use hearth_video::codec::{self, Config, Decoder};
 use hearth_video::hardware::{Open, OpenDecoder, check, check_decoder, decoders, encoders, start};
 use hearth_video::picture::I420;
+use hearth_video::{Codec, Source};
 use std::time::{Duration, Instant};
 
 const FRAMES: u32 = 60;
@@ -15,27 +15,36 @@ const TIMES: u32 = 10;
 const SIZES: [(u32, u32, u32); 3] = [(1280, 720, 30), (1920, 1080, 15), (2560, 1440, 24)];
 
 fn main() {
-    let encoders = encoders();
+    Codec::ALL.into_iter().for_each(tell);
+}
+
+fn tell(codec: Codec) {
+    println!("{codec}");
+    let encoders = encoders(codec);
     if encoders.is_empty() {
-        println!("no card encodes AV1 here");
+        println!("no card encodes it here");
     }
-    for (name, open) in encoders {
-        match check(&*open) {
+    for (name, open) in &encoders {
+        match check(codec, &**open) {
             Ok(()) => println!("{name}: encodes, and its frames are right"),
             Err(e) => println!("{name}: not used to encode: {e}"),
         }
-        measure(|c| encode(&open, c));
+        measure(|c| encode(open, c));
     }
-    let decoders = decoders();
+    let decoders = decoders(codec);
     if decoders.is_empty() {
-        println!("no card decodes AV1 here");
+        println!("no card decodes it here");
     }
     for (name, open) in decoders {
-        match check_decoder(&open) {
+        match check_decoder(codec, &open) {
             Ok(()) => println!("{name}: decodes, and its pictures are right"),
             Err(e) => println!("{name}: not used to decode: {e}"),
         }
-        measure(|c| decode(&open, c));
+        match (codec, encoders.first()) {
+            (Codec::Av1, _) => measure(|c| decode(&open, c)),
+            (_, Some((_, from))) => measure(|c| decode_others(codec, &open, from, c)),
+            _ => println!("  nothing here makes a video to decode"),
+        }
     }
 }
 
@@ -160,6 +169,23 @@ fn encode(open: &Open, c: Config) -> Result<Times, String> {
     Ok(times)
 }
 
+/// Those that only cards make.
+fn decode_others(
+    codec: Codec,
+    open: &OpenDecoder,
+    from: &Open,
+    c: Config,
+) -> Result<Times, String> {
+    let mut encoder = from(c)?;
+    let frames = (0..FRAMES).map(|n| encoder.encode(&picture(&c, n), false).map(|(f, _)| f));
+    let frames = frames.collect::<Result<Vec<_>, _>>()?;
+    let mut card = open(&start(codec, &frames[0]).ok_or("no key frame")?)?;
+    let (mut times, mut made) = (Times::default(), I420::default());
+    let mut video = (0..TIMES).flat_map(|_| &frames);
+    times.all(|t| video.try_for_each(|f| t.time(|| card.decode(f, &mut made))))?;
+    Ok(times)
+}
+
 fn decode(open: &OpenDecoder, c: Config) -> Result<Times, String> {
     let mut encoder = codec::Encoder::new(c)?;
     let mut frames = Vec::new();
@@ -172,7 +198,7 @@ fn decode(open: &OpenDecoder, c: Config) -> Result<Times, String> {
     let mut before = Times::default();
     before.all(|t| video().try_for_each(|f| t.time(|| ours.decode(f, |_| ()))))?;
     println!("  on the processor: {}", before.said());
-    let mut card = open(&start(&frames[0]).ok_or("no key frame")?)?;
+    let mut card = open(&start(Codec::Av1, &frames[0]).ok_or("no key frame")?)?;
     let (mut times, mut made) = (Times::default(), I420::default());
     times.all(|t| video().try_for_each(|f| t.time(|| card.decode(f, &mut made))))?;
     Ok(times)

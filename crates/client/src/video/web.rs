@@ -7,11 +7,11 @@ use crate::api::Event;
 use crate::engine::Internal;
 use crate::media::MediaShared;
 use crate::rt::{self, Instant};
-use crate::web::{Slot, get, kind, msg, post_ui};
+use crate::web::{Slot, get, kind, msg, post_ui, webcodecs};
 use hearth_proto::IdentityKey;
-use hearth_video::Source;
 use hearth_video::ladder::Ladder;
 use hearth_video::receive::Frame;
+use hearth_video::{Codec, Codecs, Source};
 use js_sys::{Array, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -27,6 +27,8 @@ const GO_EVERY: Duration = Duration::from_millis(30);
 
 thread_local! {
     static WORKER: VideoWorker = VideoWorker::default();
+    /// What the browser decodes: AV1 until it answered.
+    static READS: Cell<Codecs> = const { Cell::new(Codecs::AV1) };
 }
 
 /// The video worker, which the page starts when a first video needs it.
@@ -60,6 +62,8 @@ struct Core {
     /// pictures come.
     runs: [Cell<Option<(u32, bool)>>; 2],
     ladders: [RefCell<Option<Ladder>>; 2],
+    /// The browser was too slow for a format of each.
+    slow: [Cell<bool>; 2],
     next: Cell<u32>,
     pacing: Cell<bool>,
     started: Instant,
@@ -75,6 +79,10 @@ pub(crate) fn name(s: Source) -> &'static str {
 pub(crate) fn source(m: &JsValue) -> Option<Source> {
     let n = get(m, "source").as_string()?;
     Source::ALL.into_iter().find(|s| name(*s) == n)
+}
+
+pub(crate) fn codec(m: &JsValue) -> Option<Codec> {
+    Codec::ALL.get(number(m, "codec") as usize).copied()
 }
 
 pub(crate) fn number(m: &JsValue, k: &str) -> u32 {
@@ -118,6 +126,7 @@ impl Core {
         }
         self.runs[s as usize].set(Some((run, true)));
         self.ladders[s as usize].take();
+        self.slow[s as usize].set(false);
         self.media.video.show(s, true);
         if !self.pacing.replace(true) {
             let this = self.clone();
@@ -150,6 +159,8 @@ impl Core {
                     ("height", f.height.into()),
                     ("fps", f.fps.into()),
                     ("key", video.take_key_wanted(s).into()),
+                    ("read", video.read_by_all().bits().into()),
+                    ("slow", self.slow[s as usize].get().into()),
                 ]);
             }
             WORKER.with(|w| w.post(msg("go", &fields), Array::new()));
@@ -159,7 +170,10 @@ impl Core {
     fn timed(&self, s: Source, late: bool) {
         if let Some(l) = &mut *self.ladders[s as usize].borrow_mut() {
             let interval = Duration::from_secs(1) / l.format().fps;
-            l.encoded(if late { interval } else { Duration::ZERO });
+            let smaller = l.encoded(if late { interval } else { Duration::ZERO });
+            if smaller {
+                self.slow[s as usize].set(true);
+            }
         }
     }
 
@@ -169,11 +183,16 @@ impl Core {
                 let data = Uint8Array::new(&get(m, "data")).to_vec();
                 let key = get(m, "key").as_bool().unwrap_or(false);
                 let time = self.started.elapsed().as_millis() as u32;
-                self.media.video.send(s, key, time, data.into());
+                let codec = codec(m).unwrap_or(Codec::Av1);
+                self.media.video.send(s, (codec, key), time, data.into());
                 self.timed(s, false);
             }
             ("late", Some(s)) => self.timed(s, true),
             ("broken", Some(s)) => {
+                // the others have to send something else
+                if let Some(c) = codec(m).filter(|c| *c != Codec::Av1) {
+                    READS.with(|r| r.set(r.get().without(c)));
+                }
                 if let Some(who) = get(m, "who").as_string().and_then(|w| unhex(&w)) {
                     self.media.video.start_over(who, s);
                 }
@@ -227,6 +246,7 @@ impl Devices {
             internal,
             runs: Default::default(),
             ladders: Default::default(),
+            slow: Default::default(),
             next: Cell::new(0),
             pacing: Cell::new(false),
             started: Instant::now(),
@@ -234,6 +254,11 @@ impl Devices {
         // the first one is the engine's
         WORKER.with(|w| {
             w.core.borrow_mut().get_or_insert_with(|| core.clone());
+        });
+        rt::spawn(async {
+            let reads = webcodecs::reads().await;
+            tracing::debug!("video: the browser decodes {reads:?}");
+            READS.with(|r| r.set(reads));
         });
         Self { core }
     }
@@ -288,6 +313,10 @@ impl DecoderFactory for Decoders {
             source,
         })
     }
+
+    fn reads(&self) -> Codecs {
+        READS.with(Cell::get)
+    }
 }
 
 struct Decoding {
@@ -309,6 +338,7 @@ impl Decode for Decoding {
         let buffer = data.buffer();
         let fields = vec![
             ("key", f.key.into()),
+            ("codec", (f.codec as u8).into()),
             ("time", f.time_ms.into()),
             ("data", data.into()),
         ];

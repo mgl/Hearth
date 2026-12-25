@@ -8,7 +8,7 @@ use super::bits::{Reader, Sequence};
 use crate::Codec;
 use crate::picture::Colors;
 
-const START: [u8; 4] = [0, 0, 0, 1];
+pub const START: [u8; 4] = [0, 0, 0, 1];
 
 /// The frames of an encoder, in order.
 pub struct Stream {
@@ -91,7 +91,7 @@ fn after_start(data: &[u8]) -> Option<&[u8]> {
 }
 
 /// `None` without a picture.
-fn is_key(codec: Codec, data: &[u8]) -> Option<bool> {
+pub fn is_key(codec: Codec, data: &[u8]) -> Option<bool> {
     units(data).find_map(|u| match kind(codec, u) {
         Kind::Slice { key } => Some(key),
         _ => None,

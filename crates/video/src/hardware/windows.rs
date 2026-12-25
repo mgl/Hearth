@@ -7,6 +7,7 @@ mod decode;
 pub use decode::decoders;
 
 use super::{Backend, Encoder, Open};
+use crate::Codec;
 use crate::codec::Config;
 use crate::picture::I420;
 use ::windows::Win32::Media::MediaFoundation::*;
@@ -79,11 +80,20 @@ fn list(
     }
 }
 
-/// The transforms of the graphics cards that make AV1, the best first.
-fn transforms() -> Result<Vec<IMFActivate>, String> {
+/// Video of this codec, as Media Foundation calls it.
+fn subtype(codec: Codec) -> GUID {
+    match codec {
+        Codec::Av1 => MFVideoFormat_AV1,
+        Codec::Hevc => MFVideoFormat_HEVC,
+        Codec::H264 => MFVideoFormat_H264,
+    }
+}
+
+/// The transforms of the graphics cards that make this codec, the best first.
+fn transforms(codec: Codec) -> Result<Vec<IMFActivate>, String> {
     let output = MFT_REGISTER_TYPE_INFO {
         guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_AV1,
+        guidSubtype: subtype(codec),
     };
     let flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
     list(MFT_CATEGORY_VIDEO_ENCODER, flags, None, Some(&output))
@@ -109,8 +119,9 @@ fn name(a: &IMFActivate) -> String {
     }
 }
 
-pub fn encoders() -> Vec<(String, Open)> {
-    let names = Started::new().and_then(|_started| Ok(transforms()?.iter().map(name).collect()));
+pub fn encoders(codec: Codec) -> Vec<(String, Open)> {
+    let names =
+        Started::new().and_then(|_started| Ok(transforms(codec)?.iter().map(name).collect()));
     let names: Vec<String> = names.unwrap_or_else(|e| {
         tracing::info!("video: no graphics card: {e}");
         Vec::new()
@@ -118,7 +129,10 @@ pub fn encoders() -> Vec<(String, Open)> {
     (names.into_iter())
         .map(|wanted| {
             let which = wanted.clone();
-            let open = move |c: Config| Ok(Encoder::new(Transform::open(&which, c)?, c));
+            let open = move |c: Config| {
+                let transform = Transform::open(&which, codec, c)?;
+                Ok(Encoder::new(transform, codec, c))
+            };
             (wanted, Arc::new(open) as Open)
         })
         .collect()
@@ -128,6 +142,7 @@ struct Transform {
     transform: IMFTransform,
     events: IMFMediaEventGenerator,
     settings: ICodecAPI,
+    codec: Codec,
     config: Config,
     /// Pictures it asked for and did not get yet.
     wanted: u32,
@@ -140,9 +155,9 @@ struct Transform {
 }
 
 impl Transform {
-    fn open(wanted: &str, config: Config) -> Result<Self, String> {
+    fn open(wanted: &str, codec: Codec, config: Config) -> Result<Self, String> {
         let started = Started::new()?;
-        let found = transforms()?.into_iter().find(|a| name(a) == wanted);
+        let found = transforms(codec)?.into_iter().find(|a| name(a) == wanted);
         let found = found.ok_or("the encoder is gone")?;
         // SAFETY: plain calls, on objects that are held.
         let (transform, events, settings) = unsafe {
@@ -157,6 +172,7 @@ impl Transform {
             transform,
             events,
             settings,
+            codec,
             config,
             wanted: 0,
             given: 0,
@@ -184,6 +200,7 @@ impl Transform {
         for (what, value) in [
             (&CODECAPI_AVEncMPVGOPSize, u32::MAX),
             (&CODECAPI_AVEncCommonBufferSize, c.bps / 16),
+            (&CODECAPI_AVEncMPVDefaultBPictureCount, 0),
         ] {
             if let Err(e) = self.set(what, value.into()) {
                 tracing::debug!("video: the encoder refuses {what:?}: {e}");
@@ -192,9 +209,13 @@ impl Transform {
         // the frames' type first: the pictures' depends on it
         // SAFETY: plain calls, on objects that are held.
         unsafe {
-            let frames = self.video(&MFVideoFormat_AV1)?;
+            let frames = self.video(&subtype(self.codec))?;
             (frames.SetUINT32(&MF_MT_AVG_BITRATE, c.bps)).map_err(why("rate"))?;
-            let profile = eAVEncAV1VProfile_Main_420_8.0 as u32;
+            let profile = match self.codec {
+                Codec::Av1 => eAVEncAV1VProfile_Main_420_8.0,
+                Codec::Hevc => eAVEncH265VProfile_Main_420_8.0,
+                Codec::H264 => eAVEncH264VProfile_High.0,
+            } as u32;
             (frames.SetUINT32(&MF_MT_VIDEO_PROFILE, profile)).map_err(why("profile"))?;
             (self.transform.SetOutputType(0, &frames, 0)).map_err(why("frames"))?;
             let pictures = self.video(&MFVideoFormat_NV12)?;

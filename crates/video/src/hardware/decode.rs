@@ -31,7 +31,7 @@ const HEVC: &[u8] = include_bytes!("scene.h265");
 const H264: &[u8] = include_bytes!("scene.h264");
 
 /// What a key frame says of its video, if a decoder can start from it.
-fn start(codec: Codec, frame: &[u8]) -> Option<Sequence> {
+pub fn start(codec: Codec, frame: &[u8]) -> Option<Sequence> {
     match codec {
         Codec::Av1 => obu::start(frame),
         other => nal::start(other, frame),

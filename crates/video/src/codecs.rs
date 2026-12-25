@@ -41,6 +41,10 @@ impl Codecs {
         Self(self.0 & other.0)
     }
 
+    pub fn without(self, c: Codec) -> Self {
+        Self(self.0 & !(1 << c as u8))
+    }
+
     pub fn is_empty(self) -> bool {
         Codec::ALL.iter().all(|c| !self.has(*c))
     }
@@ -77,6 +81,22 @@ pub enum Load {
     Heavy,
     /// The processor cannot follow.
     TooMuch,
+}
+
+/// Pixels per second from which the card is worth it: 720p at 30 pictures per
+/// second, 1080p at 15. Below, the processor has little to do, and libaom
+/// makes text sharper than the cards do.
+const WORTH_IT: u32 = 20_000_000;
+
+impl Load {
+    /// `too_slow`: the processor was, for a video like this one.
+    pub fn of((width, height): (u32, u32), fps: u32, too_slow: bool) -> Self {
+        match (too_slow, width * height * fps >= WORTH_IT) {
+            (true, _) => Self::TooMuch,
+            (false, true) => Self::Heavy,
+            (false, false) => Self::Light,
+        }
+    }
 }
 
 /// The codec for a video, and whether the card encodes it, given the codecs
@@ -116,10 +136,27 @@ mod tests {
         assert_eq!(Codec::ALL.map(|c| s.has(c)), [true, false, true]);
         assert_eq!(set(&[Av1]), Codecs::AV1);
         assert_eq!(s.and(set(&[Hevc, H264])), set(&[H264]));
+        assert_eq!(s.without(H264), Codecs::AV1);
+        assert_eq!(s.without(Hevc), s);
         assert!(s.and(set(&[Hevc])).is_empty() && !s.is_empty());
         assert!(Codecs::from_bits(8).is_empty(), "a codec to come");
         assert_eq!(Codecs::from_bits(s.bits()), s);
         assert_eq!(Codec::ALL.map(|c| c.to_string()), ["AV1", "HEVC", "H.264"]);
+    }
+
+    #[test]
+    fn small_videos_are_light() {
+        use Load::*;
+        for (size, fps, load) in [
+            ((1280, 720), 30, Heavy),
+            ((1920, 1080), 15, Heavy),
+            ((1000, 1000), 20, Heavy),
+            ((960, 540), 30, Light),
+            ((1920, 1080), 8, Light),
+        ] {
+            assert_eq!(Load::of(size, fps, false), load);
+            assert_eq!(Load::of(size, fps, true), TooMuch);
+        }
     }
 
     #[test]

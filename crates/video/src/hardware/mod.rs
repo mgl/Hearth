@@ -33,17 +33,12 @@ mod nal;
 mod obu;
 
 pub use bits::Sequence;
-pub use decode::{DecodeWith, OpenDecoder, Player, check_decoder, decoders};
+pub use decode::{DecodeWith, OpenDecoder, Player, check_decoder, decoders, start};
 
 use crate::codec::Config;
 use crate::picture::{I420, Planes};
 use crate::{Codec, Codecs, Source};
 use std::sync::{Arc, Mutex, MutexGuard};
-
-/// Pixels per second from which the card is worth it: 720p at 30 pictures per
-/// second, 1080p at 15. Below, the processor has little to do, and libaom
-/// makes text sharper than the cards do.
-const WORTH_IT: u32 = 20_000_000;
 
 /// One way to encode with a card.
 pub trait Backend {
@@ -246,11 +241,6 @@ impl Card<Open> {
         let open = self.opener().ok_or("the graphics card is not used")?;
         open(c)
     }
-}
-
-/// Whether the card is better than the processor for this video.
-pub fn worth_it(c: &Config) -> bool {
-    c.width * c.height * c.fps >= WORTH_IT
 }
 
 pub const CHECKED: Config = Config {
@@ -576,20 +566,6 @@ mod tests {
             e.set_rate(bps).unwrap();
         }
         assert_eq!(*set.lock().unwrap(), [1050, 990, 500]);
-    }
-
-    #[test]
-    fn small_videos_stay_on_the_processor() {
-        let video = |width, height, fps| {
-            worth_it(&Config {
-                width,
-                height,
-                fps,
-                ..CHECKED
-            })
-        };
-        assert!(video(1280, 720, 30) && video(1920, 1080, 15) && video(1000, 1000, 20));
-        assert!(!video(960, 540, 30) && !video(1920, 1080, 8));
     }
 
     #[test]

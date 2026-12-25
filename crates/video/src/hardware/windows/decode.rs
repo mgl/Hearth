@@ -1,27 +1,30 @@
-//! Decoding: Microsoft's transform for AV1 (the AV1 Video Extension, which
-//! Windows 11 comes with), which has the card do the work through Direct3D.
-//! It would otherwise do it on the processor, in C: it is used only with a
-//! card that decodes AV1.
+//! Decoding: Microsoft's transforms, which have the card do the work through
+//! Direct3D. H.264's is part of Windows, AV1's and HEVC's are extensions that
+//! most installations have. They would otherwise do it on the processor, in C:
+//! they are used only with a card that decodes the codec.
 
 use super::super::decode::from_nv12;
 use super::super::{DecodeWith, OpenDecoder, Sequence};
-use super::{Started, name, sample, two, why};
+use super::{Started, name, sample, subtype, two, why};
+use crate::Codec;
 use crate::picture::I420;
 use ::windows::Win32::Foundation::HMODULE;
 use ::windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use ::windows::Win32::Graphics::Direct3D11::*;
 use ::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12;
 use ::windows::Win32::Media::MediaFoundation::*;
-use ::windows::core::Interface;
+use ::windows::core::{GUID, Interface};
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 /// Any rate does: the transform only wants times that grow.
 const EVERY: i64 = super::SECOND / 30;
 
-pub fn decoders() -> Vec<(String, OpenDecoder)> {
-    let open =
-        |s: &Sequence| Ok(Box::new(Transform::open(s.width, s.height)?) as Box<dyn DecodeWith>);
+pub fn decoders(_: Codec) -> Vec<(String, OpenDecoder)> {
+    let open = |s: &Sequence| {
+        let transform = Transform::open(s.codec, s.width, s.height)?;
+        Ok(Box::new(transform) as Box<dyn DecodeWith>)
+    };
     vec![("Direct3D 11".into(), Arc::new(open) as OpenDecoder)]
 }
 
@@ -38,8 +41,17 @@ struct Transform {
     _started: Started,
 }
 
-/// The card, if it decodes AV1.
-fn device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
+/// What a card says it can do.
+fn profile(codec: Codec) -> GUID {
+    match codec {
+        Codec::Av1 => D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0,
+        Codec::Hevc => D3D11_DECODER_PROFILE_HEVC_VLD_MAIN,
+        Codec::H264 => D3D11_DECODER_PROFILE_H264_VLD_NOFGT,
+    }
+}
+
+/// The card, if it decodes this codec.
+fn device(codec: Codec) -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
     let (mut device, mut context) = (None, None);
     // SAFETY: plain calls, on objects that are held.
     unsafe {
@@ -57,10 +69,9 @@ fn device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
         .map_err(why("Direct3D"))?;
         let device: ID3D11Device = device.ok_or("no Direct3D device")?;
         let video: ID3D11VideoDevice = device.cast().map_err(why("video"))?;
-        let profile = D3D11_DECODER_PROFILE_AV1_VLD_PROFILE0;
-        let can = video.CheckVideoDecoderFormat(&profile, DXGI_FORMAT_NV12);
+        let can = video.CheckVideoDecoderFormat(&profile(codec), DXGI_FORMAT_NV12);
         if !can.map_err(why("profiles"))?.as_bool() {
-            return Err("this card does not decode AV1".into());
+            return Err("the card does not decode it".into());
         }
         // the transform uses it from threads of its own
         let shared: ID3D11Multithread = device.cast().map_err(why("threads"))?;
@@ -70,16 +81,16 @@ fn device() -> Result<(ID3D11Device, ID3D11DeviceContext), String> {
 }
 
 impl Transform {
-    fn open(width: u32, height: u32) -> Result<Self, String> {
+    fn open(codec: Codec, width: u32, height: u32) -> Result<Self, String> {
         let started = Started::new()?;
-        let (device, context) = device()?;
+        let (device, context) = device(codec)?;
         let input = MFT_REGISTER_TYPE_INFO {
             guidMajorType: MFMediaType_Video,
-            guidSubtype: MFVideoFormat_AV1,
+            guidSubtype: subtype(codec),
         };
         let flags = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER;
         let found = super::list(MFT_CATEGORY_VIDEO_DECODER, flags, Some(&input), None)?;
-        let found = found.first().ok_or("Windows has no AV1 Video Extension")?;
+        let found = found.first().ok_or("Windows has no extension for it")?;
         tracing::debug!("video: {} decodes", name(found));
         // SAFETY: plain calls, on objects that are held. The transform keeps
         // the manager, which it is given as an address, for itself.
@@ -109,7 +120,7 @@ impl Transform {
             };
             let frames = MFCreateMediaType().and_then(|t| {
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-                t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_AV1)?;
+                t.SetGUID(&MF_MT_SUBTYPE, &subtype(codec))?;
                 t.SetUINT64(&MF_MT_FRAME_SIZE, two(width, height))?;
                 Ok(t)
             });
