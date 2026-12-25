@@ -1,6 +1,7 @@
-//! Windows: embed the application icon and version information in hearth.exe.
+//! Rebuilds when a translation changes. Windows: embed the application icon and version information in hearth.exe.
 
 fn main() {
+    println!("cargo:rerun-if-changed=locales");
     println!("cargo:rerun-if-changed=icons/hearth.ico");
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

@@ -61,14 +61,14 @@ struct Remote {
 /// much of each, more than what stops them: they do not come and go.
 const RESUME_VIDEO: u32 = MIN_VIDEO / 2 * 3;
 
+/// Who sent something less than this ago is still at it, ms.
+const RECENT_MS: u64 = 1000;
+
+/// Late enough from the start that 0, for a member who sent nothing yet, is
+/// not recent.
 fn now_ms() -> u64 {
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-    START.elapsed().as_millis() as u64
-}
-
-/// Whether `last`, 0 for never, is less than a second before `now`.
-fn recent(last: u64, now: u64) -> bool {
-    last != 0 && now.saturating_sub(last) < 1000
+    RECENT_MS + START.elapsed().as_millis() as u64
 }
 
 /// No connection has this number.
@@ -76,11 +76,11 @@ const NOT_OURS: u64 = 0;
 
 impl Member {
     fn talking(&self, now_ms: u64) -> bool {
-        recent(self.pace.talked_ms.load(Ordering::Relaxed), now_ms)
+        now_ms.saturating_sub(self.pace.talked_ms.load(Ordering::Relaxed)) < RECENT_MS
     }
 
     fn showing(&self, now_ms: u64) -> bool {
-        recent(self.pace.showed_ms.load(Ordering::Relaxed), now_ms)
+        now_ms.saturating_sub(self.pace.showed_ms.load(Ordering::Relaxed)) < RECENT_MS
     }
 }
 
@@ -220,7 +220,7 @@ impl Room {
                 } else {
                     &m.pace.talked_ms
                 };
-                last.store(now.max(1), Ordering::Relaxed);
+                last.store(now, Ordering::Relaxed);
                 continue;
             }
             if video && m.pace.no_video.load(Ordering::Relaxed) {
@@ -514,13 +514,6 @@ mod tests {
     }
 
     #[test]
-    fn who_never_talked_did_not_just_talk() {
-        // the clock starts with the relay's first call
-        assert!(!recent(0, 0) && !recent(0, 999));
-        assert!(recent(1, 1) && recent(1, 1000) && !recent(1, 1001));
-    }
-
-    #[test]
     fn a_reported_budget_holds_for_ten_seconds() {
         let t0 = Instant::now();
         let mut r = DownlinkRate::default();
@@ -582,6 +575,11 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn who_sent_nothing_is_not_at_it_even_as_the_relay_starts() {
+        assert!(now_ms() - Pace::default().talked_ms.into_inner() >= RECENT_MS);
     }
 
     #[tokio::test]

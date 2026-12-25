@@ -13,6 +13,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as I;
 use hearth_client::{ClientHandle, Locked};
+use rust_i18n::t;
 use std::rc::Rc;
 
 /// Starts the client, with the passphrase if one was typed; errors as text.
@@ -92,7 +93,7 @@ impl Boot {
                         _ => cx.new(|cx| {
                             InputState::new(window, cx)
                                 .masked(true)
-                                .placeholder("Passphrase")
+                                .placeholder(t!("Passphrase"))
                         }),
                     };
                     input.update(cx, |s, cx| {
@@ -117,7 +118,7 @@ impl Boot {
                 }
                 None => {
                     tracing::error!("hearth: could not start: {e}");
-                    Stage::Failed(format!("Hearth could not start: {e}").into())
+                    Stage::Failed(t!("Hearth could not start: %{error}", error = e).into())
                 }
             },
         };
@@ -151,7 +152,7 @@ impl Render for Boot {
             .text_color(muted_fg);
         match &self.stage {
             Stage::Ready(app) => div().size_full().child(app.clone()),
-            Stage::Opening => screen.child("Opening profile…"),
+            Stage::Opening => screen.child(t!("Opening profile…")),
             Stage::Failed(e) => screen.child(e.clone()),
             Stage::Unlock {
                 input, wrong, busy, ..
@@ -168,12 +169,12 @@ impl Render for Boot {
                                     .text_xl()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(fg)
-                                    .child("Hearth is locked"),
+                                    .child(t!("Hearth is locked")),
                             )
                             .child(
                                 div()
                                     .text_sm()
-                                    .child("Type the passphrase of this profile to open it."),
+                                    .child(t!("Type the passphrase of this profile to open it.")),
                             ),
                     )
                     .child(Input::new(input).mask_toggle())
@@ -182,12 +183,12 @@ impl Render for Boot {
                             div()
                                 .text_sm()
                                 .text_color(danger)
-                                .child("Wrong passphrase."),
+                                .child(t!("Wrong passphrase.")),
                         )
                     })
                     .child(
                         Button::new("unlock")
-                            .label("Unlock")
+                            .label(t!("Unlock"))
                             .primary()
                             .small()
                             .loading(*busy)

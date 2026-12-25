@@ -1,0 +1,49 @@
+"Hearth could not start: %{error}": "Nie udało się uruchomić Hearth: %{error}"
+"Hearth is locked": "Hearth jest zablokowany"
+"Opening profile…": "Otwieranie profilu…"
+"Passphrase": "Hasło"
+"Type the passphrase of this profile to open it.": "Wpisz hasło tego profilu, aby go otworzyć."
+"Unlock": "Odblokuj"
+"Wrong passphrase.": "Nieprawidłowe hasło."
+
+# what the component library does not translate into this language
+gpui_component:
+  "Attachment":
+    "Remove": "Usuń"
+    "Retry": "Spróbuj ponownie"
+  "ComboBox":
+    "placeholder": "Wybierz"
+    "search_placeholder": "Szukaj…"
+    "empty": "Brak wyników"
+  "Copy": "Kopiuj"
+  "Dialog":
+    "ok": "OK"
+    "cancel": "Anuluj"
+  "DropdownButton":
+    "more_options": "Więcej opcji"
+  "Input":
+    "Clear": "Wyczyść"
+    "Copy": "Kopiuj"
+    "Cut": "Wytnij"
+    "Paste": "Wklej"
+    "Select All": "Zaznacz wszystko"
+    "No Guesses Found": "Brak sugestii"
+    "Learn Spelling": "Naucz się pisowni"
+    "Show Password": "Pokaż hasło"
+    "Hide Password": "Ukryj hasło"
+    "Decrement": "Zmniejsz"
+    "Increment": "Zwiększ"
+  "List":
+    "search_placeholder": "Szukaj…"
+  "Select":
+    "placeholder": "Wybierz"
+  "Settings":
+    "search_placeholder": "Szukaj…"
+    "no_results": "Brak pasujących ustawień"
+    "no_results_description": "Spróbuj innego słowa."
+    "Reset All": "Zresetuj wszystko"
+  "TitleBar":
+    "minimize": "Minimalizuj"
+    "maximize": "Maksymalizuj"
+    "restore": "Przywróć"
+    "close": "Zamknij"
