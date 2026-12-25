@@ -190,10 +190,16 @@ gpui_kit_assets::icon_assets!(
     ]
 );
 
+/// Hearth's logo, in color: for `img`.
+pub const LOGO: &str = "hearth/logo.svg";
+
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == LOGO {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../icons/mark.svg"))));
+        }
         if let Some(bytes) = AppIcons.load(path)? {
             return Ok(Some(bytes));
         }

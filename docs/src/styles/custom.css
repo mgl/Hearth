@@ -1,11 +1,83 @@
-/* Hearth's flame colors (crates/app/icons/hearth.svg) as the accent */
+/* The colors of Hearth's flame (crates/app/icons/mark.svg) */
 :root {
 	--sl-color-accent-low: #3d1d0c;
 	--sl-color-accent: #e8611c;
 	--sl-color-accent-high: #fcd9b6;
+	--sl-color-black: #130d0a;
+	--sl-color-gray-6: #1c1411;
+	--sl-color-gray-5: #3a2d26;
 }
 :root[data-theme='light'] {
 	--sl-color-accent-low: #fde4cc;
 	--sl-color-accent: #c2410c;
 	--sl-color-accent-high: #5a1f06;
+	--sl-color-black: #fffdfb;
+	--sl-color-gray-6: #fbf3ec;
+	--sl-color-gray-7: #fdf8f4;
+	--sl-color-gray-5: #ead9cc;
+}
+
+/* The home page */
+[data-has-hero] .page {
+	background: radial-gradient(60rem 34rem at 50% 6rem, #ff6a1a26, transparent 70%) no-repeat;
+}
+[data-has-hero] header {
+	border-bottom-color: transparent;
+}
+[data-has-hero] h2 {
+	letter-spacing: -0.02em;
+}
+.numbers {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+	gap: 2rem;
+	margin: 1rem 0 4rem;
+}
+.numbers dt {
+	color: var(--sl-color-text-accent);
+	font-size: 2.4rem;
+	font-weight: 700;
+	letter-spacing: -0.03em;
+	line-height: 1.2;
+}
+.numbers dd {
+	margin: 0;
+	color: var(--sl-color-gray-2);
+}
+.pillars {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+	gap: 2.5rem;
+	margin-bottom: 4rem;
+}
+.pillars h2 {
+	color: var(--sl-color-white);
+	font-size: var(--sl-text-h3);
+}
+.pillars p {
+	margin: 0.25rem 0 1rem;
+	color: var(--sl-color-white);
+}
+.pillars ul {
+	display: grid;
+	gap: 0.6rem;
+	padding: 0;
+	list-style: none;
+	color: var(--sl-color-gray-2);
+}
+.pillars li {
+	padding-inline-start: 1.1rem;
+	border-inline-start: 2px solid var(--sl-color-accent);
+}
+.pillars a {
+	color: var(--sl-color-text-accent);
+}
+.legal {
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-xs);
+}
+[data-has-hero] .sl-markdown-content table {
+	display: table;
+	width: 100%;
+	margin-bottom: 3rem;
 }
