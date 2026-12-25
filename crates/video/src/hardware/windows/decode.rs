@@ -223,7 +223,7 @@ impl DecodeWith for Transform {
             sample(len).and_then(|(sample, buffer)| {
                 let mut at = std::ptr::null_mut();
                 buffer.Lock(&mut at, None, None)?;
-                std::ptr::copy_nonoverlapping(frame.as_ptr(), at, frame.len());
+                std::slice::from_raw_parts_mut(at, frame.len()).copy_from_slice(frame);
                 buffer.Unlock()?;
                 buffer.SetCurrentLength(len)?;
                 sample.SetSampleTime(self.given * EVERY)?;

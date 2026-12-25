@@ -350,7 +350,7 @@ unsafe fn sample(len: u32) -> windows::core::Result<(IMFSample, IMFMediaBuffer)>
         // it comes as it was: none of what was there may be read
         buffer.Lock(&mut data, Some(&mut max), None)?;
         if !data.is_null() {
-            std::ptr::write_bytes(data, 0, max as usize);
+            std::slice::from_raw_parts_mut(data, max as usize).fill(0);
         }
         buffer.Unlock()?;
         sample.AddBuffer(&buffer)?;
