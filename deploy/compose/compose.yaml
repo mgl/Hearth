@@ -25,6 +25,7 @@ services:
       # settings to change, from the shell or an .env file; any other one of
       # crates/server/relay.toml can be added here
       HEARTH_LOG_LEVEL:
+      HEARTH_MESSAGES_STORAGE:
       HEARTH_FILES_MAX_SIZE:
       HEARTH_FILES_STORAGE:
       HEARTH_FILES_KEEP:

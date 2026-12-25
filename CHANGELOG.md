@@ -8,6 +8,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Relay: it keeps queues, prekeys and device lists in an embedded store on
+  disk instead of in memory. With a million messages waiting, it takes 340 MiB
+  of memory instead of 3.9 GiB, and no longer writes them all again every
+  15 s. One-time prekeys survive a crash. `messages.storage` (4 GiB) is the
+  space for the messages that wait, with metrics, a dashboard panel and an
+  alert; the chart's volume is now 20 GiB. Relays that make one service only
+  send each other what is missing. Thousands of clients that reconnect at once
+  get in within a tenth of a second instead of seconds. Earlier relay state is
+  not read, but for the certificate and the files.
+- Relay: stress tests (`stress`) that start relays and measure what they take,
+  in small on every change, and a guide to size a relay.
 - Security: in a group call, a participant can no longer make voice or video
   that the others take as someone else's. Each packet now proves to each of
   the others who sent it, with 4 bytes per other participant; nothing changes

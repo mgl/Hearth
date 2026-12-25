@@ -25,10 +25,8 @@ async fn restart_keeps_identity_certificates_and_state() {
         assert_ne!(hashes[0], hashes[1]);
         assert!(hashes.iter().all(|h| h.iter().any(|&b| b != 0 && b != 1)));
         let cert = server.cert_der.clone();
-        assert!(!dir.join("state.bin").exists());
         server.shutdown().await;
-        // shutting down saves the state
-        assert!(dir.join("state.bin").exists());
+        assert!(dir.join("store").exists());
 
         // the same data: same pinned identity, same browser certificates
         let again = hearth_server::start(config(&dir)).await.unwrap();
@@ -66,16 +64,22 @@ async fn a_relay_saves_what_changed_while_it_runs() {
     let mut peer = common::Peer::new(server.addr).await;
     let mut prekeys = hearth_crypto::x3dh::PrekeyStore::new(hearth_proto::now_millis());
     let keys = prekeys.generate_one_time(1);
+    let key = keys[0].key;
     peer.send(&hearth_proto::ClientMsg::UploadOneTime { keys })
         .await;
     peer.sync().await;
-    // every 15 s
+    // nobody waits to see it on disk: within a second
+    let on_disk = || {
+        let files = std::fs::read_dir(dir.join("store")).unwrap();
+        let mut files = files.filter_map(|f| std::fs::read(f.unwrap().path()).ok());
+        files.any(|f| f.windows(key.len()).any(|w| w == key))
+    };
     let saved = async {
-        while !dir.join("state.bin").exists() {
+        while !on_disk() {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
-    let saved = tokio::time::timeout(Duration::from_secs(40), saved).await;
+    let saved = tokio::time::timeout(Duration::from_secs(10), saved).await;
     server.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
     saved.expect("only saved at the end");

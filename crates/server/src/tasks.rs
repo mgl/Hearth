@@ -1,19 +1,17 @@
 //! What the relay does as long as it runs: take connections, share the
 //! downlinks of calls, clean up and save.
 
-use crate::journal::Journal;
-use crate::store::{self, Store};
+use crate::store::{SHARES, Share};
 use crate::telemetry::rejected;
 use crate::{Shared, cluster, conn};
-use parking_lot::Mutex;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 const TLS_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often what expired goes and what changed is saved.
+/// How often what expired goes: a share of the store each time, all of it in
+/// about an hour.
 const MAINTENANCE: Duration = Duration::from_secs(15);
 
 /// Take the QUIC connections of clients and of the other relays.
@@ -99,11 +97,10 @@ pub async fn adapt_rates(shared: Arc<Shared>) {
     }
 }
 
-/// Drop what expired and save what changed, until the relay stops: a save
-/// under way is finished.
+/// Drop what expired, until the relay stops.
 pub async fn maintain(shared: Arc<Shared>) {
     let mut tick = tokio::time::interval(MAINTENANCE);
-    loop {
+    for first in SHARES.cycle() {
         tokio::select! {
             _ = tick.tick() => {}
             _ = shared.closing.cancelled() => return,
@@ -112,64 +109,8 @@ pub async fn maintain(shared: Arc<Shared>) {
             tracing::error!("browser certificate rotation failed: {e:#}");
         }
         shared.blobs.expire(hearth_proto::now_millis()).await;
-        shared.store.lock().expire(hearth_proto::now_millis());
-        if let Some(dir) = &shared.data {
-            save_changes(&shared.store, dir, shared.journal.as_ref()).await;
-        }
-    }
-}
-
-/// Save the store in `dir` if it changed since it was last saved. After a
-/// failure, the next call tries again.
-async fn save_changes(store: &Mutex<Store>, dir: &Path, journal: Option<&Journal>) {
-    if !store.lock().take_dirty() {
-        return;
-    }
-    match store::save(dir, snapshot(store, journal)).await {
-        Ok(()) => {
-            if let Some(j) = journal {
-                j.saved().await;
-            }
-        }
-        Err(e) => {
-            tracing::error!("snapshot failed: {e:#}");
-            store.lock().not_saved();
-        }
-    }
-}
-
-/// A copy of the store to save. The journal goes on from there.
-pub fn snapshot(store: &Mutex<Store>, journal: Option<&Journal>) -> Store {
-    let st = store.lock();
-    if let Some(j) = journal {
-        j.snapshot();
-    }
-    st.clone()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hearth_crypto::prims::random;
-
-    #[tokio::test]
-    async fn a_failed_save_is_tried_again() {
-        let name = format!("hearth-relay-save-{:x}", u64::from_le_bytes(random()));
-        let dir = std::env::temp_dir().join(name);
-        let to: hearth_proto::IdentityKey = random();
-        let store = Mutex::new(Store::default());
-        let bundle = store::tests::bundle(1, hearth_proto::now_millis());
-        store.lock().publish_bundle(to, bundle);
-
-        // a file where the folder should be
-        std::fs::write(&dir, b"").unwrap();
-        save_changes(&store, &dir, None).await;
-        std::fs::remove_file(&dir).unwrap();
-
-        // nothing changed since, and yet
-        save_changes(&store, &dir, None).await;
-        assert!(store::load(&dir).await.unwrap().has_bundle(&to));
-        assert!(!store.lock().take_dirty());
-        std::fs::remove_dir_all(&dir).unwrap();
+        shared.store.repair().await;
+        let expire = move |s: &mut Share| s.expire(first, hearth_proto::now_millis());
+        let _ = shared.store.with_share(first, expire).await;
     }
 }

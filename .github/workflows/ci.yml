@@ -133,6 +133,13 @@ jobs:
         run: |
           sudo apt-get install -y -qq --no-install-recommends valgrind
           scripts/ci-run.sh cargo bench --profile ci --locked -p hearth-client --bench micro
+      - name: Stress tests of the relay
+        if: runner.os == 'Linux'
+        env:
+          HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
+        run: |
+          scripts/ci-run.sh cargo build --profile ci --locked --features hearth-server/otel -p hearth-server --bins --example stress
+          scripts/ci-run.sh scripts/relay-stress.sh target/ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Linux'
         with:

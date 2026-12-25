@@ -227,8 +227,8 @@ Also:
   message and desynchronizes no ratchet
 - Relay: bounded queues (10,000 messages or 64 MB per recipient, 30-day
   retention), rate limits per connection (frames, bytes, datagrams), limits per
-  IP address, disconnection of stalled readers, atomic snapshots every 15 s and a
-  [journal](../architecture/#what-survives-a-crash) in between
+  IP address, disconnection of stalled readers, and messages
+  [on disk](../architecture/#what-survives-a-crash) before their sender is told
 
 ## Voice messages
 
