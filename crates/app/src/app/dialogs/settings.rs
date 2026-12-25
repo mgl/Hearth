@@ -13,6 +13,9 @@ const UPDATES: bool = hearth_client::update::ENABLED;
 #[cfg(target_arch = "wasm32")]
 const UPDATES: bool = false;
 
+/// Whether graphics cards encode our videos on this system.
+const GRAPHICS_CARD: bool = cfg!(any(target_os = "linux", windows));
+
 /// Edited copies of the settings, applied on save.
 pub(in crate::app) struct SettingsDialog {
     pub(super) name: Entity<InputState>,
@@ -22,6 +25,7 @@ pub(in crate::app) struct SettingsDialog {
     /// Notifications show the text of messages.
     preview: bool,
     updates: bool,
+    graphics_card: bool,
     mic: Entity<DeviceSelect>,
     speakers: Entity<DeviceSelect>,
     camera: Entity<DeviceSelect>,
@@ -120,6 +124,7 @@ impl HearthApp {
             talk: self.push_to_talk.clone(),
             preview: self.alerts.preview,
             updates: self.updates,
+            graphics_card: self.graphics_card,
             mic: device_select(&self.devices.input, window, cx),
             speakers: device_select(&self.devices.output, window, cx),
             camera: device_select(&self.devices.camera, window, cx),
@@ -236,6 +241,10 @@ impl HearthApp {
         if d.updates != self.updates {
             self.updates = d.updates;
             self.client.send(Command::SetUpdates(d.updates));
+        }
+        if d.graphics_card != self.graphics_card {
+            self.graphics_card = d.graphics_card;
+            self.client.send(Command::SetGraphicsCard(d.graphics_card));
         }
         let picked = |s: &Entity<DeviceSelect>, current: &Option<AudioDevice>| {
             let picked = s.read(cx).selected_value().cloned();
@@ -488,6 +497,20 @@ impl HearthApp {
             ))
             .child(self.talk_setting(&d.talk, p, cx))
             .child(list("Camera", &d.camera))
+            .when(GRAPHICS_CARD, |v| {
+                v.child(self.setting(
+                    "graphics-card",
+                    (
+                        "Video on the graphics card",
+                        "Encodes your camera and screen there when it can. Turn off if others \
+                         see a broken picture.",
+                    ),
+                    d.graphics_card,
+                    |d, on| d.graphics_card = on,
+                    p,
+                    cx,
+                ))
+            })
             .child(small("Also applies to the current call.", p))
     }
 }

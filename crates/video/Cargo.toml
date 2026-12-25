@@ -10,6 +10,10 @@ description = "Video of calls: how frames travel in packets, AV1, and pictures. 
 ## AV1 (libaom to encode, rav1d to decode), built from source: needs nasm on
 ## x86-64.
 codec = ["dep:libaom-sys", "dep:rav1d"]
+## AV1 on the graphics card, checked with `codec`: NVENC and VA-API on Linux
+## (libclang reads their headers, and the drivers are looked for when needed),
+## Media Foundation on Windows.
+hardware = ["codec", "dep:hwcodec", "dep:tracing", "dep:windows"]
 ## Cameras and screens: PipeWire and the desktop portal on Linux, Media
 ## Foundation and Windows Graphics Capture, AVFoundation and ScreenCaptureKit.
 capture = ["dep:zune-jpeg", "dep:tracing", "dep:ashpd", "dep:futures-lite", "dep:pipewire", "dep:nokhwa", "dep:windows-capture", "dep:xcap"]
@@ -39,11 +43,16 @@ rav1d = { package = "turbo-dom-rav1d", version = "=1.1.0", default-features = fa
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "screencast"], optional = true }
 futures-lite = { version = "2", optional = true }
+# young, and calls the drivers: pinned, since this version was read
+hwcodec = { version = "=0.1.0", default-features = false, features = ["nvenc", "vaapi"], optional = true }
 pipewire = { version = "0.10.1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"], optional = true }
 windows-capture = { version = "2.0.1", optional = true }
+windows = { version = "0.62.2", features = [
+    "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant",
+], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-avfoundation"], optional = true }

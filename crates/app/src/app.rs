@@ -123,6 +123,8 @@ pub struct HearthApp {
     faces: Faces,
     /// Look for updates (desktop).
     pub(crate) updates: bool,
+    /// The graphics card may encode our videos (desktop).
+    graphics_card: bool,
     devices: DeviceChoice,
     alerts: AlertSettings,
     /// How loud people are in calls, in percent, when not 100.
@@ -274,6 +276,7 @@ impl HearthApp {
             choosing_key: None,
             faces: Faces::default(),
             updates: true,
+            graphics_card: true,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
             volumes: HashMap::new(),

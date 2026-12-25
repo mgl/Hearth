@@ -49,6 +49,11 @@ exclude_globs = [
     "crates/video/src/capture/mod.rs",
     "crates/video/src/capture/none.rs",
     "crates/video/src/capture/windows.rs",
+    # drivers of graphics cards, which CI has none of (what is done with
+    # their frames is tested: mod.rs, obu.rs)
+    "crates/video/src/hardware/linux.rs",
+    "crates/video/src/hardware/none.rs",
+    "crates/video/src/hardware/windows.rs",
     # video in the browser, and the build without video
     "crates/client/src/video/web.rs",
     "crates/client/src/video/disabled.rs",

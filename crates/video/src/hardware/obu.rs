@@ -1,0 +1,318 @@
+//! What the drivers' frames lack for ours: AV1 leaves to the application what
+//! the colors are, and some drivers write the sequence header once.
+//!
+//! Section numbers are those of the AV1 specification.
+
+const SEQUENCE_HEADER: u8 = 1;
+const TEMPORAL_DELIMITER: u8 = 2;
+const FRAME_HEADER: u8 = 3;
+const FRAME: u8 = 6;
+
+/// The frames of an encoder, in order.
+#[derive(Default)]
+pub struct Stream {
+    /// The last sequence header.
+    header: Option<Vec<u8>>,
+}
+
+impl Stream {
+    /// A frame as others get it, and whether it is a key frame: it then
+    /// starts with a sequence header, which tells the colors.
+    pub fn frame(&mut self, data: &[u8]) -> Result<(Vec<u8>, bool), String> {
+        let torn = || "AV1 encoder: the driver made a frame that is not sound".to_string();
+        let (mut out, mut key, mut frame) = (Vec::with_capacity(data.len() + 32), false, false);
+        let mut left = data;
+        while !left.is_empty() {
+            let (kind, body, whole, rest) = unit(left).ok_or_else(torn)?;
+            left = rest;
+            match kind {
+                TEMPORAL_DELIMITER => {}
+                // one goes in front of each key frame, below
+                SEQUENCE_HEADER => self.header = Some(with_colors(body).ok_or_else(torn)?),
+                _ => {
+                    if !frame && matches!(kind, FRAME_HEADER | FRAME) {
+                        frame = true;
+                        key = is_key(body).ok_or_else(torn)?;
+                        if key {
+                            let header = self.header.as_ref().ok_or_else(torn)?;
+                            out.extend(unit_header(SEQUENCE_HEADER, header.len()));
+                            out.extend(header);
+                        }
+                    }
+                    out.extend(whole);
+                }
+            }
+        }
+        if !frame {
+            return Err(torn());
+        }
+        let mut whole = unit_header(TEMPORAL_DELIMITER, 0);
+        whole.append(&mut out);
+        Ok((whole, key))
+    }
+}
+
+/// Type, content, all of it, and what follows.
+type Unit<'a> = (u8, &'a [u8], &'a [u8], &'a [u8]);
+
+/// The first unit (5.3).
+fn unit(data: &[u8]) -> Option<Unit<'_>> {
+    let first = *data.first()?;
+    let extension = first & 4 != 0;
+    let mut at = 1 + extension as usize;
+    let len = if first & 2 != 0 {
+        let mut len = 0;
+        for i in 0.. {
+            let byte = *data.get(at)?;
+            at += 1;
+            len |= usize::from(byte & 0x7F) << (7 * i);
+            if byte & 0x80 == 0 {
+                break;
+            }
+            if i == 3 {
+                return None; // 256 MB and more
+            }
+        }
+        len
+    } else {
+        data.len().checked_sub(at)?
+    };
+    let body = data.get(at..)?.get(..len)?;
+    let (whole, rest) = data.split_at(at + len);
+    Some((first >> 3 & 15, body, whole, rest))
+}
+
+fn unit_header(kind: u8, len: usize) -> Vec<u8> {
+    let mut out = vec![kind << 3 | 2];
+    let mut len = len;
+    while len >= 0x80 {
+        out.push(len as u8 | 0x80);
+        len >>= 7;
+    }
+    out.push(len as u8);
+    out
+}
+
+/// Of a frame header (5.9.2): a new picture, which is a key frame.
+fn is_key(body: &[u8]) -> Option<bool> {
+    let first = *body.first()?;
+    let (existing, kind) = (first >> 7, first >> 5 & 3);
+    Some(existing == 0 && kind == 0)
+}
+
+struct Reader<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn bit(&mut self) -> Option<bool> {
+        let byte = self.data.get(self.at / 8)?;
+        let bit = byte >> (7 - self.at % 8) & 1;
+        self.at += 1;
+        Some(bit == 1)
+    }
+
+    fn bits(&mut self, n: u32) -> Option<u32> {
+        (0..n).try_fold(0, |v, _| Some(v << 1 | self.bit()? as u32))
+    }
+}
+
+/// Where a sequence header (5.5) tells the colors: at its
+/// `color_description_present_flag`. `None` if it is not one of 8 bit 4:2:0.
+fn colors_at(body: &[u8]) -> Option<usize> {
+    let mut r = Reader { data: body, at: 0 };
+    let profile = r.bits(3)?;
+    r.bit()?; // still_picture
+    let reduced = r.bit()?;
+    if reduced {
+        r.bits(5)?;
+    } else {
+        let mut delay_bits = None;
+        if r.bit()? {
+            r.bits(32)?;
+            r.bits(32)?;
+            if r.bit()? {
+                // a number of as many bits as there are zeros before it
+                let mut zeros = 0;
+                while !r.bit()? {
+                    zeros += 1;
+                }
+                r.bits(zeros)?;
+            }
+            if r.bit()? {
+                delay_bits = Some(r.bits(5)? + 1);
+                r.bits(32)?;
+                r.bits(10)?;
+            }
+        }
+        let display_delay = r.bit()?;
+        for _ in 0..=r.bits(5)? {
+            r.bits(12)?;
+            if r.bits(5)? > 7 {
+                r.bit()?;
+            }
+            if let Some(n) = delay_bits
+                && r.bit()?
+            {
+                r.bits(n)?;
+                r.bits(n)?;
+                r.bit()?;
+            }
+            if display_delay && r.bit()? {
+                r.bits(4)?;
+            }
+        }
+    }
+    let (w, h) = (r.bits(4)? + 1, r.bits(4)? + 1);
+    r.bits(w)?;
+    r.bits(h)?;
+    if !reduced && r.bit()? {
+        r.bits(7)?;
+    }
+    r.bits(3)?;
+    if !reduced {
+        r.bits(4)?;
+        let order_hint = r.bit()?;
+        if order_hint {
+            r.bits(2)?;
+        }
+        // screen content tools, then whole vectors: a bit each if not up to
+        // the frames, which the bit before tells
+        let screen_tools = r.bit()? || r.bit()?;
+        if screen_tools && !r.bit()? {
+            r.bit()?;
+        }
+        if order_hint {
+            r.bits(3)?;
+        }
+    }
+    r.bits(3)?;
+    let (deep, grey) = (r.bit()?, r.bit()?);
+    (profile == 0 && !deep && !grey).then_some(r.at)
+}
+
+/// The same sequence header, saying that the colors are those of
+/// [`crate::picture`]: BT.709, from 16 to 235.
+fn with_colors(body: &[u8]) -> Option<Vec<u8>> {
+    let at = colors_at(body)?;
+    let mut r = Reader { data: body, at };
+    if r.bit()? {
+        r.bits(24)?;
+    }
+    r.bit()?; // the range
+    // what follows, up to the bit that ends it
+    let last = body.iter().rposition(|b| *b != 0)?;
+    let end = last * 8 + 8 - body[last].trailing_zeros() as usize;
+    let rest = end.checked_sub(r.at)?;
+    let mut bits: Vec<bool> = Vec::new();
+    let mut before = Reader { data: body, at: 0 };
+    for _ in 0..at {
+        bits.push(before.bit()?);
+    }
+    bits.push(true);
+    for _ in 0..3 {
+        bits.extend([false, false, false, false, false, false, false, true]);
+    }
+    bits.push(false);
+    for _ in 0..rest {
+        bits.push(r.bit()?);
+    }
+    let byte =
+        |bits: &[bool]| (0..8).fold(0, |b, i| b << 1 | bits.get(i).is_some_and(|b| *b) as u8);
+    Some(bits.chunks(8).map(byte).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        let digits = |i| u8::from_str_radix(&s[i..i + 2], 16).unwrap();
+        (0..s.len()).step_by(2).map(digits).collect()
+    }
+
+    /// 1280 × 720, as VA-API drivers take it, without the colors.
+    const PLAIN: &str = "0000002d4cffb3c021d004";
+
+    #[test]
+    fn a_sequence_header_tells_our_colors() {
+        let plain = hex(PLAIN);
+        let at = colors_at(&plain).unwrap();
+        // the last bits: colors, range, 2 of position, 2 flags, the end
+        assert_eq!(plain[at / 8] >> (7 - at % 8) & 1, 0);
+        let told = with_colors(&plain).unwrap();
+        assert_eq!(told.len(), plain.len() + 3);
+        let mut r = Reader { data: &told, at };
+        assert_eq!(r.bits(26), Some(1 << 25 | 0x010101 << 1));
+        assert_eq!(with_colors(&told), Some(told.clone()), "told already");
+        // other colors, from 0 to 255: ours are still ours
+        let mut other = told.clone();
+        for bit in at + 1..at + 26 {
+            other[bit / 8] |= 1 << (7 - bit % 8);
+        }
+        assert_eq!(with_colors(&other), Some(told));
+        for len in 0..plain.len() - 1 {
+            assert_eq!(with_colors(&plain[..len]), None, "{len}");
+        }
+    }
+
+    #[test]
+    fn only_8_bit_colors_in_420() {
+        let plain = hex(PLAIN);
+        let at = colors_at(&plain).unwrap();
+        for bit in [at - 2, at - 1] {
+            let mut other = plain.clone();
+            other[bit / 8] |= 1 << (7 - bit % 8);
+            assert_eq!(with_colors(&other), None);
+        }
+        let mut other = plain;
+        other[0] |= 1 << 5;
+        assert_eq!(with_colors(&other), None, "profile 1");
+    }
+
+    #[test]
+    fn units_with_and_without_a_size() {
+        let long = [unit_header(FRAME, 300), vec![7; 300], vec![1]].concat();
+        let (kind, body, whole, rest) = unit(&long).unwrap();
+        assert_eq!((kind, body.len(), whole.len()), (FRAME, 300, 303));
+        assert_eq!(rest, [1]);
+        // one with an extension, up to the end
+        let (kind, body, ..) = unit(&[FRAME << 3 | 4, 0, 9, 9]).unwrap();
+        assert_eq!((kind, body), (FRAME, &[9, 9][..]));
+        for torn in [&long[..302], &[], &[FRAME << 3 | 4], &[2 | 8]] {
+            assert!(unit(torn).is_none());
+        }
+        assert!(unit(&[2, 0xFF, 0xFF, 0xFF, 0xFF, 0]).is_none());
+        assert_eq!(unit(&[2, 0x80, 0x80, 0x80, 0]).unwrap().1, []);
+    }
+
+    #[test]
+    fn each_key_frame_has_the_header_and_no_other() {
+        let header = [unit_header(SEQUENCE_HEADER, 11), hex(PLAIN)].concat();
+        let told = with_colors(&hex(PLAIN)).unwrap();
+        let told = [unit_header(SEQUENCE_HEADER, told.len()), told].concat();
+        let start = unit_header(TEMPORAL_DELIMITER, 0);
+        let key = [unit_header(FRAME, 2), vec![0x10, 1]].concat();
+        let inter = [unit_header(FRAME, 2), vec![0x30, 1]].concat();
+        let again = [unit_header(FRAME_HEADER, 1), vec![0x80]].concat();
+        let mut s = Stream::default();
+        assert!(s.frame(&key).is_err(), "nothing tells how to read it");
+        let whole = [start.clone(), told, key.clone()].concat();
+        let first = [start.clone(), header.clone(), key.clone()].concat();
+        assert_eq!(s.frame(&first), Ok((whole.clone(), true)));
+        for (frame, is_key) in [(&inter, false), (&again, false)] {
+            let expected = [start.clone(), frame.clone()].concat();
+            assert_eq!(s.frame(frame), Ok((expected, is_key)));
+        }
+        // the header is not repeated by this driver
+        assert_eq!(s.frame(&key), Ok((whole, true)));
+        // tiles that follow their header
+        let tiles = [again.clone(), unit_header(4, 1), vec![5]].concat();
+        let expected = [start, tiles.clone()].concat();
+        assert_eq!(s.frame(&tiles), Ok((expected, false)));
+        for torn in [&[][..], &header, &key[..3], &[2 | FRAME << 3, 0]] {
+            assert!(s.frame(torn).is_err());
+        }
+    }
+}

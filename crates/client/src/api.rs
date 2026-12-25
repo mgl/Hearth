@@ -329,6 +329,9 @@ pub enum Command {
     /// Whether the desktop app looks for updates (`update`), saved with the
     /// profile.
     SetUpdates(bool),
+    /// Whether the desktop app may encode video on the graphics card; applies
+    /// at once, and is saved with the profile.
+    SetGraphicsCard(bool),
     /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
     ListAudioDevices,
     /// Microphone and speakers to use; applies at once, including to a call
@@ -745,6 +748,8 @@ pub struct Snapshot {
     pub push_to_talk: PushToTalk,
     /// Whether the desktop app looks for updates.
     pub updates: bool,
+    /// Whether the desktop app may encode video on the graphics card.
+    pub graphics_card: bool,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// Those not at 100 % ([`Command::SetVolume`]).
