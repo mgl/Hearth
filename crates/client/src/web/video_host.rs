@@ -1,8 +1,8 @@
 //! On the page, for the client worker: opens cameras and screens, and hands
-//! their pictures to the video worker (`web/video-worker.js`), whose own go
+//! their pictures to the video worker ([`super::video_worker`]), whose own go
 //! to the interface.
 
-use super::{Slot, get, js_err, kind, msg, obj};
+use super::{Slot, get, js_err, kind, msg, obj, start_worker};
 use crate::api::AudioDevice;
 use crate::video::platform::{name, source, unhex};
 use crate::video::{Picture, Pictures};
@@ -19,10 +19,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     MediaDevices, MediaStream, MediaStreamConstraints, MediaStreamTrack, MessageChannel,
-    MessageEvent, Worker, WorkerOptions, WorkerType,
+    MessageEvent, Worker,
 };
-
-const WORKER_URL: &str = "video-worker.js";
 
 pub(super) struct VideoHost {
     /// The client worker.
@@ -31,6 +29,7 @@ pub(super) struct VideoHost {
     worker: RefCell<Option<Worker>>,
     live: RefCell<HashMap<Source, Live>>,
     _on_message: Slot<MessageEvent>,
+    _on_error: Slot<JsValue>,
 }
 
 /// A camera or a screen being captured, released on drop.
@@ -76,6 +75,7 @@ impl VideoHost {
             worker: RefCell::default(),
             live: RefCell::default(),
             _on_message: RefCell::default(),
+            _on_error: RefCell::default(),
         })
     }
 
@@ -129,9 +129,7 @@ impl VideoHost {
         if let Some(w) = &*self.worker.borrow() {
             return Ok(w.clone());
         }
-        let options = WorkerOptions::new();
-        options.set_type(WorkerType::Module);
-        let worker = Worker::new_with_options(WORKER_URL, &options).map_err(js_err)?;
+        let worker = start_worker("video")?;
         let pictures = self.pictures.clone();
         let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
             let m = e.data();
@@ -147,11 +145,28 @@ impl VideoHost {
         });
         worker.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
         *self._on_message.borrow_mut() = Some(on_message);
+        let weak = Rc::downgrade(self);
+        let on_error = Closure::<dyn FnMut(JsValue)>::new(move |e: JsValue| {
+            let m = get(&e, "message").as_string().unwrap_or_default();
+            let m = format!("video worker: {m}");
+            tracing::error!("{m}");
+            if let Some(this) = weak.upgrade() {
+                for (s, live) in this.live.take() {
+                    this.ended(s, live.run, Some(m.clone()));
+                }
+            }
+        });
+        worker.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+        *self._on_error.borrow_mut() = Some(on_error);
         let channel = MessageChannel::new().map_err(js_err)?;
+        let debug = ::log::max_level() >= ::log::LevelFilter::Debug;
         let (theirs, ours) = (channel.port1(), channel.port2());
         worker
             .post_message_with_transfer(
-                &msg("init", &[("client", theirs.clone().into())]),
+                &msg(
+                    "init",
+                    &[("client", theirs.clone().into()), ("debug", debug.into())],
+                ),
                 &Array::of1(&theirs),
             )
             .map_err(js_err)?;

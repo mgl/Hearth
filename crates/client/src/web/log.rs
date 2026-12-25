@@ -1,5 +1,5 @@
-//! `log` output for the client worker (tracing forwards to `log`): the
-//! console, like the page's own logger.
+//! `log` output for the client and video workers (tracing forwards to `log`):
+//! the console, like the page's own logger.
 
 use wasm_bindgen::prelude::*;
 
@@ -38,15 +38,15 @@ impl ::log::Log for Console {
     fn flush(&self) {}
 }
 
-/// Install once; `debug` lowers the level from info to debug.
-pub(super) fn init(debug: bool) {
+/// Install once in worker `name`; `debug` lowers the level from info to debug.
+pub(super) fn init(name: &'static str, debug: bool) {
     let _ = ::log::set_logger(&Console);
     ::log::set_max_level(if debug {
         ::log::LevelFilter::Debug
     } else {
         ::log::LevelFilter::Info
     });
-    std::panic::set_hook(Box::new(|info| {
-        console_error(&format!("[ERROR] client worker panicked: {info}"));
+    std::panic::set_hook(Box::new(move |info| {
+        console_error(&format!("[ERROR] {name} worker panicked: {info}"));
     }));
 }

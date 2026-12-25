@@ -6,6 +6,7 @@
 //!   for again;
 //! - [`picture`]: pixels, their conversions and sizes;
 //! - [`ladder`]: the size and rate a video is encoded at, from its bit rate;
+//! - [`timing`]: when a video needs its next frame;
 //! - `codec`: AV1;
 //! - `capture`: cameras and screens.
 
@@ -17,5 +18,6 @@ pub mod ladder;
 pub mod packet;
 pub mod picture;
 pub mod receive;
+pub mod timing;
 
 pub use packet::Source;

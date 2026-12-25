@@ -4,3 +4,5 @@
 /.git
 **/mutants.out*/
 *.state
+/web/src
+/web/pkg/*.d.ts
