@@ -411,6 +411,8 @@ async fn a_call_spans_relays() {
     b.send(&ClientMsg::DownlinkBudget { bps: 30_000 }).await;
     loop {
         if let ServerMsg::RateCap { bps, .. } = a.next().await
+            // it may first be told to share with E, who just talked
+            && bps != rate::MAX_WIRE / 2
             && bps < rate::MAX_WIRE
         {
             assert!(bps <= 30_000, "{bps}");
