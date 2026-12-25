@@ -18,7 +18,7 @@ impl HearthApp {
                     .flex_none()
                     .px_4()
                     .gap_2()
-                    .child(icon(I::ShieldCheck, 18., p.side_fg))
+                    .child(gpui::img(crate::assets::LOGO).size(px(20.)))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)

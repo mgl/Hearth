@@ -1,0 +1,74 @@
+---
+// A command to paste in a terminal, with a button that copies it.
+interface Props {
+	command: string;
+	label?: string;
+}
+const { command, label = 'Terminal' } = Astro.props;
+---
+
+<div class="command not-content">
+	<div class="bar"><span>{label}</span><button type="button" data-copy={command}>Copy</button></div>
+	<pre tabindex="0"><code>{command.split('\n').map((line) => <span class="line">{line}</span>)}</code></pre>
+</div>
+
+<script>
+	for (const button of document.querySelectorAll<HTMLButtonElement>('.command [data-copy]')) {
+		button.addEventListener('click', async () => {
+			await navigator.clipboard.writeText(button.dataset.copy ?? '');
+			button.textContent = 'Copied';
+			setTimeout(() => (button.textContent = 'Copy'), 1500);
+		});
+	}
+</script>
+
+<style>
+	.command {
+		width: 100%;
+		border: 1px solid #ffffff1f;
+		border-radius: 0.85rem;
+		background: #17100d;
+		color: #ffe9d6;
+		text-align: start;
+		overflow: hidden;
+	}
+	.bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0.4rem 0.5rem 0.4rem 1.1rem;
+		border-bottom: 1px solid #ffffff14;
+		color: #c9b3a5;
+		font-size: var(--sl-text-xs);
+	}
+	button {
+		padding: 0.25rem 0.75rem;
+		border: 0;
+		border-radius: 0.5rem;
+		background: #ffffff14;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+	button:hover {
+		background: #ff7a1a;
+		color: #17100d;
+	}
+	pre {
+		margin: 0;
+		padding: 0.9rem 1.1rem;
+		overflow-x: auto;
+		font-size: var(--sl-text-sm);
+		line-height: 1.75;
+	}
+	code {
+		font-family: var(--__sl-font-mono);
+	}
+	.line {
+		display: block;
+	}
+	.line::before {
+		content: '$ ';
+		color: #ff7a1a;
+	}
+</style>

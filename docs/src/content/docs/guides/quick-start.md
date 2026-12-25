@@ -5,51 +5,42 @@ description: Run a relay and two apps on one computer, then message and call bet
 
 This walk-through runs everything on one computer: a relay, and two copies of
 the app with two separate profiles, Alice and Bob. It takes about five
-minutes. To use Hearth with other people, put the relay where they can reach
+minutes, once built. To use Hearth with other people, put the relay where they can reach
 it: see [Deploy a relay](../deploy/).
+
+:::tip[In a hurry?]
+`git clone https://github.com/mgl/hearth && hearth/scripts/demo.sh` does it all
+on Linux and macOS, with friends who write and talk by themselves.
+:::
 
 ## 1. Start a relay
 
-With Docker:
+From a checkout of the repository ([what you need](../build/#requirements)):
 
 ```bash
-docker run -d --name hearth-relay -p 7443:7443/udp -p 7443:7443/tcp \
-  -v hearth-relay:/data ghcr.io/mgl/hearth-relay:latest
-```
-
-Or from a checkout of the repository:
-
-```bash
-cargo run --release -p hearth-server -- --listen 127.0.0.1:7443
+git clone https://github.com/mgl/hearth && cd hearth
+cargo build --release
+./target/release/hearth-server --listen 127.0.0.1:7443
 ```
 
 The relay listens on port 7443, UDP for QUIC and TCP for the fallback.
 
 ## 2. Start two apps
 
-[Install the desktop app](../install/#desktop-app), then start it twice, each
-time with its own profile folder.
+Start it twice, each time with its own profile folder.
 
-On Linux:
-
-```bash
-HEARTH_DATA=/tmp/hearth-alice hearth &
-HEARTH_DATA=/tmp/hearth-bob hearth &
-```
-
-On macOS:
+On Linux and macOS:
 
 ```bash
-HEARTH_DATA=/tmp/hearth-alice /Applications/Hearth.app/Contents/MacOS/hearth &
-HEARTH_DATA=/tmp/hearth-bob /Applications/Hearth.app/Contents/MacOS/hearth &
+HEARTH_DATA=/tmp/hearth-alice ./target/release/hearth &
+HEARTH_DATA=/tmp/hearth-bob ./target/release/hearth &
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-$hearth = "$env:LOCALAPPDATA\Programs\Hearth\hearth.exe"
-$env:HEARTH_DATA = "$env:TEMP\hearth-alice"; Start-Process $hearth
-$env:HEARTH_DATA = "$env:TEMP\hearth-bob"; Start-Process $hearth
+$env:HEARTH_DATA = "$env:TEMP\hearth-alice"; Start-Process .\target\release\hearth.exe
+$env:HEARTH_DATA = "$env:TEMP\hearth-bob"; Start-Process .\target\release\hearth.exe
 ```
 
 Each window asks for a name and a relay. In Bob's window, type `Bob` and

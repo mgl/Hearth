@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="132 107 760 760">
+  <defs>
+    <linearGradient id="fire" x1=".2" y1="1" x2=".7" y2="0"><stop offset="0" stop-color="#f43f1c"/><stop offset=".5" stop-color="#ff7a1a"/><stop offset="1" stop-color="#ffc24b"/></linearGradient>
+  </defs>
+  <path fill="url(#fire)" fill-rule="evenodd" d="M548 128C570 268 790 336 790 576C790 736 668 846 514 846C466 846 422 836 382 816L262 852C244 857 229 841 235 824L272 710C250 670 238 624 238 576C238 456 318 384 362 288C386 348 410 382 454 406C436 298 470 200 548 128ZM514 484A76 76 0 0 1 554 625L580 722A18 18 0 0 1 563 744H465A18 18 0 0 1 448 722L474 625A76 76 0 0 1 514 484Z"/>
+</svg>

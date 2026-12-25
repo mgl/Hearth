@@ -25,6 +25,11 @@ across upgrades.
 
 ## With Docker
 
+:::note[No release yet]
+The images and the chart below come with the first release. Until then,
+[build from source](../build/#desktop-app-and-relay).
+:::
+
 ```bash
 docker run -d --name hearth-relay --restart unless-stopped \
   -p 7443:7443/udp -p 7443:7443/tcp \

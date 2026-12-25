@@ -37,9 +37,15 @@ cargo build --release
 Then start a relay and connect the app to it:
 
 ```bash
-./target/release/hearth-server --listen 0.0.0.0:7443 --data ./relay-data
-./target/release/hearth relay.example.org:7443
+./target/release/hearth-server --data ./relay-data   # listens on port 7443
+./target/release/hearth 127.0.0.1:7443
 ```
+
+To look around first, `scripts/demo.sh` (Linux and macOS) builds both and opens
+the app with a few friends who write and talk by themselves. It keeps nothing.
+
+To build the relay's container image, `docker buildx build --target relay -t
+hearth-relay .`
 
 ## Browser client
 
@@ -57,21 +63,6 @@ scripts/build-web.sh --dev    # faster build, larger and slower module
 The output goes to `web/`. See [Browser client](../../reference/web/) to
 host it.
 
-## Check your change
-
-Before you open a pull request:
-
-```bash
-cargo fmt --all
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy --locked --target wasm32-unknown-unknown -p hearth-app -p hearth-client-web -p hearth-voice --lib -- -D warnings
-cargo test --workspace -- --skip voice_over_weak_networks
-```
-
-[Testing](../../reference/testing/) describes every suite, and
-[CONTRIBUTING.md](https://github.com/mgl/hearth/blob/main/CONTRIBUTING.md)
-the rest of the process.
-
 ## This documentation
 
 The site lives in `docs/` and is built with
@@ -86,3 +77,9 @@ pnpm build    # static site in docs/dist/
 
 Pages are Markdown files in `docs/src/content/docs/`. Every push to `main`
 that touches `docs/` publishes the site to GitHub Pages.
+
+## Contribute
+
+[CONTRIBUTING.md](https://github.com/mgl/hearth/blob/main/CONTRIBUTING.md) lists
+the checks to run before a pull request, and [Testing](../../reference/testing/)
+describes every suite.
