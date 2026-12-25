@@ -59,6 +59,9 @@ impl Engine {
             } => {
                 self.connected = true;
                 self.over_tcp = tcp;
+                // those for the last connection
+                let held = self.saving.iter_mut().chain([&mut self.held]);
+                held.for_each(|h| h.prekeys.clear());
                 // Only now: two handshakes at once overflow a slow link, and
                 // the relay's certificate may just have been learnt.
                 if let Some(r) = &self.st.relay
@@ -102,7 +105,7 @@ impl Engine {
 
     pub(super) fn publish_bundle(&mut self) {
         let spk = self.st.prekeys.signed_prekey(&self.id);
-        self.net.send(ClientMsg::PublishBundle {
+        self.held.prekeys.push(ClientMsg::PublishBundle {
             identity_x: self.id.x.public,
             identity_x_sig: self.id.x_sig,
             signed_prekey: Box::new(spk),
@@ -112,10 +115,8 @@ impl Engine {
 
     fn upload_one_time(&mut self) {
         let keys = self.st.prekeys.generate_one_time(ONE_TIME_BATCH);
-        // persist the secrets before the public halves can be handed out
+        self.held.prekeys.push(ClientMsg::UploadOneTime { keys });
         self.dirty = true;
-        self.flush();
-        self.net.send(ClientMsg::UploadOneTime { keys });
     }
 
     /// Send what this connection has not carried yet, and ask again for the
@@ -131,7 +132,20 @@ impl Engine {
         for p in waiting {
             self.request_keys(p);
         }
-        for o in self.st.outbox.iter_mut().filter(|o| !o.sent) {
+        self.send_outbox();
+    }
+
+    /// Send what this connection has not carried yet and is saved.
+    pub(super) fn send_outbox(&mut self) {
+        if !self.anon_connected {
+            return;
+        }
+        let unsaved = |r| {
+            let mut held = self.saving.iter().chain([&self.held]);
+            held.any(|h| h.outbox.contains(&r))
+        };
+        let ready = |o: &&mut OutboxItem| !o.sent && !unsaved(o.req);
+        for o in self.st.outbox.iter_mut().filter(ready) {
             o.sent = self.anon.send(ClientMsg::Send {
                 req: o.req,
                 to: o.to.clone(),
@@ -143,7 +157,7 @@ impl Engine {
     pub(super) fn server_msg(&mut self, m: ServerMsg) {
         match m {
             ServerMsg::Deliver { id, ts, payload } => {
-                self.to_ack.push(id);
+                self.held.acks.push(id);
                 self.dirty = true;
                 self.deliver(ts, payload.into());
             }

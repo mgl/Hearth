@@ -4,6 +4,7 @@
 use super::link::Link;
 use super::{Delivery, Event, Mailbox, Reply, Request};
 use crate::Shared;
+use crate::journal::Entry;
 use crate::sessions::Delivered;
 use crate::store::{OTK_LOW_WATERMARK, Queued};
 use hearth_crypto::token::Grant;
@@ -73,7 +74,9 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
                 let message = Queued { id, ts, payload };
                 enqueue(shared, who, message)
             };
-            Reply::Enqueued(to.into_iter().map(queue).collect())
+            let ended = to.iter().copied().map(queue).collect();
+            journal(shared, Entry { ts, payload, to }).await;
+            Reply::Enqueued(ended)
         }
         Request::Attach {
             identity,
@@ -136,7 +139,9 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
                 st.missing(&identity, messages)
             };
             for m in new {
+                let (ts, payload, to) = (m.ts, m.payload.clone(), vec![(identity, m.id)]);
                 enqueue(shared, identity, m);
+                journal(shared, Entry { ts, payload, to }).await;
             }
             Reply::Done
         }
@@ -168,6 +173,14 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
             blobs.retain(|b| !shared.blobs.has(b));
             Reply::Missing(blobs)
         }
+    }
+}
+
+/// The relay that asked may forget what is queued here: have it survive this
+/// one.
+async fn journal(shared: &Shared, entry: Entry) {
+    if let Some(j) = &shared.journal {
+        j.add(&entry).await;
     }
 }
 
