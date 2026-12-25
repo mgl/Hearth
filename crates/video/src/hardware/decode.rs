@@ -62,8 +62,9 @@ fn check_scene(codec: Codec, video: &[u8], open: &OpenDecoder) -> Result<(), Str
         for d in [&mut all, &mut late].into_iter().flatten() {
             d.decode(&frame, &mut made)?;
             let db = likeness(&scene(n), made.planes());
-            if db < LIKE {
-                return Err(format!("frame {n}: looks like {db:.0} dB"));
+            match db >= LIKE {
+                true => {}
+                false => return Err(format!("frame {n}: looks like {db:.0} dB")),
             }
         }
     }

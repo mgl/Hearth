@@ -35,6 +35,6 @@ impl Reader<'_> {
     }
 
     pub fn bits(&mut self, n: u32) -> Option<u32> {
-        (0..n).try_fold(0, |v, _| Some(v << 1 | self.bit()? as u32))
+        (0..n).try_fold(0, |v, _| Some(v * 2 + self.bit()? as u32))
     }
 }
