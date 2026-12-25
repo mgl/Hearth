@@ -94,10 +94,11 @@ impl FileCipher {
     }
 
     /// Seal a whole file into one blob.
-    pub fn seal_all(&self, file: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(sealed_size(file.len() as u64) as usize);
+    pub fn seal_all(&self, plain: &[u8]) -> Vec<u8> {
+        let size = plain.len() as u64;
+        let mut out = Vec::with_capacity(sealed_size(size) as usize);
         for i in 0..self.count {
-            out.extend_from_slice(&self.seal(i, &file[chunk_range(file.len() as u64, i)]));
+            out.extend_from_slice(&self.seal(i, &plain[chunk_range(size, i)]));
         }
         out
     }

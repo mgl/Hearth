@@ -113,6 +113,8 @@ exclude_re = [
     # helpers of the tests in modules under `cfg(all(test, ...))`, which
     # cargo-mutants does not recognise as tests
     " in tests::",
+    # a check for the tests and the fuzz target only
+    "Seen::consistent",
     # the defaults of the trait, which only the browser's links use
     "replace Link::(over_tcp|path) ",
     # equivalent: the fields packed together have no bit in common
