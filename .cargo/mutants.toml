@@ -173,6 +173,8 @@ exclude_re = [
     "replace / with % in (write_private|Log::write)$",
     # diagnostics only: what the log says of an entry cut short
     "delete ! in Log::open",
+    # only sooner than the next try
+    "replace Client::reconnect with \\(\\)",
     # how often the log repeats that a relay cannot be reached
     "replace != with == in keep",
 ]

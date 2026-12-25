@@ -91,6 +91,12 @@ async fn a_phone_joins_a_computer_and_writes() {
         })
     };
     say(&bob, main.me, "hello");
+    // the start of a JPEG of one pixel
+    let face = vec![
+        0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0, 0xff, 0xd9,
+    ];
+    bob.send(Command::SetDisplayName("Bob".into()));
+    bob.send(Command::SetPicture(Some(face.clone())));
     let mut pinned = None;
     event(&main, "the message", |e| match e {
         Event::Relay(r) => {
@@ -109,19 +115,30 @@ async fn a_phone_joins_a_computer_and_writes() {
         phone.join("hearth://add/x".into(), "Phone".into()),
         Err(JoinError::NotACode)
     ));
-    main.send(Command::LinkDevice);
-    let code = event(&main, "a code", |e| match e {
-        Event::Linking(LinkStep::Code(c)) => Some(c),
-        _ => None,
-    })
-    .await;
     let relay = pinned.expect("the relay's certificate");
-    let link = DeviceLink { code, relay }.link();
-    phone.join(link, "Phone".into()).unwrap();
-    shows(&phone, "the wait", |c| {
-        (c.home().joining == Joining::Waiting).then_some(())
+    let ask = async || {
+        main.send(Command::LinkDevice);
+        let code = event(&main, "a code", |e| match e {
+            Event::Linking(LinkStep::Code(c)) => Some(c),
+            _ => None,
+        })
+        .await;
+        let relay = relay.clone();
+        let link = DeviceLink { code, relay }.link();
+        phone.join(link, "Phone".into()).unwrap();
+        shows(&phone, "the wait", |c| {
+            (c.home().joining == Joining::Waiting).then_some(())
+        })
+        .await;
+    };
+    ask().await;
+    phone.cancel_join();
+    shows(&phone, "the end of the wait", |c| {
+        (c.home().joining == Joining::No).then_some(())
     })
     .await;
+    main.send(Command::CancelLinking);
+    ask().await;
     event(&main, "the request", |e| {
         matches!(e, Event::Linking(LinkStep::Confirm { name }) if name == "Phone").then_some(())
     })
@@ -141,6 +158,11 @@ async fn a_phone_joins_a_computer_and_writes() {
     let id = with_bob.id.clone();
     let m = &phone.messages(id.clone(), None)[0];
     assert_eq!((&*m.author, &*m.body, m.mine), ("Bob", "hello", false));
+
+    shows(&phone, "the picture", |c| {
+        (c.picture(id.clone()) == Some(face.clone())).then_some(())
+    })
+    .await;
 
     phone.send_text(id.clone(), None, "  ".into(), None);
     phone.send_text(id.clone(), None, "from my phone".into(), Some(m.id.clone()));
@@ -170,5 +192,6 @@ async fn a_phone_joins_a_computer_and_writes() {
     })
     .await;
     phone.stop();
+    soon("the end", async { while phone.next().await.is_some() {} }).await;
     let _ = std::fs::remove_dir_all(dirs);
 }
