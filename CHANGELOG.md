@@ -24,5 +24,10 @@ The first release. Hearth has:
   parts of the code in Lean.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers. An Android
   prototype, to build from source, reads and writes messages while it is open.
+- **Installation in one step**: one click on Windows, a disk image or one
+  command on macOS, one command or a package on Linux.
+- **Updates that install themselves**: signed, downloaded in the background,
+  and put in place at the next start. A version that fails to start twice
+  gives its place back to the one before.
 - **A relay** configured by one file, that runs alone or with others as one
   service, with metrics, alerts, a dashboard, container images and a Helm chart.
