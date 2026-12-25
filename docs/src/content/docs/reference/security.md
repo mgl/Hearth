@@ -3,16 +3,15 @@ title: Security model
 description: Protocol, threat model and known limits.
 ---
 
-The relay is untrusted by design: it stores and forwards ciphertext, and a
-malicious relay can deny service but cannot read messages, listen to calls or
-impersonate users.
+A malicious relay can refuse service. It cannot read messages, listen to calls
+or impersonate users.
 
 ## Encryption
 
 - **1:1 messages**: PQXDH, then the Double Ratchet. PQXDH is X3DH (signed
   prekey and one-time prekeys) with an ML-KEM-768 key next to the signed
   prekey, under the same signature (see [post-quantum](#post-quantum)). The
-  Double Ratchet uses (AES-256-GCM, padding to 64 bytes). Decryption is transactional: a
+  Double Ratchet uses AES-256-GCM, with padding to 64 bytes. Decryption is transactional: a
   forged or corrupted message never changes the state. Skipped keys are capped
   (against denial of service), replays are detected and simultaneous
   initiation is handled.
@@ -42,8 +41,8 @@ impersonate users.
 
 ### Group administrators
 
-The relay knows nothing of groups, so nobody orders the changes that two
-administrators make at once: each member must reach the same group by itself.
+The relay knows nothing of groups, so each member works out by itself the result
+of changes that two administrators make at once.
 
 - The state of a group lists its administrators, oldest first, each with the
   number of changes they made. Of two states, members take the one where the
@@ -79,8 +78,8 @@ most 12 KiB, and refused if they are not JPEG images of that size.
 
 ## Post-quantum
 
-A quantum computer able to break X25519 does not exist yet, but traffic
-recorded today could be decrypted once one does. Hearth's answer:
+Traffic recorded today could be decrypted once a quantum computer can break
+X25519. Against that:
 
 - **Every session starts with a hybrid key agreement** (PQXDH, as in Signal).
   The signed prekey carries an ML-KEM-768 (FIPS 203) key; the first message
@@ -304,12 +303,5 @@ address or per-user message size is ever an attribute.
 - The cryptography has not been independently audited.
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.
-- The desktop audio path (microphone and speakers through cpal) has not been
-  exercised with real hardware in development, which has no sound card.
-  Device selection was checked against PipeWire with virtual nodes. The
-  encrypted media path is tested with synthetic frames, the Opus pipeline with
-  real signals, echo cancellation and noise suppression with synthetic
-  signals and a simulated room. In the browser, voice is tested end to end
-  with Chromium's fake microphone and audio output.
 
 Report vulnerabilities as described in [SECURITY.md](https://github.com/mgl/hearth/blob/main/SECURITY.md).

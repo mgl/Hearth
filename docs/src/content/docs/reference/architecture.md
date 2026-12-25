@@ -3,26 +3,18 @@ title: Architecture
 description: How the clients, the relay and the crates fit together.
 ---
 
-Hearth has two parts: clients that hold every key, and a relay that routes
-ciphertext. There are no accounts. An identity is an Ed25519 key pair that
-the client generates. The relay is untrusted by design: it cannot read
-messages or call audio, and it learns only the routing metadata listed in
-[known limits](../security/#known-limits).
+Clients hold every key. A relay routes what they encrypt.
 
-```
- ┌──────────── desktop app ────────────┐         ┌──────── browser tab ────────┐
- │ GPUI view ◀─events─ client core     │         │ GPUI (WebGPU) on the page   │
- │           ─commands▶ (actor, Tokio) │         │ client core in a Web Worker │
- │ audio threads: capture → DSP → Opus │         │ AudioWorklet + voice Worker │
- └──────────────┬──────────────────────┘         └──────────────┬──────────────┘
-      QUIC (hearth/1), or TLS/TCP          WebTransport (h3), or WebSocket
-                └────────────────┐         ┌──────────────────────┘
-                          ┌──────▼─────────▼──────┐
-                          │ relay (hearth-server) │  one UDP + TCP port
-                          │ auth, prekeys, queues │──▶ OTLP metrics
-                          │ call rooms (SFU)      │
-                          └───────────────────────┘
-```
+| | Desktop app | Browser |
+|---|---|---|
+| **Interface** | GPUI, on Vulkan, Metal or DirectX 12 | GPUI, on WebGPU |
+| **Client core** | An actor on Tokio | The same, in a Web Worker |
+| **Voice** | Dedicated threads | An AudioWorklet and a Web Worker |
+| **To the relay** | QUIC, or TLS over TCP | WebTransport, or a WebSocket |
+
+The relay (`hearth-server`) listens on one port, UDP and TCP. It authenticates
+devices, keeps queues, prekeys and files, and forwards calls. What it learns is
+in [known limits](../security/#known-limits).
 
 ## Crates
 
@@ -47,42 +39,31 @@ A client opens one connection to the relay. On it:
   length, then a postcard-encoded message, at most 256 KiB.
 - **Unreliable datagrams** carry call media.
 
-Native clients use raw QUIC with ALPN `hearth/1`. Browsers use WebTransport
-(HTTP/3, ALPN `h3`, path `/hearth`) on the same UDP port. When a network
-blocks UDP, desktop clients fall back to TLS over TCP on the same port
-number, through a `CONNECT` tunnel when `HTTPS_PROXY`, `ALL_PROXY` or the
-system settings name an HTTP proxy, which then also resolves the relay's
-name. The system runs the script (PAC) that chooses the proxy, if there is
-one: WinHTTP, CFNetwork or, on Linux, the desktop portal. Hearth never runs
-a script itself. The control stream and the datagrams then share one stream as
-`[kind u8][len u16][payload]` records. Browsers fall back to a WebSocket on
-that port (`wss://host:port/hearth`, ALPN `http/1.1`) carrying the same
-records, when the relay has a CA certificate. Datagrams are dropped when their queue
-is full, as on QUIC; control bytes never are.
+Desktop apps use QUIC (ALPN `hearth/1`). Browsers use WebTransport (ALPN `h3`,
+path `/hearth`) on the same UDP port.
+
+When a network blocks UDP, both turn to the TCP port of the same number: the
+desktop app with TLS, through the system's HTTP proxy if there is one, and the
+browser with a WebSocket (`wss://host:port/hearth`) if the relay has a CA
+certificate. The control stream and the
+datagrams then share the connection, as `[kind u8][len u16][payload]` records.
+Datagrams that do not fit in the queue are dropped, as on QUIC.
 
 ### Authentication
 
-The relay authenticates each connection by identity key, with no account and
-no password:
+Each connection proves the key of its device:
 
-- **Native clients** pin the relay's long-lived Ed25519 certificate on first
-  use. They sign a value exported from the TLS session
-  (`EXPORTER-hearth-auth-v1`), which binds the proof to this connection.
-- **Browsers** check the relay through the Web PKI or against pinned
-  certificate hashes. They sign a fresh relay nonce together with what they
-  verified (`hearth-web-auth-v1`).
+- **Desktop apps** pin the relay's Ed25519 certificate on first use, and sign a
+  value exported from the TLS session (`EXPORTER-hearth-auth-v1`).
+- **Browsers** check the relay with the Web PKI or pinned certificate hashes,
+  and sign a nonce of the relay with what they checked (`hearth-web-auth-v1`).
 
-A new connection with the same identity replaces the old one, and the old
-one receives `Replaced`.
+A new connection of a device replaces the old one, which receives `Replaced`.
 
-Each client also keeps a second, **anonymous** connection: its first frame is
-`Anonymous`, with no identity. The client sends every message over it, and
-fetches prekey bundles, uploads and downloads files and makes calls through
-it, so the relay cannot tie any of them to an identity. `Send`,
-`FetchBundle`, `GetTokenKey`, records, the `Blob` messages and those of calls are
-refused on a signed-in connection, and anything but those and `Ping` on an
-anonymous one (`BadRequest`): receiving, publishing prekeys and getting
-upload tokens go over the signed-in connection.
+Each client also keeps an **anonymous** connection, which names no one. It
+sends messages, fetches prekeys, moves files and makes calls over it. The
+signed-in connection receives, publishes prekeys and gets upload tokens. The
+relay refuses anything on the wrong one (`BadRequest`).
 
 ### Messages
 
@@ -131,8 +112,8 @@ client writes it each time it connects, and reads that of a new contact or
 group member before its first message to them.
 
 - It is sealed under a key made from the ID, always at the same size, in a slot
-  that is a hash of the ID. The relay is never given the ID, so it knows
-  neither whose list it is nor how many devices are on it.
+  that is a hash of the ID. The relay knows neither whose list it is nor how
+  many devices are on it.
 - `PutRecord` and `GetRecord` go over the anonymous connection. The first
   record of a slot takes an upload token. A later one must have a higher
   version and the signature of the same writer, a key made for that alone.
@@ -220,25 +201,16 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
   voice, video and sound each have a key derived from the media key. The tag is
   derived from the media key, and changes with it. Every header field is authenticated as associated data, and a sliding window
   rejects replays.
-- With several others in the call, the sender gives each, with the media key, a
-  secret proof key of its own and its place among the proofs. A proof is the
-  first 4 bytes of HMAC-SHA256 over the hash of all that comes before the
-  proofs, and is checked before the packet is opened. Signatures would cost 64
-  bytes per packet in every call, against 4 per other participant, and none in
-  a call of two. The rate control takes the proofs from the voice's and the
-  video's budgets.
+- With several others in the call, the sender gives each a secret proof key and a
+  place among the proofs. A proof is the first 4 bytes of an HMAC-SHA256 over
+  all that comes before the proofs, and is checked before the packet is opened.
 - The relay works as an SFU that never decodes: it forwards each datagram to
   the other members verbatim, behind a 4-byte timestamp of its own, which
   receivers use to measure jitter.
-- **Rate control.** Congestion shows up as rising delay before any loss, so
-  clients and relay watch the round-trip time against the path's minimum.
-  Each sender adapts its uplink from 6 to 48 kb/s, and moves to 40, 60 and
-  120 ms packets below a few tens of kb/s to save header overhead. Each
-  member also measures its downlink from the relay's timestamps and reports
-  it (`DownlinkBudget`). The relay then caps the senders (`RateCap`), so a
-  listener on a slow link is protected too. With the cap, the relay sends
-  the worst loss it measures on the listeners' downlinks, and the senders
-  add redundancy to match. Details in [Voice](../voice/).
+- **Rate control** follows the round-trip time. Each listener reports what its
+  downlink can take (`DownlinkBudget`), and the relay caps the senders
+  (`RateCap`) and tells them the worst loss. See
+  [Voice](../voice/#resilience).
 - **Video** uses what voice leaves of these budgets, and is the first to go on
   a congested path. See [Video](../video/).
 
@@ -248,16 +220,11 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
 
 - It listens on one UDP port (QUIC and WebTransport, told apart by ALPN) and
   on the same TCP port number (TLS fallback).
-- Limits: total and per-IP connections, frame and payload sizes, offline
-  queue depth, room size. Every rejection is counted in a metric.
-- State: prekeys and offline queues are kept in the data directory.
-  Everything stored is public key material or end-to-end ciphertext.
-- Blobs (files) live in `blobs/` in the data directory, or in memory without
-  one. Limits: size per file, total storage, tokens per identity per day,
-  bytes per second per connection, and a retention period.
-- Telemetry: OpenTelemetry metrics and traces over OTLP (`otel` feature),
-  with aggregate counts only. No identity, room, address or per-user size is
-  ever a label. See [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md).
+- Connections, frames, queues, rooms and files all have limits. Each refusal is
+  counted in a metric.
+- Files are in `blobs/` in the data directory, or in memory without one.
+- Metrics and traces go out over OTLP (`otel` feature), as totals only. See
+  [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md).
 
 ### What the relay stores
 
@@ -284,9 +251,8 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
 - A store that makes no sense is kept as `store.damaged`, and the relay
   starts empty. One that cannot be read stops the start.
 - The keys of the QUIC endpoint derive from the certificate's, so a relay that
-  starts again answers the packets of earlier connections with a stateless
-  reset. The clients reconnect within seconds, not after the 30 s of silence
-  that end a connection.
+  starts again resets the connections of before, and the clients reconnect
+  within seconds.
 
 ### Several relays
 
@@ -331,31 +297,22 @@ as the only owner of everything.
 
 ### Engine
 
-The client core is a **single-threaded actor**. UI commands, relay messages
-and timers are handled one at a time, in order. Ratchet updates therefore
-cannot race, and nothing in the core blocks the UI. The UI sends commands
-and receives events (`crates/client/src/api.rs`). The GPUI view is a pure
-view model on top of them.
+The client core is a **single-threaded actor**: it handles commands of the
+interface, messages of the relay and timers one at a time, so that ratchet
+updates cannot race. The interface sends commands and receives events
+(`crates/client/src/api.rs`), and never waits for the core.
 
-The actor lives in `crates/client/src/engine.rs`; each concern has a module
-under `engine/`: people, sending, receiving, groups, files, voice messages,
-calls, devices. The view follows the same rule in `crates/app/src/app/`. Its
-sidebar and its conversation are drawn apart (`panes.rs`), so that what
-changes many times a second in one leaves the other alone.
+The actor is in `crates/client/src/engine.rs`, with a module for each concern
+under `engine/`. The view is in `crates/app/src/app/`. The sidebar and the
+conversation are drawn apart (`panes.rs`).
 
-A thin runtime facade (`rt.rs`) runs the same core on Tokio on the desktop
-and on the browser's event loop in a Web Worker.
+`rt.rs` runs the same core on Tokio and on the browser's event loop.
 
 ### Networking
 
-The connection supervisor (`net/`) keeps one session to the relay:
-
-- It reconnects with exponential backoff and jitter.
-- It matches requests to responses.
-- It carries media datagrams.
-
-QUIC connection migration keeps calls alive when the network changes, for
-example from Wi-Fi to cellular.
+`net/` keeps one session to the relay. It reconnects with a growing and random
+delay, matches answers to requests, and carries datagrams. QUIC keeps a call
+going when the network changes, from Wi-Fi to cellular for example.
 
 ### Storage
 
@@ -363,33 +320,38 @@ The client state is encrypted with AES-256-GCM:
 
 - The key comes from a random key file kept apart from the state, or from a
   passphrase through Argon2id.
-- What the state produces only leaves once the state is saved: messages,
-  whose keys would otherwise serve again after a crash, public prekeys, whose
-  secrets would be gone, and acknowledgements. When a save fails, because the
-  disk is full for example, messages wait, and it is tried again every 5 s.
-- On desktop, writes go through a temporary file, fsync and an atomic rename,
-  and an OS lock keeps a second instance away. Two processes on one identity
-  would fork its ratchets.
-- The messages of each conversation are sealed apart, in a page
-  (`history/`) under a random key that the state holds. A save writes the
-  state and only the pages that changed: with 250,000 messages, about 1 MB
-  for each new one instead of 37 MB. A changed page is a new file, and the
-  old one goes once the state that lists the new one is on disk, so a save
-  that stops halfway loses nothing.
+- Nothing leaves before the state that produced it is saved: messages, prekeys,
+  acknowledgements. When a save fails, they wait, and it is tried again every
+  5 s.
+- On the desktop, a write goes to a temporary file, then fsync and rename. A
+  lock keeps a second instance away.
+- The messages of each conversation are in a page of their own (`history/`),
+  under a random key that the state holds. A save writes the state and the
+  pages that changed: about 1 MB for a new message with 250,000 in the profile.
 - In the browser, the state lives in IndexedDB, and the Web Locks API keeps
   out a second tab.
 
 ### Desktop audio
 
-```
-mic ─cpal─▶ SPSC ─▶ encoder thread: high-pass, AEC3, DeepFilterNet3, AGC2, Opus ─▶ seal ─▶ datagram
-datagram ─▶ open ─▶ mixer thread: jitter buffers, DRED/LBRR/PLC, mix, limiter ─▶ SPSC ─cpal─▶ speakers
-                         └── played frames ─SPSC─▶ encoder thread (echo reference)
-```
+<ol class="flow">
+	<li>Microphone</li>
+	<li>Echo, noise, level</li>
+	<li>Opus</li>
+	<li>Seal</li>
+	<li>Datagram</li>
+</ol>
 
-- The hardware callbacks use 10 ms buffers and never lock or allocate.
-- The echo canceller's reference is the exact signal sent to the speakers,
-  so no loopback capture or OS processing is needed.
+<ol class="flow">
+	<li>Datagram</li>
+	<li>Open</li>
+	<li>Jitter buffer</li>
+	<li>Mix</li>
+	<li>Speakers</li>
+</ol>
+
+One thread encodes, another mixes. Lock-free rings link them to the callbacks of
+the sound card, which use 10 ms buffers and never lock or allocate. What is
+played goes back to the encoder thread, as the reference of the echo canceller.
 
 ### Browser
 
@@ -398,14 +360,12 @@ microphone, the `AudioContext` and the AudioWorklet. The client core runs in
 a Web Worker, libopus in a second worker, and the browser's AV1 codec in a
 third. See [Browser client](../web/).
 
-## Performance choices
+## Performance
 
-- **Release builds:** thin LTO, one codegen unit, and a target CPU of
-  `x86-64-v3` or `apple-m1`. The wasm build uses SIMD128.
-- **Hardware crypto:** AES-NI, VAES, CLMUL and SHA-NI through aws-lc-rs.
-- **Fewer syscalls:** quinn batches UDP packets with GSO and GRO where the OS
-  supports them. Both ends use BBR congestion control.
-- **Lean UI:** GPU rendering, a virtualized message list, and icons and fonts
-  embedded in the binary.
-- **Measured:** every one of these is benchmarked in CI. See
-  [Testing](../testing/).
+- Release builds use thin LTO, one codegen unit, and `x86-64-v3` or `apple-m1`.
+  WebAssembly uses SIMD128.
+- aws-lc-rs uses the AES and SHA instructions of the processor.
+- quinn sends and receives UDP packets in batches (GSO, GRO), with BBR.
+- The message list only draws what is on screen.
+
+[Testing](../testing/#performance) has the measurements.
