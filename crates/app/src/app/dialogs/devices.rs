@@ -184,7 +184,7 @@ impl HearthApp {
         let idle = self.linking == LinkStep::Idle;
         dialog
             .title("Link to my other device")
-            .child(v_flex().gap_4().child(note(text, p)).when(idle, |d| {
+            .body(v_flex().gap_4().child(note(text, p)).when(idle, |d| {
                 d.child(field("Code", Input::new(code), p)).child(field(
                     "Name of this device",
                     Input::new(name),
