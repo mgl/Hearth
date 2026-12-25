@@ -15,7 +15,9 @@ use std::process::{Child, Command as Process, Stdio};
 use std::time::{Duration, Instant};
 
 const ROLE: &str = "HEARTH_CRASH_ROLE";
-const TIMEOUT: Duration = Duration::from_secs(60);
+/// Less than the 30 s of silence that end a connection: clients must notice
+/// before that the relay they knew is gone.
+const TIMEOUT: Duration = Duration::from_secs(20);
 
 fn random() -> u64 {
     use std::hash::{BuildHasher, Hasher};
