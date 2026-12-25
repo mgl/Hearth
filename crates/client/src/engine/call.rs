@@ -324,8 +324,10 @@ impl Engine {
     pub(super) fn forget_old_keys(&mut self) {
         self.media.change_key();
         let Some(c) = self.call.as_mut() else { return };
-        c.early
-            .retain(|_, (since, ..)| since.elapsed() < EARLY_KEY_KEPT);
+        c.early.retain(|_, (since, ..)| {
+            let late = since.elapsed() >= EARLY_KEY_KEPT;
+            !late
+        });
         let old =
             |_: &IdentityKey, (since, _): &mut (Instant, u32)| since.elapsed() >= OLD_KEY_KEPT;
         for (who, (_, epoch)) in c.current.extract_if(.., old) {
