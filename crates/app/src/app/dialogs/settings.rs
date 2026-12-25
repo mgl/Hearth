@@ -13,7 +13,7 @@ const UPDATES: bool = hearth_client::update::ENABLED;
 #[cfg(target_arch = "wasm32")]
 const UPDATES: bool = false;
 
-/// Whether graphics cards encode our videos on this system.
+/// Whether graphics cards encode or decode videos on this system.
 const GRAPHICS_CARD: bool = cfg!(any(target_os = "linux", windows));
 
 /// Edited copies of the settings, applied on save.
@@ -502,8 +502,8 @@ impl HearthApp {
                     "graphics-card",
                     (
                         "Video on the graphics card",
-                        "Encodes your camera and screen there when it can. Turn off if others \
-                         see a broken picture.",
+                        "Encodes and decodes videos there when it can. Turn off if they look \
+                         broken.",
                     ),
                     d.graphics_card,
                     |d, on| d.graphics_card = on,

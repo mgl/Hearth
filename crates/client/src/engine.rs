@@ -239,7 +239,10 @@ impl Engine {
     ) -> Self {
         let changes = internal_tx.clone();
         media.video.wire(
-            Arc::new(video::platform::Decoders(pictures.clone())),
+            Arc::new(video::platform::Decoders(
+                pictures.clone(),
+                media.video.card.clone(),
+            )),
             Box::new(move || {
                 let _ = changes.send(Internal::VideosChanged);
             }),

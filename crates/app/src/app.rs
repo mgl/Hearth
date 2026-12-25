@@ -123,7 +123,7 @@ pub struct HearthApp {
     faces: Faces,
     /// Look for updates (desktop).
     pub(crate) updates: bool,
-    /// The graphics card may encode our videos (desktop).
+    /// The graphics card may encode and decode videos (desktop).
     graphics_card: bool,
     devices: DeviceChoice,
     alerts: AlertSettings,

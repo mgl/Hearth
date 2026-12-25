@@ -2,6 +2,10 @@
 //! Foundation: each driver installs a transform, which works at its own pace
 //! and tells by events when it wants a picture and when it has a frame.
 
+mod decode;
+
+pub use decode::decoders;
+
 use super::{Backend, Encoder, Open};
 use crate::codec::Config;
 use crate::picture::I420;
@@ -52,24 +56,18 @@ impl Drop for Started {
     }
 }
 
-/// The transforms of the graphics cards that make AV1, the best first.
-fn transforms() -> Result<Vec<IMFActivate>, String> {
-    let output = MFT_REGISTER_TYPE_INFO {
-        guidMajorType: MFMediaType_Video,
-        guidSubtype: MFVideoFormat_AV1,
-    };
+/// The transforms of a kind, the best first.
+fn list(
+    kind: GUID,
+    flags: MFT_ENUM_FLAG,
+    input: Option<*const MFT_REGISTER_TYPE_INFO>,
+    output: Option<*const MFT_REGISTER_TYPE_INFO>,
+) -> Result<Vec<IMFActivate>, String> {
     let (mut list, mut count) = (std::ptr::null_mut(), 0);
     // SAFETY: the list has `count` entries, each read once, and is freed once.
     unsafe {
-        MFTEnumEx(
-            MFT_CATEGORY_VIDEO_ENCODER,
-            MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
-            None,
-            Some(&output),
-            &mut list,
-            &mut count,
-        )
-        .map_err(why("list of encoders"))?;
+        MFTEnumEx(kind, flags, input, output, &mut list, &mut count)
+            .map_err(why("list of transforms"))?;
         if list.is_null() {
             return Ok(Vec::new());
         }
@@ -79,6 +77,21 @@ fn transforms() -> Result<Vec<IMFActivate>, String> {
         CoTaskMemFree(Some(list.cast()));
         Ok(all)
     }
+}
+
+/// The transforms of the graphics cards that make AV1, the best first.
+fn transforms() -> Result<Vec<IMFActivate>, String> {
+    let output = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: MFMediaType_Video,
+        guidSubtype: MFVideoFormat_AV1,
+    };
+    let flags = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
+    list(MFT_CATEGORY_VIDEO_ENCODER, flags, None, Some(&output))
+}
+
+/// Two numbers in one attribute.
+fn two(a: u32, b: u32) -> u64 {
+    u64::from(a) << 32 | u64::from(b)
 }
 
 fn name(a: &IMFActivate) -> String {
@@ -200,7 +213,6 @@ impl Transform {
     /// A type of video, of our size, rate and colors.
     fn video(&self, format: &GUID) -> Result<IMFMediaType, String> {
         let c = self.config;
-        let two = |a: u32, b: u32| u64::from(a) << 32 | u64::from(b);
         // SAFETY: plain calls, on an object just made.
         let made = unsafe {
             MFCreateMediaType().and_then(|t| {

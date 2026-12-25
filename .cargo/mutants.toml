@@ -54,6 +54,7 @@ exclude_globs = [
     "crates/video/src/hardware/linux.rs",
     "crates/video/src/hardware/none.rs",
     "crates/video/src/hardware/windows.rs",
+    "crates/video/src/hardware/windows/**",
     # video in the browser, and the build without video
     "crates/client/src/video/web.rs",
     "crates/client/src/video/disabled.rs",

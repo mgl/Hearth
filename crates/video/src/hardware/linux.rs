@@ -55,3 +55,7 @@ impl Backend for Driver {
         self.encoder.set_bitrate((bps / 1000).max(1)).map_err(text)
     }
 }
+
+pub fn decoders() -> Vec<(String, super::OpenDecoder)> {
+    Vec::new()
+}

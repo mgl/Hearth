@@ -146,7 +146,7 @@ pub struct State {
     pub voice: VoiceSettings,
     pub push_to_talk: PushToTalk,
     pub updates: bool,
-    /// Whether the graphics card may encode our videos.
+    /// Whether the graphics card may encode and decode videos.
     pub graphics_card: bool,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,

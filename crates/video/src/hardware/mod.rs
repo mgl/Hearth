@@ -1,10 +1,11 @@
-//! AV1 made by the graphics card: NVENC and VA-API on Linux, Media Foundation
-//! on Windows. No Mac encodes AV1.
+//! AV1 on the graphics card: NVENC and VA-API on Linux to encode, Media
+//! Foundation on Windows to encode and to decode. No Mac encodes AV1.
 //!
 //! There are many drivers, and some make frames that nobody can read. So the
 //! first video starts on the processor while a thread of its own makes the
 //! card encode a few pictures, and looks at them with our decoder. The card is
-//! used only if they are right, and no more after its first error.
+//! used only if they are right, and no more after its first error. It decodes
+//! under the same terms (see [`Player`]).
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -18,7 +19,10 @@ use self::windows as platform;
 mod none;
 #[cfg(not(any(target_os = "linux", windows)))]
 use none as platform;
+mod decode;
 mod obu;
+
+pub use decode::{DecodeWith, OpenDecoder, Player, check_decoder, decoders};
 
 use crate::Source;
 use crate::codec::{Config, Decoder};
@@ -78,23 +82,50 @@ impl Encoder {
     }
 }
 
-enum State {
+enum State<T> {
     Unknown,
     /// Being tried.
     Trying,
-    Works(Open),
+    Works(T),
     /// There is none, or it failed.
     Useless,
 }
 
-/// This machine's graphics card.
-pub struct Card(Mutex<State>);
+/// This machine's graphics card, for one of its uses: what opens it.
+pub struct Card<T: 'static> {
+    state: Mutex<State<T>>,
+    trial: Trial<T>,
+}
 
-pub static CARD: Card = Card(Mutex::new(State::Unknown));
+/// What there is to try, and how.
+struct Trial<T> {
+    does: &'static str,
+    all: fn() -> Vec<(String, T)>,
+    check: fn(&T) -> Result<(), String>,
+}
 
-impl Card {
-    fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+pub static ENCODES: Card<Open> = Card::new(Trial {
+    does: "encodes",
+    all: encoders,
+    check: |open| check(&**open),
+});
+
+pub static DECODES: Card<OpenDecoder> = Card::new(Trial {
+    does: "decodes",
+    all: decoders,
+    check: |open| check_decoder(&**open),
+});
+
+impl<T: Clone + Send> Card<T> {
+    const fn new(trial: Trial<T>) -> Self {
+        Self {
+            state: Mutex::new(State::Unknown),
+            trial,
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State<T>> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Whether the card can be used. Never waits: the first call starts to
@@ -105,7 +136,7 @@ impl Card {
             *state = State::Trying;
             let tried = std::thread::Builder::new()
                 .name("hearth-card".into())
-                .spawn(|| self.try_all(encoders()));
+                .spawn(|| self.try_all((self.trial.all)()));
             if tried.is_err() {
                 *state = State::Useless;
             }
@@ -114,32 +145,39 @@ impl Card {
     }
 
     /// Keeps the first that works.
-    fn try_all(&self, all: Vec<(String, Open)>) {
+    fn try_all(&self, all: Vec<(String, T)>) {
         for (name, open) in all {
-            match check(&*open) {
+            match (self.trial.check)(&open) {
                 Ok(()) => {
-                    tracing::info!("video: {name} encodes");
+                    tracing::info!("video: {name} {}", self.trial.does);
                     *self.state() = State::Works(open);
                     return;
                 }
-                Err(e) => tracing::info!("video: {name} is not used: {e}"),
+                Err(e) => tracing::info!("video: not used: {name}: {e}"),
             }
         }
         *self.state() = State::Useless;
     }
 
-    pub fn open(&self, c: Config) -> Result<Encoder, String> {
-        let open = match &*self.state() {
-            State::Works(open) => open.clone(),
-            _ => return Err("the graphics card is not used".into()),
-        };
-        open(c)
+    /// What opens it, if it works.
+    pub fn opener(&self) -> Option<T> {
+        match &*self.state() {
+            State::Works(open) => Some(open.clone()),
+            _ => None,
+        }
     }
 
     /// It failed: not used any more.
     pub fn give_up(&self, why: &str) {
         tracing::warn!("video: back to the processor: {why}");
         *self.state() = State::Useless;
+    }
+}
+
+impl Card<Open> {
+    pub fn open(&self, c: Config) -> Result<Encoder, String> {
+        let open = self.opener().ok_or("the graphics card is not used")?;
+        open(c)
     }
 }
 
@@ -318,6 +356,16 @@ mod tests {
         }
     }
 
+    fn trying() -> Card<Open> {
+        let card = Card::new(Trial {
+            does: "encodes",
+            all: Vec::new,
+            check: |open: &Open| check(&**open),
+        });
+        *card.state() = State::Trying;
+        card
+    }
+
     #[test]
     fn the_first_that_works_until_it_fails() {
         let c = Config {
@@ -325,7 +373,7 @@ mod tests {
             height: 180,
             ..CHECKED
         };
-        let card = Card(Mutex::new(State::Trying));
+        let card = trying();
         assert!(card.open(c).is_err());
         let all = [Flaw::NoSuchSize, Flaw::None, Flaw::FailsLater];
         card.try_all(all.map(|f| (String::new(), fake(f))).into());
@@ -342,7 +390,7 @@ mod tests {
         }
         card.give_up("a test");
         assert!(card.open(c).is_err());
-        let card = Card(Mutex::new(State::Trying));
+        let card = trying();
         card.try_all(vec![(String::new(), fake(Flaw::Colors))]);
         assert!(card.open(c).is_err());
     }
@@ -350,8 +398,10 @@ mod tests {
     /// With a card or without, as on CI.
     #[test]
     fn this_machines_card_is_tried_without_waiting() {
-        assert!(!CARD.works(), "not known yet");
-        let trying = || matches!(*CARD.state(), State::Trying);
+        assert!(!ENCODES.works() && !DECODES.works(), "not known yet");
+        let trying = || {
+            matches!(*ENCODES.state(), State::Trying) || matches!(*DECODES.state(), State::Trying)
+        };
         for _ in 0..600 {
             if !trying() {
                 break;
@@ -359,7 +409,8 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert!(!trying());
-        assert_eq!(CARD.works(), CARD.open(CHECKED).is_ok());
+        assert_eq!(ENCODES.works(), ENCODES.open(CHECKED).is_ok());
+        assert_eq!(DECODES.works(), DECODES.opener().is_some());
     }
 
     #[test]

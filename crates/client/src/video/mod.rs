@@ -180,8 +180,8 @@ pub struct Video {
     cap: AtomicU32,
     /// Bytes of proofs in each packet we send.
     proof_bytes: AtomicU32,
-    /// Whether the graphics card may encode.
-    pub card: AtomicBool,
+    /// Whether the graphics card may encode and decode.
+    pub card: Arc<AtomicBool>,
     said: Mutex<Said>,
     on_change: Mutex<Option<OnChange>>,
     pub packets_sent: AtomicU64,

@@ -9,8 +9,8 @@ use crate::media::MediaShared;
 use hearth_proto::IdentityKey;
 use hearth_video::Source;
 use hearth_video::capture::{self, Slot, Taken};
-use hearth_video::codec::{self, Config, Decoder};
-use hearth_video::hardware::{self, CARD};
+use hearth_video::codec::{self, Config};
+use hearth_video::hardware::{self, DECODES, ENCODES, Player};
 use hearth_video::ladder::{Ladder, largest};
 use hearth_video::picture::{I420, Order, Pixels, Scaler, fit, to_bgra};
 use hearth_video::receive::Frame;
@@ -143,9 +143,9 @@ enum Encoder {
 impl Encoder {
     fn new(c: Config, card: bool) -> Result<Self, String> {
         if card {
-            match CARD.open(c) {
+            match ENCODES.open(c) {
                 Ok(e) => return Ok(Self::Card(e)),
-                Err(e) => CARD.give_up(&e),
+                Err(e) => ENCODES.give_up(&e),
             }
         }
         codec::Encoder::new(c).map(|e| Self::Processor(Box::new(e)))
@@ -271,7 +271,7 @@ impl Job {
             };
             let card = video.card.load(Ordering::Relaxed)
                 && (slow || hardware::worth_it(&config))
-                && CARD.works();
+                && ENCODES.works();
             let made_for = (size, format.fps, card);
             let current = match &mut encoder {
                 Some((e, made)) if *made == made_for => e,
@@ -292,7 +292,7 @@ impl Job {
             let frame = match current.encode(picture, bps, key) {
                 Err(e) if card => {
                     // the processor goes on, with a key frame
-                    CARD.give_up(&e);
+                    ENCODES.give_up(&e);
                     encoder = None;
                     fresh = true;
                     continue;
@@ -379,21 +379,17 @@ impl Pattern {
     }
 }
 
-pub struct Decoders(pub Arc<Pictures>);
+/// Where the pictures go, and whether the graphics card may make them.
+pub struct Decoders(pub Arc<Pictures>, pub Arc<AtomicBool>);
 
 impl DecoderFactory for Decoders {
     fn open(&self, of: IdentityKey, source: Source) -> Box<dyn Decode> {
         let (frames, queue) = mpsc::sync_channel(BEHIND);
         let broken = Arc::new(AtomicBool::new(false));
-        let (pictures, failed) = (self.0.clone(), broken.clone());
+        let (pictures, card, failed) = (self.0.clone(), self.1.clone(), broken.clone());
         let spawned = thread::Builder::new()
             .name("hearth-decoder".into())
-            .spawn(move || {
-                if let Err(e) = decode((Some(of), source), &queue, &pictures, &failed) {
-                    tracing::warn!("{e}");
-                    failed.store(true, Ordering::Relaxed);
-                }
-            });
+            .spawn(move || decode((Some(of), source), &queue, &pictures, &card, &failed));
         if let Err(e) = spawned {
             tracing::warn!("no thread to decode a video: {e}");
         }
@@ -459,9 +455,10 @@ fn decode(
     of: Shown,
     queue: &mpsc::Receiver<Frame>,
     pictures: &Pictures,
+    card: &AtomicBool,
     broken: &AtomicBool,
-) -> Result<(), String> {
-    let mut decoder = Decoder::new()?;
+) {
+    let mut player = Player::default();
     let mut shown = Instant::now();
     let mut stats = Stats::default();
     let mut next = queue.recv().ok();
@@ -469,7 +466,9 @@ fn decode(
         let waiting = queue.try_recv().ok();
         let show = worth_showing(waiting.is_some(), shown.elapsed());
         let start = Instant::now();
-        let decoded = decoder.decode(&f.data, |p| {
+        let card = card.load(Ordering::Relaxed) && DECODES.works();
+        let card = card.then(|| DECODES.opener()).flatten();
+        let decoded = player.decode(&f.data, card.as_ref(), |p| {
             if show {
                 stats.shown += 1;
                 shown = Instant::now();
@@ -490,7 +489,6 @@ fn decode(
         stats.decoded(of.1, start.elapsed());
         next = waiting.or_else(|| queue.recv().ok());
     }
-    Ok(())
 }
 
 /// Answers with [`Event::Cameras`].
@@ -604,8 +602,12 @@ mod tests {
         let of = (Some([1; 32]), Source::Camera);
         let (frames, queue) = mpsc::sync_channel(BEHIND);
         let pictures = Arc::new(Pictures::default());
-        let (to, broken) = (pictures.clone(), AtomicBool::new(false));
-        let decoding = thread::spawn(move || decode(of, &queue, &to, &broken));
+        let (to, card, broken) = (
+            pictures.clone(),
+            AtomicBool::new(true),
+            AtomicBool::new(false),
+        );
+        let decoding = thread::spawn(move || decode(of, &queue, &to, &card, &broken));
         let start = Instant::now();
         let (mut sent, mut seen) = (0, 0);
         // waits when the queue is full: it hardly ever gets empty
@@ -628,7 +630,7 @@ mod tests {
             seen += (new && start.elapsed() > 2 * (seen + 1) * LATE) as u32;
         }
         drop(frames);
-        decoding.join().unwrap().unwrap();
+        decoding.join().unwrap();
         assert!(seen >= 3, "{seen} pictures of {sent} frames");
     }
 }

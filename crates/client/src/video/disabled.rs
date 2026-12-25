@@ -9,6 +9,7 @@ use hearth_proto::IdentityKey;
 use hearth_video::Source;
 use hearth_video::receive::Frame;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub struct Devices {
@@ -52,7 +53,8 @@ impl Devices {
     }
 }
 
-pub struct Decoders(pub Arc<Pictures>);
+#[allow(dead_code)]
+pub struct Decoders(pub Arc<Pictures>, pub Arc<AtomicBool>);
 
 impl DecoderFactory for Decoders {
     fn open(&self, _of: IdentityKey, _source: Source) -> Box<dyn Decode> {
