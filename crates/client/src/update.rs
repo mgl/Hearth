@@ -18,9 +18,9 @@ const LATEST: &str = "https://github.com/mgl/hearth/releases/latest/download";
 /// Where to download by hand.
 pub const PAGE: &str = "https://github.com/mgl/hearth/releases/latest";
 const KEY: Option<&str> = match option_env!("HEARTH_UPDATE_KEY") {
-    // what the release workflow gives when the repository has no key
-    Some("") => None,
-    key => key,
+    Some(key) if !key.is_empty() => Some(key),
+    // empty: what the release workflow gives when the repository has no key
+    _ => None,
 };
 /// The file of a release for this system, after its version.
 const SUFFIX: &str = if cfg!(windows) {
