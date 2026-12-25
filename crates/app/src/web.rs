@@ -1,8 +1,9 @@
 //! Browser entry point. The page URL configures the client:
-//! `?relay=host:port&pins=<sha256 hex>,<sha256 hex>&profile=<name>[&audio=0][&debug=1]`.
+//! `?relay=host:port&pins=<sha256 hex>,<sha256 hex>&profile=<name>[&lang=<tag>][&audio=0][&debug=1]`.
 //! Without `pins`, the relay must present a Web PKI certificate for `host`.
 
 use gpui::{App, Task, WindowOptions};
+use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
 use hearth_client::{ClientConfig, Command};
 use wasm_bindgen::prelude::*;
 
@@ -167,10 +168,17 @@ pub fn start() {
         log::set_max_level(log::LevelFilter::Debug);
     }
     let cfg = config();
-    gpui_platform::single_threaded_web()
+    // Chinese, Japanese and Korean come from the browser's fonts: those of
+    // the page have none, and would weigh megabytes
+    let platform = WebPlatform::new_with_backend_and_font_fallback(
+        false,
+        WebBackendPreference::Auto,
+        CanvasFontFallback::EmojiAndCjk,
+    );
+    gpui::Application::with_platform(std::rc::Rc::new(platform))
         .with_assets(crate::Assets)
         .run(move |cx: &mut App| {
-            crate::init(cx);
+            crate::init(query("lang"), cx);
             // the core runs in a Web Worker: this thread only draws
             let start: crate::Starter = std::rc::Rc::new(move |passphrase, cx| {
                 let cfg = cfg.clone().map(|cfg| ClientConfig { passphrase, ..cfg });

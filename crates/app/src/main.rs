@@ -97,7 +97,7 @@ fn main() {
 }
 
 fn open(launch: Launch, links: Links, cx: &mut App) {
-    hearth_app::init(cx);
+    hearth_app::init(std::env::var("HEARTH_LANG").ok(), cx);
     let client = Client::default();
     let data_dir = launch.cfg.data_dir.clone();
     let start = starter(launch.cfg, launch.message);
