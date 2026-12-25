@@ -2,13 +2,13 @@
 //! relay their clients are connected to.
 
 use super::link::Link;
-use super::{Delivery, Event, Mailbox, Reply, Request};
+use super::{Delivery, Event, Holds, Lacks, Mailbox, Reply, Request};
 use crate::Shared;
-use crate::journal::Entry;
 use crate::sessions::Delivered;
-use crate::store::{OTK_LOW_WATERMARK, Queued};
+use crate::store::{Added, OTK_LOW_WATERMARK, Queued, Share};
 use hearth_crypto::token::Grant;
 use hearth_proto::{ErrorCode, IdentityKey, now_millis};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Where an identity is signed in.
@@ -69,14 +69,14 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
     let now = now_millis();
     match request {
         Request::Enqueue { ts, payload, to } => {
-            let queue = |(who, id)| {
+            let message = |(who, id)| {
                 let payload = payload.clone();
-                let message = Queued { id, ts, payload };
-                enqueue(shared, who, message)
+                (who, Queued { id, ts, payload })
             };
-            let ended = to.iter().copied().map(queue).collect();
-            journal(shared, Entry { ts, payload, to }).await;
-            Reply::Enqueued(ended)
+            match enqueue(shared, to.into_iter().map(message).collect()).await {
+                Ok(ended) => Reply::Enqueued(ended),
+                Err(code) => Reply::Refused(code),
+            }
         }
         Request::Attach {
             identity,
@@ -89,25 +89,38 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
                 since,
                 link: link.cloned(),
             };
-            Reply::Attached(attach(shared, identity, new, fresh, now))
+            let sharing = shared.clone();
+            let attach = move |st: &mut Share| Ok(attach(&sharing, st, identity, new, fresh, now));
+            let attached = shared.store.with(&identity, attach).await;
+            attached.map_or_else(Reply::Refused, Reply::Attached)
         }
         Request::Publish { identity, bundle } => {
-            shared.store.lock().publish_bundle(identity, *bundle);
-            Reply::Done
+            let publish = move |st: &mut Share| st.publish_bundle(&identity, &bundle);
+            done(shared.store.with(&identity, publish).await)
         }
         Request::UploadOneTime { identity, keys } => {
-            shared.store.lock().upload_one_time(identity, keys);
-            Reply::Done
+            let upload = move |st: &mut Share| st.upload_one_time(&identity, keys);
+            done(shared.store.with(&identity, upload).await)
         }
         Request::FetchBundle { identity } => {
-            let (bundle, left) = shared.store.lock().fetch_bundle(&identity);
-            if bundle.is_some()
-                && left < OTK_LOW_WATERMARK
+            let fetch = move |st: &mut Share| st.fetch_bundle(&identity);
+            let (bundle, left) = match shared.store.with(&identity, fetch).await {
+                Ok(Some(found)) => found,
+                Ok(None) => return Reply::Bundle(None),
+                Err(code) => return Reply::Refused(code),
+            };
+            // a relay that starts again must not hand it out once more
+            if bundle.one_time.is_some()
+                && let Err(code) = shared.store.synced().await
+            {
+                return Reply::Refused(code);
+            }
+            if left < OTK_LOW_WATERMARK
                 && let Some(a) = shared.attached.lock().get(&identity)
             {
                 a.one_time_low(shared, identity, left as u32);
             }
-            Reply::Bundle(bundle.map(Box::new))
+            Reply::Bundle(Some(Box::new(bundle)))
         }
         Request::Grant { identity, blinded } => {
             let shared = shared.clone();
@@ -128,32 +141,70 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
             one_time,
             messages,
         } => {
-            let new = {
-                let mut st = shared.store.lock();
+            let keep = move |st: &mut Share| {
                 if let Some(b) = bundle {
-                    st.publish_bundle(identity, *b);
+                    st.publish_bundle(&identity, &b)?;
                 }
                 if !one_time.is_empty() {
-                    st.upload_one_time(identity, one_time);
+                    st.upload_one_time(&identity, one_time)?;
                 }
-                st.missing(&identity, messages)
+                Ok(())
             };
-            for m in new {
-                let (ts, payload, to) = (m.ts, m.payload.clone(), vec![(identity, m.id)]);
-                enqueue(shared, identity, m);
-                journal(shared, Entry { ts, payload, to }).await;
+            if let Err(code) = shared.store.with(&identity, keep).await {
+                return Reply::Refused(code);
             }
-            Reply::Done
+            let messages = messages.into_iter().map(|m| (identity, m)).collect();
+            // a full queue is full on the other relay too
+            done(enqueue(shared, messages).await.map(drop))
+        }
+        Request::MailMissing { mailboxes } => {
+            let Some(&([first, ..], _)) = mailboxes.first() else {
+                return Reply::MailMissing(Vec::new());
+            };
+            let missing = move |st: &mut Share| {
+                let missing = |(who, there)| missing(st, &who, there);
+                mailboxes.into_iter().map(missing).collect()
+            };
+            let missing = shared.store.with_share(first, missing).await;
+            missing.map_or_else(Reply::Refused, Reply::MailMissing)
         }
         Request::PutRecord { slot, record, paid } => {
-            let mut st = shared.store.lock();
-            // no room is said first: nothing is to be paid then
-            if !paid && !st.has_record(&slot) && st.has_room_for_records() {
-                return Reply::Refused(ErrorCode::BadToken);
+            let put = move |st: &mut Share| {
+                // no room is said first: nothing is to be paid then
+                if !paid && !st.has_record(&slot)? && st.has_room_for_records() {
+                    return Err(ErrorCode::BadToken);
+                }
+                st.put_record(&slot, &record)
+            };
+            let put = shared.store.with(&slot, put).await;
+            match put {
+                Ok(()) => done(shared.store.synced().await),
+                refused => done(refused),
             }
-            done(st.put_record(slot, record))
         }
-        Request::GetRecord { slot } => Reply::Record(shared.store.lock().record(&slot, now)),
+        Request::GetRecord { slot } => {
+            let get = move |st: &mut Share| st.record(&slot, now);
+            let record = shared.store.with(&slot, get).await;
+            record.map_or_else(Reply::Refused, Reply::Record)
+        }
+        Request::RecordsMissing { mut slots } => {
+            let Some(&([first, ..], _)) = slots.first() else {
+                return Reply::RecordsMissing(slots);
+            };
+            let missing = move |st: &mut Share| {
+                let mut error = None;
+                slots.retain(|(slot, version)| match st.version(slot) {
+                    Ok(here) => outdated(here, *version),
+                    Err(e) => {
+                        error = Some(e);
+                        false
+                    }
+                });
+                error.map_or(Ok(slots), Err)
+            };
+            let missing = shared.store.with_share(first, missing).await;
+            missing.map_or_else(Reply::Refused, Reply::RecordsMissing)
+        }
         Request::BlobCreate { blob, size, age } => {
             let created = now.saturating_sub(age);
             done(shared.blobs.create(blob, size, created, now))
@@ -176,53 +227,52 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
     }
 }
 
-/// The relay that asked may forget what is queued here: have it survive this
-/// one.
-async fn journal(shared: &Shared, entry: Entry) {
-    if let Some(j) = &shared.journal {
-        j.add(&entry).await;
-    }
-}
-
 fn done(r: Result<(), ErrorCode>) -> Reply {
     r.map_or_else(Reply::Refused, |()| Reply::Done)
 }
 
-fn enqueue(shared: &Shared, who: IdentityKey, message: Queued) -> Delivery {
-    // held throughout: who signs in meanwhile gets the message from the queue
-    // or pushed, not both
-    let mut st = shared.store.lock();
-    // a second time: the first answer was lost, or another owner copied it
-    if !shared.cluster.alone() && st.holds(&who, message.id) {
-        return Delivery::Queued;
-    }
-    if st.enqueue(who, message.clone()).is_err() {
-        return Delivery::Full;
-    }
-    let id = message.id;
-    let attached = shared.attached.lock();
-    match attached
-        .get(&who)
-        .and_then(|a| a.deliver(shared, who, message))
-    {
-        Some(Delivered::Acknowledged) => {
-            st.ack(&who, &[id]);
-            Delivery::Online
+/// Queue messages for distinct recipients, or for one, and push them to those
+/// who are there. They outlive this relay once this returns.
+async fn enqueue(
+    shared: &Arc<Shared>,
+    messages: Vec<(IdentityKey, Queued)>,
+) -> Result<Vec<Delivery>, ErrorCode> {
+    let sharing = shared.clone();
+    // by the thread that queues it: who signs in meanwhile gets the message
+    // from the queue or pushed, not both
+    let push = move |st: &mut Share, who: &IdentityKey, m: &Queued, added| {
+        match added {
+            // the first answer was lost, or another owner copied it
+            Added::Again => return Delivery::Queued,
+            Added::Full => return Delivery::Full,
+            Added::New => {}
         }
-        Some(_) => Delivery::Online,
-        None => Delivery::Queued,
-    }
+        let attached = sharing.attached.lock();
+        let there = attached.get(who);
+        match there.and_then(|a| a.deliver(&sharing, *who, m.clone())) {
+            Some(Delivered::Acknowledged) => {
+                // else it comes once more
+                let _ = st.ack(who, &[m.id]);
+                Delivery::Online
+            }
+            Some(_) => Delivery::Online,
+            None => Delivery::Queued,
+        }
+    };
+    let ended = shared.store.enqueue(messages, push).await?;
+    shared.store.synced().await?;
+    Ok(ended)
 }
 
 /// `new` is where `identity` is now. `None` if it signed in elsewhere since.
 fn attach(
     shared: &Shared,
+    st: &mut Share,
     identity: IdentityKey,
     new: Attached,
     fresh: bool,
     now: u64,
 ) -> Option<Mailbox> {
-    let mut st = shared.store.lock();
     {
         let mut attached = shared.attached.lock();
         if let Some(old) = attached.get(&identity)
@@ -235,11 +285,33 @@ fn attach(
         }
         attached.insert(identity, new);
     }
-    st.touch(&identity, now);
+    // a disk that fails does not keep anyone from calls
+    let _ = st.touch(&identity, now);
     Some(Mailbox {
-        pending: st.pending(&identity),
-        one_time: st.one_time_count(&identity) as u32,
-        has_bundle: st.has_bundle(&identity),
+        pending: st.pending(&identity).unwrap_or_default(),
+        one_time: st.one_time_count(&identity).unwrap_or(0) as u32,
+        has_bundle: st.has_bundle(&identity).unwrap_or(false),
+    })
+}
+
+/// Whether the version of a record that is `here`, if any, is older than the
+/// one that is `there`.
+fn outdated(here: Option<u64>, there: u64) -> bool {
+    here.is_none_or(|here| here < there)
+}
+
+/// What the mailbox of `who` lacks of what is in `there`.
+fn missing(st: &Share, who: &IdentityKey, there: Holds) -> Result<Lacks, ErrorCode> {
+    let published = st.bundle(who)?.map(|b| b.published);
+    let here: HashSet<u64> = match there.messages[..] {
+        [] => HashSet::new(),
+        _ => st.waiting(who)?.into_iter().collect(),
+    };
+    let mut messages = there.messages;
+    messages.retain(|id| !here.contains(id));
+    Ok(Lacks {
+        bundle: there.published > published,
+        messages,
     })
 }
 
@@ -265,4 +337,17 @@ fn remove(shared: &Shared, node: Option<&str>, identity: &IdentityKey, conn: u64
 pub fn detach_all(shared: &Shared, link: &Arc<Link>) {
     let there = |a: &Attached| a.link.as_ref().is_some_and(|l| l.id == link.id);
     shared.attached.lock().retain(|_, a| !there(a));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_newer_record_is_asked_for() {
+        assert!(outdated(None, 0));
+        assert!(outdated(Some(4), 5));
+        assert!(!outdated(Some(5), 5));
+        assert!(!outdated(Some(6), 5));
+    }
 }
