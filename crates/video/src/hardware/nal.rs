@@ -244,8 +244,9 @@ fn scaling_list(r: &mut Reader, len: u32) -> Option<()> {
     for _ in 0..len {
         let n = r.number()?;
         // se(v): 1, -1, 2, -2...
-        let change = i64::from(n / 2 + n % 2) * if n % 2 == 1 { 1 } else { -1 };
-        last = (last + change).rem_euclid(256);
+        let size = i64::from(n.div_ceil(2));
+        last += if n % 2 == 1 { size } else { -size };
+        last = last.rem_euclid(256);
         if last == 0 {
             break; // the rest is as the last one
         }
@@ -621,16 +622,17 @@ mod tests {
 
     #[test]
     fn lists_of_scales_are_skipped() {
-        // one that goes up by 1 then down by 1, one that ends at once, and two
-        // of the large ones
+        // up by 1 then down by 1, whole ones and two that end sooner, down to
+        // 0; the last two are the large ones
         let mut w = sps(100);
         w.numbers(&[1, 0, 0]).bits(1, 0).bits(1, 1);
         w.bits(1, 1).numbers(&[1, 2].repeat(8));
-        w.bits(1, 1).numbers(&[16]).bits(4, 0);
-        w.bits(1, 1)
-            .numbers(&[0; 64])
-            .bits(1, 1)
-            .numbers(&[1, 2, 16]);
+        w.bits(1, 1).numbers(&[16]);
+        w.bits(1, 1).numbers(&[2, 14]);
+        w.bits(1, 1).numbers(&[15, 32]).bits(1, 0);
+        w.bits(1, 1).numbers(&[1, 2].repeat(8));
+        w.bits(1, 1).numbers(&[1, 2].repeat(32));
+        w.bits(1, 1).numbers(&[1, 2, 16]);
         w.numbers(&[5, 0, 6]);
         size(&mut w, 1).colors(Some(6), false);
         assert_eq!(told(H264, &w.unit()), Some(((634, 466), BT601)));

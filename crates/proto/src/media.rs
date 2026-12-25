@@ -119,6 +119,12 @@ mod tests {
         assert_eq!(unstamp(b"abc"), None);
     }
 
+    #[test]
+    fn a_frame_fits_with_all_its_proofs() {
+        let proofs = MAX_PROOFS * PROOF_LEN;
+        assert_eq!(MAX_FRAME + HEADER_LEN + 16 + proofs, MAX_MEDIA_PACKET);
+    }
+
     fn packet(len: usize) -> Vec<u8> {
         let mut p = Vec::new();
         MediaHeader {
