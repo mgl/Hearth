@@ -170,6 +170,10 @@ mod tests {
         save_changes(&store, &dir, None).await;
         assert!(store::load(&dir).await.unwrap().has_bundle(&to));
         assert!(!store.lock().take_dirty());
+
+        // only what changed is saved
         std::fs::remove_dir_all(&dir).unwrap();
+        save_changes(&store, &dir, None).await;
+        assert!(!dir.exists());
     }
 }
