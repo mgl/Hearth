@@ -1,0 +1,7 @@
+"Hearth could not start: %{error}": "Hearth 无法启动：%{error}"
+"Hearth is locked": "Hearth 已锁定"
+"Opening profile…": "正在打开个人资料…"
+"Passphrase": "密码短语"
+"Type the passphrase of this profile to open it.": "输入此个人资料的密码短语以将其打开。"
+"Unlock": "解锁"
+"Wrong passphrase.": "密码短语错误。"

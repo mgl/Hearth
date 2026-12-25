@@ -22,6 +22,10 @@ gpui-kit-assets = "1"
 anyhow.workspace = true
 tracing.workspace = true
 async-channel.workspace = true
+# the language of the interface; the component library uses the same crate,
+# and so the same language
+rust-i18n = "4.2"
+sys-locale = "0.3.2"
 # the pictures of videos, as GPUI takes them
 image = { version = "0.25", default-features = false }
 
@@ -43,6 +47,9 @@ global-hotkey = { version = "0.11", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui_platform = { version = "0.3", default-features = false }
+# the platform itself, to choose where missing glyphs come from
+gpui_platform_web = { version = "0.3", default-features = false }
+sys-locale = { version = "0.3.2", features = ["js"] }
 jiff = { version = "1", features = ["js"] }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4"
