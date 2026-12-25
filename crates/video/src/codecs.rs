@@ -134,7 +134,7 @@ mod tests {
     fn a_set_has_what_was_put_in() {
         let s = set(&[Av1, H264]);
         assert_eq!(Codec::ALL.map(|c| s.has(c)), [true, false, true]);
-        assert_eq!(set(&[Av1]), Codecs::AV1);
+        assert_eq!(set(&[Av1, Av1]), Codecs::AV1);
         assert_eq!(s.and(set(&[Hevc, H264])), set(&[H264]));
         assert_eq!(s.without(H264), Codecs::AV1);
         assert_eq!(s.without(Hevc), s);
