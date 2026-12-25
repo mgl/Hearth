@@ -66,7 +66,7 @@ Kubernetes, several relays as one, monitoring.
 |---|---|
 | Desktop | Windows 11, macOS 27 (Apple Silicon), Linux on Wayland |
 | Browser | Chrome, Edge and other recent Chromium ([how](https://mgl.github.io/hearth/reference/web/)) |
-| Android | [A prototype](https://mgl.github.io/hearth/guides/build/#android-app) to build from source: messages, while the app is open |
+| Android | [A prototype](https://mgl.github.io/Hearth/guides/build/#android-app) to build from source: messages, while the app is open |
 
 ## Status
 

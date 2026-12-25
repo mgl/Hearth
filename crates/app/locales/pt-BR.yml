@@ -1,0 +1,7 @@
+"Hearth could not start: %{error}": "Não foi possível iniciar o Hearth: %{error}"
+"Hearth is locked": "O Hearth está bloqueado"
+"Opening profile…": "Abrindo o perfil…"
+"Passphrase": "Frase secreta"
+"Type the passphrase of this profile to open it.": "Digite a frase secreta deste perfil para abri-lo."
+"Unlock": "Desbloquear"
+"Wrong passphrase.": "Frase secreta incorreta."
