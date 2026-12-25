@@ -22,6 +22,22 @@ uses the relay of the page it was opened from.
 Your **ID** is how people reach you: a base58 string derived from your public
 key. It is not secret.
 
+There is no account, and nobody asks who you are. Your identity is the private
+key in your profile folder. If you lose it, only a
+[backup](#back-up-and-move-your-profile) brings it back.
+
+| System | Profile folder |
+|---|---|
+| Linux | `~/.local/share/hearth` |
+| macOS | `~/Library/Application Support/hearth` |
+| Windows | `%LOCALAPPDATA%\hearth` |
+| Browser | the site's storage (IndexedDB) |
+
+**Passphrase**: without one, anyone who can read the folder can open your
+profile. Set it in **Settings → Set a passphrase…**: Hearth then asks for it at
+each start. Nobody can recover a forgotten passphrase. On the desktop,
+`HEARTH_PASSPHRASE` gives it without the prompt.
+
 ## Invite a friend
 
 Click **Copy my invite link**, next to your name at the bottom left, and send
@@ -47,28 +63,6 @@ first launch, the Windows app at each start, and `install.sh` on Linux
 `hearth 'hearth://add/…'`. Each profile runs in one app at a time: a second
 launch hands its link to the open app and exits.
 
-There is no account and no password reset: your identity is the private key
-in your profile folder, and it stays on the device. If you lose it, only a
-[backup](#back-up-and-move-your-profile) brings it back.
-
-| System | Profile folder |
-|---|---|
-| Linux | `~/.local/share/hearth` |
-| macOS | `~/Library/Application Support/hearth` |
-| Windows | `%LOCALAPPDATA%\hearth` |
-| Browser | the site's storage (IndexedDB) |
-
-Losing the folder loses the identity: your contacts would have to add your
-new ID.
-
-**Passphrase**: by default the profile's key sits beside it, so anyone who
-can read the folder (or the browser's storage) can open it. In
-**Settings → Set a passphrase…**, type one twice: from then on Hearth asks
-for it at each start, on the desktop and in the browser, and the key is
-derived from it. The same dialog changes or removes it. Nobody can recover
-a forgotten passphrase, so keep it somewhere safe. On the desktop,
-`HEARTH_PASSPHRASE` gives it at start without the prompt.
-
 ## Contacts
 
 **Add a contact**: <kbd>Ctrl</kbd>+<kbd>N</kbd>, paste their ID, and give them
@@ -84,8 +78,7 @@ group, it waits under **Requests**, at the top of the sidebar:
 - **Block** also drops whatever they send from then on.
 
 Until you accept, they cannot call you, the pictures they send are not
-downloaded,
-and the name they announce is shown with a **(?)**. At most 100 requests
+downloaded, and the name they announce is shown with a **(?)**. At most 100 requests
 wait at once: those of new strangers are dropped until you answer some.
 
 **Block someone**: in their details (<kbd>Ctrl</kbd>+<kbd>I</kbd>), or in the
@@ -135,8 +128,7 @@ files go from your device, and only from it.
 Open the details of a conversation and choose how long its new messages live,
 from an hour to 30 days. Either of you can change it, and the header says so;
 in a group, the admins choose. Each device counts from when it gets the
-message, read or not. This keeps conversations short, it does not bind
-anyone: whoever reads a message can keep a copy.
+message, read or not. Whoever reads a message can still keep a copy.
 
 ### Search
 
@@ -183,11 +175,9 @@ In the browser, files are at most 100 MiB, sent or received.
 
 ## Voice messages
 
-When typing is slow or a call will not hold, record a message: click the
-microphone right of the composer (outside a call), speak, then click
-**Send**, or the bin to drop it. A message lasts up to 10 minutes and is
-sent like a file, end-to-end encrypted, so it reaches a friend who is
-offline. Click **Play** on a voice message to hear it.
+Click the microphone right of the composer (outside a call), speak, then click
+**Send**, or the bin to drop it. A message lasts up to 10 minutes. It is sent
+like a file, end-to-end encrypted, and waits for a friend who is offline.
 
 ## Groups and channels
 

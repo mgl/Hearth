@@ -3,10 +3,9 @@ title: Deploy a relay
 description: Run a Hearth relay for people on other networks; ports, storage, certificates, limits, monitoring and upgrades.
 ---
 
-Everyone in a conversation connects to the same relay. The relay routes
-encrypted messages and voice, keeps messages for contacts who are offline,
-and stores encrypted files until they expire. It cannot read any of them, but
-it is the one service your group depends on: run it somewhere that stays up.
+The relay carries messages and calls, keeps messages for people who are offline,
+and stores files until they expire, all of it encrypted. Everyone in a
+conversation uses the same one: run it on a machine that stays up.
 
 ## What it needs
 
@@ -153,11 +152,11 @@ secret = "/etc/hearth/bucket-secret" # a file with the secret of the key
 
 ## Several relays
 
-One relay is enough for most. Run several for more people than one machine
-can take, or so that the service goes on when a machine stops. They work as one: clients
-connect to any of them, and reach everyone.
+Run several, preferably three, for more people than one machine can take, or so
+that the service goes on when a machine stops. Clients connect to any of them,
+and reach everyone.
 
-Three is a good number. Each queue, device list and file is on two of the relays, and
+Each queue, device list and file is on two of the relays, and
 what a relay held is copied again when it stops: after a few seconds for
 messages, after `cluster.copy_files_after` for files. Two relays that stop at
 the same moment can take messages and files with them.
