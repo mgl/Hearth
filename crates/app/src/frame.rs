@@ -43,11 +43,14 @@ impl Render for Frame {
         v_flex()
             .size_full()
             .when(has_title_bar(window), |d| {
-                // a press there is not one beside the dialog, which closes it
-                let bar = div()
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(bar);
+                let bar = div().occlude().child(bar);
+                // A press there is not one beside the dialog, which closes
+                // it: gpui-component sees to it, but forgets the shadow
+                // around the window. Not on Windows, whose own handling of
+                // the bar and its buttons waits for the same event.
+                let bar = bar.when(cfg!(target_os = "linux"), |d| {
+                    d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                });
                 d.child(deferred(bar).with_priority(ABOVE_DIALOGS))
             })
             .child(
