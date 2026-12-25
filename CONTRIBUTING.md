@@ -137,7 +137,8 @@ GitHub sometimes has no macOS machine to give, and the run then fails:
 After the first release only, make the three packages public (`hearth-relay`,
 `hearth-web` and `charts/hearth`), which GitHub creates private: in the
 [list of packages](https://github.com/mgl?tab=packages), open each one, then
-*Package settings*, *Change visibility*.
+*Package settings*, *Change visibility*. Then remove the *No release yet*
+notes from the README and the documentation.
 
 ### The update key
 

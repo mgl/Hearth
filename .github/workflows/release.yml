@@ -13,7 +13,6 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [feat/project-thread-5w2wn6]
   workflow_dispatch:
 
 concurrency:
