@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::content::{Change, Message};
+use crate::seen;
 
 /// Different reactions a message may have, and how long one may be, in
 /// characters: an emoji can take several.
@@ -189,7 +190,7 @@ impl Engine {
                 let Some((file, view)) = transfer::accept(file) else {
                     return;
                 };
-                if !self.st.seen_set.contains(&m.id) {
+                if !seen::contains(&self.st.seen, &m.id) {
                     self.st.files.insert(m.id, file);
                 }
                 Some(view)
