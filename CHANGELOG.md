@@ -23,6 +23,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keeps the sealed list of someone's devices: it cannot tell whose list it is,
   nor how many devices are on it. Protocol version 7; earlier profiles and
   relay state are not read, so everyone gets a new ID.
+- Browser: the video and voice workers are now Rust, as the client core
+  already was, and the few scripts left are TypeScript. When the video worker
+  cannot start, the call says so. Building the browser client now takes
+  Node.js and pnpm.
 - Relay: when saving its state fails, it tries again 15 s later, not only once
   something else has changed. A message is told to be sent once it is on disk,
   so a relay that crashes loses none; before, it lost those of the last 15 s.

@@ -1,11 +1,11 @@
 //! On the page, for the client worker: the Window-only half of a call.
 //! getUserMedia (with Chromium's echo cancellation, noise suppression and gain
-//! control, as the user's [`VoiceSettings`] say), the AudioContext and its AudioWorklet (`web/voice-worklet.js`),
-//! and the voice worker (`web/voice-worker.js`, libopus as wasm). The voice
+//! control, as the user's [`VoiceSettings`] say), the AudioContext and its AudioWorklet (`web/src/voice-worklet.ts`),
+//! and the voice worker (`crates/voice/src/web.rs`, libopus as wasm). The voice
 //! worker then talks to the client worker over its own `MessageChannel`:
 //! neither audio frames nor packets ever pass through this thread.
 
-use super::{get, js_err as js, msg, obj};
+use super::{get, js_err as js, msg, obj, start_worker};
 use crate::api::{AudioDevice, VoiceSettings};
 use anyhow::{Result, anyhow};
 use js_sys::Array;
@@ -15,11 +15,10 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     AudioContext, AudioContextOptions, AudioWorkletNode, AudioWorkletNodeOptions, ChannelCountMode,
     MediaStream, MediaStreamAudioSourceNode, MediaStreamConstraints, MessageChannel, MessagePort,
-    Worker, WorkerOptions, WorkerType,
+    Worker,
 };
 
 const WORKLET_URL: &str = "voice-worklet.js";
-const WORKER_URL: &str = "voice-worker.js";
 /// Opus's native rate; the browser resamples the devices if needed.
 const RATE: f32 = 48_000.0;
 
@@ -37,7 +36,6 @@ pub(super) struct Live {
 impl Drop for Live {
     fn drop(&mut self) {
         if let Some(w) = &self.voice {
-            let _ = w.post_message(&msg("stop", &[]));
             w.terminate();
         }
         if let Some(n) = &self.node {
@@ -322,9 +320,7 @@ pub(super) async fn start(
         tracing::warn!("audio output: {e:#}");
     }
 
-    let wopts = WorkerOptions::new();
-    wopts.set_type(WorkerType::Module);
-    let voice = Worker::new_with_options(WORKER_URL, &wopts).map_err(js)?;
+    let voice = start_worker("voice")?;
     live.voice = Some(voice.clone());
     // a voice worker that fails to load is reported to the client worker,
     // which owns the call state

@@ -72,6 +72,13 @@ pub fn fit((width, height): (u32, u32), max: (u32, u32)) -> (u32, u32) {
     (even(fw), even(fh))
 }
 
+/// Left and right swapped, in a picture of 4 bytes per pixel without padding.
+pub fn mirror(data: &mut [u8], width: u32) {
+    for row in data.chunks_exact_mut((width as usize * 4).max(1)) {
+        row.as_chunks_mut::<4>().0.reverse();
+    }
+}
+
 /// For each output position, the first input position and the weights (of 256
 /// in all) of it and those that follow.
 fn weights(from: usize, to: usize) -> Vec<(usize, Vec<u32>)> {
@@ -322,6 +329,17 @@ mod tests {
         let px = Pixels::new(data, w, h, w as usize * 4, order).unwrap();
         Scaler::default().convert(px, to, &mut out);
         out
+    }
+
+    #[test]
+    fn a_mirror_swaps_left_and_right_in_each_row() {
+        let px = |n: u8| [n, n + 1, n + 2, n + 3];
+        let mut p = [px(0), px(10), px(20), px(30), px(40), px(50)].concat();
+        mirror(&mut p, 3);
+        let mirrored = [px(20), px(10), px(0), px(50), px(40), px(30)].concat();
+        assert_eq!(p, mirrored);
+        mirror(&mut p, 0); // nothing to swap
+        assert_eq!(p, mirrored);
     }
 
     #[test]

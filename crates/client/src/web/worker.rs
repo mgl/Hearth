@@ -14,7 +14,7 @@ thread_local! {
     static QUEUED: RefCell<Vec<Command>> = const { RefCell::new(Vec::new()) };
 }
 
-fn scope() -> DedicatedWorkerGlobalScope {
+pub(super) fn scope() -> DedicatedWorkerGlobalScope {
     js_sys::global().unchecked_into()
 }
 
@@ -34,7 +34,7 @@ pub(crate) fn post_ui(m: &JsValue, transfer: &[JsValue]) {
     }
 }
 
-/// Entry point of `web/client-worker.js`.
+/// Entry point of the client worker (`web/src/worker.ts`).
 pub fn worker_main() {
     let on_message = Closure::<dyn FnMut(MessageEvent)>::new(|e: MessageEvent| on_page(e.data()));
     scope().set_onmessage(Some(on_message.as_ref().unchecked_ref()));
@@ -48,7 +48,7 @@ fn with_handle(f: impl FnOnce(&ClientHandle)) -> bool {
 fn on_page(data: JsValue) {
     match kind(&data).as_str() {
         "start" => {
-            super::log::init(get(&data, "debug").as_bool().unwrap_or(false));
+            super::log::init("client", get(&data, "debug").as_bool().unwrap_or(false));
             let Some(cfg) = decode::<ClientConfig>(&get(&data, "cfg")) else {
                 post_ui(
                     &msg("start-error", &[("message", "bad config".into())]),

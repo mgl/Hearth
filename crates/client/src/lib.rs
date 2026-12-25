@@ -56,7 +56,7 @@ use std::sync::atomic::Ordering;
 use tokio::sync::mpsc;
 
 #[cfg(target_arch = "wasm32")]
-pub use web::{start_remote, worker_main};
+pub use web::{start_remote, video_worker_main, worker_main};
 
 /// Handle owned by the UI. Cheap to clone; all methods are non-blocking.
 #[derive(Clone)]

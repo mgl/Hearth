@@ -1,5 +1,5 @@
 //! In the client worker: the videos of the call, between the network and the
-//! video worker (`web/video-worker.js`), which has the browser's codec. The
+//! video worker ([`crate::web`]), which has the browser's codec. The
 //! page opens cameras and screens ([`crate::web`]).
 
 use super::{Decode, DecoderFactory, Pictures, What};
@@ -76,7 +76,7 @@ pub(crate) fn source(m: &JsValue) -> Option<Source> {
     Source::ALL.into_iter().find(|s| name(*s) == n)
 }
 
-fn number(m: &JsValue, k: &str) -> u32 {
+pub(crate) fn number(m: &JsValue, k: &str) -> u32 {
     get(m, k).as_f64().unwrap_or(0.0) as u32
 }
 
@@ -172,14 +172,6 @@ impl Core {
                 self.timed(s, false);
             }
             ("late", Some(s)) => self.timed(s, true),
-            ("stats", Some(s)) => tracing::debug!(
-                "{s:?}: captured {}, encoded {}, {} skipped, slowest {} ms, {} done",
-                number(m, "captured"),
-                number(m, "encoded"),
-                number(m, "skipped"),
-                number(m, "slowest"),
-                number(m, "done"),
-            ),
             ("broken", Some(s)) => {
                 if let Some(who) = get(m, "who").as_string().and_then(|w| unhex(&w)) {
                     self.media.video.start_over(who, s);

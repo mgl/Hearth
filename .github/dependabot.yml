@@ -31,8 +31,8 @@ updates:
       actions:
         update-types: [minor, patch]
 
-  # Playwright, for the browser tests and benchmarks, and the documentation
-  # site (pnpm-lock.yaml: the npm ecosystem covers pnpm)
+  # TypeScript, for the browser build, Playwright, for its tests and
+  # benchmarks, and the documentation site (pnpm-lock.yaml: the npm ecosystem covers pnpm)
   - package-ecosystem: npm
     directories: [/, /docs]
     schedule:

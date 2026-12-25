@@ -103,7 +103,7 @@ web-sys = { version = "0.3", features = [
     "AudioContext", "AudioContextOptions", "BaseAudioContext", "AudioNode",
     "AudioDestinationNode", "AudioWorklet", "Worklet", "AudioWorkletNode",
     "AudioWorkletNodeOptions", "ChannelCountMode", "MediaStreamAudioSourceNode",
-    "MessagePort", "MessageChannel", "MessageEvent", "Worker", "WorkerOptions", "WorkerType",
+    "OffscreenCanvas", "MessagePort", "MessageChannel", "MessageEvent", "Worker", "WorkerOptions", "WorkerType",
     "DedicatedWorkerGlobalScope", "WorkerGlobalScope", "WebSocket", "BinaryType",
 ] }
 log = "0.4"
