@@ -3536,6 +3536,7 @@ dependencies = [
  "image",
  "imagesize",
  "js-sys",
+ "libc",
  "log",
  "md-5",
  "md4",

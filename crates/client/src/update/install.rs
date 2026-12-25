@@ -1,0 +1,533 @@
+//! Puts an update in the place of the running app, and the version before it
+//! back if the new one does not start.
+//!
+//! `trial` holds `<from> <to> <starts>` from just before the app is replaced
+//! until the new one has worked for a moment ([`keep`]); `previous` is a copy
+//! of the app it replaced. Whatever stops this, the app is the old one or the
+//! new one: the last step is one rename (on Windows, the installer's).
+
+use super::{REFUSED, Update, VERSION, clean, ready};
+use crate::store::write_over;
+use anyhow::{Context, Result, ensure};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub const TRIAL: &str = "trial";
+pub const PREVIOUS: &str = "previous";
+/// The starts a new version has to work once.
+const STARTS: u32 = 2;
+
+#[derive(Debug, PartialEq, Eq)]
+struct Trial {
+    from: String,
+    to: String,
+    starts: u32,
+}
+
+impl Trial {
+    fn read(dir: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(dir.join(TRIAL)).ok()?;
+        let mut words = text.split(' ').map(str::to_owned);
+        Some(Self {
+            from: words.next()?,
+            to: words.next()?,
+            starts: words.next()?.parse().ok()?,
+        })
+    }
+
+    fn write(&self, dir: &Path) -> Result<()> {
+        let text = format!("{} {} {}", self.from, self.to, self.starts);
+        Ok(write_over(&dir.join(TRIAL), text.as_bytes())?)
+    }
+}
+
+/// What a start does about the update tried last.
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    /// None is under way.
+    Nothing,
+    /// The app is the new one, on its way to work.
+    Trying,
+    /// The new one did not work: put the old one back.
+    GoBack,
+}
+
+/// Judges the trial in `dir`, and counts this start.
+fn judge(dir: &Path, current: &str) -> Result<Verdict> {
+    let Some(mut trial) = Trial::read(dir) else {
+        return Ok(Verdict::Nothing);
+    };
+    if trial.to != current {
+        // still the old one (or one the user installed since)
+        if trial.from == current {
+            write_over(&dir.join(REFUSED), trial.to.as_bytes())?;
+        }
+        keep(dir);
+        return Ok(Verdict::Nothing);
+    }
+    if trial.starts >= STARTS {
+        write_over(&dir.join(REFUSED), trial.to.as_bytes())?;
+        return Ok(Verdict::GoBack);
+    }
+    trial.starts += 1;
+    trial.write(dir)?;
+    Ok(Verdict::Trying)
+}
+
+/// See [`super::start`].
+pub fn start(dir: &Path, key: &hearth_crypto::IdentityKey, install_now: bool) -> Result<bool> {
+    match judge(dir, VERSION)? {
+        Verdict::Trying => return Ok(false),
+        Verdict::GoBack => {
+            let place = place();
+            let back = place.and_then(|p| restore(&dir.join(PREVIOUS), &p).and_then(|()| run(&p)));
+            keep(dir);
+            back.context("the version before this one could not be put back")?;
+            return Ok(true);
+        }
+        // what an update that stopped halfway left beside the app
+        Verdict::Nothing => place().iter().for_each(|p| remove(&aside(p))),
+    }
+    let Some(update) = ready(dir, key, VERSION) else {
+        // the update installed last: nothing else is whole here
+        clean(dir, |name| name.ends_with(".part"));
+        return Ok(false);
+    };
+    if !install_now || obstacle().is_some() {
+        return Ok(false);
+    }
+    install(dir, &update)?;
+    Ok(true)
+}
+
+/// Replace the app by `update`, and start it once this one has quit. The
+/// next start finds out whether it worked. After an error, the app is as it
+/// was, and does not try this version again.
+pub fn install(dir: &Path, update: &Update) -> Result<()> {
+    let done = replace(dir, update, &place()?);
+    if done.is_err() {
+        write_over(&dir.join(REFUSED), update.version.as_bytes())?;
+        keep(dir);
+    }
+    done
+}
+
+fn replace(dir: &Path, update: &Update, place: &Path) -> Result<()> {
+    let previous = dir.join(PREVIOUS);
+    remove(&previous);
+    copy(place, &previous)?;
+    let trial = Trial {
+        from: VERSION.into(),
+        to: update.version.clone(),
+        starts: 0,
+    };
+    trial.write(dir)?;
+    let file = dir.join(&update.file);
+    if cfg!(windows) {
+        // it closes the app if it is still there, and starts the new one
+        Command::new(file)
+            .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=yes"])
+            .spawn()?;
+        return Ok(());
+    }
+    if cfg!(target_os = "macos") {
+        replace_app(&file, place)?;
+    } else {
+        unpack_over(&file, &dir.join("unpacked"), place)?;
+    }
+    run(place)
+}
+
+/// The app works, or there is nothing to try any more: forget the one before.
+pub fn keep(dir: &Path) {
+    if dir.join(TRIAL).exists() {
+        remove(&dir.join(TRIAL));
+        remove(&dir.join(PREVIOUS));
+        if let Ok(place) = place() {
+            remove(&aside(&place));
+        }
+    }
+}
+
+/// What is replaced: `Hearth.app` on macOS, the program elsewhere.
+fn place() -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    if cfg!(target_os = "macos") {
+        // Hearth.app/Contents/MacOS/hearth
+        let app = exe.ancestors().nth(3).context("not in Hearth.app")?;
+        ensure!(
+            app.extension() == Some(OsStr::new("app")),
+            "not in Hearth.app"
+        );
+        return Ok(app.into());
+    }
+    Ok(exe)
+}
+
+/// Why this app cannot install an update itself, in words for the user.
+pub fn obstacle() -> Option<&'static str> {
+    const PACKAGE: &str = "Install it as you installed Hearth.";
+    let Ok(place) = place() else {
+        return Some(PACKAGE);
+    };
+    if cfg!(windows) {
+        // the installer's own folder
+        let installed = place.with_file_name("unins000.exe").exists();
+        return (!installed).then_some(PACKAGE);
+    }
+    if cfg!(target_os = "macos") {
+        // from the archive or the disk image, macOS runs a copy elsewhere
+        return (!writable(&place))
+            .then_some("Move Hearth to the Applications folder: it can then update itself.");
+    }
+    (!ours(&place)).then_some(PACKAGE)
+}
+
+/// Whether the script of the archive put the Linux app at `place`, where this
+/// user can do it again.
+fn ours(place: &Path) -> bool {
+    place.ends_with("bin/hearth") && !place.starts_with("/usr/bin") && writable(place)
+}
+
+/// Whether files can be made beside `place`.
+fn writable(place: &Path) -> bool {
+    let test = place.with_file_name(format!(".hearth-{}", std::process::id()));
+    let made = std::fs::write(&test, "").is_ok();
+    remove(&test);
+    made
+}
+
+/// Where the replaced app goes, beside it: a rename does not cross disks.
+fn aside(place: &Path) -> PathBuf {
+    place.with_extension("update")
+}
+
+pub fn remove(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_dir_all(path);
+}
+
+/// Copy an app, whole or not at all as far as `to` tells.
+fn copy(from: &Path, to: &Path) -> Result<()> {
+    if from.is_dir() {
+        return tool("/usr/bin/ditto", [from.as_os_str(), to.as_os_str()]);
+    }
+    std::fs::copy(from, to)?;
+    // (Windows flushes only what is open for writing)
+    Ok(std::fs::OpenOptions::new()
+        .write(true)
+        .open(to)?
+        .sync_all()?)
+}
+
+/// Put the copy `previous` back in the place of the app.
+fn restore(previous: &Path, place: &Path) -> Result<()> {
+    ensure!(previous.exists(), "it is gone");
+    let aside = aside(place);
+    remove(&aside);
+    if previous.is_dir() {
+        std::fs::create_dir(&aside)?;
+        let new = aside.join("new");
+        copy(previous, &new)?;
+        return swap(&new, place);
+    }
+    if cfg!(windows) {
+        // a running program can be moved, not replaced
+        std::fs::rename(place, &aside)?;
+        return copy(previous, place).inspect_err(|_| {
+            remove(place);
+            let _ = std::fs::rename(&aside, place);
+        });
+    }
+    copy(previous, &aside)?;
+    Ok(std::fs::rename(&aside, place)?)
+}
+
+/// Install the archive `file` of the Linux app with its own script, which
+/// also knows where the icons and the desktop entry go.
+fn unpack_over(file: &Path, work: &Path, place: &Path) -> Result<()> {
+    // <prefix>/bin/hearth
+    let prefix = place.ancestors().nth(2).context("not in a prefix")?;
+    remove(work);
+    std::fs::create_dir(work)?;
+    let args = ["-xzf".as_ref(), file.as_os_str(), "-C".as_ref()];
+    tool("tar", args.into_iter().chain([work.as_os_str()]))?;
+    // one folder, named after the version
+    let mut entries = std::fs::read_dir(work)?;
+    let folder = entries.next().context("the archive is empty")??.path();
+    let done = Command::new("/bin/sh")
+        .arg(folder.join("install.sh"))
+        .env("PREFIX", prefix)
+        .status()?;
+    remove(work);
+    ensure!(done.success(), "install.sh: {done}");
+    Ok(())
+}
+
+/// Put the app of the archive `zip` in the place of `app`, or leave it as it
+/// was.
+fn replace_app(zip: &Path, app: &Path) -> Result<()> {
+    let name = app.file_name().context("not in Hearth.app")?;
+    let work = aside(app);
+    remove(&work);
+    let unzip = ["-x".as_ref(), "-k".as_ref(), zip.as_os_str()];
+    let done = tool(
+        "/usr/bin/ditto",
+        unzip.into_iter().chain([work.as_os_str()]),
+    )
+    // the user may have given the app another name
+    .and_then(|()| {
+        let named = work.join(name);
+        let new = if named.exists() {
+            named
+        } else {
+            work.join("Hearth.app")
+        };
+        swap(&new, app)
+    });
+    remove(&work);
+    done
+}
+
+/// Exchange the folders `new` and `app` in one step, so that a crash leaves
+/// one or the other.
+#[cfg(target_os = "macos")]
+fn swap(new: &Path, app: &Path) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    ensure!(new.is_dir(), "no app in the update");
+    let path = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+    let (from, to) = (path(new)?, path(app)?);
+    // SAFETY: both are C strings that outlive the call; sync takes nothing
+    let done = unsafe {
+        // what is new must be on the disk before the old one is given up
+        libc::sync();
+        libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP)
+    };
+    ensure!(done == 0, "{}", std::io::Error::last_os_error());
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn swap(_: &Path, _: &Path) -> Result<()> {
+    anyhow::bail!("only on macOS")
+}
+
+fn tool(name: &str, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<()> {
+    let done = Command::new(name)
+        .args(args)
+        .status()
+        .context(name.to_owned())?;
+    ensure!(done.success(), "{name}: {done}");
+    Ok(())
+}
+
+/// Start the app as it is, once this one is gone.
+pub fn again() -> Result<()> {
+    run(&place()?)
+}
+
+/// Start the app at `place` once this one is gone: one runs per profile.
+fn run(place: &Path) -> Result<()> {
+    if cfg!(windows) {
+        Command::new(place).spawn()?;
+        return Ok(());
+    }
+    let open = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "exec"
+    };
+    let wait = format!("while kill -0 $1 2>/dev/null; do sleep 0.1; done; {open} \"$2\"");
+    Command::new("/bin/sh")
+        .args(["-c", &wait, "sh", &std::process::id().to_string()])
+        .arg(place)
+        .spawn()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("hearth-install-{name}-{}", std::process::id()));
+        remove(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn trial(dir: &Path, starts: u32) {
+        let (from, to) = ("0.1.0".into(), "0.2.0".into());
+        Trial { from, to, starts }.write(dir).unwrap();
+        std::fs::write(dir.join(PREVIOUS), "old").unwrap();
+    }
+
+    #[test]
+    fn a_start_without_an_update_clears_what_is_left() {
+        let dir = folder("clear");
+        for name in ["hearth-0.0.1.exe", "hearth-9.0.0.exe.part", REFUSED] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        assert!(!start(&dir, &[0; 32], true).unwrap());
+        assert!(!dir.join("hearth-0.0.1.exe").exists());
+        assert!(dir.join("hearth-9.0.0.exe.part").exists());
+        assert!(dir.join(REFUSED).exists());
+        remove(&dir);
+    }
+
+    fn read(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_version_that_never_works_gives_its_place_back() {
+        let dir = folder("judge");
+        assert_eq!(judge(&dir, "0.2.0").unwrap(), Verdict::Nothing);
+        trial(&dir, 0);
+        for _ in 0..STARTS {
+            assert_eq!(judge(&dir, "0.2.0").unwrap(), Verdict::Trying);
+        }
+        assert_eq!(judge(&dir, "0.2.0").unwrap(), Verdict::GoBack);
+        assert_eq!(read(&dir.join(REFUSED)), "0.2.0");
+        assert_eq!(read(&dir.join(PREVIOUS)), "old");
+        remove(&dir);
+    }
+
+    #[test]
+    fn a_version_that_works_keeps_its_place() {
+        let dir = folder("keep");
+        trial(&dir, 0);
+        std::fs::write(dir.join("SHA256SUMS"), "").unwrap();
+        assert_eq!(judge(&dir, "0.2.0").unwrap(), Verdict::Trying);
+        keep(&dir);
+        assert!(!dir.join(TRIAL).exists());
+        assert!(!dir.join(PREVIOUS).exists());
+        for _ in 0..5 {
+            assert_eq!(judge(&dir, "0.2.0").unwrap(), Verdict::Nothing);
+        }
+        // the next update may be there already
+        assert!(dir.join("SHA256SUMS").exists());
+        remove(&dir);
+    }
+
+    #[test]
+    fn an_update_that_did_not_install_is_not_tried_again() {
+        let dir = folder("still-old");
+        trial(&dir, 0);
+        assert_eq!(judge(&dir, "0.1.0").unwrap(), Verdict::Nothing);
+        assert_eq!(read(&dir.join(REFUSED)), "0.2.0");
+        assert!(!dir.join(TRIAL).exists());
+        // the user installed another version meanwhile
+        remove(&dir.join(REFUSED));
+        trial(&dir, 1);
+        assert_eq!(judge(&dir, "0.3.0").unwrap(), Verdict::Nothing);
+        assert!(!dir.join(REFUSED).exists());
+        assert!(!dir.join(TRIAL).exists());
+        remove(&dir);
+    }
+
+    #[test]
+    fn the_program_before_is_put_back() {
+        let dir = folder("restore");
+        let (app, previous) = (dir.join("hearth"), dir.join(PREVIOUS));
+        std::fs::write(&app, "new").unwrap();
+        restore(&previous, &app).unwrap_err();
+        assert_eq!(read(&app), "new");
+        std::fs::write(&previous, "old").unwrap();
+        restore(&previous, &app).unwrap();
+        assert_eq!(read(&app), "old");
+        assert_eq!(aside(&app).exists(), cfg!(windows));
+        remove(&dir);
+    }
+
+    #[test]
+    fn only_a_folder_one_can_write_to_is_writable() {
+        let dir = folder("writable");
+        assert!(writable(&dir.join("hearth")));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        assert!(!writable(&dir.join("missing/hearth")));
+        let bin = dir.join("bin");
+        assert!(!ours(&bin.join("hearth")));
+        std::fs::create_dir(&bin).unwrap();
+        assert!(ours(&bin.join("hearth")));
+        assert!(!ours(&bin.join("other")));
+        assert!(!ours(&dir.join("hearth")));
+        assert!(!ours(Path::new("/usr/bin/hearth")));
+        // the program of the tests is in no place an update could go
+        assert!(obstacle().is_some());
+        remove(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_archive_is_installed_or_nothing_changes() {
+        let dir = folder("archive");
+        let (new, prefix) = (dir.join("hearth-0.2.0"), dir.join("prefix"));
+        let (app, work) = (prefix.join("bin/hearth"), dir.join("work"));
+        std::fs::create_dir_all(new.join("share/icons")).unwrap();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        std::fs::write(new.join("hearth"), "new").unwrap();
+        std::fs::write(new.join("share/icons/icon"), "icon").unwrap();
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/install.sh");
+        std::fs::copy(script, new.join("install.sh")).unwrap();
+        std::fs::write(&app, "old").unwrap();
+        let file = dir.join("update.tar.gz");
+        std::fs::write(&file, "not an archive").unwrap();
+        unpack_over(&file, &work, &app).unwrap_err();
+        assert_eq!(read(&app), "old");
+        let pack = [
+            "-czf".as_ref(),
+            file.as_os_str(),
+            "-C".as_ref(),
+            dir.as_os_str(),
+        ];
+        tool("tar", pack.into_iter().chain(["hearth-0.2.0".as_ref()])).unwrap();
+        unpack_over(&file, &work, &app).unwrap();
+        assert_eq!(read(&app), "new");
+        assert_eq!(read(&prefix.join("share/icons/icon")), "icon");
+        assert_eq!(std::fs::read_dir(prefix.join("bin")).unwrap().count(), 1);
+        assert!(!work.exists());
+        remove(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_app_is_replaced_or_left_as_it_was() {
+        let dir = folder("app");
+        let (app, new) = (dir.join("Hearth.app"), dir.join("new/Hearth.app"));
+        for (app, version) in [(&app, "old"), (&new, "new")] {
+            std::fs::create_dir_all(app).unwrap();
+            std::fs::write(app.join("version"), version).unwrap();
+        }
+        let zip = dir.join("update.zip");
+        std::fs::write(&zip, "not an archive").unwrap();
+        replace_app(&zip, &app).unwrap_err();
+        assert_eq!(read(&app.join("version")), "old");
+        tool(
+            "/usr/bin/ditto",
+            [
+                "-c".as_ref(),
+                "-k".as_ref(),
+                "--keepParent".as_ref(),
+                new.as_os_str(),
+                zip.as_os_str(),
+            ],
+        )
+        .unwrap();
+        let previous = dir.join(PREVIOUS);
+        copy(&app, &previous).unwrap();
+        replace_app(&zip, &app).unwrap();
+        assert_eq!(read(&app.join("version")), "new");
+        assert!(!aside(&app).exists());
+        restore(&previous, &app).unwrap();
+        assert_eq!(read(&app.join("version")), "old");
+        // under another name
+        let renamed = dir.join("Chat.app");
+        std::fs::rename(&app, &renamed).unwrap();
+        replace_app(&zip, &renamed).unwrap();
+        assert_eq!(read(&renamed.join("version")), "new");
+        remove(&dir);
+    }
+}

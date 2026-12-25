@@ -236,6 +236,10 @@ impl HearthApp {
         if d.updates != self.updates {
             self.updates = d.updates;
             self.client.send(Command::SetUpdates(d.updates));
+            #[cfg(not(target_arch = "wasm32"))]
+            if !d.updates {
+                hearth_client::update::forget();
+            }
         }
         let picked = |s: &Entity<DeviceSelect>, current: &Option<AudioDevice>| {
             let picked = s.read(cx).selected_value().cloned();
@@ -343,9 +347,9 @@ impl HearthApp {
                         v.child(separator(p)).child(self.setting(
                             "updates",
                             (
-                                "Look for updates",
-                                "Asks GitHub once a day for the latest version, which shows it \
-                                 your IP address.",
+                                "Keep Hearth up to date",
+                                "Downloads new versions, and installs them when Hearth starts. \
+                                 Asks GitHub once a day, which shows it your IP address.",
                             ),
                             d.updates,
                             |d, on| d.updates = on,

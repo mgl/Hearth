@@ -184,9 +184,11 @@ fn derive_sk(dhs: &[[u8; 32]], ss: &[u8; 32], transcript: &[u8; 32]) -> [u8; 32]
         ikm.extend_from_slice(d);
     }
     ikm.extend_from_slice(ss);
-    let mut sk = [0u8; 32];
-    hkdf(transcript, &ikm, b"hearth-pqxdh-v2", &mut sk);
+    let mut okm = [0u8; 32];
+    hkdf(transcript, &ikm, b"hearth-pqxdh-v2", &mut okm);
+    let sk = okm[..].try_into().unwrap();
     ikm.zeroize();
+    okm.zeroize();
     sk
 }
 
