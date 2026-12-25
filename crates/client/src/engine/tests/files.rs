@@ -175,6 +175,46 @@ async fn a_transfer_stops_when_the_user_or_the_message_says_so() {
 }
 
 #[tokio::test]
+async fn a_deleted_message_takes_its_upload_along() {
+    let mut b = Bench::new("stop-upload");
+    let id = sends(&mut b, "a").await;
+    b.e.dirty = false;
+    b.e.stop_transfers(id);
+    assert!(b.e.dirty && b.e.st.uploads.is_empty() && b.e.uploads.is_empty());
+}
+
+#[tokio::test]
+async fn of_several_files_the_first_has_the_caption_and_the_reply() {
+    let mut b = Bench::new("several");
+    let paths = ["a", "b"].map(|name| on_disk(&b, name)).to_vec();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    b.e.internal_tx = tx;
+    b.e.command(Command::SendPaths {
+        conv: *DIRECT,
+        channel: Some("general".into()),
+        paths,
+        caption: "look".into(),
+        reply: Some([7; 16]),
+    });
+    for (name, caption, reply) in [("a", "look", Some([7; 16])), ("b", "", None)] {
+        let Some(Internal::Opened { to, file }) = rx.recv().await else {
+            panic!("no file");
+        };
+        assert_eq!(file.unwrap().name, name);
+        assert_eq!((&*to.caption, to.reply), (caption, reply));
+        assert_eq!(to.channel.as_deref(), Some("general"));
+    }
+}
+
+#[tokio::test]
+async fn a_voice_message_plays_while_it_is_being_sent() {
+    let mut b = Bench::new("voice-under-way");
+    let id = sends(&mut b, "a").await;
+    b.e.play_voice(*DIRECT, id);
+    assert!(b.e.notes.fetching.is_none() && b.e.downloads.is_empty());
+}
+
+#[tokio::test]
 async fn forgetting_a_conversation_leaves_the_files_of_others() {
     let mut b = Bench::new("forget-files");
     let id = sends(&mut b, "a").await;

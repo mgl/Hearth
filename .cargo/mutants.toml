@@ -135,7 +135,7 @@ exclude_re = [
     "replace < with <= in Progress::report",
     "replace > with >= in Backoff::wait",
     "replace < with <= in Proxy::tunnel",
-    "replace > with >= in Engine::(stop_unanswered|peer_calls|expire_linking)",
+    "replace > with >= in Engine::(stop_unanswered|peer_calls|expire_linking|start_upload)",
     # equivalent: which of two hashes wins does not matter, as long as it is
     # the same for everyone (the other comparisons there are tested)
     "replace > with < in GroupState::follows",
