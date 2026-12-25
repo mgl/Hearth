@@ -3,6 +3,7 @@
 //! Each change makes a whole new state, sent to every member. Which of two
 //! states replaces the other is [`GroupState::follows`]'s to say.
 
+use crate::admins;
 use crate::content::GroupState;
 use hearth_crypto::prims::random;
 use hearth_proto::{IdentityKey, MAX_RECIPIENTS};
@@ -172,9 +173,7 @@ impl Group {
             return false;
         }
         let n = self.made.max(state.changes_of(me)) + 1;
-        if let Some(a) = state.admins.iter_mut().find(|a| a.id == *me) {
-            a.changes = n;
-        }
+        admins::count(&mut state.admins, me, n);
         self.made = n;
         self.ours.push((n, edit));
         if self.ours.len() > OURS_MAX {
