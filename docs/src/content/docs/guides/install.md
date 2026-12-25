@@ -14,28 +14,48 @@ The packages and images below come with the first release. Until then,
 
 ## Desktop app
 
-Download the file for your system from the
-[latest release](https://github.com/mgl/hearth/releases/latest):
+**Windows 11**: run
+[Hearth-Setup.exe](https://github.com/mgl/hearth/releases/latest/download/Hearth-Setup.exe)
+and click *Install*. Hearth opens when it is done. Windows may say that it
+does not know the publisher, because the installer is not signed: choose
+*More info*, then *Run anyway*.
 
-| System | File | Install |
-|---|---|---|
-| Windows 11 | `…-windows-x86_64-setup.exe` | run it; it needs no administrator rights |
-| macOS 27 | `…-macos-arm64.zip` | unzip it and move `Hearth.app` to *Applications* |
-| Debian 13, Ubuntu 24.04 and later | `…-linux-x86_64.deb` | `sudo apt install ./hearth-*.deb` |
-| Fedora | `…-linux-x86_64.rpm` | `sudo dnf install ./hearth-*.rpm` |
-| Other Linux | `…-linux-x86_64.tar.gz` | unpack it and run `./install.sh` (installs to `~/.local`; set `PREFIX` for another place) |
+**Linux and macOS 27** (Apple silicon):
 
-- **Windows** may say that it does not know the publisher, because the
-  installer is not signed: choose *More info*, then *Run anyway*.
-- **macOS**: the app is not notarized. The first time, right-click it and
-  choose *Open*.
-- **Linux** needs Wayland, Vulkan, and PipeWire or ALSA.
+```bash
+curl -fsSL https://github.com/mgl/hearth/releases/latest/download/get-hearth.sh | sh
+```
 
-The app looks for a new version once a day, and tells you. On Windows and
-macOS, it installs it when you ask; on Linux, download the new package. It
-accepts only files signed by the project. Looking for updates shows your IP
-address to GitHub: you can turn it off in the settings. Uninstalling keeps your
-profile (`HEARTH_DATA` below).
+It installs Hearth for you alone, without administrator rights: in `~/.local`
+on Linux (another place: `PREFIX`), in *Applications* on macOS. Linux needs
+Wayland, Vulkan, PipeWire or ALSA, and glibc 2.39 (Debian 13, Ubuntu 24.04,
+Fedora 40 or later).
+
+The [latest release](https://github.com/mgl/hearth/releases/latest) also has:
+
+- a `.deb` and a `.rpm`: `sudo apt install ./hearth-*.deb` or
+  `sudo dnf install ./hearth-*.rpm`;
+- a disk image for macOS,
+  [Hearth.dmg](https://github.com/mgl/hearth/releases/latest/download/Hearth.dmg):
+  drag Hearth to *Applications*. The app is not notarized, so macOS blocks it
+  the first time: allow it in *System Settings*, *Privacy & Security*.
+
+Uninstalling keeps your profile (`HEARTH_DATA` below).
+
+### Updates
+
+Hearth looks for a new version once a day, downloads it while you use the app,
+and installs it the next time it starts, or at once with *Restart now*. It
+accepts only files signed by the project. A version that fails to start twice
+gives its place back to the one before.
+
+With the `.deb` or the `.rpm`, Hearth tells you about new versions, and you
+install the new package.
+
+Looking for updates shows your IP address to GitHub: you can turn it off in
+the settings.
+
+### First start
 
 The first time it starts, it asks for your name and the address of a relay
 (the same one as your contacts), and saves them. An address given on the
