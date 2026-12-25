@@ -22,6 +22,7 @@ pub struct Config {
     pub connections: Connections,
     pub messages: Messages,
     pub files: Files,
+    pub bucket: Bucket,
     pub browsers: Browsers,
     pub cluster: Cluster,
     pub log: Log,
@@ -47,8 +48,21 @@ pub struct Files {
     pub storage: u64,
     #[serde(deserialize_with = "duration")]
     pub keep: Duration,
+    #[serde(deserialize_with = "duration")]
+    pub keep_at_least: Duration,
     #[serde(deserialize_with = "bytes")]
     pub daily_upload: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+pub struct Bucket {
+    pub endpoint: String,
+    pub name: String,
+    pub region: String,
+    pub key: String,
+    /// `None`: files are kept in the data folder.
+    #[serde(deserialize_with = "path")]
+    pub secret: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -113,6 +127,13 @@ impl Config {
             "browsers.certificate needs the names of browsers.hosts"
         );
         c.cluster.check()?;
+        let b = &c.bucket;
+        ensure!(
+            b.secret.is_some() == !b.name.is_empty()
+                && b.secret.is_some() == !b.endpoint.is_empty()
+                && b.secret.is_some() == !b.key.is_empty(),
+            "bucket.endpoint, bucket.name, bucket.key and bucket.secret go together"
+        );
         c.log
             .filter()
             .with_context(|| format!("log.level = {:?}", c.log.level))?;
@@ -334,9 +355,14 @@ mod tests {
                 messages: Messages { storage: 4 << 30 },
                 files: Files {
                     max_size: hearth_crypto::file::MAX_FILE,
-                    storage: 10 << 30,
+                    storage: 50 << 30,
                     keep: Duration::from_secs(30 * 86_400),
-                    daily_upload: 1 << 30,
+                    keep_at_least: Duration::from_secs(3 * 86_400),
+                    daily_upload: 10 << 30,
+                },
+                bucket: Bucket {
+                    region: "us-east-1".into(),
+                    ..Default::default()
                 },
                 browsers: Browsers::default(),
                 cluster: Cluster {
@@ -368,7 +394,7 @@ mod tests {
         let c = read(file, &env, &set).unwrap();
         assert_eq!(c.data, None);
         assert_eq!(c.files.keep, Duration::from_secs(86_400));
-        assert_eq!(c.files.storage, 10 << 30, "left out: the default");
+        assert_eq!(c.files.storage, 50 << 30, "left out: the default");
         assert_eq!((c.connections.max, c.connections.per_ip), (2, 3));
         assert_eq!(c.browsers.hosts, ["a.example", "b.example"]);
         assert_eq!(c.listen, "[::1]:1".parse().unwrap());
@@ -420,6 +446,13 @@ mod tests {
             ("[log]\nlevel = \"a=b=c\"", "log.level = \"a=b=c\""),
             ("[log]\nformat = \"xml\"", "unknown variant `xml`"),
             ("[browsers]\nkey = \"k\"", "go together"),
+            ("[bucket]\nname = \"files\"", "bucket.secret go together"),
+            ("[bucket]\nkey = \"k\"", "bucket.secret go together"),
+            (
+                "[bucket]\nendpoint = \"http://s\"",
+                "bucket.secret go together",
+            ),
+            ("[bucket]\nsecret = \"s\"", "bucket.secret go together"),
             (
                 "[browsers]\nkey = \"k\"\ncertificate = \"c\"",
                 "browsers.hosts",

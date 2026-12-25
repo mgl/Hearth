@@ -13,10 +13,16 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of memory instead of 3.9 GiB, and no longer writes them all again every
   15 s. One-time prekeys survive a crash. `messages.storage` (4 GiB) is the
   space for the messages that wait, with metrics, a dashboard panel and an
-  alert; the chart's volume is now 20 GiB. Relays that make one service only
+  alert; the chart's volume is larger. Relays that make one service only
   send each other what is missing. Thousands of clients that reconnect at once
   get in within a tenth of a second instead of seconds. Earlier relay state is
   not read, but for the certificate and the files.
+- Relay: files can go to an S3 bucket that all the relays of a service share
+  (`[bucket]`), instead of the data folder. Without one, the oldest files now
+  leave when the space is full, though not in their first days
+  (`files.keep_at_least`, 3 days), rather than new ones being refused.
+  `files.storage` is 50 GiB by default, `files.daily_upload` 10 GiB per person,
+  and the chart's volume 60 GiB.
 - Relay: stress tests (`stress`) that start relays and measure what they take,
   in small on every change, and a guide to size a relay.
 - A new logo: a flame that is a speech bubble, with a keyhole. The app shows it

@@ -285,6 +285,18 @@
    "ref": 0.17,
    "max": 1
   },
+  "stress/1 relay, 10 files of 16 MiB/sent_mib_per_s": {
+   "ref": 674.28,
+   "min": 70
+  },
+  "stress/1 relay, 10 files of 16 MiB/fetched_mib_per_s": {
+   "ref": 573.49,
+   "min": 60
+  },
+  "stress/1 relay, 10 files of 16 MiB/relay_memory_peak_mib": {
+   "ref": 71.07,
+   "max": 200
+  },
   "stress/3 relays, a relay is killed/lost": {
    "ref": 0.0,
    "max": 0

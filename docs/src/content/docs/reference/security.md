@@ -261,6 +261,8 @@ address or per-user message size is ever an attribute.
   file per 64 KiB chunk). Anyone who
   learns a blob id can download the ciphertext, but not open it without the
   key. Blobs expire after the relay's retention period (30 days by default).
+  A relay that keeps them in a bucket shows its provider the same sizes and
+  times, but not who sends or fetches.
 - **Post-quantum** protection covers the confidentiality of contents only.
   A future quantum computer could forge Ed25519 signatures (an active attack
   then, not a decryption of the past), open recorded envelopes (metadata),

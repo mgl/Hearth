@@ -13,7 +13,7 @@ it is the one service your group depends on: run it somewhere that stays up.
 | | |
 |---|---|
 | **Network** | One public port, 7443 by default, open for **UDP** (QUIC and WebTransport) and **TCP** (TLS fallback for networks that block UDP). |
-| **Storage** | A persistent folder for the relay's TLS identity, the offline queues and the encrypted files. Files take at most `files.storage` (10 GiB by default), messages that wait `messages.storage` (4 GiB). |
+| **Storage** | A persistent folder for the relay's TLS identity, the offline queues and the encrypted files. Files take at most `files.storage` (50 GiB by default; they can also go to [a bucket](#files-in-a-bucket)), messages that wait `messages.storage` (4 GiB). |
 | **CPU and memory** | Little: the relay forwards voice without decoding it, and messages without opening them. [Size a relay](../scale/) has numbers for thousands of people. |
 
 :::caution[Keep the data folder]
@@ -95,10 +95,12 @@ hearth-server --config relay.toml
 | `connections.per_ip` | 32 | open connections from one address |
 | `messages.storage` | `4 GiB` | space for the messages that wait for people who are away, all together; beyond it, they are refused |
 | `files.max_size` | `100 MiB` | largest file (at most 100 MiB) |
-| `files.storage` | `10 GiB` | space for all files |
+| `files.storage` | `50 GiB` | space for all files; once it is full, the oldest go early |
 | `files.keep` | `30 days` | how long a file waits for its recipients |
-| `files.daily_upload` | `1 GiB` | what one identity may upload per day; each file counts in whole MiB |
+| `files.keep_at_least` | `3 days` | how long it stays even when the space is full; when no file is that old, new ones are refused |
+| `files.daily_upload` | `10 GiB` | what one identity may upload per day; each file counts in whole MiB |
 | `browsers.certificate`, `.key`, `.hosts` | | a CA certificate for browsers (below) |
+| `bucket.endpoint`, `.name`, `.region`, `.key`, `.secret` | | [an S3 bucket](#files-in-a-bucket) for the files |
 | `cluster.nodes`, `.node`, `.secret` | | [several relays](#several-relays) that make one service |
 | `cluster.copy_files_after` | `5 minutes` | how long a relay is gone before its files are copied to another |
 | `log.level` | `info` | a level, or one per module: `info,quinn=warn` |
@@ -111,11 +113,43 @@ and `HEARTH_CONFIG` names the file like `--config`.
 
 The relay reads the file and the certificates again every few seconds, and
 applies what changed without closing a connection. A mistake is logged, and
-the previous settings stay. Only `listen`, `data`, `log.format` and
-`[cluster]` need a restart.
+the previous settings stay. Only `listen`, `data`, `log.format`,
+`[bucket]` and `[cluster]` need a restart.
 
 The relay stops cleanly on <kbd>Ctrl</kbd>+<kbd>C</kbd> or `SIGTERM`: it
 closes the connections and saves its state.
+
+## Files in a bucket
+
+Files are what grows: a thousand people who send 20 MB a day fill 600 GB in 30
+days. The relay can keep them in an S3 bucket instead of its data folder, at
+Amazon or anything else that speaks its protocol:
+
+```toml title="relay.toml"
+[bucket]
+endpoint = "https://s3.eu-west-3.amazonaws.com"
+name = "hearth-files"
+region = "eu-west-3"
+key = "AKIA…"
+secret = "/etc/hearth/bucket-secret" # a file with the secret of the key
+```
+
+- **All the relays of a service** use the same bucket. A file is then in one
+  place rather than on two of them.
+- **The key** needs to list the bucket, and to read, write and delete objects
+  in it. Nothing else should have access: give Hearth a bucket of its own,
+  closed to the public.
+- **What it holds** is encrypted by the apps. The provider sees the size of
+  each file and when it is sent and fetched, but only from the relays: not by
+  whom.
+- **Files that are over** are deleted by the relays, a whole day at a time, up
+  to a day after `files.keep`. A lifecycle rule on the bucket can do it too, a
+  little later, in case the relays are stopped.
+- **`files.storage`** is then only the space in the data folder for files on
+  their way to the bucket. What the bucket may hold has no limit but
+  `files.daily_upload` for each person: watch its size and its cost at the
+  provider, transfers included.
+- Files sent before stay in the data folder until they are over.
 
 ## Several relays
 

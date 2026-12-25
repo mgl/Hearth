@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod metrics;
+pub mod s3;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

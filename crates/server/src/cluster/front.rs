@@ -3,10 +3,10 @@
 
 use super::link::Link;
 use super::{Delivery, Event, Mailbox, Node, Reply, Request, ask, owner};
-use crate::Shared;
 use crate::rooms::{Member, Room};
 use crate::sessions::{Delivered, Session};
 use crate::store::{OTK_LOW_WATERMARK, Queued, StoredBundle, StoredRecord};
+use crate::{Shared, bucket};
 use bytes::Bytes;
 use futures_util::future::join_all;
 use hearth_crypto::devices::verify_record;
@@ -345,16 +345,30 @@ pub async fn create_blob(
     size: u64,
     tokens: Vec<Token>,
 ) -> Result<BlobId, ErrorCode> {
-    let blob: BlobId = random();
-    let request = Request::BlobCreate { blob, size, age: 0 };
-    done(both(shared, &blob, request).await)?;
+    // on its way to the bucket, a file is with the sender's relay only
+    let bucket = shared.blobs.bucket.is_some();
+    let now = now_millis();
+    let blob: BlobId = match bucket {
+        true => bucket::dated(bucket::day(now), random()),
+        false => random(),
+    };
+    if bucket {
+        shared.blobs.create(blob, size, now, now)?;
+    } else {
+        let request = Request::BlobCreate { blob, size, age: 0 };
+        done(both(shared, &blob, request).await)?;
+    }
     let paid = if tokens.len() == blob_tokens(size) {
         spend(shared, tokens).await
     } else {
         Err(ErrorCode::BadRequest)
     };
     if paid.is_err() {
-        both(shared, &blob, Request::BlobCancel { blob }).await;
+        if bucket {
+            shared.blobs.cancel(blob);
+        } else {
+            both(shared, &blob, Request::BlobCancel { blob }).await;
+        }
     }
     paid.map(|()| blob)
 }
@@ -450,6 +464,9 @@ pub async fn put_blob(
     index: u32,
     data: Vec<u8>,
 ) -> Result<(), ErrorCode> {
+    if shared.blobs.bucket.is_some() {
+        return shared.blobs.put(blob, index, data, now_millis()).await;
+    }
     let request = Request::BlobPut { blob, index, data };
     let put = done(both(shared, &blob, request.clone()).await);
     if put != Err(ErrorCode::NotFound) {
@@ -472,6 +489,13 @@ pub async fn get_blob(
     blob: BlobId,
     index: u32,
 ) -> Result<Vec<u8>, ErrorCode> {
+    if shared.blobs.bucket.is_some() {
+        match shared.blobs.get(blob, index).await {
+            // sent before there was a bucket
+            Err(ErrorCode::NotFound) => {}
+            got => return got,
+        }
+    }
     let mut why = None;
     // the others too: they may have had it before the owners changed
     for node in shared.cluster.view().ranking(&blob) {

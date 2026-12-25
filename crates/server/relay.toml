@@ -7,8 +7,8 @@
 # `hearth-server config` checks the result and prints it.
 #
 # The relay reads the file again when it changes. Everything applies at once,
-# without closing a connection, except `listen`, `data`, `log.format` and
-# [cluster], which need a restart.
+# without closing a connection, except `listen`, `data`, `log.format`, [bucket]
+# and [cluster], which need a restart.
 
 # Address and port, over UDP (QUIC) and TCP (networks that block UDP).
 listen = "0.0.0.0:7443"
@@ -32,12 +32,29 @@ storage = "4 GiB"
 [files]
 # Largest file, at most 100 MiB.
 max_size = "100 MiB"
-# Disk space for all files.
-storage = "10 GiB"
+# Disk space for all files. Once it is full, the oldest go early.
+storage = "50 GiB"
 # How long a file waits for its recipients, in days, hours or minutes.
 keep = "30 days"
+# How long it stays even when the space is full. When no file is that old, new
+# ones are refused.
+keep_at_least = "3 days"
 # What one person may upload per day. Each file counts in whole MiB.
-daily_upload = "1 GiB"
+daily_upload = "10 GiB"
+
+[bucket]
+# Keep the files in an S3 bucket instead of the data folder: at Amazon, or
+# anything that speaks its protocol. All relays of a service share it. They
+# delete the files that are over; files.storage is then only for those under
+# way. Changes need a restart. The address, for example
+# "https://s3.eu-west-3.amazonaws.com"; empty: no bucket.
+endpoint = ""
+name = ""
+region = "us-east-1"
+# The id of the access key, which may list the bucket, and read, write and
+# delete what is in it; and a file with its secret.
+key = ""
+secret = ""
 
 [browsers]
 # A certificate that browsers trust (PEM), for example from Let's Encrypt, its

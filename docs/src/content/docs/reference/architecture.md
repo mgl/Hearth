@@ -252,7 +252,13 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
   queue depth, room size. Every rejection is counted in a metric.
 - State: prekeys and offline queues are kept in the data directory.
   Everything stored is public key material or end-to-end ciphertext.
-- Blobs (files) live in `blobs/` in the data directory, or in memory without
+- With a bucket (`crates/server/src/bucket.rs`), a file is staged by the relay
+  its sender is connected to, then stored whole in the bucket before the last
+  chunk is acknowledged. No relay keeps a list: the id of a file starts with
+  the day it was sent, its object is `<day>/<id>`, and one relay deletes each
+  day that is over. A relay reads files by blocks of 1 MiB and keeps the last
+  64 in memory.
+- Otherwise, blobs (files) live in `blobs/` in the data directory, or in memory without
   one. Limits: size per file, total storage, tokens per identity per day,
   bytes per second per connection, and a retention period.
 - Telemetry: OpenTelemetry metrics and traces over OTLP (`otel` feature),

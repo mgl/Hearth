@@ -60,8 +60,9 @@ jobs:
           helm lint deploy/helm/hearth --set "$all"
           helm template test deploy/helm/hearth > /dev/null
           helm template test deploy/helm/hearth --set "$all" > /dev/null
-          helm lint deploy/helm/hearth --set "$all,relay.replicas=3"
-          helm template test deploy/helm/hearth --set "$all,relay.replicas=3" > /dev/null
+          all="$all,relay.replicas=3,relay.bucket.endpoint=https://s3.example.org,relay.bucket.name=files,relay.bucket.key=id,relay.bucket.secretName=bucket"
+          helm lint deploy/helm/hearth --set "$all"
+          helm template test deploy/helm/hearth --set "$all" > /dev/null
 
   deny:
     name: Dependencies (advisories, licenses, sources)

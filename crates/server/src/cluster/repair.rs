@@ -423,7 +423,7 @@ async fn copy_file(
     }
     for index in 0..blob_chunks(size) {
         // expired meanwhile, or unreadable: the other relay forgets it too
-        let Ok(data) = shared.blobs.get(blob, index).await else {
+        let Ok(data) = shared.blobs.get_here(blob, index).await else {
             return false;
         };
         debug_assert!(data.len() <= BLOB_CHUNK);
