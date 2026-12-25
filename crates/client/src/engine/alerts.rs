@@ -10,7 +10,7 @@ const ALERT_GAP: Duration = Duration::from_secs(5);
 const ALERT_GAP_MAX: Duration = Duration::from_secs(300);
 /// Longest text shown in an alert, in characters.
 const ALERT_TEXT: usize = 200;
-/// Two rising notes and a pause (`cargo run -p hearth-voice --example sounds`).
+/// Knocks on wood and a pause (`cargo run -p hearth-voice --example sounds`).
 const RINGTONE: &[u8] = include_bytes!("../../assets/ringtone.ogg");
 
 /// The last alert of a conversation.

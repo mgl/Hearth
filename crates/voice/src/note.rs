@@ -59,13 +59,22 @@ pub struct NoteEncoder {
 
 impl NoteEncoder {
     pub fn new() -> codec::Result<Self> {
+        Self::with(BITRATE, ctl::SIGNAL_VOICE)
+    }
+
+    /// For the sounds of the app: the codec of voice bends their notes.
+    pub fn for_sounds() -> codec::Result<Self> {
+        Self::with(64_000, ctl::SIGNAL_MUSIC)
+    }
+
+    fn with(bitrate: i32, signal: i32) -> codec::Result<Self> {
         let mut enc = Encoder::new_voip(RATE as i32)?;
         for (req, v) in [
-            (ctl::BITRATE, BITRATE),
+            (ctl::BITRATE, bitrate),
             (ctl::VBR, 1),
             (ctl::DTX, 1),
             (ctl::COMPLEXITY, 10),
-            (ctl::SIGNAL, ctl::SIGNAL_VOICE),
+            (ctl::SIGNAL, signal),
         ] {
             enc.set(req, v)?;
         }
@@ -438,6 +447,28 @@ mod tests {
         );
         let (a, b) = (rms(&pcm), rms(&out));
         assert!((b / a - 1.0).abs() < 0.3, "{a} vs {b}");
+    }
+
+    #[test]
+    fn a_sound_of_the_app_keeps_its_notes() {
+        // knocks on wood
+        let knock = |t: f32| match t < 0.0 {
+            true => 0.0,
+            false => (-38.0 * t).exp() * (std::f32::consts::TAU * 560.0 * t).sin(),
+        };
+        let pcm: Vec<f32> = (0..RATE)
+            .map(|i| i as f32 / RATE as f32)
+            .map(|t| 0.3 * (knock(t) + knock(t - 0.125) + knock(t - 0.5)))
+            .collect();
+        let missed = |mut enc: NoteEncoder| {
+            enc.push(&pcm).unwrap();
+            let out = decode(&enc.finish().unwrap()).unwrap();
+            let gap: Vec<f32> = pcm.iter().zip(&out).map(|(a, b)| a - b).collect();
+            rms(&gap) / rms(&pcm)
+        };
+        let sound = missed(NoteEncoder::for_sounds().unwrap());
+        let voice = missed(NoteEncoder::new().unwrap());
+        assert!(sound < 0.25 && sound < voice / 2.0, "{sound}, {voice}");
     }
 
     #[test]
