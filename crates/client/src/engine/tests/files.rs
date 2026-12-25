@@ -197,7 +197,8 @@ async fn of_several_files_the_first_has_the_caption_and_the_reply() {
         reply: Some([7; 16]),
     });
     for (name, caption, reply) in [("a", "look", Some([7; 16])), ("b", "", None)] {
-        let Some(Internal::Opened { to, file }) = rx.recv().await else {
+        let next = tokio::time::timeout(Duration::from_secs(10), rx.recv());
+        let Ok(Some(Internal::Opened { to, file })) = next.await else {
             panic!("no file");
         };
         assert_eq!(file.unwrap().name, name);
