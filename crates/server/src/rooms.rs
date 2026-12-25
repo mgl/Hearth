@@ -61,9 +61,14 @@ struct Remote {
 /// much of each, more than what stops them: they do not come and go.
 const RESUME_VIDEO: u32 = MIN_VIDEO / 2 * 3;
 
+/// Who sent something less than this ago is still at it, ms.
+const RECENT_MS: u64 = 1000;
+
+/// Late enough from the start that 0, for a member who sent nothing yet, is
+/// not recent.
 fn now_ms() -> u64 {
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-    START.elapsed().as_millis() as u64
+    RECENT_MS + START.elapsed().as_millis() as u64
 }
 
 /// No connection has this number.
@@ -71,11 +76,11 @@ const NOT_OURS: u64 = 0;
 
 impl Member {
     fn talking(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.pace.talked_ms.load(Ordering::Relaxed)) < 1000
+        now_ms.saturating_sub(self.pace.talked_ms.load(Ordering::Relaxed)) < RECENT_MS
     }
 
     fn showing(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.pace.showed_ms.load(Ordering::Relaxed)) < 1000
+        now_ms.saturating_sub(self.pace.showed_ms.load(Ordering::Relaxed)) < RECENT_MS
     }
 }
 
@@ -574,6 +579,11 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn who_sent_nothing_is_not_at_it_even_as_the_relay_starts() {
+        assert!(now_ms() - Pace::default().talked_ms.into_inner() >= RECENT_MS);
     }
 
     #[tokio::test]

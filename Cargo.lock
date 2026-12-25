@@ -3511,12 +3511,15 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "gpui_platform_web",
  "hearth-client",
  "image",
  "jiff 1.1.1",
  "js-sys",
  "log",
  "mimalloc",
+ "rust-i18n",
+ "sys-locale",
  "tracing",
  "tracing-subscriber",
  "wasm-bindgen",
@@ -8486,7 +8489,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "js-sys",
  "libc",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
