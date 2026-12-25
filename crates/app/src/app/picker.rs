@@ -440,7 +440,7 @@ impl Render for Picker {
 #[derive(Clone)]
 pub(super) enum PickFor {
     Composer,
-    Reaction(MessageView),
+    Reaction(Box<MessageView>),
 }
 
 /// The picker on screen.

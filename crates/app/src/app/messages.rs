@@ -777,7 +777,7 @@ impl HearthApp {
                         .ghost()
                         .small()
                         .on_click(move |ev, window, cx| {
-                            let what = PickFor::Reaction(all.clone());
+                            let what = PickFor::Reaction(Box::new(all.clone()));
                             more.update(cx, |this, cx| {
                                 this.reacting = None;
                                 this.open_picker(what, ev.position(), window, cx)
