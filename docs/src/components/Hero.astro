@@ -1,0 +1,71 @@
+---
+// The first screen of the site: what Hearth is, the command that starts it,
+// and what it looks like. Only the home page has a hero.
+import { Image } from 'astro:assets';
+import { LinkButton } from '@astrojs/starlight/components';
+import Command from './Command.astro';
+import dark from '../assets/screenshot-dark.png';
+import light from '../assets/screenshot-light.png';
+
+const { data } = Astro.locals.starlightRoute.entry;
+const { title = data.title, tagline, actions = [] } = data.hero ?? {};
+const alt = 'Hearth: a group with its channels, friends in the voice room, and a conversation';
+const shot = { alt, widths: [800, 1400, 2400], sizes: '(min-width: 72rem) 68rem, 95vw', loading: 'eager' } as const;
+---
+
+<div class="home-hero">
+	<h1 id="_top" data-page-title>{title}</h1>
+	<p class="tagline">{tagline}</p>
+	<Command
+		label="Try it alone, on Linux or macOS: a relay, a few friends and the app"
+		command="git clone https://github.com/mgl/hearth && hearth/scripts/demo.sh"
+	/>
+	<div class="actions">
+		{actions.map(({ text, link, variant }) => <LinkButton href={link} variant={variant}>{text}</LinkButton>)}
+	</div>
+	<Image src={dark} {...shot} class="shot light:sl-hidden" />
+	<Image src={light} {...shot} class="shot dark:sl-hidden" />
+</div>
+
+<style>
+	.home-hero {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 1.5rem;
+		padding-block: clamp(2rem, 6vh, 4.5rem) 1rem;
+		text-align: center;
+	}
+	h1 {
+		max-width: 14ch;
+		color: var(--sl-color-white);
+		font-size: clamp(2.6rem, 7.5vw, 5rem);
+		font-weight: 700;
+		letter-spacing: -0.035em;
+		line-height: 1.02;
+		text-wrap: balance;
+	}
+	.tagline {
+		max-width: 38rem;
+		color: var(--sl-color-gray-2);
+		font-size: clamp(1.05rem, 2vw, 1.3rem);
+		text-wrap: pretty;
+	}
+	.home-hero :global(.command) {
+		max-width: 43rem;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0.5rem 1rem;
+	}
+	.shot {
+		width: 100%;
+		height: auto;
+		margin-top: 1.5rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.9rem;
+		box-shadow: 0 2rem 8rem -2rem #ff6a1a73;
+	}
+</style>

@@ -3,10 +3,9 @@ title: Why Hearth
 description: What Hearth is for, the choices behind it, and what it does not do yet.
 ---
 
-Hearth is chat and voice for small circles: friends, a team, a club. It keeps
-what made Discord-style apps pleasant, direct messages, groups with channels
-and a voice room you can drop into, and leaves out what most of them require:
-an account, a phone number, and trust in whoever runs the server.
+Hearth is Discord the way it should be: the channels, the voice room you drop
+into, the screen you share, for friends, a team or a club. Without the account,
+the phone number, or trust in whoever runs the server.
 
 ## Principles
 

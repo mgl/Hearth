@@ -9,12 +9,17 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Hearth',
-			description: 'Chat and voice in the style of Discord, written in Rust. End-to-end encrypted everywhere. No account.',
+			description: 'Discord, the way it should be. End-to-end encrypted, no account, native speed.',
 			logo: { src: './src/assets/hearth.svg' },
 			favicon: '/favicon.svg',
+			head: [
+				{ tag: 'meta', attrs: { property: 'og:image', content: 'https://mgl.github.io/hearth/social.png' } },
+				{ tag: 'meta', attrs: { name: 'twitter:image', content: 'https://mgl.github.io/hearth/social.png' } },
+			],
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/mgl/hearth' }],
 			editLink: { baseUrl: 'https://github.com/mgl/hearth/edit/main/docs/' },
 			lastUpdated: true,
+			components: { Hero: './src/components/Hero.astro' },
 			customCss: ['./src/styles/custom.css'],
 			sidebar: [
 				{
