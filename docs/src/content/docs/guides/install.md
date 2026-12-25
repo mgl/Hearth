@@ -7,6 +7,11 @@ Hearth has two parts: the **app**, on the desktop or in the browser, and a
 **relay** that routes encrypted messages and voice between apps. Everyone in
 a conversation connects to the same relay.
 
+:::note[No release yet]
+The packages and images below come with the first release. Until then,
+[build from source](../build/).
+:::
+
 ## Desktop app
 
 Download the file for your system from the

@@ -82,28 +82,31 @@ async fn main() -> anyhow::Result<()> {
             reply: None,
         })
     };
-    dm(&bob, &alice, "Hi Alice! Have you tried the voice calls?");
+    // before the others: the app opens on the latest conversation
+    dm(&erin, &alice, "Hi! We met at the conference.");
+    erin.send(Command::CreateGroup {
+        name: "Conference".into(),
+        members: vec![alice.me],
+    });
     settle().await;
-    dm(
-        &alice,
-        &bob,
-        "Yes, Opus at 48 kHz with FEC, the latency is really low.",
-    );
+    dm(&bob, &alice, "Are you coming on Saturday?");
+    settle().await;
+    dm(&alice, &bob, "Yes! I'll bring the board games.");
     settle().await;
     bob.send(Command::SendText {
         conv: ConvId::Direct(alice.me),
         channel: None,
-        body: "And everything is end-to-end encrypted, voice too 👌".into(),
+        body: "Perfect, see you at seven 👌".into(),
         reply: last(&bob).map(|(_, id)| id),
     });
     settle().await;
     react(&alice, "🎉");
     settle().await;
-    dm(&dave, &alice, "Hey, it's Dave. See you tonight?");
+    dm(&dave, &alice, "Call me when you are home?");
     settle().await;
 
     alice.send(Command::CreateGroup {
-        name: "Rust Club".into(),
+        name: "Campfire".into(),
         members: vec![bob.me, carol.me, dave.me],
     });
     let g = loop {
@@ -111,10 +114,12 @@ async fn main() -> anyhow::Result<()> {
             break g.id;
         }
     };
-    alice.send(Command::AddChannel {
-        group: g,
-        name: "audio".into(),
-    });
+    for name in ["design", "releases"] {
+        alice.send(Command::AddChannel {
+            group: g,
+            name: name.into(),
+        });
+    }
     settle().await;
     let gm = |from: &ClientHandle, body: &str| {
         from.send(Command::SendText {
@@ -124,36 +129,33 @@ async fn main() -> anyhow::Result<()> {
             reply: None,
         })
     };
-    gm(&alice, "Welcome! No accounts, just keys 🔑");
+    gm(&alice, "Welcome! No sign-up, no phone number, just us 🔥");
     settle().await;
-    gm(&carol, "Nice. So the relay only sees encrypted blobs?");
+    gm(&carol, "So the server can't read any of this?");
     settle().await;
     gm(
         &alice,
-        "Exactly: X3DH + Double Ratchet for 1:1, Sender Keys for groups.",
+        "It can't. Messages, files, calls: all of it is encrypted on our devices.",
     );
     settle().await;
-    gm(
-        &bob,
-        "And media keys rotate whenever someone joins or leaves voice.",
-    );
-    settle().await;
-    for c in [&alice, &carol] {
-        react(c, "👍");
+    for c in [&bob, &dave] {
+        react(c, "🔒");
     }
     settle().await;
-    gm(&dave, "Joining voice in 5 min.");
-    settle().await;
-    gm(
-        &carol,
-        "GPUI renders all of this at 120 fps without breaking a sweat.",
-    );
-    settle().await;
-    dm(&erin, &alice, "Hi! We met at the conference.");
-    erin.send(Command::CreateGroup {
-        name: "Conference".into(),
-        members: vec![alice.me],
+    carol.send(Command::SendFile {
+        conv: ConvId::Group(g),
+        channel: None,
+        name: "logo.png".into(),
+        data: include_bytes!("../../app/icons/hearth.png").to_vec(),
+        caption: "The new logo: a flame, a speech bubble and a keyhole".into(),
+        reply: None,
     });
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    for c in [&alice, &bob, &dave] {
+        react(c, "😍");
+    }
+    settle().await;
+    gm(&dave, "Love it. Join us in the voice room 🎉");
     settle().await;
     alice.send(Command::Shutdown);
     println!("demo ready; peers stay online");
