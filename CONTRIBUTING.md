@@ -19,8 +19,9 @@ pass, and how releases are made.
 - **Windows**: Visual Studio Build Tools with the C++ workload.
 - **macOS**: Xcode command line tools.
 - **Browser build**: the `wasm32-unknown-unknown` target, `wasm-bindgen-cli`,
-  `clang` and `llvm-ar` (see [docs/web.md](https://mgl.github.io/hearth/reference/web/#building)).
-- **Browser tests**: Node.js 26 and pnpm. Run `pnpm install`, then
+  `clang`, `llvm-ar`, and Node.js 26 with pnpm for the TypeScript compiler
+  (`pnpm install`; see [docs/web.md](https://mgl.github.io/hearth/reference/web/#building)).
+- **Browser tests**: the browser build, then
   `pnpm exec playwright install --with-deps chromium`.
 - **Git hooks**: [prek](https://prek.j178.dev) (`uv tool install prek`,
   `brew install prek` or `cargo binstall prek`), then `prek install` once in

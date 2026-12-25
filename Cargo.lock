@@ -3627,9 +3627,11 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "hearth-proto",
+ "js-sys",
  "libm",
  "opusic-sys",
  "wasm-bindgen",
+ "web-sys",
  "web-time",
 ]
 

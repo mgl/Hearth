@@ -1,6 +1,7 @@
 /target
 *.state
 web/pkg/
+web/*.js
 web/*.br
 web/*.gz
 

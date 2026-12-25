@@ -15,6 +15,7 @@ the desktop crates compiled to WebAssembly.
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+pnpm install                  # the TypeScript compiler, once
 scripts/build-web.sh          # release build
 scripts/build-web.sh --dev    # faster build, larger and slower module
 ```
@@ -23,10 +24,21 @@ The wasm-bindgen CLI must match the `wasm-bindgen` version in `Cargo.lock`.
 libopus is compiled to wasm from the `opusic-sys` sources, which needs
 `clang` and `llvm-ar` on the `PATH`.
 
-The output goes to `web/`: the pages and workers, the wasm modules under
-`web/pkg/`, and a maximum-compression `.br` and `.gz` copy of each file. The
-compression is done by `hearth-web compress`, in Rust, so building the web
-client needs no Node.js.
+The output goes to `web/`: the page and its scripts, the wasm modules under
+`web/pkg/`, and a maximum-compression `.br` and `.gz` copy of each file, made
+by `hearth-web compress`.
+
+Nearly all of it is Rust. What cannot be is in TypeScript, in `web/src/`:
+
+| File | Why |
+|---|---|
+| `boot.ts` | Loads the app's module, or says why it cannot. |
+| `worker.ts` | Starts every worker: loads the module its name calls for, then calls its Rust entry point. |
+| `voice-worklet.ts` | Runs on the audio thread, which cannot fetch a wasm module. It only cuts and queues 20 ms frames: there is nothing to compute. |
+
+The build compiles them with TypeScript 7.1, against the types that
+wasm-bindgen gives the modules. To check them alone, after a first build:
+`pnpm exec tsc -p web/src --noEmit`.
 
 ## Hosting
 
@@ -138,6 +150,9 @@ See [Video](../video/) for the rest.
 - The client binds the WebTransport API directly
   (`crates/client/src/net/wt.rs`). `web-transport-wasm` was not usable here:
   it needs `web_sys_unstable_apis`.
+- The video worker is Rust too (`crates/client/src/web/video_worker.rs`). It
+  runs in a second copy of the client core's module, which the browser has
+  already fetched and compiled, and binds WebCodecs directly.
 - The client core runs in a Web Worker (about 1 MB of wasm) and talks to the
   page with postcard messages in transferred buffers. With the core in a
   worker the browser sends about 480 voice packets per 10 s, against about

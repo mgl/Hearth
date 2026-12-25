@@ -35,7 +35,7 @@ messages or call audio, and it learns only the routing metadata listed in
 | `hearth-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
 | `hearth-video` | Video of calls: AV1 (libaom, rav1d), frames in packets and back, sizes and rates, capture of cameras and screens. |
 | `hearth-client` | Client core: the engine actor, networking, encrypted storage, calls, audio I/O and video. Everything except the UI. |
-| `hearth-client-web` | The client core built as a wasm module for a Web Worker. |
+| `hearth-client-web` | The client core, and the browser's video codec, built as a wasm module for two Web Workers. |
 | `hearth-app` | The GPUI interface, for the desktop app and the browser build. |
 | `hearth-web` | Precompresses and serves the browser build. |
 

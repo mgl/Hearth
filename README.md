@@ -115,10 +115,10 @@ crates/
   voice/       voice pipeline shared by desktop and browser: libopus 1.6 (DRED,
                OSCE), encoder tuning, per-talker jitter buffer, loss recovery, mixer
   client/      client core: actor, resilient networking, encrypted storage, calls, audio I/O
-  client-web/  client core in a browser Web Worker
+  client-web/  client core and video codec in browser Web Workers
   app/         GPUI interface: desktop app and browser build
   web-server/  hearth-web: precompresses and serves the browser build
-web/           browser page, client worker, voice worker and AudioWorklet
+web/           browser page, and the TypeScript that starts it
 deploy/        Helm chart, Docker Compose stack, Grafana dashboard, alert rules
 ```
 

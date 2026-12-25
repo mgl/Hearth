@@ -1,7 +1,7 @@
 //! On the page: start the client worker and stand in for the core.
 
 use super::video_host::{self, VideoHost};
-use super::{Slot, audio_host, decode, encode, get, js_err, kind, msg};
+use super::{Slot, audio_host, decode, encode, get, js_err, kind, msg, start_worker};
 use crate::api::{DeviceChoice, VoiceSettings};
 use crate::{Backend, ClientConfig, ClientHandle, Command, Event, IdentityKey};
 use anyhow::{Result, anyhow};
@@ -12,9 +12,7 @@ use std::rc::{Rc, Weak};
 use tokio::sync::mpsc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
-use web_sys::{MessageEvent, Worker, WorkerOptions, WorkerType};
-
-const CLIENT_WORKER_URL: &str = "client-worker.js";
+use web_sys::{MessageEvent, Worker};
 
 /// The page's side of the bridge, shared by every `ClientHandle` clone.
 pub struct Bridge {
@@ -346,13 +344,11 @@ impl Bridge {
     }
 }
 
-/// Start the client core in a Web Worker (`web/client-worker.js`) and return
+/// Start the client core in a Web Worker (`web/src/worker.ts`) and return
 /// a handle that forwards commands to it and receives its events. `debug`
 /// turns on the worker's debug logs.
 pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle> {
-    let opts = WorkerOptions::new();
-    opts.set_type(WorkerType::Module);
-    let worker = Worker::new_with_options(CLIENT_WORKER_URL, &opts).map_err(js_err)?;
+    let worker = start_worker("client")?;
     let (events_tx, events_rx) = async_channel::unbounded();
     let (started_tx, started_rx) = futures_channel::oneshot::channel();
     let bridge = Rc::new(Bridge {

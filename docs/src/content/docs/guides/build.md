@@ -45,11 +45,13 @@ Then start a relay and connect the app to it:
 
 The browser build needs the `wasm32-unknown-unknown` target, a
 `wasm-bindgen-cli` that matches the `wasm-bindgen` version in `Cargo.lock`,
-and `clang` and `llvm-ar` on the `PATH`:
+`clang` and `llvm-ar` on the `PATH`, and Node.js 26 with pnpm, for the
+TypeScript compiler:
 
 ```bash
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
+pnpm install                  # the TypeScript compiler, once
 scripts/build-web.sh          # release build
 scripts/build-web.sh --dev    # faster build, larger and slower module
 ```
