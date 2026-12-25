@@ -3,9 +3,9 @@ title: Install
 description: Install the desktop app, run a relay and serve the browser client.
 ---
 
-Hearth has two parts: the **app**, on the desktop or in the browser, and a
-**relay** that routes encrypted messages and voice between apps. Everyone in
-a conversation connects to the same relay.
+Hearth has an **app**, on the desktop or in the browser, and a **relay** that
+carries messages and calls between apps. Everyone in a conversation uses the
+same relay.
 
 :::note[No release yet]
 The packages and images below come with the first release. Until then,
