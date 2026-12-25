@@ -194,7 +194,7 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
             let missing = move |st: &mut Share| {
                 let mut error = None;
                 slots.retain(|(slot, version)| match st.version(slot) {
-                    Ok(here) => here.is_none_or(|here| here < *version),
+                    Ok(here) => outdated(here, *version),
                     Err(e) => {
                         error = Some(e);
                         false
@@ -294,6 +294,12 @@ fn attach(
     })
 }
 
+/// Whether the version of a record that is `here`, if any, is older than the
+/// one that is `there`.
+fn outdated(here: Option<u64>, there: u64) -> bool {
+    here.is_none_or(|here| here < there)
+}
+
 /// What the mailbox of `who` lacks of what is in `there`.
 fn missing(st: &Share, who: &IdentityKey, there: Holds) -> Result<Lacks, ErrorCode> {
     let published = st.bundle(who)?.map(|b| b.published);
@@ -331,4 +337,17 @@ fn remove(shared: &Shared, node: Option<&str>, identity: &IdentityKey, conn: u64
 pub fn detach_all(shared: &Shared, link: &Arc<Link>) {
     let there = |a: &Attached| a.link.as_ref().is_some_and(|l| l.id == link.id);
     shared.attached.lock().retain(|_, a| !there(a));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_newer_record_is_asked_for() {
+        assert!(outdated(None, 0));
+        assert!(outdated(Some(4), 5));
+        assert!(!outdated(Some(5), 5));
+        assert!(!outdated(Some(6), 5));
+    }
 }

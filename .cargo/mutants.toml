@@ -173,6 +173,8 @@ exclude_re = [
     "server/src/(kv|socket)\\.rs:.* replace << with >>$",
     # diagnostics only: the log says how to have a larger buffer
     "replace < with .* in widen$",
+    # equivalent: without messages there, those here are read for nothing
+    "delete match arm \\[\\] in missing$",
     # diagnostics only: the log says once that the disk fails
     "delete ! in Kv::fail$",
     # how often the log repeats that a relay cannot be reached
