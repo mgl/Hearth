@@ -1,67 +1,55 @@
 ---
 title: Why Hearth
-description: What Hearth is for, the choices behind it, and what it does not do yet.
+description: What Hearth does differently, and what it does not do yet.
 ---
 
-Hearth is Discord the way it should be: the channels, the voice room you drop
-into, the screen you share, for friends, a team or a club. Without the account,
-the phone number, or trust in whoever runs the server.
+Hearth has the channels, voice rooms and screen sharing of Discord, for friends,
+a team or a club. It needs no account, and whoever runs the server cannot read
+what you say.
 
-## Principles
+## No account, no identity check
 
-**No account.** Your identity is a key pair made on your device the first
-time you start Hearth. There is nothing to sign up for, no email or phone
-number, no password to leak. You share your ID, a short base58 string, with
-the people you want to talk to.
+Your identity is a key pair that the app makes the first time it starts. You
+give your ID, a short text, to the people you want to talk to.
 
-**End-to-end encrypted, everything.** Messages, files, group membership and
-voice are encrypted on your device and decrypted on your contacts' devices.
-The relay that carries them cannot read them, and neither can whoever runs
-it. Hearth uses well-studied protocols: PQXDH (X3DH with ML-KEM) and hybrid signatures,
-against future quantum computers, the Double Ratchet for
-conversations between two people, Sender Keys for groups, and a key per
-participant for calls. See the [security model](../reference/security/).
+There is no email, phone number or password. Nobody will ask for your ID card or
+a scan of your face either: there is no account to attach them to, and the relay
+only knows a key.
 
-**A relay you can run yourself.** The relay is a single small program, or a
-container, that anyone can host. It routes encrypted messages, keeps them for
-contacts who are offline, and forwards voice. It is built to be untrusted:
-it never holds a key that would let it read anything.
+## End-to-end encryption
 
-**Voice that holds up.** Calls use Opus with neural redundancy and
-enhancement, echo cancellation and neural noise suppression. The bitrate
-adapts from 6 to 48 kb/s to the network, and when a network blocks UDP,
-Hearth falls back to TLS over TCP on its own. See [voice](../reference/voice/).
+Messages, files, group names and calls are encrypted on your device, and opened
+on those of the people you talk to. Conversations use the protocols of Signal,
+PQXDH and the Double Ratchet, and signatures that also hold against future
+quantum computers. The
+[security model](../reference/security/) has the details.
 
-**Fast on every platform.** The interface is drawn on the GPU (Vulkan, Metal,
-DirectX 12, WebGPU) and the client is written in Rust. The same code runs as a
-desktop app on Windows, macOS and Linux, and in Chromium as WebAssembly.
+## Your own server
 
-**Open.** Hearth is Apache-2.0. Its protocol, its tests and its measurements
-are in the repository; [performance](../reference/testing/) is checked
-against recorded baselines on every change.
+The relay is one small program, or a container. It carries encrypted messages,
+keeps them for those who are offline, and forwards calls.
+[Run one](../guides/deploy/) for your group, or use that of someone you know.
 
-## Who it is for
+## Calls on bad networks
 
-- Groups who want a private place to talk and call, hosted by one of them or
-  by someone they trust to keep it running, not to keep it private.
-- People who would rather not hand a phone number or an email address to a
-  chat service.
-- Teams who need voice that stays clear on hotel Wi-Fi and mobile networks.
+Voice goes from 48 down to 6 kb/s with the network, and lost packets are
+rebuilt. When a network blocks UDP, Hearth goes through TCP.
+[Bad networks](../reference/bad-networks/) says what a call survives.
 
-## What Hearth does not do yet
+## A native app
 
-Hearth is young. Before you rely on it, know its limits:
+The app is written in Rust and drawn by the graphics card, on Windows, macOS and
+Linux. The same code runs in Chromium browsers.
 
-- The relay sees **metadata**: who receives messages and when, and that a call
-  takes place. Messages, files and calls go over an anonymous connection, but
-  from the same address as the signed-in one. It cannot read content.
-- **One device is the main one.** Your profile lives on your devices only, and
-  only the main one can add or remove others. Keep a backup of its profile.
-- **One service per conversation**: everyone in a conversation uses the same
-  relay, or [several run together](../guides/deploy/#several-relays) by the
-  same people. Relays run by different people do not talk to each other.
+## What it does not do yet
+
 - The cryptography has **not been independently audited**.
+- The relay sees **metadata**: who receives messages and when, and that a call
+  takes place.
+- Your profile is on your devices only: keep a [backup](../guides/user-guide/#back-up-and-move-your-profile).
+- Everyone in a conversation uses the same relay, or
+  [several run together](../guides/deploy/#several-relays) by the same people.
+- There are no bots and no public communities.
 
-The full list is in [known limits](../reference/security/#known-limits), and
-what comes next is in the
+See also the [known limits](../reference/security/#known-limits) and the
 [roadmap](https://github.com/mgl/hearth/blob/main/ROADMAP.md).

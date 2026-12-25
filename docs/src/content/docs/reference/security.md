@@ -3,9 +3,8 @@ title: Security model
 description: Protocol, threat model and known limits.
 ---
 
-The relay is untrusted by design: it stores and forwards ciphertext, and a
-malicious relay can deny service but cannot read messages, listen to calls or
-impersonate users.
+A malicious relay can refuse service. It cannot read messages, listen to calls
+or impersonate users.
 
 ## Encryption
 
@@ -49,8 +48,8 @@ impersonate users.
 
 ### Group administrators
 
-The relay knows nothing of groups, so nobody orders the changes that two
-administrators make at once: each member must reach the same group by itself.
+The relay knows nothing of groups, so each member works out by itself the result
+of changes that two administrators make at once.
 
 - The state of a group lists its administrators, oldest first, each with the
   number of changes they made. Of two states, members take the one where the
@@ -115,7 +114,7 @@ the relay: an attacker has to break both.
 - **The connection to the relay** is TLS 1.3 or QUIC with the hybrid
   X25519MLKEM768 key exchange preferred (rustls on the desktop and the
   relay; Chromium negotiates it too).
-- **ML-KEM and ML-DSA keys come from 32 and 64-byte seeds** that the profile
+- **ML-KEM and ML-DSA keys come from 64 and 32-byte seeds** that the profile
   keeps. ML-KEM is RustCrypto's `ml-kem` on every target, as aws-lc-rs cannot
   derive a key from its seed; ML-DSA is aws-lc-rs on the desktop and
   RustCrypto's `ml-dsa` in the browser. Tests check each against the other.
@@ -161,7 +160,7 @@ above, so the relay never sees their headers:
   two secrets to open envelopes sent before they heard of the change.
 - All look like random bytes: the relay cannot tell a direct message from a
   group message, except by the number of recipients. Sizes do tell the first
-  messages of a session (5 kB more, which other messages may have too) and a
+  messages of a session (10 kB, which other messages may have too) and a
   half of an ML-KEM exchange (1 kB more).
 - The relay does not tell a recipient who sent a message, and does not keep
   the sender of a queued message: what it stores on disk is recipients,
@@ -343,12 +342,5 @@ address or per-user message size is ever an attribute.
 - The cryptography has not been independently audited.
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.
-- The desktop audio path (microphone and speakers through cpal) has not been
-  exercised with real hardware in development, which has no sound card.
-  Device selection was checked against PipeWire with virtual nodes. The
-  encrypted media path is tested with synthetic frames, the Opus pipeline with
-  real signals, echo cancellation and noise suppression with synthetic
-  signals and a simulated room. In the browser, voice is tested end to end
-  with Chromium's fake microphone and audio output.
 
 Report vulnerabilities as described in [SECURITY.md](https://github.com/mgl/hearth/blob/main/SECURITY.md).

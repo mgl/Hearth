@@ -601,6 +601,16 @@ mod tests {
         without.exchange = Exchange::Rest(0);
         assert_eq!(without.decrypt(&m), Err(CryptoError::Decrypt));
         assert_eq!(b.decrypt(&m).unwrap(), b"with the secret");
+
+        // a secret is of the next epoch alone
+        let mut b = before;
+        for epoch in [2, 3, u32::MAX] {
+            let refused = b.receiving_secret(epoch).map(|_| ());
+            assert_eq!(refused, Err(CryptoError::Decrypt), "{epoch}");
+        }
+        assert!(b.receiving_secret(0).unwrap().is_none());
+        assert!(b.receiving_secret(1).unwrap().is_some());
+        assert_eq!(b.epoch, 1);
     }
 
     #[test]

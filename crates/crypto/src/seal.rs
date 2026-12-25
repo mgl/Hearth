@@ -146,6 +146,16 @@ mod tests {
         (XKeyPair::generate(), KemSecret::generate())
     }
 
+    /// Every version of the app must derive the same.
+    #[test]
+    fn the_nonce_of_a_first_envelope_follows_its_key() {
+        let (_, nonce) = first_key(&[1; 32], &[2; 32], b"head", &[3; 32]);
+        let ikm = [[1; 32], [2; 32]].concat();
+        let mut okm = [0; 44];
+        hkdf(&sha256(&[b"head", &[3; 32]]), &ikm, FIRST_INFO, &mut okm);
+        assert_eq!(nonce, okm[32..]);
+    }
+
     #[test]
     fn a_first_envelope_opens_with_both_keys() {
         let (x, kem) = keys();

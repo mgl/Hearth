@@ -324,6 +324,18 @@ impl PrekeyStore {
 mod tests {
     use super::*;
 
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn the_signed_key_is_the_one_published() {
+        let id = Identity::generate();
+        let mut store = PrekeyStore::new(0);
+        let first = store.signed_key();
+        assert_eq!(first, store.signed_prekey(&id).key);
+        store.rotate_signed(1);
+        assert_eq!(store.signed_key(), store.signed_prekey(&id).key);
+        assert_ne!(store.signed_key(), first);
+    }
+
     fn header(ephemeral: [u8; 32], spk_id: u32) -> PrekeyHeader {
         PrekeyHeader {
             key: PublicKey {

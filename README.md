@@ -15,16 +15,16 @@
   <img src="https://img.shields.io/badge/Rust-1.100-e8611c" alt="Rust 1.100">
 </p>
 
-Group chat, voice rooms and screen sharing for your people. Everything is
-end-to-end encrypted, nobody signs up for anything, and the server is yours.
+Group chat, voice rooms and screen sharing, end-to-end encrypted. There is no
+account to create, no ID to show, and you can run the server yourself.
 
 ```bash
 git clone https://github.com/mgl/hearth && hearth/scripts/demo.sh
 ```
 
-One command, on Linux or macOS: a relay, a few friends to talk to, and the app.
-It needs [Rust and a few libraries](https://mgl.github.io/hearth/guides/build/#requirements),
-and the first build takes a while: about 20 minutes on 4 cores.
+On Linux or macOS, this starts a relay, a few simulated friends and the app. It
+needs [Rust and a few libraries](https://mgl.github.io/hearth/guides/build/#requirements);
+the first build takes about 20 minutes on 4 cores.
 
 <p align="center">
   <picture>
@@ -40,15 +40,16 @@ and the first build takes a while: about 20 minutes on 4 cores.
   who is in a call. Post-quantum encryption and signatures, protocols
   [proved in ProVerif](formal/README.md), and part of the code
   [proved in Lean](formal/README.md#the-code).
-- **Fast.** One Rust code base, drawn by the graphics card: no Electron. A voice
-  crosses the relay in 15 ms, and a call holds on a 32 kb/s uplink
+- **No identity check.** Your identity is a key pair made on your device. No
+  email, no phone number, and nobody will ask for your ID or a scan of your
+  face: there is no account to verify.
+- **Fast.** Written in Rust and drawn by the graphics card, without Electron. A
+  voice crosses the relay in 15 ms, and a call holds on a 32 kb/s uplink
   ([measured in CI](https://mgl.github.io/hearth/reference/testing/#performance)).
-- **Yours.** Your identity is a key pair made on your device: no email, no phone
-  number. The relay is one small program that you can run anywhere.
+- **Self-hosted.** The relay is one small program that you can run anywhere.
 
-And what you expect: channels, voice rooms, camera and screen sharing, files up
-to 100 MB, voice messages, reactions, search, several devices, neural noise
-suppression.
+Hearth also has files up to 100 MB, voice messages, reactions, search, several
+devices per person and neural noise suppression.
 
 ## Run it
 
@@ -68,12 +69,12 @@ Kubernetes, several relays as one, monitoring.
 
 ## Status
 
-Hearth is young: its cryptography has not been independently audited, and the
-relay sees some metadata, such as who receives messages and when. Read the
+The cryptography has not been independently audited, and the relay sees some
+metadata, such as who receives messages and when. Read the
 [known limits](https://mgl.github.io/hearth/reference/security/#known-limits)
-before you rely on it, and report vulnerabilities [privately](SECURITY.md).
+before you rely on Hearth. Report vulnerabilities [privately](SECURITY.md).
 
-Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the
+To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [architecture](https://mgl.github.io/hearth/reference/architecture/).
 
 [Apache-2.0](LICENSE). Hearth is an independent project, not affiliated with

@@ -16,7 +16,9 @@ gh auth status >/dev/null || fail "sign in first: gh auth login"
 variables=$(gh variable list --repo "$repo" --json name --jq '.[].name')
 ! grep -qx HEARTH_UPDATE_KEY <<< "$variables" || fail "$repo has an update key already"
 
-keys=$("$(dirname "$0")/release-key.sh" generate)
+tool=$(dirname "$0")/release-key.sh
+"$tool" build
+keys=$("$tool" generate)
 { read -r private; read -r public; } <<< "$keys"
 
 environment=repos/$repo/environments/release

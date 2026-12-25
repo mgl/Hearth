@@ -51,6 +51,8 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "prerelease=$([[ $v == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
+      - name: Build the signing tool, away from the key
+        run: scripts/release-key.sh build
       # now rather than after an hour of builds: an app published without the
       # key would never update itself
       - name: Check the update key
@@ -233,6 +235,8 @@ jobs:
           cat SHA256SUMS
       # what the desktop app checks before it updates itself: signed with the
       # secret, and checked here with the public key built into the app
+      - name: Build the signing tool, away from the key
+        run: scripts/release-key.sh build
       - name: Sign the checksums
         env:
           PRIVATE: ${{ secrets.HEARTH_UPDATE_PRIVATE_KEY }}
