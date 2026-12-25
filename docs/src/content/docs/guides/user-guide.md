@@ -339,7 +339,7 @@ To use it for something else, delete its profile folder.
 | **Automatic gain** | keeps your voice at a steady level, near or far from the microphone. |
 | **Push to talk** | your microphone is heard only while you hold a key. |
 | **Camera** | the camera for calls, or the first one there is. |
-| **Video on the graphics card** | has the graphics card encode and decode large videos when it can. Turn it off if they look broken. |
+| **Hardware acceleration for video** | has the graphics card encode and decode large videos when it can, which spares the processor. On by default and recommended: turn it off only if videos look broken. |
 | **Share the sound of your screen** | the others hear what your other programs play while you share a screen. |
 | **Show messages** | notifications show what messages say, not only who wrote. |
 

@@ -508,9 +508,9 @@ impl HearthApp {
                 v.child(self.setting(
                     "graphics-card",
                     (
-                        "Video on the graphics card",
-                        "Encodes and decodes videos there when it can. Turn off if they look \
-                         broken.",
+                        "Hardware acceleration for video (recommended)",
+                        "The graphics card encodes and decodes videos when it can, which spares \
+                         the processor. Turn off only if videos look broken.",
                     ),
                     d.graphics_card,
                     |d, on| d.graphics_card = on,

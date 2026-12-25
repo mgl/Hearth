@@ -57,7 +57,7 @@ trusted:
 - When the card fails to decode a video, rav1d takes that video over from the
   next key frame.
 
-**Video on the graphics card**, in the settings, turns off both. A driver that
+**Hardware acceleration for video**, in the settings, turns off both. A driver that
 decodes reads what other members of the call send, in C and in the process of
 the app; turned off, only Rust does. See [Security](../security/).
 
