@@ -12,7 +12,7 @@ The first release. Hearth has:
   administrators, invite links and pictures.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, or set to disappear. Mentions, and requests from strangers.
-- **Files** up to 100 MB, images, and voice messages.
+- **Files** up to 100 MB, images, GIFs that play, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing,
   push-to-talk, echo cancellation and neural noise suppression. They hold on
   slow and lossy networks, without UDP, and through an HTTP proxy, that of the
@@ -24,7 +24,7 @@ The first release. Hearth has:
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers. A light and
-  a dark theme, sounds for calls and messages, and one pane at a time in a
-  narrow window.
+  a dark theme, sounds for calls and messages, a title bar in the app's
+  colors, and one pane at a time in a narrow window.
 - **A relay** configured by one file, that runs alone or with others as one
   service, with metrics, alerts, a dashboard, container images and a Helm chart.

@@ -97,7 +97,7 @@ impl HearthApp {
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_proxy(window, cx)));
         dialog
             .title("Welcome to Hearth")
-            .child(
+            .body(
                 v_flex()
                     .gap_4()
                     .child(note(
