@@ -1,0 +1,33 @@
+[package]
+name = "hearth-mobile"
+version.workspace = true
+publish = false
+edition.workspace = true
+license.workspace = true
+description = "The client core for phone apps: what they show, kept up to date here, and bindings for Kotlin (UniFFI)."
+
+# The shared library that the app loads is built by scripts/build-android.sh:
+# built with the workspace, it would hold the AV1 decoder, whose assembly
+# cannot be linked in one.
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+## The program that writes the Kotlin bindings (android/app/build.gradle.kts
+## runs it).
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+# neither calls nor voice messages yet: no sound, no video
+hearth-client = { path = "../client", default-features = false }
+parking_lot.workspace = true
+thiserror.workspace = true
+uniffi = "0.33"
+
+[dev-dependencies]
+anyhow.workspace = true
+hearth-server = { path = "../server" }
+tokio.workspace = true

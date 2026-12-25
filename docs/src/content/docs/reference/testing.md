@@ -11,6 +11,7 @@ fuzzing also run every week, for longer.
 | Unit | Every crate, next to the code | `cargo test --workspace` |
 | End to end, native | A real relay and real clients over local QUIC and TLS/TCP | `client/tests/` |
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
+| Android | The app on a virtual phone joins a computer by its code and writes, through a real relay; the same without the interface | `android/app/src/test`, `mobile/tests/phone.rs` |
 | Relay | Admission, the control protocol's checks and limits, as a client sees them | `server/tests/` |
 | Several relays | Clients on different relays of a cluster; relays that crash, restart, come back empty | `server/tests/cluster.rs`, `client/tests/e2e.rs` |
 | Crashes | Writes cut at every step; a client and a relay killed while they work | `client/tests/crash.rs`, the unit tests of `store` and `kv` |

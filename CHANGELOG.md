@@ -22,7 +22,8 @@ The first release. Hearth has:
   keys and sealed envelopes. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
-- **Apps** for Windows, macOS and Linux, and for Chromium browsers.
+- **Apps** for Windows, macOS and Linux, and for Chromium browsers. An Android
+  prototype, to build from source, reads and writes messages while it is open.
 - **Installation in one step**: one click on Windows, a disk image or one
   command on macOS, one command or a package on Linux.
 - **Updates that install themselves**: signed, downloaded in the background,

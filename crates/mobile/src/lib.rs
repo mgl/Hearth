@@ -1,0 +1,154 @@
+//! The client core for phone apps.
+//!
+//! The app shows what [`Client::home`] and [`Client::messages`] return, and
+//! asks again when [`Client::next`] says that they changed: what there is to
+//! show, and in which order, is decided here once for every phone system.
+//!
+//! A phone is a linked device: it joins the identity of a computer with the
+//! QR code that one shows ([`Client::join`]).
+
+mod state;
+mod view;
+
+pub use view::*;
+
+use hearth_client::{ClientConfig, ClientHandle, Command, DeviceLink, Event, Locked};
+use parking_lot::Mutex;
+use state::State;
+use std::sync::Arc;
+use std::time::Duration;
+
+uniffi::setup_scaffolding!();
+
+/// How long [`Client::stop`] waits for the last save.
+const STOP: Duration = Duration::from_secs(5);
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum OpenError {
+    /// The key is not the one the profile was made with.
+    #[error("this key does not open the profile")]
+    WrongKey,
+    #[error("{reason}")]
+    Other { reason: String },
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum JoinError {
+    #[error("this is not the code of a Hearth device")]
+    NotACode,
+}
+
+/// A profile, open and connected.
+#[derive(uniffi::Object)]
+pub struct Client {
+    handle: ClientHandle,
+    state: Mutex<State>,
+}
+
+#[uniffi::export]
+impl Client {
+    /// Open the profile in `dir`, or make one there. `key` seals it: the app
+    /// keeps it in the phone's key store.
+    #[uniffi::constructor]
+    pub fn open(dir: String, key: String) -> Result<Arc<Self>, OpenError> {
+        let config = ClientConfig {
+            server: None,
+            data_dir: dir.into(),
+            passphrase: Some(key),
+            audio: false,
+        };
+        let handle = hearth_client::start(config).map_err(|e| match e.downcast_ref() {
+            Some(Locked::NeedsPassphrase | Locked::WrongPassphrase) => OpenError::WrongKey,
+            None => OpenError::Other {
+                reason: format!("{e:#}"),
+            },
+        })?;
+        let state = Mutex::new(State::new(handle.me));
+        Ok(Arc::new(Self { handle, state }))
+    }
+
+    /// Wait for the next change; `None` once the client has stopped.
+    pub async fn next(&self) -> Option<Change> {
+        while let Ok(event) = self.handle.events.recv().await {
+            if matches!(event, Event::Restored) {
+                return Some(Change::Joined);
+            }
+            if let Some(change) = self.state.lock().apply(event) {
+                return Some(change);
+            }
+        }
+        None
+    }
+
+    pub fn home(&self) -> Home {
+        self.state.lock().home()
+    }
+
+    /// The messages of a conversation, oldest first; of one channel in a
+    /// group.
+    pub fn messages(&self, conversation: String, channel: Option<String>) -> Vec<Message> {
+        match parse_conv(&conversation) {
+            Some(c) => self.state.lock().messages(&c, channel.as_deref()),
+            None => Vec::new(),
+        }
+    }
+
+    /// The picture of a conversation, as an image file.
+    pub fn picture(&self, conversation: String) -> Option<Vec<u8>> {
+        let state = self.state.lock();
+        Some(state.picture(&parse_conv(&conversation)?)?.to_vec())
+    }
+
+    /// Send a text; `reply` is the message it answers.
+    pub fn send_text(
+        &self,
+        conversation: String,
+        channel: Option<String>,
+        body: String,
+        reply: Option<String>,
+    ) {
+        if let Some(conv) = parse_conv(&conversation)
+            && !body.trim().is_empty()
+        {
+            let reply = reply.as_deref().and_then(unhex);
+            self.handle.send(Command::SendText {
+                conv,
+                channel,
+                body,
+                reply,
+            });
+        }
+    }
+
+    pub fn mark_read(&self, conversation: String) {
+        if let Some(c) = parse_conv(&conversation) {
+            self.handle.send(Command::MarkRead(c));
+        }
+    }
+
+    /// Become a device of the identity whose main device shows the QR code
+    /// that reads `code`, under this `name`. Once that device agrees,
+    /// [`Change::Joined`] says to stop this client and open the profile again.
+    pub fn join(&self, code: String, name: String) -> Result<(), JoinError> {
+        let DeviceLink { code, relay } = DeviceLink::parse(&code).ok_or(JoinError::NotACode)?;
+        self.handle.send(Command::SetRelay(relay.to_string()));
+        self.handle.send(Command::JoinIdentity { code, name });
+        Ok(())
+    }
+
+    pub fn cancel_join(&self) {
+        self.handle.send(Command::CancelLinking);
+    }
+
+    /// Connect now rather than at the next try: the app is back on screen,
+    /// and the phone may have cut the connection meanwhile.
+    pub fn reconnect(&self) {
+        self.handle.reconnect_now();
+    }
+
+    /// Save and stop; the profile can then be opened again. This waits for
+    /// the disk: not for the thread that draws.
+    pub fn stop(&self) {
+        self.handle.stop(STOP);
+    }
+}

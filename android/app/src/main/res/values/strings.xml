@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Hearth</string>
+    <style name="Hearth" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+</resources>

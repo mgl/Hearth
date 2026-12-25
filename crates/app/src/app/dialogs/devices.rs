@@ -2,6 +2,49 @@
 //! of someone who is already on Hearth.
 
 use super::*;
+use gpui::{Bounds, canvas, fill, point, size};
+use qrcode::{Color, QrCode};
+
+/// The link that makes a phone one of our devices, and its QR code.
+pub(in crate::app) struct ShownLink {
+    link: String,
+    qr: Arc<QrCode>,
+}
+
+impl ShownLink {
+    fn new(link: String) -> Option<Self> {
+        let qr = Arc::new(QrCode::new(&link).ok()?);
+        Some(Self { link, qr })
+    }
+}
+
+/// Black on white in either theme, as scanners want it.
+fn qr_code(qr: Arc<QrCode>) -> impl IntoElement {
+    // whole pixels at the usual scales of screens, so no line shows between rows
+    const DOT: f32 = 4.;
+    const MARGIN: f32 = 4. * DOT;
+    let side = px(qr.width() as f32 * DOT);
+    let paint = move |b: Bounds<gpui::Pixels>, (), window: &mut Window, _: &mut gpui::App| {
+        for (y, row) in qr.to_colors().chunks(qr.width()).enumerate() {
+            let mut x = 0;
+            for run in row.chunk_by(|a, b| a == b) {
+                if run[0] == Color::Dark {
+                    let at = point(px(x as f32 * DOT), px(y as f32 * DOT));
+                    let dots = size(px(run.len() as f32 * DOT), px(DOT));
+                    window.paint_quad(fill(Bounds::new(b.origin + at, dots), gpui::black()));
+                }
+                x += run.len();
+            }
+        }
+    };
+    h_flex().justify_center().child(
+        div()
+            .p(px(MARGIN))
+            .rounded_md()
+            .bg(gpui::white())
+            .child(canvas(|_, _, _| (), paint).size(side)),
+    )
+}
 
 /// What the main device calls this one unless the user says otherwise.
 fn default_name() -> &'static str {
@@ -54,6 +97,13 @@ impl HearthApp {
                 LinkStep::Copying => "copying",
             }
         );
+        self.device_link = match (&step, &self.relay) {
+            (LinkStep::Code(code), Some(relay)) => {
+                let (code, relay) = (code.clone(), relay.clone());
+                ShownLink::new(DeviceLink { code, relay }.link())
+            }
+            _ => None,
+        };
         self.linking = step;
     }
 
@@ -100,11 +150,12 @@ impl HearthApp {
             LinkStep::Code(code) => v_flex()
                 .gap_2()
                 .child(note(
-                    "On the new device, start Hearth with the same relay, choose “Link to my \
-                     other device” and type this code. It serves once, for ten minutes. Show it \
-                     to nobody.",
+                    "On a phone, scan this with Hearth. On a computer, start Hearth with the \
+                     same relay, choose “Link to my other device” and type the code. It serves \
+                     once, for ten minutes. Show it to nobody.",
                     p,
                 ))
+                .children(self.device_link.as_ref().map(|l| qr_code(l.qr.clone())))
                 .child({
                     let copied = code.clone();
                     h_flex()
@@ -119,6 +170,16 @@ impl HearthApp {
                                     cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
                                 })),
                         )
+                        .children(self.device_link.as_ref().map(|l| {
+                            let link = l.link.clone();
+                            Button::new("copy-link")
+                                .icon(I::Link)
+                                .outline()
+                                .tooltip("Copy the link, for a phone without a camera")
+                                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()))
+                                }))
+                        }))
                 }),
             LinkStep::Confirm { name } => {
                 let name = if name.is_empty() { "A device" } else { name };

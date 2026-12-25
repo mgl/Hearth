@@ -1,0 +1,181 @@
+//! What the app shows, in types that Kotlin and Swift can read.
+
+use hearth_client::{ConvId, identity_to_string, parse_identity};
+
+/// What to look at again.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Change {
+    Home,
+    /// The messages of a conversation, and maybe [`Home`] with them.
+    Messages {
+        conversation: String,
+    },
+    /// Something to tell the user.
+    Error {
+        text: String,
+    },
+    /// The profile is now that of the identity we joined: open it again.
+    Joined,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Home {
+    pub account: Account,
+    pub connection: Connection,
+    pub joining: Joining,
+    /// Pinned ones first, then the latest message first.
+    pub conversations: Vec<Conversation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Account {
+    /// The profile is still being read.
+    Loading,
+    /// A new profile, to join to an identity.
+    New,
+    Joined,
+    /// The main device took this phone off its identity.
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum Connection {
+    Connecting,
+    Connected,
+    Offline { reason: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Joining {
+    No,
+    /// The main device asks its user.
+    Waiting,
+    Copying,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Conversation {
+    pub id: String,
+    pub title: String,
+    /// The last message, on one line.
+    pub preview: String,
+    /// When it came, in milliseconds since 1970.
+    pub at: Option<u64>,
+    pub unread: u32,
+    pub muted: bool,
+    pub pinned: bool,
+    pub has_picture: bool,
+    /// Those of a group; empty for a person.
+    pub channels: Vec<String>,
+    /// False for a stranger, or an invitation to a group, until the user
+    /// accepts it on another device.
+    pub accepted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Message {
+    pub id: String,
+    pub author: String,
+    pub mine: bool,
+    pub body: String,
+    /// In milliseconds since 1970.
+    pub at: u64,
+    pub status: Status,
+    pub edited: bool,
+    /// The message it answers.
+    pub reply: Option<Quote>,
+    pub file: Option<File>,
+    pub reactions: Vec<Reaction>,
+    /// It is a call, and this is how it went.
+    pub call: Option<Call>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Status {
+    Pending,
+    Sent,
+    Received,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Quote {
+    /// Empty when the message is no longer there.
+    pub author: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct File {
+    pub name: String,
+    pub size: u64,
+    /// Length of a voice message.
+    pub duration_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Call {
+    Missed,
+    Declined,
+    Ended { secs: u32 },
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub(crate) fn unhex(s: &str) -> Option<[u8; 16]> {
+    let digits = s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let n = u128::from_str_radix(s, 16).ok().filter(|_| digits)?;
+    Some(n.to_be_bytes())
+}
+
+/// How the app names a conversation: `@<ID>` or `#<group>`.
+pub(crate) fn conv_id(c: &ConvId) -> String {
+    match c {
+        ConvId::Direct(id) => format!("@{}", identity_to_string(id)),
+        ConvId::Group(g) => format!("#{}", hex(g)),
+    }
+}
+
+pub(crate) fn parse_conv(s: &str) -> Option<ConvId> {
+    match s.split_at_checked(1)? {
+        ("@", id) => parse_identity(id).map(ConvId::Direct),
+        ("#", g) => unhex(g).map(ConvId::Group),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversations_keep_their_names() {
+        let person = hearth_client::parse_identity("11111111111111111111111111111111");
+        for c in person
+            .map(ConvId::Direct)
+            .into_iter()
+            .chain([ConvId::Group([0xab; 16])])
+        {
+            assert_eq!(parse_conv(&conv_id(&c)), Some(c));
+        }
+        let g = "ab".repeat(16);
+        for bad in [
+            String::new(),
+            "é".into(),
+            g.clone(),
+            format!("@{g}"),
+            format!("#{}", &g[1..]),
+        ] {
+            assert_eq!(parse_conv(&bad), None, "{bad}");
+        }
+        assert_eq!(unhex(&format!("+{}", &g[1..])), None);
+    }
+}

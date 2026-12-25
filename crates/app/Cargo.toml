@@ -28,6 +28,8 @@ rust-i18n = "4.2"
 sys-locale = "0.3.2"
 # the pictures of videos, as GPUI takes them
 image = { version = "0.25", default-features = false }
+# the code a phone scans to be one of our devices
+qrcode = { version = "0.15", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 hearth-client = { path = "../client" }

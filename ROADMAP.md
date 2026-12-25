@@ -4,7 +4,8 @@ What comes next. The [changelog](CHANGELOG.md) lists what is there.
 
 - **First release**: signed desktop packages, container images and the Helm
   chart. The release process is ready; the signing key is not.
-- **Android app**: a prototype, from the same code.
+- **Android app**: notifications and calls. The prototype reads and writes
+  messages while it is open.
 - **Relays for many users**: how relays share their state and storage, tested
   under heavy load.
 - **Hardware video**: encoding and decoding on the graphics card in the desktop
