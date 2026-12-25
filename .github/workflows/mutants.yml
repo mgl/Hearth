@@ -3,7 +3,7 @@ name: Mutation testing
 # Every mutant of the code (an operator flipped, a branch removed, a function
 # returning a default value...) must make a test fail; a mutant that survives
 # shows behaviour no test pins down. Pull requests check the lines they
-# change, in three shards so that a large change fits the time limit; the
+# change, in six shards so that a large change fits the time limit; the
 # whole workspace is checked weekly, sharded.
 on:
   pull_request:
@@ -28,12 +28,12 @@ jobs:
     name: Changed code (${{ matrix.shard }})
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    # about 170 mutants in two hours
+    # 40 to 130 mutants an hour: those of a crate tested late are slower
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        shard: [0/3, 1/3, 2/3]
+        shard: [0/6, 1/6, 2/6, 3/6, 4/6, 5/6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -1,16 +1,18 @@
-//! Per-connection protocol handling.
+//! The life of a connection, from its handshake to its end.
+
+mod auth;
+mod control;
 
 use crate::Shared;
 use crate::cluster::{self, front};
 use crate::limits::*;
-use crate::rooms::{Member, Room};
+use crate::rooms::Room;
 use crate::sessions::Session as SignedIn;
-use crate::store::StoredBundle;
+use crate::telemetry::{self, METRICS, rejected};
 use crate::wire::Wire;
-use hearth_crypto::identity::{verify, verify_identity_x};
-use hearth_crypto::token::Grant;
-use hearth_crypto::x3dh::verify_signed_prekey;
-use hearth_proto::frame::{read_frame, write_frame};
+use auth::authenticate;
+use control::Control;
+use hearth_proto::frame::write_frame;
 use hearth_proto::*;
 use opentelemetry::KeyValue;
 use parking_lot::Mutex;
@@ -18,14 +20,15 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use web_transport_quinn::Session;
 
+/// The call this connection is in.
+type CurrentRoom = Arc<Mutex<Option<Arc<Room>>>>;
+
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a client turned away has to read why.
-const REFUSAL_TIMEOUT: Duration = Duration::from_secs(2);
 /// A TCP client silent this long is gone (it pings every 10 s).
 const TCP_IDLE: Duration = Duration::from_secs(30);
 
@@ -60,7 +63,7 @@ pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection, over: Option<&
     }
     // a client at the address of another relay
     if let Some(limit) = over {
-        crate::telemetry::rejected("quic", limit);
+        rejected("quic", limit);
         conn.close(1u32.into(), b"limit");
         return;
     }
@@ -70,13 +73,13 @@ pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection, over: Option<&
         match tokio::time::timeout(HELLO_TIMEOUT, accept_web(conn.clone())).await {
             Ok(Ok(s)) => s,
             Ok(Err(e)) => {
-                crate::telemetry::rejected("webtransport", "webtransport");
+                rejected("webtransport", "webtransport");
                 tracing::debug!(%remote, "webtransport handshake failed: {e:#}");
                 conn.close(1u32.into(), b"bad request");
                 return;
             }
             Err(_) => {
-                crate::telemetry::rejected("webtransport", "timeout");
+                rejected("webtransport", "timeout");
                 conn.close(1u32.into(), b"timeout");
                 return;
             }
@@ -126,7 +129,7 @@ pub async fn handle_tcp(
         Some(ALPN) => false,
         Some(crate::tls::WS_ALPN) => true,
         _ => {
-            crate::telemetry::rejected("tcp", "protocol");
+            rejected("tcp", "protocol");
             tracing::debug!(%remote, "tcp: unexpected protocol");
             return;
         }
@@ -141,7 +144,7 @@ pub async fn handle_tcp(
         match tokio::time::timeout(HELLO_TIMEOUT, crate::websocket::accept(tls)).await {
             Ok(Ok(ws)) => hearth_proto::tcp::start(ws, crate::tls::DATAGRAM_SEND_BUFFER, TCP_IDLE),
             _ => {
-                crate::telemetry::rejected("websocket", "websocket");
+                rejected("websocket", "websocket");
                 tracing::debug!(%remote, "websocket handshake failed");
                 return;
             }
@@ -184,77 +187,6 @@ async fn accept_web(conn: quinn::Connection) -> anyhow::Result<Session> {
     Ok(request.ok().await?)
 }
 
-fn verify_hello(binding: Option<[u8; 32]>, identity: &IdentityKey, sig: &[u8; 64]) -> bool {
-    let Some(binding) = binding else {
-        return false;
-    };
-    verify(identity, &[AUTH_SIGN_CONTEXT, &binding].concat(), sig).is_ok()
-}
-
-/// Authenticate the connection: TLS-exporter-bound signature for native clients,
-/// nonce challenge bound to the relay's certificate or name for browsers.
-/// `None`: an anonymous connection ([`ClientMsg::Anonymous`]).
-async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
-    shared: &Shared,
-    binding: Option<[u8; 32]>,
-    web: bool,
-    send: &mut W,
-    recv: &mut R,
-    scratch: &mut Vec<u8>,
-) -> anyhow::Result<Option<IdentityKey>> {
-    let mut first: Option<ClientMsg> = read_frame(recv, scratch).await?;
-    let mut nonce = None;
-    if web && matches!(first, Some(ClientMsg::Challenge)) {
-        let mut n = [0u8; 32];
-        aws_lc_rs::rand::fill(&mut n).map_err(|_| anyhow::anyhow!("rng"))?;
-        write_frame(send, &ServerMsg::Challenge { nonce: n }).await?;
-        nonce = Some(n);
-        first = read_frame(recv, scratch).await?;
-    }
-    let (version, identity, ok) = match (first, web, nonce) {
-        (Some(ClientMsg::Anonymous { version }), _, None) => (version, None, true),
-        (
-            Some(ClientMsg::Hello {
-                version,
-                identity,
-                sig,
-            }),
-            false,
-            _,
-        ) => (
-            version,
-            Some(identity),
-            verify_hello(binding, &identity, &sig),
-        ),
-        (
-            Some(ClientMsg::WebHello {
-                version,
-                identity,
-                binding,
-                sig,
-            }),
-            true,
-            Some(n),
-        ) => {
-            let ok = shared.certs.binding_ok(&binding)
-                && verify(&identity, &web_auth_message(&n, &binding), &sig).is_ok();
-            (version, Some(identity), ok)
-        }
-        _ => anyhow::bail!("expected hello"),
-    };
-    let code = if version != PROTOCOL_VERSION {
-        ErrorCode::VersionMismatch
-    } else if !ok {
-        ErrorCode::AuthFailed
-    } else {
-        return Ok(identity);
-    };
-    write_frame(send, &ServerMsg::Error { req: 0, code }).await?;
-    // closing now would drop it: the client does, once it has read it
-    let _ = tokio::time::timeout(REFUSAL_TIMEOUT, recv.read_u8()).await;
-    anyhow::bail!("refused: {code:?}")
-}
-
 async fn run<W, R>(
     shared: Arc<Shared>,
     conn: Wire,
@@ -268,11 +200,7 @@ where
     R: AsyncRead + Unpin + Send,
 {
     let mut scratch = Vec::new();
-    let metrics = &crate::telemetry::METRICS;
-    let transport = [crate::telemetry::transport(
-        web,
-        matches!(conn, Wire::Tcp(_)),
-    )];
+    let transport = [telemetry::transport(web, matches!(conn, Wire::Tcp(_)))];
     let identity = tokio::time::timeout(
         HELLO_TIMEOUT,
         authenticate(&shared, binding, web, &mut send, &mut recv, &mut scratch),
@@ -281,40 +209,17 @@ where
     .map_err(anyhow::Error::from)
     .and_then(|r| r);
     let result = KeyValue::new("result", if identity.is_ok() { "ok" } else { "failed" });
-    metrics.handshakes.add(1, &[transport[0].clone(), result]);
+    METRICS.handshakes.add(1, &[transport[0].clone(), result]);
     let identity = identity?;
-    metrics.connections.add(1, &transport);
+    METRICS.connections.add(1, &transport);
 
     let conn_id = shared.next_conn_id.fetch_add(1, Ordering::Relaxed);
-    let (tx, mut rx) = mpsc::channel::<ServerMsg>(OUTBOX);
+    let (tx, rx) = mpsc::channel::<ServerMsg>(OUTBOX);
     // attachment chunks: a separate, short queue, written after any control
     // frame waiting, so that a download never delays a message
-    let (bulk_tx, mut bulk_rx) = mpsc::channel::<ServerMsg>(BULK_OUTBOX);
+    let (bulk_tx, bulk_rx) = mpsc::channel::<ServerMsg>(BULK_OUTBOX);
 
-    // writer task: serialises frames onto the stream
-    let writer = tokio::spawn(async move {
-        let mut bulk_open = true;
-        loop {
-            let m = tokio::select! {
-                biased;
-                m = rx.recv() => match m {
-                    Some(m) => m,
-                    None => break,
-                },
-                m = bulk_rx.recv(), if bulk_open => match m {
-                    Some(m) => m,
-                    None => {
-                        bulk_open = false;
-                        continue;
-                    }
-                },
-            };
-            if write_frame(&mut send, &m).await.is_err() {
-                break;
-            }
-        }
-        let _ = send.shutdown().await;
-    });
+    let writer = tokio::spawn(write_frames(send, rx, bulk_rx));
 
     // in place of any previous connection of the same identity
     let session = identity.map(|identity| {
@@ -347,49 +252,20 @@ where
     };
     let greeted = greeting.await;
 
-    let room: Arc<Mutex<Option<Arc<Room>>>> = Arc::default();
-
-    // media datagram loop
-    let dgram_task = {
-        let conn = conn.clone();
-        let room = room.clone();
-        let shared = shared.clone();
-        tokio::spawn(async move {
-            let mut bucket = TokenBucket::new(DATAGRAM_RATE.0, DATAGRAM_RATE.1);
-            let m = &crate::telemetry::METRICS;
-            while let Some(d) = conn.read_datagram().await {
-                m.datagrams_in.add(1, &[]);
-                let drop = if d.len() > media::MAX_MEDIA_PACKET {
-                    Some("oversize")
-                } else if !bucket.take(1.0) {
-                    Some("rate_limit")
-                } else {
-                    None
-                };
-                if let Some(reason) = drop {
-                    m.datagrams_dropped
-                        .add(1, &[KeyValue::new("reason", reason)]);
-                    continue;
-                }
-                let r = room.lock().clone();
-                if let Some(r) = r {
-                    r.each_relay(|n| shared.cluster.send_media(n, &r.id, &d));
-                    r.forward(conn_id, d);
-                }
-            }
-        })
-    };
+    let room = CurrentRoom::default();
+    let media = forward_media(shared.clone(), conn.clone(), conn_id, room.clone());
+    let media = tokio::spawn(media);
 
     let result = match greeted {
         Ok(()) => {
-            let me = session.as_deref();
-            control_loop(&shared, &conn, me, conn_id, &tx, &bulk_tx, &mut recv, &room).await
+            let control = Control::new(&shared, &conn, conn_id, &tx, &bulk_tx, &room);
+            control.run(session.as_deref(), &mut recv).await
         }
         Err(e) => Err(e),
     };
 
     // cleanup
-    dgram_task.abort();
+    media.abort();
     if let Some(r) = room.lock().take() {
         front::leave(&shared, &r, conn_id);
     }
@@ -397,294 +273,63 @@ where
     if let Some(session) = session {
         front::sign_out(&shared, &session);
     }
-    metrics.connections.add(-1, &transport);
+    METRICS.connections.add(-1, &transport);
     drop(tx);
     drop(bulk_tx);
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
     result
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn control_loop<R: AsyncRead + Unpin>(
-    shared: &Arc<Shared>,
-    conn: &Wire,
-    me: Option<&SignedIn>,
-    conn_id: u64,
-    tx: &mpsc::Sender<ServerMsg>,
-    bulk_tx: &mpsc::Sender<ServerMsg>,
-    recv: &mut R,
-    room: &Arc<Mutex<Option<Arc<Room>>>>,
-) -> anyhow::Result<()> {
-    let mut frames = TokenBucket::new(CONTROL_RATE.0, CONTROL_RATE.1);
-    let mut bytes = TokenBucket::new(BYTES_RATE.0, BYTES_RATE.1);
-    let mut blob_bytes = TokenBucket::new(BLOB_RATE.0, BLOB_RATE.1);
-    let mut scratch = Vec::with_capacity(4096);
+/// Writes to the stream what waits in `rx`, then in `bulk`, until `rx` ends.
+async fn write_frames<W: AsyncWrite + Unpin>(
+    mut send: W,
+    mut rx: mpsc::Receiver<ServerMsg>,
+    mut bulk: mpsc::Receiver<ServerMsg>,
+) {
+    let mut bulk_open = true;
     loop {
-        let Some(msg) = read_frame::<_, ClientMsg>(recv, &mut scratch).await? else {
-            return Ok(());
+        let m = tokio::select! {
+            biased;
+            m = rx.recv() => match m {
+                Some(m) => m,
+                None => break,
+            },
+            m = bulk.recv(), if bulk_open => match m {
+                Some(m) => m,
+                None => {
+                    bulk_open = false;
+                    continue;
+                }
+            },
         };
-        // attachment transfers are paced by their bytes instead
-        let transfer = matches!(msg, ClientMsg::BlobPut { .. } | ClientMsg::BlobGet { .. });
-        if !transfer && !frames.take(1.0) {
-            reply(
-                tx,
-                ServerMsg::Error {
-                    req: 0,
-                    code: ErrorCode::RateLimited,
-                },
-            )?;
+        if write_frame(&mut send, &m).await.is_err() {
+            break;
+        }
+    }
+    let _ = send.shutdown().await;
+}
+
+/// Hands the media packets of a connection to the call it is in.
+async fn forward_media(shared: Arc<Shared>, conn: Wire, conn_id: u64, room: CurrentRoom) {
+    let mut bucket = TokenBucket::new(DATAGRAM_RATE.0, DATAGRAM_RATE.1);
+    while let Some(d) = conn.read_datagram().await {
+        METRICS.datagrams_in.add(1, &[]);
+        let drop = if d.len() > media::MAX_MEDIA_PACKET {
+            Some("oversize")
+        } else if !bucket.take(1.0) {
+            Some("rate_limit")
+        } else {
+            None
+        };
+        if let Some(reason) = drop {
+            let reason = KeyValue::new("reason", reason);
+            METRICS.datagrams_dropped.add(1, &[reason]);
             continue;
         }
-        // `me`: the session of a signed-in connection, None on an anonymous
-        // one. Sending, fetching bundles and files are for anonymous
-        // connections only, so that clients never tell the relay who does
-        // them; the rest acts as the connection's identity.
-        match (msg, me) {
-            (
-                ClientMsg::Hello { .. }
-                | ClientMsg::WebHello { .. }
-                | ClientMsg::Challenge
-                | ClientMsg::Anonymous { .. },
-                _,
-            ) => {
-                anyhow::bail!("duplicate hello")
-            }
-            (ClientMsg::Ping { t }, _) => reply(tx, ServerMsg::Pong { t })?,
-            (ClientMsg::FetchBundle { req, identity }, None) => {
-                let bundle = front::fetch_bundle(shared, identity).await;
-                reply(tx, ServerMsg::Bundle { req, bundle })?;
-            }
-            (ClientMsg::Send { req, to, payload }, None) => {
-                if payload.len() > MAX_PAYLOAD || to.len() > MAX_RECIPIENTS || to.is_empty() {
-                    reply(
-                        tx,
-                        ServerMsg::Error {
-                            req,
-                            code: ErrorCode::TooLarge,
-                        },
-                    )?;
-                    continue;
-                }
-                if !bytes.take((payload.len() * to.len()) as f64) {
-                    reply(
-                        tx,
-                        ServerMsg::Error {
-                            req,
-                            code: ErrorCode::RateLimited,
-                        },
-                    )?;
-                    continue;
-                }
-                let mut seen = std::collections::HashSet::with_capacity(to.len());
-                let to = to.into_iter().filter(|r| seen.insert(*r)).collect();
-                let m = match front::send(shared, to, payload.into()).await {
-                    Ok(()) => ServerMsg::Sent { req },
-                    Err(code) => ServerMsg::Error { req, code },
-                };
-                reply(tx, m)?;
-            }
-            (ClientMsg::BlobGet { req, blob, index }, None) => {
-                blob_bytes.take_when_ready(BLOB_CHUNK as f64).await;
-                match front::get_blob(shared, blob, index).await {
-                    Ok(data) => {
-                        crate::telemetry::METRICS
-                            .blob_bytes
-                            .add(data.len() as u64, &[KeyValue::new("direction", "download")]);
-                        // waits while the reader is slow: backpressure on
-                        // this connection only
-                        bulk_tx.send(ServerMsg::BlobData { req, data }).await?;
-                    }
-                    Err(code) => reply(tx, ServerMsg::Error { req, code })?,
-                }
-            }
-            (ClientMsg::GetTokens { req, blinded }, Some(me)) => {
-                let m = match front::grant_tokens(shared, me.identity, blinded).await {
-                    Ok(Grant { evaluated, proof }) => ServerMsg::Tokens {
-                        req,
-                        evaluated,
-                        proof,
-                    },
-                    Err(code) => ServerMsg::Error { req, code },
-                };
-                reply(tx, m)?;
-            }
-            (ClientMsg::GetTokenKey { req }, None) => {
-                let key = shared.tokens.key(now_millis());
-                reply(tx, ServerMsg::TokenKey { req, key })?;
-            }
-            (ClientMsg::BlobCreate { req, size, tokens }, None) => {
-                let m = match front::create_blob(shared, size, tokens).await {
-                    Ok(blob) => ServerMsg::BlobCreated { req, blob },
-                    Err(code) => ServerMsg::Error { req, code },
-                };
-                reply(tx, m)?;
-            }
-            (ClientMsg::PutRecord { req, record, token }, None) => {
-                let m = match front::put_record(shared, *record, token).await {
-                    Ok(()) => ServerMsg::RecordStored { req },
-                    Err(code) => ServerMsg::Error { req, code },
-                };
-                reply(tx, m)?;
-            }
-            (ClientMsg::GetRecord { req, slot }, None) => {
-                let data = front::get_record(shared, slot).await;
-                reply(tx, ServerMsg::Record { req, data })?;
-            }
-            (
-                ClientMsg::BlobPut {
-                    req,
-                    blob,
-                    index,
-                    data,
-                },
-                None,
-            ) => {
-                let len = data.len().min(BLOB_CHUNK);
-                blob_bytes.take_when_ready(len.max(1024) as f64).await;
-                let m = match front::put_blob(shared, blob, index, data).await {
-                    Ok(()) => {
-                        crate::telemetry::METRICS
-                            .blob_bytes
-                            .add(len as u64, &[KeyValue::new("direction", "upload")]);
-                        ServerMsg::BlobStored { req }
-                    }
-                    Err(code) => ServerMsg::Error { req, code },
-                };
-                reply(tx, m)?;
-            }
-            (
-                ClientMsg::PublishBundle {
-                    identity_x,
-                    identity_x_sig,
-                    signed_prekey,
-                },
-                Some(me),
-            ) => {
-                if !signed_by(&me.identity, &identity_x, &identity_x_sig, &signed_prekey) {
-                    reply(
-                        tx,
-                        ServerMsg::Error {
-                            req: 0,
-                            code: ErrorCode::BadRequest,
-                        },
-                    )?;
-                    continue;
-                }
-                let now = now_millis();
-                let bundle = StoredBundle {
-                    identity_x,
-                    identity_x_sig,
-                    spk: *signed_prekey,
-                    published: now,
-                    last_seen: now,
-                };
-                front::publish(shared, me.identity, bundle).await;
-            }
-            (ClientMsg::UploadOneTime { keys }, Some(me)) => {
-                if keys.len() > MAX_ONE_TIME_PREKEYS {
-                    reply(
-                        tx,
-                        ServerMsg::Error {
-                            req: 0,
-                            code: ErrorCode::TooLarge,
-                        },
-                    )?;
-                    continue;
-                }
-                front::upload_one_time(shared, me.identity, keys).await;
-            }
-            (ClientMsg::Ack { ids }, Some(me)) => {
-                if ids.len() <= 10_000 {
-                    front::acknowledged(shared, me, ids);
-                }
-            }
-            (
-                ClientMsg::JoinRoom {
-                    room: id,
-                    member,
-                    seat,
-                },
-                None,
-            ) => {
-                if let Some(old) = room.lock().take() {
-                    front::leave(shared, &old, conn_id);
-                }
-                let member = Member {
-                    conn_id,
-                    id: member,
-                    seat,
-                    conn: conn.clone(),
-                    tx: tx.clone(),
-                    pace: Default::default(),
-                    rate: Default::default(),
-                    joined: now_millis(),
-                };
-                match front::join(shared, id, member) {
-                    Some(r) => *room.lock() = Some(r),
-                    None => reply(
-                        tx,
-                        ServerMsg::Error {
-                            req: 0,
-                            code: ErrorCode::RoomFull,
-                        },
-                    )?,
-                }
-            }
-            (ClientMsg::LeaveRoom, None) => {
-                if let Some(old) = room.lock().take() {
-                    front::leave(shared, &old, conn_id);
-                }
-            }
-            (ClientMsg::DownlinkBudget { bps }, None) => {
-                if let Some(r) = room.lock().clone() {
-                    r.set_downlink(conn_id, bps);
-                }
-            }
-            // on the wrong kind of connection
-            (_, _) => reply(
-                tx,
-                ServerMsg::Error {
-                    req: 0,
-                    code: ErrorCode::BadRequest,
-                },
-            )?,
+        let r = room.lock().clone();
+        if let Some(r) = r {
+            r.each_relay(|n| shared.cluster.send_media(n, &r.id, &d));
+            r.forward(conn_id, d);
         }
-    }
-}
-
-fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> anyhow::Result<()> {
-    if let ServerMsg::Error { code, .. } = &m {
-        crate::telemetry::METRICS
-            .refusals
-            .add(1, &[KeyValue::new("code", format!("{code:?}"))]);
-    }
-    tx.try_send(m).map_err(|_| anyhow::anyhow!("outbox full"))
-}
-
-/// Whether `identity` signed both keys of a bundle: the relay serves no other.
-fn signed_by(identity: &IdentityKey, x: &[u8; 32], x_sig: &[u8; 64], spk: &SignedPrekey) -> bool {
-    verify_identity_x(identity, x, x_sig).is_ok() && verify_signed_prekey(identity, spk).is_ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hearth_crypto::identity::Identity;
-    use hearth_crypto::x3dh::PrekeyStore;
-
-    #[test]
-    fn bundles_need_both_signatures() {
-        let me = Identity::generate();
-        let spk = PrekeyStore::new(0).signed_prekey(&me);
-        let (x, x_sig) = (me.x.public, me.x_sig);
-        assert!(signed_by(&me.public, &x, &x_sig, &spk));
-        let mut bad_spk = spk.clone();
-        bad_spk.sig[0] ^= 1;
-        assert!(!signed_by(&me.public, &x, &x_sig, &bad_spk));
-        let mut bad_x = x_sig;
-        bad_x[0] ^= 1;
-        assert!(!signed_by(&me.public, &x, &bad_x, &spk));
-        let other = Identity::generate();
-        assert!(!signed_by(&other.public, &x, &x_sig, &spk));
     }
 }

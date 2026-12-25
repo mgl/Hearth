@@ -4,11 +4,71 @@ use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use hearth_app::ThemeMode;
 use hearth_client::{ClientConfig, ClientHandle, Command, Link, Locked, instance};
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// What the app was started with.
+struct Launch {
+    /// The first argument as the app already open would take it: an invite
+    /// link, or nothing.
+    message: String,
+    invite: Option<Link>,
+    cfg: ClientConfig,
+    passphrase: Option<String>,
+    theme: Option<ThemeMode>,
+}
+
+impl Launch {
+    /// The argument: an invite link (`hearth://add/...`, `hearth://join/...`),
+    /// accepted once the profile is open, or a relay, which replaces the one
+    /// saved in the profile. Without either, the app asks for one.
+    fn new(arg: Option<String>) -> Result<Self, &'static str> {
+        let link = arg.clone().filter(|a| a.starts_with("hearth:"));
+        let invite = link
+            .as_deref()
+            .map(|a| Link::parse(a).ok_or("not a valid invite link"))
+            .transpose()?;
+        let server = arg
+            .filter(|_| invite.is_none())
+            .or_else(|| std::env::var("HEARTH_SERVER").ok());
+        let cfg = ClientConfig {
+            server,
+            data_dir: std::env::var_os("HEARTH_DATA")
+                .map(Into::into)
+                .unwrap_or_else(ClientConfig::default_data_dir),
+            passphrase: None,
+            audio: std::env::var_os("HEARTH_NO_AUDIO").is_none(),
+        };
+        Ok(Self {
+            message: link.unwrap_or_default(),
+            invite,
+            cfg,
+            passphrase: std::env::var("HEARTH_PASSPHRASE")
+                .ok()
+                .filter(|p| !p.is_empty()),
+            theme: match std::env::var("HEARTH_THEME").as_deref() {
+                Ok("light") => Some(ThemeMode::Light),
+                Ok("dark") => Some(ThemeMode::Dark),
+                _ => None,
+            },
+        })
+    }
+}
+
+/// The client, once the profile is open (it may wait for its passphrase):
+/// the window's end stops it.
+type Client = Rc<RefCell<Option<ClientHandle>>>;
+
+/// Links opened while the app runs: forwarded by later launches, or given by
+/// macOS, which opens them in the running app.
+struct Links {
+    sender: async_channel::Sender<String>,
+    opened: async_channel::Receiver<String>,
+}
 
 fn main() {
     tracing_subscriber::fmt()
@@ -17,166 +77,152 @@ fn main() {
                 .unwrap_or_else(|_| "warn,hearth=info".into()),
         )
         .init();
-    // The argument: an invite link (`hearth://add/...`, `hearth://join/...`), accepted once the
-    // profile is open, or a relay, which replaces the one saved in the
-    // profile. Without either, the app asks for one.
-    let arg = std::env::args().nth(1);
-    let invite = arg
-        .as_deref()
-        .filter(|a| a.starts_with("hearth:"))
-        .map(|a| Link::parse(a).ok_or("not a valid invite link"));
-    let invite = match invite.transpose() {
-        Ok(i) => i,
-        Err(e) => {
-            eprintln!("Hearth: {e}");
-            std::process::exit(2);
-        }
-    };
-    let msg = arg.clone().filter(|_| invite.is_some()).unwrap_or_default();
-    let server = arg
-        .filter(|_| invite.is_none())
-        .or_else(|| std::env::var("HEARTH_SERVER").ok());
-    let passphrase = std::env::var("HEARTH_PASSPHRASE")
-        .ok()
-        .filter(|p| !p.is_empty());
-    let cfg = ClientConfig {
-        server,
-        data_dir: std::env::var_os("HEARTH_DATA")
-            .map(Into::into)
-            .unwrap_or_else(ClientConfig::default_data_dir),
-        passphrase: None,
-        audio: std::env::var_os("HEARTH_NO_AUDIO").is_none(),
-    };
-    let forced_theme = match std::env::var("HEARTH_THEME").as_deref() {
-        Ok("light") => Some(ThemeMode::Light),
-        Ok("dark") => Some(ThemeMode::Dark),
-        _ => None,
-    };
+    let launch = Launch::new(std::env::args().nth(1)).unwrap_or_else(|e| {
+        eprintln!("Hearth: {e}");
+        std::process::exit(2);
+    });
     // Hand the invite to the app already open on this profile, if any.
-    let data_dir = cfg.data_dir.clone();
-    if instance::forward(&data_dir, &msg) {
+    if instance::forward(&launch.cfg.data_dir, &launch.message) {
         return;
     }
-    // Links opened while the app runs: forwarded by later launches, or
-    // given by macOS, which opens them in the running app
-    let (links, opened) = async_channel::unbounded::<String>();
+    let (sender, opened) = async_channel::unbounded::<String>();
     let app = gpui_platform::application().with_assets(hearth_app::Assets);
-    let tx = links.clone();
+    let tx = sender.clone();
     app.on_open_urls(move |urls| {
         for u in urls {
             let _ = tx.try_send(u);
         }
     });
-    app.run(move |cx: &mut App| {
-        hearth_app::init(cx);
-        // The client, once the profile is open (it may wait for its
-        // passphrase): the window's end stops it.
-        let client = Rc::new(RefCell::new(None::<ClientHandle>));
-        let start: hearth_app::Starter = Rc::new({
-            let (msg, data_dir) = (msg.clone(), data_dir.clone());
-            move |passphrase, cx| {
-                let cfg = ClientConfig {
-                    passphrase,
-                    ..cfg.clone()
-                };
-                let (msg, data_dir) = (msg.clone(), data_dir.clone());
-                cx.background_executor().spawn(async move {
-                    hearth_client::start(cfg).map_err(|e| {
-                        // another app may be starting on this profile: it
-                        // took the profile, its listener is not up yet
-                        if Locked::of(&format!("{e:#}")).is_none() {
-                            for _ in 0..20 {
-                                std::thread::sleep(Duration::from_millis(100));
-                                if instance::forward(&data_dir, &msg) {
-                                    std::process::exit(0);
-                                }
-                            }
-                        }
-                        format!("{e:#}")
-                    })
-                })
-            }
-        });
-        let on_start: hearth_app::OnStart = Box::new({
-            let client = client.clone();
-            let mut once = Some((invite, links, opened));
-            move |c, window, cx| {
-                *client.borrow_mut() = Some(c.clone());
-                let Some((invite, links, opened)) = once.take() else {
-                    return;
-                };
-                if let Some(i) = invite {
-                    c.send(i.open());
-                }
-                if let Err(e) = instance::serve(&data_dir, move |m| {
-                    let _ = links.try_send(m);
-                }) {
-                    tracing::warn!("links opened later will start another app: {e}");
-                }
-                let (client, window) = (client.clone(), window.window_handle());
-                cx.spawn(async move |cx| {
-                    while let Ok(link) = opened.recv().await {
-                        if !link.is_empty() {
-                            match Link::parse(&link) {
-                                Some(i) => {
-                                    if let Some(c) = &*client.borrow() {
-                                        c.send(i.open());
-                                    }
-                                }
-                                None => tracing::warn!("not a valid invite link: {link}"),
-                            }
-                        }
-                        let _ = window.update(cx, |_, w, _| w.activate_window());
-                    }
-                })
-                .detach();
-            }
-        });
-        let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
-        let window = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Hearth".into()),
-                    ..Default::default()
-                }),
-                window_min_size: Some(size(px(820.), px(520.))),
-                // Wayland app id: matches the installed app.hearth.Hearth.desktop,
-                // which gives the window its name and icon in the shell
-                app_id: Some("app.hearth.Hearth".into()),
-                ..Default::default()
-            },
-            move |window, cx| {
-                hearth_app::main_view(start, on_start, passphrase, forced_theme, window, cx)
-            },
-        );
-        cx.spawn(async move |_| {
-            if let Err(e) = window.await {
-                eprintln!("Hearth: could not open the window: {e:#}");
-                std::process::exit(1);
-            }
-        })
-        .detach();
-        let c = client.clone();
-        cx.on_window_closed(move |cx, _| {
-            if let Some(c) = &*c.borrow() {
-                c.send(Command::Shutdown);
-            }
-            cx.quit();
-        })
-        .detach();
-        // GPUI gives quit handlers 200 ms, too short to be sure of the
-        // final save: wait for the client here, which keeps the window up
-        // a moment at most
-        cx.on_app_quit(move |_| {
-            if let Some(c) = &*client.borrow()
-                && !c.stop(Duration::from_secs(3))
-            {
-                eprintln!("Hearth: the client did not stop within 3 s");
-            }
-            async {}
-        })
-        .detach();
-        cx.activate(true);
+    app.run(move |cx| open(launch, Links { sender, opened }, cx));
+}
+
+fn open(launch: Launch, links: Links, cx: &mut App) {
+    hearth_app::init(cx);
+    let client = Client::default();
+    let data_dir = launch.cfg.data_dir.clone();
+    let start = starter(launch.cfg, launch.message);
+    let on_start = on_start(client.clone(), data_dir, launch.invite, links);
+    let (passphrase, theme) = (launch.passphrase, launch.theme);
+    let options = window_options(cx);
+    let window = cx.open_window(options, move |window, cx| {
+        hearth_app::main_view(start, on_start, passphrase, theme, window, cx)
     });
+    cx.spawn(async move |_| {
+        if let Err(e) = window.await {
+            eprintln!("Hearth: could not open the window: {e:#}");
+            std::process::exit(1);
+        }
+    })
+    .detach();
+    quit_with_window(client, cx);
+    cx.activate(true);
+}
+
+fn window_options(cx: &mut App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Hearth".into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(820.), px(520.))),
+        // Wayland app id: matches the installed app.hearth.Hearth.desktop,
+        // which gives the window its name and icon in the shell
+        app_id: Some("app.hearth.Hearth".into()),
+        ..Default::default()
+    }
+}
+
+/// Starts the client, with the passphrase of the profile if it has one.
+fn starter(cfg: ClientConfig, message: String) -> hearth_app::Starter {
+    Rc::new(move |passphrase, cx| {
+        let cfg = ClientConfig {
+            passphrase,
+            ..cfg.clone()
+        };
+        let (message, data_dir) = (message.clone(), cfg.data_dir.clone());
+        cx.background_executor().spawn(async move {
+            hearth_client::start(cfg).map_err(|e| {
+                let e = format!("{e:#}");
+                // another app may be starting on this profile: it took the
+                // profile, its listener is not up yet
+                if Locked::of(&e).is_none() {
+                    for _ in 0..20 {
+                        std::thread::sleep(Duration::from_millis(100));
+                        if instance::forward(&data_dir, &message) {
+                            std::process::exit(0);
+                        }
+                    }
+                }
+                e
+            })
+        })
+    })
+}
+
+/// What follows each start of the client. The first one also accepts the
+/// invite, and listens to later launches.
+fn on_start(
+    client: Client,
+    data_dir: PathBuf,
+    invite: Option<Link>,
+    links: Links,
+) -> hearth_app::OnStart {
+    let mut once = Some((invite, links));
+    Box::new(move |c, window, cx| {
+        *client.borrow_mut() = Some(c.clone());
+        let Some((invite, Links { sender, opened })) = once.take() else {
+            return;
+        };
+        if let Some(i) = invite {
+            c.send(i.open());
+        }
+        if let Err(e) = instance::serve(&data_dir, move |m| {
+            let _ = sender.try_send(m);
+        }) {
+            tracing::warn!("links opened later will start another app: {e}");
+        }
+        let (client, window) = (client.clone(), window.window_handle());
+        cx.spawn(async move |cx| {
+            while let Ok(link) = opened.recv().await {
+                if !link.is_empty() {
+                    follow(&link, &client);
+                }
+                let _ = window.update(cx, |_, w, _| w.activate_window());
+            }
+        })
+        .detach();
+    })
+}
+
+fn follow(link: &str, client: &Client) {
+    match (Link::parse(link), &*client.borrow()) {
+        (Some(i), Some(c)) => c.send(i.open()),
+        (Some(_), None) => {}
+        (None, _) => tracing::warn!("not a valid invite link: {link}"),
+    }
+}
+
+fn quit_with_window(client: Client, cx: &mut App) {
+    let c = client.clone();
+    cx.on_window_closed(move |cx, _| {
+        if let Some(c) = &*c.borrow() {
+            c.send(Command::Shutdown);
+        }
+        cx.quit();
+    })
+    .detach();
+    // GPUI gives quit handlers 200 ms, too short to be sure of the final
+    // save: wait for the client here, which keeps the window up a moment at
+    // most
+    cx.on_app_quit(move |_| {
+        if let Some(c) = &*client.borrow()
+            && !c.stop(Duration::from_secs(3))
+        {
+            eprintln!("Hearth: the client did not stop within 3 s");
+        }
+        async {}
+    })
+    .detach();
 }

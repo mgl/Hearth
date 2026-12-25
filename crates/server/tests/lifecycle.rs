@@ -57,3 +57,26 @@ async fn ca_certificate_means_nothing_to_pin() {
     server.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_relay_saves_what_changed_while_it_runs() {
+    let dir = std::env::temp_dir().join(format!("hearth-lifecycle-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = hearth_server::start(config(&dir)).await.unwrap();
+    let mut peer = common::Peer::new(server.addr).await;
+    let mut prekeys = hearth_crypto::x3dh::PrekeyStore::new(hearth_proto::now_millis());
+    let keys = prekeys.generate_one_time(1);
+    peer.send(&hearth_proto::ClientMsg::UploadOneTime { keys })
+        .await;
+    peer.sync().await;
+    // every 15 s
+    let saved = async {
+        while !dir.join("state.bin").exists() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let saved = tokio::time::timeout(Duration::from_secs(40), saved).await;
+    server.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+    saved.expect("only saved at the end");
+}

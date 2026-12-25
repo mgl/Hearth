@@ -426,40 +426,25 @@ async fn drive<S: Link>(
     }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<ClientMsg>();
-    let writer = rt::spawn(async move {
-        let mut buf = Vec::with_capacity(1024);
-        while let Some(m) = rx.recv().await {
-            if write_msg(&mut send, &m, &mut buf).await.is_err() {
-                break;
-            }
-        }
-    });
-    let dgram_task = {
-        let session = session.clone();
-        let dgram = dgram.clone();
+    let tasks = [
         rt::spawn(async move {
-            while let Ok(d) = session.recv_datagram().await {
-                dgram(d);
-            }
-        })
-    };
-    let ping_task = {
-        let (tx, net) = (tx.clone(), net.clone());
-        rt::spawn(async move {
-            let mut i = rt::Interval::new(Duration::from_secs(1));
-            let mut n = PING_EVERY.as_secs() - 1; // the first tick pings
-            loop {
-                i.tick().await;
-                let fast = net.fast_ping.load(std::sync::atomic::Ordering::Relaxed);
-                n += 1;
-                if (fast || n.is_multiple_of(PING_EVERY.as_secs()))
-                    && tx.send(ClientMsg::Ping { t: now_millis() }).is_err()
-                {
+            let mut buf = Vec::with_capacity(1024);
+            while let Some(m) = rx.recv().await {
+                if write_msg(&mut send, &m, &mut buf).await.is_err() {
                     break;
                 }
             }
-        })
-    };
+        }),
+        rt::spawn({
+            let (session, dgram) = (session.clone(), dgram.clone());
+            async move {
+                while let Ok(d) = session.recv_datagram().await {
+                    dgram(d);
+                }
+            }
+        }),
+        rt::spawn(ping(net.clone(), tx.clone())),
+    ];
 
     *net.out.lock() = Some(tx);
     let _ = events.send(NetEvent::Pins);
@@ -472,42 +457,8 @@ async fn drive<S: Link>(
     let mut scratch = Vec::with_capacity(8192);
     let reason = loop {
         match read_msg::<_, ServerMsg>(&mut recv, &mut scratch).await {
-            Ok(Some(m)) => match m {
-                ServerMsg::Pong { t: BYE } => net.bye.notify_one(),
-                ServerMsg::Pong { t } => {
-                    let rtt = now_millis().saturating_sub(t).max(1) as u32;
-                    net.ping_rtt_ms
-                        .store(rtt, std::sync::atomic::Ordering::Relaxed);
-                    let _ = events.send(NetEvent::Rtt(rtt));
-                }
-                ServerMsg::Bundle { req, .. }
-                | ServerMsg::Error { req, .. }
-                | ServerMsg::BlobCreated { req, .. }
-                | ServerMsg::BlobStored { req }
-                | ServerMsg::BlobData { req, .. }
-                | ServerMsg::Tokens { req, .. }
-                | ServerMsg::TokenKey { req, .. }
-                | ServerMsg::RecordStored { req }
-                | ServerMsg::Record { req, .. }
-                    if net.pending.lock().contains_key(&req) =>
-                {
-                    if let Some(tx) = net.pending.lock().remove(&req) {
-                        let _ = tx.send(m);
-                    }
-                }
-                ServerMsg::Replaced => {
-                    break REPLACED.to_string();
-                }
-                ServerMsg::WebCerts { hashes } => {
-                    if hashes.len() <= 8 {
-                        *cfg.pins.lock() = hashes;
-                        let _ = events.send(NetEvent::Pins);
-                    }
-                }
-                other => {
-                    let _ = events.send(NetEvent::Msg(Box::new(other)));
-                }
-            },
+            Ok(Some(ServerMsg::Replaced)) => break REPLACED.to_string(),
+            Ok(Some(m)) => on_msg(net, cfg, m, events),
             Ok(None) => break "server closed the stream".into(),
             Err(e) => break format!("{e:#}"),
         }
@@ -516,11 +467,64 @@ async fn drive<S: Link>(
     *net.live.write() = None;
     net.ping_rtt_ms
         .store(0, std::sync::atomic::Ordering::Relaxed);
-    writer.abort();
-    dgram_task.abort();
-    ping_task.abort();
+    for t in tasks {
+        t.abort();
+    }
     Link::close(&session, 0, "bye");
     reason
+}
+
+/// Pings every second in a call, every [`PING_EVERY`] otherwise.
+async fn ping(net: Arc<Net>, tx: mpsc::UnboundedSender<ClientMsg>) {
+    let mut i = rt::Interval::new(Duration::from_secs(1));
+    let mut n = PING_EVERY.as_secs() - 1; // the first tick pings
+    loop {
+        i.tick().await;
+        let fast = net.fast_ping.load(std::sync::atomic::Ordering::Relaxed);
+        n += 1;
+        if (fast || n.is_multiple_of(PING_EVERY.as_secs()))
+            && tx.send(ClientMsg::Ping { t: now_millis() }).is_err()
+        {
+            break;
+        }
+    }
+}
+
+/// Answers go to the request that waits for them, the rest to the engine.
+fn on_msg(net: &Net, cfg: &NetConfig, m: ServerMsg, events: &mpsc::UnboundedSender<NetEvent>) {
+    match m {
+        ServerMsg::Pong { t: BYE } => net.bye.notify_one(),
+        ServerMsg::Pong { t } => {
+            let rtt = now_millis().saturating_sub(t).max(1) as u32;
+            net.ping_rtt_ms
+                .store(rtt, std::sync::atomic::Ordering::Relaxed);
+            let _ = events.send(NetEvent::Rtt(rtt));
+        }
+        ServerMsg::Bundle { req, .. }
+        | ServerMsg::Error { req, .. }
+        | ServerMsg::BlobCreated { req, .. }
+        | ServerMsg::BlobStored { req }
+        | ServerMsg::BlobData { req, .. }
+        | ServerMsg::Tokens { req, .. }
+        | ServerMsg::TokenKey { req, .. }
+        | ServerMsg::RecordStored { req }
+        | ServerMsg::Record { req, .. }
+            if net.pending.lock().contains_key(&req) =>
+        {
+            if let Some(tx) = net.pending.lock().remove(&req) {
+                let _ = tx.send(m);
+            }
+        }
+        ServerMsg::WebCerts { hashes } => {
+            if hashes.len() <= 8 {
+                *cfg.pins.lock() = hashes;
+                let _ = events.send(NetEvent::Pins);
+            }
+        }
+        other => {
+            let _ = events.send(NetEvent::Msg(Box::new(other)));
+        }
+    }
 }
 
 /// Write one length-prefixed postcard frame.

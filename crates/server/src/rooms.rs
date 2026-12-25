@@ -5,16 +5,19 @@
 //! of its members once to each relay with others in the room, and forwards what
 //! it gets from them to its own members.
 
+mod downlink;
+
 use bytes::Bytes;
+use downlink::{DownlinkRate, Pace};
 use hearth_proto::media::MediaKind;
-use hearth_proto::rate::{LossMeter, MAX_CALL, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE};
+use hearth_proto::rate::{MAX_CALL, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE};
 use hearth_proto::{MAX_ROOM_SIZE, MemberId, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 use tokio::sync::mpsc;
 
@@ -54,136 +57,13 @@ struct Remote {
     members: Vec<Elsewhere>,
 }
 
-/// What a member's downlink can take, as it reported it
-/// ([`ClientMsg::DownlinkBudget`](hearth_proto::ClientMsg)), the loss we
-/// measure on it, and the cap and loss last sent to it as a sender.
-pub struct DownlinkRate {
-    reported: Option<(u32, Instant)>,
-    /// The connection's packet counters at the last measure.
-    counters: Option<(u64, u64)>,
-    loss: LossMeter,
-    /// What it can take of each video sent to it; `None`: it gets none.
-    video: Option<u32>,
-    cap_sent: u32,
-    video_sent: u32,
-    loss_sent: u32,
-}
-
-impl Default for DownlinkRate {
-    fn default() -> Self {
-        Self {
-            reported: None,
-            counters: None,
-            loss: LossMeter::default(),
-            video: Some(MAX_VIDEOS),
-            cap_sent: MAX_WIRE,
-            video_sent: MAX_VIDEO,
-            loss_sent: 0,
-        }
-    }
-}
-
-/// A budget not refreshed for this long no longer holds (the member's
-/// client reports changes, and at least every few seconds while capped).
-const BUDGET_TTL: std::time::Duration = std::time::Duration::from_secs(10);
-
-impl DownlinkRate {
-    /// Feed the connection's packet counters (sent, lost) so far; the
-    /// first ones are only a reference (the connection may predate the
-    /// call).
-    fn measure(&mut self, (sent, lost): (u64, u64)) {
-        if let Some((s, l)) = self.counters.replace((sent, lost)) {
-            self.loss
-                .add(sent.saturating_sub(s), lost.saturating_sub(l));
-        }
-    }
-
-    /// `None` when nothing limits it.
-    fn limit(&self, now: Instant) -> Option<u32> {
-        self.reported
-            .filter(|(bps, at)| *bps != MAX_WIRE && now.duration_since(*at) < BUDGET_TTL)
-            .map(|(bps, _)| bps)
-    }
-
-    /// What is there for voice.
-    fn budget(&self, now: Instant) -> u32 {
-        self.limit(now).map_or(MAX_WIRE, |bps| bps.min(MAX_WIRE))
-    }
-
-    /// What is there for videos, once voice has its share.
-    fn video_budget(&self, now: Instant) -> u32 {
-        self.limit(now)
-            .map_or(MAX_VIDEOS, |bps| bps.saturating_sub(MAX_WIRE))
-    }
-}
-
-/// Most video forwarded to one member, whoever sends it, b/s: what many
-/// senders share.
-const MAX_VIDEOS: u32 = 2 * MAX_VIDEO;
 /// A member whose videos stopped gets them again once there is room for this
 /// much of each, more than what stops them: they do not come and go.
 const RESUME_VIDEO: u32 = MIN_VIDEO / 2 * 3;
 
-/// Most audio a member's datagram queue may hold, in time: on a congested
-/// downlink, newer packets are dropped (and rebuilt by the receiver's
-/// FEC/DRED) instead of waiting for seconds behind older ones.
-const QUEUE_MS: u64 = 150;
-/// Floor of the queue budget, bytes: a few packets, whatever the rate.
-const MIN_QUEUE: u64 = 1500;
-
-/// Rate of what is forwarded to one member, measured over 1 s windows, to
-/// turn [`QUEUE_MS`] into bytes. Relaxed atomics: an approximate rate is fine.
-#[derive(Default)]
-pub struct Pace {
-    window_start_ms: AtomicU64,
-    bytes: AtomicU64,
-    /// Bytes per second over the last full window.
-    rate: AtomicU64,
-    pub dropped: AtomicU64,
-    /// When this member last sent voice, and video, ms.
-    talked_ms: AtomicU64,
-    showed_ms: AtomicU64,
-    /// Its downlink has no room for videos: it gets none, and does not hold
-    /// back what the others get.
-    no_video: AtomicBool,
-}
-
 fn now_ms() -> u64 {
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
     START.elapsed().as_millis() as u64
-}
-
-impl Pace {
-    /// Whether `len` more bytes fit the member's queue budget, with
-    /// `queued` bytes already waiting; `now` in ms. Video only gets half of
-    /// the queue, so that there is always room for voice, and little ahead
-    /// of it.
-    fn admit(&self, video: bool, queued: usize, len: usize, now: u64) -> bool {
-        let bytes = self.bytes.fetch_add(len as u64, Ordering::Relaxed) + len as u64;
-        let start = self.window_start_ms.load(Ordering::Relaxed);
-        let elapsed = now.saturating_sub(start);
-        if elapsed >= 1000 {
-            self.window_start_ms.store(now, Ordering::Relaxed);
-            self.bytes.store(0, Ordering::Relaxed);
-            self.rate.store(bytes * 1000 / elapsed, Ordering::Relaxed);
-        }
-        // until a window is measured, a burst-sized budget
-        // (or the current window's, once long enough, when a talker joins)
-        let mut rate = match self.rate.load(Ordering::Relaxed) {
-            0 => 16_000,
-            r => r,
-        };
-        if (200..1000).contains(&elapsed) {
-            rate = rate.max(bytes * 1000 / elapsed);
-        }
-        let share = if video { 2 } else { 1 };
-        let budget = (rate * QUEUE_MS / 1000 / share).max(MIN_QUEUE) as usize;
-        if queued + len > budget {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-            return false;
-        }
-        true
-    }
 }
 
 /// No connection has this number.
@@ -581,6 +461,7 @@ impl Rooms {
 
 #[cfg(test)]
 mod tests {
+    use super::downlink::{MAX_VIDEOS, MIN_QUEUE, QUEUE_MS};
     use super::*;
     use std::time::Duration;
 

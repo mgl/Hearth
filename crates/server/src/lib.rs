@@ -17,6 +17,7 @@ mod rooms;
 mod sessions;
 mod socket;
 mod store;
+mod tasks;
 mod telemetry;
 mod tls;
 mod tokens;
@@ -161,8 +162,8 @@ impl ServerHandle {
             tracing::warn!("connections still open 5 s after shutdown");
         }
         if let Some(dir) = &shared.data {
-            let snapshot = shared.store.lock().clone();
-            if let Err(e) = store::save(dir, snapshot).await {
+            let store = shared.store.lock().clone();
+            if let Err(e) = store::save(dir, store).await {
                 tracing::error!("final snapshot failed: {e:#}");
             }
         }
@@ -234,56 +235,11 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     });
     telemetry::register_gauges(&shared);
 
-    let mut tasks = Vec::new();
-    // accept loop
-    {
-        let endpoint = endpoint.clone();
-        let shared = shared.clone();
-        tasks.push(tokio::spawn(async move {
-            while let Some(incoming) = endpoint.accept().await {
-                let ip = incoming.remote_address().ip();
-                let peer = shared.cluster.is_peer(ip.to_canonical());
-                let over = if shared.full() {
-                    Some("limit")
-                } else if conn::ip_admit(&shared, ip) {
-                    None
-                } else {
-                    Some("ip_limit")
-                };
-                if let Some(limit) = over
-                    && !peer
-                {
-                    telemetry::rejected("quic", limit);
-                    incoming.refuse();
-                    continue;
-                }
-                let shared = shared.clone();
-                shared.conns.clone().spawn(async move {
-                    match incoming.await {
-                        Ok(c) => conn::handle(shared.clone(), c, over).await,
-                        Err(e) => {
-                            telemetry::rejected("quic", "tls");
-                            tracing::debug!("handshake failed: {e}");
-                        }
-                    }
-                    if over.is_none() {
-                        conn::ip_release(&shared, ip);
-                    }
-                });
-            }
-        }));
-    }
-    // rate control of each call member's downlink (RateCap to the senders)
-    {
-        let shared = shared.clone();
-        tasks.push(tokio::spawn(async move {
-            let mut tick = tokio::time::interval(hearth_proto::rate::TICK);
-            loop {
-                tick.tick().await;
-                cluster::front::adapt_rates(&shared);
-            }
-        }));
-    }
+    let mut tasks = vec![
+        tokio::spawn(tasks::accept_quic(shared.clone(), endpoint.clone())),
+        tokio::spawn(tasks::adapt_rates(shared.clone())),
+        tokio::spawn(tasks::maintain(shared.clone())),
+    ];
     if !shared.cluster.alone() {
         let (links, endpoint) = (shared.clone(), endpoint.clone());
         tasks.push(tokio::spawn(async move {
@@ -293,79 +249,14 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         }));
         tasks.push(tokio::spawn(cluster::repair::run(shared.clone())));
     }
-    // the same service over TLS/TCP, on the same port, for clients whose
-    // network blocks UDP
     match tcp {
         Ok(listener) => {
-            let acceptor =
-                tokio_rustls::TlsAcceptor::from(Arc::new(tls::tcp_config(shared.certs.clone())?));
-            let shared = shared.clone();
-            tasks.push(tokio::spawn(async move {
-                loop {
-                    let (stream, remote) = match listener.accept().await {
-                        Ok(a) => a,
-                        Err(_) => {
-                            // out of descriptors or the like: do not spin
-                            tokio::time::sleep(Duration::from_millis(50)).await;
-                            continue;
-                        }
-                    };
-                    if shared.full() {
-                        telemetry::rejected("tcp", "limit");
-                        continue;
-                    }
-                    let ip = remote.ip();
-                    if !conn::ip_admit(&shared, ip) {
-                        telemetry::rejected("tcp", "ip_limit");
-                        continue;
-                    }
-                    hearth_proto::tcp::tune(&stream);
-                    let (shared, acceptor) = (shared.clone(), acceptor.clone());
-                    shared.conns.clone().spawn(async move {
-                        let tls = tokio::select! {
-                            t = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(stream)) => t,
-                            _ = shared.closing.cancelled() => {
-                                conn::ip_release(&shared, ip);
-                                return;
-                            }
-                        };
-                        match tls {
-                            Ok(Ok(tls)) => conn::handle_tcp(shared.clone(), tls, remote).await,
-                            _ => {
-                                telemetry::rejected("tcp", "tls");
-                                tracing::debug!(%remote, "tcp: tls handshake failed");
-                            }
-                        }
-                        conn::ip_release(&shared, ip);
-                    });
-                }
-            }));
+            let tls = tls::tcp_config(shared.certs.clone())?;
+            let tls = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+            let accept = tasks::accept_tcp(shared.clone(), listener, tls);
+            tasks.push(tokio::spawn(accept));
         }
         Err(e) => tracing::warn!("tcp fallback disabled, cannot listen on {addr}: {e}"),
-    }
-    // maintenance: expiry + periodic persistence
-    {
-        let shared = shared.clone();
-        tasks.push(tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(15));
-            loop {
-                tick.tick().await;
-                if let Err(e) = shared.certs.rotate() {
-                    tracing::error!("browser certificate rotation failed: {e:#}");
-                }
-                shared.blobs.expire(hearth_proto::now_millis()).await;
-                let snapshot = {
-                    let mut st = shared.store.lock();
-                    st.expire(hearth_proto::now_millis());
-                    st.take_dirty().then(|| st.clone())
-                };
-                if let (Some(dir), Some(s)) = (&shared.data, snapshot)
-                    && let Err(e) = store::save(dir, s).await
-                {
-                    tracing::error!("snapshot failed: {e:#}");
-                }
-            }
-        }));
     }
     tracing::info!(
         "listening on {addr}, certificate SHA-256 {}",

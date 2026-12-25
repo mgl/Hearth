@@ -308,6 +308,12 @@ cannot race, and nothing in the core blocks the UI. The UI sends commands
 and receives events (`crates/client/src/api.rs`). The GPUI view is a pure
 view model on top of them.
 
+The actor lives in `crates/client/src/engine.rs`; each concern has a module
+under `engine/`: people, sending, receiving, groups, files, voice messages,
+calls, devices. The view follows the same rule in `crates/app/src/app/`. Its
+sidebar and its conversation are drawn apart (`panes.rs`), so that what
+changes many times a second in one leaves the other alone.
+
 A thin runtime facade (`rt.rs`) runs the same core on Tokio on the desktop
 and on the browser's event loop in a Web Worker.
 

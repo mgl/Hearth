@@ -123,12 +123,13 @@ impl Receiver {
             // only what comes with or after a key frame is of use
             None => frame.max(self.floor),
         };
-        if frame < from {
+        // no frame can follow the last number, so it is not used
+        if frame < from || frame == u32::MAX {
             return;
         }
         let last = self.frames.last_key_value().map(|(f, _)| *f);
         // the frames between the last known one and this one are missing
-        let first = last.map_or(from, |l| l.saturating_add(1).max(from));
+        let first = last.map_or(from, |l| (l + 1).max(from));
         if frame - from >= MAX_FRAMES {
             self.start_over();
             self.floor = frame;
@@ -147,7 +148,7 @@ impl Receiver {
             && let Some((n, f)) = self.frames.pop_first()
         {
             self.forget(&f);
-            self.floor = self.floor.max(n.saturating_add(1));
+            self.floor = self.floor.max(n + 1);
         }
     }
 
@@ -198,8 +199,7 @@ impl Receiver {
         }
         let (_, f) = self.frames.pop_first()?;
         self.forget(&f);
-        self.next = Some(number.wrapping_add(1));
-        self.floor = number.saturating_add(1);
+        self.next = Some(number + 1);
         self.refresh_asked = None;
         let k = f.known?;
         Some(Frame {
@@ -467,13 +467,24 @@ mod tests {
     }
 
     #[test]
+    fn numbers_do_not_start_again() {
+        let mut b = Bench::started();
+        b.push(&frame(u32::MAX - 1, true, 1));
+        assert_eq!(b.taken(), [u32::MAX - 1]);
+        for n in [u32::MAX, 0, 5, u32::MAX - 1] {
+            b.push(&frame(n, true, 1));
+            assert!(b.taken().is_empty(), "{n}");
+        }
+    }
+
+    #[test]
     fn what_waits_is_bounded() {
         let mut b = Bench::started();
         // a jump far ahead
         b.push(&frame(1 + MAX_FRAMES, false, 1));
         assert_eq!(b.r.frames.len(), 1);
         assert_eq!(b.after(0), [Ask::Refresh]);
-        b.push(&frame(u32::MAX, false, 1));
+        b.push(&frame(u32::MAX - 1, false, 1));
         assert_eq!(b.r.frames.len(), 2, "those between are of no use");
         // as many as allowed, all missing but the last
         let mut b = Bench::started();
@@ -513,6 +524,12 @@ mod tests {
             b.push(&frame(n, false, 1));
             assert!(b.r.frames.len() <= MAX_FRAMES as usize);
         }
+        // those dropped do not come back
+        b.r.start_over();
+        b.push(&frame(499 - MAX_FRAMES, true, 1));
+        assert!(b.taken().is_empty());
+        b.push(&frame(500 - MAX_FRAMES, true, 1));
+        assert_eq!(b.taken(), [500 - MAX_FRAMES]);
         // nor are there more requests than allowed in one packet
         let mut b = Bench::started();
         b.push(&frame(1, false, 300)[299..]);

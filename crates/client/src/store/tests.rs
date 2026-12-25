@@ -1,0 +1,611 @@
+use super::seal::argon2_key;
+use super::state::SEEN_IDS;
+use super::*;
+use crate::api::{AttachmentView, ConvId, MessageStatus, MessageView};
+use crate::content::{FileRef, GroupState};
+use crate::group::{Group, GroupEdit};
+use hearth_crypto::identity::Identity;
+use hearth_crypto::prims::random;
+use hearth_crypto::seal::GroupSeal;
+use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+fn group(st: &mut State, name: &str) -> (GroupId, [u8; 32]) {
+    let (id, secret) = (random::<16>(), random::<32>());
+    join(st, name, id, secret);
+    (id, secret)
+}
+
+fn join(st: &mut State, name: &str, id: GroupId, secret: [u8; 32]) {
+    let mut state = GroupState::new(name.into(), [1; 32], vec![[1; 32], [2; 32]]);
+    (state.id, state.secret) = (id, secret);
+    st.groups.insert(id, Group::new(state, [1; 32], true));
+}
+
+fn group_envelope(g: GroupId, secret: &[u8; 32], body: &[u8]) -> (GroupMessage, Vec<u8>) {
+    let gm = OwnSenderKey::generate().encrypt(g, [2; 32], body);
+    let sealed = GroupSeal::new(secret).seal(&postcard::to_allocvec(&gm).unwrap());
+    (gm, sealed)
+}
+
+#[test]
+fn group_envelopes_open_with_their_own_group_only() {
+    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    assert_eq!(st.open_group(&random::<100>()), None);
+    let (a, a_secret) = group(&mut st, "a");
+    let (b, b_secret) = group(&mut st, "b");
+    let (gm, sealed) = group_envelope(a, &a_secret, b"to a");
+    assert_eq!(st.open_group(&sealed), Some(gm));
+    let (gm, sealed) = group_envelope(b, &b_secret, b"to b");
+    assert_eq!(st.open_group(&sealed), Some(gm));
+    // a message of group b sealed under a's key is not a's
+    let (_, sealed) = group_envelope(b, &a_secret, b"mislabelled");
+    assert_eq!(st.open_group(&sealed), None);
+    // not a group message
+    let not_gm = GroupSeal::new(&a_secret).seal(b"x");
+    assert_eq!(st.open_group(&not_gm), None);
+    // a group we are not in
+    let (_, sealed) = group_envelope(random::<16>(), &random::<32>(), b"other");
+    assert_eq!(st.open_group(&sealed), None);
+    // the hint matches but the content was changed
+    let (_, mut sealed) = group_envelope(a, &a_secret, b"to a");
+    *sealed.last_mut().unwrap() ^= 1;
+    assert_eq!(st.open_group(&sealed), None);
+}
+
+#[test]
+fn late_envelopes_open_with_the_secrets_a_group_had() {
+    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let (g, first) = group(&mut st, "g");
+    let late = |secret: &[u8; 32]| group_envelope(g, secret, b"late");
+    let gr = st.groups.get_mut(&g).unwrap();
+    // a change that keeps the secret keeps no old one
+    assert!(gr.edit(&[1; 32], GroupEdit::Rename("renamed".into())));
+    assert!(gr.old_secrets.is_empty());
+    let mut rotate = |n: u8| {
+        let gr = st.groups.get_mut(&g).unwrap();
+        assert!(gr.edit(&[1; 32], GroupEdit::Add(vec![[n; 32]])));
+        assert!(gr.edit(&[1; 32], GroupEdit::Remove([n; 32])));
+        gr.state.secret
+    };
+    let [second, third, fourth] = [3, 4, 5].map(&mut rotate);
+    assert_eq!(st.groups[&g].old_secrets, [third, second]);
+    for secret in [fourth, third, second] {
+        let (gm, sealed) = late(&secret);
+        assert_eq!(st.open_group(&sealed), Some(gm));
+    }
+    // older than the secrets kept
+    assert_eq!(st.open_group(&late(&first).1), None);
+}
+
+#[test]
+fn kept_envelopes_open_once_their_group_is_known() {
+    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let id = random::<16>();
+    let secret = random::<32>();
+    let (first, e1) = group_envelope(id, &secret, b"early");
+    let (second, e2) = group_envelope(id, &secret, b"early too");
+    st.keep_sealed(PendingSealed { ts: 1, payload: e1 });
+    st.keep_sealed(PendingSealed {
+        ts: 2,
+        payload: vec![7; 50],
+    });
+    st.keep_sealed(PendingSealed { ts: 3, payload: e2 });
+    assert!(st.take_openable().is_empty());
+    assert_eq!(st.pending_sealed.len(), 3);
+
+    // the invite arrives
+    join(&mut st, "late", id, secret);
+    assert_eq!(st.take_openable(), [(1, first), (3, second)]);
+    let left: Vec<u64> = st.pending_sealed.iter().map(|p| p.ts).collect();
+    assert_eq!(left, [2]);
+}
+
+#[test]
+fn unopened_envelopes_are_bounded_oldest_first() {
+    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let sealed = |ts, len| PendingSealed {
+        ts,
+        payload: vec![0; len],
+    };
+    for ts in 0..PENDING_SEALED_MAX as u64 + 3 {
+        st.keep_sealed(sealed(ts, 10));
+    }
+    assert_eq!(st.pending_sealed.len(), PENDING_SEALED_MAX);
+    assert_eq!(st.pending_sealed.front().unwrap().ts, 3);
+
+    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let big = PENDING_SEALED_BYTES / 4;
+    for ts in 0..4 {
+        st.keep_sealed(sealed(ts, big));
+    }
+    assert_eq!(st.pending_sealed.len(), 4, "exactly the limit is kept");
+    st.keep_sealed(sealed(4, 1));
+    let left: Vec<u64> = st.pending_sealed.iter().map(|p| p.ts).collect();
+    assert_eq!(left, [1, 2, 3, 4]);
+    // one envelope over the limit on its own is not kept
+    st.keep_sealed(sealed(5, PENDING_SEALED_BYTES + 1));
+    assert!(st.pending_sealed.is_empty());
+}
+
+#[test]
+fn persist_roundtrip_and_lock() {
+    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    st.display_name = "alice".into();
+    s.save(&mut st).unwrap();
+    assert!(
+        Storage::open(&dir, None, 0).is_err(),
+        "second instance must be refused"
+    );
+    drop(s);
+    let (_s, st2) = Storage::open(&dir, None, 0).unwrap();
+    assert_eq!(st2.display_name, "alice");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn passphrase_protected() {
+    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let (s, _) = Storage::open(&dir, Some("correct horse"), 0).unwrap();
+    assert!(s.sealer.has_passphrase());
+    assert!(!dir.join("state.key").exists());
+    drop(s);
+    let locked = |p| Locked::of(&format!("{:#}", Storage::open(&dir, p, 0).err().unwrap()));
+    assert_eq!(locked(Some("wrong")), Some(Locked::WrongPassphrase));
+    assert_eq!(locked(None), Some(Locked::NeedsPassphrase));
+    assert!(Storage::open(&dir, Some("correct horse"), 0).is_ok());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_passphrase_is_set_changed_and_removed() {
+    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let save = |s: &mut Storage, st: &mut State| s.save(st).unwrap();
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    assert!(!s.sealer.has_passphrase());
+    assert!(dir.join("state.key").exists());
+    st.display_name = "alice".into();
+    s.set_passphrase(Some("first")).unwrap();
+    assert!(s.sealer.has_passphrase());
+    save(&mut s, &mut st);
+    assert!(
+        !dir.join("state.key").exists(),
+        "the passphrase replaces it"
+    );
+    drop(s);
+    assert!(Storage::open(&dir, None, 0).is_err());
+    let (mut s, mut st) = Storage::open(&dir, Some("first"), 0).unwrap();
+    assert_eq!(st.display_name, "alice");
+    s.set_passphrase(Some("second")).unwrap();
+    save(&mut s, &mut st);
+    drop(s);
+    assert!(Storage::open(&dir, Some("first"), 0).is_err());
+    let (mut s, mut st) = Storage::open(&dir, Some("second"), 0).unwrap();
+    // an empty passphrase is none
+    s.set_passphrase(Some("")).unwrap();
+    assert!(!s.sealer.has_passphrase());
+    save(&mut s, &mut st);
+    drop(s);
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    assert_eq!(st.display_name, "alice");
+    assert!(!s.sealer.has_passphrase());
+    // a key that cannot be removed (here a directory in its place) fails
+    // the save, and the next save tries again
+    std::fs::remove_file(dir.join("state.key")).unwrap();
+    std::fs::create_dir_all(dir.join("state.key").join("x")).unwrap();
+    s.set_passphrase(Some("third")).unwrap();
+    let e = s.save(&mut st).unwrap_err();
+    assert!(e.to_string().contains("old state key"), "{e}");
+    std::fs::remove_dir_all(dir.join("state.key")).unwrap();
+    std::fs::write(dir.join("state.key"), [0u8; 32]).unwrap();
+    save(&mut s, &mut st);
+    assert!(!dir.join("state.key").exists());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_passphrase_gives_the_key_other_argon2id_implementations_give() {
+    // argon2-cffi: Argon2id, 64 MiB, 3 passes, 1 lane
+    let salt = std::array::from_fn(|i| i as u8);
+    let key = argon2_key("correct horse", &salt).unwrap();
+    assert_eq!(
+        hex(&key[..]),
+        "e3c889ca40ed01e6b6771fc8a5bf16e35ad60b41c9bd5d7e6d63adf51e50b0fd"
+    );
+}
+
+#[test]
+fn a_state_file_cut_short_or_foreign_is_corrupted() {
+    let sealer = Sealer::create(None).unwrap();
+    let key = sealer.stored_key().unwrap().to_vec();
+    let error = |b: &[u8]| match Sealer::open(b, None, Some(key.clone())) {
+        Ok(_) => panic!("{} bytes opened", b.len()),
+        Err(e) => e.to_string(),
+    };
+    // sealing nothing leaves the header, the nonce and the tag alone
+    let empty = sealer.seal(Vec::new());
+    assert_eq!(error(&empty), "decode state", "long enough to decrypt");
+    assert_eq!(error(&empty[..empty.len() - 1]), "state file corrupted");
+    assert_eq!(error(&[]), "state file corrupted");
+    let mut foreign = empty;
+    foreign[0] ^= 1;
+    assert_eq!(error(&foreign), "state file corrupted");
+}
+
+#[test]
+fn message_ids_are_new_once_and_the_oldest_are_forgotten() {
+    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let id = |n: usize| (n as u128).to_be_bytes();
+    for n in 0..SEEN_IDS {
+        assert!(st.mark_seen(id(n)));
+    }
+    assert!(!st.mark_seen(id(0)), "all of them are remembered");
+    assert_eq!(st.seen.len(), SEEN_IDS);
+    assert!(st.mark_seen(id(SEEN_IDS)));
+    assert_eq!((st.seen.len(), st.seen_set.len()), (SEEN_IDS, SEEN_IDS));
+    assert!(!st.mark_seen(id(1)));
+    assert!(st.mark_seen(id(0)), "the oldest made room");
+}
+
+#[test]
+fn locks_are_told_apart_from_other_errors() {
+    assert_eq!(
+        Locked::of("wrong passphrase"),
+        Some(Locked::WrongPassphrase)
+    );
+    assert_eq!(
+        Locked::of(&Locked::NeedsPassphrase.to_string()),
+        Some(Locked::NeedsPassphrase)
+    );
+    assert_eq!(Locked::of("state file corrupted"), None);
+    assert_eq!(Locked::of("not the wrong passphrase"), None);
+}
+
+#[test]
+fn a_relay_keeps_its_pins_unless_given_new_ones() {
+    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    assert!(st.use_relay("").is_err());
+    let pin = "01".repeat(32);
+    assert_eq!(st.use_relay(&format!("a:1#{pin}")).unwrap().pins, [[1; 32]]);
+    assert_eq!(st.use_relay(" a:1 ").unwrap().pins, [[1; 32]]);
+    let r = st.use_relay(&format!("a:1#{}", "02".repeat(32))).unwrap();
+    assert_eq!(r.pins, [[2; 32]]);
+    let r = st.use_relay("b:2").unwrap();
+    assert_eq!((r.addr.as_str(), r.pins.len()), ("b:2", 0));
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn message(id: u8, attachment: Option<AttachmentView>) -> MessageView {
+    MessageView {
+        id: [id; 16],
+        conv: ConvId::Direct([9; 32]),
+        channel: None,
+        from: [9; 32],
+        body: format!("m{id}"),
+        ts: 1000 + u64::from(id),
+        outgoing: id.is_multiple_of(2),
+        status: crate::api::MessageStatus::Sent,
+        attachment,
+        reply: None,
+        edited: false,
+        reactions: Vec::new(),
+        expires: None,
+        call: None,
+    }
+}
+
+#[test]
+fn attachments_survive_a_save() {
+    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    let a = AttachmentView {
+        name: "cat.png".into(),
+        mime: "image/png".into(),
+        size: 1234,
+        dims: Some((640, 480)),
+        duration_ms: None,
+    };
+    let f = FileRef {
+        blob: [3; 16],
+        key: [4; 32],
+        size: 1234,
+        name: a.name.clone(),
+        mime: a.mime.clone(),
+        dims: a.dims,
+        duration_ms: None,
+    };
+    st.push_history(message(1, Some(a.clone()))); // uploaded
+    st.push_history(message(2, Some(a.clone()))); // upload never finished
+    st.push_history(message(3, None));
+    st.files.insert([1; 16], f.clone());
+    st.voice.noise_suppression = false;
+    st.devices.input = Some(crate::api::AudioDevice {
+        id: "alsa:hw:1,0".into(),
+        name: "USB Microphone".into(),
+    });
+    s.save(&mut st).unwrap();
+    drop(s);
+    let (_s, loaded) = Storage::open(&dir, None, 0).unwrap();
+    let h = &loaded.history[&ConvId::Direct([9; 32])];
+    assert_eq!(h[0].attachment.as_ref(), Some(&a));
+    assert_eq!(h[1].attachment.as_ref(), Some(&a));
+    assert_eq!(h[2].attachment, None);
+    assert_eq!(loaded.files, st.files);
+    assert_eq!((loaded.voice, &loaded.devices), (st.voice, &st.devices));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A profile saved with a message in each of two conversations.
+fn two_conversations() -> (std::path::PathBuf, Storage, State) {
+    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    for conv in [A, B] {
+        let m = message(1, None);
+        st.push_history(MessageView { conv, ..m });
+    }
+    s.save(&mut st).unwrap();
+    (dir, s, st)
+}
+
+const A: ConvId = ConvId::Direct([1; 32]);
+const B: ConvId = ConvId::Group([2; 16]);
+
+fn pages(dir: &std::path::Path) -> BTreeSet<std::path::PathBuf> {
+    let files = std::fs::read_dir(dir.join("history")).unwrap();
+    files.map(|f| f.unwrap().path()).collect()
+}
+
+/// The messages of A and of B, as the next start finds them.
+fn opened(dir: &std::path::Path) -> [Option<Vec<u8>>; 2] {
+    let (_s, st) = Storage::open(dir, None, 0).unwrap();
+    [A, B].map(|c| Some(st.history.get(&c)?.iter().map(|m| m.id[0]).collect()))
+}
+
+#[test]
+fn a_save_writes_only_the_conversations_that_changed() {
+    let (dir, mut s, mut st) = two_conversations();
+    let first = pages(&dir);
+    assert_eq!(first.len(), 2);
+    st.display_name = "alice".into();
+    s.save(&mut st).unwrap();
+    assert_eq!(pages(&dir), first, "no message changed");
+
+    st.push_history(MessageView {
+        conv: A,
+        ..message(2, None)
+    });
+    s.save(&mut st).unwrap();
+    let second = pages(&dir);
+    assert_eq!((second.len(), second.intersection(&first).count()), (2, 1));
+
+    // neither a new start nor a new passphrase writes them again
+    drop(s);
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    s.set_passphrase(Some("")).unwrap();
+    s.save(&mut st).unwrap();
+    assert_eq!(pages(&dir), second);
+
+    st.forget(&A);
+    s.save(&mut st).unwrap();
+    let third = pages(&dir);
+    assert_eq!((third.len(), third.intersection(&first).count()), (1, 1));
+    drop(s);
+    assert_eq!(opened(&dir), [None, Some(vec![1])]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Not lost: another start may read it.
+#[test]
+fn a_page_that_cannot_be_read_stops_the_start() {
+    let (dir, s, _) = two_conversations();
+    let a = dir.join("history").join(hex(&s.page(&A).id));
+    drop(s);
+    let aside = dir.join("aside");
+    std::fs::rename(&a, &aside).unwrap();
+    std::fs::create_dir(&a).unwrap();
+    assert!(Storage::open(&dir, None, 0).is_err());
+    std::fs::remove_dir(&a).unwrap();
+    std::fs::rename(&aside, &a).unwrap();
+    assert_eq!(opened(&dir), [Some(vec![1]), Some(vec![1])]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_that_cannot_be_synced_is_an_error() {
+    let dir = std::env::temp_dir();
+    assert!(super::disk::sync_dir(&dir).is_ok());
+    assert!(super::disk::sync_dir(&dir.join(hex(&random::<8>()))).is_err());
+}
+
+#[test]
+fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
+    let (dir, mut s, mut st) = two_conversations();
+    let backup = st.backup("pass").unwrap();
+    s.set_passphrase(Some("pass")).unwrap();
+    s.save(&mut st).unwrap();
+    let profile = std::fs::read(dir.join("state.hearth")).unwrap();
+    let e = s.restore(&profile, "pass").err().unwrap();
+    assert!(e.to_string().contains("not a backup"), "{e}");
+    let mut st = s.restore(&backup, "pass").unwrap();
+    assert_eq!([A, B].map(|c| st.history[&c].len()), [1, 1]);
+    s.save(&mut st).unwrap();
+    assert_eq!(pages(&dir).len(), 2, "its pages take the place of others");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_save_that_fails_leaves_the_last_one_whole() {
+    let (dir, mut s, mut st) = two_conversations();
+    let before = pages(&dir);
+    st.push_history(MessageView {
+        conv: A,
+        ..message(2, None)
+    });
+    // a directory where the state is written first
+    std::fs::create_dir(dir.join("state.hearth.tmp")).unwrap();
+    assert!(s.save(&mut st).is_err());
+    assert_eq!(pages(&dir), before, "what it wrote is gone");
+    assert_eq!(st.history[&A].len(), 2, "the messages stay in memory");
+    drop(s);
+    assert_eq!(opened(&dir), [Some(vec![1]), Some(vec![1])]);
+
+    let (mut s, _) = Storage::open(&dir, None, 0).unwrap();
+    std::fs::remove_dir(dir.join("state.hearth.tmp")).unwrap();
+    s.save(&mut st).unwrap();
+    drop(s);
+    assert_eq!(opened(&dir), [Some(vec![1, 2]), Some(vec![1])]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_damaged_page_costs_only_its_messages() {
+    let (dir, s, _) = two_conversations();
+    let page = |s: &Storage, c| dir.join("history").join(hex(&s.page(&c).id));
+    let (a, b) = (page(&s, A), page(&s, B));
+    drop(s);
+    // another page in its place, and one that no state lists
+    std::fs::copy(&b, &a).unwrap();
+    let stray = dir.join("history").join("stray");
+    std::fs::write(&stray, b"x").unwrap();
+    assert_eq!(opened(&dir), [None, Some(vec![1])]);
+    assert!(!stray.exists());
+    std::fs::remove_file(&a).unwrap();
+    assert_eq!(opened(&dir), [None, Some(vec![1])]);
+    // it can be written again
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    st.push_history(MessageView {
+        conv: A,
+        ..message(3, None)
+    });
+    s.save(&mut st).unwrap();
+    drop(s);
+    assert_eq!(opened(&dir), [Some(vec![3]), Some(vec![1])]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn messages_that_go_take_their_files() {
+    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let f = FileRef {
+        blob: [3; 16],
+        key: [4; 32],
+        size: 1,
+        name: "a".into(),
+        mime: "text/plain".into(),
+        dims: None,
+        duration_ms: None,
+    };
+    st.push_history(message(1, None));
+    st.files.insert([1; 16], f.clone());
+    st.push_history(message(2, None));
+    st.files.insert([2; 16], f.clone());
+    // the oldest message falls out of the history
+    for _ in 2..HISTORY_PER_CONV {
+        st.push_history(message(3, None));
+    }
+    assert_eq!(st.files.len(), 2);
+    st.push_history(message(3, None));
+    assert_eq!(st.files.keys().collect::<Vec<_>>(), [&[2; 16]]);
+    assert_eq!(st.history[&ConvId::Direct([9; 32])].len(), HISTORY_PER_CONV);
+    // a forgotten conversation
+    st.files.insert([5; 16], f);
+    st.forget(&ConvId::Direct([9; 32]));
+    assert!(st.history.is_empty());
+    assert_eq!(st.files.keys().collect::<Vec<_>>(), [&[5; 16]]);
+}
+
+#[test]
+fn request_ids_stay_in_the_lower_half() {
+    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    st.next_req = 0x7fff_fffe;
+    assert_eq!(st.alloc_req(), 0x7fff_fffe);
+    assert_eq!(st.alloc_req(), 0x7fff_ffff);
+    assert_eq!(st.alloc_req(), 1);
+    assert_eq!(st.alloc_req(), 2);
+    st.next_req = 0;
+    assert_eq!(st.alloc_req(), 1);
+    st.next_req = u32::MAX;
+    assert_eq!(st.alloc_req(), 0x7fff_ffff);
+    assert_eq!(st.alloc_req(), 1);
+}
+
+#[test]
+fn a_device_takes_the_whole_copy() {
+    let mut st = State::new(Identity::generate().to_secret(), 0);
+    // one of each, as a map gives its entries in no set order
+    let other = State::new(Identity::generate().to_secret(), 0);
+    let devices = other.own_devices.verify(&other.me).unwrap();
+    st.people.insert(other.me, Person { devices });
+    st.display_name = "Ada".into();
+    st.picture = Some(Arc::new(vec![1]));
+    st.device_names.insert(other.me, "Laptop".into());
+    st.blocked.insert(other.me, "Eve".into());
+    group(&mut st, "a");
+    let m = message(1, None);
+    let file = FileRef {
+        blob: [1; 16],
+        key: [2; 32],
+        size: 1,
+        name: String::new(),
+        mime: String::new(),
+        dims: None,
+        duration_ms: None,
+    };
+    st.files.insert(m.id, file);
+    st.push_history(m);
+    st.mark_seen([7; 16]);
+
+    let mut new = State::new(Identity::generate().to_secret(), 0);
+    new.list_sent.insert(other.me, 1);
+    new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
+    assert!(new.copy() == st.copy());
+    assert!(new.root.is_none());
+    assert!(new.list_sent.is_empty(), "nobody knows the new list");
+}
+
+#[test]
+fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
+    let mut st = State::new(Identity::generate().to_secret(), 0);
+    let conv = message(0, None).conv;
+    for n in 0..100 {
+        let mut m = message(n, None);
+        (m.status, m.body) = (MessageStatus::Pending, "x".repeat(100));
+        let file = FileRef {
+            blob: [n; 16],
+            key: [n; 32],
+            size: 1,
+            name: String::new(),
+            mime: String::new(),
+            dims: None,
+            duration_ms: None,
+        };
+        st.files.insert(m.id, file);
+        st.push_history(m);
+    }
+    st.mark_seen([7; 16]);
+    let open = |copy: &[u8]| postcard::from_bytes::<ProfileCopy>(copy).unwrap();
+    let all = st.copy();
+    assert_eq!(open(&all).history[&conv].len(), 100);
+    let whole = open(&st.copy_within(all.len()));
+    assert_eq!(whole.history[&conv].len(), 100);
+    let part = open(&st.copy_within(all.len() - 1));
+    let kept = &part.history[&conv];
+    // half of the most a conversation has, until it fits
+    assert_eq!(kept.len(), HISTORY_PER_CONV >> 6);
+    assert_eq!(kept.last().unwrap().id, message(99, None).id);
+    assert_eq!(part.files.len(), kept.len(), "those of its messages");
+    assert_eq!(open(&st.copy_within(0)).history[&conv].len(), 0);
+
+    let mut new = State::new(Identity::generate().to_secret(), 0);
+    new.take_copy(part);
+    assert_eq!(new.me, st.me);
+    let sent = |m: &MessageView| m.status == MessageStatus::Sent;
+    assert!(new.history[&conv].iter().all(sent), "by the other device");
+    assert!(!new.mark_seen([7; 16]));
+}

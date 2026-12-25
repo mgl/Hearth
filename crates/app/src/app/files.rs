@@ -348,7 +348,6 @@ impl HearthApp {
         if let Some(total) = a.duration_ms.filter(|_| a.is_voice()) {
             return self.render_voice(m, total, p);
         }
-        let key = hex(&m.id);
         let inline = a.is_image() && a.size <= INLINE_IMAGE && image_format(&a.mime).is_some();
         // a stranger's picture is downloaded and decoded only once asked for
         let wanted = inline && m.status != MessageStatus::Failed && !self.is_request(m.conv);
@@ -356,46 +355,14 @@ impl HearthApp {
             self.fetch(m);
         }
         let slot = self.files.get(&m.id);
-        if inline && let Some((w, h)) = a.dims.map(preview_size) {
-            let frame = div()
-                .w(px(w))
-                .h(px(h))
-                .rounded(px(8.))
-                .overflow_hidden()
-                .bg(p.muted.opacity(0.5));
+        if inline && let Some(size) = a.dims.map(preview_size) {
+            let frame = picture_frame(size, p);
             match slot {
                 Some(FileSlot::Ready {
                     image: Some(image), ..
-                }) => {
-                    let msg = m.clone();
-                    let muted = p.muted_fg;
-                    return div()
-                        .id(SharedString::from(format!("img-{key}")))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.save(&msg, window, cx)
-                        }))
-                        .tooltip({
-                            let tip = format!("{} · {} · click to save", a.name, fmt_size(a.size));
-                            move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
-                        })
-                        .child(
-                            frame.child(gpui::img(image.clone()).size_full().with_fallback(
-                                move || {
-                                    div()
-                                        .size_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(icon(I::ImageOff, 24., muted))
-                                        .into_any_element()
-                                },
-                            )),
-                        )
-                        .into_any_element();
-                }
+                }) => return picture(m, a, image, frame, p, cx),
                 Some(FileSlot::Transfer { done, total }) => {
-                    let pct = (done * 100).checked_div(*total).unwrap_or(0);
+                    let pct = percent(*done, *total);
                     return frame
                         .flex()
                         .items_center()
@@ -405,75 +372,132 @@ impl HearthApp {
                         .child(format!("{pct}%"))
                         .into_any_element();
                 }
-                // failed, or not displayable: the file card below
+                // failed, or not displayable: the file card
                 _ => {}
             }
         }
-        let (status, status_color) = match slot {
-            Some(FileSlot::Transfer { done, total }) if done < total => {
-                let pct = (done * 100).checked_div(*total).unwrap_or(0);
-                // the sender's own file never downloads: it is kept locally
-                let verb = if m.outgoing {
-                    "Uploading"
-                } else {
-                    "Downloading"
-                };
-                (format!("{} · {verb} {pct}%", fmt_size(a.size)), p.muted_fg)
-            }
-            Some(FileSlot::Failed(r)) => (r.clone(), p.danger),
-            _ => (fmt_size(a.size), p.muted_fg),
-        };
-        let msg = m.clone();
-        h_flex()
-            .w(px(340.))
-            .max_w_full()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.muted.opacity(0.3))
-            .child(icon(
-                if a.mime.starts_with("image/") {
-                    I::FileImage
-                } else {
-                    I::FileText
-                },
-                26.,
-                p.muted_fg,
-            ))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.fg)
-                            .truncate()
-                            .child(a.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(status_color)
-                            .truncate()
-                            .child(status),
-                    ),
-            )
-            .child(
-                Button::new(SharedString::from(format!("save-{key}")))
-                    .icon(I::Download)
-                    .ghost()
-                    .small()
-                    .tooltip("Save")
-                    .disabled(m.status == MessageStatus::Failed)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.save(&msg, window, cx)
-                    })),
-            )
-            .into_any_element()
+        file_card(m, a, slot, p, cx)
     }
+}
+
+fn percent(done: u64, total: u64) -> u64 {
+    (done * 100).checked_div(total).unwrap_or(0)
+}
+
+/// Where a picture shows, once it is there.
+fn picture_frame((w, h): (f32, f32), p: Pal) -> Div {
+    div()
+        .w(px(w))
+        .h(px(h))
+        .rounded(px(8.))
+        .overflow_hidden()
+        .bg(p.muted.opacity(0.5))
+}
+
+/// A picture in the conversation: a click saves it.
+fn picture(
+    m: &MessageView,
+    a: &AttachmentView,
+    image: &Arc<gpui::Image>,
+    frame: Div,
+    p: Pal,
+    cx: &mut Context<HearthApp>,
+) -> AnyElement {
+    let msg = m.clone();
+    let tip = format!("{} · {} · click to save", a.name, fmt_size(a.size));
+    let broken = move || {
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(I::ImageOff, 24., p.muted_fg))
+            .into_any_element()
+    };
+    div()
+        .id(SharedString::from(format!("img-{}", hex(&m.id))))
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.save(&msg, window, cx)))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(frame.child(gpui::img(image.clone()).size_full().with_fallback(broken)))
+        .into_any_element()
+}
+
+/// A file in the conversation: its name, its size or how its transfer goes,
+/// and a button that saves it.
+fn file_card(
+    m: &MessageView,
+    a: &AttachmentView,
+    slot: Option<&FileSlot>,
+    p: Pal,
+    cx: &mut Context<HearthApp>,
+) -> AnyElement {
+    let (status, status_color) = match slot {
+        Some(FileSlot::Transfer { done, total }) if done < total => {
+            let pct = percent(*done, *total);
+            // the sender's own file never downloads: it is kept locally
+            let verb = if m.outgoing {
+                "Uploading"
+            } else {
+                "Downloading"
+            };
+            (format!("{} · {verb} {pct}%", fmt_size(a.size)), p.muted_fg)
+        }
+        Some(FileSlot::Failed(r)) => (r.clone(), p.danger),
+        _ => (fmt_size(a.size), p.muted_fg),
+    };
+    let msg = m.clone();
+    h_flex()
+        .w(px(340.))
+        .max_w_full()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.muted.opacity(0.3))
+        .child(icon(
+            if a.mime.starts_with("image/") {
+                I::FileImage
+            } else {
+                I::FileText
+            },
+            26.,
+            p.muted_fg,
+        ))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.fg)
+                        .truncate()
+                        .child(a.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(status_color)
+                        .truncate()
+                        .child(status),
+                ),
+        )
+        .child(
+            Button::new(SharedString::from(format!("save-{}", hex(&m.id))))
+                .icon(I::Download)
+                .ghost()
+                .small()
+                .tooltip("Save")
+                .disabled(m.status == MessageStatus::Failed)
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.save(&msg, window, cx)
+                    }),
+                ),
+        )
+        .into_any_element()
 }

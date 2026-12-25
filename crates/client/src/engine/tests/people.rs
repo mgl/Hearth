@@ -192,6 +192,12 @@ async fn nothing_more_is_heard_from_who_is_blocked() {
     state.name = "Renamed".into();
     b.e.direct(*PEER, 0, DirectContent::GroupState(state));
     assert_eq!(b.state().name, "Renamed");
+    let joined = DirectContent::VoicePresence {
+        group: g,
+        joined: true,
+    };
+    b.e.direct(*PEER, 0, joined);
+    assert!(b.e.voice[&g].contains(&*PEER));
     let mut key = OwnSenderKey::generate();
     b.knows(*PEER);
     b.e.sender_key(*PEER, &key.distribution(g));

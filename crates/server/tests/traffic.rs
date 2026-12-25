@@ -49,6 +49,38 @@ async fn messages_calls_and_connections_are_counted() {
         assert!(matches!(got[..], [ServerMsg::Deliver { .. }]), "{got:?}");
     }
 
+    // a file, there and back
+    let tokens = common::tokens(&mut a, &mut anon, 1).await;
+    let (size, data) = (100, vec![9; 100]);
+    let create = ClientMsg::BlobCreate {
+        req: 2,
+        size,
+        tokens,
+    };
+    anon.send(&create).await;
+    let blob = match anon.next().await {
+        ServerMsg::BlobCreated { blob, .. } => blob,
+        m => panic!("{m:?}"),
+    };
+    let (req, index) = (3, 0);
+    let put = ClientMsg::BlobPut {
+        req,
+        blob,
+        index,
+        data: data.clone(),
+    };
+    anon.send(&put).await;
+    assert_eq!(anon.next().await, ServerMsg::BlobStored { req });
+    anon.send(&ClientMsg::BlobGet { req, blob, index }).await;
+    assert_eq!(anon.next().await, ServerMsg::BlobData { req, data });
+    assert_eq!(
+        count("blob.bytes"),
+        [
+            ("direction=download".into(), 100),
+            ("direction=upload".into(), 100)
+        ]
+    );
+
     // a call: the largest packet goes through, one byte more does not
     let mut c = Peer::anonymous(server.addr).await;
     for (i, p) in [&mut anon, &mut c].into_iter().enumerate() {
