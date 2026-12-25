@@ -1,0 +1,7 @@
+"Hearth could not start: %{error}": "Hearth를 시작할 수 없습니다: %{error}"
+"Hearth is locked": "Hearth가 잠겨 있습니다"
+"Opening profile…": "프로필을 여는 중…"
+"Passphrase": "암호문"
+"Type the passphrase of this profile to open it.": "이 프로필을 열려면 암호문을 입력하세요."
+"Unlock": "잠금 해제"
+"Wrong passphrase.": "암호문이 올바르지 않습니다."

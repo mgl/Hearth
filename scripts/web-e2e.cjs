@@ -8,7 +8,8 @@
 // the chosen microphone unplugged and plugged back, all kept across a
 // reload), then push-to-talk, a picture and a group with an invite link.
 // Last, a passphrase set in the settings, asked for after a reload, and a
-// backup restored in another profile. Screenshots go to OUT.
+// backup restored in another profile, then other languages. Screenshots go to
+// OUT.
 const { chromium } = require('playwright');
 
 (async () => {
@@ -410,6 +411,17 @@ const { chromium } = require('playwright');
   await click(100, 133); // first direct conversation
   await waitLog(/ui: conversation open/, 'the restored conversation', at);
   await shot(page, `${out}/web-restored.png`);
+
+  // The language: that of the page's address, here on the screen that asks
+  // for the passphrase, else that of the browser.
+  at = mark();
+  await page.goto(url.replace('profile=e2e', 'profile=restored&lang=ja'));
+  await waitLog(/ui: locked/, 'the profile to ask for its passphrase', at, 60000);
+  await shot(page, `${out}/web-locked-ja.png`);
+  const abroad = await browser.newContext({ locale: 'fr-CA' });
+  const french = await abroad.newPage();
+  await french.goto(url.replace('profile=e2e', 'profile=french'));
+  await french.waitForFunction(() => document.documentElement.lang === 'fr', null, { timeout: 60000 });
   require('fs').writeFileSync(`${out}/voice.log`, voiceLog.join('\n') + '\n');
   await browser.close();
 

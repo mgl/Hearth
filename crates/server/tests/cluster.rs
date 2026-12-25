@@ -408,13 +408,13 @@ async fn a_call_spans_relays() {
     for p in [&a, &b, &d] {
         assert_eq!(hears(p).await, [8; 50], "once, and not one's own");
     }
-    // what one can take caps those who talk to it, wherever they are
+    // what one can take caps those who talk to it, wherever they are. Those
+    // who talk at once share it too, which alone caps them less than this
     b.send(&ClientMsg::DownlinkBudget { bps: 30_000 }).await;
     loop {
         if let ServerMsg::RateCap { bps, .. } = a.next().await
-            && bps < rate::MAX_WIRE
+            && bps <= 30_000
         {
-            assert!(bps <= 30_000, "{bps}");
             break;
         }
     }
@@ -430,9 +430,8 @@ async fn a_call_spans_relays() {
     .await;
     loop {
         if let ServerMsg::RateCap { video_bps, .. } = a.next().await
-            && video_bps < rate::MAX_VIDEO
+            && video_bps <= 500_000
         {
-            assert!(video_bps <= 500_000, "{video_bps}");
             break;
         }
     }
