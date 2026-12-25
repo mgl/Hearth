@@ -108,15 +108,19 @@ Also run what matches your change:
 2. Run `cargo check` to update `Cargo.lock`.
 3. In `CHANGELOG.md`, move **Unreleased** to a section for the new version
    with today's date.
-4. Commit, then tag and push:
+4. Open a pull request with these changes, and merge it.
+5. Try the release without publishing anything: *Actions*, *Release*, *Run
+   workflow*. The files it would publish are in the run's `dry-run` artifact.
+6. Tag `main` and push the tag:
 
    ```bash
    git tag -s v0.2.0 -m v0.2.0
-   git push origin main v0.2.0
+   git push origin v0.2.0
    ```
 
 The [release workflow](.github/workflows/release.yml) first checks that the
-tag matches both versions. It runs the full CI, then publishes:
+tag matches both versions, that the changelog has a section for it and that
+the update key is there. It runs the full CI, then publishes:
 
 - the desktop packages for Linux, Windows and macOS;
 - the relay binaries and the browser client archive;
@@ -127,18 +131,27 @@ tag matches both versions. It runs the full CI, then publishes:
 A tag with a suffix such as `v0.2.0-rc.1` is published as a pre-release and
 does not move the `latest` image tag.
 
+GitHub sometimes has no macOS machine to give, and the run then fails:
+*Re-run failed jobs* resumes it.
+
+After the first release only, make the three packages public (`hearth-relay`,
+`hearth-web` and `charts/hearth`), which GitHub creates private: in the
+[list of packages](https://github.com/mgl?tab=packages), open each one, then
+*Package settings*, *Change visibility*.
+
 ### The update key
 
 The desktop app updates itself only with files listed in a `SHA256SUMS` that
-the project signed. Create the key once, on a machine you trust:
+the project signed. Create the key once, on a machine you trust, with the
+[GitHub CLI](https://cli.github.com) signed in:
 
 ```bash
-openssl genpkey -algorithm ed25519 -out hearth-update.pem
-openssl pkey -in hearth-update.pem -pubout | sed '1d;$d'
+scripts/update-key.sh
 ```
 
-In the repository's settings, under *Secrets and variables*, *Actions*, save
-the file as the secret `HEARTH_UPDATE_PRIVATE_KEY`, and what the second
-command prints as the variable `HEARTH_UPDATE_KEY`. Keep a copy of the file
-offline: without it, the apps already installed accept no update. Builds
-without the variable never look for updates.
+It writes the private key to `~/hearth-update.pem` and saves it on GitHub as
+the secret `HEARTH_UPDATE_PRIVATE_KEY` of the environment `release`, which only
+the workflows of `v*` tags can read. The public key becomes the variable
+`HEARTH_UPDATE_KEY`. Keep a copy of the file offline: without it, the apps
+already installed accept no update. Builds without the variable never look for
+updates, and the release workflow refuses to publish them.
