@@ -39,7 +39,7 @@ mimalloc.workspace = true
 
 # push-to-talk while another app has the focus
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "global_shortcuts"] }
 futures-util = { version = "0.3", default-features = false }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
