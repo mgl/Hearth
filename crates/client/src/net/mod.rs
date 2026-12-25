@@ -421,9 +421,13 @@ async fn drive<S: Link>(
         max_file,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
+    // This connection answers the wakes before it. One left behind would have a
+    // device that another replaces come back, and take its messages.
+    std::pin::pin!(net.wake.notified()).enable();
     let target = net.target.lock().clone();
     if net.is_stopped() || !target.is_some_and(|t| Arc::ptr_eq(&t.pins, &cfg.pins)) {
         // while connecting
+        net.wake.notify_one();
         session.close(0, "relay changed");
         return "relay changed".into();
     }
@@ -781,6 +785,18 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_replaced_device_stays_away() {
+            let net = Arc::new(Net::default());
+            net.set_target(&relay("a"), None);
+            let (mut there, mut events, run) = connect(&net);
+            connected(&mut events).await;
+            there.tell(ServerMsg::Replaced).await;
+            assert_eq!(soon(run).await.unwrap(), REPLACED);
+            let again = tokio::time::timeout(Duration::from_millis(50), net.wake.notified());
+            assert!(again.await.is_err(), "it connects again");
+        }
+
+        #[tokio::test]
         async fn a_session_no_longer_wanted_once_connected_ends_at_once() {
             for stop in [false, true] {
                 let net = Arc::new(Net::default());
@@ -796,6 +812,7 @@ mod tests {
                 there.ended().await;
                 soon(run).await.unwrap();
                 assert!(events.recv().await.is_none(), "told as connected");
+                soon(net.wake.notified()).await; // no wait before the next one
             }
         }
 
