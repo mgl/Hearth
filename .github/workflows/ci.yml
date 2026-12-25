@@ -201,7 +201,7 @@ jobs:
       # without a token, unless its settings ask for one. The CI does not
       # depend on it: the floors above are the check
       - name: Send to Codecov
-        if: ${{ !cancelled() && github.ref_type != 'tag' }}
+        if: ${{ !cancelled() && github.ref_type != 'tag' && hashFiles('target/coverage/lcov.info') != '' }}
         continue-on-error: true
         timeout-minutes: 5
         uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
