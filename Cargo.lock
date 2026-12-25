@@ -1682,6 +1682,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cudarc"
+version = "0.19.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7359bf1de037ddada72729c3acec9b040f3468400c6e9e740b01ba0cd2e89562"
+dependencies = [
+ "libloading 0.9.1",
+]
+
+[[package]]
 name = "curve25519-dalek"
 version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3710,6 +3719,8 @@ dependencies = [
  "futures-lite",
  "hearth-proto",
  "hwcodec",
+ "kodecs-nvenc",
+ "kodecs-vaapi",
  "libaom-sys",
  "nokhwa",
  "objc2 0.6.5",
@@ -4568,6 +4579,51 @@ checksum = "18e98fd8a19fa1eea91cb422c970b27be82e941dfc51ecae704dd97bd315874d"
 dependencies = [
  "loom",
  "smallvec",
+]
+
+[[package]]
+name = "kodecs-h264"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16c6e9e94c620692dd7700d819501bd7a7b0b180d797a1adacfd44f10d707bf6"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "kodecs-h265"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6560d0673de7f6e942e9819feca96df08993f6ed72e95c6b224bee794eed517d"
+dependencies = [
+ "kodecs-h264",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "kodecs-nvenc"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60af2b7c66db3ceb20b573784a94be8a68be0a849bd52905927e173863933c56"
+dependencies = [
+ "cudarc",
+ "libloading 0.9.1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "kodecs-vaapi"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "261bbb629f30ba5083d345c677d9c9edee4ae9e77dd0b017092d5c885e539f52"
+dependencies = [
+ "anyhow",
+ "bitflags 2.13.2",
+ "kodecs-h264",
+ "kodecs-h265",
+ "libloading 0.9.1",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

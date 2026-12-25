@@ -1,5 +1,5 @@
-//! Video on the graphics card: NVENC and VA-API on Linux to encode AV1, Media
-//! Foundation on Windows and VideoToolbox on macOS to encode and to decode.
+//! Video on the graphics card, to encode and to decode: NVENC, NVDEC and VA-API
+//! on Linux, Media Foundation on Windows, VideoToolbox on macOS.
 //!
 //! There are many drivers, and some make frames that nobody can read. So the
 //! first video starts on the processor while a thread of its own makes the
