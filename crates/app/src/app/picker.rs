@@ -403,6 +403,13 @@ impl Render for Picker {
             .shadow_lg()
             .overflow_hidden()
             .occlude()
+            // seen to by the search field, which lets it go on: a browser
+            // would then press it again, now in the composer
+            .on_key_down(|e, _, cx| {
+                if e.keystroke.key == "enter" {
+                    cx.stop_propagation();
+                }
+            })
             .capture_action(cx.listener(|_, _: &Escape, _, cx| {
                 cx.emit(PickerEvent::Dismissed);
                 cx.stop_propagation();
@@ -482,6 +489,7 @@ impl HearthApp {
                         }
                         PickFor::Reaction(m) => this.react(m, emoji),
                     }
+                    tracing::debug!("ui: emoji picked");
                     if !more {
                         this.close_picker(window, cx);
                     }
