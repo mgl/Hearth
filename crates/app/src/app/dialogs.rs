@@ -4,6 +4,7 @@
 
 use super::*;
 use gpui_component::dialog::{Dialog, DialogFooter};
+use gpui_component::{TITLE_BAR_HEIGHT, scroll::ScrollableElement};
 use std::cell::Cell;
 
 mod devices;
@@ -110,6 +111,43 @@ fn note(text: impl Into<SharedString>, p: Pal) -> Div {
 /// Why what was typed is refused.
 fn refusal(error: Option<&'static str>, p: Pal) -> Option<Div> {
     error.map(|e| div().text_sm().text_color(p.danger).child(e))
+}
+
+/// What a dialog has around its content: its margins, its title and its
+/// buttons.
+const AROUND_BODY: f32 = 190.;
+
+/// The content of a dialog, which scrolls when the window is too low for it.
+/// The dialog would do it, but its top would go under the title bar.
+#[derive(IntoElement)]
+struct Body(AnyElement);
+
+impl RenderOnce for Body {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let around = window_paddings(window);
+        let mut height = window.viewport_size().height - around.top - around.bottom;
+        if crate::frame::has_title_bar(window) {
+            height -= TITLE_BAR_HEIGHT;
+        }
+        // the scroll bar goes in the margin of the dialog, and the ring
+        // around a focused field needs room
+        div().mx(px(-16.)).my(px(-3.)).child(
+            v_flex()
+                .max_h((height - px(AROUND_BODY)).max(px(120.)))
+                .overflow_y_scrollbar()
+                .child(div().px_4().py(px(3.)).child(self.0)),
+        )
+    }
+}
+
+trait DialogExt {
+    fn body(self, content: impl IntoElement) -> Self;
+}
+
+impl DialogExt for Dialog {
+    fn body(self, content: impl IntoElement) -> Self {
+        self.child(Body(content.into_any_element()))
+    }
 }
 
 impl HearthApp {
@@ -282,15 +320,15 @@ impl HearthApp {
             }
             Modal::AddChannel { name, .. } => dialog
                 .title("New channel")
-                .child(field("Channel name", Input::new(name), p))
+                .body(field("Channel name", Input::new(name), p))
                 .footer(self.footer(Some("Create"), cx)),
             Modal::RenameGroup { name, .. } => dialog
                 .title("Rename the group")
-                .child(field("Group name", Input::new(name), p))
+                .body(field("Group name", Input::new(name), p))
                 .footer(self.footer(Some("Rename"), cx)),
             Modal::RemoveChannel(_, name) => dialog
                 .title(format!("Remove #{name}?"))
-                .child(note(
+                .body(note(
                     "Its messages go with it, for every member of the group.",
                     p,
                 ))
@@ -298,13 +336,13 @@ impl HearthApp {
             Modal::Setup(d) => self.setup_dialog(dialog, d, p, cx),
             Modal::ShareScreen => dialog
                 .title("Share a screen or a window")
-                .child(self.render_screens(p, cx))
+                .body(self.render_screens(p, cx))
                 .footer(self.footer(None, cx)),
             Modal::Restore { passphrase, .. } => self.restore_dialog(dialog, passphrase, p, cx),
             Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),
             Modal::RemoveDevice(_, name) => dialog
                 .title("Remove this device?")
-                .child(div().text_sm().child(format!(
+                .body(div().text_sm().child(format!(
                     "“{name}” gets nothing more and stays offline. What it had received stays on \
                      it. To use it again, start it with a new profile and link it again."
                 )))
@@ -314,7 +352,7 @@ impl HearthApp {
             Modal::GroupInfo(g) => self.group_dialog(dialog, *g, p, cx),
             Modal::DeleteMessage(..) => dialog
                 .title("Delete this message?")
-                .child(note(
+                .body(note(
                     "It goes from everyone's conversation. Those who have read it may have kept a \
                      copy.",
                     p,
@@ -322,7 +360,7 @@ impl HearthApp {
                 .footer(self.danger_footer("Delete", cx)),
             Modal::ClearHistory(conv) => dialog
                 .title("Clear this conversation?")
-                .child(note(
+                .body(note(
                     format!(
                         "Every message with {} goes from this device, and only from it.",
                         self.conv_title(conv)
@@ -364,7 +402,7 @@ impl HearthApp {
         };
         dialog
             .title(title)
-            .child(what)
+            .body(what)
             .footer(self.footer(Some("Send"), cx))
     }
 

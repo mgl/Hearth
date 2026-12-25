@@ -112,7 +112,7 @@ impl HearthApp {
                 (false, true) => "Change passphrase",
                 (false, false) => "Set a passphrase",
             })
-            .child(
+            .body(
                 v_flex()
                     .gap_4()
                     .child(note(help, p))
@@ -135,7 +135,7 @@ impl HearthApp {
         let passphrase = Input::new(passphrase).mask_toggle();
         dialog
             .title("Restore a backup")
-            .child(v_flex().gap_4().child(note(help, p)).child(field(
+            .body(v_flex().gap_4().child(note(help, p)).child(field(
                 "Passphrase of the backup",
                 passphrase,
                 p,

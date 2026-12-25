@@ -33,7 +33,7 @@ impl Render for Frame {
         let title = h_flex()
             .gap_2()
             .text_sm()
-            .child(img(assets::LOGO).size(px(16.)))
+            .child(img(assets::LOGO).size(px(20.)))
             .child("Hearth");
         let bar = TitleBar::new()
             .bg(bg)

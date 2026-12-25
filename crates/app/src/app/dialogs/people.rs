@@ -78,7 +78,7 @@ impl HearthApp {
                     administrators to let you in.";
         dialog
             .title("Add a contact or join a group")
-            .child(
+            .body(
                 v_flex()
                     .gap_4()
                     .child(note(help, p))
@@ -125,7 +125,7 @@ impl HearthApp {
                         .child(self.name_of(&id)),
                 ),
             )
-            .child(
+            .body(
                 v_flex()
                     .gap_4()
                     .children(announced.map(|n| note(format!("Introduces themselves as “{n}”"), p)))

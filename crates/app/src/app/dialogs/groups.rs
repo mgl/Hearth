@@ -61,7 +61,7 @@ impl HearthApp {
         let picker = self.contact_picker(&d.selected, &[], p, cx);
         dialog
             .title("New group")
-            .child(
+            .body(
                 v_flex()
                     .gap_4()
                     .child(field("Name", Input::new(&d.name), p))
@@ -81,7 +81,7 @@ impl HearthApp {
         let members = self.groups.get(group).map_or(&[][..], |g| &g.members);
         dialog
             .title("Add members")
-            .child(self.contact_picker(selected, members, p, cx))
+            .body(self.contact_picker(selected, members, p, cx))
             .footer(self.footer(Some("Add"), cx))
     }
 
@@ -201,7 +201,7 @@ impl HearthApp {
                     .child(self.group_face(&g, 40., p))
                     .child(div().min_w_0().truncate().child(group.name.clone())),
             )
-            .child(
+            .body(
                 v_flex()
                     .gap_4()
                     .when(admin, |d| {
