@@ -62,27 +62,25 @@ type Unit<'a> = (u8, &'a [u8], &'a [u8], &'a [u8]);
 fn unit(data: &[u8]) -> Option<Unit<'_>> {
     let first = *data.first()?;
     let extension = first & 4 != 0;
-    let mut at = 1 + extension as usize;
-    let len = if first & 2 != 0 {
-        let mut len = 0;
-        for i in 0.. {
-            let byte = *data.get(at)?;
-            at += 1;
-            len |= usize::from(byte & 0x7F) << (7 * i);
-            if byte & 0x80 == 0 {
-                break;
-            }
-            if i == 3 {
-                return None; // 256 MB and more
-            }
-        }
-        len
+    let at = 1 + extension as usize;
+    let (at, len) = if first & 2 != 0 {
+        let (used, len) = length(data.get(at..)?)?;
+        (at + used, len)
     } else {
-        data.len().checked_sub(at)?
+        (at, data.len().checked_sub(at)?)
     };
     let body = data.get(at..)?.get(..len)?;
     let (whole, rest) = data.split_at(at + len);
     Some((first >> 3 & 15, body, whole, rest))
+}
+
+/// A number at the start of `data` (4.10.5), and how many bytes it takes: at
+/// most 4, since more would be 256 MB.
+fn length(data: &[u8]) -> Option<(usize, usize)> {
+    let end = data.iter().take(4).position(|b| b & 0x80 == 0)?;
+    let bytes = data[..=end].iter().rev();
+    let len = bytes.fold(0, |len, b| len * 0x80 + usize::from(b & 0x7F));
+    Some((end + 1, len))
 }
 
 fn unit_header(kind: u8, len: usize) -> Vec<u8> {
@@ -302,6 +300,33 @@ fn with_colors(body: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_length_takes_up_to_four_bytes() {
+        for (len, bytes) in [
+            (0, &[0][..]),
+            (0x7F, &[0x7F]),
+            (0x80, &[0x80, 1]),
+            (300, &[0xAC, 2]),
+            (0x0FFF_FFFF, &[0xFF, 0xFF, 0xFF, 0x7F]),
+        ] {
+            let more = [bytes, &[9]].concat();
+            assert_eq!(length(&more), Some((bytes.len(), len)));
+            assert_eq!(length(&bytes[..bytes.len() - 1]), None);
+        }
+        assert_eq!(length(&[0x80, 0x80, 0x80, 0x80, 1]), None);
+    }
+
+    #[test]
+    fn only_a_frame_says_whether_it_is_a_key_frame() {
+        // what goes with a picture (metadata), then one that is no key frame
+        let of = |kind, body| [unit_header(kind, 1), vec![body]].concat();
+        let data = [of(5, 0), of(FRAME, 0b0010_0000)].concat();
+        let made = Stream::default().frame(&data);
+        let whole = [unit_header(TEMPORAL_DELIMITER, 0), data].concat();
+        assert_eq!(made, Ok((whole, false)));
+        assert!(Stream::default().frame(&of(5, 0)).is_err(), "no frame");
+    }
 
     fn hex(s: &str) -> Vec<u8> {
         let digits = |i| u8::from_str_radix(&s[i..i + 2], 16).unwrap();

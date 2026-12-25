@@ -196,6 +196,8 @@ mod tests {
         Late,
         OnlyFirst,
         FailsAt(u32),
+        /// Two points are missing in each row.
+        Narrow,
     }
 
     struct Fake {
@@ -213,6 +215,7 @@ mod tests {
             self.decoder.decode(frame, |p| copy(p, to))?;
             match self.flaw {
                 Flaw::Wrong => to.y[0] ^= 0xFF,
+                Flaw::Narrow => to.width -= 2,
                 Flaw::Late if self.n == 1 => return Err("later".into()),
                 _ => {}
             }
@@ -323,6 +326,11 @@ mod tests {
         let shown = frames.iter().map(|f| seen(&mut p, f, Some(&open)).len());
         assert_eq!(shown.collect::<Vec<_>>(), [1, 1, 0, 0, 1, 1]);
         assert_eq!(opened.lock().unwrap().len(), 1);
+        // a picture that is not the one it said
+        let (open, _) = fake(Flaw::Narrow);
+        let mut p = Player::default();
+        assert_eq!(seen(&mut p, &frames[0], Some(&open)), [(960, 540)]);
+        assert!(p.failed && p.card.is_none());
         // no room for it
         let (open, _) = fake(Flaw::OnlyFirst);
         assert!(open(&obu::start(&frames[0]).unwrap()).is_ok());
@@ -330,6 +338,39 @@ mod tests {
             seen(&mut Player::default(), &frames[0], Some(&open)).len(),
             1
         );
+    }
+
+    #[test]
+    fn odd_sizes_stay_on_the_processor() {
+        let known = obu::start(&video(960, 540, 1, &[])[0]).unwrap();
+        for (width, height, on_card) in [(962, 542, true), (961, 542, false), (962, 541, false)] {
+            let (mut p, s) = (Player::default(), known.clone());
+            let s = Sequence { width, height, ..s };
+            p.start(&s, Some(&fake(Flaw::None).0));
+            assert_eq!(p.card.is_some(), on_card, "{width}x{height}");
+        }
+    }
+
+    #[test]
+    fn a_copy_has_the_picture_and_nothing_around_it() {
+        let (y, uv): (Vec<u8>, Vec<u8>) = ((0..60).collect(), (100..140).collect());
+        let mut to = I420::default();
+        let p = Planes {
+            width: 4,
+            height: 4,
+            y: &y,
+            u: &uv,
+            v: &uv[1..],
+            y_stride: 10,
+            uv_stride: 5,
+            colors: crate::picture::Colors::OURS,
+        };
+        copy(p, &mut to);
+        assert_eq!((to.width, to.height), (4, 4));
+        let rows = [0..4, 10..14, 20..24, 30..34];
+        assert_eq!(to.y, rows.into_iter().flatten().collect::<Vec<u8>>());
+        assert_eq!(to.u, [100, 101, 105, 106]);
+        assert_eq!(to.v, [101, 102, 106, 107]);
     }
 
     #[test]
@@ -350,7 +391,8 @@ mod tests {
     #[test]
     fn nv12_without_its_padding() {
         let y: Vec<u8> = (0..24).collect();
-        let uv: Vec<u8> = (100..112).collect();
+        // and a row of colors too many
+        let uv: Vec<u8> = (100..118).collect();
         let mut to = I420::default();
         from_nv12((&y, 6), (&uv, 6), (4, 4), &mut to).unwrap();
         assert_eq!((to.width, to.height), (4, 4));

@@ -115,7 +115,9 @@ exclude_re = [
     "replace \\|\\| with && in Adapter::report",
     # the picture that stands for a camera or a screen in the tests
     " in Pattern::start",
-    # cameras and screens, which CI has none of
+    # graphics cards, which CI has none of
+    "replace (encoders|decoders) -> ",
+    # cameras and screens, neither
     "replace list_(cameras|screens) with",
     "replace match guard !real with true in Job::run",
     # the browser's decoder, not compiled natively
