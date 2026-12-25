@@ -17,7 +17,7 @@ use std::time::Duration;
 const LATEST: &str = "https://github.com/mgl/hearth/releases/latest/download";
 /// Where to download by hand.
 pub const PAGE: &str = "https://github.com/mgl/hearth/releases/latest";
-const KEY: Option<&str> = option_env!("HEARTH_UPDATE_KEY");
+const KEY: Option<&str> = given(option_env!("HEARTH_UPDATE_KEY"));
 /// The file of a release for this system, after its version.
 const SUFFIX: &str = if cfg!(windows) {
     "-windows-x86_64-setup.exe"
@@ -35,6 +35,15 @@ pub struct Update {
     pub version: String,
     file: String,
     sha256: [u8; 32],
+}
+
+/// The key, unless it is empty: what the release workflow gives when the
+/// repository has none.
+const fn given(key: Option<&str>) -> Option<&str> {
+    match key {
+        Some(key) if !key.is_empty() => Some(key),
+        _ => None,
+    }
 }
 
 /// Whether this build looks for updates.
@@ -328,6 +337,13 @@ mod tests {
         assert_eq!(installed(), "new");
         assert!(!app.with_extension("update").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_key_is_no_key() {
+        assert_eq!(given(Some("key")), Some("key"));
+        assert_eq!(given(Some("")), None);
+        assert_eq!(given(None), None);
     }
 
     #[test]
