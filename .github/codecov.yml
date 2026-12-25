@@ -1,0 +1,18 @@
+# Codecov: history and per-line view of the coverage that the Coverage job of
+# ci.yml measures. That job's floors (perf/coverage.json) decide whether a pull
+# request passes; the statuses here only inform.
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+
+comment: false
+
+# the interface (GPUI): checked by the end-to-end and screenshot tests, which
+# are not instrumented
+ignore:
+  - "crates/app/**"

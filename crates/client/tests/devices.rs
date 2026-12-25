@@ -209,6 +209,10 @@ async fn a_device_joins_an_identity_and_leaves_it() {
     .await;
     say(&main, club, "it left");
     hears(&bob, &main, "it left").await;
+    // a slow save can hold what bob sent it during the call: the relay has
+    // that once it has something he sent later
+    say(&bob, us, "did it leave?");
+    hears(&main, &bob, "did it leave?").await;
     // what it did not acknowledge as it left
     let queued = relay.queued_for(&laptop).await;
     for (conv, text) in [(us, "one of you"), (club, "one in the club")] {

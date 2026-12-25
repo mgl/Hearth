@@ -286,6 +286,8 @@ CI measures the coverage of each crate with
 floors of
 [perf/coverage.json](https://github.com/mgl/hearth/blob/main/perf/coverage.json).
 The interface (`hearth-app`) has no floor: the browser test covers it.
+[Codecov](https://app.codecov.io/gh/mgl/hearth) shows the rest line by line, and
+never blocks a change.
 
 ```bash
 rustup component add llvm-tools
