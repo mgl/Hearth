@@ -1338,6 +1338,25 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn the_keys_are_shared_among_the_threads() {
+        let used: BTreeSet<_> = SHARES.map(|b| thread(&[b; 32])).collect();
+        assert_eq!(used, (0..THREADS).collect());
+    }
+
+    #[tokio::test]
+    async fn a_store_whose_disk_failed_works_once_repaired() {
+        let dir = temp_dir();
+        let store = Store::open(Some(&dir)).unwrap();
+        store.kv.break_off();
+        let put = |s: &mut Share| s.publish_bundle(&A, &bundle(1, 0));
+        assert!(store.with(&A, put).await.is_err());
+        store.repair().await;
+        assert_eq!(store.with(&A, put).await, Ok(()));
+        store.close().await;
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[tokio::test]
     async fn a_request_that_panics_fails_alone() {
         let store = Store::open(None).unwrap();

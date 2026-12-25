@@ -144,6 +144,13 @@ impl Kv {
         })
     }
 
+    /// As when the disk fails.
+    #[cfg(test)]
+    pub fn break_off(&self) {
+        self.fail(&fjall::Error::Poisoned);
+        *self.tables.write() = Tables::Closed;
+    }
+
     fn fail(&self, e: &fjall::Error) -> Broken {
         // once, not for all that follows
         if !self.broken.swap(true, AcqRel) {
@@ -387,8 +394,7 @@ mod tests {
         let kv = Kv::open(&dir).unwrap();
         put(&kv, Table::Seen, b"a", b"1").unwrap();
         kv.repair();
-        kv.fail(&fjall::Error::Poisoned);
-        *kv.tables.write() = Tables::Closed;
+        kv.break_off();
         assert_eq!(put(&kv, Table::Seen, b"b", b"1"), Err(Broken));
         // a file where the folder should be
         let away = dir.with_extension("away");
