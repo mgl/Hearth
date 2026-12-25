@@ -221,18 +221,18 @@ pub fn encoders() -> Vec<(String, Open)> {
 /// that picture; also from the second key frame on, as those who come late do.
 pub fn check(open: &dyn Fn(Config) -> Result<Encoder, String>) -> Result<(), String> {
     let mut encoder = open(CHECKED)?;
-    let (mut all, mut late) = (Decoder::new()?, Decoder::new()?);
+    let (mut all, mut late) = (Decoder::new()?, None);
     for n in 0..FRAMES {
         if n == KEY_AT {
             encoder.set_rate(CHECKED.bps / 2)?;
+            late = Some(Decoder::new()?);
         }
         let picture = scene(n);
         let (frame, key) = encoder.encode(&picture, n == KEY_AT)?;
         if key != (n == 0 || n == KEY_AT) {
             return Err(format!("frame {n}: key frame: {key}"));
         }
-        let decoders = [Some(&mut all), (n >= KEY_AT).then_some(&mut late)];
-        for d in decoders.into_iter().flatten() {
+        for d in [Some(&mut all), late.as_mut()].into_iter().flatten() {
             let mut seen = Vec::new();
             d.decode(&frame, |p| seen.push(likeness(&picture, p)))?;
             match seen[..] {
@@ -329,6 +329,7 @@ mod tests {
         fn set_rate(&mut self, bps: u32) -> Result<(), String> {
             self.encoder.set_rate(bps);
             match self.flaw {
+                Flaw::None if (self.n, bps) != (KEY_AT, 750_000) => Err("unexpected".into()),
                 Flaw::NoOtherRate => Err("refused".into()),
                 _ => Ok(()),
             }
@@ -350,6 +351,29 @@ mod tests {
                 c,
             ))
         })
+    }
+
+    #[test]
+    fn the_scene_has_bars_that_move_over_a_gradient() {
+        let luma = |n: u32, x: usize, y: usize| scene(n).y[y * 1280 + x];
+        // a bar of 64 by 48, every 256 and every 144
+        for (x, y, is) in [
+            (0, 0, 220),
+            (63, 47, 220),
+            (64, 0, 44),
+            (0, 48, 43),
+            (256, 144, 220),
+            (255, 0, 55),
+            (1279, 719, 164),
+        ] {
+            assert_eq!(luma(0, x, y), is, "{x} {y}");
+        }
+        // to the left, by 4 a picture
+        assert_eq!([luma(1, 59, 0), luma(1, 60, 0)], [220, 43]);
+        assert_eq!([luma(3, 51, 0), luma(3, 52, 0)], [220, 43]);
+        let at = scene(0);
+        assert_eq!([at.u[0], at.u[639]], [60, 187]);
+        assert_eq!([at.v[0], at.v[359 * 640]], [200, 81]);
     }
 
     #[test]

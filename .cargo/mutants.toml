@@ -12,7 +12,7 @@ timeout_multiplier = 3
 # package, but a mutant is tested over the whole workspace with
 # --test-workspace=true (pull requests): give that run time to reach the
 # failing test instead of reporting a timeout.
-minimum_test_timeout = 240
+minimum_test_timeout = 400
 # slow, timing-based benchmark: no use as a mutant killer
 additional_cargo_test_args = ["--", "--skip", "voice_over_weak_networks"]
 exclude_globs = [

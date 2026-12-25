@@ -284,8 +284,6 @@ impl HearthApp {
             )
     }
 
-    /// The screens and windows to choose from, where the system has no
-    /// dialog of its own.
     /// Whether what the programs play goes with the screen.
     pub(super) fn sound_switch(&self, cx: &mut Context<Self>) -> Switch {
         Switch::new("share-sound")
@@ -298,6 +296,8 @@ impl HearthApp {
             }))
     }
 
+    /// The screens and windows to choose from, where the system has no
+    /// dialog of its own.
     pub(super) fn render_screens(&self, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
         let list = v_flex()
             .id("screens")
