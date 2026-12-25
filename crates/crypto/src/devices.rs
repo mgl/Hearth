@@ -5,35 +5,35 @@
 //! [`Root`] key, which encrypts nothing: it only signs the list of the
 //! devices that speak for it.
 //!
-//! * Each device signs in turn that it belongs to that root. Otherwise anyone
-//!   could list the device of someone else, and pass for the author of what
-//!   it sends.
+//! * The ID of a device is made from its keys and from its root
+//!   ([`Identity::owned`]), and a list gives the keys only: listed by another
+//!   root, the same keys make the ID of a device that does not exist.
+//!   Otherwise anyone could list the device of someone else, and pass for the
+//!   author of what it sends.
 //! * Lists are numbered, and whoever knows one takes only a later one: a
 //!   device removed does not come back with an old list.
 //! * The relay keeps the list for those who only have the ID, sealed under a
 //!   key made from it ([`Root::record`]). The relay is never given the ID: it
 //!   sees neither whose list it is nor how many devices are on it.
 
-use crate::identity::{
-    Identity, IdentityKey, ed25519_generate, ed25519_public, ed25519_sign, verify,
-};
-use crate::prims::{Aead, hmac256, pad, unpad};
+use crate::backend::{Signer, ed25519_verify};
+use crate::identity::{Identity, IdentityKey, device_id, id_of, verify_from};
+use crate::prims::{Aead, hmac256, pad, random, unpad};
 use crate::{CryptoError, Result};
-use hearth_proto::{RECORD_LEN, Record, RecordSlot};
+use hearth_proto::{PublicKey, RECORD_LEN, Record, RecordSlot, Signature};
 use serde::{Deserialize, Serialize};
-use serde_big_array::BigArray;
 use zeroize::Zeroizing;
 
-const LIST_CONTEXT: &[u8] = b"hearth-device-list-v1";
-const MEMBER_CONTEXT: &[u8] = b"hearth-device-member-v1";
-const RECORD_SLOT_INFO: &[u8] = b"hearth-device-record-v1 slot";
-const RECORD_WRITER_INFO: &[u8] = b"hearth-device-record-v1 writer";
-const RECORD_KEY_INFO: &[u8] = b"hearth-device-record-v1 key";
-const RECORD_NONCE_INFO: &[u8] = b"hearth-device-record-v1 nonce";
+const LIST_CONTEXT: &[u8] = b"hearth-device-list-v2";
+const RECORD_SLOT_INFO: &[u8] = b"hearth-device-record-v2 slot";
+const RECORD_WRITER_INFO: &[u8] = b"hearth-device-record-v2 writer";
+const RECORD_KEY_INFO: &[u8] = b"hearth-device-record-v2 key";
+const RECORD_NONCE_INFO: &[u8] = b"hearth-device-record-v2 nonce";
 /// Most devices of one identity: a message is encrypted once for each.
 pub const MAX_DEVICES: usize = 8;
 /// Every record has this many bytes before it is sealed, whatever the number
-/// of devices: 101 for a full version number and the signature, 96 for each.
+/// of devices: 3,871 for a full version number, their count, the public key,
+/// the signature and the padding's mark, and 32 for each.
 const RECORD_PLAIN: usize = RECORD_LEN - NONCE - 16;
 const NONCE: usize = 12;
 
@@ -47,7 +47,8 @@ pub struct Root {
 
 impl Root {
     pub fn generate() -> Self {
-        let (seed, public) = ed25519_generate();
+        let seed = random();
+        let public = Identity::from_seed(seed).expect("fresh root").public;
         Self { seed, public }
     }
 
@@ -59,11 +60,12 @@ impl Root {
     /// Sign the list of `devices`. `version` must be above that of every list
     /// signed before.
     pub fn sign(&self, version: u64, devices: Vec<Device>) -> Result<SignedDevices> {
-        let sig = ed25519_sign(&self.seed, &list_message(&self.public, version, &devices));
+        let root = Identity::from_seed(self.seed)?;
         let signed = SignedDevices {
             version,
+            sig: root.sign(&list_message(version, &devices)),
             devices,
-            sig,
+            key: root.key().clone(),
         };
         signed.verify(&self.public)?;
         Ok(signed)
@@ -75,14 +77,15 @@ impl Root {
     pub fn record(&self, list: &SignedDevices) -> Result<Record> {
         let data = seal_record(&self.public, list)?;
         let seed = Zeroizing::new(hmac256(&self.seed, RECORD_WRITER_INFO));
+        let writer = Signer::from_seed(&seed)?;
         let mut record = Record {
             slot: record_slot(&self.public),
-            writer: ed25519_public(&seed),
+            writer: writer.public(),
             version: list.version,
             data,
             sig: [0; 64],
         };
-        record.sig = ed25519_sign(&seed, &record.message());
+        record.sig = writer.sign(&record.message());
         Ok(record)
     }
 }
@@ -92,40 +95,30 @@ pub fn verify_record(record: &Record) -> Result<()> {
     if record.data.len() != RECORD_LEN {
         return Err(CryptoError::Malformed);
     }
-    verify(&record.writer, &record.message(), &record.sig)
+    ed25519_verify(&record.writer, &record.message(), &record.sig)
 }
 
-/// A device, and its word that it belongs to a root.
+/// The keys of a device on a list: their hash, which gives its ID once we
+/// know the root.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Device {
-    pub key: IdentityKey,
-    #[serde(with = "BigArray")]
-    sig: [u8; 64],
-}
+pub struct Device([u8; 32]);
 
 impl Device {
-    /// `device` belongs to `root` from now on.
-    pub fn joining(device: &Identity, root: &IdentityKey) -> Self {
-        Self {
-            key: device.public,
-            sig: device.sign(&member_message(root)),
-        }
+    /// Whoever this device belongs to at present.
+    pub fn of(device: &Identity) -> Self {
+        Self(device.keys())
     }
 
-    /// Whether it said so of `root`.
-    pub fn belongs_to(&self, root: &IdentityKey) -> Result<()> {
-        verify(&self.key, &member_message(root), &self.sig)
+    /// Its ID, as a device of `root`.
+    pub fn id(&self, root: &IdentityKey) -> IdentityKey {
+        device_id(root, &self.0)
     }
 }
 
-fn member_message(root: &IdentityKey) -> Vec<u8> {
-    [MEMBER_CONTEXT, root].concat()
-}
-
-fn list_message(root: &IdentityKey, version: u64, devices: &[Device]) -> Vec<u8> {
-    let mut m = [LIST_CONTEXT, root, &version.to_be_bytes()].concat();
+fn list_message(version: u64, devices: &[Device]) -> Vec<u8> {
+    let mut m = [LIST_CONTEXT, &version.to_be_bytes()].concat();
     for d in devices {
-        m.extend_from_slice(&d.key);
+        m.extend_from_slice(&d.0);
     }
     m
 }
@@ -136,8 +129,9 @@ fn list_message(root: &IdentityKey, version: u64, devices: &[Device]) -> Vec<u8>
 pub struct SignedDevices {
     version: u64,
     devices: Vec<Device>,
-    #[serde(with = "BigArray")]
-    sig: [u8; 64],
+    /// That of the root.
+    key: PublicKey,
+    sig: Signature,
 }
 
 impl SignedDevices {
@@ -149,22 +143,21 @@ impl SignedDevices {
         &self.devices
     }
 
+    /// The IDs of the devices.
     pub fn keys(&self) -> impl Iterator<Item = IdentityKey> {
-        self.devices.iter().map(|d| d.key)
+        let root = id_of(&self.key);
+        self.devices.iter().map(move |d| d.id(&root))
     }
 
-    /// The devices of `root`, if it signed this list and each of them agreed.
+    /// The devices of `root`, if it signed this list.
     pub fn verify(&self, root: &IdentityKey) -> Result<Devices> {
-        let keys: Vec<IdentityKey> = self.devices.iter().map(|d| d.key).collect();
+        let keys: Vec<IdentityKey> = self.keys().collect();
         let twice = (1..keys.len()).any(|i| keys[..i].contains(&keys[i]));
         if keys.is_empty() || keys.len() > MAX_DEVICES || twice {
             return Err(CryptoError::Malformed);
         }
-        let list = list_message(root, self.version, &self.devices);
-        verify(root, &list, &self.sig)?;
-        for d in &self.devices {
-            d.belongs_to(root)?;
-        }
+        let list = list_message(self.version, &self.devices);
+        verify_from(root, &self.key, &list, &self.sig)?;
         Ok(Devices {
             root: *root,
             version: self.version,
@@ -243,9 +236,8 @@ pub fn open_record(root: &IdentityKey, sealed: &[u8]) -> Result<(SignedDevices, 
 mod tests {
     use super::*;
 
-    fn joined(root: &Root, n: usize) -> Vec<Device> {
-        let one = |_| Device::joining(&Identity::generate(), &root.public());
-        (0..n).map(one).collect()
+    fn joined(n: usize) -> Vec<Device> {
+        (0..n).map(|_| Device::of(&Identity::generate())).collect()
     }
 
     #[test]
@@ -253,18 +245,18 @@ mod tests {
     fn a_list_holds_the_devices_its_root_signed() {
         let root = Root::generate();
         for n in [1, MAX_DEVICES] {
-            let devices = joined(&root, n);
+            let devices = joined(n);
             let list = root.sign(3, devices.clone()).unwrap();
             let checked = list.verify(&root.public()).unwrap();
             assert_eq!(checked.root(), &root.public());
             assert_eq!(checked.version(), 3);
-            let keys: Vec<_> = devices.iter().map(|d| d.key).collect();
+            let keys: Vec<_> = devices.iter().map(|d| d.id(&root.public())).collect();
             assert_eq!(checked.keys(), keys);
             assert_eq!((list.version(), list.devices()), (3, &devices[..]));
             assert!(list.keys().eq(keys));
         }
         let other = Root::generate();
-        let list = root.sign(3, joined(&root, 2)).unwrap();
+        let list = root.sign(3, joined(2)).unwrap();
         assert_eq!(list.verify(&other.public()), Err(CryptoError::BadSignature));
     }
 
@@ -273,8 +265,8 @@ mod tests {
         let root = Root::generate();
         let refused = |devices| root.sign(1, devices) == Err(CryptoError::Malformed);
         assert!(refused(vec![]));
-        assert!(refused(joined(&root, MAX_DEVICES + 1)));
-        let mut twice = joined(&root, 2);
+        assert!(refused(joined(MAX_DEVICES + 1)));
+        let mut twice = joined(2);
         twice.push(twice[0].clone());
         assert!(refused(twice));
     }
@@ -283,29 +275,37 @@ mod tests {
     #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn a_changed_list_is_refused() {
         let root = Root::generate();
-        let list = root.sign(3, joined(&root, 3)).unwrap();
+        let list = root.sign(3, joined(3)).unwrap();
         let bad = |change: fn(&mut SignedDevices)| {
             let mut l = list.clone();
             change(&mut l);
             l.verify(&root.public()) == Err(CryptoError::BadSignature)
         };
         assert!(bad(|l| l.version += 1));
-        assert!(bad(|l| l.sig[5] ^= 1));
+        assert!(bad(|l| l.sig.0[5] ^= 1));
         assert!(bad(|l| l.devices.swap(0, 1)));
         assert!(bad(|l| {
             l.devices.pop();
         }));
-        assert!(bad(|l| l.devices[2].sig[5] ^= 1), "the last one too");
+        assert!(bad(|l| l.devices[2].0[5] ^= 1), "the last one too");
+        assert!(bad(|l| l.key.owner[5] ^= 1));
     }
 
+    /// Mallory may list the keys of Alice's device: it makes another ID, which
+    /// nobody answers for.
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn nobody_lists_the_device_of_someone_else() {
         let (alice, mallory) = (Root::generate(), Root::generate());
-        let hers = joined(&alice, 1);
-        assert_eq!(
-            mallory.sign(1, hers).unwrap_err(),
-            CryptoError::BadSignature
-        );
+        let hers = Identity::generate().owned(&alice.public());
+        let on_the_list_of = |r: &Root| {
+            let list = r.sign(1, vec![Device::of(&hers)]).unwrap();
+            let checked = list.verify(&r.public()).unwrap();
+            assert_eq!(checked.keys().len(), 1);
+            checked.keys().contains(&hers.public)
+        };
+        assert!(on_the_list_of(&alice));
+        assert!(!on_the_list_of(&mallory));
     }
 
     #[test]
@@ -313,7 +313,7 @@ mod tests {
     fn only_a_later_list_of_the_same_identity_replaces_one() {
         let (root, other) = (Root::generate(), Root::generate());
         let list = |r: &Root, version| {
-            let l = r.sign(version, joined(r, 1)).unwrap();
+            let l = r.sign(version, joined(1)).unwrap();
             l.verify(&r.public()).unwrap()
         };
         let mut known = list(&root, 5);
@@ -333,7 +333,7 @@ mod tests {
         let root = Root::generate();
         let id = root.public();
         for (n, version) in [(1, 1), (MAX_DEVICES, u64::MAX)] {
-            let list = root.sign(version, joined(&root, n)).unwrap();
+            let list = root.sign(version, joined(n)).unwrap();
             let sealed = seal_record(&id, &list).unwrap();
             assert_eq!(sealed.len(), RECORD_LEN);
             assert_eq!(sealed, seal_record(&id, &list).unwrap(), "sent again");
@@ -356,8 +356,8 @@ mod tests {
     #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn a_record_is_signed_by_a_key_that_is_not_the_id() {
         let root = Root::generate();
-        let first = root.sign(1, joined(&root, 1)).unwrap();
-        let second = root.sign(2, joined(&root, 2)).unwrap();
+        let first = root.sign(1, joined(1)).unwrap();
+        let second = root.sign(2, joined(2)).unwrap();
         let record = root.record(&first).unwrap();
         assert_eq!(verify_record(&record), Ok(()));
         assert_eq!(
@@ -374,7 +374,7 @@ mod tests {
             "never used twice"
         );
         let other = Root::generate();
-        let theirs = other.sign(1, joined(&other, 1)).unwrap();
+        let theirs = other.sign(1, joined(1)).unwrap();
         assert_ne!(other.record(&theirs).unwrap().writer, record.writer);
 
         let bad = |change: fn(&mut Record)| {

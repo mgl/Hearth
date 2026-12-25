@@ -9,15 +9,22 @@ impersonate users.
 
 ## Encryption
 
-- **1:1 messages**: PQXDH, then the Double Ratchet. PQXDH is X3DH (signed
-  prekey and one-time prekeys) with an ML-KEM-768 key next to the signed
-  prekey, under the same signature (see [post-quantum](#post-quantum)). The
-  Double Ratchet uses (AES-256-GCM, padding to 64 bytes). Decryption is transactional: a
+- **Identities**: an ID is the hash of two public keys, Ed25519 and ML-DSA-44.
+  A signature is one of each, and both must be right (see
+  [post-quantum](#post-quantum)).
+- **1:1 messages**: a handshake derived from PQXDH, then the Double Ratchet.
+  PQXDH is X3DH (signed prekey and one-time prekeys) with an ML-KEM-768 key
+  next to the signed prekey, under the same signature. Where X3DH proves who
+  starts a session with X25519 identity keys, Hearth signs the handshake: see
+  [what differs from Signal](#what-differs-from-signal). The
+  Double Ratchet uses AES-256-GCM and padding to 64 bytes. Decryption is transactional: a
   forged or corrupted message never changes the state. Skipped keys are capped
   (against denial of service), replays are detected and simultaneous
   initiation is handled.
-- **Groups**: Sender Keys (a hash chain per member, Ed25519 signatures),
-  distributed over the 1:1 sessions. Keys rotate whenever someone leaves or is
+- **Groups**: Sender Keys (a hash chain per member), distributed over the 1:1
+  sessions. All members have the chain, so each message also carries a proof
+  for each reader: 16 bytes of HMAC-SHA256, under a key that only the writer and
+  that reader have. No member can pass for another. Keys rotate whenever someone leaves or is
   removed: a removed member reads nothing afterwards (checked by the end-to-end
   test). A newcomer cannot read the past. Only the group's
   administrators change it (see [administrators](#group-administrators)).
@@ -79,52 +86,83 @@ most 12 KiB, and refused if they are not JPEG images of that size.
 
 ## Post-quantum
 
-A quantum computer able to break X25519 does not exist yet, but traffic
-recorded today could be decrypted once one does. Hearth's answer:
+A quantum computer able to break X25519 and Ed25519 does not exist yet, but
+traffic recorded today could be decrypted once one does, and identities made
+today should outlive that day. Hearth pairs a classical algorithm with a
+post-quantum one wherever a public key protects people from each other or from
+the relay: an attacker has to break both.
 
-- **Every session starts with a hybrid key agreement** (PQXDH, as in Signal).
-  The signed prekey carries an ML-KEM-768 (FIPS 203) key; the first message
-  carries a ciphertext to it; the session's root key is derived from the
-  X25519 exchanges *and* the ML-KEM secret, salted with a hash of the
-  handshake (both identities, the ephemeral key and the ciphertext). Breaking X25519 alone reveals
-  nothing. Every later key of the Double Ratchet descends from that root
-  key, and group keys, call keys and file keys travel inside these sessions,
-  so message contents, files and voice are protected against "record now,
+- **Sessions** start with a hybrid key agreement. The signed prekey has an
+  X25519 key and an ML-KEM-768 (FIPS 203) one, and the root key of the session
+  comes from both secrets, salted with a hash of the handshake (both
+  identities, all the keys and the ciphertext). Every later key descends from
+  that root key, and group keys, call keys and file keys travel inside these
+  sessions: contents, files and voice are protected against "record now,
   decrypt later".
+- **Signatures** are Ed25519 and ML-DSA-44 (FIPS 204) together. Identities,
+  device lists, prekeys, handshakes and signing in to the relay all use them.
+  They take 2,484 bytes, so nothing that is sent often carries one: the
+  messages of a session or a group are authenticated with shared keys. ML-DSA-44
+  rather than a higher level keeps a new contact quick on a slow link; its
+  strength is that of AES-128, like the Ed25519 half today.
+- **Sealed envelopes** hide who writes with ML-KEM too: see
+  [below](#sealed-envelopes).
+- **The Double Ratchet** heals after a leak even against a quantum computer:
+  besides the X25519 exchange of each turn, one turn in sixteen starts an
+  ML-KEM one, whose secret goes into the root key. Each half (1.2 kB and
+  1.1 kB) goes with the first message of a turn, and again at the next turn
+  until the other side has it.
 - **The connection to the relay** is TLS 1.3 or QUIC with the hybrid
   X25519MLKEM768 key exchange preferred (rustls on the desktop and the
   relay; Chromium negotiates it too).
-- **ML-KEM comes from RustCrypto's `ml-kem` on every target**: aws-lc-rs
-  cannot derive a key from its 64-byte seed, which is what the profile keeps.
-  Tests check it against aws-lc-rs in both directions.
+- **ML-KEM and ML-DSA keys come from 32 and 64-byte seeds** that the profile
+  keeps. ML-KEM is RustCrypto's `ml-kem` on every target, as aws-lc-rs cannot
+  derive a key from its seed; ML-DSA is aws-lc-rs on the desktop and
+  RustCrypto's `ml-dsa` in the browser. Tests check each against the other.
 
-Not post-quantum yet (see [known limits](#known-limits)): signatures
-(Ed25519), the envelope sealing (X25519, so a relay that records envelopes
-could later learn who sent them, but not what they say), and the ratchet's
-recovery after a compromise, which uses X25519 steps only.
+What stays classical, and why it does no harm to what people say or to whom:
+see [known limits](#known-limits).
+
+### What differs from Signal
+
+- **The handshake is signed**, by whoever starts a session, instead of mixing
+  in X25519 identity keys, which a quantum computer would break. There is no
+  X25519 identity key at all. Two consequences. Someone who steals your
+  identity key cannot start sessions with you in the name of others, as X3DH
+  allows. But the signature proves to anyone you show it to that its author
+  started a session with you: X3DH leaves no such proof. It says nothing of
+  the messages, which either side could have made.
+- **Group messages are not signed**, for the same reason of size: the proofs
+  convince the readers and nobody else.
 
 ## Sealed envelopes
 
 Every message the relay carries is sealed a second time, around the layers
 above, so the relay never sees their headers:
 
-- **Direct messages** are sealed to the recipient's X25519 identity key. An
-  ephemeral key hides the sender; a second exchange with the sender's own
-  X25519 identity key, signed by its Ed25519 identity, authenticates it to the
-  recipient. The Double Ratchet header (ratchet key and counters) and, on a
-  first message, the X3DH header with the sender's identity are inside.
+- **The first messages of a session** are sealed to the recipient's signed
+  prekey, with X25519 and ML-KEM-768 together. The public key of the sender and
+  its signature of the handshake are inside, with the Double Ratchet header
+  (ratchet key and counters). Signed prekeys are replaced every week, and the
+  old ones forgotten after three: whoever steals the keys of a device later
+  does not learn who had written to it.
+- **The next ones**, as soon as the recipient has answered or the relay has
+  stored a first one, are sealed under a key that both derived from the
+  session.
 - **Group messages** are sealed under a key derived from the group's secret,
   which only members hold. The group id, the sender and the chain counters
-  are inside. An 8-byte keyed hint, different for every envelope, lets a
-  member find the group without trying each key; the relay cannot link two
-  envelopes of the same group by it.
+  are inside. An 8-byte keyed hint, different for every envelope, lets the
+  recipient find the group or the session without trying each key; the relay
+  cannot link two envelopes by it.
   When a member leaves, is removed, or takes a device off their list, an
   administrator draws a new group secret, which the member who left, or the
   device, does not get: it can neither open the
   group's later envelopes nor find its calls. Members keep the last
   two secrets to open envelopes sent before they heard of the change.
-- Both look like random bytes: the relay cannot tell a direct message from a
-  group message, except by the number of recipients.
+- All look like random bytes: the relay cannot tell a direct message from a
+  group message, except by the number of recipients. Sizes do tell the first
+  messages of a session (5 kB more, which other messages may have too) and a
+  half of an ML-KEM exchange (1 kB more).
 - The relay does not tell a recipient who sent a message, and does not keep
   the sender of a queued message: what it stores on disk is recipients,
   sizes, times and ciphertext.
@@ -140,7 +178,7 @@ What the relay can still see:
 | What | Visible to the relay? |
 | --- | --- |
 | Message content, file content, call audio and video | No |
-| Ratchet and X3DH headers, group id, group sender and counters | No (sealed) |
+| Ratchet and handshake headers, group id, group sender and counters | No (sealed) |
 | Sender of a queued message, on disk | No |
 | Which identity sends a message | No: it comes over an anonymous connection |
 | Who fetches whose prekey bundle, who downloads a blob | No: anonymous connection |
@@ -185,7 +223,7 @@ read anything.
 
 ## Authentication to the relay
 
-- **Desktop**: an Ed25519 signature over a TLS exporter (channel binding), so
+- **Desktop**: a signature over a TLS exporter (channel binding), so
   it can be neither replayed nor relayed. The relay's certificate is pinned on
   first use (TOFU), or explicitly with `host:port#fingerprint`.
 - **Browser**: browsers expose no TLS exporter. The client signs a fresh nonce
@@ -222,19 +260,21 @@ The protocols are modelled in [ProVerif](https://bblanche.gitlabpages.inria.fr/p
 and proved against an attacker who holds the network, the relay included
 ([formal/README.md](https://github.com/mgl/hearth/blob/main/formal/README.md)):
 
-- **PQXDH**: the first messages stay secret once both identity keys leak,
-  and once a quantum computer breaks X25519, or ML-KEM instead; each side
-  takes a message as the other's only if the other sent it.
+- **Signatures**: nobody signs for an ID as long as Ed25519 or ML-DSA holds.
+- **Starting a session**: the first messages stay secret once both identity
+  keys leak, and even if a quantum computer breaks X25519 while the session
+  runs, or if ML-KEM is broken instead; each side takes a message as the
+  other's only if the other sent it.
 - **Double Ratchet**: forward secrecy, and secrecy again one turn after the
-  state leaked.
-- **Sealed envelopes**: only the recipient opens a direct envelope and
-  learns who sealed it; the relay cannot tell who sent an envelope, whether
-  it is a direct or a group one, or which envelopes share a group.
+  state leaked; against a quantum computer, after an ML-KEM exchange.
+- **Sealed envelopes**: only the recipient learns who wrote; the relay, even
+  with a quantum computer, cannot tell who sent an envelope, whether
+  it is of a session or a group, or which envelopes belong together.
 - **Groups, files and calls**: a removed member or participant reads
   nothing afterwards, a newcomer nothing before; no member passes for
   another in a group; files are put together only as sealed.
 - **Several devices**: a device counts as someone's only if their root key
-  listed it and it agreed; the code that adds a device lets in that device
+  listed it and it speaks for them; the code that adds a device lets in that device
   only.
 - **Upload tokens**: the relay cannot tell who got the token that pays for an
   upload, as long as it gives everyone the same key.
@@ -272,12 +312,15 @@ address or per-user message size is ever an attribute.
   file per 64 KiB chunk). Anyone who
   learns a blob id can download the ciphertext, but not open it without the
   key. Blobs expire after the relay's retention period (30 days by default).
-- **Post-quantum** protection covers the confidentiality of contents only.
-  A future quantum computer could forge Ed25519 signatures (an active attack
-  then, not a decryption of the past), open recorded envelopes (metadata),
-  and a session whose keys leaked would heal only against classical
-  attackers. ML-DSA signatures, hybrid sealing and a post-quantum ratchet
-  (Signal's SPQR) would close these.
+- **What a quantum computer could still do**, all of it against the service
+  and none of it against what people say or to whom. It could pass for the
+  relay, whose TLS certificate is classical like all of them: it then sees what
+  the relay sees. It could make itself upload tokens, or replace the sealed
+  device list of someone on the relay with bytes that nobody accepts, which a
+  relay can do anyway. Updates of the desktop app are signed with Ed25519
+  only.
+- A session proves who started it, to anyone the other side shows it to (see
+  [what differs from Signal](#what-differs-from-signal)).
 - Only the main device can add and remove devices. If it is lost, only a
   backup of its profile gives this back; the others go on working. If it is
   stolen unlocked, so is the identity.

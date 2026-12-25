@@ -1,0 +1,78 @@
+(* The signatures of Hearth: Ed25519 and ML-DSA-44 together.
+
+   Code: crates/crypto/src/identity.rs (Identity::sign, signed_message,
+   verify, id_of).
+
+   The ID of someone is the hash of a public key of each algorithm (and of
+   who they belong to: devices.pv). Both sign the message, with the ID in
+   front of it, and both signatures must hold. Alice signs anything; Bob
+   checks signatures against her ID, given a public key by the attacker.
+
+   A quantum computer finds any Ed25519 secret key from the public one, from
+   the start. Property 1: Bob takes a message as Alice's only if she signed
+   it. The other models rely on it: their one signature is this pair.
+
+   Variants:
+     dsa-broken  ML-DSA is broken instead, Ed25519 holds. Property 2: what
+                 Alice signs does not count as said by another ID that has
+                 one of her keys;
+     m-ed-only   Bob does not check the ML-DSA signature;
+     m-dsa-only  nor, in turn, the Ed25519 one;
+     m-no-id     the ID is not in what they sign.
+   (*@ m-dsa-only: dsa-broken *)
+   (*@ m-no-id: dsa-broken *) *)
+
+type dsakey.
+type dsapub.
+fun dsapk(dsakey): dsapub.
+fun dsasign(dsakey, bitstring): bitstring.
+reduc forall k: dsakey, m: bitstring; dsacheck(dsapk(k), m, dsasign(k, m)) = true.
+(* hearth.pvl's sigkey is Ed25519 alone here *)
+reduc forall k: sigkey; edbreak(vk(k)) = k [private].
+reduc forall k: dsakey; dsabreak(dsapk(k)) = k [private].
+
+free edA: sigkey [private].
+free dsaA: dsakey [private].
+const ctx_keys, ctx_id, ctx_sig, nobody: bitstring.
+
+event Signs(bitstring, bitstring).
+event Takes(verkey, dsapub, bitstring, bitstring).
+
+letfun id_of(e: verkey, d: dsapub, owner: bitstring) = hash((ctx_id, hash((ctx_keys, e, d)), owner)).
+letfun signed(id: bitstring, m: bitstring) = (ctx_sig, id, m).  (*-m-no-id*)
+(*+m-no-id
+letfun signed(id: bitstring, m: bitstring) = (ctx_sig, m).
+*)
+
+query e: verkey, d: dsapub, id: bitstring, m: bitstring;
+  event(Takes(vk(edA), dsapk(dsaA), id, m)) ==> event(Signs(id, m));
+  event(Takes(vk(edA), d, id, m)) ==> event(Signs(id, m));
+  event(Takes(vk(edA), dsapk(dsaA), id, m)).
+
+let Alice =
+  let id = id_of(vk(edA), dsapk(dsaA), nobody) in
+  ! in(c, m: bitstring);
+    event Signs(id, m);
+    out(c, (sign(edA, signed(id, m)), dsasign(dsaA, signed(id, m)))).
+
+let Bob =
+  ! in(c, (e: verkey, d: dsapub, owner: bitstring, m: bitstring, s1: bitstring, s2: bitstring));
+    let id = id_of(e, d, owner) in
+    if checksig(e, signed(id, m), s1) = true then  (*-m-dsa-only*)
+    if dsacheck(d, signed(id, m), s2) = true then  (*-m-ed-only*)
+    event Takes(e, d, id, m).
+
+process
+  out(c, (vk(edA), dsapk(dsaA)));
+  (  Alice | Bob
+   | (! in(c, e: verkey); out(c, edbreak(e)))  (*-dsa-broken*) (*-m-dsa-only*) (*-m-no-id*)
+(*+dsa-broken
+   | (! in(c, d: dsapub); out(c, dsabreak(d)))
+*)
+(*+m-dsa-only
+   | (! in(c, d: dsapub); out(c, dsabreak(d)))
+*)
+(*+m-no-id
+   | (! in(c, d: dsapub); out(c, dsabreak(d)))
+*)
+  )

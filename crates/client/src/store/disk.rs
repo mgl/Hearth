@@ -143,7 +143,7 @@ impl Storage {
                 st,
             ))
         } else {
-            let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
+            let mut st = State::new(now);
             let mut s = Storage {
                 dir: dir.to_path_buf(),
                 sealer: Sealer::create(passphrase)?,

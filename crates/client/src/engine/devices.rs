@@ -8,6 +8,9 @@ use super::*;
 /// Before asking a second time for the devices of someone the relay does not
 /// know. Later ones are left to maintenance.
 const RECORD_RETRY: Duration = Duration::from_secs(1);
+/// How long we take the relay's word that it keeps our list: it forgets one
+/// that nobody asks for, long after.
+const RECORD_AGAIN: Duration = Duration::from_secs(24 * 3600);
 
 impl Engine {
     /// The devices of `person` we write to; none when we do not know them yet.
@@ -176,6 +179,13 @@ impl Engine {
         }
     }
 
+    /// Whether the relay has our present list.
+    pub(super) fn devices_kept(&self) -> bool {
+        let version = self.st.own_devices.version();
+        self.devices_kept
+            .is_some_and(|(v, at)| v == version && at.elapsed() < RECORD_AGAIN)
+    }
+
     /// Have the relay keep our list, for those who only have our ID. Only
     /// the main device can: it has the key of the identity.
     pub(super) fn publish_devices(&mut self) {
@@ -189,10 +199,13 @@ impl Engine {
             Ok(r) => r,
             Err(e) => return self.error(format!("Could not sign our devices: {e}")),
         };
+        let version = record.version;
         let (wallet, tx, me) = (self.wallet.clone(), self.internal_tx.clone(), self.me());
         rt::spawn(async move {
             match put_record(&wallet, record).await {
-                Ok(()) => {}
+                Ok(()) => {
+                    let _ = tx.send(Internal::DevicesKept(version));
+                }
                 Err(ErrorCode::BadRequest) => {
                     // it has one we signed since the backup we come from
                     let data = get_record(&wallet.anon, &me).await;
@@ -214,9 +227,9 @@ impl Engine {
         if !may_be_lost {
             self.st.list_sent.insert(*device, version);
         }
-        // it may have missed the first messages of a session it has not
-        // answered, as it may the session's header
-        (!told || self.st.sessions.unanswered(device)).then(|| Claim {
+        // it may have missed the messages before one that repeats the
+        // session's handshake
+        (!told || self.st.sessions.handshake(device).is_some()).then(|| Claim {
             person: self.me(),
             devices: self.st.own_devices.clone(),
         })
@@ -279,7 +292,7 @@ pub(super) mod tests {
         pub(in crate::engine) fn online(&mut self) {
             self.e.anon_event(NetEvent::Connected {
                 one_time_remaining: 0,
-                has_bundle: true,
+                signed_prekey: Some([0; 32]),
                 tcp: false,
             });
         }
@@ -309,9 +322,7 @@ pub(super) mod tests {
         pub(in crate::engine) fn gets_keys_of(&mut self, other: &mut Bench) {
             let id = other.e.id.clone();
             let bundle = PrekeyBundle {
-                identity: id.public,
-                identity_x: id.x.public,
-                identity_x_sig: id.x_sig,
+                key: id.key().clone(),
                 signed_prekey: other.e.st.prekeys.signed_prekey(&id),
                 one_time: None,
             };
@@ -370,7 +381,7 @@ pub(super) mod tests {
         version: u64,
         devices: &[&Bench],
     ) -> SignedDevices {
-        let joined = |b: &&Bench| Device::joining(&b.e.id, &root.public());
+        let joined = |b: &&Bench| Device::of(&b.e.id);
         root.sign(version, devices.iter().map(joined).collect())
             .unwrap()
     }
@@ -383,6 +394,8 @@ pub(super) mod tests {
         let list = listed(&root, 2, &[&main, &second]);
         main.e.st.own_devices = list.clone();
         second.e.st.own_devices = list;
+        second.e.id = Arc::new(second.e.id.owned(&root.public()));
+        second.e.st.identity = second.e.id.to_secret();
         second.e.st.me = root.public();
         second.e.st.root = None;
         (main, second)
@@ -567,6 +580,55 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn a_handshake_is_not_repeated_while_the_relay_keeps_it() {
+        let mut alice = Bench::new("handshake-alice");
+        let mut bob = Bench::new("handshake-bob");
+        alice.gets_devices_of(&bob);
+        alice.gets_keys_of(&mut bob);
+        let device = bob.device();
+        let conv = ConvId::Direct(bob.e.me());
+        let light = |b: &Bench| b.e.st.sessions.handshake(&device).is_none();
+        let taken = |b: &mut Bench| {
+            for o in b.e.st.outbox.clone() {
+                b.e.server_msg(ServerMsg::Sent { req: o.req });
+            }
+        };
+        // a call's messages are not kept for someone offline
+        let decline = DirectContent::CallDecline { call: [1; 32] };
+        alice.e.send_to_device(device, decline, None);
+        taken(&mut alice);
+        assert!(!light(&alice));
+        alice.writes(conv, "hello");
+        assert!(!light(&alice), "the relay may refuse it");
+        taken(&mut alice);
+        assert!(light(&alice) && alice.e.claim_for(&device, false).is_none());
+
+        let now = now_millis();
+        alice.e.maintenance(now);
+        assert!(light(&alice));
+        alice.e.maintenance(now + HANDSHAKE_AGAIN_MS + 1);
+        assert!(!light(&alice), "an hour later");
+        // a relay that lost all, or another one
+        for lost in [true, false] {
+            alice.writes(conv, "again");
+            taken(&mut alice);
+            assert!(light(&alice));
+            if lost {
+                alice.e.net_event(NetEvent::Connected {
+                    one_time_remaining: 0,
+                    signed_prekey: None,
+                    tcp: false,
+                });
+            } else {
+                let (addr, pins) = ("127.0.0.1:9".into(), vec![]);
+                alice.e.st.relay = Some(Relay { addr, pins });
+                alice.e.relay_changed();
+            }
+            assert!(!light(&alice), "lost: {lost}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_device_taken_off_the_list_reads_nothing_more() {
         let mut b = Bench::new("gone");
         let (person, kept, gone) = (random(), random(), random());
@@ -590,7 +652,7 @@ pub(super) mod tests {
         for g in [ours, theirs, others] {
             b.writes(ConvId::Group(g), "hello");
             for d in [kept, gone] {
-                b.e.sender_key(d, &OwnSenderKey::generate().distribution(g));
+                b.e.sender_key(d, &OwnSenderKey::generate().distribution(g, &b.e.me()));
             }
         }
         let secrets = [ours, theirs, others].map(|g| secret(&b, g));
@@ -743,7 +805,7 @@ pub(super) mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_first_record_only_costs_a_token() {
         let root = Root::generate();
-        let device = Device::joining(&Identity::generate(), &root.public());
+        let device = Device::of(&Identity::generate());
         let record = root.record(&root.sign(1, vec![device]).unwrap()).unwrap();
         let stored = |req| ServerMsg::RecordStored { req };
         let unpaid = |req| ServerMsg::Error {
@@ -784,7 +846,7 @@ pub(super) mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_relay_that_refuses_our_tokens_is_asked_for_others() {
         let root = Root::generate();
-        let device = Device::joining(&Identity::generate(), &root.public());
+        let device = Device::of(&Identity::generate());
         let record = root.record(&root.sign(1, vec![device]).unwrap()).unwrap();
         for stored in [true, false] {
             let (net, mut out) = Net::fake();
@@ -858,6 +920,33 @@ pub(super) mod tests {
         b.e.anon_connected = true;
         assert_eq!(puts(&mut b).await, 1);
         assert_eq!(puts(&mut b).await, 0, "once");
+    }
+
+    #[tokio::test]
+    async fn a_relay_that_has_our_devices_is_not_sent_them_again() {
+        let mut b = Bench::new("devices-kept");
+        let puts = async |b: &mut Bench| {
+            b.online();
+            let asked = b.relay_asked().await;
+            let put = |m: &ClientMsg| matches!(m, ClientMsg::PutRecord { .. });
+            asked.iter().any(put)
+        };
+        assert!(puts(&mut b).await);
+        let version = b.e.st.own_devices.version();
+        b.e.internal(Internal::DevicesKept(version));
+        assert!(!puts(&mut b).await);
+        let taken = Instant::now().checked_sub(RECORD_AGAIN).unwrap();
+        b.e.devices_kept = Some((version, taken));
+        assert!(puts(&mut b).await, "it may forget it");
+        b.e.internal(Internal::DevicesKept(version - 1));
+        assert!(puts(&mut b).await, "an old one");
+        b.e.internal(Internal::DevicesKept(version));
+        b.e.net_event(NetEvent::Connected {
+            one_time_remaining: 0,
+            signed_prekey: None,
+            tcp: false,
+        });
+        assert!(puts(&mut b).await, "it lost what it had");
     }
 
     #[tokio::test(start_paused = true)]

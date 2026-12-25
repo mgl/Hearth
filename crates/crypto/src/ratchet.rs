@@ -1,11 +1,31 @@
-//! Double Ratchet (Signal specification), with AES-256-GCM message encryption.
+//! Double Ratchet (Signal specification), with AES-256-GCM message
+//! encryption, and an ML-KEM-768 secret mixed in from time to time.
+//!
+//! Each turn of the conversation brings a fresh X25519 exchange: once a state
+//! has leaked, the next turns make the session secret again. A quantum
+//! computer would undo that, so every [`KEM_TURNS`] turns the root key also
+//! takes a fresh ML-KEM secret:
+//!
+//! 1. the side that started the session sends an ML-KEM key;
+//! 2. the other answers with a ciphertext, and keeps the secret;
+//! 3. the first mixes the secret in its next chain, and says so in the header
+//!    (`epoch`).
+//!
+//! Neither mixes in what the other may not have: a lost key or ciphertext
+//! only delays the exchange (each goes again at the next turn), and never
+//! makes a message unreadable. Together they weigh as much as a few messages,
+//! hence not at each turn.
 //!
 //! Decryption is transactional: the state is only updated if the message
 //! authenticates, so forged or corrupted messages can never desynchronise a session.
 
-use crate::prims::{XKeyPair, hkdf, hmac256, open_with_message_key, seal_with_message_key};
+use crate::prims::{
+    KemSecret, XKeyPair, encapsulate, hkdf, hmac256, open_with_message_key, seal_with_message_key,
+};
 use crate::{CryptoError, Result};
+use hearth_proto::{KEM_CIPHERTEXT, KEM_PUBLIC};
 use serde::{Deserialize, Serialize};
+use serde_big_array::BigArray;
 use std::collections::VecDeque;
 use zeroize::Zeroize;
 
@@ -14,20 +34,45 @@ pub const MAX_SKIP: u32 = 1000;
 /// Max stored skipped message keys overall (oldest evicted first).
 pub const MAX_SKIPPED_STORED: usize = 2000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Turns between two ML-KEM exchanges, counted by the side that starts them.
+pub const KEM_TURNS: u32 = 16;
+
+/// The half of an ML-KEM exchange that a message carries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KemHalf {
+    Key(#[serde(with = "BigArray")] [u8; KEM_PUBLIC]),
+    Ciphertext(#[serde(with = "BigArray")] [u8; KEM_CIPHERTEXT]),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Header {
     pub dh: [u8; 32],
     pub pn: u32,
     pub n: u32,
+    /// How many ML-KEM secrets the root key of this chain holds.
+    pub epoch: u32,
+    /// For the next one. On the first message of a chain only.
+    pub kem: Option<Box<KemHalf>>,
 }
 
 impl Header {
-    fn bytes(&self) -> [u8; 40] {
-        let mut b = [0u8; 40];
-        b[..32].copy_from_slice(&self.dh);
-        b[32..36].copy_from_slice(&self.pn.to_be_bytes());
-        b[36..].copy_from_slice(&self.n.to_be_bytes());
-        b
+    /// `ad`, then all of the header.
+    fn authenticated(&self, ad: &[u8]) -> Vec<u8> {
+        let (kind, kem): (u8, &[u8]) = match self.kem.as_deref() {
+            None => (0, &[]),
+            Some(KemHalf::Key(k)) => (1, k),
+            Some(KemHalf::Ciphertext(c)) => (2, c),
+        };
+        [
+            ad,
+            &self.dh,
+            &self.pn.to_be_bytes(),
+            &self.n.to_be_bytes(),
+            &self.epoch.to_be_bytes(),
+            &[kind],
+            kem,
+        ]
+        .concat()
     }
 }
 
@@ -37,6 +82,23 @@ pub struct RatchetMessage {
     #[serde(with = "serde_bytes")]
     pub ciphertext: Vec<u8>,
 }
+
+/// Where the present ML-KEM exchange is.
+#[derive(Clone, Serialize, Deserialize)]
+enum Exchange {
+    /// None: the next one starts after this many turns of ours, if it is ours
+    /// to start.
+    Rest(u32),
+    /// We sent the key of this secret.
+    Asked(KemSecret),
+    /// We answered, and mix `ss` in when the other side does.
+    Answered { ct: Box<KemHalf>, ss: Shared },
+    /// We got the answer: our next chain has it.
+    Ready(Shared),
+}
+
+#[derive(Clone, Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
+struct Shared([u8; 32]);
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Ratchet {
@@ -48,6 +110,10 @@ pub struct Ratchet {
     ns: u32,
     nr: u32,
     pn: u32,
+    /// Whether we started the session: ML-KEM exchanges are ours to start.
+    initiator: bool,
+    epoch: u32,
+    exchange: Exchange,
     skipped: VecDeque<([u8; 32], u32, [u8; 32])>,
     ad: Vec<u8>,
 }
@@ -67,10 +133,21 @@ impl Drop for Ratchet {
     }
 }
 
-fn kdf_rk(rk: &[u8; 32], dh_out: &[u8; 32]) -> ([u8; 32], [u8; 32]) {
+/// A root key step: the X25519 exchange, and the ML-KEM secret `ss` when
+/// this step takes one.
+fn kdf_rk(rk: &[u8; 32], dh_out: &[u8; 32], ss: Option<Shared>) -> ([u8; 32], [u8; 32]) {
     let mut okm = [0u8; 64];
-    hkdf(rk, dh_out, b"hearth-ratchet-root", &mut okm);
+    let mut ikm = dh_out.to_vec();
+    let info: &[u8] = match ss {
+        None => b"hearth-ratchet-root",
+        Some(ss) => {
+            ikm.extend_from_slice(&ss.0);
+            b"hearth-ratchet-root-kem"
+        }
+    };
+    hkdf(rk, &ikm, info, &mut okm);
     let r = (okm[..32].try_into().unwrap(), okm[32..].try_into().unwrap());
+    ikm.zeroize();
     okm.zeroize();
     r
 }
@@ -84,7 +161,7 @@ impl Ratchet {
     /// Initiator side, after X3DH. `remote_ratchet` is the responder's signed prekey.
     pub fn init_initiator(sk: [u8; 32], remote_ratchet: [u8; 32], ad: Vec<u8>) -> Result<Self> {
         let dhs = XKeyPair::generate();
-        let (rk, cks) = kdf_rk(&sk, &dhs.dh(&remote_ratchet)?);
+        let (rk, cks) = kdf_rk(&sk, &dhs.dh(&remote_ratchet)?, None);
         Ok(Self {
             dhs,
             dhr: Some(remote_ratchet),
@@ -94,6 +171,11 @@ impl Ratchet {
             ns: 0,
             nr: 0,
             pn: 0,
+            initiator: true,
+            epoch: 0,
+            // the session key has one: ask with our second chain, once the
+            // other side is there
+            exchange: Exchange::Rest(1),
             skipped: VecDeque::new(),
             ad,
         })
@@ -110,6 +192,9 @@ impl Ratchet {
             ns: 0,
             nr: 0,
             pn: 0,
+            initiator: false,
+            epoch: 0,
+            exchange: Exchange::Rest(0),
             skipped: VecDeque::new(),
             ad,
         }
@@ -134,9 +219,11 @@ impl Ratchet {
             dh: self.dhs.public,
             pn: self.pn,
             n: self.ns,
+            epoch: self.epoch,
+            kem: (self.ns == 0).then(|| self.kem_half()).flatten(),
         };
         self.ns = self.ns.checked_add(1).ok_or(CryptoError::Internal)?;
-        let aad = [self.ad.as_slice(), &header.bytes()].concat();
+        let aad = header.authenticated(&self.ad);
         let ciphertext = seal_with_message_key(&mk, &aad, plaintext);
         mk.zeroize();
         Ok(RatchetMessage { header, ciphertext })
@@ -151,13 +238,14 @@ impl Ratchet {
 
     fn decrypt_inner(&mut self, msg: &RatchetMessage) -> Result<Vec<u8>> {
         let h = &msg.header;
-        let aad = [self.ad.as_slice(), &h.bytes()].concat();
+        let aad = h.authenticated(&self.ad);
         if let Some(pos) = self
             .skipped
             .iter()
             .position(|(dh, n, _)| dh == &h.dh && *n == h.n)
         {
             let (_, _, mut mk) = self.skipped.remove(pos).unwrap();
+            self.take_half(h);
             let r = open_with_message_key(&mk, &aad, &msg.ciphertext);
             mk.zeroize();
             return r;
@@ -165,6 +253,8 @@ impl Ratchet {
         if self.dhr != Some(h.dh) {
             self.skip(h.pn)?;
             self.dh_ratchet(h)?;
+        } else {
+            self.take_half(h);
         }
         self.skip(h.n)?;
         let ckr = self.ckr.as_ref().ok_or(CryptoError::Decrypt)?;
@@ -177,6 +267,42 @@ impl Ratchet {
         let r = open_with_message_key(&mk, &aad, &msg.ciphertext);
         mk.zeroize();
         r
+    }
+
+    /// What our next chain says of the ML-KEM exchange. Again at each turn,
+    /// until the other side shows that it has it.
+    fn kem_half(&self) -> Option<Box<KemHalf>> {
+        match &self.exchange {
+            Exchange::Asked(secret) => Some(Box::new(KemHalf::Key(secret.public()))),
+            Exchange::Answered { ct, .. } => Some(ct.clone()),
+            Exchange::Rest(_) | Exchange::Ready(_) => None,
+        }
+    }
+
+    /// Take the half of an exchange that `h` carries, if it is of the present
+    /// one and we do not have it yet.
+    fn take_half(&mut self, h: &Header) {
+        if h.epoch != self.epoch {
+            return;
+        }
+        let next = match (&self.exchange, h.kem.as_deref()) {
+            (Exchange::Rest(_), Some(KemHalf::Key(key))) if !self.initiator => {
+                // a key that is not one: they sent it, so it is their loss
+                let Ok((ct, ss)) = encapsulate(key) else {
+                    return;
+                };
+                let ss = Shared(ss);
+                Exchange::Answered {
+                    ct: Box::new(KemHalf::Ciphertext(ct)),
+                    ss,
+                }
+            }
+            (Exchange::Asked(secret), Some(KemHalf::Ciphertext(ct))) => {
+                Exchange::Ready(Shared(secret.decapsulate(ct)))
+            }
+            _ => return,
+        };
+        self.exchange = next;
     }
 
     fn skip(&mut self, until: u32) -> Result<()> {
@@ -208,14 +334,52 @@ impl Ratchet {
         self.ns = 0;
         self.nr = 0;
         self.dhr = Some(h.dh);
-        let (rk, ckr) = kdf_rk(&self.rk, &self.dhs.dh(&h.dh)?);
+        let ss = self.receiving_secret(h.epoch)?;
+        let (rk, ckr) = kdf_rk(&self.rk, &self.dhs.dh(&h.dh)?, ss);
         self.rk = rk;
         self.ckr = Some(ckr);
+        self.take_half(h);
         self.dhs = XKeyPair::generate();
-        let (rk, cks) = kdf_rk(&self.rk, &self.dhs.dh(&h.dh)?);
+        let ss = self.sending_secret();
+        let (rk, cks) = kdf_rk(&self.rk, &self.dhs.dh(&h.dh)?, ss);
         self.rk = rk;
         self.cks = Some(cks);
         Ok(())
+    }
+
+    /// The ML-KEM secret that the other side mixed in its new chain, of this
+    /// `epoch`.
+    fn receiving_secret(&mut self, epoch: u32) -> Result<Option<Shared>> {
+        if epoch == self.epoch {
+            return Ok(None);
+        }
+        match &self.exchange {
+            Exchange::Answered { ss, .. } if epoch == self.epoch + 1 => {
+                let ss = ss.clone();
+                self.epoch = epoch;
+                self.exchange = Exchange::Rest(0);
+                Ok(Some(ss))
+            }
+            _ => Err(CryptoError::Decrypt),
+        }
+    }
+
+    /// The one that our new chain takes, if there is one. Otherwise, one more
+    /// turn has passed.
+    fn sending_secret(&mut self) -> Option<Shared> {
+        let (next, ss) = match &self.exchange {
+            Exchange::Ready(ss) => {
+                self.epoch += 1;
+                (Exchange::Rest(KEM_TURNS), Some(ss.clone()))
+            }
+            Exchange::Rest(turns) if self.initiator => match turns - 1 {
+                0 => (Exchange::Asked(KemSecret::generate()), None),
+                left => (Exchange::Rest(left), None),
+            },
+            _ => return None,
+        };
+        self.exchange = next;
+        ss
     }
 }
 
@@ -331,5 +495,148 @@ mod tests {
         b.decrypt(&msgs[2 * n + 1]).unwrap(); // keys n+1..=2n stored: 2000 in all
         assert_eq!(b.skipped.len(), MAX_SKIPPED_STORED);
         assert_eq!(b.decrypt(&msgs[0]).unwrap(), b"m", "the oldest is kept");
+    }
+
+    /// `turns` turns, each of one message both ways. How often each side
+    /// sent a half of an exchange.
+    fn talk(a: &mut Ratchet, b: &mut Ratchet, turns: u32) -> (u32, u32) {
+        let mut halves = (0, 0);
+        for _ in 0..turns {
+            let m = a.encrypt(b"ping").unwrap();
+            halves.0 += u32::from(matches!(m.header.kem.as_deref(), Some(KemHalf::Key(_))));
+            assert_eq!(b.decrypt(&m).unwrap(), b"ping");
+            let m = b.encrypt(b"pong").unwrap();
+            let half = m.header.kem.as_deref();
+            halves.1 += u32::from(matches!(half, Some(KemHalf::Ciphertext(_))));
+            assert_eq!(a.decrypt(&m).unwrap(), b"pong");
+        }
+        halves
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn an_ml_kem_secret_comes_in_every_few_turns() {
+        let (mut a, mut b) = pair();
+        assert_eq!(talk(&mut a, &mut b, 1), (0, 0));
+        assert_eq!(talk(&mut a, &mut b, 1), (1, 1), "once they answered");
+        assert_eq!((a.epoch, b.epoch), (1, 0), "a's next chain has it");
+        assert_eq!(talk(&mut a, &mut b, KEM_TURNS), (0, 0));
+        assert_eq!((a.epoch, b.epoch), (1, 1));
+        assert_eq!(talk(&mut a, &mut b, 1), (1, 1));
+        assert_eq!((a.epoch, b.epoch), (2, 1));
+        assert_eq!(talk(&mut a, &mut b, 3 * (KEM_TURNS + 1)), (3, 3));
+        assert_eq!((a.epoch, b.epoch), (5, 4));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_lost_half_only_delays_the_exchange() {
+        let (mut a, mut b) = pair();
+        talk(&mut a, &mut b, 1);
+        // the first message of a chain has the half: lose it
+        let key = a.encrypt(b"lost").unwrap();
+        assert!(key.header.kem.is_some());
+        let next = a.encrypt(b"next").unwrap();
+        assert_eq!(next.header.kem, None, "the key goes once in a chain");
+        b.decrypt(&next).unwrap();
+        a.decrypt(&b.encrypt(b"no answer to give").unwrap())
+            .unwrap();
+        // again at the next turn; then the ciphertext is lost
+        b.decrypt(&a.encrypt(b"again").unwrap()).unwrap();
+        let ct = b.encrypt(b"lost too").unwrap();
+        assert!(ct.header.kem.is_some());
+        a.decrypt(&b.encrypt(b"next").unwrap()).unwrap();
+        assert_eq!((a.epoch, b.epoch), (0, 0));
+        assert_eq!(talk(&mut a, &mut b, 1), (1, 1));
+        assert_eq!(a.epoch, 1);
+        talk(&mut a, &mut b, 1);
+        assert_eq!(b.epoch, 1);
+        // they were late, not lost: read, and too old to count
+        assert_eq!(b.decrypt(&key).unwrap(), b"lost");
+        assert_eq!(a.decrypt(&ct).unwrap(), b"lost too");
+        assert_eq!(talk(&mut a, &mut b, 1), (0, 0));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn a_half_that_comes_late_still_serves() {
+        let (mut a, mut b) = pair();
+        talk(&mut a, &mut b, 1);
+        let key = a.encrypt(b"late").unwrap();
+        b.decrypt(&a.encrypt(b"next").unwrap()).unwrap();
+        b.decrypt(&key).unwrap();
+        let ct = b.encrypt(b"late").unwrap();
+        a.decrypt(&b.encrypt(b"next").unwrap()).unwrap();
+        // same chain, first message after the second
+        a.decrypt(&ct).unwrap();
+        assert_eq!(a.epoch, 0, "from its next chain on");
+        assert_eq!(talk(&mut a, &mut b, 1), (0, 1), "b does not know yet");
+        assert_eq!((a.epoch, b.epoch), (1, 0));
+        talk(&mut a, &mut b, 1);
+        assert_eq!(b.epoch, 1);
+    }
+
+    /// Whoever has the state of both sides and breaks X25519 reads on, until
+    /// an ML-KEM secret made since comes in.
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn the_root_key_depends_on_the_ml_kem_secret() {
+        let (rk, dh) = ([1; 32], [2; 32]);
+        let step = |ss: Option<[u8; 32]>| kdf_rk(&rk, &dh, ss.map(Shared));
+        let all = [step(None), step(Some([3; 32])), step(Some([4; 32]))];
+        assert!(all[0] != all[1] && all[1] != all[2] && all[0] != all[2]);
+
+        let (mut a, mut b) = pair();
+        talk(&mut a, &mut b, 2);
+        let before = b.clone();
+        let m = a.encrypt(b"with the secret").unwrap();
+        assert_eq!((m.header.epoch, before.epoch), (1, 0));
+        // the same state, but for the secret
+        let mut without = before.clone();
+        without.exchange = Exchange::Answered {
+            ct: Box::new(KemHalf::Ciphertext([0; KEM_CIPHERTEXT])),
+            ss: Shared([9; 32]),
+        };
+        assert_eq!(without.decrypt(&m), Err(CryptoError::Decrypt));
+        without.exchange = Exchange::Rest(0);
+        assert_eq!(without.decrypt(&m), Err(CryptoError::Decrypt));
+        assert_eq!(b.decrypt(&m).unwrap(), b"with the secret");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn the_whole_header_is_authenticated() {
+        let (mut a, mut b) = pair();
+        talk(&mut a, &mut b, 1);
+        let m = a.encrypt(b"with a key").unwrap();
+        let bad = |change: fn(&mut Header)| {
+            let mut m = m.clone();
+            change(&mut m.header);
+            b.clone().decrypt(&m).is_err()
+        };
+        assert!(bad(|h| h.kem = None));
+        assert!(bad(|h| h.epoch += 1));
+        assert!(bad(|h| {
+            let other = KemSecret::generate().public();
+            h.kem = Some(Box::new(KemHalf::Key(other)));
+        }));
+        // a key that ML-KEM refuses harms nobody but who signed for it
+        let mut broken = m.clone();
+        broken.header.kem = Some(Box::new(KemHalf::Key([0xff; KEM_PUBLIC])));
+        assert!(b.clone().decrypt(&broken).is_err());
+        b.take_half(&broken.header);
+        assert_eq!(b.kem_half(), None);
+        assert_eq!(b.decrypt(&m).unwrap(), b"with a key");
+        assert!(b.kem_half().is_some());
+        // and only one side asks
+        a.take_half(&m.header);
+        assert!(matches!(a.exchange, Exchange::Asked(_)));
+        let (mut c, _) = pair();
+        c.take_half(&broken.header);
+        c.take_half(&Header {
+            epoch: 0,
+            ..m.header.clone()
+        });
+        assert_eq!(c.kem_half(), None);
     }
 }

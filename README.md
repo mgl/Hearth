@@ -37,7 +37,7 @@ and the first build takes a while: about 20 minutes on 4 cores.
 
 - **Private.** Messages, files, calls and group names are encrypted on your
   device. The relay carries ciphertext, and is not told who wrote a message or
-  who is in a call. Post-quantum key agreement, protocols
+  who is in a call. Post-quantum encryption and signatures, protocols
   [proved in ProVerif](formal/README.md), and part of the code
   [proved in Lean](formal/README.md#the-code).
 - **Fast.** One Rust code base, drawn by the graphics card: no Electron. A voice

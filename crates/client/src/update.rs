@@ -60,7 +60,7 @@ fn check_at(base: &str, key: &[u8; 32], current: &str) -> Result<Option<Update>>
     let list = get(&format!("{base}/SHA256SUMS"), MAX_LIST)?;
     let signature = get(&format!("{base}/SHA256SUMS.sig"), 64)?;
     let signature = signature[..].try_into().context("size of the signature")?;
-    hearth_crypto::identity::verify(key, &list, signature)
+    hearth_crypto::identity::verify_ed25519(key, &list, signature)
         .map_err(|_| anyhow::anyhow!("the list of files is not signed by Hearth"))?;
     let update = find(std::str::from_utf8(&list)?, SUFFIX).context("no file for this system")?;
     let newer = version(&update.version) > version(current);
@@ -211,9 +211,15 @@ fn get(url: &str, max: u64) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::identity::Identity;
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
+
+    fn new_key() -> (Ed25519KeyPair, [u8; 32]) {
+        let key = Ed25519KeyPair::generate().unwrap();
+        let public = key.public_key().as_ref().try_into().unwrap();
+        (key, public)
+    }
 
     /// Serves `files` over HTTP, and returns its address.
     fn site(files: HashMap<String, Vec<u8>>) -> String {
@@ -246,7 +252,7 @@ mod tests {
     }
 
     /// A release `0.2.0` with a file for this system, signed by `key`.
-    fn release(key: &Identity) -> HashMap<String, Vec<u8>> {
+    fn release(key: &Ed25519KeyPair) -> HashMap<String, Vec<u8>> {
         let file = format!("hearth-0.2.0{SUFFIX}");
         let list = format!(
             "{}  hearth-relay-0.9.0{SUFFIX}\n{}  {file}\n",
@@ -254,7 +260,10 @@ mod tests {
             hex(&sha256(&[b"the app"]))
         );
         HashMap::from([
-            ("SHA256SUMS.sig".into(), key.sign(list.as_bytes()).to_vec()),
+            (
+                "SHA256SUMS.sig".into(),
+                key.sign(list.as_bytes()).as_ref().to_vec(),
+            ),
             ("SHA256SUMS".into(), list.into_bytes()),
             (file, b"the app".to_vec()),
         ])
@@ -262,15 +271,15 @@ mod tests {
 
     #[test]
     fn a_newer_release_is_found_and_downloaded() {
-        let key = Identity::generate();
+        let (key, public) = new_key();
         let at = site(release(&key));
         for (current, newer) in [("0.1.9", true), ("0.2.0", false), ("0.10.0", false)] {
-            let found = check_at(&at, &key.public, current).unwrap();
+            let found = check_at(&at, &public, current).unwrap();
             assert_eq!(found.is_some(), newer, "{current}");
         }
-        let update = check_at(&at, &key.public, "0.1.0").unwrap().unwrap();
+        let update = check_at(&at, &public, "0.1.0").unwrap().unwrap();
         assert_eq!(update.version, "0.2.0");
-        let dir = std::env::temp_dir().join(format!("hearth-update-{}", hex(&key.public[..8])));
+        let dir = std::env::temp_dir().join(format!("hearth-update-{}", hex(&public[..8])));
         std::fs::create_dir_all(&dir).unwrap();
         let path = update.download_from(&at, &dir).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"the app");
@@ -279,10 +288,10 @@ mod tests {
 
     #[test]
     fn only_what_the_key_signed_is_accepted() {
-        let key = Identity::generate();
-        let refused = |files| check_at(&site(files), &key.public, "0.1.0").unwrap_err();
+        let (key, public) = new_key();
+        let refused = |files| check_at(&site(files), &public, "0.1.0").unwrap_err();
         assert!(
-            refused(release(&Identity::generate()))
+            refused(release(&new_key().0))
                 .to_string()
                 .contains("not signed")
         );
@@ -304,11 +313,11 @@ mod tests {
 
     #[test]
     fn a_damaged_file_is_not_kept() {
-        let key = Identity::generate();
+        let (key, public) = new_key();
         let mut files = release(&key);
         files.insert(format!("hearth-0.2.0{SUFFIX}"), b"another app".to_vec());
         let at = site(files);
-        let update = check_at(&at, &key.public, "0.1.0").unwrap().unwrap();
+        let update = check_at(&at, &public, "0.1.0").unwrap().unwrap();
         let dir = std::env::temp_dir();
         let error = update.download_from(&at, &dir).unwrap_err();
         assert!(error.to_string().contains("damaged"));
@@ -370,7 +379,7 @@ mod tests {
             88, 225, 195, 195, 222, 211, 118, 29, 109, 186, 38, 160, 33, 37, 55, 29, 203, 208, 200,
             31, 147, 42, 11, 15,
         ];
-        hearth_crypto::identity::verify(&key, b"abc\n", &signature).unwrap();
+        hearth_crypto::identity::verify_ed25519(&key, b"abc\n", &signature).unwrap();
         for wrong in [
             "",
             "=",

@@ -8,6 +8,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Security: Hearth now resists quantum computers throughout, not only for what
+  was recorded. Identities sign with Ed25519 and ML-DSA-44 together, envelopes
+  hide who writes with ML-KEM too, and a conversation whose keys leaked heals
+  with ML-KEM exchanges. Whoever steals someone's identity key can no longer
+  write to them in the name of others, nor learn who had written to them. The
+  proof of who writes in a group now takes 16 bytes per member instead of a
+  signature. A new contact costs about 10 kB more, once, and clients no longer
+  send their keys and device lists again each time they connect. The next
+  messages to a person take 14 to 20 times less computing than before. Protocol
+  version 10; earlier profiles and relay state are not read, so everyone gets a
+  new ID.
+- Calls: a queue that soon goes away, as after a message to a new contact, no
+  longer keeps the camera off for the first 20 s of a call.
 - Relay: it keeps queues, prekeys and device lists in an embedded store on
   disk instead of in memory. With a million messages waiting, it takes 340 MiB
   of memory instead of 3.9 GiB, and no longer writes them all again every

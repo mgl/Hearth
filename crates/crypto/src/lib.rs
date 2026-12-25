@@ -7,10 +7,17 @@
 //! identical outputs (see `backend`). ML-KEM-768 is RustCrypto's on both
 //! (see `prims::KemSecret`).
 //!
-//! * 1:1 sessions: PQXDH (X3DH with signed + one-time prekeys, plus ML-KEM-768
-//!   in the signed prekey) followed by the Double Ratchet.
-//! * Groups: Sender Keys (symmetric hash ratchet per member, signed by Ed25519),
-//!   distributed over the pairwise Double Ratchet sessions.
+//! No secret and no proof of who speaks rests on elliptic curves alone, which
+//! a quantum computer would break: each such exchange or signature is also
+//! made with ML-KEM or ML-DSA, and holds as long as one of the two does.
+//!
+//! * Identities (`identity`): Ed25519 and ML-DSA-44 signatures together. An ID
+//!   is the hash of both keys.
+//! * 1:1 sessions: PQXDH (signed and one-time prekeys, with ML-KEM-768 in the
+//!   signed one; `x3dh`) followed by the Double Ratchet, which takes a new
+//!   ML-KEM secret every few turns (`ratchet`).
+//! * Groups: Sender Keys (symmetric hash ratchet per member, with a MAC for
+//!   each reader), distributed over the pairwise Double Ratchet sessions.
 //! * Everything the relay carries is sealed again (`seal`), hiding the sender
 //!   and the session and group headers from the relay.
 //! * Several devices: each has its own keys, and the identity signs the list of

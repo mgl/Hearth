@@ -7,11 +7,12 @@ use hearth_crypto::devices::{SignedDevices, open_record};
 use hearth_crypto::file::FileCipher;
 use hearth_crypto::link::{LinkCode, Way};
 use hearth_crypto::media::{MediaKey, MediaReceiver, ProofKey};
-use hearth_crypto::prims::random;
-use hearth_crypto::seal::{GroupSeal, open_direct};
+use hearth_crypto::prims::{XKeyPair, random};
+use hearth_crypto::ratchet::{Ratchet, RatchetMessage};
+use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupKeyStore, GroupMessage, SenderKeyDistribution};
-use hearth_crypto::session::{DirectMessage, SessionStore};
-use hearth_crypto::x3dh::{PrekeyStore, initiate};
+use hearth_crypto::session::SessionStore;
+use hearth_crypto::x3dh::{PrekeyHeader, PrekeyStore, initiate, respond};
 use hearth_proto::{PrekeyBundle, decode};
 use libfuzzer_sys::fuzz_target;
 use std::sync::LazyLock;
@@ -22,18 +23,21 @@ static ME: LazyLock<(Identity, PrekeyStore, [u8; 32])> =
 
 fuzz_target!(|data: &[u8]| {
     let (me, prekeys, key) = &*ME;
-    assert!(open_direct(me, data).is_err(), "nobody sealed this");
-    assert!(GroupSeal::new(key).open(data).is_err());
+    let opened = SessionStore::default().open(me, &mut prekeys.clone(), data);
+    assert!(opened.is_err(), "nobody sealed this");
+    assert!(SharedSeal::group(key).open(data).is_err());
     assert!(
         FileCipher::new(key, data.len() as u64)
             .open(0, data)
             .is_err()
     );
 
-    if let Ok(m) = decode::<DirectMessage>(data) {
-        let from = m.prekey.as_ref().map_or(me.public, |h| h.identity);
-        let opened = SessionStore::default().decrypt(me, &mut prekeys.clone(), &from, &m);
-        assert!(opened.is_err());
+    if let Ok(header) = decode::<PrekeyHeader>(data) {
+        assert!(respond(me, prekeys, &header).is_err(), "nor this handshake");
+    }
+    if let Ok(m) = decode::<RatchetMessage>(data) {
+        let mut ratchet = Ratchet::init_responder(*key, XKeyPair::generate(), vec![4; 64]);
+        assert!(ratchet.decrypt(&m).is_err());
     }
     if let Ok(list) = decode::<SignedDevices>(data) {
         assert!(list.verify(&me.public).is_err(), "nor these devices");
@@ -47,7 +51,7 @@ fuzz_target!(|data: &[u8]| {
         assert!(initiate(me, &bundle).is_err(), "a forged signature");
     }
 
-    // a peer chooses its own sender key, down to an invalid signing key
+    // a peer chooses its own sender key, and what it says of its messages
     const KEY: usize = 88;
     if let Some((key, rest)) = data.split_at_checked(KEY)
         && let Ok(key) = decode::<SenderKeyDistribution>(key)

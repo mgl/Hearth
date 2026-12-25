@@ -581,7 +581,7 @@ mod tests {
         let messages = [2, 1, 3].map(message).to_vec();
         assert_eq!(mailbox(there, who).await, (messages, true, 0));
         let newest = at(there, who, move |s| s.bundle(&who)).await.unwrap();
-        assert_eq!(newest.identity_x, [1; 32]);
+        assert_eq!(newest.key.ed, [1; 32]);
         assert_eq!(mailbox(here, who).await.0.len(), 3, "it stays here too");
         assert_eq!(lacks(Some(7), &[1, 2, 3]).await, (false, vec![]));
     }

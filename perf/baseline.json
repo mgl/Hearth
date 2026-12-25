@@ -142,20 +142,28 @@
    "max": 76000
   },
   "micro/direct_seal/instructions": {
-   "ref": 1005478,
-   "max": 1600000
+   "ref": 73788,
+   "max": 120000
   },
   "micro/direct_open/instructions": {
-   "ref": 1390218,
-   "max": 2100000
+   "ref": 70320,
+   "max": 110000
+  },
+  "micro/session_start/instructions": {
+   "ref": 4619350,
+   "max": 7000000
+  },
+  "micro/session_accept/instructions": {
+   "ref": 3899087,
+   "max": 5900000
   },
   "micro/group_encrypt/instructions": {
-   "ref": 267093,
-   "max": 410000
+   "ref": 87856,
+   "max": 140000
   },
   "micro/group_decrypt/instructions": {
-   "ref": 536879,
-   "max": 810000
+   "ref": 77280,
+   "max": 120000
   },
   "micro/group_seal/instructions": {
    "ref": 16623,

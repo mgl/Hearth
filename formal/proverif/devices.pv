@@ -1,36 +1,41 @@
 (* One identity on several devices: the signed list, and adding a device
    with a code.
 
-   Code: crates/crypto/src/devices.rs (Root::sign, Device::joining,
-   Device::belongs_to, SignedDevices::verify), crates/crypto/src/link.rs
-   (LinkCode: address, seal, open), crates/client/src/engine/linking.rs
-   (Ask::Hello, Answer::Root, Ask::Join, Answer::Profile).
+   Code: crates/crypto/src/identity.rs (Identity::owned, id_of, device_id),
+   crates/crypto/src/devices.rs (Root::sign, Device, SignedDevices::verify),
+   crates/crypto/src/link.rs (LinkCode: address, seal, open),
+   crates/client/src/engine/devices.rs (speaker), crates/client/src/engine/
+   linking.rs (Ask::Hello, Answer::Root, Ask::Join, Answer::Profile).
 
    Alice's main device holds her root key, whose public half is her ID,
-   and signs the list of her devices. Each device signs that it belongs to
-   that root. To add a device, the main device shows a code; Alice types it
-   on the new one (a private channel: her eyes). From the code come the
-   keys that seal what the two devices say through the relay:
+   and signs the list of the keys of her devices. The ID of a device is a
+   hash of its keys and of the root it belongs to, and every signature it
+   makes covers it (signature.pv). To add a device, the main device shows a
+   code; Alice types it on the new one (a private channel: her eyes). From
+   the code come the keys that seal what the two devices say through the
+   relay:
      new:  Hello(device key)            main: Root(ID)
-     new:  Join(device, its signature)  main: signs the new list,
+     new:  Join(device key)             main: signs the new list,
                                               Profile(copy of the profile)
    Mallory has a root of her own and devices of her own, and plays the
-   relay. Bob checks lists against the ID that Alice gave him.
+   relay. Bob checks lists against the ID that Alice gave him, then takes
+   what a device signs as said by the root that lists it.
 
    Properties:
      1. Bob takes a device as Alice's only if her root signed a list with
         it;
-     2. ... and only if that device agreed to belong to her: Mallory cannot
-        list Alice's device under her own ID (and pass for its author);
+     2. Bob takes what Alice's new device signs as said by someone only if
+        it speaks for them: Mallory cannot list Alice's device under her own
+        ID, and pass for its author;
      3. Alice's main device adds only the device on which the code was
         typed;
      4. the new device takes the ID and the profile only from the device
         that showed the code; the profile stays secret.
 
    Variant code-leaks: Mallory sees the code (expected: 3 and 4 fail; the
-   code is the secret of the exchange). Mutants: m-no-member-sig (Bob does
-   not check that each device agreed), m-no-root-sig (nor that the root
-   signed the list).
+   code is the secret of the exchange). Mutants: m-no-owner (the ID of a
+   device does not say to whom it belongs), m-no-root-sig (Bob does not
+   check that the root signed the list).
 
    The main device also refuses a Join from another device than the one
    that said Hello: without the code, nobody else can send one, so the
@@ -39,10 +44,13 @@
 free rA: sigkey [private].       (* Alice's root key *)
 free dA1, dA2: sigkey [private]. (* her main device, and the new one *)
 free eyes: channel [private].    (* the code, read on one screen and typed on the other *)
-const ctx_list, ctx_member, v1, v2, info_ask, info_answer, hello, join, root, profile, none: bitstring.
+const ctx_list, ctx_id, ctx_owner, ctx_say, v1, v2, info_ask, info_answer,
+      hello, join, root, profile, none: bitstring.
 
 event RootSigned(verkey, verkey).
 event Accepted(verkey, verkey).
+event Says(verkey, verkey, bitstring).
+event Heard(verkey, verkey, bitstring).
 event Joins(verkey, verkey).
 event Adds(verkey, verkey).
 event Answers(verkey, verkey, bitstring).
@@ -50,13 +58,20 @@ event Takes(verkey, verkey, bitstring).
 
 query r: verkey, d: verkey, p: bitstring, x: bitstring;
   event(Accepted(vk(rA), d)) ==> event(RootSigned(vk(rA), d));
-  event(Accepted(r, vk(dA2))) ==> event(Joins(r, vk(dA2)));
+  event(Heard(r, vk(dA2), x)) ==> event(Says(r, vk(dA2), x));
   event(Adds(vk(rA), d)) ==> event(Joins(vk(rA), d));
   event(Takes(vk(dA2), r, p)) ==> event(Answers(vk(dA2), r, p));
   attacker(p) && event(Answers(d, r, p));
-  event(Takes(vk(dA2), r, p)).
+  event(Takes(vk(dA2), r, p));
+  event(Heard(r, vk(dA2), x)).
 
-letfun member(dk: sigkey, r: verkey) = sign(dk, (ctx_member, r)).
+(* device_id. Its owner travels as a hash of the root and the keys, so that
+   the public key does not show the root to the relay. *)
+letfun owner(r: verkey, d: verkey) = hash((ctx_owner, r, d)).
+letfun id_owned(d: verkey, o: bitstring) = hash((ctx_id, d, o)).  (*-m-no-owner*)
+(*+m-no-owner
+letfun id_owned(d: verkey, o: bitstring) = hash((ctx_id, d)).
+*)
 letfun list1(rk: sigkey, v: bitstring, d1: verkey) = sign(rk, (ctx_list, vk(rk), v, d1)).
 letfun list2(rk: sigkey, v: bitstring, d1: verkey, d2: verkey) = sign(rk, (ctx_list, vk(rk), v, d1, d2)).
 
@@ -69,7 +84,7 @@ let Main =
   new code: bitstring; new copy: bitstring;
   (* the list before *)
   event RootSigned(vk(rA), vk(dA1));
-  out(c, (vk(rA), v1, vk(dA1), member(dA1, vk(rA)), list1(rA, v1, vk(dA1))));
+  out(c, (vk(rA), v1, vk(dA1), list1(rA, v1, vk(dA1))));
   out(eyes, code);
   (*+code-leaks
   out(c, code);
@@ -78,13 +93,12 @@ let Main =
   let (=hello, d: verkey) = open(ask_key(code), none, sealed1) in
   out(c, aead(answer_key(code), none, (root, vk(rA))));
   in(c, sealed2: bitstring);
-  let (=join, d2: verkey, sig: bitstring) = open(ask_key(code), none, sealed2) in
+  let (=join, d2: verkey) = open(ask_key(code), none, sealed2) in
   if d2 = d then
-  if checksig(d2, (ctx_member, vk(rA)), sig) = true then
   event Adds(vk(rA), d2);
   event RootSigned(vk(rA), vk(dA1));
   event RootSigned(vk(rA), d2);
-  out(c, (vk(rA), v2, vk(dA1), member(dA1, vk(rA)), d2, sig, list2(rA, v2, vk(dA1), d2)));
+  out(c, (vk(rA), v2, vk(dA1), d2, list2(rA, v2, vk(dA1), d2)));
   event Answers(d, vk(rA), copy);
   out(c, aead(answer_key(code), none, (profile, copy))).
 
@@ -94,22 +108,33 @@ let New =
   in(c, sealed1: bitstring);
   let (=root, r: verkey) = open(answer_key(code), none, sealed1) in
   event Joins(r, vk(dA2));
-  out(c, aead(ask_key(code), none, (join, vk(dA2), member(dA2, r))));
+  out(c, aead(ask_key(code), none, (join, vk(dA2))));
   in(c, sealed2: bitstring);
   let (=profile, p: bitstring) = open(answer_key(code), none, sealed2) in
-  event Takes(vk(dA2), r, p).
+  event Takes(vk(dA2), r, p);
+  (* from now on it speaks for r *)
+  let o = owner(r, vk(dA2)) in
+  ! in(c, m: bitstring);
+    event Says(r, vk(dA2), m);
+    out(c, (vk(dA2), o, sign(dA2, (ctx_say, id_owned(vk(dA2), o), m)))).
+
+(* d signs m, and is on a list of r *)
+let Hears(r: verkey, d: verkey) =
+  in(c, (o: bitstring, m: bitstring, sig: bitstring));
+  if id_owned(d, o) = id_owned(d, owner(r, d)) then
+  if checksig(d, (ctx_say, id_owned(d, o), m), sig) = true then
+  event Heard(r, d, m).
 
 (* Bob, given an ID, checks a list of one or two devices *)
 let Bob =
-  ! in(c, (r: verkey, v: bitstring, d1: verkey, s1: bitstring, sig: bitstring));
+  ! in(c, (r: verkey, v: bitstring, d1: verkey, sig: bitstring));
     if checksig(r, (ctx_list, r, v, d1), sig) = true then  (*-m-no-root-sig*)
-    if checksig(d1, (ctx_member, r), s1) = true then  (*-m-no-member-sig*)
-    event Accepted(r, d1)
-  | ! in(c, (r: verkey, v: bitstring, d1: verkey, s1: bitstring, d2: verkey, s2: bitstring, sig: bitstring));
+    event Accepted(r, d1);
+    Hears(r, d1)
+  | ! in(c, (r: verkey, v: bitstring, d1: verkey, d2: verkey, sig: bitstring));
     if checksig(r, (ctx_list, r, v, d1, d2), sig) = true then  (*-m-no-root-sig*)
-    if checksig(d1, (ctx_member, r), s1) = true then  (*-m-no-member-sig*)
-    if checksig(d2, (ctx_member, r), s2) = true then  (*-m-no-member-sig*)
-    event Accepted(r, d1); event Accepted(r, d2).
+    event Accepted(r, d1); event Accepted(r, d2);
+    Hears(r, d2).
 
 process
   out(c, (vk(rA), vk(dA1), vk(dA2)));

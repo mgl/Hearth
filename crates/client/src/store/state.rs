@@ -13,7 +13,7 @@ use crate::wallet::Stock;
 use anyhow::Result;
 use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
 use hearth_crypto::identity::{Identity, IdentitySecret};
-use hearth_crypto::seal::GroupSeal;
+use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey};
 use hearth_crypto::session::SessionStore;
 use hearth_crypto::x3dh::PrekeyStore;
@@ -62,6 +62,9 @@ pub struct OutboxItem {
     pub msg: Option<(ConvId, MsgId)>,
     pub created: u64,
     pub ephemeral: bool,
+    /// The handshake in it, of a session with its one recipient, if the relay
+    /// keeps the message until they get it.
+    pub handshake: Option<[u8; 32]>,
     /// Handed to the present connection, which delivers it unless the relay
     /// refuses.
     #[serde(skip)]
@@ -182,14 +185,14 @@ pub struct ProfileCopy {
 const COPY_MAX: usize = 16 << 20;
 
 impl State {
-    /// A new person, whose only device has the keys `identity`.
-    pub fn new(identity: IdentitySecret, now: u64) -> Self {
+    /// A new person, with one device.
+    pub fn new(now: u64) -> Self {
         let root = Root::generate();
-        let device = Identity::from_secret(&identity).expect("our own keys");
-        let device = Device::joining(&device, &root.public());
-        let own_devices = root.sign(1, vec![device]).expect("one device");
+        let device = Identity::generate().owned(&root.public());
+        let own_devices = root.sign(1, vec![Device::of(&device)]);
+        let own_devices = own_devices.expect("one device");
         Self {
-            identity,
+            identity: device.to_secret(),
             me: root.public(),
             root: Some(root),
             own_devices,
@@ -287,7 +290,9 @@ impl State {
             .history
             .into_iter()
             .map(|(c, h)| (c, VecDeque::from(h).into()));
+        let device = Identity::from_secret(&self.identity).expect("our own keys");
         *self = Self {
+            identity: device.owned(&c.me).to_secret(),
             me: c.me,
             root: None,
             own_devices: c.own_devices,
@@ -371,7 +376,7 @@ impl State {
         self.groups.iter().find_map(|(g, gr)| {
             let seal = gr
                 .secrets()
-                .map(GroupSeal::new)
+                .map(SharedSeal::group)
                 .find(|seal| seal.matches(payload))?;
             let inner = seal.open(payload).ok()?;
             postcard::from_bytes::<GroupMessage>(&inner)

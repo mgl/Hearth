@@ -2,6 +2,7 @@
 
 use crate::Shared;
 use anyhow::{Result, anyhow, bail};
+use hearth_crypto::CryptoError;
 use hearth_crypto::identity::verify;
 use hearth_proto::frame::{read_frame, write_frame};
 use hearth_proto::*;
@@ -10,13 +11,6 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 
 /// How long a client turned away has to read why.
 const REFUSAL_TIMEOUT: Duration = Duration::from_secs(2);
-
-fn verify_hello(binding: Option<[u8; 32]>, identity: &IdentityKey, sig: &[u8; 64]) -> bool {
-    let Some(binding) = binding else {
-        return false;
-    };
-    verify(identity, &[AUTH_SIGN_CONTEXT, &binding].concat(), sig).is_ok()
-}
 
 /// Authenticate the connection: TLS-exporter-bound signature for native clients,
 /// nonce challenge bound to the relay's certificate or name for browsers.
@@ -39,43 +33,38 @@ pub(super) async fn authenticate<W: AsyncWrite + Unpin, R: AsyncRead + Unpin>(
         nonce = Some(n);
         first = read_frame(recv, scratch).await?;
     }
-    let (version, identity, ok) = match (first, web, nonce) {
-        (Some(ClientMsg::Anonymous { version }), _, None) => (version, None, true),
-        (
-            Some(ClientMsg::Hello {
-                version,
-                identity,
-                sig,
-            }),
-            false,
-            _,
-        ) => (
-            version,
-            Some(identity),
-            verify_hello(binding, &identity, &sig),
-        ),
+    let (version, identity) = match (first, web, nonce) {
+        (Some(ClientMsg::Anonymous { version }), _, None) => (version, Ok(None)),
+        (Some(ClientMsg::Hello { version, key, sig }), false, _) => {
+            let binding = binding.ok_or_else(|| anyhow!("no channel binding"))?;
+            let message = [AUTH_SIGN_CONTEXT, &binding].concat();
+            (version, verify(&key, &message, &sig).map(Some))
+        }
         (
             Some(ClientMsg::WebHello {
                 version,
-                identity,
+                key,
                 binding,
                 sig,
             }),
             true,
             Some(n),
         ) => {
-            let ok = shared.certs.binding_ok(&binding)
-                && verify(&identity, &web_auth_message(&n, &binding), &sig).is_ok();
-            (version, Some(identity), ok)
+            let message = web_auth_message(&n, &binding);
+            let identity = match shared.certs.binding_ok(&binding) {
+                true => verify(&key, &message, &sig).map(Some),
+                false => Err(CryptoError::BadSignature),
+            };
+            (version, identity)
         }
         _ => bail!("expected hello"),
     };
     let code = if version != PROTOCOL_VERSION {
         ErrorCode::VersionMismatch
-    } else if !ok {
-        ErrorCode::AuthFailed
-    } else {
+    } else if let Ok(identity) = identity {
         return Ok(identity);
+    } else {
+        ErrorCode::AuthFailed
     };
     write_frame(send, &ServerMsg::Error { req: 0, code }).await?;
     // closing now would drop it: the client does, once it has read it
