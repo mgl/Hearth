@@ -117,7 +117,9 @@ crates/
   client/      client core: actor, resilient networking, encrypted storage, calls, audio I/O
   client-web/  client core in a browser Web Worker
   app/         GPUI interface: desktop app and browser build
+  mobile/      the client core as Kotlin sees it, for the Android app
   web-server/  hearth-web: precompresses and serves the browser build
+android/       the Android app (prototype): Kotlin and Compose
 web/           browser page, client worker, voice worker and AudioWorklet
 deploy/        Helm chart, Docker Compose stack, Grafana dashboard, alert rules
 ```

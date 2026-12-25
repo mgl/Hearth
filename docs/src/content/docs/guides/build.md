@@ -57,6 +57,31 @@ scripts/build-web.sh --dev    # faster build, larger and slower module
 The output goes to `web/`. See [Browser client](../../reference/web/) to
 host it.
 
+## Android app
+
+The app is a prototype: it becomes a device of an identity that is already on
+a computer, and reads and writes messages while it is open. It has no
+notifications and no calls yet.
+
+It needs a JDK 21 and the [Android command line
+tools](https://developer.android.com/studio#command-line-tools-only), with
+`ANDROID_HOME` set to their folder:
+
+```bash
+sdkmanager "ndk;29.0.14206865"    # Gradle installs the rest
+cd android
+./gradlew testDebugUnitTest       # on a virtual phone, with a real relay
+./gradlew assembleRelease         # app/build/outputs/apk/release/
+```
+
+The APK is for 64-bit Arm phones; `-Phearth.abis=x86_64` makes one for an
+emulator. It is signed with the debug key of your machine, so an APK built on
+another machine does not install over it.
+
+To try it without a second computer, `cargo run -p hearth-mobile --example
+desk` starts a relay and a computer with a contact who answers, and prints the
+link of the code to scan.
+
 ## Check your change
 
 Before you open a pull request:

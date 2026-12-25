@@ -24,6 +24,8 @@ tracing.workspace = true
 async-channel.workspace = true
 # the pictures of videos, as GPUI takes them
 image = { version = "0.25", default-features = false }
+# the code a phone scans to be one of our devices
+qrcode = { version = "0.15", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 hearth-client = { path = "../client" }

@@ -3,7 +3,7 @@
 mod links;
 
 use links::hex;
-pub use links::{GroupInvite, Invite, Link};
+pub use links::{DeviceLink, GroupInvite, Invite, Link};
 
 use crate::group::Person;
 use hearth_crypto::sender_key::GroupId;

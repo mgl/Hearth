@@ -23,6 +23,8 @@ mod store;
 mod transfer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod update;
+// phones build without video: what sends it has no use there yet
+#[cfg_attr(not(any(native_video, target_arch = "wasm32")), allow(dead_code))]
 mod video;
 mod wallet;
 #[cfg(target_arch = "wasm32")]

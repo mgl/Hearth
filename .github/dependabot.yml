@@ -19,6 +19,17 @@ updates:
       cargo:
         update-types: [minor, patch]
 
+  # the Android app
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      gradle:
+        update-types: [minor, patch]
+
   # actions are pinned by commit SHA; Dependabot updates the SHA and the
   # version comment, in the workflows and in the composite setup action
   - package-ecosystem: github-actions

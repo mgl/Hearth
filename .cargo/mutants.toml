@@ -52,6 +52,8 @@ exclude_globs = [
     # video in the browser, and the build without video
     "crates/client/src/video/web.rs",
     "crates/client/src/video/disabled.rs",
+    # writes the Kotlin bindings, for the build of the Android app
+    "crates/mobile/src/bindgen.rs",
     # the relay's entry point: arguments, logging, signals (what it
     # computes lives in the library: config, Otel::init)
     "crates/server/src/main.rs",

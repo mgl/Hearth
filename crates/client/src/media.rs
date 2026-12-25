@@ -130,6 +130,7 @@ impl MediaShared {
     }
 
     /// Frames the mixer rebuilt so far: (FEC, DRED, concealed).
+    #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
     pub fn set_recovered(&self, fec: u64, dred: u64, concealed: u64) {
         self.frames_fec.store(fec, Ordering::Relaxed);
         self.frames_dred.store(dred, Ordering::Relaxed);

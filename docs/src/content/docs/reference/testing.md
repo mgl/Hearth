@@ -21,6 +21,7 @@ Valgrind and Miri on changes to the crates
 | Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
 | Memory | Invalid accesses, uninitialised reads, leaks across C (Valgrind); undefined behaviour (Miri) | `memory.yml` |
 | Fuzzing | Everything that reads bytes from the network or from a peer | `scripts/fuzz.sh` |
+| Android | The app on a virtual phone joins a computer by its code and writes, through a real relay; the same without the interface | `android/app/src/test`, `crates/mobile/tests/phone.rs` |
 | Regression | Wire format goldens, cryptographic known answers | `crates/proto/tests/`, `crates/crypto/tests/` |
 | Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates, compared with `main` |
 | Coverage | Lines, functions and regions per crate | `perf/coverage.json` floors |

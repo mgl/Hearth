@@ -102,6 +102,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- An Android app, as a prototype to build from source: scan the QR code that
+  **Devices…**, **Add a device** now shows on the computer, then read and
+  write messages while the app is open. No notifications and no calls yet.
 - Several relays that make one service (`[cluster]`, or `relay.replicas` in
   the Helm chart), for more people than one takes, and to go on when one
   stops: queues, prekeys and files are each on two of them, and calls cross

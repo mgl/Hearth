@@ -302,6 +302,9 @@ calls, and show what you send, read or change on the others.
    Before you add anyone, choose **Link to my other device** and type the code.
 3. On the first device, check that the new one is yours and choose **Add it**.
 
+On an Android phone, start the app and scan the QR code shown beside the code:
+it holds the relay too.
+
 The new device then gets your contacts, groups and messages. A file opens on it
 as long as the relay keeps it.
 

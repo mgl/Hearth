@@ -37,6 +37,7 @@ messages or call audio, and it learns only the routing metadata listed in
 | `hearth-client` | Client core: the engine actor, networking, encrypted storage, calls, audio I/O and video. Everything except the UI. |
 | `hearth-client-web` | The client core built as a wasm module for a Web Worker. |
 | `hearth-app` | The GPUI interface, for the desktop app and the browser build. |
+| `hearth-mobile` | The client core as the Android app sees it: what the screens show, kept up to date from the core's events, with Kotlin bindings made by UniFFI. |
 | `hearth-web` | Precompresses and serves the browser build. |
 
 ## Protocol

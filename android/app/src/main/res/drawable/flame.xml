@@ -1,0 +1,30 @@
+<!-- crates/app/icons/hearth.svg, without its background -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group android:pivotX="512" android:pivotY="508" android:scaleX="0.72" android:scaleY="0.72">
+        <path android:pathData="M512 176 C 560 286, 700 352, 700 548 C 700 676, 616 772, 512 772 C 408 772, 324 676, 324 548 C 324 452, 380 404, 412 336 C 428 404, 452 436, 484 452 C 470 352, 480 260, 512 176 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="772" android:endX="0" android:endY="176">
+                    <item android:offset="0" android:color="#e8471c" />
+                    <item android:offset="0.55" android:color="#f7801f" />
+                    <item android:offset="1" android:color="#fbb040" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:pathData="M512 452 C 540 520, 604 552, 604 628 C 604 690, 562 732, 512 732 C 462 732, 420 690, 420 628 C 420 584, 446 556, 462 526 C 474 560, 488 574, 504 580 C 498 536, 500 492, 512 452 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="732" android:endX="0" android:endY="452">
+                    <item android:offset="0" android:color="#fbbf24" />
+                    <item android:offset="1" android:color="#fef3c7" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:fillColor="#57534e"
+            android:pathData="M320 800H704a20 20 0 0 1 0 40H320a20 20 0 0 1 0 -40Z" />
+    </group>
+</vector>
