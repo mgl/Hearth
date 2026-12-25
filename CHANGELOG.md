@@ -8,6 +8,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Security: everyone who can hear you in a call is shown in it. Before, a
+  group member with a modified app could listen without being shown, by keeping
+  their own key back. A member who is not in the call can no longer appear in
+  it, and the previous key of a participant is erased 10 s after the new one.
+  After a lost connection in a group call, the others hear you again at once.
 - Relay: it keeps queues, prekeys and device lists in an embedded store on
   disk instead of in memory. With a million messages waiting, it takes 340 MiB
   of memory instead of 3.9 GiB, and no longer writes them all again every
