@@ -13,8 +13,8 @@ it is the one service your group depends on: run it somewhere that stays up.
 | | |
 |---|---|
 | **Network** | One public port, 7443 by default, open for **UDP** (QUIC and WebTransport) and **TCP** (TLS fallback for networks that block UDP). |
-| **Storage** | A persistent folder for the relay's TLS identity, the offline queues and the encrypted files. Files take at most `files.storage` (10 GiB by default). |
-| **CPU and memory** | Little: the relay forwards voice without decoding it, and messages without opening them. |
+| **Storage** | A persistent folder for the relay's TLS identity, the offline queues and the encrypted files. Files take at most `files.storage` (10 GiB by default), messages that wait `messages.storage` (4 GiB). |
+| **CPU and memory** | Little: the relay forwards voice without decoding it, and messages without opening them. [Size a relay](../scale/) has numbers for thousands of people. |
 
 :::caution[Keep the data folder]
 Apps pin the relay's certificate the first time they connect. If the data
@@ -93,6 +93,7 @@ hearth-server --config relay.toml
 | `data` | `hearth-server-data` | folder of the TLS identity, queues and files; empty: in memory only |
 | `connections.max` | 50 000 | open connections, all clients together |
 | `connections.per_ip` | 32 | open connections from one address |
+| `messages.storage` | `4 GiB` | space for the messages that wait for people who are away, all together; beyond it, they are refused |
 | `files.max_size` | `100 MiB` | largest file (at most 100 MiB) |
 | `files.storage` | `10 GiB` | space for all files |
 | `files.keep` | `30 days` | how long a file waits for its recipients |
@@ -160,8 +161,8 @@ openssl rand -hex 32 > /etc/hearth/cluster-secret # once, then copy it
   them one after the other, 20 seconds apart. Each brings what it holds to
   where it now belongs. The data folder of one you remove may hold messages
   and files: restart the others first, and stop it last.
-- `connections.max`, `connections.per_ip` and `files.storage` are for each
-  relay. `files.daily_upload` is for all of them together.
+- `connections.max`, `connections.per_ip`, `messages.storage` and
+  `files.storage` are for each relay. `files.daily_upload` is for all of them together.
 
 On Kubernetes, `--set relay.replicas=3` does all of this.
 
@@ -208,7 +209,7 @@ Serving the browser client itself is covered in
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` and the relay exports metrics and traces
 over OTLP: connections by transport, handshakes and rejections, messages
-delivered and queued, call rooms, media forwarded and dropped, and file
+delivered and queued, the space they take, call rooms, media forwarded and dropped, and file
 storage. Metrics only carry totals: no identity, address or message size of a
 single user. The Grafana dashboard and the alert rules are in
 [deploy/](https://github.com/mgl/hearth/blob/main/deploy/README.md#observability).

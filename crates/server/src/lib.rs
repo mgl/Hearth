@@ -13,7 +13,7 @@ mod cluster;
 pub mod config;
 mod conn;
 mod cut;
-mod journal;
+mod kv;
 mod limits;
 mod rooms;
 mod sessions;
@@ -33,7 +33,6 @@ use anyhow::{Context, Result};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
@@ -42,21 +41,18 @@ pub use config::Config;
 pub use tls::{cert_fingerprint, hex};
 
 pub(crate) struct Shared {
-    pub store: Mutex<store::Store>,
-    /// With a data folder: what `store` queued since it was last saved.
-    pub journal: Option<journal::Journal>,
+    pub store: store::Store,
     /// The clients signed in here.
     pub sessions: sessions::Sessions,
-    /// Where the identities this relay owns are signed in. Locked after
-    /// `store`.
+    /// Where the identities this relay owns are signed in. Only changed for
+    /// an identity by the thread of `store` that has it.
     pub attached: Mutex<HashMap<hearth_proto::IdentityKey, cluster::owner::Attached>>,
     pub cluster: cluster::Cluster,
     pub rooms: rooms::Rooms,
     pub per_ip: Mutex<HashMap<std::net::IpAddr, usize>>,
     pub next_conn_id: AtomicU64,
-    /// As last read; `data` is the folder in use.
+    /// As last read.
     pub config: RwLock<Config>,
-    pub data: Option<PathBuf>,
     pub certs: Arc<tls::Certs>,
     pub blobs: blobs::Blobs,
     pub tokens: tokens::Tokens,
@@ -91,12 +87,14 @@ impl ServerHandle {
     /// Messages waiting in the relay's queues for their recipients to
     /// acknowledge them.
     pub fn queued_messages(&self) -> usize {
-        self.shared.store.lock().queued_total()
+        self.shared.store.queued().0 as usize
     }
 
     /// Messages waiting in one recipient's queue.
-    pub fn queued_for(&self, to: &hearth_proto::IdentityKey) -> usize {
-        self.shared.store.lock().queued_for(to)
+    pub async fn queued_for(&self, to: &hearth_proto::IdentityKey) -> usize {
+        let who = *to;
+        let queued = move |s: &mut store::Share| Ok(s.queued_for(&who));
+        self.shared.store.with(to, queued).await.unwrap_or(0)
     }
 
     /// Complete files stored here, and their bytes.
@@ -112,7 +110,7 @@ impl ServerHandle {
 
     /// Device lists kept.
     pub fn records(&self) -> usize {
-        self.shared.store.lock().records()
+        self.shared.store.record_count() as usize
     }
 
     /// SHA-256 hashes of the browser certificates to pin (current, next).
@@ -134,6 +132,7 @@ impl ServerHandle {
             tracing::warn!("`listen`, `data` and [cluster] only change when the relay restarts");
         }
         *self.shared.blobs.limits.write() = new.files.clone();
+        self.shared.store.set_room(new.messages.storage);
         *config = new.clone();
         Ok(true)
     }
@@ -168,16 +167,8 @@ impl ServerHandle {
         {
             tracing::warn!("connections still open 5 s after shutdown");
         }
-        // a snapshot still being written would replace the last one
         let _ = maintenance.await;
-        if let Some(dir) = &shared.data {
-            let store = tasks::snapshot(&shared.store, shared.journal.as_ref());
-            match (store::save_last(dir, store).await, &shared.journal) {
-                (Ok(()), Some(j)) => j.saved().await,
-                (Ok(()), None) => {}
-                (Err(e), _) => tracing::error!("final snapshot failed: {e:#}"),
-            }
-        }
+        shared.store.close().await;
         // time for the clients to hear of it
         let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.wait_idle()).await;
         drop(endpoint);
@@ -216,22 +207,14 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     .context("endpoint")?;
     let addr = endpoint.local_addr()?;
 
-    let mut initial = match &config.data {
-        Some(dir) => store::load(dir).await?,
-        None => store::Store::default(),
-    };
-
-    let journal = match &config.data {
-        Some(dir) => Some(journal::Journal::open(dir, &mut initial)?),
-        None => None,
-    };
+    let store = store::Store::open(config.data.as_deref())?;
+    store.set_room(config.messages.storage);
     let blobs = match &config.data {
         Some(dir) => blobs::Blobs::open(dir, config.files.clone()).context("blob storage")?,
         None => blobs::Blobs::memory(config.files.clone()),
     };
     let shared = Arc::new(Shared {
-        store: Mutex::new(initial),
-        journal,
+        store,
         sessions: Default::default(),
         attached: Default::default(),
         cluster,
@@ -239,7 +222,6 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         per_ip: Mutex::new(HashMap::new()),
         next_conn_id: AtomicU64::new(1),
         config: RwLock::new(config.clone()),
-        data: config.data.clone(),
         certs,
         blobs,
         tokens: tokens::Tokens::new(hearth_proto::now_millis(), secret),

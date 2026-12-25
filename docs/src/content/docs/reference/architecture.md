@@ -35,7 +35,7 @@ messages or call audio, and it learns only the routing metadata listed in
 | `hearth-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
 | `hearth-video` | Video of calls: AV1 (libaom, rav1d), frames in packets and back, sizes and rates, capture of cameras and screens. |
 | `hearth-client` | Client core: the engine actor, networking, encrypted storage, calls, audio I/O and video. Everything except the UI. |
-| `hearth-client-web` | The client core built as a wasm module for a Web Worker. |
+| `hearth-client-web` | The client core, and the browser's video codec, built as a wasm module for two Web Workers. |
 | `hearth-app` | The GPUI interface, for the desktop app and the browser build. |
 | `hearth-mobile` | The client core as the Android app sees it: what the screens show, kept up to date from the core's events, with Kotlin bindings made by UniFFI. |
 | `hearth-web` | Precompresses and serves the browser build. |
@@ -260,20 +260,29 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
   with aggregate counts only. No identity, room, address or per-user size is
   ever a label. See [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md).
 
+### What the relay stores
+
+- Queues, prekeys and device lists are tables in an embedded store
+  ([fjall](https://github.com/fjall-rs/fjall), a log-structured merge tree), in
+  `store/` in the data directory (`crates/server/src/kv.rs`). Memory holds what
+  was read lately, up to 64 MiB, and the size of each queue that is not empty.
+- Four threads own a share of the keys each, and do everything that concerns
+  one key in order (`store.rs`). Another writes to disk for all who wait at
+  that moment. The threads that carry calls never wait for the disk.
+- `messages.storage` bounds the messages that wait, all together. A push that
+  would go beyond it is refused, like one to a full queue.
+
 ### What survives a crash
 
-- Every 15 s, if something changed, the relay replaces `state.bin` with a
-  snapshot of its queues, prekeys and device lists.
-- What it queues in between goes to a journal, `queue-<n>.log`, before it
-  answers `Sent`. Messages that arrive while the disk is busy share the next
-  write. A snapshot starts another file, and removes the earlier ones once it
-  is saved. After a crash, messages acknowledged since the snapshot come back;
-  the ratchets drop the copies.
-- One-time prekeys only outlive a relay that stopped in order. After a crash,
-  the snapshot may hold some that were handed out since, and the second
-  session to use one could not be read: they all go, sessions start without
-  one, and the clients bring others.
-- A state that makes no sense is kept as `state.bin.damaged`, and the relay
+- A message is on disk before the relay answers `Sent`. Those that arrive
+  while the disk is busy share the next write.
+- A one-time prekey is off the disk before the relay hands it out, so none is
+  handed out twice.
+- The rest is on disk within a second. After a crash, messages acknowledged in
+  that second may come back; the ratchets drop the copies.
+- When a write fails, the relay refuses what it cannot store, and opens the
+  store again every 15 s until the disk works.
+- A store that makes no sense is kept as `store.damaged`, and the relay
   starts empty. One that cannot be read stops the start.
 - The keys of the QUIC endpoint derive from the certificate's, so a relay that
   starts again answers the packets of earlier connections with a stateless
@@ -310,7 +319,7 @@ as the only owner of everything.
   sends each datagram once to every relay with listeners, which stamps it with
   its own clock and forwards it. They also share what each downlink can take,
   of voice and of each video, and loses, so that `RateCap` counts everyone.
-- **Repair.** When the owners change, each relay copies what the new ones miss:
+- **Repair.** When the owners change, each relay asks the new ones which ids they miss, and copies only those:
   messages, bundles and device lists at once, files after `cluster.copy_files_after`. A
   message may reach a client twice that way, as after a lost
   acknowledgement; the ratchets drop the copy.

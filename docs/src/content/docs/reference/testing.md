@@ -17,13 +17,13 @@ Valgrind and Miri on changes to the crates
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
 | Relay | Admission, the control protocol's checks and limits, as a client sees them | `crates/server/tests/` |
 | Several relays | Clients on different relays of a cluster; relays that crash, restart, come back empty | `crates/server/tests/cluster.rs`, `crates/client/tests/e2e.rs` |
-| Crashes | Writes cut at every step; a client and a relay killed while they work | `crates/client/tests/crash.rs`, the unit tests of `store` and `journal` |
+| Crashes | Writes cut at every step; a client and a relay killed while they work | `crates/client/tests/crash.rs`, the unit tests of `store` and `kv` |
 | Leaks | File descriptors, threads, tasks and heap across client lives; sockets of a relay that stops | `crates/client/tests/lifecycle.rs`, `heap.rs`, `crates/server/tests/shutdown.rs` |
 | Memory | Invalid accesses, uninitialised reads, leaks across C (Valgrind); undefined behaviour (Miri) | `memory.yml` |
 | Fuzzing | Everything that reads bytes from the network or from a peer | `scripts/fuzz.sh` |
 | Android | The app on a virtual phone joins a computer by its code and writes, through a real relay; the same without the interface | `android/app/src/test`, `crates/mobile/tests/phone.rs` |
 | Regression | Wire format goldens, cryptographic known answers | `crates/proto/tests/`, `crates/crypto/tests/` |
-| Performance | Weak networks, voice and DSP CPU cost, browser load | `perf/baseline.json` gates, compared with `main` |
+| Performance | Weak networks, voice and DSP CPU cost, relay under stress, browser load | `perf/baseline.json` gates, compared with `main` |
 | Coverage | Lines, functions and regions per crate | `perf/coverage.json` floors |
 | Mutation | Every surviving mutant is a missing test | `cargo mutants` |
 | Formal | The protocols, proved in ProVerif, with a mutant per check of the code | `scripts/formal.sh` |
@@ -108,8 +108,8 @@ message is lost or comes twice.
   disk first asks `cut::step`, which a test can have fail from the n-th step
   on: nothing more is written, half a file included. The profile
   (`crates/client/src/store/tests.rs`: a new message, and a passphrase set,
-  replaced or removed), the relay's snapshot, its journal and its certificates
-  are each cut before every step in turn. The next start must find the state
+  replaced or removed), and the relay's certificates are each cut before every
+  step in turn, and the journal of the relay's store at many lengths. The next start must find the state
   from before or the new one, whole.
 - **Killed at any moment.** `crates/client/tests/crash.rs` runs a client or a
   relay in a process of its own and ends it with `SIGKILL`. A client killed
@@ -117,7 +117,7 @@ message is lost or comes twice.
   history, once each and in order. A relay killed six times, with the
   recipient connected or not, must still deliver every message that it said it
   had, and its clients must find it again.
-- **Disks that refuse.** A save, a snapshot or an upload that fails is tried
+- **Disks that refuse.** A save, a write to the relay's store or an upload that fails is tried
   again, and nothing that depends on it leaves meanwhile.
 
 A real power cut can also lose what was written and not synced; the tests
@@ -346,6 +346,26 @@ compiler or Valgrind can shift them all: update the references then.
 target/debug/hearth-web serve --root web --listen 127.0.0.1:8090 &
 node scripts/web-bench.cjs "http://127.0.0.1:8090/?relay=127.0.0.1:9" target/perf
 ```
+
+### Relay under stress
+
+`crates/server/examples/stress.rs` starts one or several relays as processes of
+their own, and plays thousands of clients that speak the protocol without
+encrypting anything. It measures delays, losses, and what the relays use of the
+processor, memory and disk.
+
+| Scenario | What happens |
+|---|---|
+| `connections` | Clients sign in at once, and stay |
+| `messages` | Messages between people who are there, to one or many recipients |
+| `backlog` | The same while messages wait for many who are away; then the relay is killed and starts again |
+| `calls` | One voice packet every 20 ms in each room |
+| `failover` | Messages while one of several relays is killed, then comes back |
+
+CI runs `scripts/relay-stress.sh`, about two minutes of small versions of them.
+No message may be lost, whatever the scenario; the limits on time and memory
+are wide, for slower machines. [Size a relay](../../guides/scale/) has the
+large versions and their results.
 
 ### Relay load
 

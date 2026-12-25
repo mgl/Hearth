@@ -8,6 +8,17 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Relay: it keeps queues, prekeys and device lists in an embedded store on
+  disk instead of in memory. With a million messages waiting, it takes 340 MiB
+  of memory instead of 3.9 GiB, and no longer writes them all again every
+  15 s. One-time prekeys survive a crash. `messages.storage` (4 GiB) is the
+  space for the messages that wait, with metrics, a dashboard panel and an
+  alert; the chart's volume is now 20 GiB. Relays that make one service only
+  send each other what is missing. Thousands of clients that reconnect at once
+  get in within a tenth of a second instead of seconds. Earlier relay state is
+  not read, but for the certificate and the files.
+- Relay: stress tests (`stress`) that start relays and measure what they take,
+  in small on every change, and a guide to size a relay.
 - A new logo: a flame that is a speech bubble, with a keyhole. The app shows it
   too. `scripts/demo.sh` starts a relay, a few friends and the app in one
   command, to try Hearth alone.
@@ -23,6 +34,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keeps the sealed list of someone's devices: it cannot tell whose list it is,
   nor how many devices are on it. Protocol version 7; earlier profiles and
   relay state are not read, so everyone gets a new ID.
+- Browser: the video and voice workers are now Rust, as the client core
+  already was, and the few scripts left are TypeScript. When the video worker
+  cannot start, the call says so. Building the browser client now takes
+  Node.js and pnpm.
 - Relay: when saving its state fails, it tries again 15 s later, not only once
   something else has changed. A message is told to be sent once it is on disk,
   so a relay that crashes loses none; before, it lost those of the last 15 s.
