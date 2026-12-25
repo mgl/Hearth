@@ -58,10 +58,13 @@ pub enum Encoded {
     Again,
 }
 
+/// What to do once the card failed at a codec, and why it did.
+type GiveUp = Box<dyn Fn(Codec, &str)>;
+
 pub struct Encoding {
     /// Opens an encoder on the card, if it works.
     card: Box<dyn Fn(Codec) -> Option<Open>>,
-    give_up: Box<dyn Fn(Codec, &str)>,
+    give_up: GiveUp,
     encoder: Option<(Encoder, Made)>,
     /// The processor was too slow for a format.
     slow: bool,
