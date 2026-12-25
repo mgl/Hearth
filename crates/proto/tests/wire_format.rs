@@ -208,6 +208,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             ServerMsg::Welcome {
                 one_time_remaining: 99,
                 has_bundle: true,
+                max_file: 5_000_000_000,
             },
         ),
         (

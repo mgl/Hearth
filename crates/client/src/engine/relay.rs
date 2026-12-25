@@ -16,6 +16,8 @@ impl Engine {
             self.anon.clear_target();
             self.emit(Event::Relay(r.clone()));
             self.dirty = true;
+            self.max_file = MAX_FILE;
+            self.upload_again();
         }
     }
 
@@ -55,6 +57,7 @@ impl Engine {
             NetEvent::Connected {
                 one_time_remaining,
                 has_bundle,
+                max_file,
                 tcp,
             } => {
                 self.connected = true;
@@ -73,6 +76,7 @@ impl Engine {
                     // fresh server (or it lost its state): our old one-time keys are gone
                     self.st.prekeys.clear_one_time();
                 }
+                self.set_max_file(max_file);
                 self.publish_bundle();
                 if one_time_remaining < MIN_ONE_TIME || !has_bundle {
                     self.upload_one_time();

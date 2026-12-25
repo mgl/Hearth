@@ -114,8 +114,8 @@ impl Config {
     fn check(settings: Table) -> Result<Self> {
         let c: Self = settings.try_into()?;
         ensure!(
-            c.files.max_size <= hearth_crypto::file::MAX_FILE,
-            "files.max_size is above 100 MiB, the most the apps accept"
+            c.files.max_size <= hearth_proto::MAX_FILE,
+            "files.max_size is above 64 GiB, the most the apps accept"
         );
         let b = &c.browsers;
         ensure!(
@@ -164,9 +164,9 @@ impl Cluster {
 }
 
 impl Files {
-    /// The largest blob: a file of `max_size`, sealed.
+    /// The largest blob: a file of `max_size`, sealed, or a part of it.
     pub(crate) fn max_blob(&self) -> u64 {
-        hearth_crypto::file::sealed_size(self.max_size)
+        hearth_crypto::file::sealed_size(self.max_size).min(hearth_proto::MAX_BLOB)
     }
 }
 
@@ -354,7 +354,7 @@ mod tests {
                 },
                 messages: Messages { storage: 4 << 30 },
                 files: Files {
-                    max_size: hearth_crypto::file::MAX_FILE,
+                    max_size: 5_000_000_000,
                     storage: 50 << 30,
                     keep: Duration::from_secs(30 * 86_400),
                     keep_at_least: Duration::from_secs(3 * 86_400),
@@ -442,7 +442,7 @@ mod tests {
             ("listen = 7443", "listen"),
             ("[files]\nstorage = \"10 GX\"", "\"10 GX\" is not a size"),
             ("[files]\nkeep = \"30\"", "\"30\" is not a duration"),
-            ("[files]\nmax_size = \"101 MiB\"", "above 100 MiB"),
+            ("[files]\nmax_size = \"65 GiB\"", "above 64 GiB"),
             ("[log]\nlevel = \"a=b=c\"", "log.level = \"a=b=c\""),
             ("[log]\nformat = \"xml\"", "unknown variant `xml`"),
             ("[browsers]\nkey = \"k\"", "go together"),

@@ -23,6 +23,10 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`files.keep_at_least`, 3 days), rather than new ones being refused.
   `files.storage` is 50 GiB by default, `files.daily_upload` 10 GiB per person,
   and the chart's volume 60 GiB.
+- Files: up to 5 GB each, instead of 100 MB. The desktop app sends and saves
+  them straight from and to disk, goes on after a restart, and can stop a
+  transfer. `files.max_size` sets the limit on the relay (64 GiB at most), and
+  the app shows it. In a browser, files stay at 100 MiB. Protocol version 10.
 - Relay: stress tests (`stress`) that start relays and measure what they take,
   in small on every change, and a guide to size a relay.
 - A new logo: a flame that is a speech bubble, with a keyhole. The app shows it

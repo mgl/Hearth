@@ -271,6 +271,7 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
     let welcome = ServerMsg::Welcome {
         one_time_remaining: 18,
         has_bundle: true,
+        max_file: Config::default().files.max_size,
     };
     assert_eq!(alice.welcome, welcome);
     // whichever relay stops, the bundle is there; and none comes back

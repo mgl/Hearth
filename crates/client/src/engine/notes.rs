@@ -128,19 +128,25 @@ impl Engine {
         ms: u32,
     ) {
         let ms = ms.min(transfer::MAX_VOICE_MS);
-        let name = "Voice message.ogg".to_string();
-        self.send_file((conv, channel), name, data, String::new(), None, Some(ms));
+        let to = Sending {
+            conv,
+            channel,
+            caption: String::new(),
+            reply: None,
+            duration_ms: Some(ms),
+        };
+        self.send_bytes(to, "Voice message.ogg", data);
     }
 
     pub(super) fn play_voice(&mut self, conv: ConvId, id: MsgId) {
         self.stop_voice();
-        let cached = match self.uploads.get(&id) {
-            Some(u) => Some(u.data.to_vec()),
-            None => self
+        let cached = match self.uploads.get(&id).map(|u| &u.source) {
+            Some(transfer::Source::Memory(data)) => Some(data.to_vec()),
+            _ => self
                 .st
                 .files
                 .get(&id)
-                .and_then(|f| self.files.get(&f.blob))
+                .and_then(|f| self.files.get(&f.id()))
                 .map(|d| d.to_vec()),
         };
         match cached {

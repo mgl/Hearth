@@ -58,7 +58,8 @@ out twice and no upload token spent twice; a call goes on across relays.
 `crates/client/tests/files.rs` covers files: a multi-chunk file and an image
 in a 1:1 conversation, a 1 MB file in a group, a relay restart (stored blobs
 survive), a client restart (the file opens from the local cache with the
-relay down), and the size limit.
+relay down), and the size limits. A file of 87 MB goes from disk to disk while
+both clients restart on the way: neither does again the part it had done.
 
 `crates/client/tests/tcp_fallback.rs` puts the clients behind a forwarder
 that passes only TCP. They must switch to TLS/TCP within 5 s (about 1.5 s in

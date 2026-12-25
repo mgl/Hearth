@@ -181,24 +181,33 @@ The devices of a person keep each other up to date over their own sessions
 
 ### Files
 
-1. The sender draws a random key and seals the file in 64 KiB chunks
-   (`crypto::file`).
-2. `BlobCreate` reserves a blob of the sealed size, paid with one
+1. The sender cuts the file in parts, of 64 MiB once sealed, and draws a
+   random key for each. It seals a part in 64 KiB chunks (`crypto::file`), as
+   it reads them from disk. `Welcome` told it the largest file that the relay
+   wants; the relay, which sees parts only, limits what one identity uploads
+   per day.
+2. `BlobCreate` reserves a blob of the size of the part, paid with one
    [token](../security/#upload-tokens) per MiB, and returns its random id.
    `GetTokenKey` (anonymous) and `GetTokens` (signed in) bring 128 tokens when
    the client runs short.
    `BlobPut` uploads chunks strictly in order, up to 8 in flight; an upload
    resumes after a reconnection at the first chunk the relay has not
-   acknowledged, and starts over if the relay forgot it.
-3. Once the relay holds every chunk, the sender sends a `File` message
-   (direct or group) with the blob id, the key and what the UI shows.
+   acknowledged. If the relay forgot the part, it starts over with another
+   key. The profile lists the parts that are done: after a restart, the
+   upload goes on from there if the file has the same size and date.
+3. Once the relay holds every part, the sender sends a `File` message
+   (direct or group) with the id and key of each blob and what the UI shows.
 4. A recipient fetches it on demand with `BlobGet` over its anonymous
    connection, also 8 chunks in flight,
    and opens each chunk as it arrives. The relay sends file data on a
    separate bulk queue, so messages and call signalling never wait behind it.
 
+A file is saved straight to disk, as `hearth-<message>.part` beside the place
+that the user chose until all of it is there. After a restart, the download
+goes on from the last whole part.
+
 Images up to 16 MiB are fetched automatically and shown inline. The desktop
-keeps sent and opened files, sealed, in `files/` next to the state (2 GiB at
+keeps the files it had in memory, sealed, in `files/` next to the state (2 GiB at
 most); both platforms keep recent ones in memory.
 
 ### Calls

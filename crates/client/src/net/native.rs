@@ -97,12 +97,14 @@ impl Connector {
             Some(ServerMsg::Welcome {
                 one_time_remaining,
                 has_bundle,
+                max_file,
             }) => Ok(Connected {
                 session,
                 send,
                 recv,
                 one_time_remaining,
                 has_bundle,
+                max_file,
             }),
             Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),
             other => bail!("unexpected greeting {other:?}"),

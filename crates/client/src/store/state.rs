@@ -3,11 +3,12 @@
 use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
-    AlertSettings, ConvId, DeviceChoice, MessageStatus, MessageView, MsgId, PushToTalk, Relay,
-    VoiceSettings,
+    AlertSettings, AttachmentView, ConvId, DeviceChoice, MessageStatus, MessageView, MsgId,
+    PushToTalk, Relay, VoiceSettings,
 };
-use crate::content::{DirectContent, FileRef};
+use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
+use crate::transfer::OnDisk;
 use crate::wallet::Stock;
 use anyhow::Result;
 use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
@@ -152,6 +153,10 @@ pub struct State {
     pub volumes: HashMap<IdentityKey, u8>,
     /// How to fetch the file of a message in the history.
     pub files: HashMap<MsgId, FileRef>,
+    /// Files on their way to the relay.
+    pub uploads: HashMap<MsgId, Outgoing>,
+    /// Files being saved: of which conversation, and where to.
+    pub saves: HashMap<MsgId, (ConvId, String)>,
     /// What pays for uploads, shared with those in progress.
     pub tokens: Arc<Mutex<Stock>>,
     /// It comes from a backup, and others have not been told yet.
@@ -160,6 +165,22 @@ pub struct State {
     pub device_names: HashMap<IdentityKey, String>,
     /// The main device took this one off the list.
     pub removed: bool,
+}
+
+/// A file being uploaded; announced once the relay holds all of it.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Outgoing {
+    pub conv: ConvId,
+    pub channel: Option<String>,
+    /// Without its file.
+    pub message: Message,
+    pub view: AttachmentView,
+    /// Where to read it again, unless it was only ever in memory.
+    pub on_disk: Option<OnDisk>,
+    /// Those that the relay has.
+    pub parts: Vec<Part>,
+    /// When the first of them left.
+    pub started: u64,
 }
 
 /// What a device that joins an identity gets of its profile: all but keys,
@@ -226,6 +247,8 @@ impl State {
             alerts: AlertSettings::default(),
             volumes: HashMap::new(),
             files: HashMap::new(),
+            uploads: HashMap::new(),
+            saves: HashMap::new(),
             tokens: Arc::default(),
             restored: false,
             device_names: HashMap::new(),
@@ -305,6 +328,8 @@ impl State {
             files: c.files,
             seen_set: c.seen.iter().copied().collect(),
             seen: c.seen,
+            uploads: HashMap::new(),
+            saves: HashMap::new(),
             // told of the identity this device leaves
             list_sent: HashMap::new(),
             ..self.clone()
@@ -319,6 +344,8 @@ impl State {
         let mut copy = Self {
             tokens: Arc::default(),
             restored: true,
+            uploads: HashMap::new(),
+            saves: HashMap::new(),
             ..self.clone()
         };
         copy.sessions.stop_sending();

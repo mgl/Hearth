@@ -280,6 +280,7 @@ pub(super) mod tests {
             self.e.anon_event(NetEvent::Connected {
                 one_time_remaining: 0,
                 has_bundle: true,
+                max_file: MAX_FILE,
                 tcp: false,
             });
         }

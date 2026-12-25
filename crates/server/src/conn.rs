@@ -233,10 +233,12 @@ where
         Some(session) => front::sign_in(&shared, session).await,
         None => Default::default(),
     };
+    let max_file = shared.blobs.limits.read().max_size;
     let greeting = async {
         tx.send(ServerMsg::Welcome {
             one_time_remaining: mailbox.one_time,
             has_bundle: mailbox.has_bundle,
+            max_file,
         })
         .await?;
         if web {

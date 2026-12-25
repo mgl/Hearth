@@ -67,6 +67,13 @@ pub fn pick_files() -> impl std::future::Future<Output = Result<Vec<(String, Vec
         if let Some(files) = input.files() {
             for i in 0..files.length() {
                 let Some(f) = files.get(i) else { continue };
+                if f.size() > hearth_client::MAX_IN_MEMORY as f64 {
+                    let max = hearth_client::MAX_IN_MEMORY >> 20;
+                    return Err(format!(
+                        "{} is over {max} MiB, which only the app for computers sends",
+                        f.name()
+                    ));
+                }
                 let buf = wasm_bindgen_futures::JsFuture::from(f.array_buffer())
                     .await
                     .map_err(|e| format!("{e:?}"))?;

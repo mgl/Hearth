@@ -30,8 +30,9 @@ per_ip = 32
 storage = "4 GiB"
 
 [files]
-# Largest file, at most 100 MiB.
-max_size = "100 MiB"
+# Largest file, at most 64 GiB. The apps learn it as they connect, and refuse
+# larger ones.
+max_size = "5 GB"
 # Disk space for all files. Once it is full, the oldest go early.
 storage = "50 GiB"
 # How long a file waits for its recipients, in days, hours or minutes.

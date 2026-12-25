@@ -27,6 +27,10 @@ container, that anyone can host. It routes encrypted messages, keeps them for
 contacts who are offline, and forwards voice. It is built to be untrusted:
 it never holds a key that would let it read anything.
 
+**Room for your files.** A file can be 5 GB, and whoever runs the relay can
+allow more or less. It goes from your disk to your friends' disks, encrypted
+on the way, and goes on after a cut or a restart.
+
 **Voice that holds up.** Calls use Opus with neural redundancy and
 enhancement, echo cancellation and neural noise suppression. The bitrate
 adapts from 6 to 48 kb/s to the network, and when a network blocks UDP,

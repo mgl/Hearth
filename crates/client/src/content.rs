@@ -180,12 +180,20 @@ impl GroupState {
     }
 }
 
-/// An attachment: where its ciphertext is on the relay, the key to open it,
-/// and what the recipient shows before downloading it.
+/// A part of a file: where its ciphertext is on the relay, and the key to
+/// open it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileRef {
+pub struct Part {
     pub blob: BlobId,
     pub key: [u8; 32],
+}
+
+/// An attachment: its parts, and what the recipient shows before downloading
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    /// In order: all but the last of `transfer::PART` bytes.
+    pub parts: Vec<Part>,
     /// Bytes before encryption.
     pub size: u64,
     pub name: String,
@@ -194,6 +202,13 @@ pub struct FileRef {
     pub dims: Option<(u32, u32)>,
     /// Length of a voice message, as the sender recorded it.
     pub duration_ms: Option<u32>,
+}
+
+impl FileRef {
+    /// What tells it from other files: its first blob.
+    pub fn id(&self) -> BlobId {
+        self.parts.first().map_or([0; 16], |p| p.blob)
+    }
 }
 
 /// What someone says: text, a file, or a file with a caption.

@@ -287,8 +287,10 @@ mod tests {
         let mut b = Bench::new("alert-text");
         b.friend();
         let file = |mime: &str, duration_ms| FileRef {
-            blob: random(),
-            key: random(),
+            parts: vec![Part {
+                blob: random(),
+                key: random(),
+            }],
             name: "a.bin".into(),
             mime: mime.into(),
             size: 1,

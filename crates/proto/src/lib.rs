@@ -36,7 +36,7 @@ pub type MemberId = [u8; 32];
 pub type BlobId = [u8; 16];
 
 /// Version 9: media packets prove which member sent them ([`media`]).
-pub const PROTOCOL_VERSION: u16 = 9;
+pub const PROTOCOL_VERSION: u16 = 10;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -63,6 +63,10 @@ pub const BLOB_CHUNK: usize = 64 * 1024;
 /// Largest blob a relay accepts (a 100 MiB file, sealed). Relays may set a
 /// lower limit.
 pub const MAX_BLOB: u64 = 100 * 1024 * 1024 + 64 * 1024;
+
+/// Largest file the apps send or accept, in as many blobs as it takes: the
+/// list of them still fits a message. Relays set a lower limit.
+pub const MAX_FILE: u64 = 64 << 30;
 
 /// Whether a payload of `len` bytes may be sent at all ([`MAX_PAYLOAD`]).
 pub fn payload_fits(len: usize) -> bool {
@@ -338,6 +342,9 @@ pub enum ServerMsg {
     Welcome {
         one_time_remaining: u32,
         has_bundle: bool,
+        /// The largest file that this relay's operator wants, before it is
+        /// sealed. The relay only sees blobs: apps check it.
+        max_file: u64,
     },
     Bundle {
         req: u32,

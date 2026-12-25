@@ -371,7 +371,7 @@ impl HearthApp {
                     .icon(I::Paperclip)
                     .ghost()
                     .small()
-                    .tooltip("Send files")
+                    .tooltip(self.attach_tip())
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, window, cx| this.attach(window, cx)),
                     ),

@@ -94,7 +94,7 @@ hearth-server --config relay.toml
 | `connections.max` | 50 000 | open connections, all clients together |
 | `connections.per_ip` | 32 | open connections from one address |
 | `messages.storage` | `4 GiB` | space for the messages that wait for people who are away, all together; beyond it, they are refused |
-| `files.max_size` | `100 MiB` | largest file (at most 100 MiB) |
+| `files.max_size` | `5 GB` | largest file (at most 64 GiB); the apps learn it when they connect, and refuse larger ones |
 | `files.storage` | `50 GiB` | space for all files; once it is full, the oldest go early |
 | `files.keep` | `30 days` | how long a file waits for its recipients |
 | `files.keep_at_least` | `3 days` | how long it stays even when the space is full; when no file is that old, new ones are refused |

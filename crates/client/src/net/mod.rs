@@ -52,6 +52,7 @@ pub enum NetEvent {
     Connected {
         one_time_remaining: u32,
         has_bundle: bool,
+        max_file: u64,
         tcp: bool,
     },
     Offline {
@@ -303,6 +304,7 @@ pub(crate) struct Connected<S: Link> {
     pub recv: S::Recv,
     pub one_time_remaining: u32,
     pub has_bundle: bool,
+    pub max_file: u64,
 }
 
 /// How long a connection attempt may take: [`CONNECT_TIMEOUT`], doubled
@@ -416,6 +418,7 @@ async fn drive<S: Link>(
         mut recv,
         one_time_remaining,
         has_bundle,
+        max_file,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
     let target = net.target.lock().clone();
@@ -451,6 +454,7 @@ async fn drive<S: Link>(
     let _ = events.send(NetEvent::Connected {
         one_time_remaining,
         has_bundle,
+        max_file,
         tcp: session.over_tcp(),
     });
 
@@ -752,6 +756,7 @@ mod tests {
                     recv,
                     one_time_remaining: 0,
                     has_bundle: false,
+                    max_file: 0,
                 };
                 let sink: DatagramSink = Arc::new(|_| {});
                 drive(&net, &cfg, c, &tx, &sink).await

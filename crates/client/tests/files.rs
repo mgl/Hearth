@@ -306,12 +306,12 @@ async fn files_end_to_end() {
         conv: ab,
         channel: None,
         name: "huge".into(),
-        data: vec![0; MAX_FILE as usize + 1],
+        data: vec![0; MAX_IN_MEMORY as usize + 1],
         caption: String::new(),
         reply: None,
     });
     wait(&a, "size error", |e| match e {
-        Event::Error(s) if s.contains("limited") => Some(()),
+        Event::Error(s) if s.contains("too large") => Some(()),
         _ => None,
     })
     .await;
@@ -431,4 +431,177 @@ async fn voice_messages_end_to_end() {
     })
     .await;
     assert!(error.contains("sound devices"), "{error}");
+}
+
+async fn failed(p: &Peer) -> String {
+    wait(p, "a failure", |e| match e {
+        Event::FileFailed { reason, .. } => Some(reason.clone()),
+        _ => None,
+    })
+    .await
+}
+
+/// How far a transfer is, once past `min` bytes.
+async fn past(p: &Peer, min: u64) -> u64 {
+    wait(p, "progress", |e| match e {
+        Event::Transfer { done, .. } if *done > min => Some(*done),
+        _ => None,
+    })
+    .await
+}
+
+/// From disk to disk, with a restart in the middle on both sides. Neither
+/// starts over: what they did before, a part of 64 MiB, is not done again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_large_file_survives_a_restart_on_both_sides() {
+    let relay_dir = tmp("large-relay");
+    let server = hearth_server::start(hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        data: Some(relay_dir.clone()),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let addr = server.addr.to_string();
+    let (a_dir, b_dir) = (tmp("large-a"), tmp("large-b"));
+    let mut a = start(&addr, a_dir.clone());
+    let mut b = start(&addr, b_dir.clone());
+    for p in [&a, &b] {
+        connected(p).await;
+    }
+    for (p, q) in [(&a, &b), (&b, &a)] {
+        p.h.send(Command::AddContact {
+            id: q.h.me,
+            name: "x".into(),
+        });
+    }
+    let part = 1024 * (64 * 1024 - 16);
+    let data = pattern(part as usize + (20 << 20), 3);
+    let files = tmp("large-files");
+    std::fs::create_dir_all(&files).unwrap();
+    let (from, to) = (files.join("film.mkv"), files.join("saved.mkv"));
+    std::fs::write(&from, &data).unwrap();
+    let conv = ConvId::Direct(b.h.me);
+    a.h.send(Command::SendPaths {
+        conv,
+        channel: None,
+        paths: vec![files.clone(), from.clone()],
+        caption: String::new(),
+        reply: None,
+    });
+    let not_a_file = wait(&a, "an error", |e| match e {
+        Event::Error(e) => Some(e.clone()),
+        _ => None,
+    });
+    assert!(not_a_file.await.contains("not a file"));
+    past(&a, part + (2 << 20)).await;
+    restart(&mut a, &addr, &a_dir).await;
+    assert!(past(&a, 0).await > part, "the first part went once");
+    sent(&a, conv).await;
+
+    let m = attachment(&b, "film.mkv").await;
+    let (from_a, id) = (ConvId::Direct(a.h.me), m.id);
+    let save = |to: &PathBuf| Command::SaveFile {
+        conv: from_a,
+        id,
+        to: to.clone(),
+    };
+    b.h.send(save(&to));
+    past(&b, part + (2 << 20)).await;
+    restart(&mut b, &addr, &b_dir).await;
+    assert!(past(&b, 0).await > part, "the first part came once");
+    let saved = |e: &Event| matches!(e, Event::FileSaved { .. }).then_some(());
+    wait(&b, "saved", saved).await;
+    assert!(std::fs::read(&to).unwrap() == data);
+
+    // stopped by the user: nothing is left of it
+    b.h.send(save(&files.join("other.mkv")));
+    past(&b, 1 << 20).await;
+    b.h.send(Command::CancelFile { conv: from_a, id });
+    assert_eq!(failed(&b).await, "Cancelled.");
+    let names = || {
+        let mut names: Vec<_> = std::fs::read_dir(&files)
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let gone = async {
+        while names() != ["film.mkv", "saved.mkv"] {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let gone = tokio::time::timeout(Duration::from_secs(10), gone).await;
+    assert!(gone.is_ok(), "{:?}", names());
+    server.shutdown().await;
+    for p in [&a, &b] {
+        p.h.send(Command::Shutdown);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for d in [relay_dir, a_dir, b_dir, files] {
+        std::fs::remove_dir_all(d).ok();
+    }
+}
+
+async fn restart(p: &mut Peer, addr: &str, dir: &std::path::Path) {
+    p.h.send(Command::Shutdown);
+    while p.h.events.recv().await.is_ok() {}
+    *p = start(addr, dir.into());
+}
+
+/// The relay says how large files may be, and the user can change their mind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_relay_sets_the_largest_file() {
+    let mut config = hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    };
+    config.files.max_size = 40_000_000;
+    let server = hearth_server::start(config).await.unwrap();
+    let dir = tmp("max");
+    let a = start(&server.addr.to_string(), dir.clone());
+    let max = wait(&a, "the limit", |e| match e {
+        Event::MaxFile(max) => Some(*max),
+        _ => None,
+    });
+    assert_eq!(max.await, 40_000_000);
+    let (id, name) = ([7; 32], "Bob".into());
+    a.h.send(Command::AddContact { id, name });
+    let send = |size: u64| {
+        let path = std::env::temp_dir().join(format!("hearth-max-{size}.bin"));
+        std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+        a.h.send(Command::SendPaths {
+            conv: ConvId::Direct(id),
+            channel: None,
+            paths: vec![path.clone()],
+            caption: String::new(),
+            reply: None,
+        });
+        path
+    };
+    let large = send(40_000_001);
+    let error = wait(&a, "an error", |e| match e {
+        Event::Error(e) => Some(e.clone()),
+        _ => None,
+    });
+    let error = error.await;
+    assert!(error.contains("too large (at most 40 MB)"), "{error}");
+    let fits = send(40_000_000);
+    let shown = wait(&a, "the message", |e| match e {
+        Event::Message(m) => Some(m.id),
+        _ => None,
+    });
+    let message = shown.await;
+    a.h.send(Command::CancelFile {
+        conv: ConvId::Direct(id),
+        id: message,
+    });
+    assert_eq!(failed(&a).await, "Cancelled.");
+    a.h.send(Command::Shutdown);
+    server.shutdown().await;
+    for f in [large, fits] {
+        std::fs::remove_file(f).unwrap();
+    }
+    std::fs::remove_dir_all(dir).ok();
 }

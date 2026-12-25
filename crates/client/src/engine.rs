@@ -11,7 +11,7 @@ use crate::net::{Net, NetEvent};
 use crate::picture::is_picture;
 use crate::rt::{self, Instant};
 use crate::store::*;
-use crate::transfer::{self, MemoryCache};
+use crate::transfer::{self, MemoryCache, OutFile};
 use crate::video::{self, Pictures, What};
 use crate::wallet::Wallet;
 use hearth_crypto::Identity;
@@ -52,7 +52,7 @@ mod sync;
 mod views;
 use alerts::Told;
 use call::{Call, Talk};
-use files::Upload;
+use files::{Saving, Sending, Upload};
 use linking::{Joining, Linking};
 use notes::Notes;
 
@@ -106,10 +106,28 @@ pub enum Internal {
     /// A voice message recorded, or why it could not be.
     #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
     Recorded(Result<Option<(Vec<u8>, u32)>, String>),
+    /// A file to send was opened, or could not be.
+    Opened {
+        to: Sending,
+        file: Result<OutFile, String>,
+    },
+    /// The same, for one that a restart stopped.
+    Reopened {
+        id: MsgId,
+        file: Result<OutFile, String>,
+    },
+    /// The relay has the next part of a file.
+    PartSent { id: MsgId, part: Part },
     /// An upload ended.
     Uploaded {
         id: MsgId,
-        result: Result<BlobId, String>,
+        result: Result<Vec<Part>, String>,
+    },
+    /// A file was saved where the user wanted it.
+    FileSaved {
+        conv: ConvId,
+        id: MsgId,
+        result: Result<(), String>,
     },
     /// A file was read from the cache or downloaded.
     Fetched {
@@ -181,10 +199,13 @@ pub struct Engine {
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
     uploads: HashMap<MsgId, Upload>,
+    saves: HashMap<MsgId, Saving>,
+    /// The largest file that the relay takes, once it told us.
+    max_file: u64,
     wallet: Wallet,
     /// The wallet was filled for this anonymous session.
     stocked: bool,
-    downloads: HashMap<MsgId, rt::Task>,
+    downloads: HashMap<MsgId, rt::Scoped>,
     files: MemoryCache,
     files_dir: Option<std::path::PathBuf>,
     notes: Notes,
@@ -254,13 +275,15 @@ impl Engine {
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
         let files_dir = storage.files_dir();
         let mut st = st;
-        // uploads do not survive a restart: the file is no longer in memory
+        // those of files that were only in memory do not survive a restart
+        st.uploads.retain(|_, u| u.on_disk.is_some());
         for h in st.history.values_mut() {
             let lost = |m: &MessageView| {
                 m.outgoing
                     && m.status == MessageStatus::Pending
                     && m.attachment.is_some()
                     && !st.files.contains_key(&m.id)
+                    && !st.uploads.contains_key(&m.id)
             };
             // looked for first: what is borrowed to be changed is saved again
             let lost: Vec<usize> = (0..h.len()).filter(|&i| lost(&h[i])).collect();
@@ -293,6 +316,8 @@ impl Engine {
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
+            saves: HashMap::new(),
+            max_file: MAX_FILE,
             wallet,
             stocked: false,
             downloads: HashMap::new(),
@@ -332,8 +357,9 @@ impl Engine {
         self.emit(Event::Ready(Box::new(self.snapshot())));
         rt::spawn(transfer::disk::prune(
             self.files_dir.clone(),
-            self.st.files.values().map(|f| f.blob).collect(),
+            self.st.files.values().map(FileRef::id).collect(),
         ));
+        self.resume_files();
         let mut flush = rt::Interval::new(SAVE_EVERY);
         let mut maint = rt::Interval::new(Duration::from_secs(15));
         self.tell_restored();
@@ -522,6 +548,10 @@ impl Engine {
             }
             Internal::Saved(r) => self.saved(r),
             Internal::Recorded(r) => self.recorded(r),
+            Internal::Opened { to, file } => self.opened(to, file),
+            Internal::Reopened { id, file } => self.reopened(id, file),
+            Internal::PartSent { id, part } => self.part_sent(id, part),
+            Internal::FileSaved { conv, id, result } => self.file_saved(conv, id, result),
             Internal::Uploaded { id, result } => self.uploaded(id, result),
             Internal::Fetched {
                 conv,
@@ -605,7 +635,34 @@ impl Engine {
                 data,
                 caption,
                 reply,
-            } => self.send_file((conv, channel), name, data, caption, reply, None),
+            } => {
+                let to = Sending {
+                    conv,
+                    channel,
+                    caption,
+                    reply,
+                    duration_ms: None,
+                };
+                self.send_bytes(to, &name, data);
+            }
+            Command::SendPaths {
+                conv,
+                channel,
+                paths,
+                caption,
+                reply,
+            } => {
+                let to = Sending {
+                    conv,
+                    channel,
+                    caption,
+                    reply,
+                    duration_ms: None,
+                };
+                self.send_paths(to, paths);
+            }
+            Command::SaveFile { conv, id, to } => self.save_file(conv, id, to),
+            Command::CancelFile { conv, id } => self.cancel_file(conv, id),
             Command::RecordVoice { conv, channel } => self.record_voice(conv, channel),
             Command::StopRecording { send } => self.stop_recording(send),
             Command::SendVoice {

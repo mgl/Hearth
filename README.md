@@ -44,10 +44,12 @@ and the first build takes a while: about 20 minutes on 4 cores.
   ([measured in CI](https://mgl.github.io/hearth/reference/testing/#performance)).
 - **Yours.** Your identity is a key pair made on your device: no email, no phone
   number. The relay is one small program that you can run anywhere.
+- **Room for your files.** 5 GB each, encrypted like the rest. Discord takes
+  [20 MB, or up to 1 GB with Nitro](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ).
+  On your own relay, you set the limit.
 
-And what you expect: channels, voice rooms, camera and screen sharing, files up
-to 100 MB, voice messages, reactions, search, several devices, neural noise
-suppression.
+And what you expect: channels, voice rooms, camera and screen sharing, voice
+messages, reactions, search, several devices, neural noise suppression.
 
 ## Run it
 

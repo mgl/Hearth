@@ -2,7 +2,7 @@
 #![no_main]
 
 use arbitrary::Arbitrary;
-use hearth_client::fuzz::{FileRef, accept, clean_name, sniff};
+use hearth_client::fuzz::{FileRef, Part, accept, clean_name, sniff};
 use libfuzzer_sys::fuzz_target;
 
 #[derive(Arbitrary, Debug)]
@@ -26,8 +26,7 @@ fuzz_target!(|i: Input| {
     assert!(dims.is_none_or(|(w, h)| w > 0 && h > 0));
 
     let announced = FileRef {
-        blob: [0; 16],
-        key: [0; 32],
+        parts: vec![Part { blob: [0; 16], key: [0; 32] }],
         size: i.size,
         name: i.name.into(),
         mime: i.mime.into(),

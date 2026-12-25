@@ -174,6 +174,8 @@ pub struct HearthApp {
     incoming: Vec<(CallId, IdentityKey)>,
     levels: HashMap<Option<IdentityKey>, f32>,
     files: HashMap<MsgId, FileSlot>,
+    /// The largest that the relay takes, once known.
+    max_file: Option<u64>,
     /// Files to save as soon as they arrive.
     save_when_ready: HashSet<MsgId>,
     /// The voice message being recorded, and the one being played.
@@ -311,6 +313,7 @@ impl HearthApp {
             incoming: Vec::new(),
             levels: HashMap::new(),
             files: HashMap::new(),
+            max_file: None,
             save_when_ready: HashSet::new(),
             focus,
             _subs: vec![sub, searching, active],

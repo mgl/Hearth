@@ -309,7 +309,12 @@ impl Engine {
         for m in self.st.history.get(conv).into_iter().flatten() {
             self.downloads.remove(&m.id);
         }
-        self.uploads.retain(|_, u| u.conv != *conv);
+        let uploads = self.st.uploads.iter().filter(|(_, u)| u.conv == *conv);
+        let saves = self.saves.iter().filter(|(_, s)| s.conv == *conv);
+        let ids: Vec<_> = uploads.map(|u| *u.0).chain(saves.map(|s| *s.0)).collect();
+        for id in ids {
+            self.stop_transfers(id);
+        }
         self.told.remove(&Some(*conv));
         self.st.forget(conv);
     }
@@ -319,8 +324,7 @@ impl Engine {
         if self.notes.playing == Some((conv, id)) || self.notes.fetching == Some((conv, id)) {
             self.stop_voice();
         }
-        self.uploads.remove(&id);
-        self.downloads.remove(&id);
+        self.stop_transfers(id);
         self.st.files.remove(&id);
         let Some(h) = self.st.history.get_mut(&conv) else {
             return;
@@ -348,7 +352,7 @@ impl Engine {
         let ours = m.from == me && m.call.is_none();
         let unsent = m.status == MessageStatus::Failed;
         // what is still being uploaded goes out as it is by then
-        if let Some(u) = self.uploads.get_mut(&id) {
+        if let Some(u) = self.st.uploads.get_mut(&id) {
             match &change {
                 Change::Edit(body) => u.message.body = clean(body, MAX_BODY, true),
                 Change::Delete => {}
@@ -540,8 +544,10 @@ mod tests {
         b.hears(text(1, "read"));
         b.e.command(Command::MarkRead(*DIRECT));
         let file = FileRef {
-            blob: random(),
-            key: random(),
+            parts: vec![Part {
+                blob: random(),
+                key: random(),
+            }],
             size: 1,
             name: "a.bin".into(),
             mime: "a/b".into(),
@@ -612,7 +618,13 @@ mod tests {
         }
         assert_eq!(b.shown()[0].body, "hello");
         assert!(b.shown()[0].reactions.is_empty(), "nobody has it yet");
-        b.e.uploaded(id, Ok([1; 16]));
+        b.e.uploaded(
+            id,
+            Ok(vec![Part {
+                blob: [1; 16],
+                key: [1; 32],
+            }]),
+        );
         let waiting: Vec<_> = b.e.st.pending_plain[&*PEER].iter().collect();
         let sent = waiting.iter().find_map(|p| match &p.content {
             DirectContent::Message(m) => Some((m.body.as_str(), m.reply)),
@@ -654,8 +666,10 @@ mod tests {
         let mut at = |id: u8, ts, body: &str, file: Option<&str>| {
             let mut m = Message::text([id; 16], ts, body.into());
             m.file = file.map(|name| FileRef {
-                blob: random(),
-                key: random(),
+                parts: vec![Part {
+                    blob: random(),
+                    key: random(),
+                }],
                 size: 1,
                 name: name.into(),
                 mime: "application/pdf".into(),
@@ -799,7 +813,7 @@ mod tests {
         assert_eq!(b.e.contact_view(&PEER).unwrap().unread, 0);
         assert!(!b.e.st.history.contains_key(&*DIRECT));
         assert_eq!(b.e.st.history[&other].len(), 2);
-        assert!(b.e.uploads.len() == 1 && b.e.uploads.values().all(|u| u.conv == other));
+        assert!(b.e.uploads.len() == 1 && b.e.st.uploads.values().all(|u| u.conv == other));
         let told = std::iter::from_fn(|| b.events.try_recv().ok());
         let cleared = told.filter(|e| matches!(e, Event::HistoryCleared(c) if *c == *DIRECT));
         assert_eq!(cleared.count(), 4);
