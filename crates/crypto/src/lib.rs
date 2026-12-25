@@ -28,6 +28,7 @@ pub mod link;
 pub mod media;
 pub mod prims;
 pub mod ratchet;
+mod replay;
 pub mod safety;
 pub mod seal;
 pub mod sender_key;

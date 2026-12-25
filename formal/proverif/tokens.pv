@@ -1,0 +1,63 @@
+(* Upload tokens: whose is the one that is spent? Observational equivalence.
+
+   Code: crates/crypto/src/token.rs (Request::new, Request::finish),
+   crates/client/src/wallet.rs (Wallet::ask).
+
+   Alice and Carol each ask for a token, signed in, and spend it over their
+   anonymous connection. The attacker is the relay: it knows who asks, picks
+   its key, and answers what it likes. It must not tell a world where the
+   first token spent is Alice's and the second Carol's from the world where
+   it is the other way round.
+
+   The function (RFC 9497, ristretto255) is modelled by one equation: what
+   the relay evaluates on a blinded nonce, once unblinded, is what it would
+   have evaluated on the nonce. The blind is random, so a blinded nonce says
+   nothing of the nonce. A proof shows that the evaluation was made with the
+   key of a public key (DLEQ).
+
+   Both clients hold the relay to one key. In the code each asks for it over
+   its anonymous connection, where the relay does not know whom it answers.
+   The variant two-keys shows what this rests on: a relay that guesses which
+   anonymous connection is Alice's gives her a key of her own, and knows her
+   token by it. Timing, which could help it guess, is not modelled.
+
+   Mutant: m-no-proof (the client takes any evaluation): the relay then
+   makes Alice's token with a key that serves for her alone. *)
+
+type skey.
+type pkey.
+type blinding.
+type element.
+
+fun pub(skey): pkey.
+fun hashed(bitstring): element.                     (* the nonce, hashed to the group *)
+fun evaluate(element, skey): element.
+fun prove(skey, element): bitstring.                (* DLEQ, for what it evaluates *)
+fun mac(bitstring, element): bitstring.             (* the output, hashed *)
+
+fun blind(bitstring, blinding): element.
+reduc forall n: bitstring, r: blinding, k: skey;
+  unblind(evaluate(blind(n, r), k), r) = evaluate(hashed(n), k).
+reduc forall k: skey, b: element;
+  proven(pub(k), b, evaluate(b, k), prove(k, b)) = true.
+
+free alice, carol: bitstring.
+
+process
+  in(c, key: pkey);
+  let keyA = key in
+  let keyC = key in
+  (*+two-keys
+  in(c, (keyA: pkey, keyC: pkey));
+  *)
+  new nA: bitstring; new rA: blinding;
+  new nC: bitstring; new rC: blinding;
+  out(c, (alice, blind(nA, rA)));
+  out(c, (carol, blind(nC, rC)));
+  in(c, (eA: element, pA: bitstring, eC: element, pC: bitstring));
+  if proven(keyA, blind(nA, rA), eA, pA) then   (*-m-no-proof*)
+  if proven(keyC, blind(nC, rC), eC, pC) then   (*-m-no-proof*)
+  let tA = (nA, mac(nA, unblind(eA, rA))) in
+  let tC = (nC, mac(nC, unblind(eC, rC))) in
+  out(c, choice[tA, tC]);
+  out(c, choice[tC, tA])

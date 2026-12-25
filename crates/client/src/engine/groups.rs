@@ -408,6 +408,7 @@ fn sensible(s: &mut GroupState) -> bool {
 mod tests {
     use super::super::bench::{Bench, PEER};
     use super::*;
+    use crate::admins::Admin;
     use crate::picture::tests::picture;
     use std::sync::LazyLock;
 

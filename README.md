@@ -37,8 +37,9 @@ and the first build takes a while: about 20 minutes on 4 cores.
 
 - **Private.** Messages, files, calls and group names are encrypted on your
   device. The relay carries ciphertext, and is not told who wrote a message or
-  who is in a call. Post-quantum key agreement, and protocols
-  [proved in ProVerif](formal/README.md).
+  who is in a call. Post-quantum key agreement, protocols
+  [proved in ProVerif](formal/README.md), and part of the code
+  [proved in Lean](formal/README.md#the-code).
 - **Fast.** One Rust code base, drawn by the graphics card: no Electron. A voice
   crosses the relay in 15 ms, and a call holds on a 32 kb/s uplink
   ([measured in CI](https://mgl.github.io/hearth/reference/testing/#performance)).

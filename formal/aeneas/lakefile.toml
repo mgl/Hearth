@@ -1,0 +1,13 @@
+name = "hearth"
+defaultTargets = ["Hearth"]
+
+[[lean_lib]]
+name = "Hearth"
+
+# the version that scripts/aeneas.sh translates with; Lake takes its compiled
+# files from the release of that tag
+[[require]]
+name = "aeneas"
+git = "https://github.com/AeneasVerif/aeneas"
+subDir = "backends/lean"
+rev = "nightly-2026.12.24-e70d34e"

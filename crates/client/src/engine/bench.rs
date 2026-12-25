@@ -173,7 +173,7 @@ impl Bench {
         assert!(st.blocked.keys().all(|b| !st.contacts.contains_key(b)));
         assert!(st.requests() <= REQUESTS_MAX);
         assert!(st.pending_group.len() <= receive::PENDING_GROUP_MAX);
-        assert_eq!(st.seen.len(), st.seen_set.len());
+        assert!(st.seen.consistent());
     }
 
     /// The profile can be saved and opened again.

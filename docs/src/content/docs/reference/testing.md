@@ -26,6 +26,7 @@ Valgrind and Miri on changes to the crates
 | Coverage | Lines, functions and regions per crate | `perf/coverage.json` floors |
 | Mutation | Every surviving mutant is a missing test | `cargo mutants` |
 | Formal | The protocols, proved in ProVerif, with a mutant per check of the code | `scripts/formal.sh` |
+| Proofs | Parsers, replay window, files and group rules, proved in Lean from the Rust code | `scripts/aeneas.sh` |
 | Deployment | Container images, Helm chart, alert rules, dashboard | `scripts/image-smoke.sh` |
 
 ## Running the tests
@@ -215,7 +216,7 @@ Once the bug is fixed, add a unit test, and move the input to
 
 [formal/](https://github.com/mgl/hearth/blob/main/formal/README.md) models the
 protocols in ProVerif: PQXDH, the Double Ratchet, sealed envelopes, groups,
-files, calls, devices and signing in to the relay. `scripts/formal.sh` proves
+files, calls, devices, upload tokens and signing in to the relay. `scripts/formal.sh` proves
 each model, its scenarios and its mutants, and compares what ProVerif answers
 with `formal/proverif/results`; `HEARTH_BLESS=1` records them again. A mutant
 drops one check that the code makes, and must break a property. CI
@@ -226,6 +227,19 @@ runs them on changes to `crates/crypto` or to the models, and every week.
 scripts/formal.sh            # all of them, a few minutes on four cores
 scripts/formal.sh ratchet    # one model, its scenarios and mutants
 ```
+
+Part of the Rust code is proved as well. Aeneas translates it to Lean, and the
+proofs in `formal/aeneas` are about that translation, made again at each run
+([what is proved, and how to install the tools](https://github.com/mgl/hearth/blob/main/formal/README.md#the-code)).
+CI ([aeneas.yml](https://github.com/mgl/hearth/blob/main/.github/workflows/aeneas.yml))
+runs them on changes to that code:
+
+```bash
+scripts/aeneas.sh            # translate and prove
+```
+
+When a proof fails after a change, either the code no longer does what the
+theorem says, or only the proof has to follow the new code.
 
 ## Regression
 

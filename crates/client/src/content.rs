@@ -4,6 +4,7 @@
 //! `DirectMessage` sealed to its recipient, or a `GroupMessage` sealed under
 //! its group's key. Nothing tells the relay which of the two it is.
 
+use crate::admins::{self, Admin};
 use crate::api::{CallId, Command, ConvId, MsgId};
 use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::media::MediaKey;
@@ -14,19 +15,6 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
-
-/// Someone who is or was an administrator of a group.
-///
-/// The derived order matters: see [`GroupState::follows`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Admin {
-    pub id: IdentityKey,
-    /// How many times they changed the group.
-    pub changes: u64,
-    /// False once they are an administrator no more. They keep their place,
-    /// which they find again if they are named again.
-    pub active: bool,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupState {
@@ -75,7 +63,7 @@ impl GroupState {
 
     /// The place of `id` among the administrators, if they are one.
     pub fn rank(&self, id: &IdentityKey) -> Option<usize> {
-        self.admins.iter().position(|a| a.active && a.id == *id)
+        admins::rank(&self.admins, id)
     }
 
     /// Whether `by`, an administrator, may name or remove `id`: anyone but
@@ -89,8 +77,7 @@ impl GroupState {
 
     /// How many times `id` changed the group.
     pub fn changes_of(&self, id: &IdentityKey) -> u64 {
-        let known = self.admins.iter().find(|a| a.id == *id);
-        known.map_or(0, |a| a.changes)
+        admins::changes_of(&self.admins, id)
     }
 
     /// Whether this state replaces `other`, of the same group.
@@ -105,7 +92,7 @@ impl GroupState {
     /// Two devices of one administrator may count the same: a hash decides.
     pub fn follows(&self, other: &Self) -> bool {
         let hash = |s: &Self| sha256(&[&postcard::to_allocvec(s).expect("a group")]);
-        match self.admins.cmp(&other.admins) {
+        match admins::compare(&self.admins, &other.admins) {
             Ordering::Equal => hash(self) > hash(other),
             order => order == Ordering::Greater,
         }
@@ -121,18 +108,7 @@ impl GroupState {
     /// of it: those named before them are still administrators, unless one of
     /// them changed the group since. One who is no longer can be named again.
     pub fn respects(&self, old: &Self, from: &IdentityKey) -> bool {
-        let Some(rank) = old.rank(from) else {
-            return false;
-        };
-        for (i, was) in old.admins[..rank].iter().enumerate() {
-            match self.admins.get(i) {
-                Some(is) if is.id == was.id && is.changes > was.changes => return true,
-                Some(is)
-                    if is.id == was.id && is.changes == was.changes && is.active >= was.active => {}
-                _ => return false,
-            }
-        }
-        true
+        admins::respects(&self.admins, &old.admins, from)
     }
 
     /// `who` left on their own. An administrator who does counts it as a
@@ -141,10 +117,7 @@ impl GroupState {
     pub fn depart(&mut self, who: &IdentityKey) -> bool {
         let before = self.members.len();
         self.members.retain(|m| m != who);
-        if let Some(a) = self.admins.iter_mut().find(|a| a.active && a.id == *who) {
-            a.active = false;
-            a.changes += 1;
-        }
+        admins::leave(&mut self.admins, who);
         if self.active().next().is_none()
             && let Some(first) = self.members.first().copied()
         {
@@ -155,18 +128,7 @@ impl GroupState {
 
     /// Whether it changed anything.
     pub fn set_admin(&mut self, id: IdentityKey, active: bool) -> bool {
-        match self.admins.iter_mut().find(|a| a.id == id) {
-            Some(a) => std::mem::replace(&mut a.active, active) != active,
-            None if active => {
-                self.admins.push(Admin {
-                    id,
-                    changes: 0,
-                    active,
-                });
-                true
-            }
-            None => false,
-        }
+        admins::set(&mut self.admins, id, active)
     }
 
     /// The state as told to a member who was just removed: enough to learn
