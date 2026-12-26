@@ -29,8 +29,11 @@ or impersonate users.
   administrators change it (see [administrators](#group-administrators)).
 - **Calls**: each participant has its own media key per epoch, sent end to end
   only to the participants entitled to it (the contact, or the group's
-  members). A malicious relay therefore cannot slip in a listener. Keys rotate
-  whenever someone joins or leaves. Every frame is encrypted with AES-256-GCM,
+  members). A malicious relay therefore cannot slip in a listener. Whoever is
+  given your key is shown in the call, even if their app keeps its own key
+  back to listen unnoticed: they stay *connecting*. Keys rotate whenever
+  someone joins or leaves, and the previous one is erased 10 s after the new
+  one arrives. Every frame is encrypted with AES-256-GCM,
   with a counter-based nonce and a 128-packet anti-replay window.
   Everyone in a call has that key, so it does not tell who made a packet. In a
   call of more than two, each packet of voice or video therefore carries a
