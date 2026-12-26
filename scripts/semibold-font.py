@@ -1,4 +1,4 @@
-"""Make the semibold font of the page (crates/app/assets/fonts) from Inter.
+"""Make the semibold font of the interface (crates/app/assets/fonts) from Inter.
 
     pip install fonttools
     python scripts/semibold-font.py crates/app/assets/fonts/InterVariable.ttf \

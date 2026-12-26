@@ -141,7 +141,7 @@ impl HearthApp {
                             .border_1()
                             .border_color(p.border)
                             .bg(p.muted.opacity(0.5))
-                            .font_family("monospace")
+                            .font_family(crate::theme::MONO)
                             .text_color(p.fg)
                             .grid()
                             .grid_cols(4)
