@@ -475,6 +475,8 @@ fn a_directory_that_cannot_be_synced_is_an_error() {
 #[test]
 fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     let (dir, mut s, mut st) = two_conversations();
+    st.in_voice.insert([1; 16], [st.me].into());
+    st.entered = Some([1; 16]);
     let backup = st.backup("pass").unwrap();
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
@@ -483,6 +485,8 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     assert!(e.to_string().contains("not a backup"), "{e}");
     let mut st = s.restore(&backup, "pass").unwrap();
     assert_eq!([A, B].map(|c| st.history[&c].len()), [1, 1]);
+    let gone = st.in_voice.is_empty() && st.entered.is_none();
+    assert!(gone, "that was true at the time");
     s.save(&mut st).unwrap();
     assert_eq!(pages(&dir).len(), 2, "its pages take the place of others");
     std::fs::remove_dir_all(dir).ok();
@@ -609,12 +613,14 @@ fn a_device_takes_the_whole_copy() {
     st.files.insert(m.id, file);
     st.push_history(m);
     st.mark_seen([7; 16]);
+    st.in_voice.insert([1; 16], [other.me].into());
 
     let mut new = State::new(Identity::generate().to_secret(), 0);
     new.list_sent.insert(other.me, 1);
+    new.entered = Some([2; 16]);
     new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
     assert!(new.copy() == st.copy());
-    assert!(new.root.is_none());
+    assert!(new.root.is_none() && new.entered.is_none());
     assert!(new.list_sent.is_empty(), "nobody knows the new list");
 }
 
