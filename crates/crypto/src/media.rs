@@ -304,6 +304,12 @@ impl MediaReceiver {
         }
     }
 
+    /// Forget the keys of `sender` for other epochs than this one.
+    pub fn keep_only(&mut self, sender: &IdentityKey, epoch: u32) {
+        self.keys
+            .retain(|(_, e), k| &k.identity != sender || *e == epoch);
+    }
+
     pub fn remove_sender(&mut self, sender: &IdentityKey) {
         self.keys.retain(|_, k| &k.identity != sender);
     }
@@ -534,6 +540,15 @@ mod tests {
             1,
             "previous epoch still accepted"
         );
+        let (other, theirs) = (random(), OwnKey::new(1));
+        rx.add_key(other, 1, &theirs.given_to(0));
+        rx.keep_only(&me, 2);
+        assert!(rx.open(&pkts[197]).is_err(), "epoch 1 forgotten");
+        tx2.seal(b"still", &mut out);
+        assert_eq!(rx.open(&out).unwrap().payload, b"still");
+        MediaSender::new(&other, 1, &theirs).seal(b"mine", &mut out);
+        assert_eq!(rx.open(&out).unwrap().sender, other);
+        rx.add_key(me, 1, &key.given_to(0));
         rx.add_key(me, 3, &key2.given_to(0));
         assert!(
             rx.open(&pkts[197]).is_err(),

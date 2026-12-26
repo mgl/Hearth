@@ -16,7 +16,7 @@ The first release. Hearth has:
 - **Calls** between two and voice rooms in groups, with camera, screen sharing
   with its sound, push-to-talk, echo cancellation and neural noise suppression.
   Video uses the graphics card when it can. They hold on slow and lossy
-  networks, and without UDP.
+  networks, and without UDP. Everyone who can hear a call is shown in it.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender

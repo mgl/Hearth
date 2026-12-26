@@ -153,7 +153,7 @@ async fn a_group_sees_a_camera_and_a_screen() {
     let alone = call(&a, "call", |_| true).await;
     assert!(!alone.camera && !alone.screen);
     b.send(Command::JoinVoice(group));
-    call(&a, "bob", |v| v.participants.contains(&b.me)).await;
+    call(&a, "bob", |v| v.connected(&b.me)).await;
     a.send(Command::ShowCamera(true));
     assert!(call(&a, "our camera", |v| v.camera).await.videos.is_empty());
     call(&b, "a's camera", |v| shows(v, &a, Source::Camera)).await;

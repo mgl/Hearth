@@ -132,6 +132,14 @@ impl MediaShared {
         }
     }
 
+    /// To our next key, if it is time. The one before is forgotten.
+    pub fn change_key(&self) {
+        let mut next = self.next_sender.lock();
+        if next.as_ref().is_some_and(|(t, _)| Instant::now() >= *t) {
+            *self.sender.lock() = next.take().map(|(_, s)| s);
+        }
+    }
+
     /// Frames the mixer rebuilt so far: (FEC, DRED, concealed).
     pub fn set_recovered(&self, fec: u64, dred: u64, concealed: u64) {
         self.frames_fec.store(fec, Ordering::Relaxed);
@@ -198,12 +206,7 @@ impl MediaShared {
         if !self.active.load(Ordering::Acquire) {
             return false;
         }
-        {
-            let mut next = self.next_sender.lock();
-            if next.as_ref().is_some_and(|(t, _)| Instant::now() >= *t) {
-                *self.sender.lock() = next.take().map(|(_, s)| s);
-            }
-        }
+        self.change_key();
         {
             let mut s = self.sender.lock();
             let Some(s) = s.as_mut() else { return false };
@@ -409,7 +412,7 @@ mod tests {
         m.send_frame(b"opus", 1, &mut Vec::new());
         assert_eq!(epoch(&m), Some(1), "still too early");
         m.next_sender.lock().as_mut().unwrap().0 = Instant::now();
-        m.send_frame(b"opus", 1, &mut Vec::new());
+        m.change_key();
         assert_eq!(epoch(&m), Some(2), "in use from its time on");
         m.set_sender(sender(4).0, Some(delay));
         m.set_sender(sender(3).0, None);

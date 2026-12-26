@@ -544,8 +544,12 @@ pub struct CallView {
     pub id: CallId,
     pub conv: ConvId,
     pub phase: CallPhase,
-    /// Participants with verified media keys (excluding ourselves).
+    /// Everyone else in the call. All of them have our key and may hear us, so
+    /// all of them are to be shown.
     pub participants: Vec<IdentityKey>,
+    /// Those of them whose key we do not have yet: they hear us, and we do not
+    /// hear them.
+    pub connecting: Vec<IdentityKey>,
     pub muted: bool,
     pub deafened: bool,
     pub audio_error: Option<String>,
@@ -556,6 +560,13 @@ pub struct CallView {
     /// What the others show. The pictures come through
     /// [`crate::ClientHandle::pictures`].
     pub videos: Vec<VideoView>,
+}
+
+impl CallView {
+    /// Whether we hear `who`, and they hear us.
+    pub fn connected(&self, who: &IdentityKey) -> bool {
+        self.participants.contains(who) && !self.connecting.contains(who)
+    }
 }
 
 /// How the current call is doing, about once a second while it lasts.
