@@ -92,6 +92,26 @@ the relay cannot tell who writes to you, and knows nothing of your list.
 To remove a contact, open the conversation's details (<kbd>Ctrl</kbd>+<kbd>I</kbd>)
 and choose **Remove contact**.
 
+## Status
+
+Click your name at the bottom of the sidebar.
+
+- **Set a status**: a few words beside your name, such as "In a meeting", for an
+  hour, four hours, the day, or until you change it. Your contacts and the
+  members of your groups see it.
+- **Show when I am online** is off at first. In **Settings › Privacy and
+  security**, choose who sees it: nobody, your contacts, or also the members of
+  your groups. It works both ways: with nobody, you do not see who is online
+  either.
+- Then choose **Online**, **Do not disturb**, or **Invisible**: you appear
+  offline, and still see the others.
+
+A green mark on a picture means online, a red one with a bar that they do not
+want to be disturbed. The header of a group shows who is there, and the list of
+its members starts with them. Someone who loses their connection is shown for up
+to ten minutes more. The relay cannot read any of it
+([what it can guess](../../reference/security/#who-is-online)).
+
 ## Messages
 
 Type in the composer and press <kbd>Enter</kbd> to send;
@@ -333,9 +353,9 @@ To use it for something else, delete its profile folder.
 
 | Part | |
 |---|---|
-| **Profile** | your name, your picture (cropped to a square and made small on your device) and your ID |
+| **Profile** | your name, your status, your picture (cropped to a square and made small on your device) and your ID |
 | **Devices** | the devices that share your identity |
-| **Privacy and security** | passphrase, backup, blocked people |
+| **Privacy and security** | who sees when you are online, passphrase, backup, blocked people |
 | **Appearance** | light, dark, or the theme of the system |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk |
 | **Notifications** | do not disturb, what notifications show, sounds |

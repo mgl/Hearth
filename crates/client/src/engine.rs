@@ -49,6 +49,7 @@ mod receive;
 mod relay;
 mod send;
 mod sounds;
+mod status;
 mod sync;
 mod views;
 use alerts::Told;
@@ -57,6 +58,7 @@ use files::Upload;
 use linking::{Joining, Linking};
 use notes::Notes;
 use sounds::Sound;
+use status::Statuses;
 
 const MAX_BODY: usize = 8000;
 /// How often what changed is saved, unless something waits to be sent.
@@ -185,6 +187,7 @@ pub struct Engine {
     call: Option<Call>,
     ringing: HashMap<CallId, (IdentityKey, Instant)>,
     voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
+    statuses: Statuses,
     connected: bool,
     anon_connected: bool,
     /// The live session goes over TCP (UDP blocked).
@@ -302,6 +305,7 @@ impl Engine {
             call: None,
             ringing: HashMap::new(),
             voice: HashMap::new(),
+            statuses: Statuses::default(),
             connected: false,
             anon_connected: false,
             over_tcp: false,
@@ -379,6 +383,7 @@ impl Engine {
                     self.alert_more();
                     self.talk_ends();
                     self.forget_old_keys();
+                    self.tell_some();
                     self.flush();
                 }
                 _ = maint.tick() => self.maintenance(now_millis()),
@@ -386,6 +391,7 @@ impl Engine {
             self.flush_early();
         };
         self.leave_call();
+        self.go_offline();
         self.stop_linking();
         self.dirty = true;
         // final save, waiting for an asynchronous one if needed
@@ -503,6 +509,9 @@ impl Engine {
         let before = now.saturating_sub(HANDSHAKE_AGAIN_MS);
         self.st.sessions.repeat_handshakes(before);
         self.expire(now);
+        self.expire_statuses(now);
+        self.expire_presences(Instant::now());
+        self.share_presence();
         self.expire_linking();
         self.stop_unanswered();
         if self.connected && self.st.prekeys.needs_rotation(now) {
@@ -594,6 +603,8 @@ impl Engine {
                 self.profile_changed();
             }
             Command::SetPicture(p) => self.set_picture(p),
+            Command::SetStatus(s) => self.say_status(s),
+            Command::SetSharing(s) => self.set_sharing(s),
             Command::AddContact { id, name } => self.add_contact(id, &name),
             Command::RenameContact { id, name } => self.rename_contact(id, &name),
             Command::RemoveContact(id) => self.remove_contact(id),

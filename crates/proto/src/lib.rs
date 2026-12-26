@@ -36,9 +36,8 @@ pub type MemberId = [u8; 32];
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 10: signatures are also ML-DSA, and an identity is the hash of its
-/// keys.
-pub const PROTOCOL_VERSION: u16 = 10;
+/// Version 11: signals ([`ClientMsg::Signal`]).
+pub const PROTOCOL_VERSION: u16 = 11;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -54,6 +53,8 @@ pub const WEB_PATH: &str = "/hearth";
 pub const MAX_FRAME: usize = 256 * 1024;
 /// Max size of an end-to-end encrypted payload relayed by the server.
 pub const MAX_PAYLOAD: usize = 128 * 1024;
+/// Max size of the payload of a [`ClientMsg::Signal`].
+pub const MAX_SIGNAL: usize = 1024;
 /// Max number of recipients for one fan-out send.
 pub const MAX_RECIPIENTS: usize = 256;
 /// Max number of one-time prekeys stored per identity.
@@ -283,7 +284,7 @@ pub enum ClientMsg {
     },
     /// First frame of a connection that stays anonymous: no identity, so
     /// the relay cannot tell who sends what. [`ClientMsg::Send`],
-    /// [`ClientMsg::FetchBundle`], [`ClientMsg::GetTokenKey`], records, the
+    /// [`ClientMsg::Signal`], [`ClientMsg::FetchBundle`], [`ClientMsg::GetTokenKey`], records, the
     /// blob messages and calls go over such a connection only, and it carries
     /// nothing else but [`ClientMsg::Ping`]: anything on the wrong kind of
     /// connection is refused with [`ErrorCode::BadRequest`]. Answered by a
@@ -314,6 +315,14 @@ pub enum ClientMsg {
     GetRecord {
         req: u32,
         slot: RecordSlot,
+    },
+    /// Hand an opaque E2E payload, of at most [`MAX_SIGNAL`] bytes, to those
+    /// of `to` who are connected, as [`ServerMsg::Signal`]. The relay keeps
+    /// nothing for the others, and does not say who got it.
+    Signal {
+        to: Vec<IdentityKey>,
+        #[serde(with = "serde_bytes")]
+        payload: Vec<u8>,
     },
 }
 
@@ -458,6 +467,10 @@ pub enum ServerMsg {
         req: u32,
         data: Option<Vec<u8>>,
     },
+    /// A [`ClientMsg::Signal`] to this identity: nothing to acknowledge.
+    Signal {
+        payload: Bytes,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -506,6 +519,7 @@ mod tests {
     fn protocol_limits() {
         assert_eq!(MAX_FRAME, 262_144);
         assert_eq!(MAX_PAYLOAD, 131_072);
+        assert_eq!(MAX_SIGNAL, 1024);
         assert_eq!(MAX_RECIPIENTS, 256);
         assert_eq!(MAX_ROOM_SIZE, 32);
         assert_eq!(BLOB_CHUNK, 65_536);

@@ -207,6 +207,13 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                 slot: key(0xD1),
             },
         ),
+        (
+            "client.signal",
+            ClientMsg::Signal {
+                to: vec![key(9)],
+                payload: b"online".to_vec(),
+            },
+        ),
     ]
 }
 
@@ -342,6 +349,12 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 data: None,
             },
         ),
+        (
+            "server.signal",
+            ServerMsg::Signal {
+                payload: vec![0, 1, 2, 255].into(),
+            },
+        ),
     ]
 }
 
@@ -400,9 +413,9 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 20);
+    assert_eq!(c.len(), 21);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
-    assert_eq!(s.len(), 19);
+    assert_eq!(s.len(), 20);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
 }
 

@@ -127,19 +127,29 @@ impl HearthApp {
             .children(contacts.into_iter().map(|c| {
                 let id = c.id;
                 let selected = current == Some(ConvId::Direct(id));
+                let around = if selected { p.side_active } else { p.side };
                 nav_row(
                     ElementId::Name(format!("c-{}", hex(&id)).into()),
                     selected,
                     p,
                 )
-                .child(self.face(&id, 26.))
+                .when(c.status.is_some(), |d| d.h(px(46.)))
+                .child(self.present_face(&id, 26., around, p))
                 .child(
-                    div()
+                    v_flex()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
-                        .child(c.name.clone()),
+                        .child(
+                            div()
+                                .truncate()
+                                .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                .child(c.name.clone()),
+                        )
+                        .children(
+                            c.status
+                                .as_ref()
+                                .map(|s| small(s.text.clone(), p).truncate()),
+                        ),
                 )
                 .when(c.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
                 .when(c.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
@@ -187,6 +197,7 @@ impl HearthApp {
         let g = group.id;
         let open = !self.collapsed.contains(&g);
         let hover = p.side_active.opacity(0.6);
+        let online = self.online_in(group).len();
         v_flex()
             .child(
                 h_flex()
@@ -219,6 +230,10 @@ impl HearthApp {
                             .truncate()
                             .child(group.name.clone()),
                     )
+                    .when(online > 0, |d| {
+                        let count = small(online.to_string(), p);
+                        d.child(h_flex().gap_1().child(dot(p.success, 7.)).child(count))
+                    })
                     .when(group.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
                     .when(group.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
                     .when(!open && group.unread > 0, |d| {
@@ -342,8 +357,20 @@ impl HearthApp {
 
     fn render_user_panel(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let (color, status) = self.status(p);
-        let name = self.name_of(&self.me);
         let speaking = self.level_of(&self.me) > SPEAKING;
+        let face = div()
+            .relative()
+            .child(self.voice_face(&self.me, 34., speaking, p))
+            .child(
+                dot(color, 10.)
+                    .absolute()
+                    .bottom_0()
+                    .right_0()
+                    .border_2()
+                    .border_color(p.card),
+            );
+        let about = self.own_state().unwrap_or(status);
+        let me = self.status_button(face, about, p, cx);
         h_flex()
             .h(px(64.))
             .flex_none()
@@ -352,39 +379,7 @@ impl HearthApp {
             .gap_2()
             .border_t_1()
             .border_color(p.side_border)
-            .child(
-                div()
-                    .relative()
-                    .child(self.voice_face(&self.me, 34., speaking, p))
-                    .child(
-                        dot(color, 10.)
-                            .absolute()
-                            .bottom_0()
-                            .right_0()
-                            .border_2()
-                            .border_color(p.side),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.side_fg)
-                            .truncate()
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.muted_fg)
-                            .truncate()
-                            .child(status),
-                    ),
-            )
+            .child(div().flex_1().min_w_0().child(me))
             .children(self.reconnect_button(cx))
             .child(
                 Button::new("do-not-disturb")

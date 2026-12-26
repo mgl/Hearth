@@ -139,6 +139,7 @@ impl Engine {
             self.dirty = true;
             self.told.clear();
             self.ring();
+            self.share_presence();
         }
         self.emit(Event::AlertSettings(a));
     }
@@ -394,6 +395,7 @@ mod tests {
                 group,
                 name: name.into(),
                 picture: None,
+                status: None,
                 hello: false,
             };
             b.e.direct(from, 0, member);

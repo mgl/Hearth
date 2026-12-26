@@ -12,6 +12,8 @@ The first release. Hearth has:
   administrators, invite links and pictures.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, or set to disappear. Mentions, and requests from strangers.
+- **Statuses**: a few words beside your name, and who is online among your
+  contacts and in your groups. Showing when you are online is off by default.
 - **Files** up to 100 MB, images, GIFs that play, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing,
   push-to-talk, echo cancellation and neural noise suppression. They hold on

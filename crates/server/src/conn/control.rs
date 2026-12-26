@@ -147,6 +147,7 @@ impl<'a> Control<'a> {
                 let sent = self.send(to, payload).await;
                 self.answer(req, sent.map(|()| ServerMsg::Sent { req }))
             }
+            ClientMsg::Signal { to, payload } => self.signal(to, payload),
             ClientMsg::GetTokenKey { req } => {
                 let key = self.shared.tokens.key(now_millis());
                 self.reply(ServerMsg::TokenKey { req, key })
@@ -212,9 +213,18 @@ impl<'a> Control<'a> {
         if !self.bytes.take((payload.len() * to.len()) as f64) {
             return Err(ErrorCode::RateLimited);
         }
-        let mut seen = HashSet::with_capacity(to.len());
-        let to = to.into_iter().filter(|r| seen.insert(*r)).collect();
-        front::send(self.shared, to, payload.into()).await
+        front::send(self.shared, distinct(to), payload.into()).await
+    }
+
+    fn signal(&mut self, to: Vec<IdentityKey>, payload: Vec<u8>) -> Result<()> {
+        if payload.len() > MAX_SIGNAL || to.len() > MAX_RECIPIENTS {
+            return self.refuse(0, ErrorCode::TooLarge);
+        }
+        if !self.bytes.take((payload.len() * to.len()) as f64) {
+            return self.refuse(0, ErrorCode::RateLimited);
+        }
+        front::signal(self.shared, distinct(to), &payload.into());
+        Ok(())
     }
 
     fn join(&self, room: RoomId, member: MemberId, seat: [u8; 16]) -> Result<()> {
@@ -259,6 +269,11 @@ impl<'a> Control<'a> {
     fn reply(&self, m: ServerMsg) -> Result<()> {
         self.tx.try_send(m).map_err(|_| anyhow!("outbox full"))
     }
+}
+
+fn distinct(to: Vec<IdentityKey>) -> Vec<IdentityKey> {
+    let mut seen = HashSet::with_capacity(to.len());
+    to.into_iter().filter(|r| seen.insert(*r)).collect()
 }
 
 fn count_blob_bytes(bytes: usize, direction: &'static str) {

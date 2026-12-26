@@ -87,6 +87,13 @@ pub(super) fn fmt_clock(ts: u64) -> String {
     local(ts).map_or_else(String::new, |(t, _)| t.strftime("%H:%M").to_string())
 }
 
+/// When the day of `ts` ends here.
+pub(super) fn end_of_day(ts: u64) -> Option<u64> {
+    let (t, _) = local(ts)?;
+    let next = t.tomorrow().and_then(|t| t.start_of_day()).ok()?;
+    u64::try_from(next.timestamp().as_millisecond()).ok()
+}
+
 /// The time, with its date unless it is today.
 pub(super) fn fmt_time(ts: u64) -> String {
     let Some((t, today)) = local(ts) else {
@@ -267,8 +274,15 @@ pub(super) fn small(text: impl Into<SharedString>, p: Pal) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::day_name;
+    use super::{day_name, end_of_day, same_day};
     use jiff::civil::date;
+
+    #[test]
+    fn a_day_ends_at_midnight() {
+        let ts = 1_767_225_600_000;
+        let end = end_of_day(ts).unwrap();
+        assert!(end > ts && same_day(ts, end - 1) && !same_day(ts, end));
+    }
 
     #[test]
     fn days_have_a_name() {

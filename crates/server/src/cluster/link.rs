@@ -86,6 +86,11 @@ impl Link {
         sent
     }
 
+    /// Tell the other relay what may be lost: dropped if too much waits.
+    pub fn offer(&self, event: Event) {
+        let _ = self.events.try_send(event);
+    }
+
     fn close(&self, why: &[u8]) {
         self.conn.close(1u32.into(), why);
     }
@@ -405,6 +410,12 @@ fn event(shared: &Arc<Shared>, link: &Arc<Link>, event: Event) {
             conn,
             remaining,
         } => shared.sessions.one_time_low(&identity, conn, remaining),
+        Event::Signal { to, payload } => owner::signal(shared, &to, &payload),
+        Event::Signaled {
+            identity,
+            conn,
+            payload,
+        } => shared.sessions.signal(&identity, conn, payload),
     }
 }
 

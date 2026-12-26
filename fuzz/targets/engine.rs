@@ -4,9 +4,11 @@
 #![no_main]
 
 use hearth_client::fuzz::{
-    Admin, Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
+    Admin, Beat, Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
 };
-use hearth_client::{Command, ConvId, GroupId, GroupInvite, IdentityKey};
+use hearth_client::{
+    Audience, Command, ConvId, GroupId, GroupInvite, IdentityKey, Presence, Sharing, Status,
+};
 use hearth_crypto::media::{MediaKey, ProofKey};
 use hearth_crypto::sender_key::OwnSenderKey;
 use hearth_proto::encode;
@@ -113,6 +115,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     DirectContent::Profile {
                         name,
                         picture: None,
+                        status: None,
                     },
                 ),
                 2 if b % 4 == 1 => bench.direct(
@@ -121,6 +124,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         group,
                         name,
                         picture: Some(vec![b; 4].into()),
+                        status: None,
                         hello: a & 2 == 0,
                     },
                 ),
@@ -237,6 +241,29 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         },
                     )
                 }
+                9 if b % 4 == 1 => {
+                    let status = Status {
+                        text: name,
+                        until: (a % 2 == 0).then_some(ts),
+                    };
+                    bench.direct(from, DirectContent::Status(Some(status)))
+                }
+                9 if b % 4 == 2 => {
+                    // on time, whatever the rest is
+                    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+                    let beat = Beat {
+                        at: if a < 128 { now + ts % 8 } else { ts },
+                        presence: [Presence::Offline, Presence::Busy, Presence::Online]
+                            [usize::from(a % 3)],
+                        ask: b >= 128,
+                    };
+                    bench.direct(from, DirectContent::Presence { key: [a; 32], beat })
+                }
+                9 if b % 4 == 3 => bench.command(Command::SetSharing(Sharing {
+                    with: [Audience::Nobody, Audience::Contacts, Audience::Groups]
+                        [usize::from(a % 3)],
+                    invisible: a >= 128,
+                })),
                 9 => bench.direct(from, DirectContent::CallInvite { call }),
                 10 => bench.direct(from, DirectContent::CallCancel { call }),
                 11 => bench.direct(from, DirectContent::CallDecline { call }),

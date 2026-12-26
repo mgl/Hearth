@@ -89,6 +89,14 @@ async fn text(p: &Peer, body: &str) -> MessageView {
     .await
 }
 
+async fn seen(p: &Peer, who: IdentityKey, shown: Presence) {
+    wait(p, "presence", |e| {
+        matches!(e, Event::Presence { id, presence } if *id == who && *presence == shown)
+            .then_some(())
+    })
+    .await;
+}
+
 fn relay_config(listen: &str) -> hearth_server::Config {
     hearth_server::Config {
         listen: listen.parse().unwrap(),
@@ -252,6 +260,31 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
         matches!(e, Event::MessageDeleted { id: gone, .. } if *gone == id).then_some(())
     })
     .await;
+
+    // ---- who is online, for those who tell, and what people say
+    for p in [&b, &a] {
+        p.h.send(Command::SetSharing(Sharing {
+            with: Audience::Contacts,
+            invisible: false,
+        }));
+    }
+    seen(&a, b.h.me, Presence::Online).await;
+    seen(&b, a.h.me, Presence::Online).await;
+    let status = Status {
+        text: "On holiday".into(),
+        until: None,
+    };
+    a.h.send(Command::SetStatus(Some(status.clone())));
+    wait(&b, "status", |e| match e {
+        Event::Contact(c) if c.id == a.h.me => (c.status.as_ref() == Some(&status)).then_some(()),
+        _ => None,
+    })
+    .await;
+    b.h.send(Command::SetSharing(Sharing {
+        with: Audience::Contacts,
+        invisible: true,
+    }));
+    seen(&a, b.h.me, Presence::Offline).await;
 
     // ---- offline delivery + restart with persisted state
     let d_dir = tmp();
@@ -509,7 +542,11 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
     })
     .await;
 
-    for p in [&a, &b, &c, &d] {
+    // b, invisible, sees a go
+    let a_id = a.h.me;
+    a.h.send(Command::Shutdown);
+    seen(&b, a_id, Presence::Offline).await;
+    for p in [&b, &c, &d] {
         p.h.send(Command::Shutdown);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;

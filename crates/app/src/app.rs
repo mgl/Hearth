@@ -44,6 +44,7 @@ mod search;
 mod settings;
 mod sidebar;
 mod stage;
+mod status;
 mod talk;
 mod voice_notes;
 use alerts::About;
@@ -164,6 +165,11 @@ pub struct HearthApp {
     contacts: BTreeMap<IdentityKey, ContactView>,
     blocked: BTreeMap<IdentityKey, String>,
     groups: BTreeMap<GroupId, GroupView>,
+    /// Who is there, among those who tell.
+    online: HashMap<IdentityKey, Presence>,
+    /// What we say of ourselves, and who sees when we are online.
+    saying: Option<Status>,
+    sharing: Sharing,
     collapsed: BTreeSet<GroupId>,
     history: HashMap<ConvId, Vec<MessageView>>,
     current: Option<ConvId>,
@@ -332,6 +338,9 @@ impl HearthApp {
             contacts: BTreeMap::new(),
             blocked: BTreeMap::new(),
             groups: BTreeMap::new(),
+            online: HashMap::new(),
+            saying: None,
+            sharing: Sharing::default(),
             collapsed: BTreeSet::new(),
             history: HashMap::new(),
             current: None,

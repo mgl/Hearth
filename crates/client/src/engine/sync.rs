@@ -237,6 +237,8 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
         // of nobody: there is one name
         SetDisplayName(_) => (6, ConvId::Direct([0; 32])),
         SetPicture(_) => (7, ConvId::Direct([0; 32])),
+        SetStatus(_) => (8, ConvId::Direct([0; 32])),
+        SetSharing(_) => (9, ConvId::Direct([0; 32])),
         _ => return None,
     })
 }
@@ -250,6 +252,7 @@ fn passed_on(c: &DirectContent) -> bool {
             | Change { .. }
             | Lifetime(_)
             | Profile { .. }
+            | Status(_)
             | Member { .. }
             | GroupState(_)
             | GroupLeave { .. }
