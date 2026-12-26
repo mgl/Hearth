@@ -199,10 +199,10 @@ impl Engine {
             Ok(r) => r,
             Err(e) => return self.error(format!("Could not sign our devices: {e}")),
         };
-        let version = record.version;
+        let (version, costs) = (record.version, self.devices_cost);
         let (wallet, tx, me) = (self.wallet.clone(), self.internal_tx.clone(), self.me());
         rt::spawn(async move {
-            match put_record(&wallet, record).await {
+            match put_record(&wallet, record, costs).await {
                 Ok(()) => {
                     let _ = tx.send(Internal::DevicesKept(version));
                 }
@@ -246,9 +246,15 @@ async fn get_record(net: &Net, person: &IdentityKey) -> Option<Vec<u8>> {
 }
 
 /// Send `record`. The relay asks a token for the first one only, and refuses
-/// with `BadRequest` one it has a later one for.
-async fn put_record(wallet: &Wallet, record: Record) -> Result<(), ErrorCode> {
+/// with `BadRequest` one it has a later one for. When it surely `costs` one,
+/// it goes with it at once: sent twice, it delays the first message by seconds
+/// on a slow link.
+async fn put_record(wallet: &Wallet, record: Record, costs: bool) -> Result<(), ErrorCode> {
     let mut token = None;
+    if costs {
+        // without one, the relay says what is wrong
+        token = wallet.take(1).await.ok().and_then(|mut t| t.pop());
+    }
     let mut refused = false;
     loop {
         let (req, paid) = (transfer::next_req(), token.is_some());
@@ -832,11 +838,15 @@ pub(super) mod tests {
             ),
         ];
         for (answers, result, tokens) in cases {
-            let put = async |w: Wallet| put_record(&w, record.clone()).await;
+            let put = async |w: Wallet| put_record(&w, record.clone(), false).await;
             assert_eq!(answered(answers, 1, put).await, (result, tokens.to_vec()));
         }
+        // to a relay that does not know us
+        let put = async |w: Wallet| put_record(&w, record.clone(), true).await;
+        let once = answered(vec![stored], 1, put).await;
+        assert_eq!(once, (Ok(()), vec![true]));
         // an answer to something else
-        let put = async |w: Wallet| put_record(&w, record.clone()).await;
+        let put = async |w: Wallet| put_record(&w, record.clone(), false).await;
         let odd = |req| ServerMsg::Record { req, data: None };
         let (r, _) = answered(vec![odd], 0, put).await;
         assert_eq!(r, Err(ErrorCode::Internal));
@@ -888,7 +898,7 @@ pub(super) mod tests {
                 }
             };
             let result = tokio::select! {
-                r = put_record(&wallet, record.clone()) => r,
+                r = put_record(&wallet, record.clone(), false) => r,
                 () = relay => unreachable!(),
             };
             let expected = if stored {
@@ -947,7 +957,18 @@ pub(super) mod tests {
             signed_prekey: None,
             tcp: false,
         });
-        assert!(puts(&mut b).await, "it lost what it had");
+        let token = Token {
+            nonce: random(),
+            mac: random(),
+        };
+        b.e.wallet.put_back(vec![token]);
+        b.online();
+        let asked = b.relay_asked().await;
+        let paid = |m: &ClientMsg| matches!(m, ClientMsg::PutRecord { token: Some(_), .. });
+        assert_eq!(asked.iter().filter(|m| paid(m)).count(), 1, "it lost all");
+        assert!(b.e.devices_cost);
+        b.e.internal(Internal::DevicesKept(version));
+        assert!(!b.e.devices_cost);
     }
 
     #[tokio::test(start_paused = true)]

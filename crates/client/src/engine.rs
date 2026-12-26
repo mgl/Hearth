@@ -207,6 +207,8 @@ pub struct Engine {
     check_devices: bool,
     /// The version of our list that the relay has, and when it took it.
     devices_kept: Option<(u64, Instant)>,
+    /// The relay knew nothing of us: it asks a token for our list.
+    devices_cost: bool,
     /// The relay did not take our devices.
     publish_again: bool,
     /// We do what another of our devices did: nobody is told.
@@ -314,6 +316,7 @@ impl Engine {
             joined: false,
             check_devices: false,
             devices_kept: None,
+            devices_cost: false,
             publish_again: false,
             mirroring: false,
             talk: Talk::default(),
@@ -551,7 +554,10 @@ impl Engine {
                 result,
             } => self.copy_given(key, to, &code, result),
             Internal::CopyTaken(copy) => self.copy_taken(copy),
-            Internal::DevicesKept(v) => self.devices_kept = Some((v, Instant::now())),
+            Internal::DevicesKept(v) => {
+                self.devices_kept = Some((v, Instant::now()));
+                self.devices_cost = false;
+            }
             Internal::DevicesNotKept => self.publish_again = true,
             Internal::Devices(person, data) => self.devices_answer(person, data),
             Internal::Bundle(peer, bundle) => self.bundle_answer(peer, bundle),

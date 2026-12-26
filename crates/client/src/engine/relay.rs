@@ -75,6 +75,7 @@ impl Engine {
                     // fresh server (or it lost its state): our old one-time keys are gone
                     self.st.prekeys.clear_one_time();
                     self.devices_kept = None;
+                    self.devices_cost = true;
                     self.st.sessions.repeat_handshakes(u64::MAX);
                 }
                 if signed_prekey != Some(self.st.prekeys.signed_key()) {
