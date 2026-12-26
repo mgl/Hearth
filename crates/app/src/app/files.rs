@@ -19,9 +19,13 @@ pub(super) enum FileSlot {
         total: u64,
     },
     Ready {
+        /// To save it: a desktop app saves files from the client instead.
+        #[cfg(target_arch = "wasm32")]
         data: Arc<Vec<u8>>,
         image: Option<Picture>,
     },
+    /// Where the user wanted it.
+    Saved,
     Failed(String),
 }
 
@@ -63,6 +67,14 @@ fn preview_size((w, h): (u32, u32)) -> (f32, f32) {
     ((w * k).max(24.), (h * k).max(24.))
 }
 
+/// Where to save files, unless the user says otherwise.
+#[cfg(not(target_arch = "wasm32"))]
+fn downloads() -> std::path::PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    let mut dirs = [home.join("Downloads"), home].into_iter();
+    dirs.find(|d| d.is_dir()).unwrap_or_default()
+}
+
 impl HearthApp {
     /// Send files to the open conversation; the composer's text becomes the
     /// caption of the first one.
@@ -72,31 +84,13 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(conv) = self.current.filter(|c| !self.is_request(*c)) else {
-            return;
-        };
         if files.is_empty() {
             return;
         }
-        // the text being edited is another message's
-        if matches!(self.composing, Some(Composing::Edit(_))) {
-            self.stop_composing(window, cx);
-        }
-        let mut caption = self.composer.read(cx).value().trim().to_string();
-        let mut reply = self.reply_to();
-        self.composer
-            .update(cx, |s, cx| s.set_value("", window, cx));
+        let Some((conv, mut caption, mut reply)) = self.take_composed(window, cx) else {
+            return;
+        };
         for (name, data) in files {
-            if data.len() as u64 > MAX_FILE {
-                window.push_notification(
-                    Notification::warning(format!(
-                        "{name} is too large (at most {}).",
-                        fmt_size(MAX_FILE)
-                    )),
-                    cx,
-                );
-                continue;
-            }
             self.client.send(Command::SendFile {
                 conv,
                 channel: self.channel.clone(),
@@ -108,7 +102,26 @@ impl HearthApp {
         }
     }
 
-    /// Read files from disk off the UI thread, then send them.
+    /// The conversation that files go to, with what the composer says and
+    /// answers.
+    fn take_composed(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(ConvId, String, Option<MsgId>)> {
+        let conv = self.current.filter(|c| !self.is_request(*c))?;
+        // the text being edited is another message's
+        if matches!(self.composing, Some(Composing::Edit(_))) {
+            self.stop_composing(window, cx);
+        }
+        let caption = self.composer.read(cx).value().trim().to_string();
+        let reply = self.reply_to();
+        self.composer
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        Some((conv, caption, reply))
+    }
+
+    /// Send files from disk, as [`Self::send_files`] does.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn send_paths(
         &mut self,
@@ -116,51 +129,30 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let read = cx.background_spawn(async move {
-            paths
-                .into_iter()
-                .filter(|p| p.is_file())
-                .map(|p| {
-                    let name = p
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "file".into());
-                    let too_big = std::fs::metadata(&p).is_ok_and(|m| m.len() > MAX_FILE);
-                    let data = if too_big {
-                        Ok(Vec::new())
-                    } else {
-                        std::fs::read(&p)
-                    };
-                    (name, too_big, data)
-                })
-                .collect::<Vec<_>>()
+        if paths.is_empty() {
+            return;
+        }
+        let Some((conv, caption, reply)) = self.take_composed(window, cx) else {
+            return;
+        };
+        self.client.send(Command::SendPaths {
+            conv,
+            channel: self.channel.clone(),
+            paths,
+            caption,
+            reply,
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let files = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let mut ok = Vec::new();
-                for (name, too_big, data) in files {
-                    match data {
-                        _ if too_big => window.push_notification(
-                            Notification::warning(format!(
-                                "{name} is too large (at most {}).",
-                                fmt_size(MAX_FILE)
-                            )),
-                            cx,
-                        ),
-                        Ok(d) => ok.push((name, d)),
-                        Err(e) => window.push_notification(
-                            Notification::error(format!("Could not read {name}: {e}")),
-                            cx,
-                        ),
-                    }
-                }
-                if !ok.is_empty() {
-                    this.send_files(ok, window, cx);
-                }
-            });
+    }
+
+    /// What the button that sends files says.
+    pub(super) fn attach_tip(&self) -> String {
+        let max = self.max_file.map(|max| match cfg!(target_arch = "wasm32") {
+            true => max.min(MAX_IN_MEMORY),
+            false => max,
+        });
+        max.map_or("Send files".into(), |max| {
+            format!("Send files (up to {})", fmt_size(max))
         })
-        .detach();
     }
 
     pub(super) fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -234,8 +226,30 @@ impl HearthApp {
         }
     }
 
-    /// Save a message's file where the user chooses (desktop) or to the
-    /// browser's downloads; fetches it first when needed.
+    /// Save a message's file where the user chooses.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn save(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(a) = &m.attachment else { return };
+        let (conv, id, total) = (m.conv, m.id, a.size);
+        let to = cx.prompt_for_new_path(&downloads(), Some(&a.name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(to))) = to.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if !matches!(this.files.get(&id), Some(FileSlot::Ready { .. })) {
+                    let slot = FileSlot::Transfer { done: 0, total };
+                    this.files.insert(id, slot);
+                    this.remeasure(id);
+                }
+                this.client.send(Command::SaveFile { conv, id, to });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Hand a message's file to the browser's downloads; fetches it first
+    /// when needed.
+    #[cfg(target_arch = "wasm32")]
     pub(super) fn save(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
         let Some(a) = m.attachment.clone() else {
             return;
@@ -265,6 +279,14 @@ impl HearthApp {
         });
     }
 
+    fn cancel_transfer(&mut self, m: &MessageView) {
+        self.save_when_ready.remove(&m.id);
+        self.client.send(Command::CancelFile {
+            conv: m.conv,
+            id: m.id,
+        });
+    }
+
     pub(super) fn send_pasted(
         &mut self,
         pasted: &Pasted,
@@ -284,7 +306,8 @@ impl HearthApp {
         }
     }
 
-    /// A file arrived: show it if it is a picture, save it if it was asked.
+    /// A file arrived: show it if it is a picture, and in a browser, save it
+    /// if it was asked.
     pub(super) fn on_file(
         &mut self,
         conv: ConvId,
@@ -298,6 +321,7 @@ impl HearthApp {
         let att = message.and_then(|m| m.attachment.clone());
         let data = Arc::new(data);
         let image = (att.as_ref()).and_then(|a| Picture::new(a, &data, window.scale_factor(), cx));
+        #[cfg(target_arch = "wasm32")]
         if self.save_when_ready.remove(&id)
             && let Some(a) = &att
         {
@@ -306,7 +330,12 @@ impl HearthApp {
         if image.is_some() {
             tracing::debug!("ui: picture shown");
         }
-        self.files.insert(id, FileSlot::Ready { data, image });
+        let slot = FileSlot::Ready {
+            #[cfg(target_arch = "wasm32")]
+            data,
+            image,
+        };
+        self.files.insert(id, slot);
         self.remeasure(id);
     }
 
@@ -320,12 +349,7 @@ impl HearthApp {
     ) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let home = std::env::home_dir().unwrap_or_default();
-            let dir = [home.join("Downloads"), home]
-                .into_iter()
-                .find(|d| d.is_dir())
-                .unwrap_or_default();
-            let rx = cx.prompt_for_new_path(&dir, Some(name));
+            let rx = cx.prompt_for_new_path(&downloads(), Some(name));
             cx.spawn_in(window, async move |this, cx| {
                 let Ok(Ok(Some(path))) = rx.await else {
                     return;
@@ -456,11 +480,12 @@ fn file_card(
     p: Pal,
     cx: &mut Context<HearthApp>,
 ) -> AnyElement {
+    let mut moving = false;
     let (status, status_color) = match slot {
         Some(FileSlot::Transfer { done, total }) if done < total => {
+            moving = true;
             let pct = percent(*done, *total);
-            // the sender's own file never downloads: it is kept locally
-            let verb = if m.outgoing {
+            let verb = if m.outgoing && m.status == MessageStatus::Pending {
                 "Uploading"
             } else {
                 "Downloading"
@@ -468,6 +493,7 @@ fn file_card(
             (format!("{} · {verb} {pct}%", fmt_size(a.size)), p.muted_fg)
         }
         Some(FileSlot::Failed(r)) => (r.clone(), p.danger),
+        Some(FileSlot::Saved) => (format!("{} · Saved", fmt_size(a.size)), p.muted_fg),
         _ => (fmt_size(a.size), p.muted_fg),
     };
     let msg = m.clone();
@@ -513,13 +539,14 @@ fn file_card(
         )
         .child(
             Button::new(SharedString::from(format!("save-{}", hex(&m.id))))
-                .icon(I::Download)
+                .icon(if moving { I::X } else { I::Download })
                 .ghost()
-                .tooltip("Save")
+                .tooltip(if moving { "Cancel" } else { "Save" })
                 .disabled(m.status == MessageStatus::Failed)
                 .on_click(
-                    cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.save(&msg, window, cx)
+                    cx.listener(move |this, _: &ClickEvent, window, cx| match moving {
+                        true => this.cancel_transfer(&msg),
+                        false => this.save(&msg, window, cx),
                     }),
                 ),
         )

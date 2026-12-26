@@ -347,8 +347,10 @@ mod tests {
         let (_, _, mut second) = three("file").await;
         let peer = random();
         let file = |size| FileRef {
-            blob: [1; 16],
-            key: [2; 32],
+            parts: vec![Part {
+                blob: [1; 16],
+                key: [2; 32],
+            }],
             size,
             name: "cat.png".into(),
             mime: "image/png".into(),

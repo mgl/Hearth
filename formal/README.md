@@ -175,7 +175,7 @@ theorem rests on anything but the axioms of Lean: no `sorry` goes through.
 | [Record](aeneas/Hearth/Proto/Record.lean) | `proto/src/record.rs` | However a stream of records is cut on its way, the reader gives the same records, whole and in order; it never panics |
 | [Replay](aeneas/Hearth/Crypto/Replay.lean) | `crypto/src/replay.rs` | For any sequence of packets, each counter is taken once at most, and `check` and `mark` never panic |
 | [Pad](aeneas/Hearth/Crypto/Pad.lean) | `prims.rs` (`pad`, `unpad`) | `unpad` gives back what `pad` was given, and refuses what is not padded |
-| [File](aeneas/Hearth/Crypto/File.lean) | `crypto/src/file.rs` | A file up to 100 MiB comes back the same; what opens is exactly what was sealed, each chunk in its place, with none missing or added; no nonce serves twice for a file; no chunk size or offset overflows |
+| [File](aeneas/Hearth/Crypto/File.lean) | `crypto/src/file.rs` | What one key seals, up to 100 MiB, comes back the same (a larger file is several parts, of 64 MiB and a key each); what opens is exactly what was sealed, each chunk in its place, with none missing or added; no nonce serves twice for a key; no chunk size or offset overflows |
 | [Seen](aeneas/Hearth/Client/Seen.lean) | `client/src/seen.rs` | A message id that was taken is refused as long as fewer than 20,000 others came after it, and memory stays bounded |
 | [Admins](aeneas/Hearth/Client/Admins.lean) | `client/src/admins.rs` | Whatever the order in which members hear of lists of administrators, all end with the same one; a change replaces the list that it was made from, and those who have that list accept it; nobody takes the role from an administrator named before them unless their list tells of another change by one of those |
 

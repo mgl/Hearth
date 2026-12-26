@@ -36,7 +36,18 @@ relay:
     [messages]
     storage = "4 GiB"
     [files]
-    storage = "10 GiB"
+    storage = "50 GiB"
+
+  # Keep the files in an S3 bucket, shared by all replicas, rather than on
+  # their volumes. files.storage is then only for those on their way.
+  bucket:
+    endpoint: ""          # e.g. https://s3.eu-west-3.amazonaws.com; empty: no bucket
+    name: ""
+    region: us-east-1
+    # the id of the access key, and the name of a Secret whose key `secret`
+    # holds its secret
+    key: ""
+    secretName: ""
 
   service:
     # UDP (QUIC, WebTransport) and TCP (fallback) on the same port: a
@@ -61,7 +72,7 @@ relay:
   persistence:
     # TLS identity (desktop clients pin it), offline message queues and files.
     enabled: true
-    size: 20Gi
+    size: 60Gi
     storageClassName: ""
     accessModes: [ReadWriteOnce]
 

@@ -49,9 +49,6 @@ impl TokenBucket {
 pub const CONTROL_RATE: (f64, f64) = (60.0, 300.0);
 /// Payload bytes per second (burst) per connection for `Send`.
 pub const BYTES_RATE: (f64, f64) = (2.0 * 1024.0 * 1024.0, 8.0 * 1024.0 * 1024.0);
-/// Attachment bytes per second (burst) per connection, uploads and
-/// downloads together: requests wait rather than fail.
-pub const BLOB_RATE: (f64, f64) = (8.0 * 1024.0 * 1024.0, 32.0 * 1024.0 * 1024.0);
 /// Blob chunks buffered for a connection's writer: a slow reader holds back
 /// its own downloads, and the relay holds at most this many chunks for it.
 pub const BULK_OUTBOX: usize = 4;
@@ -128,7 +125,6 @@ mod tests {
         assert_eq!(CONTROL_RATE, (60.0, 300.0));
         assert_eq!(BYTES_RATE, (2.0 * MIB, 8.0 * MIB));
         assert_eq!(BYTES_RATE, (2_097_152.0, 8_388_608.0));
-        assert_eq!(BLOB_RATE, (8_388_608.0, 33_554_432.0));
         assert_eq!(DATAGRAM_RATE, (700.0, 1400.0));
     }
 }
