@@ -1,5 +1,6 @@
 module
 public import Aeneas
+public import Hearth.Queue
 @[expose] public section
 open Aeneas Aeneas.Std Result
 
@@ -16,8 +17,3 @@ def std.hash.random.RandomState : Type := Unit
 
 @[rust_type "std::hash::random::DefaultHasher"]
 def std.hash.random.DefaultHasher : Type := Unit
-
-/-- Its elements, the front first. -/
-@[rust_type "alloc::collections::vec_deque::VecDeque"]
-structure alloc.collections.vec_deque.VecDeque (T : Type _) (A : Type _) where
-  elems : alloc.vec.Vec T

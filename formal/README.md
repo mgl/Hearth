@@ -93,7 +93,8 @@ some line  (*-name*)   a line that the variant removes
   whose memory is bounded, which led to the case; the test
   `a_first_message_is_never_taken_twice` (`session.rs`) reproduced it. The
   prekey store now remembers the first messages taken under each signed
-  prekey (up to 4,096 each), as long as it keeps that prekey.
+  prekey (up to 4,096 each), as long as it keeps that prekey, which is
+  [proved on the code](#the-code).
 - **A participant of a call could make frames that others took as another
   participant's (fixed).** Media keys are symmetric: each participant gives
   its key to the others, who could then seal frames under it and speak in
@@ -133,10 +134,9 @@ some line  (*-name*)   a line that the variant removes
   reuse (each nonce is derived, counted or random), nor timing.
 - **State that grows or rolls back.** ProVerif reasons about any number of
   sessions by forgetting their order. The replay window of calls, that a
-  message id is taken once and which state of a group wins are proved
-  [on the code](#the-code). That a first message is taken once
-  (`x3dh.rs`, `session.rs`) and that a device list is never replaced by an
-  older one are left to the tests and the `session` fuzz target.
+  message id or a first message is taken once, and which state of a group
+  wins, are proved [on the code](#the-code). That a device list is never
+  replaced by an older one is left to the tests and the `session` fuzz target.
 - **PQXDH** is proved with Alice starting sessions and Bob answering
   anyone. Sessions that Alice starts with someone whose keys the attacker
   holds, and Alice answering sessions at the same time, are left out: with
@@ -176,6 +176,7 @@ theorem rests on anything but the axioms of Lean: no `sorry` goes through.
 | [Replay](aeneas/Hearth/Crypto/Replay.lean) | `crypto/src/replay.rs` | For any sequence of packets, each counter is taken once at most, and `check` and `mark` never panic |
 | [Pad](aeneas/Hearth/Crypto/Pad.lean) | `prims.rs` (`pad`, `unpad`) | `unpad` gives back what `pad` was given, and refuses what is not padded |
 | [File](aeneas/Hearth/Crypto/File.lean) | `crypto/src/file.rs` | A file up to 100 MiB comes back the same; what opens is exactly what was sealed, each chunk in its place, with none missing or added; no nonce serves twice for a file; no chunk size or offset overflows |
+| [Taken](aeneas/Hearth/Crypto/Taken.lean) | `crypto/src/taken.rs` | A first message that was taken is refused as long as its signed prekey is there and fewer than 4,096 others were taken under it, whatever happens under other prekeys; only those that were taken are refused, and memory stays bounded |
 | [Seen](aeneas/Hearth/Client/Seen.lean) | `client/src/seen.rs` | A message id that was taken is refused as long as fewer than 20,000 others came after it, and memory stays bounded |
 | [Admins](aeneas/Hearth/Client/Admins.lean) | `client/src/admins.rs` | Whatever the order in which members hear of lists of administrators, all end with the same one; a change replaces the list that it was made from, and those who have that list accept it; nobody takes the role from an administrator named before them unless their list tells of another change by one of those |
 
@@ -183,12 +184,13 @@ theorem rests on anything but the axioms of Lean: no `sorry` goes through.
 
 - Charon, Aeneas and the kernel of Lean. The Rust compiler is not verified.
 - The models of what is not translated, written by hand in
-  `TypesExternal.lean` and `FunsExternal.lean` of each crate: functions of the
-  standard library that Aeneas does not know (hash sets, queues, some
-  iterators), and the cryptographic primitives. Of AES-GCM the proofs use only
-  that the tag adds 16 bytes and that two plaintexts never give the same
-  ciphertext under one key, nonce and associated data. That nobody else can
-  make a ciphertext that opens is ProVerif's side.
+  `Queue.lean`, and `TypesExternal.lean` and `FunsExternal.lean` of each
+  crate: functions of the standard library that Aeneas does not know (hash
+  sets, ordered maps, queues, some iterators), and the cryptographic
+  primitives. Of AES-GCM the proofs use only that the tag adds 16 bytes and
+  that two plaintexts never give the same ciphertext under one key, nonce and
+  associated data. That nobody else can make a ciphertext that opens is
+  ProVerif's side.
 - 64-bit counters that do not overflow, where a theorem says so (`room`).
 
 ### What they found
@@ -204,9 +206,11 @@ theorem rests on anything but the axioms of Lean: no `sorry` goes through.
 ### What is not proved
 
 The rest of the client: the engine is asynchronous, and works on hash maps and
-on the network, which Aeneas does not translate. Also left: sessions and first
-messages (`session.rs`, `x3dh.rs`), the decoding of messages by `serde` and
-`postcard`, and the relay. Tests and fuzzing cover them.
+on the network, which Aeneas does not translate. Also left: sessions and the key
+agreement (`session.rs`, `x3dh.rs`), which ask `taken.rs` before they open a
+first message and tell it after, and drop the oldest signed prekey with what was
+taken under it; the decoding of messages by `serde` and `postcard`, and the
+relay. Tests and fuzzing cover them.
 
 ### Install Aeneas
 
