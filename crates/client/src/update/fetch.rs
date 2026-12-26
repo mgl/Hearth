@@ -385,12 +385,15 @@ mod tests {
             address: listener.local_addr().unwrap().to_string(),
             ..Default::default()
         };
+        let there = proxy.address.clone();
         let asked = std::thread::spawn(move || {
             let mut first = [0; 64];
             let n = listener.accept().unwrap().0.read(&mut first).unwrap();
             String::from_utf8_lossy(&first[..n]).into_owned()
         });
         get("https://localhost:1/list", 10, &proxy).unwrap_err();
+        // it waits for ever otherwise, if nothing came
+        let _ = TcpStream::connect(there);
         let asked = asked.join().unwrap();
         assert!(asked.starts_with("CONNECT localhost:1 "), "{asked}");
 
