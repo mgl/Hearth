@@ -1,4 +1,5 @@
 import Hearth.Client.Funs
+import Hearth.Last
 
 /-! The messages already taken (`crates/client/src/seen.rs`): a message is
 taken once, until 20,000 others came after it. -/
@@ -8,9 +9,6 @@ open Aeneas Aeneas.Std Result hearth_client
 namespace hearth_client.seen
 
 abbrev Id := Array U8 16#usize
-
-/-- The last 20,000 of a list. -/
-def last (l : List Id) : List Id := l.drop (l.length - 20000)
 
 /-- The queue and the set hold the same ids, each once, 20,000 at most. -/
 structure Good (s : Seen) : Prop where
@@ -32,7 +30,7 @@ theorem mark_spec (s : Seen) (id : Id) (h : Good s) :
     ∃ fresh s', mark s id = ok (fresh, s') ∧ Good s' ∧
       (fresh = true ↔ id ∉ s.ids.elems.val) ∧
       s'.ids.elems.val =
-        if id ∈ s.ids.elems.val then s.ids.elems.val else last (s.ids.elems.val ++ [id]) := by
+        if id ∈ s.ids.elems.val then s.ids.elems.val else last 20000 (s.ids.elems.val ++ [id]) := by
   obtain ⟨same, once, few⟩ := h
   unfold mark std.collections.hash.set.HashSet.insert
   have hin : id ∈ s.set.elems ↔ id ∈ s.ids.elems.val := by rw [same]; rfl
@@ -97,7 +95,7 @@ theorem mark_spec (s : Seen) (id : Id) (h : Good s) :
       · rw [ite_eq_right hid, hl]
         have e : (a :: (l ++ [id])).length - 20000 = 1 := by
           simp only [List.length_cons, List.length_append, List.length_nil]; omega
-        show _ = last (a :: (l ++ [id]))
+        show _ = last 20000 (a :: (l ++ [id]))
         rw [last, e]; rfl
     · have hc : ¬ v.len > SEEN_IDS := by simp only [SEEN_IDS]; scalar_tac
       rw [ite_eq_right hc]
@@ -106,23 +104,6 @@ theorem mark_spec (s : Seen) (id : Id) (h : Good s) :
         by simp [hid], ?_⟩
       show v.val = _
       rw [ite_eq_right hid, ← hv, last, hl, Nat.sub_eq_zero_of_le (by omega), List.drop_zero]
-
-theorem last_append (a t : List Id) : last (last a ++ t) = last (a ++ t) := by
-  unfold last
-  generalize 20000 = n
-  by_cases h : a.length ≤ n
-  · rw [Nat.sub_eq_zero_of_le h, List.drop_zero]
-  · have e : a ++ t = a.take (a.length - n) ++ (a.drop (a.length - n) ++ t) := by
-      rw [← List.append_assoc, List.take_append_drop]
-    conv_rhs => rw [e]
-    generalize hp : a.take (a.length - n) = p
-    generalize hq : a.drop (a.length - n) = q
-    have hpq : p.length + q.length = a.length := by
-      rw [← hp, ← hq, List.length_take, List.length_drop]; omega
-    have hqn : q.length = n := by rw [← hq, List.length_drop]; omega
-    have hk : (p ++ (q ++ t)).length - n = p.length + ((q ++ t).length - n) := by
-      simp only [List.length_append]; omega
-    rw [hk, ← List.drop_drop, List.drop_left' rfl, List.length_append]
 
 /-- Marks each id of a list, one after the other. -/
 noncomputable def run (s : Seen) : List Id → Result (List Bool × Seen)
@@ -134,7 +115,7 @@ noncomputable def run (s : Seen) : List Id → Result (List Bool × Seen)
 
 theorem run_spec (ids : List Id) (s : Seen) (h : Good s) :
     ∃ l s', run s ids = ok (l, s') ∧ Good s' ∧
-      ∃ t, t.length ≤ ids.length ∧ s'.ids.elems.val = last (s.ids.elems.val ++ t) := by
+      ∃ t, t.length ≤ ids.length ∧ s'.ids.elems.val = last 20000 (s.ids.elems.val ++ t) := by
   induction ids generalizing s with
   | nil =>
     refine ⟨_, _, rfl, h, [], Nat.le_refl _, ?_⟩

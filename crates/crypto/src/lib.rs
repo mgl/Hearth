@@ -42,6 +42,7 @@ pub mod safety;
 pub mod seal;
 pub mod sender_key;
 pub mod session;
+mod taken;
 pub mod token;
 pub mod x3dh;
 
