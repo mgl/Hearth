@@ -568,6 +568,8 @@ impl Video {
     fn pace(&self, media: &MediaShared, dt: Duration, now: Instant) {
         let rate = self.rate();
         let mut out = self.out.lock();
+        // even with nothing to send: the key before is forgotten
+        out.change_key(now);
         // somewhat faster than the average: frames are not all of one size
         let bytes = rate as f32 / 8.0 * 1.5;
         let burst = (bytes * 0.02).max(3000.0);
@@ -1149,6 +1151,12 @@ mod tests {
         assert_eq!(epoch(&a), Some(1));
         (a.video().out.lock().next_sender.as_mut().unwrap()).0 = Instant::now();
         assert_eq!(epoch(&a), Some(2));
+        // even without a video
+        a.video().set_sender(a.id, sender(1), later);
+        (a.video().out.lock().next_sender.as_mut().unwrap()).0 = Instant::now();
+        a.video()
+            .tick(&a.media, Instant::now(), TICK, Duration::ZERO);
+        assert!(a.video().out.lock().next_sender.is_none());
         a.video().set_sender(a.id, sender(3), None);
         assert_eq!(epoch(&a), Some(3));
         const { assert!(HEADER_LEN > 5) };

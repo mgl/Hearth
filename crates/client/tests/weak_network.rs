@@ -411,7 +411,7 @@ impl Call {
         b.send(Command::AcceptCall(call));
         for (h, peer) in [(&a, b.me), (&b, a.me)] {
             wait(h, "call", |e| match e {
-                Event::Call(Some(c)) if c.participants.contains(&peer) => Some(()),
+                Event::Call(Some(c)) if c.connected(&peer) => Some(()),
                 _ => None,
             })
             .await;

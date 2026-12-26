@@ -91,6 +91,9 @@ impl Engine {
                 self.stocked = false;
                 self.publish_devices();
                 self.join_room();
+                if let Some(c) = self.call.as_mut() {
+                    c.back = true;
+                }
                 self.send_waiting();
             }
             NetEvent::Offline { .. } => {

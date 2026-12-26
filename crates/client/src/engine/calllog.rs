@@ -147,6 +147,7 @@ mod tests {
         b.e.command(Command::DeclineCall(refused));
         b.peer_says(now_millis(), DirectContent::CallInvite { call: answered });
         b.e.command(Command::AcceptCall(answered));
+        b.in_room(&[*PEER]);
         let key = DirectContent::CallKey {
             call: answered,
             epoch: 1,

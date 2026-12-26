@@ -2,12 +2,13 @@
 //! modules what it is about.
 
 use super::bench::{Bench, PEER};
-use super::call::{TALK_TAIL, group_call};
+use super::call::{EARLY_KEY_KEPT, OLD_KEY_KEPT, TALK_TAIL, group_call};
 use super::receive::PENDING_GROUP_MAX;
 use super::relay::{MIN_ONE_TIME, ONE_TIME_BATCH};
 use super::*;
 use crate::calls;
-use hearth_crypto::media::OwnKey;
+use hearth_crypto::CryptoError;
+use hearth_crypto::media::{MediaSender, OwnKey};
 use hearth_proto::media::MAX_PROOFS;
 use std::sync::LazyLock;
 
@@ -338,7 +339,7 @@ impl Bench {
     }
 
     /// The relay says who is in the room of the call in progress.
-    fn in_room(&mut self, ids: &[IdentityKey]) {
+    pub(super) fn in_room(&mut self, ids: &[IdentityKey]) {
         let (room, names) = (self.e.call.as_ref().unwrap().room, self.names(ids));
         self.e.room_peers(room, names);
     }

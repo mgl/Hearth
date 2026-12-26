@@ -43,6 +43,9 @@ impl Engine {
         self.remove_contact(id);
         // in a group's voice channel, their next keys are dropped
         self.media.receiver.lock().remove_sender(&id);
+        if let Some(c) = self.call.as_mut() {
+            c.early.remove(&id);
+        }
         if self
             .call
             .as_ref()

@@ -110,7 +110,7 @@ async fn falls_back_to_tcp_when_udp_is_blocked() {
     b.send(Command::AcceptCall(call));
     for (h, peer) in [(&a, b.me), (&b, a.me)] {
         wait(h, "call active", |e| match e {
-            Event::Call(Some(cv)) if cv.participants.contains(&peer) => Some(()),
+            Event::Call(Some(cv)) if cv.connected(&peer) => Some(()),
             _ => None,
         })
         .await;
