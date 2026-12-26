@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Without a sample for this long, nothing plays.
 const SILENT: Duration = Duration::from_millis(60);
@@ -120,9 +120,12 @@ fn tone(mut to: impl FnMut(&[f32]) + Send + 'static) -> Tone {
     thread::spawn(move || {
         let step = 400.0 * std::f32::consts::TAU / RATE as f32;
         let frame: [f32; FRAME] = std::array::from_fn(|i| (i as f32 * step).sin() * 0.25);
+        // at the pace of the clock, like a device, however long a sleep takes
+        let mut next = Instant::now();
         while !stop.load(Ordering::Acquire) {
             to(&frame);
-            thread::sleep(Duration::from_millis(20));
+            next += Duration::from_millis(20);
+            thread::sleep(next.saturating_duration_since(Instant::now()));
         }
     });
     Tone(over)
