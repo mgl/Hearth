@@ -244,8 +244,8 @@ fn assemble(
     if let Some(s) = &cfg.server {
         st.use_relay(s)?;
     }
-    let net = Arc::new(net::Net::default());
-    let anon = Arc::new(net::Net::default());
+    let net = Arc::new(net::Net::new(st.proxy.clone()));
+    let anon = Arc::new(net::Net::new(st.proxy.clone()));
     if let Some(r) = st.relay.as_ref().filter(|_| !st.removed) {
         net.set_target(r, Some(identity.clone()));
     }

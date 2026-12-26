@@ -23,6 +23,7 @@ mod ws;
 #[cfg(target_arch = "wasm32")]
 mod wt;
 
+use crate::api::ProxySettings;
 use crate::rt::{self, MaybeSend, MaybeSync};
 use anyhow::{Context, Result, anyhow};
 use bytes::Bytes;
@@ -98,6 +99,10 @@ const BYE_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct Net {
     /// The relay to connect to; none until one is set.
     target: Mutex<Option<NetConfig>>,
+    /// How to get to any relay.
+    proxy: Mutex<ProxySettings>,
+    /// Gives up the attempt under way: it goes the wrong way.
+    rerouted: tokio::sync::Notify,
     out: Mutex<Option<mpsc::UnboundedSender<ClientMsg>>>,
     live: RwLock<Option<Box<dyn LiveSession>>>,
     pending: Mutex<HashMap<u32, oneshot::Sender<ServerMsg>>>,
@@ -113,6 +118,13 @@ pub struct Net {
 }
 
 impl Net {
+    pub fn new(proxy: ProxySettings) -> Self {
+        Self {
+            proxy: Mutex::new(proxy),
+            ..Self::default()
+        }
+    }
+
     /// Queue a control message on the live connection. Returns false when offline.
     pub fn send(&self, m: ClientMsg) -> bool {
         self.out
@@ -215,7 +227,22 @@ impl Net {
             server: relay.addr.clone(),
             identity,
             pins: Arc::new(Mutex::new(relay.pins.clone())),
+            proxy: self.proxy.lock().clone(),
         });
+        self.leave_session();
+    }
+
+    /// Go through `proxy` from now on: connect again, giving up what is under
+    /// way.
+    pub fn set_proxy(&self, proxy: ProxySettings) {
+        *self.proxy.lock() = proxy.clone();
+        if let Some(t) = &mut *self.target.lock() {
+            t.proxy = proxy;
+            // a session that comes up the old way is then not the one wanted
+            let pins = t.pins.lock().clone();
+            t.pins = Arc::new(Mutex::new(pins));
+        }
+        self.rerouted.notify_waiters();
         self.leave_session();
     }
 
@@ -264,6 +291,9 @@ pub struct NetConfig {
     /// (empty = Web PKI). The connection updates them, learning the first one
     /// or told the next by the relay.
     pub pins: Pins,
+    /// The browser has its own.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub proxy: ProxySettings,
 }
 
 type Pins = Arc<Mutex<Vec<[u8; 32]>>>;
@@ -368,7 +398,11 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
                 attempt: retry.attempt,
             });
             let started = rt::Instant::now();
-            let reason = match rt::timeout(deadline.get(), connector.connect(&cfg)).await {
+            let connected = tokio::select! {
+                c = rt::timeout(deadline.get(), connector.connect(&cfg)) => c,
+                () = net.rerouted.notified() => Ok(Err(anyhow!("proxy changed"))),
+            };
+            let reason = match connected {
                 Ok(Ok(c)) => {
                     deadline.connected();
                     drive(&net, &cfg, c, &events, &dgram).await
@@ -792,6 +826,53 @@ mod tests {
                 soon(run).await.unwrap();
                 assert!(events.recv().await.is_none(), "told as connected");
             }
+        }
+
+        #[tokio::test]
+        async fn a_session_ends_when_the_proxy_changes() {
+            let net = Arc::new(Net::default());
+            net.set_target(&relay("a"), None);
+            let old = net.target.lock().clone().unwrap();
+            let (there, mut events, run) = connect(&net);
+            connected(&mut events).await;
+            let proxy = ProxySettings {
+                mode: crate::ProxyMode::Off,
+                ..Default::default()
+            };
+            net.set_proxy(proxy.clone());
+            there.ended().await;
+            soon(run).await.unwrap();
+            // nor does one that was connecting the old way take its place
+            let (there, mut events, run) = connect_to(&net, old);
+            there.ended().await;
+            soon(run).await.unwrap();
+            assert!(events.recv().await.is_none(), "told as connected");
+            for _ in 0..2 {
+                assert!(net.target.lock().as_ref().unwrap().proxy == proxy);
+                net.set_target(&relay("b"), None);
+            }
+        }
+
+        /// An attempt can last long where the proxy is wrong.
+        #[tokio::test]
+        async fn a_new_proxy_is_tried_at_once() {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut proxy = ProxySettings {
+                mode: crate::ProxyMode::Manual,
+                address: l.local_addr().unwrap().to_string(),
+                ..Default::default()
+            };
+            let net = Arc::new(Net::new(proxy.clone()));
+            net.set_target(&relay("relay.invalid:1"), None);
+            let (tx, _events) = mpsc::unbounded_channel();
+            spawn(net.clone(), tx, Arc::new(|_| {}));
+            // never answers
+            let _silent = soon(l.accept()).await.unwrap();
+            let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            proxy.address = other.local_addr().unwrap().to_string();
+            net.set_proxy(proxy);
+            soon(other.accept()).await.unwrap();
+            net.shutdown().await;
         }
 
         #[tokio::test(start_paused = true)]

@@ -3,8 +3,8 @@
 use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
-    AlertSettings, Appearance, ConvId, DeviceChoice, MessageStatus, MessageView, MsgId, PushToTalk,
-    Relay, VoiceSettings,
+    AlertSettings, Appearance, ConvId, DeviceChoice, MessageStatus, MessageView, MsgId,
+    ProxySettings, PushToTalk, Relay, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef};
 use crate::group::Group;
@@ -145,6 +145,7 @@ pub struct State {
     pub push_to_talk: PushToTalk,
     pub updates: bool,
     pub appearance: Appearance,
+    pub proxy: ProxySettings,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// How loud people are in calls, in percent, when not 100.
@@ -221,6 +222,7 @@ impl State {
             push_to_talk: PushToTalk::default(),
             updates: true,
             appearance: Appearance::default(),
+            proxy: ProxySettings::default(),
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
             volumes: HashMap::new(),
@@ -311,11 +313,13 @@ impl State {
 
     /// A copy to open elsewhere or later, sealed with `passphrase`. This
     /// profile lives on, so the copy has none of what may serve only once:
-    /// the keys that encrypt what we send, and tokens.
+    /// the keys that encrypt what we send, and tokens. Nor the proxy, which is
+    /// that of this network.
     pub fn backup(&self, passphrase: &str) -> Result<Vec<u8>> {
         anyhow::ensure!(!passphrase.is_empty(), "a backup needs a passphrase");
         let mut copy = Self {
             tokens: Arc::default(),
+            proxy: ProxySettings::default(),
             restored: true,
             ..self.clone()
         };

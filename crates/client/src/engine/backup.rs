@@ -11,7 +11,9 @@ impl Engine {
             return false;
         }
         match self.storage.restore(backup, passphrase) {
-            Ok(st) => {
+            Ok(mut st) => {
+                // that of the network we are on
+                st.proxy = std::mem::take(&mut self.st.proxy);
                 self.st = st;
                 true
             }

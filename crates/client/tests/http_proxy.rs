@@ -1,7 +1,7 @@
 //! A network where only an HTTP proxy reaches the outside: the relay's name
 //! does not even resolve here. The client must tunnel TLS/TCP through the
-//! proxy `HTTPS_PROXY` names, signing in to it with NTLM, then message as
-//! usual. Alone in its binary: it sets that variable for the whole process.
+//! proxy `HTTPS_PROXY` names, or that of its settings, signing in to it with
+//! NTLM, then message as usual. Alone in its binary: it sets that variable for the whole process.
 
 use hearth_client::*;
 use std::sync::{Arc, Mutex};
@@ -92,9 +92,9 @@ async fn tunnels_through_an_http_proxy() {
     unsafe { std::env::set_var("HTTPS_PROXY", format!("http://CORP%5Cuser:pass@{via}")) };
 
     let relay = format!("relay.invalid:{}", server.addr.port());
-    let [a, b] = [0, 1].map(|i| {
+    let client = |i, server| {
         start_in_runtime(ClientConfig {
-            server: Some(relay.clone()),
+            server,
             data_dir: std::env::temp_dir().join(format!(
                 "hearth-proxy-{i}-{:x}",
                 std::time::SystemTime::now()
@@ -106,7 +106,8 @@ async fn tunnels_through_an_http_proxy() {
             audio: false,
         })
         .unwrap()
-    });
+    };
+    let [a, b] = [0, 1].map(|i| client(i, Some(relay.clone())));
     for h in [&a, &b] {
         let tcp = wait(h, "connection", |e| match e {
             Event::Connection(ConnState::Connected { tcp, .. }) => Some(*tcp),
@@ -140,4 +141,36 @@ async fn tunnels_through_an_http_proxy() {
     let answers = with("\r\nProxy-Authorization: NTLM TlRMTVNTUAADAAAA");
     assert!(answers >= 3 && first >= answers, "{heads:?}");
     assert_eq!(with("Basic"), 0, "the password in clear: {heads:?}");
+
+    // the same proxy, from the settings and before a relay is chosen
+    // SAFETY: no client reads it now, but for connecting again, which these
+    // do not
+    unsafe { std::env::remove_var("HTTPS_PROXY") };
+    for h in [&a, &b] {
+        h.send(Command::Shutdown);
+    }
+    let c = client(2, None);
+    let mut proxy = ProxySettings {
+        mode: ProxyMode::Manual,
+        address: via.to_string(),
+        user: "CORP\\user".into(),
+        password: "pass".into(),
+    };
+    c.send(Command::SetProxy(proxy.clone()));
+    c.send(Command::SetRelay(relay));
+    wait(&c, "connection by the settings", |e| match e {
+        Event::Connection(ConnState::Connected { tcp: true, .. }) => Some(()),
+        _ => None,
+    })
+    .await;
+    // the session under way does not outlive the choice
+    proxy.mode = ProxyMode::Off;
+    c.send(Command::SetProxy(proxy));
+    wait(&c, "a name that does not resolve", |e| match e {
+        Event::Connection(ConnState::Offline { reason, .. }) => {
+            reason.contains("resolve relay.invalid").then_some(())
+        }
+        _ => None,
+    })
+    .await;
 }

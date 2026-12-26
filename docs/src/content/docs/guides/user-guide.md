@@ -271,14 +271,19 @@ the proxy with your Windows session if asked to, unless the network
 announced the proxy by itself (*Automatically detect settings*): anyone on
 the network could have.
 
-To use another proxy, or one that asks for a password, set `HTTPS_PROXY`
-before starting the app, for example
-`http://user:password@proxy.example.com:3128`. Write a Windows account as
-`DOMAIN%5Cuser`, and other special characters
-[percent-encoded](https://developer.mozilla.org/en-US/docs/Glossary/Percent-encoding)
-too. `NO_PROXY` lists the hosts to reach directly. A password the proxy
-refuses is not sent again for 15 minutes, so that your account does not get
-locked. The proxy sees the relay's address, not what you send.
+To use another proxy, choose **Another proxy** in **Settings › Connection**, or
+**Set a proxy…** when Hearth first starts, and type its address and port, for
+example `proxy.example.com:3128`. If it asks for a password, add your user name
+(`DOMAIN\name` for a Windows account) and the password, which is kept in your
+encrypted profile. Hearth then goes only through that proxy, for calls and
+updates too, and stays offline if it does not work. **No proxy** ignores the one of
+the computer.
+
+With **Same as this computer**, the environment variables `HTTPS_PROXY` and
+`NO_PROXY` come before the proxy of the system.
+
+A password the proxy refuses is not sent again for 15 minutes, so that your
+account does not get locked. The proxy sees the relay's address, not what you send.
 
 ## Verify a contact
 
@@ -339,7 +344,7 @@ To use it for something else, delete its profile folder.
 | **Appearance** | light, dark, or the theme of the system |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk |
 | **Notifications** | do not disturb, what notifications show, sounds |
-| **Connection** | the relay you use |
+| **Connection** | the relay you use, and the proxy to reach it |
 
 What you change applies at once, to the call in progress too.
 

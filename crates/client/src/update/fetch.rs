@@ -1,5 +1,6 @@
 //! Downloads, through the proxies the relay is reached by.
 
+use crate::api::{ProxyMode, ProxySettings};
 use crate::net::proxy::Route;
 use anyhow::{Context, Result, ensure};
 use std::fs::OpenOptions;
@@ -17,14 +18,14 @@ use ureq::unversioned::transport::{
 };
 
 /// At most `max` bytes at `url`: more is an error, not a cut.
-pub fn get(url: &str, max: u64) -> Result<Vec<u8>> {
-    let mut response = agent().get(url).call()?;
+pub fn get(url: &str, max: u64, proxy: &ProxySettings) -> Result<Vec<u8>> {
+    let mut response = agent(proxy).get(url).call()?;
     Ok(response.body_mut().with_config().limit(max).read_to_vec()?)
 }
 
 /// Write what is at `url` to `path`, after what a download that stopped left
 /// there.
-pub fn download(url: &str, path: &Path, max: u64) -> Result<()> {
+pub fn download(url: &str, path: &Path, max: u64, proxy: &ProxySettings) -> Result<()> {
     // (not in append mode: Windows then refuses to cut the file)
     let mut options = OpenOptions::new();
     let mut file = options
@@ -33,7 +34,7 @@ pub fn download(url: &str, path: &Path, max: u64) -> Result<()> {
         .truncate(false)
         .open(path)?;
     let mut have = file.metadata()?.len();
-    let mut request = agent().get(url);
+    let mut request = agent(proxy).get(url);
     if have > 0 {
         request = request.header(header::RANGE, format!("bytes={have}-"));
     }
@@ -41,7 +42,7 @@ pub fn download(url: &str, path: &Path, max: u64) -> Result<()> {
         // there is nothing after it: it is not the start of this file
         Err(ureq::Error::StatusCode(416)) => {
             file.set_len(0)?;
-            agent().get(url).call()?
+            agent(proxy).get(url).call()?
         }
         other => other?,
     };
@@ -74,7 +75,7 @@ fn resumes_at<T>(response: &Response<T>) -> Option<u64> {
     range.split_once('-')?.0.parse().ok()
 }
 
-fn agent() -> ureq::Agent {
+fn agent(proxy: &ProxySettings) -> ureq::Agent {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -91,15 +92,16 @@ fn agent() -> ureq::Agent {
         .timeout_global(Some(Duration::from_mins(30)))
         .build();
     let connector =
-        ().chain(Proxied)
+        ().chain(Proxied(proxy.clone()))
             .chain(TcpConnector::default())
             .chain(RustlsConnector::default());
-    ureq::Agent::with_parts(config, connector, Names::default())
+    ureq::Agent::with_parts(config, connector, Names::new(proxy))
 }
 
-/// Goes through the system's proxies. Without any, `TcpConnector` connects.
+/// Goes through the proxies of these settings. Without any, `TcpConnector`
+/// connects.
 #[derive(Debug)]
-struct Proxied;
+struct Proxied(ProxySettings);
 
 impl Connector<()> for Proxied {
     type Out = Tunnel;
@@ -110,9 +112,13 @@ impl Connector<()> for Proxied {
         _: Option<()>,
     ) -> Result<Option<Tunnel>, ureq::Error> {
         let Some(server) = server(details.uri) else {
+            if self.0.mode == ProxyMode::Manual {
+                return Err(ureq::Error::RequireHttpsOnly(details.uri.to_string()));
+            }
             return Ok(None);
         };
-        let stream = tunnel(&server).map_err(|e| std::io::Error::other(format!("{e:#}")))?;
+        let stream =
+            tunnel(&self.0, &server).map_err(|e| std::io::Error::other(format!("{e:#}")))?;
         let Some(stream) = stream else {
             return Ok(None);
         };
@@ -173,13 +179,13 @@ fn server(uri: &Uri) -> Option<String> {
     Some(format!("{}:{}", uri.host()?, uri.port_u16().unwrap_or(443)))
 }
 
-/// A connection to `server` through the system's proxies, or none when it is
-/// reached directly.
-fn tunnel(server: &str) -> Result<Option<TcpStream>> {
+/// A connection to `server` through the proxies of the settings, or none when
+/// it is reached directly.
+fn tunnel(proxy: &ProxySettings, server: &str) -> Result<Option<TcpStream>> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(async { through(Route::find(server).await, server).await })
+    rt.block_on(async { through(Route::find(proxy, server).await, server).await })
 }
 
 /// The first of `routes` that leads to `server`.
@@ -206,7 +212,20 @@ async fn through(routes: Vec<Route>, server: &str) -> Result<Option<TcpStream>> 
 /// Behind a proxy, the names of the internet may be unknown: the proxy finds
 /// them. The address given instead is one that nothing answers at.
 #[derive(Debug, Default)]
-struct Names(DefaultResolver);
+struct Names {
+    system: DefaultResolver,
+    /// The proxy is the user's choice: the names go to it alone.
+    unasked: bool,
+}
+
+impl Names {
+    fn new(proxy: &ProxySettings) -> Self {
+        Self {
+            unasked: proxy.mode == ProxyMode::Manual,
+            ..Self::default()
+        }
+    }
+}
 
 impl Resolver for Names {
     fn resolve(
@@ -215,11 +234,14 @@ impl Resolver for Names {
         config: &Config,
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
-        self.0.resolve(uri, config, timeout).or_else(|_| {
-            let mut none = self.empty();
-            none.push(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)));
-            Ok(none)
-        })
+        if !self.unasked
+            && let Ok(found) = self.system.resolve(uri, config, timeout)
+        {
+            return Ok(found);
+        }
+        let mut none = self.empty();
+        none.push(SocketAddr::from((Ipv4Addr::LOCALHOST, 9)));
+        Ok(none)
     }
 }
 
@@ -352,5 +374,52 @@ mod tests {
         assert_eq!(at("https://a.example/x").unwrap(), "a.example:443");
         assert_eq!(at("https://a.example:8443/x").unwrap(), "a.example:8443");
         assert_eq!(at("http://a.example/x"), None);
+    }
+
+    /// Not even the name of the server leaves another way.
+    #[test]
+    fn a_chosen_proxy_gets_every_download() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut proxy = ProxySettings {
+            mode: ProxyMode::Manual,
+            address: listener.local_addr().unwrap().to_string(),
+            ..Default::default()
+        };
+        let there = proxy.address.clone();
+        let asked = std::thread::spawn(move || {
+            let mut first = [0; 64];
+            let n = listener.accept().unwrap().0.read(&mut first).unwrap();
+            String::from_utf8_lossy(&first[..n]).into_owned()
+        });
+        get("https://localhost:1/list", 10, &proxy).unwrap_err();
+        // it waits for ever otherwise, if nothing came
+        let _ = TcpStream::connect(there);
+        let asked = asked.join().unwrap();
+        assert!(asked.starts_with("CONNECT localhost:1 "), "{asked}");
+
+        let uri = "https://localhost:1".parse().unwrap();
+        let config = Config::default();
+        let found = |proxy: &ProxySettings| {
+            let timeout = NextTimeout {
+                after: ureq::unversioned::transport::time::Duration::NotHappening,
+                reason: ureq::Timeout::Resolve,
+                per_read: None,
+                per_write: None,
+            };
+            let names = Names::new(proxy).resolve(&uri, &config, timeout);
+            names.unwrap()[0].port()
+        };
+        assert_eq!(found(&proxy), 9, "not looked up");
+
+        // neither what is not encrypted, nor without a valid proxy
+        let site = TcpListener::bind("127.0.0.1:0").unwrap();
+        site.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/list", site.local_addr().unwrap());
+        get(&url, 10, &proxy).unwrap_err();
+        proxy.address.clear();
+        get(&url.replace("http:", "https:"), 10, &proxy).unwrap_err();
+        assert!(site.accept().is_err(), "reached directly");
+        proxy.mode = ProxyMode::Off;
+        assert_eq!(found(&proxy), 1);
     }
 }

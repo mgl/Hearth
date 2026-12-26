@@ -1,6 +1,7 @@
 //! The settings: a page in the place of the conversations, in parts. What is
 //! changed applies at once.
 
+use super::proxy::ProxyForm;
 use super::*;
 use gpui_component::{
     searchable_list::SearchableListItem,
@@ -79,6 +80,7 @@ pub(super) struct Settings {
     mic: Entity<DeviceSelect>,
     speakers: Entity<DeviceSelect>,
     camera: Entity<DeviceSelect>,
+    proxy: Entity<ProxyForm>,
     /// What the lists show, to redraw them only when something was plugged
     /// or unplugged.
     sound: Option<(Vec<AudioDevice>, Vec<AudioDevice>)>,
@@ -267,6 +269,7 @@ impl HearthApp {
                 }),
             );
         }
+        let proxy = self.proxy_form(true, window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.settings = Some(Settings {
@@ -276,6 +279,7 @@ impl HearthApp {
             mic,
             speakers,
             camera,
+            proxy,
             sound: None,
             cameras: None,
             focus,
@@ -925,6 +929,8 @@ impl HearthApp {
             .child(dot(color, 8.))
             .child(div().flex_1().min_w_0().child(status))
             .children(self.reconnect_button(cx));
+        let trouble = self.trouble.clone().map(|t| small(t, p));
+        let status = v_flex().gap_1().child(status).children(trouble);
         let mut rows = vec![status.into_any_element()];
         // the browser uses the relay of the page it was served from
         if cfg!(not(target_arch = "wasm32")) {
@@ -942,7 +948,14 @@ impl HearthApp {
                 );
             rows.push(wide("Relay", RELAY_HELP, relay, p).into_any_element());
         }
-        card(rows, p)
+        let connection = v_flex().gap_4().child(card(rows, p));
+        // the browser has its own proxy
+        if cfg!(target_arch = "wasm32") {
+            return connection;
+        }
+        connection
+            .child(section_title("Proxy", p))
+            .child(card([s.proxy.clone().into_any_element()], p))
     }
 
     fn about_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
@@ -976,7 +989,7 @@ impl HearthApp {
             let text = (
                 "Keep Hearth up to date",
                 "Downloads new versions, and installs them when Hearth starts. Asks GitHub once \
-                 a day, which shows it your IP address.",
+                 a day, which shows it your IP address, or that of your proxy.",
             );
             let updates = self.option("updates", text, self.updates, set, p, cx);
             rows.push(updates.into_any_element());

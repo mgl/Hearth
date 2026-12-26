@@ -19,6 +19,22 @@ impl Engine {
         }
     }
 
+    /// Reach the relay this way from now on.
+    pub(super) fn set_proxy(&mut self, proxy: ProxySettings) {
+        if proxy.mode == ProxyMode::Manual && proxy.server().is_none() {
+            return self.error("This is not the address of an HTTP proxy.");
+        }
+        if proxy == self.st.proxy {
+            return;
+        }
+        let linking = self.linking.as_ref().map(|l| &l.net);
+        for net in [&self.net, &self.anon].into_iter().chain(linking) {
+            net.set_proxy(proxy.clone());
+        }
+        self.st.proxy = proxy;
+        self.dirty = true;
+    }
+
     pub(super) fn net_event(&mut self, e: NetEvent) {
         match e {
             NetEvent::Connecting { attempt } => {

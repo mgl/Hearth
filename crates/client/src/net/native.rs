@@ -5,6 +5,7 @@
 use super::link::{NativeLink, NativeRecv, NativeSend};
 use super::proxy::Route;
 use super::{Connected, NetConfig, Pins, read_msg, write_msg};
+use crate::api::ProxyMode;
 use anyhow::{Context, Result, anyhow, bail};
 use hearth_proto::*;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -113,13 +114,26 @@ impl Connector {
     /// first session up wins. A network that blocks UDP costs that delay
     /// once; the next attempts start both at once. TCP goes through the
     /// HTTP proxy the environment or the system names, if any, which also
-    /// resolves the relay's name when we cannot.
-    async fn open(&mut self, NetConfig { server, pins, .. }: &NetConfig) -> Result<Opened> {
+    /// resolves the relay's name when we cannot. Through a proxy that the user
+    /// chose, there is nothing else: neither UDP nor the relay's name leaves
+    /// by another way.
+    async fn open(&mut self, cfg: &NetConfig) -> Result<Opened> {
+        let NetConfig {
+            server,
+            pins,
+            proxy,
+            ..
+        } = cfg;
+        if proxy.mode == ProxyMode::Manual {
+            let routes = Route::find(proxy, server).await;
+            let stream = dial(&routes, server, None).await?;
+            return open_tcp(stream, pins.clone()).await;
+        }
         // At once, not when TCP starts: the system may have to fetch and run
         // a script first.
         let routes = tokio::spawn({
-            let server = server.clone();
-            async move { Route::find(&server).await }
+            let (proxy, server) = (proxy.clone(), server.clone());
+            async move { Route::find(&proxy, &server).await }
         });
         let addr = tokio::net::lookup_host(server)
             .await
@@ -442,11 +456,43 @@ mod tests {
             server,
             identity: None,
             pins: Pins::default(),
+            proxy: Default::default(),
         };
         let mut connector = Connector::default();
         let opened = connector.open(&cfg).await.unwrap();
         assert!(matches!(opened.0, NativeLink::Tcp(_)));
         assert!(connector.udp_blocked, "TCP starts at once from now on");
+        relay.shutdown().await;
+    }
+
+    /// With a proxy of their choice, the user does not expect the relay to be
+    /// reached around it, even when it does not work.
+    #[tokio::test]
+    async fn nothing_goes_around_a_chosen_proxy() {
+        let relay = hearth_server::start(hearth_server::Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let nobody = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = nobody.local_addr().unwrap().to_string();
+        drop(nobody);
+        let mut cfg = NetConfig {
+            server: relay.addr.to_string(),
+            identity: None,
+            pins: Pins::default(),
+            proxy: crate::ProxySettings {
+                mode: ProxyMode::Manual,
+                address: address.clone(),
+                ..Default::default()
+            },
+        };
+        let mut connector = Connector::default();
+        let e = connector.open(&cfg).await.err().expect("no proxy there");
+        assert!(format!("{e:#}").contains(&address), "{e:#}");
+        cfg.proxy.mode = ProxyMode::Off;
+        assert!(connector.open(&cfg).await.is_ok());
         relay.shutdown().await;
     }
 }

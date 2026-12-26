@@ -43,7 +43,7 @@ Desktop apps use QUIC (ALPN `hearth/1`). Browsers use WebTransport (ALPN `h3`,
 path `/hearth`) on the same UDP port.
 
 When a network blocks UDP, both turn to the TCP port of the same number: the
-desktop app with TLS, through the system's HTTP proxy if there is one, and the
+desktop app with TLS, through the HTTP proxy of the system or of the settings if there is one, and the
 browser with a WebSocket (`wss://host:port/hearth`) if the relay has a CA
 certificate. The control stream and the
 datagrams then share the connection, as `[kind u8][len u16][payload]` records.

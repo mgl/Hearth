@@ -279,3 +279,34 @@ async fn the_theme_is_kept() {
     assert!(b.changed());
     assert_eq!(b.e.snapshot().appearance, Appearance::Dark);
 }
+
+#[tokio::test]
+async fn the_proxy_is_kept_but_not_in_a_backup() {
+    let mut b = Bench::new("proxy");
+    let proxy = ProxySettings {
+        mode: ProxyMode::Manual,
+        address: "proxy.corp:3128".into(),
+        user: "alice".into(),
+        password: "open sesame".into(),
+    };
+    b.changed();
+    b.e.command(Command::SetProxy(proxy.clone()));
+    assert!(b.changed());
+    b.e.command(Command::SetProxy(proxy.clone()));
+    assert!(!b.changed(), "the same");
+    let mut wrong = proxy.clone();
+    wrong.address = "proxy.corp".into();
+    b.e.command(Command::SetProxy(wrong));
+    assert_eq!(b.e.snapshot().proxy, proxy);
+    assert!(!format!("{proxy:?}").contains("sesame"));
+
+    // another network may have another
+    let backup = b.e.st.backup("pass").unwrap();
+    let mut c = Bench::new("proxy-restored");
+    let inside = c.e.storage.restore(&backup, "pass").unwrap();
+    assert_eq!(inside.proxy, ProxySettings::default());
+    let mut d = Bench::new("proxy-there");
+    d.e.command(Command::SetProxy(proxy.clone()));
+    assert!(d.e.restore(&backup, "pass"));
+    assert_eq!(d.e.st.proxy, proxy);
+}

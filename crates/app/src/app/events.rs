@@ -50,7 +50,14 @@ impl HearthApp {
     fn on_event(&mut self, e: Event, window: &mut Window, cx: &mut Context<Self>) {
         match e {
             Event::Ready(s) => self.on_ready(*s, window, cx),
-            Event::Connection(c) => self.conn = c,
+            Event::Connection(c) => {
+                match &c {
+                    ConnState::Connected { .. } => self.trouble = None,
+                    ConnState::Offline { reason, .. } => self.trouble = Some(reason.into()),
+                    ConnState::Connecting { .. } => {}
+                }
+                self.conn = c;
+            }
             Event::Profile {
                 display_name,
                 picture,
@@ -213,6 +220,7 @@ impl HearthApp {
         self.contacts.values().for_each(|c| self.faces.contact(c));
         self.groups.values().for_each(|g| self.faces.group(g));
         self.devices = s.devices;
+        self.proxy = s.proxy;
         self.alerts = s.alerts;
         self.volumes = s.volumes.into_iter().collect();
         self.relay = s.relay;

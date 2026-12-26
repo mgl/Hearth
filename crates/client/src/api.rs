@@ -334,6 +334,9 @@ pub enum Command {
     MessageSound,
     /// Light or dark, saved with the profile. The app applies it.
     SetAppearance(Appearance),
+    /// How to go through a proxy; connects again, and is saved with the
+    /// profile. Desktop only: browsers have their own.
+    SetProxy(ProxySettings),
     /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
     ListAudioDevices,
     /// Microphone and speakers to use; applies at once, including to a call
@@ -681,6 +684,59 @@ pub enum Appearance {
     Dark,
 }
 
+/// Which HTTP proxy to go through (desktop).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProxyMode {
+    /// The one the environment (`HTTPS_PROXY`) or the system names, if any,
+    /// when UDP does not pass.
+    #[default]
+    System,
+    /// None, whatever they name.
+    Off,
+    /// This one, for everything: nothing goes around it.
+    Manual,
+}
+
+/// The rest is kept, unused, when the mode is not [`ProxyMode::Manual`].
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxySettings {
+    pub mode: ProxyMode,
+    /// As typed: see [`Self::server`].
+    pub address: String,
+    /// `DOMAIN\user` for a Windows account; empty to give none.
+    pub user: String,
+    pub password: String,
+}
+
+impl ProxySettings {
+    /// The `host:port` of the address, which may start with `http://`; none
+    /// if it is not the address of an HTTP proxy.
+    pub fn server(&self) -> Option<&str> {
+        let a = self.address.trim();
+        let a = a.strip_prefix("http://").unwrap_or(a);
+        let a = a.strip_suffix('/').unwrap_or(a);
+        let (host, port) = a.rsplit_once(':')?;
+        let name = match host.strip_prefix('[') {
+            Some(v6) => v6.strip_suffix(']')?,
+            None => Some(host).filter(|h| !h.contains(':'))?,
+        };
+        let odd = |c: char| c.is_whitespace() || c.is_control() || "/@[]?#".contains(c);
+        let port = port.parse::<u16>().is_ok_and(|p| p > 0);
+        (port && !name.is_empty() && !name.contains(odd)).then_some(a)
+    }
+}
+
+/// Without the password, which stays out of logs.
+impl std::fmt::Debug for ProxySettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProxySettings")
+            .field("mode", &self.mode)
+            .field("address", &self.address)
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
+}
+
 /// How the user is told of what happens while they look elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSettings {
@@ -778,6 +834,7 @@ pub struct Snapshot {
     /// Whether the desktop app looks for updates.
     pub updates: bool,
     pub appearance: Appearance,
+    pub proxy: ProxySettings,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// Those not at 100 % ([`Command::SetVolume`]).
@@ -1042,5 +1099,43 @@ mod tests {
     #[test]
     fn the_default_profile_is_a_hearth_folder() {
         assert!(ClientConfig::default_data_dir().ends_with("hearth"));
+    }
+
+    #[test]
+    fn proxies_have_a_name_and_a_port() {
+        let server = |address: &str| {
+            let p = ProxySettings {
+                address: address.into(),
+                ..Default::default()
+            };
+            p.server().map(str::to_string)
+        };
+        for (typed, addr) in [
+            ("proxy.corp:3128", "proxy.corp:3128"),
+            (" http://10.0.0.1:80/ ", "10.0.0.1:80"),
+            ("http://[::1]:8080", "[::1]:8080"),
+        ] {
+            assert_eq!(server(typed).as_deref(), Some(addr), "{typed}");
+        }
+        for wrong in [
+            "",
+            "proxy.corp",
+            ":3128",
+            "proxy:0",
+            "proxy:65536",
+            "::1:8080",
+            "[]:8080",
+            "[::1:8080",
+            "https://proxy:443",
+            "socks5://proxy:1080",
+            "http://user:password@proxy:3128",
+            "a proxy:3128",
+            "a/proxy:3128",
+            "user@proxy:3128",
+            "a\u{7}proxy:3128",
+            "proxy:3128/path",
+        ] {
+            assert_eq!(server(wrong), None, "{wrong}");
+        }
     }
 }
