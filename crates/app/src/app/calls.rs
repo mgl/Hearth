@@ -60,10 +60,16 @@ fn call_number(call: &CallId) -> u64 {
     call.iter().take(8).fold(0, |n, b| n << 8 | u64::from(*b))
 }
 
+/// Whether we hear someone in the call.
+fn heard(call: &CallView) -> bool {
+    call.participants.len() > call.connecting.len()
+}
+
 fn call_status(call: &CallView, p: Pal) -> (&'static str, Hsla) {
     match call.phase {
         CallPhase::Outgoing => ("Calling…", p.warning),
         CallPhase::Active if call.participants.is_empty() => ("Waiting", p.warning),
+        CallPhase::Active if !heard(call) => ("Connecting…", p.warning),
         CallPhase::Active => ("Connected", p.success),
     }
 }
@@ -106,7 +112,7 @@ impl HearthApp {
         };
         let alone = call.participants.is_empty();
         let (status, color) = call_status(call, p);
-        let connected = call.phase == CallPhase::Active && !alone;
+        let connected = call.phase == CallPhase::Active && heard(call);
         let quality = self.quality.filter(|_| connected);
         v_flex()
             .flex_none()
@@ -140,7 +146,7 @@ impl HearthApp {
             )
             .when(!alone, |d| {
                 let people = call.participants.iter();
-                let people = people.map(|m| self.render_participant(*m, p, cx));
+                let people = people.map(|m| self.render_participant(*m, call.connected(m), p, cx));
                 d.child(h_flex().flex_wrap().gap_1().children(people))
             })
             .when(self.push_to_talk.on, |d| {
@@ -241,9 +247,20 @@ impl HearthApp {
             .children([mute, deafen, camera, screen, hangup])
     }
 
-    /// Someone in the call; a click shows their volume.
-    fn render_participant(&self, id: IdentityKey, p: Pal, cx: &mut Context<Self>) -> Popover {
+    /// Someone in the call; a click shows their volume. Who is not `connected`
+    /// yet may hear us already, so they are shown too.
+    fn render_participant(
+        &self,
+        id: IdentityKey,
+        connected: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Popover {
         let name = self.name_of(&id);
+        let tip = match connected {
+            true => name.clone(),
+            false => format!("{name}: connecting, can already hear you"),
+        };
         let percent = self.volumes.get(&id).copied().unwrap_or(100);
         let slider = self.volume.as_ref().filter(|(of, _)| *of == id);
         let slider = slider.map(|(_, s)| s.clone());
@@ -257,10 +274,10 @@ impl HearthApp {
             }))
             .trigger(
                 Button::new(format!("in-call-{}", hex(&id)))
-                    .child(avatar.when(percent == 0, |d| d.opacity(0.4)))
+                    .child(avatar.when(percent == 0 || !connected, |d| d.opacity(0.4)))
                     .ghost()
                     .compact()
-                    .tooltip(name.clone()),
+                    .tooltip(tip),
             )
             .content(move |_, _, _| {
                 v_flex()
