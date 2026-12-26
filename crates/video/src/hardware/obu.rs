@@ -86,12 +86,12 @@ fn length(data: &[u8]) -> Option<(usize, usize)> {
 
 fn unit_header(kind: u8, len: usize) -> Vec<u8> {
     let mut out = vec![(kind << 3) + 2];
-    let mut len = len;
-    while len >= 0x80 {
-        out.push(len as u8 | 0x80);
-        len >>= 7;
+    // 7 bits per byte, and whether more follow
+    let bytes = (usize::BITS - len.leading_zeros()).div_ceil(7).max(1);
+    for i in 0..bytes {
+        let more = u8::from(i + 1 < bytes);
+        out.push((len >> (7 * i) & 0x7F) as u8 + more * 0x80);
     }
-    out.push(len as u8);
     out
 }
 
