@@ -217,6 +217,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             ServerMsg::Welcome {
                 one_time_remaining: 99,
                 signed_prekey: Some([7; 32]),
+                max_file: 5_000_000_000,
             },
         ),
         (

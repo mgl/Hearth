@@ -162,12 +162,21 @@ send your first message, and shows them while its tab is open.
 ## Files and images
 
 Click the paperclip left of the composer, or drop files on the conversation
-(desktop). Files up to 100 MB are encrypted on your device, in chunks, before
-they leave it; the relay keeps them for 30 days by default. Images show
-inline. Transfers resume after a disconnection.
+(desktop). They are encrypted on your device before they leave it. Images show
+inline.
+
+A file can be as large as your relay allows: 5 GB, unless its owner chose
+otherwise. The paperclip says how much. The relay keeps files for 30 days by
+default, and less if it runs out of space.
 
 To keep a file, click **Save**: the desktop app asks where, the browser puts
-it in your downloads.
+it in your downloads. The cross on a file stops its transfer.
+
+Transfers go on by themselves after a disconnection. In the desktop app, they
+also go on after you close Hearth and start it again, as long as you leave the
+file you send where it is and as it is.
+
+In the browser, files are at most 100 MiB, sent or received.
 
 ## Voice messages
 

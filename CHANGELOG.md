@@ -12,7 +12,8 @@ The first release. Hearth has:
   administrators, invite links and pictures.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, or set to disappear. Mentions, and requests from strangers.
-- **Files** up to 100 MB, images, GIFs that play, and voice messages.
+- **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
+  restart. Images, GIFs that play, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing,
   push-to-talk, echo cancellation and neural noise suppression. They hold on
   slow and lossy networks, and without UDP. Everyone who can hear a call is
@@ -34,3 +35,4 @@ The first release. Hearth has:
   gives its place back to the one before.
 - **A relay** configured by one file, that runs alone or with others as one
   service, with metrics, alerts, a dashboard, container images and a Helm chart.
+  It keeps files on its disk or in an S3 bucket, for as long as you choose.

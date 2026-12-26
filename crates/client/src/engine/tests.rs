@@ -13,6 +13,7 @@ use hearth_proto::media::MAX_PROOFS;
 use std::sync::LazyLock;
 
 mod call;
+mod files;
 mod groups;
 mod people;
 
@@ -20,6 +21,7 @@ fn connected() -> NetEvent {
     NetEvent::Connected {
         one_time_remaining: 0,
         signed_prekey: None,
+        max_file: MAX_FILE,
         tcp: false,
     }
 }
@@ -70,8 +72,7 @@ async fn a_voice_message_plays_once_downloaded_unless_stopped() {
     let mut b = Bench::new("voice");
     let (conv, id, blob) = (ConvId::Direct(*PEER), MsgId::default(), [1; 16]);
     let file = FileRef {
-        blob,
-        key: [1; 32],
+        parts: vec![Part { blob, key: [1; 32] }],
         size: 1,
         name: String::new(),
         mime: String::new(),
@@ -450,6 +451,7 @@ async fn the_relay_gets_one_time_keys_when_it_runs_low() {
         b.e.net_event(NetEvent::Connected {
             one_time_remaining,
             signed_prekey,
+            max_file: MAX_FILE,
             tcp: false,
         });
         b.saved();
@@ -509,14 +511,14 @@ async fn the_keys_of_someone_else_are_not_used() {
 }
 
 #[tokio::test]
-async fn a_file_of_the_maximum_size_is_sent() {
+async fn a_file_of_the_maximum_size_is_sent_from_memory() {
     let mut b = Bench::new("size");
     for (more, uploads) in [(1, 0), (0, 1)] {
         b.e.command(Command::SendFile {
             conv: ConvId::Direct(*PEER),
             channel: None,
             name: String::new(),
-            data: vec![0; MAX_FILE as usize + more],
+            data: vec![0; MAX_IN_MEMORY as usize + more],
             caption: String::new(),
             reply: None,
         });
@@ -617,8 +619,10 @@ async fn a_file_sent_again_does_not_replace_the_first() {
     let id = random();
     for (from, blob) in [(*PEER, [1; 16]), (*PEER, [2; 16]), (*OTHER, [3; 16])] {
         let file = FileRef {
-            blob,
-            key: random(),
+            parts: vec![Part {
+                blob,
+                key: random(),
+            }],
             size: 1,
             name: "notes.txt".into(),
             mime: "text/plain".into(),
@@ -630,7 +634,7 @@ async fn a_file_sent_again_does_not_replace_the_first() {
             ..Message::text(id, 0, String::new())
         };
         b.e.direct(from, 0, DirectContent::Message(m));
-        assert_eq!(b.e.st.files[&id].blob, [1; 16]);
+        assert_eq!(b.e.st.files[&id].id(), [1; 16]);
     }
 }
 

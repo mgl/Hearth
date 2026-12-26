@@ -11,6 +11,7 @@ One relay on a small machine serves thousands of people.
 |---|---|
 | **Memory** | 300 MiB, and 80 KiB per connection. An app holds two: one signed in, one anonymous. |
 | **Processor** | One core for each 100,000 voice packets sent per second (500 calls of five people, one of them talking), or each 5,000 messages per second. |
+| **Files** | What people send in `files.keep` (30 days): 20 MB a day each is 600 MB per person, twice that over all with several relays. Beyond one disk, use [a bucket](../deploy/#files-in-a-bucket). |
 | **Disk space** | `files.storage`, `messages.storage` and a quarter more, and 13 KB per person for their keys. |
 | **Disk speed** | An SSD: the relay answers a sender once the message is on disk. Those that arrive together share a write. |
 | **Network** | Of voice and video, what each talker sends, times the listeners. |
@@ -53,6 +54,7 @@ half of it. The clients speak the real protocol over QUIC, without encrypting.
 | 2,000 messages per second to 50 people each | 86,000 deliveries per second, the most this machine did | 2.2 cores |
 | 500 calls of 5 people | 99.9 % of 100,000 packets per second, 99 % within 1.8 ms | 1.05 cores |
 | 4 million messages waiting for 1 million people | 99 % of new messages confirmed within 37 ms | 400 MiB of memory, 900 MiB at the peak; starts again in 1.9 s |
+| 20 files of 32 MiB sent at once, then fetched | 660 MiB per second sent, 790 fetched | 2 cores while they are sent, 83 MiB of memory |
 | One of three relays killed, 1,000 messages per second | none lost, all delivered within 17 s | |
 
 ## When to run several relays
@@ -92,6 +94,7 @@ $stress connections --count 5000
 $stress messages --rate 20000                    # --fanout 50 for groups
 $stress --set "messages.storage=20 GiB" backlog --away 1000000 --seconds 10
 $stress calls --rooms 500 --members 5
+$stress files --clients 20 --size 32             # with --set bucket.…, through a bucket
 $stress --relays 3 failover                      # kills one, and starts it again
 ```
 

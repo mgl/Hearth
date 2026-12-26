@@ -526,8 +526,10 @@ mod tests {
 
         let copy = main.e.st.copy();
         let file = FileRef {
-            blob: random(),
-            key: random(),
+            parts: vec![Part {
+                blob: random(),
+                key: random(),
+            }],
             size: 1,
             name: String::new(),
             mime: String::new(),
@@ -590,8 +592,10 @@ mod tests {
             new.steps()
         };
         let file = FileRef {
-            blob: random(),
-            key: random(),
+            parts: vec![Part {
+                blob: random(),
+                key: random(),
+            }],
             size: 1,
             name: String::new(),
             mime: String::new(),

@@ -18,6 +18,8 @@ impl Engine {
             self.st.sessions.repeat_handshakes(u64::MAX);
             self.emit(Event::Relay(r.clone()));
             self.dirty = true;
+            self.max_file = MAX_FILE;
+            self.upload_again();
         }
     }
 
@@ -57,6 +59,7 @@ impl Engine {
             NetEvent::Connected {
                 one_time_remaining,
                 signed_prekey,
+                max_file,
                 tcp,
             } => {
                 self.connected = true;
@@ -78,6 +81,7 @@ impl Engine {
                     self.devices_cost = true;
                     self.st.sessions.repeat_handshakes(u64::MAX);
                 }
+                self.set_max_file(max_file);
                 if signed_prekey != Some(self.st.prekeys.signed_key()) {
                     self.publish_bundle();
                 }

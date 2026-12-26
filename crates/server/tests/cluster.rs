@@ -271,6 +271,7 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
     let welcome = ServerMsg::Welcome {
         one_time_remaining: 18,
         signed_prekey: Some(published),
+        max_file: Config::default().files.max_size,
     };
     assert_eq!(alice.welcome, welcome);
     // whichever relay stops, the bundle is there; and none comes back
@@ -493,6 +494,73 @@ async fn download(addr: SocketAddr, blob: BlobId, size: usize) -> Result<Vec<u8>
         }
     }
     Ok(data)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn relays_with_a_bucket_keep_no_file() {
+    let fake = common::s3::Fake::start().await;
+    let day = now_millis() / (24 * 3600 * 1000);
+    let old = |d: u64| format!("{}/{:032x}", day - d, d);
+    for d in [29, 30, 32, 40, 50] {
+        fake.objects.lock().insert(old(d), vec![1]);
+    }
+    let (endpoint, secret) = fake.access();
+    let mut c = Cluster::with(2, |c| {
+        c.bucket = hearth_server::config::Bucket {
+            endpoint: endpoint.clone(),
+            name: "files".into(),
+            region: "here".into(),
+            key: "id".into(),
+            secret: Some(secret.clone()),
+        };
+    })
+    .await;
+    let mut a = Peer::new(c.addr(0)).await;
+    let mut anon = Peer::anonymous(c.addr(0)).await;
+    let data = content(3 * BLOB_CHUNK + 5);
+    let tokens = common::tokens(&mut a, &mut anon, 1).await;
+    let paid = upload(&mut anon, tokens.clone(), &data).await;
+    let blob = paid.unwrap();
+    let again = upload(&mut anon, tokens, &data).await;
+    assert_eq!(again, Err(ErrorCode::BadToken));
+    assert_eq!(c.relays[0].as_ref().unwrap().1.files(), (0, 0));
+    let gone = download(c.addr(1), [0; 16], 1).await;
+    assert_eq!(gone, Err(ErrorCode::NotFound));
+    // the sender's relay is not needed any more
+    c.crash(0);
+    assert_eq!(download(c.addr(1), blob, data.len()).await, Ok(data));
+    // each day is deleted by one of the two, at its start or an hour later
+    let names = fake.objects.lock().keys().cloned().collect::<Vec<_>>();
+    assert!(names.contains(&old(29)), "{names:?}");
+    c.start(0).await;
+    drop(c);
+    fake.objects.lock().insert(old(60), vec![1]);
+    let alone = hearth_server::start(Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        data: Some(std::env::temp_dir().join(format!("hearth-alone-{}", std::process::id()))),
+        bucket: hearth_server::config::Bucket {
+            endpoint,
+            name: "files".into(),
+            region: "here".into(),
+            key: "id".into(),
+            secret: Some(secret),
+        },
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let left = async {
+        while fake.objects.lock().len() > 3 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let left = tokio::time::timeout(Duration::from_secs(10), left).await;
+    left.expect("old files stay");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for d in [29, 30] {
+        assert!(fake.objects.lock().contains_key(&old(d)), "{d}");
+    }
+    alone.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

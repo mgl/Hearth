@@ -265,6 +265,7 @@ the protocol without encrypting:
 | `messages` | Messages between people who are there, to one or many recipients |
 | `backlog` | The same while messages wait for many who are away; then the relay is killed and starts again |
 | `calls` | One voice packet every 20 ms in each room |
+| `files` | People send a file each at once, then others fetch them |
 | `failover` | Messages while one of several relays is killed, then comes back |
 
 CI runs small versions of them (`scripts/relay-stress.sh`), in which no message

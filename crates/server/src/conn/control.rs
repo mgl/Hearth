@@ -34,7 +34,8 @@ pub(super) struct Control<'a> {
     room: &'a CurrentRoom,
     /// Paces the messages sent, by their size for each recipient.
     bytes: TokenBucket,
-    /// Paces the attachments.
+    /// Paces the attachments, up and down together: requests wait rather than
+    /// fail.
     blob_bytes: TokenBucket,
 }
 
@@ -47,6 +48,7 @@ impl<'a> Control<'a> {
         bulk_tx: &'a mpsc::Sender<ServerMsg>,
         room: &'a CurrentRoom,
     ) -> Self {
+        let files = shared.blobs.limits.read().rate as f64;
         Self {
             shared,
             conn,
@@ -55,7 +57,7 @@ impl<'a> Control<'a> {
             bulk_tx,
             room,
             bytes: TokenBucket::new(BYTES_RATE.0, BYTES_RATE.1),
-            blob_bytes: TokenBucket::new(BLOB_RATE.0, BLOB_RATE.1),
+            blob_bytes: TokenBucket::new(files, files),
         }
     }
 

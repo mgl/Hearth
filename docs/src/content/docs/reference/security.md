@@ -209,9 +209,10 @@ uploads are whose:
   their tokens were made with that same key.
 - The key changes every day at midnight UTC, and tokens with it.
 
-Clients ask for 128 tokens at a time, more than the largest file takes, and
-those who send files fill up in the background when they connect: most
-uploads do not follow a request for tokens. The first one does.
+Clients ask for 128 tokens at a time, and those who send files fill up in the
+background when they connect: most uploads do not follow a request for tokens.
+The first one does, and so do those of more than 128 MB, which ask for more as
+they go.
 
 ## Several relays
 
@@ -311,9 +312,12 @@ address or per-user message size is ever an attribute.
   messages that members send each other as they enter it: each one's media key
   goes to the others over the same anonymous connection. See [sealed envelopes](#sealed-envelopes).
 - For files, the relay also sees each blob's **size** (16 bytes more than the
-  file per 64 KiB chunk). Anyone who
+  file per 64 KiB chunk). A file over 64 MB is several blobs, which follow each
+  other on one connection. Anyone who
   learns a blob id can download the ciphertext, but not open it without the
   key. Blobs expire after the relay's retention period (30 days by default).
+  A relay that keeps them in a bucket shows its provider the same sizes and
+  times, but not who sends or fetches.
 - **What a quantum computer could still do**, all of it against the service
   and none of it against what people say or to whom. It could pass for the
   relay, whose TLS certificate is classical like all of them: it then sees what

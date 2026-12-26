@@ -216,7 +216,7 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
         Request::BlobPut { blob, index, data } => {
             done(shared.blobs.put(blob, index, data, now).await)
         }
-        Request::BlobGet { blob, index } => match shared.blobs.get(blob, index).await {
+        Request::BlobGet { blob, index } => match shared.blobs.get_here(blob, index).await {
             Ok(data) => Reply::Chunk(data),
             Err(code) => Reply::Refused(code),
         },

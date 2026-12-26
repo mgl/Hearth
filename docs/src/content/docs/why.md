@@ -30,6 +30,11 @@ The relay is one small program, or a container. It carries encrypted messages,
 keeps them for those who are offline, and forwards calls.
 [Run one](../guides/deploy/) for your group, or use that of someone you know.
 
+## Files up to 5 GB
+
+Whoever runs the relay can allow more or less. A file goes from your disk to your
+friends' disks, encrypted on the way, and goes on after a cut or a restart.
+
 ## Calls on bad networks
 
 Voice goes from 48 down to 6 kb/s with the network, and lost packets are

@@ -102,6 +102,15 @@ enum Scenario {
         #[arg(long, default_value_t = 15)]
         seconds: u64,
     },
+    /// Files sent, then fetched by someone else.
+    Files {
+        /// People who send one at the same time.
+        #[arg(long, default_value_t = 20)]
+        clients: usize,
+        /// MiB of each.
+        #[arg(long, default_value_t = 32)]
+        size: usize,
+    },
     /// Messages while a relay is killed, then comes back. Needs two or more.
     Failover {
         #[arg(long, default_value_t = 500)]
@@ -191,7 +200,8 @@ impl Relays {
         let program = args.program.clone();
         let mut all = Self {
             program: program.unwrap_or_else(|| beside.join("hearth-server")),
-            dir: std::env::temp_dir().join(format!("hearth-stress-{}", std::process::id())),
+            // not the folder for temporary files, which may be in memory
+            dir: beside.join(format!("stress-{}", std::process::id())),
             ours: Vec::new(),
             addrs: args.at.clone(),
         };
@@ -574,20 +584,30 @@ async fn connections(relays: &Relays, count: usize, r: &mut Results) -> Result<(
     let ends = Arc::new(Endpoints::new(4)?);
     let (before, start) = (relays.usage(), Instant::now());
     let times = Arc::new(Times::default());
+    let there = Arc::new(Mutex::new(Vec::new()));
     let held = many(count, 256, |i| {
         let (ends, times, relay) = (ends.clone(), times.clone(), relays.of(i));
+        let there = there.clone();
         async move {
             let id = Identity::generate();
-            let start = now();
+            let began = now();
             let c = ends.client(relay, Some(&id)).await?;
-            times.add(now() - start);
+            times.add(now() - began);
+            there.lock().unwrap().push(start.elapsed());
             Ok(c)
         }
     })
     .await?;
-    let took = start.elapsed();
     let after = relays.usage();
-    r.add("sign_ins_per_s", count as f64 / took.as_secs_f64());
+    // Without the last in a hundred: one that loses packets waits for seconds
+    // to send them again, whatever the relay does.
+    let most = count - count / 100;
+    let mut there = std::mem::take(&mut *there.lock().unwrap());
+    there.sort_unstable();
+    r.add(
+        "sign_ins_per_s",
+        most as f64 / there[most - 1].as_secs_f64(),
+    );
     let cpu = (after.cpu - before.cpu) * 1000.0 / count as f64;
     r.add("sign_in_cpu_ms", cpu);
     times.show(r, "sign_in");
@@ -689,6 +709,119 @@ async fn fill(relays: &Relays, away: usize, each: usize, size: usize) -> Result<
         }
     })
     .await?;
+    Ok(())
+}
+
+/// Upload tokens for `count` MiB.
+async fn tokens(me: &mut Client, anon: &mut Client, count: usize) -> Result<Vec<Token>> {
+    use hearth_crypto::token::{Grant, Request};
+    let mut scratch = Vec::new();
+    write_frame(&mut anon.send, &ClientMsg::GetTokenKey { req: 1 }).await?;
+    let Some(ServerMsg::TokenKey { key, .. }) = read_frame(&mut anon.recv, &mut scratch).await?
+    else {
+        bail!("no key");
+    };
+    let request = Request::new(count)?;
+    let blinded = request.blinded.clone();
+    write_frame(&mut me.send, &ClientMsg::GetTokens { req: 1, blinded }).await?;
+    loop {
+        match read_frame(&mut me.recv, &mut scratch).await? {
+            Some(ServerMsg::Tokens {
+                evaluated, proof, ..
+            }) => return Ok(request.finish(&key, &Grant { evaluated, proof })?),
+            Some(ServerMsg::Error { code, .. }) => bail!("tokens: {code:?}"),
+            Some(_) => {}
+            None => bail!("closed"),
+        }
+    }
+}
+
+/// Ask for something about each chunk of a file, a few at once as the apps do.
+async fn chunks(
+    c: &mut Client,
+    count: u32,
+    ask: impl Fn(u32) -> ClientMsg,
+    mut done: impl FnMut(u32, ServerMsg) -> Result<()>,
+) -> Result<()> {
+    let (mut asked, mut scratch) = (0, Vec::new());
+    for index in 0..count {
+        while asked < count.min(index + 8) {
+            write_frame(&mut c.send, &ask(asked)).await?;
+            asked += 1;
+        }
+        let answer = read_frame(&mut c.recv, &mut scratch).await?;
+        done(index, answer.context("closed")?)?;
+    }
+    Ok(())
+}
+
+async fn files(relays: &Relays, clients: usize, size: usize, r: &mut Results) -> Result<()> {
+    let ends = Arc::new(Endpoints::new(4)?);
+    let total = (clients * size) as f64;
+    let byte = |blob: &BlobId, index: u32| blob[15] ^ index as u8;
+    let (before, start) = (relays.usage(), Instant::now());
+    let sent = many(clients, clients, |i| {
+        let (ends, relay) = (ends.clone(), relays.of(i));
+        async move {
+            let mut me = ends.client(relay, Some(&Identity::generate())).await?;
+            let mut anon = ends.client(relay, None).await?;
+            let tokens = tokens(&mut me, &mut anon, size).await?;
+            let size = (size as u64) << 20;
+            write_frame(
+                &mut anon.send,
+                &ClientMsg::BlobCreate {
+                    req: 1,
+                    size,
+                    tokens,
+                },
+            )
+            .await?;
+            let blob = match read_frame(&mut anon.recv, &mut Vec::new()).await? {
+                Some(ServerMsg::BlobCreated { blob, .. }) => blob,
+                m => bail!("{m:?}"),
+            };
+            let put = |index| ClientMsg::BlobPut {
+                req: 2,
+                blob,
+                index,
+                data: vec![byte(&blob, index); BLOB_CHUNK],
+            };
+            let stored = |_, m| match m {
+                ServerMsg::BlobStored { .. } => Ok(()),
+                m => bail!("{m:?}"),
+            };
+            chunks(&mut anon, blob_chunks(size), put, stored).await?;
+            Ok((i, blob))
+        }
+    })
+    .await?;
+    r.add("sent_mib_per_s", total / start.elapsed().as_secs_f64());
+    r.usage((before, relays.usage(), start.elapsed()));
+    let start = Instant::now();
+    let sent = Arc::new(sent);
+    many(clients, clients, |n| {
+        let (i, blob) = sent[n];
+        // from another relay than its sender's, if there are several
+        let (ends, relay) = (ends.clone(), relays.of(i + 1));
+        async move {
+            let mut anon = ends.client(relay, None).await?;
+            let get = |index| ClientMsg::BlobGet {
+                req: 1,
+                blob,
+                index,
+            };
+            let good = |index, m| match m {
+                ServerMsg::BlobData { data, .. } => {
+                    ensure!(data == vec![byte(&blob, index); BLOB_CHUNK], "damaged");
+                    Ok(())
+                }
+                m => bail!("{m:?}"),
+            };
+            chunks(&mut anon, blob_chunks((size as u64) << 20), get, good).await
+        }
+    })
+    .await?;
+    r.add("fetched_mib_per_s", total / start.elapsed().as_secs_f64());
     Ok(())
 }
 
@@ -820,6 +953,7 @@ async fn run(args: &Args, r: &mut Results) -> Result<()> {
             members,
             seconds,
         } => calls(&relays, (rooms, members), seconds, r).await?,
+        Scenario::Files { clients, size } => files(&relays, clients, size, r).await?,
         Scenario::Failover {
             clients,
             rate,
@@ -854,6 +988,7 @@ async fn main() -> Result<()> {
         Scenario::Messages { rate, fanout, .. } => format!("{rate} messages per s x {fanout}"),
         Scenario::Backlog { away, each, .. } => format!("{each} waiting for {away}"),
         Scenario::Calls { rooms, members, .. } => format!("{rooms} calls of {members}"),
+        Scenario::Files { clients, size } => format!("{clients} files of {size} MiB"),
         Scenario::Failover { .. } => "a relay is killed".into(),
     };
     let relays = args.at.len().max(args.relays.max(1));

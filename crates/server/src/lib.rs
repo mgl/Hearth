@@ -9,6 +9,7 @@
 //! (`cluster`).
 
 mod blobs;
+mod bucket;
 mod cluster;
 pub mod config;
 mod conn;
@@ -209,10 +210,16 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
 
     let store = store::Store::open(config.data.as_deref())?;
     store.set_room(config.messages.storage);
-    let blobs = match &config.data {
+    let bucket = bucket::Bucket::open(&config.bucket)?;
+    anyhow::ensure!(
+        bucket.is_none() || config.data.is_some(),
+        "a bucket needs a data folder, for the files under way"
+    );
+    let mut blobs = match &config.data {
         Some(dir) => blobs::Blobs::open(dir, config.files.clone()).context("blob storage")?,
         None => blobs::Blobs::memory(config.files.clone()),
     };
+    blobs.bucket = bucket;
     let shared = Arc::new(Shared {
         store,
         sessions: Default::default(),
@@ -242,6 +249,9 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
             }
         }));
         tasks.push(tokio::spawn(cluster::repair::run(shared.clone())));
+    }
+    if shared.blobs.bucket.is_some() {
+        tasks.push(tokio::spawn(tasks::empty_bucket(shared.clone())));
     }
     let maintenance = tokio::spawn(tasks::maintain(shared.clone()));
     match tcp {

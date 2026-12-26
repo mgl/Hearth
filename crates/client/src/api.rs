@@ -15,8 +15,11 @@ use std::sync::Arc;
 
 pub type MsgId = [u8; 16];
 
-/// Largest file that can be sent.
-pub const MAX_FILE: u64 = hearth_crypto::file::MAX_FILE;
+/// Largest file that can be sent, if the relay takes it ([`Event::MaxFile`]).
+pub use hearth_proto::MAX_FILE;
+/// Largest file that goes through memory: [`Command::SendFile`] and
+/// [`Command::FetchFile`], the only ones in a browser.
+pub const MAX_IN_MEMORY: u64 = 100 << 20;
 
 /// The loudest someone can be made in calls, in percent.
 pub const MAX_VOLUME: u8 = 200;
@@ -188,7 +191,17 @@ pub enum Command {
     /// The whole of a conversation, of which [`Snapshot`] only has the last
     /// [`SNAPSHOT_HISTORY`] messages: answered by [`Event::History`].
     LoadHistory(ConvId),
-    /// Send a file (at most [`MAX_FILE`] bytes) with an optional caption.
+    /// Send files from disk, the caption with the first. They are read as
+    /// they go, and go on after a restart. [`Event::Error`] tells which
+    /// cannot be sent; progress comes as [`Event::Transfer`].
+    SendPaths {
+        conv: ConvId,
+        channel: Option<String>,
+        paths: Vec<PathBuf>,
+        caption: String,
+        reply: Option<MsgId>,
+    },
+    /// Send a file (at most [`MAX_IN_MEMORY`] bytes) with an optional caption.
     /// Progress comes as [`Event::Transfer`].
     SendFile {
         conv: ConvId,
@@ -226,6 +239,18 @@ pub enum Command {
     /// The content of a message's file: answered by [`Event::File`], or
     /// [`Event::FileFailed`]; [`Event::Transfer`] while it downloads.
     FetchFile {
+        conv: ConvId,
+        id: MsgId,
+    },
+    /// Save a message's file as `to`, straight to disk; a restart does not
+    /// stop it. Answered by [`Event::FileSaved`] or [`Event::FileFailed`].
+    SaveFile {
+        conv: ConvId,
+        id: MsgId,
+        to: PathBuf,
+    },
+    /// Stop sending or saving a file: answered by [`Event::FileFailed`].
+    CancelFile {
         conv: ConvId,
         id: MsgId,
     },
@@ -896,6 +921,13 @@ pub enum Event {
         id: MsgId,
         data: Vec<u8>,
     },
+    /// A message's file is where the user wanted it.
+    FileSaved {
+        conv: ConvId,
+        id: MsgId,
+    },
+    /// The largest file that the relay takes, once connected.
+    MaxFile(u64),
     /// A file could not be uploaded or downloaded.
     FileFailed {
         conv: ConvId,
