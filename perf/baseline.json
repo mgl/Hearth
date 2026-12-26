@@ -203,7 +203,11 @@
   },
   "stress/1 relay, 2000 connections/sign_ins_per_s": {
    "ref": 3031.95,
-   "min": 400
+   "min": 600
+  },
+  "stress/1 relay, 2000 connections/sign_in_cpu_ms": {
+   "ref": 0.54,
+   "max": 2.5
   },
   "stress/1 relay, 2000 connections/sign_in_p99_ms": {
    "ref": 94.96,

@@ -584,20 +584,30 @@ async fn connections(relays: &Relays, count: usize, r: &mut Results) -> Result<(
     let ends = Arc::new(Endpoints::new(4)?);
     let (before, start) = (relays.usage(), Instant::now());
     let times = Arc::new(Times::default());
+    let there = Arc::new(Mutex::new(Vec::new()));
     let held = many(count, 256, |i| {
         let (ends, times, relay) = (ends.clone(), times.clone(), relays.of(i));
+        let there = there.clone();
         async move {
             let id = Identity::generate();
-            let start = now();
+            let began = now();
             let c = ends.client(relay, Some(&id)).await?;
-            times.add(now() - start);
+            times.add(now() - began);
+            there.lock().unwrap().push(start.elapsed());
             Ok(c)
         }
     })
     .await?;
-    let took = start.elapsed();
     let after = relays.usage();
-    r.add("sign_ins_per_s", count as f64 / took.as_secs_f64());
+    // Without the last in a hundred: one that loses packets waits for seconds
+    // to send them again, whatever the relay does.
+    let most = count - count / 100;
+    let mut there = std::mem::take(&mut *there.lock().unwrap());
+    there.sort_unstable();
+    r.add(
+        "sign_ins_per_s",
+        most as f64 / there[most - 1].as_secs_f64(),
+    );
     let cpu = (after.cpu - before.cpu) * 1000.0 / count as f64;
     r.add("sign_in_cpu_ms", cpu);
     times.show(r, "sign_in");
