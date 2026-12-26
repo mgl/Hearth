@@ -188,21 +188,21 @@ const { chromium } = require('playwright');
   // decodes them and counts the pictures.
   await waitLog(/ui: Camera of theirs/, "the peer's camera", at);
   await waitLog(/ui: Screen of theirs/, "the peer's screen", at);
-  // However slow the machine, what fails is 30 s without a new picture: one
-  // without a GPU may show less than one a second.
+  // However slow the machine, what fails is 90 s without a new picture: with
+  // no GPU and few cores, the browser takes up to 20 s to encode one.
   const received = async (source, what) => {
     let last = 0;
-    for (let end = Date.now() + 30000; last < 10; ) {
+    for (let end = Date.now() + 90000; last < 10; ) {
       const log = require('fs').readFileSync(`${out}/peer.log`, 'utf8');
       const seen = [...log.matchAll(new RegExp(`webpeer ${source}: \\d+ x \\d+, (\\d+) pictures`, 'g'))];
       const n = Number(seen.at(-1)?.[1] ?? 0);
       if (n > last) {
         last = n;
-        end = Date.now() + 30000;
+        end = Date.now() + 90000;
       }
       if (Date.now() > end) {
         await shot(page, `${out}/web-timeout.png`);
-        console.error(`the peer received ${last} pictures of ${what}, then none for 30 s\n` + pageLog.slice(-12).join('\n'));
+        console.error(`the peer received ${last} pictures of ${what}, then none for 90 s\n` + pageLog.slice(-12).join('\n'));
         process.exit(1);
       }
       await page.waitForTimeout(100);
