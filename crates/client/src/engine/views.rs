@@ -35,12 +35,20 @@ impl Engine {
             muted: gr.muted,
             pinned: gr.pinned,
             lifetime: gr.state.lifetime,
-            voice: self
-                .voice
-                .get(g)
-                .map(|v| v.iter().copied().collect())
-                .unwrap_or_default(),
+            voice: self.in_voice(g).into_iter().collect(),
         })
+    }
+
+    /// Who said they are in a group's voice channel, and who the relay says is
+    /// there while we are: someone may not say it, only to listen.
+    fn in_voice(&self, g: &GroupId) -> BTreeSet<IdentityKey> {
+        let mut there = self.voice.get(g).cloned().unwrap_or_default();
+        if let Some(c) = &self.call
+            && c.conv == ConvId::Group(*g)
+        {
+            there.extend(&c.in_room);
+        }
+        there
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {
@@ -102,7 +110,8 @@ impl Engine {
             id: c.id,
             conv: c.conv,
             phase: c.phase.clone(),
-            participants: c.keyed.iter().copied().collect(),
+            participants: c.in_room.iter().copied().collect(),
+            connecting: c.in_room.difference(&c.keyed).copied().collect(),
             muted: c.muted,
             deafened: c.deafened,
             audio_error: c.audio_error.clone(),

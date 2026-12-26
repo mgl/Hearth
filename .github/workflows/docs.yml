@@ -1,7 +1,7 @@
 name: Docs
 
 # Builds the Starlight site in docs/ on pull requests that touch it, and
-# publishes it to GitHub Pages (https://mgl.github.io/hearth/) from main.
+# publishes it to GitHub Pages (https://mgl.github.io/Hearth/) from main.
 # Needs Settings > Pages > Source: GitHub Actions.
 on:
   push:
