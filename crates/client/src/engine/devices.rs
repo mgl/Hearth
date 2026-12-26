@@ -299,6 +299,7 @@ pub(super) mod tests {
             self.e.anon_event(NetEvent::Connected {
                 one_time_remaining: 0,
                 signed_prekey: Some([0; 32]),
+                max_file: MAX_FILE,
                 tcp: false,
             });
         }
@@ -623,6 +624,7 @@ pub(super) mod tests {
                 alice.e.net_event(NetEvent::Connected {
                     one_time_remaining: 0,
                     signed_prekey: None,
+                    max_file: MAX_FILE,
                     tcp: false,
                 });
             } else {
@@ -955,6 +957,7 @@ pub(super) mod tests {
         b.e.net_event(NetEvent::Connected {
             one_time_remaining: 0,
             signed_prekey: None,
+            max_file: MAX_FILE,
             tcp: false,
         });
         let token = Token {

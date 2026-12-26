@@ -11,5 +11,6 @@ stress="${1:-target/release}/examples/stress"
 "$stress" messages --clients 500 --rate 100 --fanout 50 --seconds 10
 "$stress" backlog --away 50000 --accounts 2000 --seconds 10
 "$stress" calls --rooms 50 --seconds 10
+"$stress" files --clients 10 --size 16
 "$stress" --relays 3 messages --clients 500 --rate 500 --seconds 10
 "$stress" --relays 3 failover

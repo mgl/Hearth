@@ -10,11 +10,6 @@ use std::path::PathBuf;
 const DISK_CACHE: u64 = 2 << 30;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn hex(b: &BlobId) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn path(dir: &std::path::Path, blob: &BlobId) -> PathBuf {
     dir.join(hex(blob))
 }
@@ -24,10 +19,14 @@ pub async fn read(dir: Option<PathBuf>, f: FileRef) -> Option<Vec<u8>> {
     {
         let dir = dir?;
         tokio::task::spawn_blocking(move || {
-            let sealed = std::fs::read(path(&dir, &f.blob)).ok()?;
-            FileCipher::new(&f.key, f.size)
-                .open_all(&sealed, f.size)
-                .ok()
+            let sealed = std::fs::read(path(&dir, &f.id())).ok()?;
+            let mut out = Vec::with_capacity(sealed.len());
+            let mut parts = sealed.chunks(sealed_size(PART) as usize);
+            for (n, Part { key, .. }) in f.parts.iter().enumerate() {
+                let (cipher, len) = cipher(key, f.size, n);
+                out.extend(cipher.open_all(parts.next()?, len).ok()?);
+            }
+            Some(out)
         })
         .await
         .ok()
@@ -45,8 +44,13 @@ pub fn write(dir: Option<PathBuf>, f: FileRef, data: Arc<Vec<u8>>) {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(dir) = dir {
         tokio::task::spawn_blocking(move || {
-            let sealed = FileCipher::new(&f.key, f.size).seal_all(&data);
-            let p = path(&dir, &f.blob);
+            let mut sealed = Vec::with_capacity(data.len() + data.len() / 4000 + 16);
+            for (n, Part { key, .. }) in f.parts.iter().enumerate() {
+                let start = n * PART as usize;
+                let (cipher, len) = cipher(key, f.size, n);
+                sealed.extend(cipher.seal_all(&data[start..start + len as usize]));
+            }
+            let p = path(&dir, &f.id());
             let tmp = p.with_extension("tmp");
             let r = std::fs::create_dir_all(&dir)
                 .and_then(|()| std::fs::write(&tmp, &sealed))

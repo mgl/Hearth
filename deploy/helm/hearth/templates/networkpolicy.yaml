@@ -17,8 +17,8 @@ spec:
         - { port: {{ .Values.relay.port }}, protocol: UDP }
         - { port: {{ .Values.relay.port }}, protocol: TCP }
   egress:
-    # the relay only answers; it opens connections to DNS, the collector and
-    # the other relays
+    # the relay only answers; it opens connections to DNS, the collector, the
+    # other relays and the bucket
     - ports:
         - { port: 53, protocol: UDP }
         - { port: 53, protocol: TCP }
@@ -29,6 +29,11 @@ spec:
               {{- include "hearth.selectorLabels" (dict "ctx" . "component" "relay") | nindent 14 }}
       ports:
         - { port: {{ .Values.relay.port }}, protocol: UDP }
+    {{- end }}
+    {{- with .Values.relay.bucket.endpoint }}
+    # a provider's addresses change: any address, but only this port
+    - ports:
+        - { port: {{ regexFind ":[0-9]+" (regexReplaceAll "^https?://" . "") | trimPrefix ":" | default (ternary 443 80 (hasPrefix "https://" .)) }}, protocol: TCP }
     {{- end }}
     {{- if .Values.relay.opentelemetry.endpoint }}
     - to:

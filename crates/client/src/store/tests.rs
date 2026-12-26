@@ -2,7 +2,7 @@ use super::cut;
 use super::seal::argon2_key;
 use super::*;
 use crate::api::{AttachmentView, ConvId, MessageStatus, MessageView};
-use crate::content::{FileRef, GroupState};
+use crate::content::{FileRef, GroupState, Message, Part};
 use crate::group::{Group, GroupEdit};
 use hearth_crypto::prims::random;
 use hearth_crypto::seal::SharedSeal;
@@ -296,8 +296,10 @@ fn attachments_survive_a_save() {
         duration_ms: None,
     };
     let f = FileRef {
-        blob: [3; 16],
-        key: [4; 32],
+        parts: vec![Part {
+            blob: [3; 16],
+            key: [4; 32],
+        }],
         size: 1234,
         name: a.name.clone(),
         mime: a.mime.clone(),
@@ -471,9 +473,30 @@ fn a_directory_that_cannot_be_synced_is_an_error() {
     assert!(super::disk::sync_dir(&dir.join(hex(&random::<8>()))).is_err());
 }
 
+fn outgoing() -> Outgoing {
+    let m = Message::text([1; 16], 0, String::new());
+    Outgoing {
+        conv: A,
+        channel: None,
+        message: m,
+        view: AttachmentView {
+            name: "a".into(),
+            mime: "a/a".into(),
+            size: 1,
+            dims: None,
+            duration_ms: None,
+        },
+        on_disk: None,
+        parts: Vec::new(),
+        started: 0,
+    }
+}
+
 #[test]
 fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     let (dir, mut s, mut st) = two_conversations();
+    st.uploads.insert([1; 16], outgoing());
+    st.saves.insert([1; 16], (A, "b".into()));
     let backup = st.backup("pass").unwrap();
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
@@ -482,6 +505,8 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     assert!(e.to_string().contains("not a backup"), "{e}");
     let mut st = s.restore(&backup, "pass").unwrap();
     assert_eq!([A, B].map(|c| st.history[&c].len()), [1, 1]);
+    // this device goes on with them
+    assert!(st.uploads.is_empty() && st.saves.is_empty());
     s.save(&mut st).unwrap();
     assert_eq!(pages(&dir).len(), 2, "its pages take the place of others");
     std::fs::remove_dir_all(dir).ok();
@@ -541,8 +566,10 @@ fn a_damaged_page_costs_only_its_messages() {
 fn messages_that_go_take_their_files() {
     let mut st = State::new(0);
     let f = FileRef {
-        blob: [3; 16],
-        key: [4; 32],
+        parts: vec![Part {
+            blob: [3; 16],
+            key: [4; 32],
+        }],
         size: 1,
         name: "a".into(),
         mime: "text/plain".into(),
@@ -597,8 +624,10 @@ fn a_device_takes_the_whole_copy() {
     group(&mut st, "a");
     let m = message(1, None);
     let file = FileRef {
-        blob: [1; 16],
-        key: [2; 32],
+        parts: vec![Part {
+            blob: [1; 16],
+            key: [2; 32],
+        }],
         size: 1,
         name: String::new(),
         mime: String::new(),
@@ -611,10 +640,13 @@ fn a_device_takes_the_whole_copy() {
 
     let mut new = State::new(0);
     new.list_sent.insert(other.me, 1);
+    new.uploads.insert([1; 16], outgoing());
+    new.saves.insert([1; 16], (A, "b".into()));
     new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
     assert!(new.copy() == st.copy());
     assert!(new.root.is_none());
     assert!(new.list_sent.is_empty(), "nobody knows the new list");
+    assert!(new.uploads.is_empty() && new.saves.is_empty());
 }
 
 #[test]
@@ -625,8 +657,10 @@ fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
         let mut m = message(n, None);
         (m.status, m.body) = (MessageStatus::Pending, "x".repeat(100));
         let file = FileRef {
-            blob: [n; 16],
-            key: [n; 32],
+            parts: vec![Part {
+                blob: [n; 16],
+                key: [n; 32],
+            }],
             size: 1,
             name: String::new(),
             mime: String::new(),

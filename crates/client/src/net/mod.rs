@@ -53,6 +53,7 @@ pub enum NetEvent {
         one_time_remaining: u32,
         /// The X25519 key of the signed prekey that the relay has for us.
         signed_prekey: Option<[u8; 32]>,
+        max_file: u64,
         tcp: bool,
     },
     Offline {
@@ -304,6 +305,7 @@ pub(crate) struct Connected<S: Link> {
     pub recv: S::Recv,
     pub one_time_remaining: u32,
     pub signed_prekey: Option<[u8; 32]>,
+    pub max_file: u64,
 }
 
 /// How long a connection attempt may take: [`CONNECT_TIMEOUT`], doubled
@@ -417,11 +419,16 @@ async fn drive<S: Link>(
         mut recv,
         one_time_remaining,
         signed_prekey,
+        max_file,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
+    // This connection answers the wakes before it. One left behind would have a
+    // device that another replaces come back, and take its messages.
+    std::pin::pin!(net.wake.notified()).enable();
     let target = net.target.lock().clone();
     if net.is_stopped() || !target.is_some_and(|t| Arc::ptr_eq(&t.pins, &cfg.pins)) {
         // while connecting
+        net.wake.notify_one();
         session.close(0, "relay changed");
         return "relay changed".into();
     }
@@ -452,6 +459,7 @@ async fn drive<S: Link>(
     let _ = events.send(NetEvent::Connected {
         one_time_remaining,
         signed_prekey,
+        max_file,
         tcp: session.over_tcp(),
     });
 
@@ -753,6 +761,7 @@ mod tests {
                     recv,
                     one_time_remaining: 0,
                     signed_prekey: None,
+                    max_file: 0,
                 };
                 let sink: DatagramSink = Arc::new(|_| {});
                 drive(&net, &cfg, c, &tx, &sink).await
@@ -777,6 +786,18 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_replaced_device_stays_away() {
+            let net = Arc::new(Net::default());
+            net.set_target(&relay("a"), None);
+            let (mut there, mut events, run) = connect(&net);
+            connected(&mut events).await;
+            there.tell(ServerMsg::Replaced).await;
+            assert_eq!(soon(run).await.unwrap(), REPLACED);
+            let again = tokio::time::timeout(Duration::from_millis(50), net.wake.notified());
+            assert!(again.await.is_err(), "it connects again");
+        }
+
+        #[tokio::test]
         async fn a_session_no_longer_wanted_once_connected_ends_at_once() {
             for stop in [false, true] {
                 let net = Arc::new(Net::default());
@@ -792,6 +813,7 @@ mod tests {
                 there.ended().await;
                 soon(run).await.unwrap();
                 assert!(events.recv().await.is_none(), "told as connected");
+                soon(net.wake.notified()).await; // no wait before the next one
             }
         }
 

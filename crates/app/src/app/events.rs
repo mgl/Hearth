@@ -160,6 +160,14 @@ impl HearthApp {
                 }
             }
             Event::File { conv, id, data } => self.on_file(conv, id, data, window, cx),
+            Event::MaxFile(max) => self.max_file = Some(max),
+            Event::FileSaved { id, .. } => {
+                tracing::debug!("ui: file saved");
+                if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
+                    self.files.insert(id, FileSlot::Saved);
+                }
+                self.remeasure(id);
+            }
             Event::FileFailed { id, reason, .. } => {
                 if self.save_when_ready.remove(&id) {
                     window.push_notification(Notification::error(reason.clone()), cx);

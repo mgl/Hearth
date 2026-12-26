@@ -1,80 +1,211 @@
-//! Files: sent once the relay holds all of them, fetched when asked for.
+//! Files: sent once the relay holds all of them, fetched when asked for, or
+//! saved straight to disk.
 
 use super::*;
+use crate::content::Part;
+use crate::store::Outgoing;
+use std::path::PathBuf;
+use transfer::{Context, Origin, OutFile, Source};
 
-/// A file being uploaded; announced once the relay holds all of it.
+/// What this relay keeps of a file may go after a few days. An upload that
+/// stopped for longer than this starts over.
+const UPLOAD_AGE_MS: u64 = 2 * 24 * 3600 * 1000;
+
+/// A file being uploaded; the state has the rest ([`Outgoing`]).
 pub(super) struct Upload {
+    pub(super) source: Source,
+    _task: rt::Scoped,
+}
+
+/// A file being saved.
+pub(super) struct Saving {
     pub(super) conv: ConvId,
-    pub(super) channel: Option<String>,
-    /// Without its file.
-    pub(super) message: Message,
-    pub(super) key: [u8; 32],
-    pub(super) data: Arc<Vec<u8>>,
-    pub(super) view: AttachmentView,
-    _task: rt::Task,
+    to: PathBuf,
+    _task: rt::Scoped,
+}
+
+/// Where a file goes, and with what.
+pub struct Sending {
+    pub conv: ConvId,
+    pub channel: Option<String>,
+    pub caption: String,
+    pub reply: Option<MsgId>,
+    /// Of a voice message.
+    pub duration_ms: Option<u32>,
+}
+
+/// `n` bytes, as people say it.
+pub(super) fn size(n: u64) -> String {
+    match n {
+        1_000_000_000.. => format!("{} GB", (n / 100_000_000) as f64 / 10.),
+        _ => format!("{} MB", (n / 100_000) as f64 / 10.),
+    }
 }
 
 impl Engine {
-    pub(super) fn send_file(
-        &mut self,
-        (conv, channel): (ConvId, Option<String>),
-        name: String,
-        data: Vec<u8>,
-        caption: String,
-        reply: Option<MsgId>,
-        duration_ms: Option<u32>,
-    ) {
-        if data.len() as u64 > MAX_FILE {
-            self.error(format!("Files are limited to {} MB.", MAX_FILE >> 20));
-            return;
+    fn transfers(&self) -> Context {
+        Context {
+            wallet: self.wallet.clone(),
+            events: self.events.clone(),
+            tx: self.internal_tx.clone(),
+            cache: self.files_dir.clone(),
         }
-        let Some(channel) = self.channel_for(&conv, channel) else {
-            return;
-        };
-        let name = transfer::clean_name(&name);
-        let (mime, dims) = transfer::sniff(&name, &data);
-        let view = AttachmentView {
-            name,
-            mime,
-            size: data.len() as u64,
-            dims,
-            duration_ms,
-        };
-        let (id, key): (MsgId, [u8; 32]) = (random(), random());
-        let message = Message {
-            reply,
-            lifetime: self.lifetime(&conv),
-            ..Message::text(id, now_millis(), clean(&caption, MAX_BODY, true))
-        };
-        self.show_outgoing(conv, channel.clone(), &message, Some(view.clone()));
-        let data = Arc::new(data);
-        let task = transfer::spawn_upload(
-            self.wallet.clone(),
-            self.events.clone(),
-            self.internal_tx.clone(),
-            conv,
-            id,
-            key,
-            data.clone(),
-        );
-        self.uploads.insert(
-            id,
-            Upload {
-                conv,
-                channel,
-                message,
-                key,
-                data,
-                view,
-                _task: task,
-            },
-        );
     }
 
-    pub(super) fn uploaded(&mut self, id: MsgId, result: Result<BlobId, String>) {
-        let Some(u) = self.uploads.remove(&id) else {
+    /// Go on with what a restart stopped.
+    pub(super) fn resume_files(&mut self) {
+        let tx = self.internal_tx.clone();
+        for (id, u) in &self.st.uploads {
+            let (id, tx, was) = (*id, tx.clone(), u.on_disk.clone());
+            // the others were given up as the engine started
+            let Some(was) = was else { continue };
+            rt::spawn(async move {
+                let file = OutFile::again(was).await;
+                let _ = tx.send(Internal::Reopened { id, file });
+            });
+        }
+        for (id, (conv, to)) in self.st.saves.clone() {
+            self.start_saving(conv, id, to.into());
+        }
+    }
+
+    /// Open files one after the other, and send them in that order.
+    pub(super) fn send_paths(&mut self, mut to: Sending, paths: Vec<PathBuf>) {
+        let tx = self.internal_tx.clone();
+        rt::spawn(async move {
+            for path in paths {
+                let next = Sending {
+                    channel: to.channel.clone(),
+                    caption: std::mem::take(&mut to.caption),
+                    reply: to.reply.take(),
+                    ..to
+                };
+                let file = OutFile::at(path).await;
+                let _ = tx.send(Internal::Opened { to: next, file });
+            }
+        });
+    }
+
+    pub(super) fn opened(&mut self, to: Sending, file: Result<OutFile, String>) {
+        match file {
+            Ok(file) => self.send_file(to, file),
+            Err(e) => self.error(e),
+        }
+    }
+
+    pub(super) fn send_bytes(&mut self, to: Sending, name: &str, data: Vec<u8>) {
+        if data.len() as u64 > MAX_IN_MEMORY {
+            return self.too_large(name, MAX_IN_MEMORY);
+        }
+        self.send_file(to, OutFile::from_bytes(name, data));
+    }
+
+    fn too_large(&self, name: &str, max: u64) {
+        self.error(format!("{name} is too large (at most {}).", size(max)));
+    }
+
+    fn send_file(&mut self, to: Sending, file: OutFile) {
+        if file.source.size() > self.max_file {
+            return self.too_large(&file.name, self.max_file);
+        }
+        let conv = to.conv;
+        let Some(channel) = self.channel_for(&conv, to.channel) else {
             return;
         };
+        let view = AttachmentView {
+            name: file.name.clone(),
+            mime: file.mime.clone(),
+            size: file.source.size(),
+            dims: file.dims,
+            duration_ms: to.duration_ms,
+        };
+        let id: MsgId = random();
+        let message = Message {
+            reply: to.reply,
+            lifetime: self.lifetime(&conv),
+            ..Message::text(id, now_millis(), clean(&to.caption, MAX_BODY, true))
+        };
+        self.show_outgoing(conv, channel.clone(), &message, Some(view.clone()));
+        let outgoing = Outgoing {
+            conv,
+            channel,
+            message,
+            view,
+            on_disk: file.on_disk.clone(),
+            parts: Vec::new(),
+            started: now_millis(),
+        };
+        self.st.uploads.insert(id, outgoing);
+        self.dirty = true;
+        self.start_upload(id, file);
+    }
+
+    fn start_upload(&mut self, id: MsgId, file: OutFile) {
+        let Some(u) = self.st.uploads.get_mut(&id) else {
+            return; // given up meanwhile
+        };
+        if now_millis().saturating_sub(u.started) > UPLOAD_AGE_MS {
+            u.parts.clear();
+        }
+        if u.parts.is_empty() {
+            u.started = now_millis();
+        }
+        let (conv, parts, source) = (u.conv, u.parts.clone(), file.source.clone());
+        let _task = self.transfers().upload((conv, id), file, parts);
+        self.uploads.insert(id, Upload { source, _task });
+    }
+
+    pub(super) fn reopened(&mut self, id: MsgId, file: Result<OutFile, String>) {
+        match file {
+            Ok(file) => self.start_upload(id, file),
+            Err(e) => self.uploaded(id, Err(e)),
+        }
+    }
+
+    /// The relay has one more part of a file.
+    pub(super) fn part_sent(&mut self, id: MsgId, part: Part) {
+        if let Some(u) = self.st.uploads.get_mut(&id) {
+            u.parts.push(part);
+            self.dirty = true;
+        }
+    }
+
+    /// This relay has nothing of what the last one was sent.
+    pub(super) fn upload_again(&mut self) {
+        self.st.uploads.values_mut().for_each(|u| u.parts.clear());
+        for (id, was) in std::mem::take(&mut self.uploads) {
+            let Some(u) = self.st.uploads.get(&id) else {
+                continue;
+            };
+            let file = OutFile {
+                name: u.view.name.clone(),
+                mime: u.view.mime.clone(),
+                dims: u.view.dims,
+                source: was.source,
+                on_disk: u.on_disk.clone(),
+            };
+            self.start_upload(id, file);
+        }
+    }
+
+    /// The relay takes files of at most `max` bytes.
+    pub(super) fn set_max_file(&mut self, max: u64) {
+        self.max_file = max;
+        self.emit(Event::MaxFile(max.min(MAX_FILE)));
+        let uploads = self.st.uploads.iter();
+        let larger = uploads.filter(|(_, u)| u.view.size > max);
+        for id in larger.map(|(id, _)| *id).collect::<Vec<_>>() {
+            let reason = format!("This relay takes files of at most {}.", size(max));
+            self.uploaded(id, Err(reason));
+        }
+    }
+
+    pub(super) fn uploaded(&mut self, id: MsgId, result: Result<Vec<Part>, String>) {
+        let source = self.uploads.remove(&id).map(|u| u.source);
+        let Some(u) = self.st.uploads.remove(&id) else {
+            return;
+        };
+        self.dirty = true;
         let still_there = self
             .st
             .history
@@ -83,10 +214,9 @@ impl Engine {
         if !still_there {
             return; // the conversation was removed meanwhile
         }
-        let blob = match result {
-            Ok(b) => b,
+        let parts = match result {
+            Ok(parts) => parts,
             Err(reason) => {
-                self.dirty = true;
                 self.set_status(u.conv, id, MessageStatus::Failed);
                 self.emit(Event::FileFailed {
                     conv: u.conv,
@@ -97,8 +227,7 @@ impl Engine {
             }
         };
         let file = FileRef {
-            blob,
-            key: u.key,
+            parts,
             size: u.view.size,
             name: u.view.name,
             mime: u.view.mime,
@@ -106,9 +235,10 @@ impl Engine {
             duration_ms: u.view.duration_ms,
         };
         self.st.files.insert(id, file.clone());
-        self.dirty = true;
-        self.files.put(blob, u.data.clone());
-        transfer::disk::write(self.files_dir.clone(), file.clone(), u.data);
+        if let Some(Source::Memory(data)) = source {
+            self.files.put(file.id(), data.clone());
+            transfer::disk::write(self.files_dir.clone(), file.clone(), data);
+        }
         let message = Message {
             file: Some(file),
             ..u.message
@@ -118,31 +248,35 @@ impl Engine {
 
     pub(super) fn fetch_file(&mut self, conv: ConvId, id: MsgId) {
         if let Some(u) = self.uploads.get(&id) {
-            let data = u.data.to_vec();
-            self.emit(Event::File { conv, id, data });
+            match &u.source {
+                Source::Memory(data) => {
+                    let data = data.to_vec();
+                    self.emit(Event::File { conv, id, data });
+                }
+                Source::Disk { .. } => {
+                    self.fetch_failed(conv, id, "This file is being sent.".into());
+                }
+            }
             return;
         }
         let Some(file) = self.st.files.get(&id).cloned() else {
             self.fetch_failed(conv, id, "This file is not available.".into());
             return;
         };
-        if let Some(data) = self.files.get(&file.blob) {
+        if let Some(data) = self.files.get(&file.id()) {
             let data = data.to_vec();
             self.emit(Event::File { conv, id, data });
+            return;
+        }
+        if file.size > MAX_IN_MEMORY {
+            let reason = "Too large for a browser: open it in the app.";
+            self.fetch_failed(conv, id, reason.into());
             return;
         }
         if self.downloads.contains_key(&id) {
             return;
         }
-        let task = transfer::spawn_download(
-            self.anon.clone(),
-            self.events.clone(),
-            self.internal_tx.clone(),
-            self.files_dir.clone(),
-            conv,
-            id,
-            file,
-        );
+        let task = self.transfers().fetch((conv, id), file);
         self.downloads.insert(id, task);
     }
 
@@ -181,5 +315,73 @@ impl Engine {
             self.release_note_audio();
         }
         self.emit(Event::FileFailed { conv, id, reason });
+    }
+
+    pub(super) fn save_file(&mut self, conv: ConvId, id: MsgId, to: PathBuf) {
+        self.stop_saving(id); // it goes elsewhere now
+        if let Some(to) = to.to_str() {
+            // or a restart stops it: the state only has names in Unicode
+            self.st.saves.insert(id, (conv, to.into()));
+            self.dirty = true;
+        }
+        self.start_saving(conv, id, to);
+    }
+
+    fn start_saving(&mut self, conv: ConvId, id: MsgId, to: PathBuf) {
+        let origin = match (self.uploads.get(&id), self.st.files.get(&id)) {
+            (Some(u), _) => Origin::Here(u.source.clone()),
+            (None, Some(f)) => match self.files.get(&f.id()) {
+                Some(data) => Origin::Here(Source::Memory(data)),
+                None => Origin::Relay(f.clone()),
+            },
+            (None, None) => {
+                self.st.saves.remove(&id);
+                self.fetch_failed(conv, id, "This file is not available.".into());
+                return;
+            }
+        };
+        let _task = self.transfers().save((conv, id), origin, to.clone());
+        self.saves.insert(id, Saving { conv, to, _task });
+    }
+
+    pub(super) fn file_saved(&mut self, conv: ConvId, id: MsgId, result: Result<(), String>) {
+        self.saves.remove(&id);
+        self.st.saves.remove(&id);
+        self.dirty = true;
+        self.emit(match result {
+            Ok(()) => Event::FileSaved { conv, id },
+            Err(reason) => Event::FileFailed { conv, id, reason },
+        });
+    }
+
+    /// Whether a file was being saved.
+    pub(super) fn stop_saving(&mut self, id: MsgId) -> bool {
+        self.dirty |= self.st.saves.remove(&id).is_some();
+        let Some(s) = self.saves.remove(&id) else {
+            return false;
+        };
+        let part = transfer::partial(&s.to, &id);
+        drop(s); // stops it first
+        rt::spawn(rt::blocking(move || drop(std::fs::remove_file(part))));
+        true
+    }
+
+    /// Forget what is under way for a message.
+    pub(super) fn stop_transfers(&mut self, id: MsgId) {
+        self.dirty |= self.st.uploads.remove(&id).is_some();
+        self.uploads.remove(&id);
+        self.downloads.remove(&id);
+        self.stop_saving(id);
+    }
+
+    pub(super) fn cancel_file(&mut self, conv: ConvId, id: MsgId) {
+        let reason = String::from("Cancelled.");
+        if self.st.uploads.contains_key(&id) {
+            self.uploaded(id, Err(reason));
+        } else if self.stop_saving(id) {
+            self.emit(Event::FileFailed { conv, id, reason });
+        } else if self.downloads.remove(&id).is_some() {
+            self.fetch_failed(conv, id, reason);
+        }
     }
 }

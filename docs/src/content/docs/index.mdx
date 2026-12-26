@@ -19,6 +19,7 @@ import { LinkCard, CardGrid } from '@astrojs/starlight/components';
 	<div><dt>0</dt><dd>accounts, phone numbers or ID checks</dd></div>
 	<div><dt>100 %</dt><dd>of messages, files and calls encrypted end to end</dd></div>
 	<div><dt>15 ms</dt><dd>for a voice to cross the relay on a clean link (p95)</dd></div>
+	<div><dt>5 GB</dt><dd>in a single file, or as much as your relay allows</dd></div>
 	<div><dt>32 kb/s</dt><dd>of uplink is enough for a call to lose nothing</dd></div>
 </dl>
 
@@ -58,6 +59,7 @@ import { LinkCard, CardGrid } from '@astrojs/starlight/components';
 ## Self-hosted
 
 - The relay is one small program: [run it](guides/deploy/) anywhere
+- You set how large files may be and how long they stay
 - It never holds a key that opens your messages
 - The app and the relay are open source, under Apache-2.0
 
@@ -71,6 +73,7 @@ import { LinkCard, CardGrid } from '@astrojs/starlight/components';
 | Groups, channels, voice rooms, screen sharing | Yes | Yes |
 | Calls encrypted end to end | Yes | [Yes](https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted) |
 | Messages and files encrypted end to end | **Yes** | No |
+| Largest file | **5 GB**, or what your relay sets | [20 MB, up to 1 GB with Nitro](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ) |
 | Starts without an account | **Yes** | No |
 | Can ask for your ID or a scan of your face | **No** | [Yes](https://discord.com/blog/getting-global-age-assurance-right-what-we-got-wrong-and-whats-changing), for age-restricted content |
 | Runs on your own server | **Yes** | No |

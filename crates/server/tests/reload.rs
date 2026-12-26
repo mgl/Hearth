@@ -103,3 +103,28 @@ async fn a_renewed_certificate_is_served() {
     server.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn files_go_at_the_rate_of_the_settings() {
+    use hearth_proto::{BLOB_CHUNK, ClientMsg};
+    let server = hearth_server::start(config(9, 9)).await.unwrap();
+    let mut new = config(9, 9);
+    new.files.rate = 10 * BLOB_CHUNK as u64;
+    server.reload(&new).unwrap();
+    let mut peer = common::Peer::anonymous(server.addr).await;
+    let start = std::time::Instant::now();
+    // a second's worth goes at once
+    for (count, at_least) in [(10, 0), (10, 900)] {
+        for req in 0..count {
+            let blob = [1; 16];
+            let index = 0;
+            peer.send(&ClientMsg::BlobGet { req, blob, index }).await;
+        }
+        for _ in 0..count {
+            peer.next().await;
+        }
+        let took = start.elapsed().as_millis();
+        assert!((at_least..at_least + 5000).contains(&took), "{took} ms");
+    }
+    server.shutdown().await;
+}
