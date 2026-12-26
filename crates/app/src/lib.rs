@@ -4,6 +4,7 @@
 mod app;
 mod assets;
 mod boot;
+mod frame;
 mod hotkey;
 mod i18n;
 mod notify;
@@ -15,10 +16,10 @@ mod web;
 
 pub use assets::Assets;
 pub use boot::{OnStart, Starter};
-pub use gpui_component::ThemeMode;
 
 use gpui::{App, AppContext, Entity, Window};
 use gpui_component::Root;
+use hearth_client::Appearance;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -43,14 +44,12 @@ pub fn main_view(
     start: Starter,
     on_start: OnStart,
     passphrase: Option<String>,
-    theme: Option<ThemeMode>,
+    theme: Option<Appearance>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Root> {
-    match theme {
-        Some(mode) => theme::force(mode, window, cx),
-        None => theme::follow_system(window, cx),
-    }
+    theme::start(theme, window, cx);
     let view = cx.new(|cx| boot::Boot::new(start, on_start, passphrase, window, cx));
-    cx.new(|cx| Root::new(view, window, cx))
+    let frame = cx.new(|_| frame::Frame::new(view));
+    cx.new(|cx| Root::new(frame, window, cx))
 }

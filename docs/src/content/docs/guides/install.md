@@ -77,7 +77,7 @@ SHA-256 hash: `host:port#<sha256>`.
 | `HEARTH_PASSPHRASE` | passphrase of the profile, instead of typing it at start |
 | `HEARTH_NO_AUDIO` | no audio devices |
 | `HEARTH_LANG` | language of the interface: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN` (default: that of the system) |
-| `HEARTH_THEME` | `light` or `dark` (default: follow the system) |
+| `HEARTH_THEME` | `light` or `dark`, whatever the settings say |
 
 The [keyboard shortcuts](../user-guide/#keyboard-shortcuts) are in
 the user guide.
