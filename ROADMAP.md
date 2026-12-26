@@ -12,8 +12,8 @@ What comes next. The [changelog](CHANGELOG.md) lists what is there.
 - **Independent audit** of the cryptography.
 - **Verification of the code.** The protocols are
   [proved in ProVerif](formal/README.md), and the media and record parsers, the
-  replay window, the files and the rules of a group's administrators
-  [in Lean](formal/README.md#the-code), from the Rust code. What remains: that a
-  first message is taken once, and more of the client's state machine.
+  replay window, the files, the rules of a group's administrators and that a
+  message is taken once [in Lean](formal/README.md#the-code), from the Rust
+  code. What remains: more of the client's state machine.
 - **Changes of a group signed by who makes them**, so that no administrator
   can claim one by another ([why](formal/README.md#what-they-found)).

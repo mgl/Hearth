@@ -15,21 +15,20 @@
 use crate::identity::{Identity, IdentityKey, id_of, verify, verify_from};
 use crate::prims::{KemSecret, XKeyPair, encapsulate, hkdf, random, sha256};
 use crate::seal::open_first;
+use crate::taken::{self, Taken};
 use crate::{CryptoError, Result};
 use hearth_proto::{
     KEM_CIPHERTEXT, OneTimePrekey, PrekeyBundle, PublicKey, Signature, SignedPrekey,
 };
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
 const HANDSHAKE_CONTEXT: &[u8] = b"hearth-handshake-v1";
 const SPK_CONTEXT: &[u8] = b"hearth-signed-prekey-v3";
 /// Signed prekeys are rotated after this many milliseconds.
 pub const SPK_ROTATION_MS: u64 = 7 * 24 * 3600 * 1000;
-/// First messages remembered per signed prekey, the oldest forgotten first.
-const TAKEN_PER_SPK: usize = 4096;
 
 /// Sent with every message of a session until the responder answers or the
 /// relay keeps one for it, so the session can be established even if the first
@@ -56,11 +55,8 @@ pub struct PrekeyStore {
     current_spk: u32,
     one_time: BTreeMap<u32, XKeyPair>,
     next_id: u32,
-    /// Ephemeral keys of the first messages taken under each signed
-    /// prekey. Without a one-time prekey, nothing else in a first message
-    /// is used up: a relay that replays one after its session made way for
-    /// newer ones would open that session again.
-    taken: BTreeMap<u32, VecDeque<[u8; 32]>>,
+    /// The first messages taken under each signed prekey.
+    taken: Taken,
 }
 
 impl PrekeyStore {
@@ -92,7 +88,7 @@ impl PrekeyStore {
                 .unwrap()
                 .0;
             self.signed.remove(&oldest);
-            self.taken.remove(&oldest);
+            taken::forget(&mut self.taken, oldest);
         }
     }
 
@@ -272,11 +268,7 @@ pub fn respond(me: &Identity, store: &PrekeyStore, h: &PrekeyHeader) -> Result<R
         .signed
         .get(&h.spk_id)
         .ok_or(CryptoError::UnknownPrekey)?;
-    if store
-        .taken
-        .get(&h.spk_id)
-        .is_some_and(|t| t.contains(&h.ephemeral))
-    {
+    if taken::contains(&store.taken, h.spk_id, &h.ephemeral) {
         return Err(CryptoError::Duplicate);
     }
     let mut dhs = vec![spk.dh(&h.ephemeral)?];
@@ -315,11 +307,7 @@ impl PrekeyStore {
         if let Some(id) = h.opk_id {
             self.one_time.remove(&id);
         }
-        let taken = self.taken.entry(h.spk_id).or_default();
-        taken.push_back(h.ephemeral);
-        if taken.len() > TAKEN_PER_SPK {
-            taken.pop_front();
-        }
+        taken::add(&mut self.taken, h.spk_id, h.ephemeral);
     }
 }
 
@@ -384,6 +372,7 @@ mod tests {
 
     #[test]
     fn first_messages_are_remembered_as_long_as_their_prekey() {
+        use taken::TAKEN_PER_SPK;
         let mut s = PrekeyStore::new(0);
         let spk = s.current_spk;
         let numbered = |i: usize| {
@@ -391,11 +380,10 @@ mod tests {
             ephemeral[..8].copy_from_slice(&(i as u64).to_be_bytes());
             self::header(ephemeral, spk)
         };
-        let taken = |s: &PrekeyStore, i| s.taken[&spk].contains(&numbered(i).ephemeral);
+        let taken = |s: &PrekeyStore, i| taken::contains(&s.taken, spk, &numbered(i).ephemeral);
         for i in 0..=TAKEN_PER_SPK {
             s.consume(&numbered(i));
         }
-        assert_eq!(s.taken[&spk].len(), TAKEN_PER_SPK);
         assert!(!taken(&s, 0), "the oldest goes");
         assert!(taken(&s, 1) && taken(&s, TAKEN_PER_SPK));
         // a one-time prekey goes once its first message is taken
@@ -409,7 +397,7 @@ mod tests {
         for t in 1..=3 {
             s.rotate_signed(t);
         }
-        assert!(!s.taken.contains_key(&spk));
+        assert!(!taken(&s, TAKEN_PER_SPK));
     }
 
     #[test]

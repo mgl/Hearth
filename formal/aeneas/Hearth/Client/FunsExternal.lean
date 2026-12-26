@@ -138,29 +138,3 @@ def std.collections.hash.set.HashSet.remove
   Result (Bool × (std.collections.hash.set.HashSet T S A)) :=
   ok (decide (∃ x ∈ s.elems, borrow.borrow x = ok q),
     { elems := { x ∈ s.elems | borrow.borrow x ≠ ok q } })
-
-/-! ## Queues -/
-
-@[rust_fun
-  "alloc::collections::vec_deque::{alloc::collections::vec_deque::VecDeque<@T, @A>}::len"]
-def alloc.collections.vec_deque.VecDeque.len
-  {T : Type _} {A : Type _} (q : alloc.collections.vec_deque.VecDeque T A) :
-  Result Std.Usize :=
-  ok q.elems.len
-
-@[rust_fun
-  "alloc::collections::vec_deque::{alloc::collections::vec_deque::VecDeque<@T, @A>}::pop_front"]
-def alloc.collections.vec_deque.VecDeque.pop_front
-  {T : Type _} {A : Type _} (q : alloc.collections.vec_deque.VecDeque T A) :
-  Result ((Option T) × (alloc.collections.vec_deque.VecDeque T A)) :=
-  ok (q.elems.val.head?,
-    { elems := alloc.vec.Vec.from q.elems.val.tail (by
-        simp only [List.length_tail]; scalar_tac) })
-
-@[rust_fun
-  "alloc::collections::vec_deque::{alloc::collections::vec_deque::VecDeque<@T, @A>}::push_back"]
-def alloc.collections.vec_deque.VecDeque.push_back
-  {T : Type _} {A : Type _} (q : alloc.collections.vec_deque.VecDeque T A) (x : T) :
-  Result (alloc.collections.vec_deque.VecDeque T A) := do
-  let elems ← alloc.vec.Vec.push q.elems x
-  ok { elems }
