@@ -12,6 +12,7 @@ mod groups;
 mod people;
 mod profile;
 mod setup;
+mod status;
 
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
@@ -19,6 +20,7 @@ use people::AddContactDialog;
 use profile::PassphraseDialog;
 use setup::SetupDialog;
 pub(super) use setup::{RELAY_EXAMPLE, RELAY_HELP};
+use status::StatusDialog;
 
 /// The open dialog, and what was typed or chosen in it.
 pub(super) enum Modal {
@@ -48,6 +50,8 @@ pub(super) enum Modal {
         passphrase: Entity<InputState>,
     },
     Passphrase(PassphraseDialog),
+    /// What we say of ourselves.
+    Status(StatusDialog),
     RemoveDevice(IdentityKey, SharedString),
     /// Become a device of someone: the code, and the name of this one.
     Join([Entity<InputState>; 2]),
@@ -70,6 +74,7 @@ impl Modal {
             Self::Setup(d) => Some(&d.name),
             Self::Restore { passphrase, .. } => Some(passphrase),
             Self::Passphrase(d) => Some(&d.new[0]),
+            Self::Status(d) => Some(&d.text),
             Self::Join([code, _]) => Some(code),
             Self::AddMembers { .. }
             | Self::RemoveChannel(..)
@@ -254,6 +259,7 @@ impl HearthApp {
             Modal::AddContact(d) => return self.apply_add_contact(d, window, cx),
             Modal::Setup(d) => return self.apply_setup(d, cx),
             Modal::Passphrase(d) => return self.apply_passphrase(d, cx),
+            Modal::Status(d) => self.apply_status(d, cx),
             Modal::CreateGroup(d) => {
                 return named(&d.name, &|name| Command::CreateGroup {
                     name,
@@ -340,6 +346,7 @@ impl HearthApp {
                 .footer(self.footer(None, cx)),
             Modal::Restore { passphrase, .. } => self.restore_dialog(dialog, passphrase, p, cx),
             Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),
+            Modal::Status(d) => self.status_dialog(dialog, d, p, cx),
             Modal::RemoveDevice(_, name) => dialog
                 .title("Remove this device?")
                 .body(div().text_sm().child(format!(

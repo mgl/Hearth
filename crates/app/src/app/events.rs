@@ -139,6 +139,12 @@ impl HearthApp {
                 }
             }
             Event::AlertSettings(a) => self.alerts = a,
+            Event::Status(s) => self.saying = s,
+            Event::Sharing(s) => self.sharing = s,
+            Event::Presence { id, presence } => {
+                tracing::debug!("ui: presence {presence:?}");
+                self.online.insert(id, presence);
+            }
             Event::VoiceSettings(v) => self.voice = v,
             Event::PushToTalk(t) => {
                 self.push_to_talk = t;
@@ -214,6 +220,8 @@ impl HearthApp {
         self.groups.values().for_each(|g| self.faces.group(g));
         self.devices = s.devices;
         self.alerts = s.alerts;
+        self.saying = s.status;
+        self.sharing = s.sharing;
         self.volumes = s.volumes.into_iter().collect();
         self.relay = s.relay;
         self.passphrase = s.passphrase;

@@ -419,7 +419,15 @@ async fn signals_too_old_to_matter_are_dropped_and_messages_kept() {
     b.e.send_direct(*PEER, DirectContent::CallInvite { call }, None);
     b.e.send_direct(*OTHER, DirectContent::CallInvite { call }, None);
     let (name, picture) = ("me".into(), None);
-    b.e.send_direct(*OTHER, DirectContent::Profile { name, picture }, None);
+    b.e.send_direct(
+        *OTHER,
+        DirectContent::Profile {
+            name,
+            picture,
+            status: None,
+        },
+        None,
+    );
     b.e.st.outbox.iter_mut().for_each(|o| o.created = 1000);
     let waiting = b.e.st.pending_plain.values_mut().flatten();
     waiting.for_each(|p| p.created = 1000);

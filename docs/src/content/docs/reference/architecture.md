@@ -95,6 +95,9 @@ relay refuses anything on the wrong one (`BadRequest`).
    ones. A recipient acknowledges with `Ack`, and only then does the relay
    drop it. The relay says that a message is sent once it is
    [on disk](#what-survives-a-crash).
+6. A `Signal` carries up to 1 KiB to those connected now. The relay neither
+   stores nor confirms it, and drops it when a connection is busy. It tells
+   [who is online](../security/#who-is-online).
 
 ### Device lists
 
@@ -283,6 +286,8 @@ as the only owner of everything.
   `Sent`. The recipient's relay told both owners where it is: each pushes the
   message, and the relay passes on the first copy. The acknowledgement goes to
   both.
+- **Signals** go to the first owner of each recipient, which passes them on to
+  the relay the recipient is connected to, or drops them.
 - **Prekeys.** Both owners have the bundle. One-time prekeys are with the first
   one only, so that none is handed out twice, even by relays that lost sight
   of each other; meanwhile sessions start without one.

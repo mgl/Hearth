@@ -4,7 +4,7 @@ use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
     AlertSettings, Appearance, ConvId, DeviceChoice, MessageStatus, MessageView, MsgId, PushToTalk,
-    Relay, VoiceSettings,
+    Relay, Sharing, Status, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef};
 use crate::group::Group;
@@ -37,6 +37,7 @@ pub struct Contact {
     pub name: String,
     pub announced: Option<String>,
     pub picture: Option<Arc<Vec<u8>>>,
+    pub status: Option<Status>,
     pub accepted: bool,
     pub unread: u32,
     pub muted: bool,
@@ -123,6 +124,12 @@ pub struct State {
     pub did: HashMap<(u8, ConvId), u64>,
     pub display_name: String,
     pub picture: Option<Arc<Vec<u8>>>,
+    pub status: Option<Status>,
+    pub sharing: Sharing,
+    /// By device, the key of what we say to it, and since when.
+    pub status_given: HashMap<IdentityKey, (SharedSeal, u64)>,
+    /// By device, the key of what it says to us.
+    pub status_keys: HashMap<IdentityKey, SharedSeal>,
     pub prekeys: PrekeyStore,
     pub sessions: SessionStore,
     pub group_keys: GroupKeyStore,
@@ -174,6 +181,8 @@ pub struct ProfileCopy {
     people: HashMap<IdentityKey, Person>,
     display_name: String,
     picture: Option<Arc<Vec<u8>>>,
+    status: Option<Status>,
+    sharing: Sharing,
     contacts: HashMap<IdentityKey, Contact>,
     groups: HashMap<GroupId, Group>,
     blocked: BTreeMap<IdentityKey, String>,
@@ -203,6 +212,10 @@ impl State {
             did: HashMap::new(),
             display_name: String::new(),
             picture: None,
+            status: None,
+            sharing: Sharing::default(),
+            status_given: HashMap::new(),
+            status_keys: HashMap::new(),
             prekeys: PrekeyStore::new(now),
             sessions: SessionStore::default(),
             group_keys: GroupKeyStore::default(),
@@ -277,6 +290,8 @@ impl State {
             people: self.people.clone(),
             display_name: self.display_name.clone(),
             picture: self.picture.clone(),
+            status: self.status.clone(),
+            sharing: self.sharing,
             contacts: self.contacts.clone(),
             groups: self.groups.clone(),
             blocked: self.blocked.clone(),
@@ -302,6 +317,8 @@ impl State {
             people: c.people,
             display_name: c.display_name,
             picture: c.picture,
+            status: c.status,
+            sharing: c.sharing,
             contacts: c.contacts,
             groups: c.groups,
             blocked: c.blocked,
@@ -310,6 +327,8 @@ impl State {
             seen: c.seen,
             // told of the identity this device leaves
             list_sent: HashMap::new(),
+            status_given: HashMap::new(),
+            status_keys: HashMap::new(),
             ..self.clone()
         };
     }
@@ -322,6 +341,7 @@ impl State {
         let mut copy = Self {
             tokens: Arc::default(),
             restored: true,
+            status_given: HashMap::new(),
             ..self.clone()
         };
         copy.sessions.stop_sending();

@@ -5,7 +5,7 @@
 //! its group's key. Nothing tells the relay which of the two it is.
 
 use crate::admins::{self, Admin};
-use crate::api::{CallId, Command, ConvId, MsgId};
+use crate::api::{CallId, Command, ConvId, MsgId, Presence, Status};
 use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::media::MediaKey;
 use hearth_crypto::prims::{random, sha256};
@@ -224,12 +224,21 @@ pub enum DirectContent {
     Profile {
         name: String,
         picture: Option<Arc<Vec<u8>>>,
+        status: Option<Status>,
+    },
+    /// What we say of ourselves changed.
+    Status(Option<Status>),
+    /// The key of the [`Beat`]s we will send this device, and the first one.
+    Presence {
+        key: [u8; 32],
+        beat: Beat,
     },
     /// Who we are, for the members of a group who may not know us.
     Member {
         group: GroupId,
         name: String,
         picture: Option<Arc<Vec<u8>>>,
+        status: Option<Status>,
         /// We are new there: they are to answer with who they are.
         hello: bool,
     },
@@ -277,6 +286,16 @@ pub enum DirectContent {
         group: GroupId,
         joined: bool,
     },
+}
+
+/// Whether a device is online, all of the same length once encoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Beat {
+    /// By the clock of the sender: a later one replaces it.
+    pub at: u64,
+    pub presence: Presence,
+    /// They are to say whether they are there too.
+    pub ask: bool,
 }
 
 /// What our devices tell each other (`engine/sync.rs`). A [`DirectContent`]

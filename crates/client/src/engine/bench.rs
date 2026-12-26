@@ -89,6 +89,7 @@ impl Bench {
         self.e.leave_call();
         self.e.ringing.clear();
         self.e.voice.clear();
+        self.e.statuses = Statuses::default();
         self.e.told.clear();
         self.e.held = Held::default();
         self.e.st = State::new(now_millis());

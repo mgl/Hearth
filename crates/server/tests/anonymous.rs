@@ -8,7 +8,10 @@ use common::Peer;
 use hearth_crypto::devices::{Device, Root, open_record};
 use hearth_crypto::identity::Identity;
 use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::{ClientMsg, ErrorCode, PROTOCOL_VERSION, Record, ServerMsg, TOKEN_BYTES};
+use hearth_proto::{
+    ClientMsg, ErrorCode, MAX_RECIPIENTS, MAX_SIGNAL, PROTOCOL_VERSION, Record, ServerMsg,
+    TOKEN_BYTES,
+};
 
 async fn relay() -> hearth_server::ServerHandle {
     hearth_server::start(hearth_server::Config {
@@ -100,6 +103,38 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
             data: vec![9; 100]
         }
     );
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signal_is_for_those_who_are_there() {
+    let server = relay().await;
+    let mut a = Peer::new(server.addr).await;
+    let mut anon = Peer::anonymous(server.addr).await;
+    let away = Identity::generate();
+    let mut signal = async |to: Vec<_>, len: usize| {
+        let payload = vec![7; len];
+        anon.send(&ClientMsg::Signal { to, payload }).await;
+        anon.sync().await
+    };
+    let me = a.id.public;
+    assert_eq!(signal(vec![me, me, away.public], MAX_SIGNAL).await, []);
+    let payload = vec![7; MAX_SIGNAL].into();
+    assert_eq!(a.sync().await, [ServerMsg::Signal { payload }], "once");
+    let too_large = ServerMsg::Error {
+        req: 0,
+        code: ErrorCode::TooLarge,
+    };
+    assert_eq!(
+        signal(vec![me], MAX_SIGNAL + 1).await,
+        std::slice::from_ref(&too_large)
+    );
+    let many = vec![me; MAX_RECIPIENTS + 1];
+    assert_eq!(signal(many, 1).await, [too_large]);
+    assert_eq!(a.sync().await, []);
+    // nothing waits for who was not
+    let mut away = Peer::with(server.addr, away).await;
+    assert_eq!(away.sync().await, []);
     server.shutdown().await;
 }
 
@@ -325,6 +360,10 @@ async fn a_signed_in_connection_cannot_send_fetch_transfer_files_or_call() {
             token: None,
         },
         ClientMsg::DownlinkBudget { bps: 1000 },
+        ClientMsg::Signal {
+            to: vec![b],
+            payload: b"signed".to_vec(),
+        },
     ];
     for m in refused {
         a.send(&m).await;

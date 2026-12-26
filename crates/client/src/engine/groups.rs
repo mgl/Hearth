@@ -327,6 +327,7 @@ impl Engine {
             group,
             name,
             picture,
+            status: self.st.status.clone(),
             hello,
         };
         self.send_direct(to, me, None);
@@ -343,6 +344,7 @@ impl Engine {
         let person = Person {
             name: clean_name(&person.name),
             picture: person.picture.filter(|p| is_picture(p)),
+            status: status::clean_status(person.status, now_millis()),
         };
         let accepted = gr.accepted;
         if gr.people.get(&from) != Some(&person) {
@@ -550,6 +552,7 @@ mod tests {
             group: g,
             name: name.into(),
             picture: Some(picture.clone()),
+            status: None,
             hello,
         };
         b.e.direct(random(), 0, says("Eve", &shown, true));
@@ -558,6 +561,7 @@ mod tests {
         let person = |picture| Person {
             name: "Ann".into(),
             picture,
+            status: None,
         };
         let people = |b: &Bench| b.e.group_view(&g).unwrap().people;
         assert_eq!(people(&b), [(*PEER, person(None))], "not a picture");
@@ -589,6 +593,7 @@ mod tests {
             group: g,
             name: "Eve".into(),
             picture: None,
+            status: None,
             hello: false,
         };
         b.e.direct(other, 0, member);
@@ -622,7 +627,13 @@ mod tests {
         for (peer, known) in [(friend, true), (*PEER, false)] {
             for (p, kept) in [(vec![1], None), (mine.to_vec(), Some(mine.clone()))] {
                 let (name, picture) = ("Ann".into(), Some(Arc::new(p)));
-                b.e.direct(peer, 0, DirectContent::Profile { name, picture });
+                let status = None;
+                let profile = DirectContent::Profile {
+                    name,
+                    picture,
+                    status,
+                };
+                b.e.direct(peer, 0, profile);
                 let view = b.e.contact_view(&peer).unwrap();
                 assert_eq!(view.picture, kept.filter(|_| known));
             }

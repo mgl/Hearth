@@ -287,6 +287,10 @@ pub enum Command {
         conv: ConvId,
         muted: bool,
     },
+    /// What we say of ourselves, beside our name.
+    SetStatus(Option<Status>),
+    /// Who sees whether we are online. With nobody, we see nobody either.
+    SetSharing(Sharing),
     /// Whether a conversation comes before the others.
     PinConv {
         conv: ConvId,
@@ -401,6 +405,44 @@ pub enum ConnState {
     },
 }
 
+/// What someone says of themselves, for as long as they chose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Status {
+    pub text: String,
+    /// When it is over, in milliseconds since 1970.
+    pub until: Option<u64>,
+}
+
+/// Whether someone is there, as they let us know.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+pub enum Presence {
+    /// Or they do not tell.
+    #[default]
+    Offline,
+    /// They do not want to be disturbed.
+    Busy,
+    Online,
+}
+
+/// Who may see whether we are online.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Audience {
+    #[default]
+    Nobody,
+    Contacts,
+    /// Our contacts and the members of our groups.
+    Groups,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sharing {
+    pub with: Audience,
+    /// Appear offline for now, and still see the others.
+    pub invisible: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactView {
     pub id: IdentityKey,
@@ -409,6 +451,8 @@ pub struct ContactView {
     pub announced_name: Option<String>,
     /// Once we know them.
     pub picture: Option<Arc<Vec<u8>>>,
+    /// The same.
+    pub status: Option<Status>,
     /// Added explicitly by the user (vs. someone who messaged us first).
     pub accepted: bool,
     pub unread: u32,
@@ -771,6 +815,8 @@ pub struct Snapshot {
     pub removed: bool,
     pub display_name: String,
     pub picture: Option<Arc<Vec<u8>>>,
+    pub status: Option<Status>,
+    pub sharing: Sharing,
     /// `None` until one is set.
     pub relay: Option<Relay>,
     pub voice: VoiceSettings,
@@ -813,6 +859,14 @@ pub enum Event {
     Profile {
         display_name: String,
         picture: Option<Arc<Vec<u8>>>,
+    },
+    /// Our own, after a change.
+    Status(Option<Status>),
+    Sharing(Sharing),
+    /// Someone is there, or no longer: nobody is until this says so.
+    Presence {
+        id: IdentityKey,
+        presence: Presence,
     },
     /// Whether a passphrase now protects the profile (it is saved with it).
     Passphrase(bool),

@@ -332,7 +332,7 @@ impl HearthApp {
         let request = self.is_request(conv);
         let (face, title, about) = match conv {
             ConvId::Direct(peer) => (
-                self.face(&peer, 34.).into_any_element(),
+                self.present_face(&peer, 34., p.bg, p).into_any_element(),
                 self.name_of(&peer),
                 match request {
                     true => "Contact request".to_string(),
@@ -348,6 +348,29 @@ impl HearthApp {
                 ),
             ),
         };
+        // whether they are there comes first, what they say next
+        let (online, says) = match conv {
+            ConvId::Direct(peer) => {
+                let there = status::presence_name(self.presence_of(&peer));
+                (there.map(str::to_string), self.status_of(&peer))
+            }
+            ConvId::Group(g) => {
+                let count = self.groups.get(&g).map_or(0, |g| self.online_in(g).len());
+                ((count > 0).then(|| format!("{count} online")), None)
+            }
+        };
+        let online = online.map(|o| div().flex_none().text_color(p.fg).child(format!("{o} ·")));
+        // no room for both what they say and the rest
+        let brief = self.narrow && says.is_some();
+        let says = says.map(|s| {
+            let end = if brief { "" } else { " ·" };
+            div().min_w_0().truncate().child(format!("{s}{end}"))
+        });
+        let faces = match conv {
+            ConvId::Group(g) if !self.narrow => self.groups.get(&g),
+            _ => None,
+        };
+        let faces = faces.map(|g| self.online_faces(g, p, cx));
         h_flex()
             .min_w_0()
             .gap_3()
@@ -368,10 +391,15 @@ impl HearthApp {
                             .gap_1()
                             .text_xs()
                             .text_color(p.muted_fg)
-                            .child(icon(I::Lock, 11., p.muted_fg))
-                            .child(div().min_w_0().truncate().child(about)),
+                            .children(online)
+                            .children(says)
+                            .when(!brief, |d| {
+                                d.child(icon(I::Lock, 11., p.muted_fg))
+                                    .child(div().min_w_0().truncate().child(about))
+                            }),
                     ),
             )
+            .children(faces)
             .children(self.call_button(conv, request))
             .child(self.info_button(conv, cx))
             .when(!request, |d| {

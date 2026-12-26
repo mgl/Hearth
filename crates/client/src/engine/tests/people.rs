@@ -29,6 +29,7 @@ async fn a_stranger_is_shown_under_the_name_they_give_with_a_doubt() {
     let profile = |name: &str| DirectContent::Profile {
         name: name.into(),
         picture: None,
+        status: None,
     };
     b.e.direct(*PEER, 0, profile(""));
     assert_eq!(b.contact(*PEER).name, id[..8]);

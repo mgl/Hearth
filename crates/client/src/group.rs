@@ -4,6 +4,7 @@
 //! states replaces the other is [`GroupState::follows`]'s to say.
 
 use crate::admins;
+use crate::api::Status;
 use crate::content::GroupState;
 use hearth_crypto::prims::random;
 use hearth_proto::{IdentityKey, MAX_RECIPIENTS};
@@ -25,6 +26,7 @@ const EARLY_MAX: usize = 16;
 pub struct Person {
     pub name: String,
     pub picture: Option<Arc<Vec<u8>>>,
+    pub status: Option<Status>,
 }
 
 /// What an administrator does to a group.

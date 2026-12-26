@@ -214,6 +214,11 @@ impl HearthApp {
         self.open_settings_at(part, window, cx);
     }
 
+    /// Where one chooses who sees when we are online.
+    pub(super) fn open_privacy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_at(Some(Part::Privacy), window, cx);
+    }
+
     fn open_settings_at(
         &mut self,
         part: Option<Part>,
@@ -642,6 +647,14 @@ impl HearthApp {
                         window.push_notification(Notification::success("ID copied."), cx);
                     })),
             );
+        let status = Button::new("status-open")
+            .label(if self.saying.is_some() {
+                "Change…"
+            } else {
+                "Set…"
+            })
+            .outline()
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_status(window, cx)));
         let invite = Button::new("copy-my-invite")
             .icon(I::Link)
             .label("Copy")
@@ -656,6 +669,13 @@ impl HearthApp {
                         "Display name",
                         "What your contacts and the members of your groups see.",
                         Input::new(&s.name),
+                        p,
+                    )
+                    .into_any_element(),
+                    row(
+                        "Status",
+                        "A few words beside your name, for as long as you choose.",
+                        status,
                         p,
                     )
                     .into_any_element(),
@@ -725,9 +745,47 @@ impl HearthApp {
         rows.extend(restore);
         v_flex()
             .gap_4()
+            .child(self.sharing_card(p, cx))
             .child(card(rows, p))
             .child(section_title("Blocked people", p))
             .child(self.blocked_people(p))
+    }
+
+    /// Who sees when we are online.
+    fn sharing_card(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        let choices = [
+            (Audience::Nobody, "Nobody"),
+            (Audience::Contacts, "Contacts"),
+            (Audience::Groups, "Contacts and groups"),
+        ]
+        .map(|(with, label)| {
+            let b = Button::new(("sharing", with as usize)).label(label);
+            let b = match with == self.sharing.with {
+                true => b.primary(),
+                false => b.outline(),
+            };
+            b.on_click(self.sends(Command::SetSharing(Sharing {
+                with,
+                ..self.sharing
+            })))
+        });
+        let who = wide(
+            "Who sees when I am online",
+            "It works both ways: with nobody, you do not see who is online either. The relay \
+             cannot read it, but it sees a connection write to the same people every few minutes.",
+            h_flex().flex_wrap().gap_1().children(choices),
+            p,
+        );
+        let invisible = self.shares().then(|| {
+            let text = ("Invisible", "Appear offline, and still see who is online.");
+            let set = |this: &mut Self, invisible| {
+                this.sharing.invisible = invisible;
+                this.client.send(Command::SetSharing(this.sharing));
+            };
+            self.option("invisible", text, self.sharing.invisible, set, p, cx)
+                .into_any_element()
+        });
+        card([who.into_any_element()].into_iter().chain(invisible), p)
     }
 
     /// Everyone blocked, to unblock.

@@ -4,6 +4,7 @@
 use crate::cluster::Node;
 use crate::store::{MAX_QUEUE_MSGS, Queued};
 use crate::wire::Wire;
+use bytes::Bytes;
 use hearth_proto::{IdentityKey, ServerMsg};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -186,6 +187,11 @@ impl Session {
     pub fn one_time_low(&self, remaining: u32) {
         let _ = self.tx.try_send(ServerMsg::OneTimeLow { remaining });
     }
+
+    /// Send what is not kept: lost if the client does not read.
+    pub fn signal(&self, payload: Bytes) {
+        let _ = self.tx.try_send(ServerMsg::Signal { payload });
+    }
 }
 
 #[derive(Default)]
@@ -232,6 +238,12 @@ impl Sessions {
     pub fn one_time_low(&self, identity: &IdentityKey, conn: u64, remaining: u32) {
         if let Some(s) = self.get(identity, conn) {
             s.one_time_low(remaining);
+        }
+    }
+
+    pub fn signal(&self, identity: &IdentityKey, conn: u64, payload: Bytes) {
+        if let Some(s) = self.get(identity, conn) {
+            s.signal(payload);
         }
     }
 }

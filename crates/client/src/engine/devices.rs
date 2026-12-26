@@ -113,6 +113,7 @@ impl Engine {
             self.st.heard.remove(d);
             self.st.pending_plain.remove(d);
         }
+        self.presence_left(person, gone);
         let shared = |g: &&Group| g.state.members.contains(person);
         let groups: Vec<GroupId> = self
             .st

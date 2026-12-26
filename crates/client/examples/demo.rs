@@ -67,6 +67,22 @@ async fn main() -> anyhow::Result<()> {
         });
     }
     alice.send(Command::SetDisplayName("Alice".into()));
+    for c in [&alice, &bob, &carol, &dave] {
+        c.send(Command::SetSharing(Sharing {
+            with: Audience::Groups,
+            invisible: false,
+        }));
+    }
+    for (c, text) in [(&bob, "🎮 Playing until seven"), (&carol, "🌴 On holiday")] {
+        c.send(Command::SetStatus(Some(Status {
+            text: text.into(),
+            until: None,
+        })));
+    }
+    dave.send(Command::SetAlerts(AlertSettings {
+        do_not_disturb: true,
+        ..Default::default()
+    }));
     for (c, n) in [(&bob, "Bob"), (&carol, "Carol"), (&dave, "Dave")] {
         alice.send(Command::AddContact {
             id: c.me,
