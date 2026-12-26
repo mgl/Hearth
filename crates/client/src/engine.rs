@@ -239,7 +239,10 @@ impl Engine {
     ) -> Self {
         let changes = internal_tx.clone();
         media.video.wire(
-            Arc::new(video::platform::Decoders(pictures.clone())),
+            Arc::new(video::platform::Decoders(
+                pictures.clone(),
+                media.video.card.clone(),
+            )),
             Box::new(move || {
                 let _ = changes.send(Internal::VideosChanged);
             }),
@@ -252,6 +255,9 @@ impl Engine {
         );
         let wallet = Wallet::new(net.clone(), anon.clone(), st.tokens.clone());
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
+        media.video.card.store(st.graphics_card, Ordering::Relaxed);
+        #[cfg(all(native_audio, native_video))]
+        media.video.set_sound(st.screen_sound);
         let files_dir = storage.files_dir();
         let mut st = st;
         // uploads do not survive a restart: the file is no longer in memory
@@ -650,6 +656,16 @@ impl Engine {
             Command::Talk(down) => self.talk(down),
             Command::SetUpdates(on) => {
                 self.st.updates = on;
+                self.dirty = true;
+            }
+            Command::SetScreenSound(on) => {
+                self.st.screen_sound = on;
+                self.media.video.set_sound(on);
+                self.dirty = true;
+            }
+            Command::SetGraphicsCard(on) => {
+                self.st.graphics_card = on;
+                self.media.video.card.store(on, Ordering::Relaxed);
                 self.dirty = true;
             }
             Command::ListAudioDevices => crate::audio::list_devices(self.events.clone()),

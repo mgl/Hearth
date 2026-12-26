@@ -12,7 +12,7 @@ timeout_multiplier = 3
 # package, but a mutant is tested over the whole workspace with
 # --test-workspace=true (pull requests): give that run time to reach the
 # failing test instead of reporting a timeout.
-minimum_test_timeout = 240
+minimum_test_timeout = 400
 # slow, timing-based benchmark: no use as a mutant killer
 additional_cargo_test_args = ["--", "--skip", "voice_over_weak_networks"]
 exclude_globs = [
@@ -45,10 +45,20 @@ exclude_globs = [
     # of, and Windows and macOS (what they share is tested: raw.rs, slot.rs)
     "crates/video/src/capture/camera.rs",
     "crates/video/src/capture/linux.rs",
+    "crates/video/src/capture/linux/sound.rs",
     "crates/video/src/capture/macos.rs",
+    "crates/video/src/capture/macos/**",
     "crates/video/src/capture/mod.rs",
     "crates/video/src/capture/none.rs",
     "crates/video/src/capture/windows.rs",
+    "crates/video/src/capture/windows/**",
+    # drivers of graphics cards, which CI has none of (what is done with
+    # their frames is tested: mod.rs, obu.rs)
+    "crates/video/src/hardware/linux.rs",
+    "crates/video/src/hardware/macos.rs",
+    "crates/video/src/hardware/none.rs",
+    "crates/video/src/hardware/windows.rs",
+    "crates/video/src/hardware/windows/**",
     # video in the browser, and the build without video
     "crates/client/src/video/web.rs",
     "crates/client/src/video/disabled.rs",
@@ -105,7 +115,9 @@ exclude_re = [
     "replace \\|\\| with && in Adapter::report",
     # the picture that stands for a camera or a screen in the tests
     " in Pattern::start",
-    # cameras and screens, which CI has none of
+    # graphics cards, which CI has none of
+    "replace (encoders|decoders) -> ",
+    # cameras and screens, neither
     "replace list_(cameras|screens) with",
     "replace match guard !real with true in Job::run",
     # the browser's decoder, not compiled natively

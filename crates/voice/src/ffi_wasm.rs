@@ -7,6 +7,7 @@ use std::ffi::{c_char, c_int, c_uchar};
 pub const OPUS_BAD_ARG: c_int = -1;
 pub const OPUS_ALLOC_FAIL: c_int = -7;
 pub const OPUS_APPLICATION_VOIP: c_int = 2048;
+pub const OPUS_APPLICATION_AUDIO: c_int = 2049;
 
 #[repr(C)]
 pub struct OpusEncoder {

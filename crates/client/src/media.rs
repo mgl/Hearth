@@ -7,6 +7,7 @@ use crate::rt::Instant;
 use bytes::Bytes;
 use hearth_crypto::media::{MediaReceiver, MediaSender};
 use hearth_proto::IdentityKey;
+use hearth_proto::media::MediaKind;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,6 +22,8 @@ fn local_ms() -> u32 {
 #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
 pub struct IncomingFrame {
     pub sender: IdentityKey,
+    /// Of their screen, not their voice.
+    pub sound: bool,
     pub counter: u64,
     pub payload: Vec<u8>,
 }
@@ -256,7 +259,7 @@ impl MediaShared {
                 let owd = local_ms().wrapping_sub(relay_ms);
                 self.owd.store(1 << 32 | owd as u64, Ordering::Relaxed);
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
-                if f.kind != hearth_proto::media::MediaKind::Voice {
+                if matches!(f.kind, MediaKind::Video | MediaKind::Control) {
                     return self.video.on_packet(f.sender, f.kind, f.payload);
                 }
                 let mut inbox = self.inbox.lock();
@@ -266,6 +269,7 @@ impl MediaShared {
                 }
                 inbox.push(IncomingFrame {
                     sender: f.sender,
+                    sound: f.kind == MediaKind::Sound,
                     counter: f.counter,
                     payload: f.payload,
                 });

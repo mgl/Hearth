@@ -19,7 +19,8 @@ description: Build the desktop app, the relay and the browser client from source
     libasound2-dev libpipewire-0.3-dev
   ```
 
-- **Windows**: Visual Studio Build Tools with the C++ workload.
+- **Windows**: Visual Studio Build Tools with the C++ workload, and Perl, which
+  libaom needs to build (the one that comes with Git is enough).
 - **macOS**: Xcode command line tools.
 
 The first build downloads the DeepFilterNet3 model (36 MB, pinned by hash)

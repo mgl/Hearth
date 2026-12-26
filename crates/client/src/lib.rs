@@ -227,10 +227,20 @@ impl ClientHandle {
         let Some(m) = self.local_media() else {
             return Vec::new();
         };
-        std::mem::take(&mut *m.inbox.lock())
-            .into_iter()
-            .map(|f| (f.sender, f.counter, f.payload))
-            .collect()
+        let mut inbox = m.inbox.lock();
+        let voices = inbox.extract_if(.., |f| !f.sound);
+        voices.map(|f| (f.sender, f.counter, f.payload)).collect()
+    }
+
+    /// The same for the sounds of the screens that are shown.
+    #[doc(hidden)]
+    pub fn take_sound_frames(&self) -> Vec<(IdentityKey, u64, Vec<u8>)> {
+        let Some(m) = self.local_media() else {
+            return Vec::new();
+        };
+        let mut inbox = m.inbox.lock();
+        let sounds = inbox.extract_if(.., |f| f.sound);
+        sounds.map(|f| (f.sender, f.counter, f.payload)).collect()
     }
 }
 

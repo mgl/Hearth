@@ -362,7 +362,7 @@ fn mixer_thread(
     queued_ms: Arc<AtomicU32>,
     events: async_channel::Sender<Event>,
 ) {
-    let mut mixer = match Mixer::<IdentityKey>::new(desktop_complexity) {
+    let mut mixer = match Mixer::<(IdentityKey, bool)>::new(desktop_complexity) {
         Ok(m) => m,
         Err(e) => {
             tracing::error!("opus DRED decoder: {e}");
@@ -376,11 +376,13 @@ fn mixer_thread(
     let mut incoming = Vec::new();
     while !stop.load(Ordering::Acquire) {
         if let Some(gains) = media.gains.lock().take() {
-            mixer.gains = gains;
+            // of a person's voice, and of the sound of their screen
+            let both = |(id, g)| [((id, false), g), ((id, true), g)];
+            mixer.gains = gains.into_iter().flat_map(both).collect();
         }
         std::mem::swap(&mut incoming, &mut *media.inbox.lock());
         for f in incoming.drain(..) {
-            mixer.push(f.sender, f.counter, f.payload);
+            mixer.push((f.sender, f.sound), f.counter, f.payload);
         }
         let queued = prod.buffer().capacity() - prod.slots();
         if queued < target_fill && prod.slots() >= FRAME {
@@ -417,7 +419,9 @@ fn mixer_thread(
         if last_levels.elapsed() > Duration::from_millis(100) {
             last_levels = Instant::now();
             let mic = f32::from_bits(media.mic_level.load(Ordering::Relaxed));
-            let _ = events.try_send(Event::Levels(crate::audio::levels(mixer.levels(), mic)));
+            let voices = mixer.levels().filter(|((_, sound), _)| !sound);
+            let voices = voices.map(|((id, _), level)| (id, level));
+            let _ = events.try_send(Event::Levels(crate::audio::levels(voices, mic)));
         }
         std::thread::park_timeout(Duration::from_millis(5));
     }

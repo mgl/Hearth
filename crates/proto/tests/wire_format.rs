@@ -455,7 +455,13 @@ fn media_and_framing_layouts_as_recorded() {
         "constants".into(),
         format!(
             "proto={PROTOCOL_VERSION} media={:?} alpn={}",
-            [MediaKind::Voice, MediaKind::Video, MediaKind::Control].map(|k| k as u8),
+            [
+                MediaKind::Voice,
+                MediaKind::Video,
+                MediaKind::Control,
+                MediaKind::Sound
+            ]
+            .map(|k| k as u8),
             String::from_utf8_lossy(ALPN)
         ),
     ));

@@ -16,6 +16,7 @@ use js_sys::{Array, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use wasm_bindgen::prelude::*;
@@ -277,7 +278,8 @@ impl Devices {
 }
 
 /// The pictures go from the video worker to the page.
-pub struct Decoders(#[allow(dead_code)] pub Arc<Pictures>);
+#[allow(dead_code)]
+pub struct Decoders(pub Arc<Pictures>, pub Arc<AtomicBool>);
 
 impl DecoderFactory for Decoders {
     fn open(&self, of: IdentityKey, source: Source) -> Box<dyn Decode> {

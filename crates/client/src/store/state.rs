@@ -144,6 +144,10 @@ pub struct State {
     pub voice: VoiceSettings,
     pub push_to_talk: PushToTalk,
     pub updates: bool,
+    /// Whether the graphics card may encode and decode videos.
+    pub graphics_card: bool,
+    /// Whether a screen we show is heard too.
+    pub screen_sound: bool,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// How loud people are in calls, in percent, when not 100.
@@ -219,6 +223,8 @@ impl State {
             voice: VoiceSettings::default(),
             push_to_talk: PushToTalk::default(),
             updates: true,
+            graphics_card: true,
+            screen_sound: true,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
             volumes: HashMap::new(),

@@ -3,6 +3,7 @@
 
 use super::*;
 use gpui::{ObjectFit, RenderImage, img, relative};
+use gpui_component::switch::Switch;
 
 /// Height of the others when one is large.
 const STRIP_H: f32 = 96.;
@@ -281,6 +282,18 @@ impl HearthApp {
                     })
                     .child(div().truncate().child(name)),
             )
+    }
+
+    /// Whether what the programs play goes with the screen.
+    pub(super) fn sound_switch(&self, cx: &mut Context<Self>) -> Switch {
+        Switch::new("share-sound")
+            .label("Share the sound too")
+            .checked(self.screen_sound)
+            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                this.screen_sound = *on;
+                this.client.send(Command::SetScreenSound(*on));
+                cx.notify();
+            }))
     }
 
     /// The screens and windows to choose from, where the system has no

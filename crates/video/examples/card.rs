@@ -1,0 +1,179 @@
+//! What this machine's graphics card does with videos, and how fast:
+//! `cargo run --release -p hearth-video --features hardware --example card`.
+
+use hearth_video::Source;
+use hearth_video::codec::{self, Config, Decoder};
+use hearth_video::hardware::{Open, OpenDecoder, check, check_decoder, decoders, encoders, start};
+use hearth_video::picture::I420;
+use std::time::{Duration, Instant};
+
+const FRAMES: u32 = 60;
+/// How often they are decoded.
+const TIMES: u32 = 10;
+
+/// Those of screens, by size.
+const SIZES: [(u32, u32, u32); 3] = [(1280, 720, 30), (1920, 1080, 15), (2560, 1440, 24)];
+
+fn main() {
+    let encoders = encoders();
+    if encoders.is_empty() {
+        println!("no card encodes AV1 here");
+    }
+    for (name, open) in encoders {
+        match check(&*open) {
+            Ok(()) => println!("{name}: encodes, and its frames are right"),
+            Err(e) => println!("{name}: not used to encode: {e}"),
+        }
+        measure(|c| encode(&open, c));
+    }
+    let decoders = decoders();
+    if decoders.is_empty() {
+        println!("no card decodes AV1 here");
+    }
+    for (name, open) in decoders {
+        match check_decoder(&open) {
+            Ok(()) => println!("{name}: decodes, and its pictures are right"),
+            Err(e) => println!("{name}: not used to decode: {e}"),
+        }
+        measure(|c| decode(&open, c));
+    }
+}
+
+fn measure(f: impl Fn(Config) -> Result<Times, String>) {
+    for (width, height, fps) in SIZES {
+        let took = f(Config {
+            source: Source::Screen,
+            width,
+            height,
+            fps,
+            bps: 3_000_000,
+        });
+        match took {
+            Ok(t) => println!("  {width}x{height}: {}", t.said()),
+            Err(e) => println!("  {width}x{height}: {e}"),
+        }
+    }
+}
+
+/// How long each frame took, in ms, and how long the processor worked for it:
+/// less than that if it waits for the card, more if several cores work.
+#[derive(Default)]
+struct Times {
+    each: Vec<f64>,
+    busy: Duration,
+}
+
+impl Times {
+    fn time<T>(&mut self, f: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let made = f();
+        self.each.push(start.elapsed().as_secs_f64() * 1000.0);
+        made
+    }
+
+    /// Time several frames at once: the system counts the processor's time in
+    /// steps of up to 16 ms.
+    fn all<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let before = processor();
+        let made = f(self);
+        self.busy += processor().saturating_sub(before);
+        made
+    }
+
+    fn said(&self) -> String {
+        let count = self.each.len() as f64;
+        let mean = self.each.iter().sum::<f64>() / count;
+        let most = self.each.iter().copied().fold(0.0, f64::max);
+        let busy = self.busy.as_secs_f64() * 1000.0 / count;
+        format!("{mean:.1} ms per frame, {most:.1} at most, {busy:.1} of the processor's")
+    }
+}
+
+/// How long the processor worked for this program, on all cores.
+#[cfg(windows)]
+fn processor() -> Duration {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn GetProcessTimes(
+            of: isize,
+            start: *mut u64,
+            end: *mut u64,
+            system: *mut u64,
+            user: *mut u64,
+        ) -> i32;
+    }
+    let (mut start, mut end, mut system, mut user) = (0, 0, 0, 0);
+    // SAFETY: four times of 8 bytes, as the system writes them.
+    unsafe {
+        let of = GetCurrentProcess();
+        GetProcessTimes(of, &mut start, &mut end, &mut system, &mut user);
+    }
+    Duration::from_nanos((system + user) * 100)
+}
+
+/// How long the processor worked for this program, on all cores; zero where
+/// this example does not know how to ask.
+#[cfg(not(windows))]
+fn processor() -> Duration {
+    // in hundredths of a second, after the name, which may have spaces
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let fields = stat.rsplit(')').next().unwrap_or_default().split(' ');
+    let ticks = fields
+        .skip(12)
+        .take(2)
+        .filter_map(|f| f.parse::<u64>().ok());
+    Duration::from_millis(ticks.sum::<u64>() * 10)
+}
+
+/// Stripes that move, a quarter of them under noise, which takes all the bits
+/// there are.
+fn picture(c: &Config, n: u32) -> I420 {
+    let (w, h) = (c.width as usize, c.height as usize);
+    let mut noise = n + 1;
+    let y = (0..w * h).map(|i| {
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        let (x, y) = (i % w, i / w);
+        let stripes = 16 + ((x + y + 6 * n as usize) / 8 % 200) as u8;
+        match x < w / 2 && y < h / 2 {
+            true => stripes + (noise % 32) as u8,
+            false => stripes,
+        }
+    });
+    I420 {
+        width: c.width,
+        height: c.height,
+        y: y.collect(),
+        u: vec![100; w * h / 4],
+        v: vec![160; w * h / 4],
+    }
+}
+
+fn encode(open: &Open, c: Config) -> Result<Times, String> {
+    let (mut encoder, mut times) = (open(c)?, Times::default());
+    let pictures: Vec<_> = (0..FRAMES).map(|n| picture(&c, n)).collect();
+    times.all(|t| {
+        (pictures.iter()).try_for_each(|p| t.time(|| encoder.encode(p, false)).map(|_| ()))
+    })?;
+    Ok(times)
+}
+
+fn decode(open: &OpenDecoder, c: Config) -> Result<Times, String> {
+    let mut encoder = codec::Encoder::new(c)?;
+    let mut frames = Vec::new();
+    for n in 0..FRAMES {
+        frames.extend(encoder.encode(&picture(&c, n), false)?.map(|(f, _)| f));
+    }
+    // over and over: it starts with a key frame
+    let video = || (0..TIMES).flat_map(|_| &frames);
+    let mut ours = Decoder::new()?;
+    let mut before = Times::default();
+    before.all(|t| video().try_for_each(|f| t.time(|| ours.decode(f, |_| ()))))?;
+    println!("  on the processor: {}", before.said());
+    let mut card = open(&start(&frames[0]).ok_or("no key frame")?)?;
+    let (mut times, mut made) = (Times::default(), I420::default());
+    times.all(|t| video().try_for_each(|f| t.time(|| card.decode(f, &mut made))))?;
+    Ok(times)
+}

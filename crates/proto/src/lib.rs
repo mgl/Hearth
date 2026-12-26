@@ -36,7 +36,7 @@ pub type MemberId = [u8; 32];
 pub type BlobId = [u8; 16];
 
 /// Version 9: media packets prove which member sent them ([`media`]).
-pub const PROTOCOL_VERSION: u16 = 9;
+pub const PROTOCOL_VERSION: u16 = 10;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";

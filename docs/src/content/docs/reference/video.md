@@ -26,14 +26,46 @@ made for screens (palettes, copies within a picture), which keep text sharp.
   decodes: what comes from others is better read by Rust. The last release of
   rav1d, 1.1.0, stops the program on some malformed frames, so Hearth uses
   `turbo-dom-rav1d`, the same code with that fixed. If the decoder panics on
-  a frame, that video ends and nothing else does. Both run on the processor.
-  Hearth does not use the graphics card's encoder yet. In a debug build run
-  with `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder
-  otherwise captures a backtrace per borrow, about a second per picture.
+  a frame, that video ends and nothing else does. In a debug build run with
+  `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder otherwise
+  captures a backtrace per borrow, about a second per picture.
 - **Browser**: WebCodecs, in a worker of its own. The browser decides whether
   the hardware does the work.
 
 Pictures of more than 4096 × 2304 pixels are refused.
+
+### On the graphics card
+
+The desktop app gives the largest videos to the graphics card when it can:
+
+| | Encodes | Decodes |
+|---|---|---|
+| Windows | Media Foundation, with the driver of the card | Media Foundation and Direct3D 11, with the *AV1 Video Extension* of Windows |
+| macOS | no Mac encodes AV1 | VideoToolbox, on an M3 and later |
+| Linux | NVENC, or VA-API | not yet |
+| From | 1280 × 720 at 30 per second, 1920 × 1080 at 15 | 960 × 540 |
+
+Drivers differ, and some make frames that nobody can read, so none is
+trusted:
+
+- The first video starts on the processor. Meanwhile, a thread of its own has
+  the card work on a few pictures. What it encodes must look like the
+  original once decoded by rav1d, with key frames where they were asked for.
+  What it decodes must be, to the bit, what rav1d makes.
+- At the first error of the encoder, the processor goes on with a key frame,
+  and the card encodes no more until the app starts again.
+- When the card fails to decode a video, rav1d takes that video over from the
+  next key frame.
+
+**Hardware acceleration for video**, in the settings, turns off both. A driver that
+decodes reads what other members of the call send, in C and in the process of
+the app; turned off, only Rust does. See [Security](../security/).
+
+To see what a card does, and how long it takes:
+
+```bash
+cargo run --release -p hearth-video --features hardware --example card
+```
 
 ## Size and rate
 
@@ -65,7 +97,8 @@ sends at most 4 Mb/s of video.
   that could not take video is tried again after 5 s, then 10, up to 80.
 - Packets leave every 5 ms at the budget's rate, not a frame at a time, so
   that voice never waits behind a large frame.
-- The relay reads the kind of each packet, voice or video, and nothing else.
+- The relay reads the kind of each packet (voice, video, sound of a screen),
+  and nothing else. The sound of a screen counts as video.
   Video may fill half of a member's queue at most. A member whose downlink
   has no room for video gets none, and does not lower what the others get.
   Otherwise the relay caps senders at what the slowest viewer can take.
@@ -83,8 +116,8 @@ when its sender stops it or has been silent for 5 s.
 
 ## Encryption
 
-Each member's media key gives one key for voice and one for video, with their
-own counters. The header, with the kind of the packet, is authenticated. In a
+Each member's media key gives one key for voice, one for video and one for the
+sound of a screen, with their own counters. The header, with the kind of the packet, is authenticated. In a
 group call, each packet also proves to each viewer who sent it. A
 video packet is accepted up to 1024 packets late, once. See
 [Security](../security/).
@@ -98,7 +131,32 @@ video packet is accepted up to 1024 packets late, once. See
 | macOS | AVFoundation | The system's screen capture. macOS asks for the *Screen Recording* permission. |
 | Browser | `getUserMedia` | `getDisplayMedia`: the browser asks what to show |
 
-The sound of the shared screen is not sent.
+### The sound of a screen
+
+The desktop app sends what the computer plays along with a shared screen,
+unless **Share the sound of your screen** is off in the settings. It leaves its
+own sound out, since the others would hear their own voices come back:
+
+| | How | What is heard |
+|---|---|---|
+| Linux | PipeWire: the output of each other program is linked to a stream of Hearth's | All the other programs, even when a window is shared: the portal does not say whose it is |
+| Windows | The loopback of WASAPI for a process, on Windows 11 and on Windows 10 since version 2004 | All the other programs; for a window, its program alone |
+| macOS | ScreenCaptureKit, without the sound of the app | All the other programs |
+
+It is one channel of Opus, tuned for music, in packets of 40 ms. It takes an
+eighth of the screen's rate, from 24 to 64 kb/s, and nothing while nothing
+plays. Its packets have a kind and a key of their own. Who receives it mixes it
+with the voices, at the volume set for that member; it does not make them look
+like they speak.
+
+The browser plays this sound, but does not send any.
+
+To see what is heard of the other programs, while this one plays a tone that
+must not be:
+
+```bash
+cargo run -p hearth-video --features capture --example sound
+```
 
 ## Measured
 
@@ -119,7 +177,12 @@ cargo test --release -p hearth-client --test weak_network beside_a_camera -- --n
 
 ## Known limits
 
-- Capture on Windows and macOS compiles, and was never run on a real machine.
-- The desktop app encodes on the processor.
+- Capture on macOS compiles, and was never run on a real machine. On Windows,
+  cameras, screens and their sound were tried on one.
+- With speakers, the microphone of who shares a screen also picks up the sound
+  shared, and the echo canceller, which only knows the voices of the call,
+  leaves it in. A headset avoids it.
+- On the graphics card, only decoding on Windows was tried on a real one (an
+  NVIDIA RTX 3080). On Linux, the processor decodes.
 - The sender makes one version of each video, at the rate of the slowest
   viewer that has room for it.

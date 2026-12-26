@@ -13,10 +13,10 @@ The first release. Hearth has:
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, or set to disappear. Mentions, and requests from strangers.
 - **Files** up to 100 MB, images, and voice messages.
-- **Calls** between two and voice rooms in groups, with camera, screen sharing,
-  push-to-talk, echo cancellation and neural noise suppression. They hold on
-  slow and lossy networks, and without UDP. Everyone who can hear a call is
-  shown in it.
+- **Calls** between two and voice rooms in groups, with camera, screen sharing
+  with its sound, push-to-talk, echo cancellation and neural noise suppression.
+  Video uses the graphics card when it can. They hold on slow and lossy
+  networks, and without UDP. Everyone who can hear a call is shown in it.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender

@@ -13,6 +13,10 @@ const UPDATES: bool = hearth_client::update::ENABLED;
 #[cfg(target_arch = "wasm32")]
 const UPDATES: bool = false;
 
+/// The browser decides for itself what the graphics card does, and does not
+/// share the sound of a screen.
+const DESKTOP: bool = cfg!(not(target_arch = "wasm32"));
+
 /// Edited copies of the settings, applied on save.
 pub(in crate::app) struct SettingsDialog {
     pub(super) name: Entity<InputState>,
@@ -22,6 +26,8 @@ pub(in crate::app) struct SettingsDialog {
     /// Notifications show the text of messages.
     preview: bool,
     updates: bool,
+    graphics_card: bool,
+    screen_sound: bool,
     mic: Entity<DeviceSelect>,
     speakers: Entity<DeviceSelect>,
     camera: Entity<DeviceSelect>,
@@ -120,6 +126,8 @@ impl HearthApp {
             talk: self.push_to_talk.clone(),
             preview: self.alerts.preview,
             updates: self.updates,
+            graphics_card: self.graphics_card,
+            screen_sound: self.screen_sound,
             mic: device_select(&self.devices.input, window, cx),
             speakers: device_select(&self.devices.output, window, cx),
             camera: device_select(&self.devices.camera, window, cx),
@@ -240,6 +248,14 @@ impl HearthApp {
             if !d.updates {
                 hearth_client::update::forget();
             }
+        }
+        if d.graphics_card != self.graphics_card {
+            self.graphics_card = d.graphics_card;
+            self.client.send(Command::SetGraphicsCard(d.graphics_card));
+        }
+        if d.screen_sound != self.screen_sound {
+            self.screen_sound = d.screen_sound;
+            self.client.send(Command::SetScreenSound(d.screen_sound));
         }
         let picked = |s: &Entity<DeviceSelect>, current: &Option<AudioDevice>| {
             let picked = s.read(cx).selected_value().cloned();
@@ -492,6 +508,32 @@ impl HearthApp {
             ))
             .child(self.talk_setting(&d.talk, p, cx))
             .child(list("Camera", &d.camera))
+            .when(DESKTOP, |v| {
+                v.child(self.setting(
+                    "graphics-card",
+                    (
+                        "Hardware acceleration for video (recommended)",
+                        "The graphics card encodes and decodes videos when it can, which spares \
+                         the processor. Turn off only if videos look broken.",
+                    ),
+                    d.graphics_card,
+                    |d, on| d.graphics_card = on,
+                    p,
+                    cx,
+                ))
+                .child(self.setting(
+                    "screen-sound",
+                    (
+                        "Share the sound of your screen",
+                        "With a screen you share, the others also hear what your other programs \
+                         play.",
+                    ),
+                    d.screen_sound,
+                    |d, on| d.screen_sound = on,
+                    p,
+                    cx,
+                ))
+            })
             .child(small("Also applies to the current call.", p))
     }
 }
