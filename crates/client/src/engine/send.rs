@@ -25,6 +25,17 @@ impl Engine {
         msg: Option<(ConvId, MsgId)>,
         ephemeral: bool,
     ) {
+        self.enqueue_with(to, payload, msg, ephemeral, None);
+    }
+
+    fn enqueue_with(
+        &mut self,
+        to: Vec<IdentityKey>,
+        payload: Vec<u8>,
+        msg: Option<(ConvId, MsgId)>,
+        ephemeral: bool,
+        handshake: Option<[u8; 32]>,
+    ) {
         if !payload_fits(payload.len()) {
             self.error("Message too large.");
             return;
@@ -39,6 +50,7 @@ impl Engine {
                 msg,
                 created: now_millis(),
                 ephemeral,
+                handshake,
                 sent: false,
             });
         }
@@ -88,8 +100,9 @@ impl Engine {
         let Ok(plain) = encode(&direct) else {
             return;
         };
-        match self.seal_direct(&device, &plain) {
-            Ok(sealed) => self.enqueue(vec![device], sealed, msg, ephemeral),
+        let handshake = self.st.sessions.handshake(&device).filter(|_| !ephemeral);
+        match self.st.sessions.seal(&device, &plain) {
+            Ok(sealed) => self.enqueue_with(vec![device], sealed, msg, ephemeral, handshake),
             Err(e) => self.error(format!("Could not encrypt: {e}")),
         }
     }
@@ -112,22 +125,6 @@ impl Engine {
         self.request_keys(to);
     }
 
-    /// Encrypt for the session with `peer`, then seal to `peer`.
-    pub(super) fn seal_direct(
-        &mut self,
-        peer: &IdentityKey,
-        plain: &[u8],
-    ) -> Result<Vec<u8>, CryptoError> {
-        let dm = self.st.sessions.encrypt(peer, plain)?;
-        let x = self
-            .st
-            .sessions
-            .peer_x(peer)
-            .ok_or(CryptoError::NoSession)?;
-        let inner = encode(&dm).map_err(|_| CryptoError::Internal)?;
-        seal_direct(&self.id, &x, &inner)
-    }
-
     pub(super) fn group_send(
         &mut self,
         g: GroupId,
@@ -146,33 +143,43 @@ impl Engine {
         else {
             return;
         };
-        let others: Vec<IdentityKey> = members.into_iter().filter(|m| *m != me).collect();
+        // who reads it: our other devices do as one more person
+        let mut devices = self.other_devices();
+        let several = !devices.is_empty();
+        let mut readers: Vec<_> = members.into_iter().filter(|m| *m != me).collect();
         // someone whose devices we do not know yet stands for them
-        let (mut devices, mut unknown) = (self.other_devices(), Vec::new());
-        for m in &others {
+        let mut unknown = Vec::new();
+        let mut to: Vec<_> = devices.iter().map(|d| (*d, me)).collect();
+        for m in &readers {
             match self.devices_of(m) {
                 [] => unknown.push(*m),
-                d => devices.extend_from_slice(d),
+                d => {
+                    devices.extend_from_slice(d);
+                    to.extend(d.iter().map(|d| (*d, *m)));
+                }
             }
+        }
+        if several {
+            readers.push(me);
         }
         let own = self.st.own_keys.entry(g).or_insert_with(|| OwnGroupKey {
             key: OwnSenderKey::generate(),
             sent_to: BTreeSet::new(),
         });
-        let dist = own.key.distribution(g);
-        let missing = |to: &IdentityKey| !own.sent_to.contains(to);
-        let new: Vec<_> = devices.iter().copied().filter(missing).collect();
-        let new_people: Vec<_> = unknown.iter().copied().filter(missing).collect();
-        own.sent_to.extend(new.iter().chain(&new_people));
-        for d in new {
-            self.send_to_device(d, DirectContent::SenderKey(dist.clone()), None);
+        let key = own.key.clone();
+        to.retain(|(d, _)| own.sent_to.insert(*d));
+        let mut people = unknown.clone();
+        people.retain(|p| own.sent_to.insert(*p));
+        let given = |reader: &IdentityKey| DirectContent::SenderKey(key.distribution(g, reader));
+        for (d, reader) in to {
+            self.send_to_device(d, given(&reader), None);
         }
-        for p in new_people {
-            self.send_direct(p, DirectContent::SenderKey(dist.clone()), None);
+        for p in people {
+            self.send_direct(p, given(&p), None);
         }
         let Ok(plain) = encode(&content) else { return };
         let own = self.st.own_keys.get_mut(&g).unwrap();
-        let gm = own.key.encrypt(g, self.id.public, &plain);
+        let gm = own.key.encrypt(g, self.id.public, &readers, &plain);
         if devices.is_empty() && unknown.is_empty() {
             if let Some((conv, id)) = msg {
                 self.set_status(conv, id, MessageStatus::Sent);
@@ -180,7 +187,7 @@ impl Engine {
             return;
         }
         let Ok(inner) = encode(&gm) else { return };
-        let sealed = GroupSeal::new(&secret).seal(&inner);
+        let sealed = SharedSeal::group(&secret).seal(&inner);
         for p in unknown {
             let waiting = self.st.pending_envelopes.entry(p).or_default();
             waiting.push_back(PendingEnvelope {

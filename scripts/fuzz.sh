@@ -37,7 +37,7 @@ run() {
   mkdir -p "fuzz/corpus/$t" "fuzz/seeds/$t" "fuzz/artifacts/$t"
   if "fuzz/target/$target/release/$t" "fuzz/corpus/$t" "fuzz/seeds/$t" \
     -artifact_prefix="fuzz/artifacts/$t/" -max_total_time="$seconds" \
-    -max_len=4096 -len_control=0 -timeout=20 -rss_limit_mb=4096 > "$log" 2>&1; then
+    -max_len=8192 -len_control=0 -timeout=20 -rss_limit_mb=4096 > "$log" 2>&1; then
     echo "$t: $(grep DONE "$log")"
   else
     tail -n 60 "$log"

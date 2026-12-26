@@ -122,8 +122,8 @@ impl XKeyPair {
 /// ML-KEM-768 (FIPS 203) decapsulation key, kept as its 64-byte seed.
 ///
 /// One implementation on every target (RustCrypto `ml-kem`): aws-lc-rs cannot
-/// derive a key from its seed, and the browser has no other. A KEM runs once
-/// per session, so its speed does not matter; the tests check it against
+/// derive a key from its seed, and the browser has no other. A KEM runs a few
+/// times per session, so its speed does not matter; the tests check it against
 /// aws-lc-rs.
 #[derive(Clone, serde::Serialize, serde::Deserialize, zeroize::ZeroizeOnDrop)]
 pub struct KemSecret(#[serde(with = "serde_big_array::BigArray")] [u8; 64]);

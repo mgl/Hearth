@@ -13,7 +13,7 @@ The first release. Hearth has:
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, or set to disappear. Mentions, and requests from strangers.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
-  restart. Images and voice messages.
+  restart. Images, GIFs that play, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing,
   push-to-talk, echo cancellation and neural noise suppression. They hold on
   slow and lossy networks, and without UDP. Everyone who can hear a call is
@@ -21,10 +21,13 @@ The first release. Hearth has:
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender
-  keys and sealed envelopes. The relay is not told who sends a message, who
+  keys and sealed envelopes. Encryption and signatures also hold against quantum
+  computers. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
-- **Apps** for Windows, macOS and Linux, and for Chromium browsers.
+- **Apps** for Windows, macOS and Linux, and for Chromium browsers. A light and
+  a dark theme, sounds for calls and messages, a title bar in the app's
+  colors, and one pane at a time in a narrow window.
 - **Installation in one step**: one click on Windows, a disk image or one
   command on macOS, one command or a package on Linux.
 - **Updates that install themselves**: signed, downloaded in the background,

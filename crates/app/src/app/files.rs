@@ -1,5 +1,6 @@
 //! Files: sent, fetched, saved, and shown in the conversation.
 
+use super::moving::Moving;
 use super::*;
 
 /// Images up to this size are fetched and shown in the conversation.
@@ -21,11 +22,29 @@ pub(super) enum FileSlot {
         /// To save it: a desktop app saves files from the client instead.
         #[cfg(target_arch = "wasm32")]
         data: Arc<Vec<u8>>,
-        image: Option<Arc<gpui::Image>>,
+        image: Option<Picture>,
     },
     /// Where the user wanted it.
     Saved,
     Failed(String),
+}
+
+/// A picture of the conversation.
+pub(super) enum Picture {
+    Still(Arc<gpui::Image>),
+    Moving(Entity<Moving>),
+}
+
+impl Picture {
+    fn new(a: &AttachmentView, data: &Arc<Vec<u8>>, scale: f32, cx: &mut App) -> Option<Self> {
+        let format = image_format(&a.mime).filter(|_| a.is_image())?;
+        let (w, h) = a.dims.map_or((PREVIEW_W, PREVIEW_H), preview_size);
+        let size = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
+        Some(match Moving::new(format, data, size) {
+            Some(moving) => Self::Moving(cx.new(|_| moving)),
+            None => Self::Still(Arc::new(gpui::Image::from_bytes(format, data.to_vec()))),
+        })
+    }
 }
 
 pub(super) fn image_format(mime: &str) -> Option<gpui::ImageFormat> {
@@ -294,19 +313,14 @@ impl HearthApp {
         conv: ConvId,
         id: MsgId,
         data: Vec<u8>,
-        #[cfg_attr(not(target_arch = "wasm32"), allow(unused))] window: &mut Window,
-        #[cfg_attr(not(target_arch = "wasm32"), allow(unused))] cx: &mut Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         let messages = self.history.get(&conv);
         let message = messages.and_then(|h| h.iter().rev().find(|m| m.id == id));
         let att = message.and_then(|m| m.attachment.clone());
-        let image = att
-            .as_ref()
-            .filter(|a| a.is_image())
-            .and_then(|a| image_format(&a.mime))
-            .map(|f| Arc::new(gpui::Image::from_bytes(f, data.clone())));
-        #[cfg(target_arch = "wasm32")]
         let data = Arc::new(data);
+        let image = (att.as_ref()).and_then(|a| Picture::new(a, &data, window.scale_factor(), cx));
         #[cfg(target_arch = "wasm32")]
         if self.save_when_ready.remove(&id)
             && let Some(a) = &att
@@ -413,7 +427,8 @@ fn percent(done: u64, total: u64) -> u64 {
 fn picture_frame((w, h): (f32, f32), p: Pal) -> Div {
     div()
         .w(px(w))
-        .h(px(h))
+        .max_w_full()
+        .aspect_ratio(w / h)
         .rounded(px(8.))
         .overflow_hidden()
         .bg(p.muted.opacity(0.5))
@@ -423,7 +438,7 @@ fn picture_frame((w, h): (f32, f32), p: Pal) -> Div {
 fn picture(
     m: &MessageView,
     a: &AttachmentView,
-    image: &Arc<gpui::Image>,
+    image: &Picture,
     frame: Div,
     p: Pal,
     cx: &mut Context<HearthApp>,
@@ -439,12 +454,20 @@ fn picture(
             .child(icon(I::ImageOff, 24., p.muted_fg))
             .into_any_element()
     };
+    let image = match image {
+        Picture::Still(image) => gpui::img(image.clone())
+            .size_full()
+            .with_fallback(broken)
+            .into_any_element(),
+        Picture::Moving(moving) if moving.read(cx).broken() => broken(),
+        Picture::Moving(moving) => moving.clone().into_any_element(),
+    };
     div()
         .id(SharedString::from(format!("img-{}", hex(&m.id))))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.save(&msg, window, cx)))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(frame.child(gpui::img(image.clone()).size_full().with_fallback(broken)))
+        .child(frame.child(image))
         .into_any_element()
 }
 
@@ -476,6 +499,7 @@ fn file_card(
     let msg = m.clone();
     h_flex()
         .w(px(340.))
+        .max_w_full()
         .max_w_full()
         .gap_3()
         .px_3()
@@ -517,7 +541,6 @@ fn file_card(
             Button::new(SharedString::from(format!("save-{}", hex(&m.id))))
                 .icon(if moving { I::X } else { I::Download })
                 .ghost()
-                .small()
                 .tooltip(if moving { "Cancel" } else { "Save" })
                 .disabled(m.status == MessageStatus::Failed)
                 .on_click(

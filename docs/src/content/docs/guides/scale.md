@@ -12,7 +12,7 @@ One relay on a small machine serves thousands of people.
 | **Memory** | 300 MiB, and 80 KiB per connection. An app holds two: one signed in, one anonymous. |
 | **Processor** | One core for each 100,000 voice packets sent per second (500 calls of five people, one of them talking), or each 5,000 messages per second. |
 | **Files** | What people send in `files.keep` (30 days): 20 MB a day each is 600 MB per person, twice that over all with several relays. Beyond one disk, use [a bucket](../deploy/#files-in-a-bucket). |
-| **Disk space** | `files.storage`, `messages.storage` and a quarter more, and 6 KB per person for their keys. |
+| **Disk space** | `files.storage`, `messages.storage` and a quarter more, and 13 KB per person for their keys. |
 | **Disk speed** | An SSD: the relay answers a sender once the message is on disk. Those that arrive together share a write. |
 | **Network** | Of voice and video, what each talker sends, times the listeners. |
 

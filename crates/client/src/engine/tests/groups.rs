@@ -289,7 +289,7 @@ async fn a_group_left_is_forgotten_and_the_others_kept() {
     let group = b.join_group(false);
     let mut key = OwnSenderKey::generate();
     for g in [group, [2; 16]] {
-        b.e.group_message(key.encrypt(g, *PEER, &[]), 0);
+        b.e.group_message(key.encrypt(g, *PEER, &[b.e.me()], &[]), 0);
     }
     b.e.command(Command::StartCall(*PEER));
     b.waiting(*PEER);

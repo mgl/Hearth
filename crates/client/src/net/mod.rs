@@ -51,7 +51,8 @@ pub enum NetEvent {
     },
     Connected {
         one_time_remaining: u32,
-        has_bundle: bool,
+        /// The X25519 key of the signed prekey that the relay has for us.
+        signed_prekey: Option<[u8; 32]>,
         max_file: u64,
         tcp: bool,
     },
@@ -303,7 +304,7 @@ pub(crate) struct Connected<S: Link> {
     pub send: S::Send,
     pub recv: S::Recv,
     pub one_time_remaining: u32,
-    pub has_bundle: bool,
+    pub signed_prekey: Option<[u8; 32]>,
     pub max_file: u64,
 }
 
@@ -417,7 +418,7 @@ async fn drive<S: Link>(
         mut send,
         mut recv,
         one_time_remaining,
-        has_bundle,
+        signed_prekey,
         max_file,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
@@ -457,7 +458,7 @@ async fn drive<S: Link>(
     let _ = events.send(NetEvent::Pins);
     let _ = events.send(NetEvent::Connected {
         one_time_remaining,
-        has_bundle,
+        signed_prekey,
         max_file,
         tcp: session.over_tcp(),
     });
@@ -759,7 +760,7 @@ mod tests {
                     send,
                     recv,
                     one_time_remaining: 0,
-                    has_bundle: false,
+                    signed_prekey: None,
                     max_file: 0,
                 };
                 let sink: DatagramSink = Arc::new(|_| {});

@@ -1,8 +1,12 @@
+use super::DSA_SIGNATURE;
 use crate::{CryptoError, Result};
 use aes_gcm::aead::AeadInOut;
 use aes_gcm::{Aes256Gcm, KeyInit};
+use hearth_proto::DSA_PUBLIC;
 use hmac::{Hmac, Mac};
+use ml_dsa::MlDsa44;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroize;
 
 pub fn random<const N: usize>() -> [u8; N] {
     let mut b = [core::mem::MaybeUninit::uninit(); N];
@@ -102,6 +106,36 @@ pub fn ed25519_verify(pk: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Result<()> {
         .map_err(|_| CryptoError::BadSignature)
 }
 
-pub fn ed25519_valid_public(pk: &[u8; 32]) -> bool {
-    ed25519_dalek::VerifyingKey::from_bytes(pk).is_ok()
+/// ML-DSA-44 signing key.
+pub struct DsaSigner(Box<ml_dsa::SigningKey<MlDsa44>>);
+
+impl DsaSigner {
+    pub fn from_seed(seed: &[u8; 32]) -> Result<Self> {
+        Ok(Self(Box::new(ml_dsa::SigningKey::from_seed(
+            &(*seed).into(),
+        ))))
+    }
+
+    pub fn public(&self) -> [u8; DSA_PUBLIC] {
+        self.0.expanded_key().verifying_key().encode().into()
+    }
+
+    pub fn sign(&self, msg: &[u8], out: &mut [u8; DSA_SIGNATURE]) {
+        // hedged, as FIPS 204 recommends and aws-lc does
+        let mut hedge = random::<32>();
+        let sig = self
+            .0
+            .expanded_key()
+            .sign_internal(&[&[0, 0], msg], &hedge.into());
+        hedge.zeroize();
+        *out = sig.encode().into();
+    }
+}
+
+pub fn dsa_verify(pk: &[u8; DSA_PUBLIC], msg: &[u8], sig: &[u8; DSA_SIGNATURE]) -> Result<()> {
+    let vk = ml_dsa::VerifyingKey::<MlDsa44>::decode(&(*pk).into());
+    let sig = ml_dsa::Signature::decode(&(*sig).into()).ok_or(CryptoError::BadSignature)?;
+    vk.verify_with_context(msg, &[], &sig)
+        .then_some(())
+        .ok_or(CryptoError::BadSignature)
 }

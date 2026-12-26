@@ -21,6 +21,8 @@ pub(super) struct Notes {
     /// Waiting for this message's file to start playing.
     pub(super) fetching: Option<(ConvId, MsgId)>,
     pub(super) ring: Ring,
+    /// The last of the app's sounds, until it is over.
+    pub(super) sound: Option<Sound>,
 }
 
 impl Notes {
@@ -64,7 +66,7 @@ impl Engine {
 
     /// Close the devices opened for voice messages once nothing uses them.
     pub(super) fn release_note_audio(&mut self) {
-        if self.notes.idle() && self.notes.ring != Ring::On {
+        if self.notes.idle() && self.notes.ring != Ring::On && self.notes.sound.is_none() {
             self.notes.audio = None;
         }
     }
@@ -168,6 +170,7 @@ impl Engine {
         match self.note_audio(false) {
             Ok(a) => {
                 a.play(data);
+                self.notes.sound = None;
                 self.notes.playing = Some((conv, id));
             }
             Err(e) => {
@@ -186,7 +189,8 @@ impl Engine {
         }
     }
 
-    pub(super) fn stop_playing(&self) {
+    pub(super) fn stop_playing(&mut self) {
+        self.notes.sound = None;
         if let Some(a) = self.note_player() {
             a.stop_playing();
         }

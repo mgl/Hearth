@@ -16,11 +16,11 @@ use crate::video::{self, Pictures, What};
 use crate::wallet::Wallet;
 use hearth_crypto::Identity;
 use hearth_crypto::devices::{Devices, open_record, record_slot};
+use hearth_crypto::identity::id_of;
 use hearth_crypto::link::LinkCode;
 use hearth_crypto::prims::{random, sha256};
-use hearth_crypto::seal::{GroupSeal, Opened, open_direct, seal_direct};
+use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, SenderKeyDistribution};
-use hearth_crypto::session::DirectMessage;
 use hearth_crypto::{CryptoError, identity_to_string};
 use hearth_proto::*;
 use hearth_video::Source;
@@ -48,6 +48,7 @@ mod people;
 mod receive;
 mod relay;
 mod send;
+mod sounds;
 mod sync;
 mod views;
 use alerts::Told;
@@ -55,6 +56,7 @@ use call::{Call, Talk};
 use files::{Saving, Sending, Upload};
 use linking::{Joining, Linking};
 use notes::Notes;
+use sounds::Sound;
 
 const MAX_BODY: usize = 8000;
 /// How often what changed is saved, unless something waits to be sent.
@@ -63,6 +65,9 @@ const SAVE_EVERY: Duration = Duration::from_millis(150);
 const SAVE_AGAIN: Duration = Duration::from_secs(5);
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
+/// How long we count on the relay to keep the handshake of a session, which
+/// is several kB: the messages after it cannot be read without.
+const HANDSHAKE_AGAIN_MS: u64 = 3600 * 1000;
 /// Longest name of a person, in characters.
 const MAX_PERSON_NAME: usize = 48;
 
@@ -73,7 +78,9 @@ pub enum Internal {
     Asked { id: u64, payload: bytes::Bytes },
     /// The copy for a new device is on the relay, or not.
     CopyGiven {
+        /// The device, which reads at `to` until it has the copy.
         key: IdentityKey,
+        to: IdentityKey,
         code: LinkCode,
         result: Result<FileRef, String>,
     },
@@ -81,6 +88,8 @@ pub enum Internal {
     CopyTaken(Result<Vec<u8>, String>),
     /// The record of a person.
     Devices(IdentityKey, Option<Vec<u8>>),
+    /// The relay has this version of the list of our devices.
+    DevicesKept(u64),
     /// The relay does not have our devices: tell it again.
     DevicesNotKept,
     /// An asynchronous state write finished (browser storage).
@@ -219,6 +228,10 @@ pub struct Engine {
     joined: bool,
     /// Our devices may have changed without a word: ask the relay.
     check_devices: bool,
+    /// The version of our list that the relay has, and when it took it.
+    devices_kept: Option<(u64, Instant)>,
+    /// The relay knew nothing of us: it asks a token for our list.
+    devices_cost: bool,
     /// The relay did not take our devices.
     publish_again: bool,
     /// We do what another of our devices did: nobody is told.
@@ -329,6 +342,8 @@ impl Engine {
             joining: None,
             joined: false,
             check_devices: false,
+            devices_kept: None,
+            devices_cost: false,
             publish_again: false,
             mirroring: false,
             talk: Talk::default(),
@@ -386,6 +401,7 @@ impl Engine {
                 _ = flush.tick() => {
                     self.notes_progress();
                     self.ring();
+                    self.sounds_progress();
                     self.alert_more();
                     self.talk_ends();
                     self.forget_old_keys();
@@ -510,6 +526,8 @@ impl Engine {
         if before != self.st.outbox.len() {
             self.dirty = true;
         }
+        let before = now.saturating_sub(HANDSHAKE_AGAIN_MS);
+        self.st.sessions.repeat_handshakes(before);
         self.expire(now);
         self.expire_linking();
         self.stop_unanswered();
@@ -562,8 +580,17 @@ impl Engine {
                 from_disk,
             } => self.fetched((conv, id), blob, result, from_disk),
             Internal::Asked { id, payload } => self.asked(id, &payload),
-            Internal::CopyGiven { key, code, result } => self.copy_given(key, &code, result),
+            Internal::CopyGiven {
+                key,
+                to,
+                code,
+                result,
+            } => self.copy_given(key, to, &code, result),
             Internal::CopyTaken(copy) => self.copy_taken(copy),
+            Internal::DevicesKept(v) => {
+                self.devices_kept = Some((v, Instant::now()));
+                self.devices_cost = false;
+            }
             Internal::DevicesNotKept => self.publish_again = true,
             Internal::Devices(person, data) => self.devices_answer(person, data),
             Internal::Bundle(peer, bundle) => self.bundle_answer(peer, bundle),
@@ -607,6 +634,7 @@ impl Engine {
             Command::PinConv { conv, pinned } => self.pin_conv(conv, pinned),
             Command::SetLifetime { conv, secs } => self.set_lifetime(conv, secs),
             Command::ClearHistory(conv) => self.clear_history(conv),
+            Command::MessageSound => self.sound(Sound::Message),
             Command::SetAlerts(a) => self.set_alerts(a),
             Command::MarkRead(conv) => self.mark_read(conv),
             Command::SendText {
@@ -698,7 +726,7 @@ impl Engine {
             Command::AcceptCall(call) => self.accept_call(call),
             Command::DeclineCall(call) => self.decline_call(call),
             Command::JoinVoice(g) => self.join_voice(g),
-            Command::LeaveCall => self.leave_call(),
+            Command::LeaveCall => self.end_call(),
             Command::SetMuted(m) => self.set_muted(m),
             Command::SetDeafened(d) => self.set_deafened(d),
             Command::SetVolume { id, percent } => self.set_volume(id, percent),
@@ -707,6 +735,10 @@ impl Engine {
             Command::Talk(down) => self.talk(down),
             Command::SetUpdates(on) => {
                 self.st.updates = on;
+                self.dirty = true;
+            }
+            Command::SetAppearance(a) => {
+                self.st.appearance = a;
                 self.dirty = true;
             }
             Command::ListAudioDevices => crate::audio::list_devices(self.events.clone()),

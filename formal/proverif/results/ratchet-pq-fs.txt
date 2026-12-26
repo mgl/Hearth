@@ -1,0 +1,6 @@
+RESULT not attacker_p1(m1[]) is true.
+RESULT not attacker_p1(m2[]) is true.
+RESULT not attacker_p1(m3[]) is true.
+RESULT not attacker_p1(m4[]) is true.
+RESULT event(Received(i,m,h)) ==> event(Sent(i,m,h)) is true.
+RESULT not event(Received(i,m,h)) is false.

@@ -237,7 +237,7 @@ where
     let greeting = async {
         tx.send(ServerMsg::Welcome {
             one_time_remaining: mailbox.one_time,
-            has_bundle: mailbox.has_bundle,
+            signed_prekey: mailbox.bundle.map(|(_, key)| key),
             max_file,
         })
         .await?;

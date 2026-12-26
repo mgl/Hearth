@@ -1,56 +1,58 @@
 (* What the relay learns from sealed envelopes: observational equivalence.
 
-   Code: crates/crypto/src/seal.rs (seal_direct, GroupSeal::seal).
+   Code: crates/crypto/src/seal.rs (seal_first, SharedSeal::seal).
 
    The attacker (the relay, and anyone on the path) sees envelopes and knows
-   every public key. It must not tell apart:
-     1. an envelope that Alice seals to Bob from one that Carol seals to Bob
-        (who sent it);
-     2. a direct envelope to Bob from a group envelope (what it is);
-     3. two envelopes of one group from envelopes of two groups (that they
-        belong together).
-   The sealed contents are the same on both sides: what is hidden is who
-   and which, not what. Lengths are not modelled: padding makes them equal
-   in Hearth (crates/crypto/src/prims.rs, pad), up to the number of
-   recipients, which the relay sees anyway.
+   every public key; it also has a quantum computer, which gives it all the
+   X25519 secrets of the first envelopes. It must not tell apart:
+     1. a first envelope that Alice sends Bob from one that Carol sends him
+        (who sent it: their public key and signature are inside);
+     2. an envelope of a session from one of a group (what it is);
+     3. two envelopes of one group, or of one session, from envelopes of two
+        (that they belong together).
+   In 2 and 3 the contents are the same on both sides: what is hidden is
+   which, not what. Lengths are not modelled: padding makes them equal in
+   Hearth (crates/crypto/src/prims.rs, pad), but for the number of readers
+   of a group, which the relay sees anyway, and for the messages that carry
+   a handshake or an ML-KEM exchange, which are longer.
 
-   Mutant: m-sender-in-clear (the sender's identity outside the sealed
-   block): ProVerif then finds that the envelopes differ. *)
+   Mutants: m-sender-in-clear (the sender's public key outside the sealed
+   block), m-fixed-hint (a hint that does not change with each envelope):
+   ProVerif then finds that the envelopes differ. *)
 
 free ikA, ikB, ikC: sigkey [private].
-free ixA, ixB, ixC: exponent [private].
-free gs1, gs2: key [private].
+free spk: exponent [private].
+free kem: kemsk [private].
+free s1, s2: key [private].
 
-const ctx_x, info_sender, info_direct, group_key, group_hint: bitstring.
+const ctx_hs, info_first, seal_key, seal_hint: bitstring.
 
-letfun seal_direct(ik: sigkey, ix: exponent, RX: G, eph: exponent, inner: bitstring) =
-  let EPH = exp(g, eph) in
-  let k1 = hkdf((EPH, RX), g2b(exp(RX, eph)), info_sender) in
-  let chain = hkdf2((EPH, RX), g2b(exp(RX, eph)), info_sender) in
-  let sender = aead(k1, g2b(EPH), (vk(ik), exp(g, ix), sign(ik, (ctx_x, exp(g, ix))))) in
+letfun seal_first(ik: sigkey, eph: exponent, coins: bitstring, m: bitstring) =
+  let SPK = exp(g, spk) in
+  let head = (exp(g, eph), kemct(kempub(kem), coins)) in
+  let k = hkdf(hash((head, SPK)), (exp(SPK, eph), kemss(coins)), info_first) in
+  let inner = (vk(ik), sign(ik, (ctx_hs, m)), m) in
   (*+m-sender-in-clear
-  let sender = (vk(ik), aead(k1, g2b(EPH), (exp(g, ix), sign(ik, (ctx_x, exp(g, ix)))))) in
+  let head = (head, vk(ik)) in
   *)
-  let k2 = hkdf(k2b(chain), g2b(exp(RX, ix)), info_direct) in
-  (g2b(EPH), sender, aead(k2, (EPH, sender), inner)).
+  (head, aead(k, head, inner)).
 
-(* GroupSeal: a key and a hint key from the group secret; a random nonce,
-   its keyed hint, and the content sealed under the key. *)
-letfun seal_group(gsec: key, nonce: bitstring, inner: bitstring) =
-  let hint = hmac(hmac(gsec, group_hint), nonce) in
-  (nonce, k2b(hint), aead(hmac(gsec, group_key), (nonce, hint), inner)).
+letfun seal_shared(s: key, nonce: bitstring, inner: bitstring) =
+  let hint = k2b(hmac(hmac(s, seal_hint), nonce)) in
+  (*+m-fixed-hint
+  let hint = k2b(hmac(s, seal_hint)) in
+  *)
+  (nonce, hint, aead(hmac(s, seal_key), (nonce, hint), inner)).
 
 process
-  out(c, (vk(ikA), exp(g, ixA), sign(ikA, (ctx_x, exp(g, ixA)))));
-  out(c, (vk(ikB), exp(g, ixB), sign(ikB, (ctx_x, exp(g, ixB)))));
-  out(c, (vk(ikC), exp(g, ixC), sign(ikC, (ctx_x, exp(g, ixC)))));
+  out(c, (vk(ikA), vk(ikB), vk(ikC), exp(g, spk), kempub(kem)));
+  out(c, spk);
   (  (* 1. who sent it *)
-     (! new eph: exponent; new m: bitstring;
-        out(c, seal_direct(choice[ikA, ikC], choice[ixA, ixC], exp(g, ixB), eph, m)))
-     (* 2. direct or group *)
-   | (! new eph: exponent; new nonce: bitstring; new m: bitstring;
-        out(c, choice[seal_direct(ikA, ixA, exp(g, ixB), eph, m), seal_group(gs1, nonce, m)]))
-     (* 3. one group or two *)
+     (! new eph: exponent; new coins: bitstring; new m: bitstring;
+        out(c, eph);
+        out(c, seal_first(choice[ikA, ikC], eph, coins, m)))
+     (* 2 and 3. two envelopes under one secret, or two: of sessions or
+        groups, which differ by their secret only *)
    | (! new n1: bitstring; new n2: bitstring; new m1: bitstring; new m2: bitstring;
-        out(c, (seal_group(gs1, n1, m1), seal_group(choice[gs1, gs2], n2, m2))))
+        out(c, (seal_shared(s1, n1, m1), seal_shared(choice[s1, s2], n2, m2))))
   )

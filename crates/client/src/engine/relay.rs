@@ -14,6 +14,8 @@ impl Engine {
             self.net.set_target(r, Some(self.id.clone()));
             // it follows once the signed-in session is there
             self.anon.clear_target();
+            self.devices_kept = None;
+            self.st.sessions.repeat_handshakes(u64::MAX);
             self.emit(Event::Relay(r.clone()));
             self.dirty = true;
             self.max_file = MAX_FILE;
@@ -56,7 +58,7 @@ impl Engine {
             }
             NetEvent::Connected {
                 one_time_remaining,
-                has_bundle,
+                signed_prekey,
                 max_file,
                 tcp,
             } => {
@@ -72,13 +74,18 @@ impl Engine {
                 {
                     self.anon.set_target(r, None);
                 }
-                if !has_bundle {
+                if signed_prekey.is_none() {
                     // fresh server (or it lost its state): our old one-time keys are gone
                     self.st.prekeys.clear_one_time();
+                    self.devices_kept = None;
+                    self.devices_cost = true;
+                    self.st.sessions.repeat_handshakes(u64::MAX);
                 }
                 self.set_max_file(max_file);
-                self.publish_bundle();
-                if one_time_remaining < MIN_ONE_TIME || !has_bundle {
+                if signed_prekey != Some(self.st.prekeys.signed_key()) {
+                    self.publish_bundle();
+                }
+                if one_time_remaining < MIN_ONE_TIME || signed_prekey.is_none() {
                     self.upload_one_time();
                 }
             }
@@ -93,7 +100,9 @@ impl Engine {
             NetEvent::Connected { .. } => {
                 self.anon_connected = true;
                 self.stocked = false;
-                self.publish_devices();
+                if !self.devices_kept(rt::Instant::now()) {
+                    self.publish_devices();
+                }
                 self.join_room();
                 if let Some(c) = self.call.as_mut() {
                     c.back = true;
@@ -113,8 +122,7 @@ impl Engine {
     pub(super) fn publish_bundle(&mut self) {
         let spk = self.st.prekeys.signed_prekey(&self.id);
         self.held.prekeys.push(ClientMsg::PublishBundle {
-            identity_x: self.id.x.public,
-            identity_x_sig: self.id.x_sig,
+            key: Box::new(self.id.key().clone()),
             signed_prekey: Box::new(spk),
         });
         self.dirty = true;
@@ -172,6 +180,10 @@ impl Engine {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     let o = self.st.outbox.remove(pos).unwrap();
                     self.dirty = true;
+                    if let Some(h) = o.handshake {
+                        let sessions = &mut self.st.sessions;
+                        sessions.handshake_kept(&o.to[0], h, now_millis());
+                    }
                     if let Some((conv, id)) = o.msg {
                         self.set_status(conv, id, MessageStatus::Sent);
                     }
@@ -276,11 +288,11 @@ impl Engine {
     /// The keys of a device, if the relay has them: write what waited for them.
     pub(super) fn bundle_answer(&mut self, peer: IdentityKey, bundle: Option<Box<PrekeyBundle>>) {
         self.inflight.remove(&peer);
-        let Some(b) = bundle.filter(|b| b.identity == peer) else {
+        let Some(b) = bundle.filter(|b| id_of(&b.key) == peer) else {
             return;
         };
         match self.st.sessions.start(&self.id, &b) {
-            Ok(()) => {
+            Ok(_) => {
                 self.dirty = true;
                 let waiting = self.st.pending_plain.remove(&peer).unwrap_or_default();
                 for p in waiting {

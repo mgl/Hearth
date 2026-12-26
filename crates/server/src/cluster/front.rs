@@ -162,7 +162,7 @@ async fn attach(
                 attached.push(node);
                 all.pending.extend(m.pending);
                 all.one_time += m.one_time;
-                all.has_bundle |= m.has_bundle;
+                all.bundle = all.bundle.max(m.bundle);
             }
             Some(Reply::Attached(None)) => session.replaced(),
             _ => {}
@@ -589,7 +589,7 @@ mod tests {
         let view = here.cluster.view();
         let root = Root::generate();
         let list = |version| {
-            let device = Device::joining(&Identity::generate(), &root.public());
+            let device = Device::of(&Identity::generate());
             let list = root.sign(version, vec![device]).unwrap();
             root.record(&list).unwrap()
         };

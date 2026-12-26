@@ -213,7 +213,7 @@ impl Storage {
             ))
         } else {
             let sealer = Sealer::create(passphrase)?;
-            let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), now);
+            let mut st = State::new(now);
             let (bytes, changes) = sealer.save(&Pages::new(), &mut st)?;
             tracing::debug!("storage: new profile created, saving");
             put(&db, profile, &bytes, &changes, sealer.stored_key()).await?;

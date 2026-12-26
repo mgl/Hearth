@@ -10,7 +10,7 @@ const ALERT_GAP: Duration = Duration::from_secs(5);
 const ALERT_GAP_MAX: Duration = Duration::from_secs(300);
 /// Longest text shown in an alert, in characters.
 const ALERT_TEXT: usize = 200;
-/// Two rising notes and a pause (`cargo run -p hearth-voice --example ringtone`).
+/// Knocks on wood and a pause (`cargo run -p hearth-voice --example sounds`).
 const RINGTONE: &[u8] = include_bytes!("../../assets/ringtone.ogg");
 
 /// The last alert of a conversation.
@@ -176,6 +176,7 @@ impl Engine {
         self.notes.ring = match self.note_audio(false) {
             Ok(a) => {
                 a.play(RINGTONE.to_vec());
+                self.notes.sound = None;
                 Ring::On
             }
             Err(e) => {
@@ -216,7 +217,7 @@ mod tests {
             self.e.alert_more();
         }
 
-        fn friend(&mut self) {
+        pub(in crate::engine) fn friend(&mut self) {
             let (id, name) = (*PEER, "Ann".into());
             self.e.command(Command::AddContact { id, name });
         }
@@ -341,6 +342,7 @@ mod tests {
         let quiet = AlertSettings {
             do_not_disturb: true,
             preview: true,
+            ..AlertSettings::default()
         };
         b.e.command(Command::SetAlerts(quiet));
         assert!(b.e.told.is_empty(), "nor of what waited");
@@ -360,7 +362,7 @@ mod tests {
         assert_eq!(b.alerts(), [], "a contact's group is no request");
         let mut key = OwnSenderKey::generate();
         b.knows(*PEER);
-        b.e.sender_key(*PEER, &key.distribution(g));
+        b.e.sender_key(*PEER, &key.distribution(g, &b.e.me()));
         b.e.st.display_name = "Zoe".into();
         for (muted, body) in [(false, "hello"), (true, "hello"), (true, "hi @zoe")] {
             let conv = ConvId::Group(g);
@@ -370,7 +372,7 @@ mod tests {
                 channel: "general".into(),
                 message: Message::text(random(), 0, body.into()),
             };
-            let m = key.encrypt(g, *PEER, &encode(&text).unwrap());
+            let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
             b.e.group_message(m, 0);
             let told = (!muted || body != "hello").then(|| alert("Ann · Club", body));
             assert_eq!(b.alerts(), Vec::from_iter(told));
@@ -399,12 +401,12 @@ mod tests {
             b.e.direct(from, 0, member);
             let mut key = OwnSenderKey::generate();
             b.knows(from);
-            b.e.sender_key(from, &key.distribution(group));
+            b.e.sender_key(from, &key.distribution(group, &b.e.me()));
             let text = GroupContent::Message {
                 channel: "general".into(),
                 message: Message::text(random(), 0, "hello".into()),
             };
-            let m = key.encrypt(group, from, &encode(&text).unwrap());
+            let m = key.encrypt(group, from, &[b.e.me()], &encode(&text).unwrap());
             b.e.group_message(m, 0);
             b.later();
             assert_eq!(b.alerts(), [alert(&format!("{shown} · Club"), "hello")]);
@@ -454,7 +456,7 @@ mod tests {
 
         b.e.command(Command::SetAlerts(AlertSettings {
             do_not_disturb: true,
-            preview: true,
+            ..AlertSettings::default()
         }));
         b.e.ring();
         assert_eq!(b.e.notes.ring, Ring::Off);

@@ -48,8 +48,8 @@ Native tests start real relays and real clients on local sockets:
 
 `scripts/web-e2e.sh` drives the browser build in Chromium against a relay and a
 native peer: messages, files, voice messages, a call with video, device
-changes, a passphrase, a backup, and a network without UDP. Screenshots and
-logs go to `target/web-e2e/`.
+changes, a passphrase, a backup, a narrow window, and a network without UDP.
+Screenshots and logs go to `target/web-e2e/`.
 
 ```bash
 pnpm install
@@ -137,8 +137,8 @@ Once the bug is fixed, add a unit test, and move the input to
 ## Formal verification
 
 [formal/](https://github.com/mgl/hearth/blob/main/formal/README.md) models the
-protocols in ProVerif: PQXDH, the Double Ratchet, sealed envelopes, groups,
-files, calls, devices, upload tokens and signing in to the relay. `scripts/formal.sh` proves
+protocols in ProVerif: signatures, PQXDH, the Double Ratchet, sealed envelopes,
+groups, files, calls, devices, upload tokens and signing in to the relay. `scripts/formal.sh` proves
 each model, its scenarios and its mutants, and compares what ProVerif answers
 with `formal/proverif/results`; `HEARTH_BLESS=1` records them again. A mutant
 drops one check that the code makes, and must break a property. CI
@@ -230,6 +230,7 @@ depend on how busy the machine is:
 | `media_seal`, `media_open` | 20 ms of voice, encrypted and decrypted |
 | `media_group_seal`, `media_group_open` | the same in a call of five, with the proofs of who sent it |
 | `ratchet_*`, `direct_*` | a 200-byte message in the Double Ratchet, and its sealed envelope |
+| `session_start`, `session_accept` | the handshake that starts a session, with its first message |
 | `group_encrypt`, `group_decrypt`, `group_seal`, `group_open` | the same for a group: sender key, then envelope |
 | `file_seal`, `file_open` | a 64 KiB chunk of a file |
 | `frame_write`, `frame_read` | a delivery of 512 bytes on the control stream |

@@ -84,8 +84,8 @@ impl Connector {
         let hello = match &cfg.identity {
             Some(id) => ClientMsg::Hello {
                 version: PROTOCOL_VERSION,
-                identity: id.public,
-                sig: id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat()),
+                key: Box::new(id.key().clone()),
+                sig: Box::new(id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat())),
             },
             None => ClientMsg::Anonymous {
                 version: PROTOCOL_VERSION,
@@ -96,14 +96,14 @@ impl Connector {
         match read_msg::<_, ServerMsg>(&mut recv, &mut buf).await? {
             Some(ServerMsg::Welcome {
                 one_time_remaining,
-                has_bundle,
+                signed_prekey,
                 max_file,
             }) => Ok(Connected {
                 session,
                 send,
                 recv,
                 one_time_remaining,
-                has_bundle,
+                signed_prekey,
                 max_file,
             }),
             Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),

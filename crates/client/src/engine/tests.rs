@@ -20,7 +20,7 @@ mod people;
 fn connected() -> NetEvent {
     NetEvent::Connected {
         one_time_remaining: 0,
-        has_bundle: false,
+        signed_prekey: None,
         max_file: MAX_FILE,
         tcp: false,
     }
@@ -447,18 +447,23 @@ async fn the_relay_gets_one_time_keys_when_it_runs_low() {
     for (one_time_remaining, has_bundle, sent) in cases {
         b.e.st.prekeys.clear_one_time();
         b.e.st.prekeys.generate_one_time(1);
+        let signed_prekey = has_bundle.then(|| b.e.st.prekeys.signed_key());
         b.e.net_event(NetEvent::Connected {
             one_time_remaining,
-            has_bundle,
+            signed_prekey,
             max_file: MAX_FILE,
             tcp: false,
         });
         b.saved();
         let kept = usize::from(has_bundle);
         assert_eq!(b.e.st.prekeys.one_time_count(), kept + sent);
-        let uploads = std::iter::from_fn(|| b.out.try_recv().ok())
-            .filter(|m| matches!(m, ClientMsg::UploadOneTime { .. }));
-        assert_eq!(uploads.count(), sent / ONE_TIME_BATCH);
+        let (out, _) = left(&mut b);
+        let count = |f: fn(&ClientMsg) -> bool| out.iter().filter(|m| f(m)).count();
+        let uploads = count(|m| matches!(m, ClientMsg::UploadOneTime { .. }));
+        assert_eq!(uploads, sent / ONE_TIME_BATCH);
+        // the bundle is large: not again for nothing
+        let bundles = count(|m| matches!(m, ClientMsg::PublishBundle { .. }));
+        assert_eq!(bundles, usize::from(!has_bundle));
     }
 }
 
@@ -491,12 +496,8 @@ async fn the_keys_of_someone_else_are_not_used() {
     b.e.anon_connected = false;
     let id = Identity::generate();
     let bundle = PrekeyBundle {
-        identity: id.public,
-        identity_x: id.x.public,
-        identity_x_sig: id.x_sig,
-        signed_prekey: State::new(id.to_secret(), now_millis())
-            .prekeys
-            .signed_prekey(&id),
+        key: id.key().clone(),
+        signed_prekey: State::new(now_millis()).prekeys.signed_prekey(&id),
         one_time: None,
     };
     let bundle = Some(Box::new(bundle));
@@ -532,14 +533,14 @@ async fn reading_a_conversation_is_told_once() {
     let g = b.join_group(false);
     let mut key = OwnSenderKey::generate();
     b.knows(*PEER);
-    b.e.sender_key(*PEER, &key.distribution(g));
+    b.e.sender_key(*PEER, &key.distribution(g, &b.e.me()));
     for _ in 0..2 {
         b.receive_text(*PEER);
         let text = GroupContent::Message {
             channel: "nowhere".into(),
             message: Message::text(random(), 0, "hello".into()),
         };
-        let m = key.encrypt(g, *PEER, &encode(&text).unwrap());
+        let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
         b.e.group_message(m, 0);
     }
     assert_eq!(b.contact(*PEER).unread, 2);
@@ -563,7 +564,7 @@ async fn messages_that_cannot_be_read_yet_are_kept_up_to_a_limit() {
     let mut b = Bench::new("early");
     let mut key = OwnSenderKey::generate();
     for ts in 0..=PENDING_GROUP_MAX as u64 {
-        b.e.group_message(key.encrypt(*GROUP, *PEER, &[]), ts);
+        b.e.group_message(key.encrypt(*GROUP, *PEER, &[b.e.me()], &[]), ts);
     }
     assert_eq!(b.e.st.pending_group.len(), PENDING_GROUP_MAX);
     assert_eq!(b.e.st.pending_group[0].ts, 1, "the oldest goes");

@@ -200,13 +200,13 @@ async fn nothing_more_is_heard_from_who_is_blocked() {
     assert!(b.e.voice[&g].contains(&*PEER));
     let mut key = OwnSenderKey::generate();
     b.knows(*PEER);
-    b.e.sender_key(*PEER, &key.distribution(g));
+    b.e.sender_key(*PEER, &key.distribution(g, &b.e.me()));
     let mut say = |b: &mut Bench| {
         let text = GroupContent::Message {
             channel: String::new(),
             message: Message::text(random(), 0, "hello".into()),
         };
-        let m = key.encrypt(g, *PEER, &encode(&text).unwrap());
+        let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
         b.e.group_message(m, 0);
         b.e.st.history.get(&ConvId::Group(g)).map_or(0, |h| h.len())
     };
@@ -268,4 +268,14 @@ async fn settings_are_saved_when_they_change() {
         }
     }
     assert_eq!((b.e.st.voice, &b.e.st.devices), (voice, &devices));
+}
+
+#[tokio::test]
+async fn the_theme_is_kept() {
+    let mut b = Bench::new("theme");
+    assert_eq!(b.e.snapshot().appearance, Appearance::System);
+    b.changed();
+    b.e.command(Command::SetAppearance(Appearance::Dark));
+    assert!(b.changed());
+    assert_eq!(b.e.snapshot().appearance, Appearance::Dark);
 }

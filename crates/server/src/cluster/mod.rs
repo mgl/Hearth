@@ -272,7 +272,8 @@ pub enum Delivery {
 pub struct Mailbox {
     pub pending: Vec<Queued>,
     pub one_time: u32,
-    pub has_bundle: bool,
+    /// When its bundle was published, and the X25519 key of its signed prekey.
+    pub bundle: Option<(u64, [u8; 32])>,
 }
 
 /// What a relay has in a mailbox, for another to say what it lacks.

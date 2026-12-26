@@ -18,6 +18,7 @@ mod install;
 use anyhow::{Context, Result, ensure};
 use fetch::{download, get};
 use hearth_crypto::prims::sha256;
+use hearth_crypto::{IdentityKey, parse_identity, release};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -87,8 +88,8 @@ pub fn page() -> String {
     format!("{RELEASES}/latest")
 }
 
-fn key() -> Option<[u8; 32]> {
-    KEY.and_then(public_key)
+fn key() -> Option<IdentityKey> {
+    KEY.and_then(parse_identity)
 }
 
 /// Before anything else, once no other app runs on the profile in `data`:
@@ -144,14 +145,14 @@ pub fn look() -> Result<Option<Found>> {
     let (Some(dir), Some(text)) = (DIR.get(), KEY) else {
         return Ok(None);
     };
-    let key = public_key(text).context("HEARTH_UPDATE_KEY")?;
+    let key = parse_identity(text).context("HEARTH_UPDATE_KEY")?;
     look_at(RELEASES, dir, &key, VERSION, install::obstacle())
 }
 
 fn look_at(
     base: &str,
     dir: &Path,
-    key: &[u8; 32],
+    key: &IdentityKey,
     current: &str,
     obstacle: Option<&'static str>,
 ) -> Result<Option<Found>> {
@@ -177,19 +178,19 @@ pub fn forget() {
 }
 
 /// The latest release, when it is newer than `current`.
-fn check(base: &str, key: &[u8; 32], current: &str) -> Result<Option<Update>> {
+fn check(base: &str, key: &IdentityKey, current: &str) -> Result<Option<Update>> {
     let latest = format!("{base}/latest/download");
     let list = get(&format!("{latest}/{LIST}"), MAX_LIST)?;
-    let signature = get(&format!("{latest}/{SIGNATURE}"), 64)?;
+    let signature = format!("{latest}/{SIGNATURE}");
+    let signature = get(&signature, release::MAX_SIGNATURE as u64)?;
     let update = signed(list, signature, key)?;
     let newer = version(&update.version) > version(current);
     Ok(newer.then_some(update))
 }
 
 /// The update in `list`, once the signature is checked.
-fn signed(list: Vec<u8>, signature: Vec<u8>, key: &[u8; 32]) -> Result<Update> {
-    let bytes = signature[..].try_into().context("size of the signature")?;
-    hearth_crypto::identity::verify(key, &list, bytes)
+fn signed(list: Vec<u8>, signature: Vec<u8>, key: &IdentityKey) -> Result<Update> {
+    release::verify(key, &list, &signature)
         .map_err(|_| anyhow::anyhow!("the list of files is not signed by Hearth"))?;
     let found = find(std::str::from_utf8(&list)?, SUFFIX).context("no file for this system")?;
     let (version, file, sha256) = found;
@@ -203,7 +204,7 @@ fn signed(list: Vec<u8>, signature: Vec<u8>, key: &[u8; 32]) -> Result<Update> {
 }
 
 /// The update downloaded to `dir`, checked as if it came from the network.
-fn ready(dir: &Path, key: &[u8; 32], current: &str) -> Option<Update> {
+fn ready(dir: &Path, key: &IdentityKey, current: &str) -> Option<Update> {
     let read = |name| std::fs::read(dir.join(name)).ok();
     let update = signed(read(LIST)?, read(SIGNATURE)?, key).ok()?;
     let newer = version(&update.version) > version(current);
@@ -245,23 +246,6 @@ fn version(v: &str) -> Option<[u32; 3]> {
         .map(|n| n.parse().ok())
         .collect::<Option<_>>()?;
     parts.try_into().ok()
-}
-
-/// The Ed25519 key in what `openssl pkey -pubout` prints, without its first
-/// and last lines: base64 of a fixed header and the key.
-fn public_key(base64: &str) -> Option<[u8; 32]> {
-    const DIGITS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let digits = base64.strip_suffix('=')?;
-    let mut bytes = Vec::with_capacity(45);
-    let mut bits = 0u32;
-    for (i, c) in digits.chars().enumerate() {
-        bits = (bits << 6) + DIGITS.find(c)? as u32;
-        if i % 4 > 0 {
-            bytes.push((bits >> (6 - 2 * (i % 4))) as u8);
-        }
-    }
-    let key = bytes.strip_prefix(b"\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00")?;
-    key.try_into().ok()
 }
 
 fn unhex(s: &str) -> Option<[u8; 32]> {
@@ -309,10 +293,23 @@ impl Update {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_crypto::identity::Identity;
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
     use std::sync::{Arc, Mutex};
+
+    /// A key that signs releases, `public` as the app has it.
+    struct Key {
+        text: (String, String),
+        public: IdentityKey,
+    }
+
+    impl Key {
+        fn generate() -> Self {
+            let text = release::generate();
+            let public = parse_identity(&text.1).unwrap();
+            Self { text, public }
+        }
+    }
 
     /// The files of a site, and the requests it got: `<path> <range>`.
     struct Site {
@@ -386,14 +383,14 @@ mod tests {
     }
 
     /// A release `0.2.0` with a file for this system, signed by `key`.
-    fn release(key: &Identity) -> HashMap<String, Vec<u8>> {
+    fn release(key: &Key) -> HashMap<String, Vec<u8>> {
         let list = format!(
             "{}  hearth-relay-0.9.0{SUFFIX}\n{}  {}\n",
             hex(&[0; 32]),
             hex(&sha256(&[APP])),
             name()
         );
-        let signature = key.sign(list.as_bytes()).to_vec();
+        let signature = release::sign(&key.text.0, &key.text.1, list.as_bytes()).unwrap();
         HashMap::from([
             ("latest/download/SHA256SUMS.sig".into(), signature),
             ("latest/download/SHA256SUMS".into(), list.into_bytes()),
@@ -401,13 +398,13 @@ mod tests {
         ])
     }
 
-    fn look_from(site: &Site, dir: &Path, key: &Identity) -> Result<Option<Found>> {
+    fn look_from(site: &Site, dir: &Path, key: &Key) -> Result<Option<Found>> {
         look_at(&site.url, dir, &key.public, "0.1.0", None)
     }
 
     #[test]
     fn a_newer_release_is_downloaded_then_ready() {
-        let key = Identity::generate();
+        let key = Key::generate();
         let at = site(release(&key));
         for (current, newer) in [("0.1.9", true), ("0.2.0", false), ("0.10.0", false)] {
             let found = check(&at.url, &key.public, current).unwrap();
@@ -432,12 +429,12 @@ mod tests {
 
     #[test]
     fn what_waits_is_checked_again() {
-        let key = Identity::generate();
+        let key = Key::generate();
         let dir = folder("again");
         look_from(&site(release(&key)), &dir, &key).unwrap();
-        let ready = |key: &Identity| ready(&dir, &key.public, "0.1.0").is_some();
+        let ready = |key: &Key| ready(&dir, &key.public, "0.1.0").is_some();
         assert!(ready(&key));
-        assert!(!ready(&Identity::generate()));
+        assert!(!ready(&Key::generate()));
         std::fs::write(dir.join(name()), "another app").unwrap();
         assert!(!ready(&key));
         std::fs::write(dir.join(name()), APP).unwrap();
@@ -451,7 +448,7 @@ mod tests {
 
     #[test]
     fn a_download_goes_on_where_it_stopped() {
-        let key = Identity::generate();
+        let key = Key::generate();
         let dir = folder("resume");
         let part = dir.join(format!("{}.part", name()));
         // nothing, the start of the file, all of it, and more than it
@@ -480,7 +477,7 @@ mod tests {
 
     #[test]
     fn an_update_that_cannot_be_installed_is_told_not_downloaded() {
-        let key = Identity::generate();
+        let key = Key::generate();
         let at = site(release(&key));
         let dir = folder("by-hand");
         let look = |obstacle| look_at(&at.url, &dir, &key.public, "0.1.0", obstacle).unwrap();
@@ -498,10 +495,10 @@ mod tests {
 
     #[test]
     fn only_what_the_key_signed_is_accepted() {
-        let key = Identity::generate();
+        let key = Key::generate();
         let refused = |files| check(&site(files).url, &key.public, "0.1.0").unwrap_err();
         assert!(
-            refused(release(&Identity::generate()))
+            refused(release(&Key::generate()))
                 .to_string()
                 .contains("not signed")
         );
@@ -536,7 +533,7 @@ mod tests {
 
     #[test]
     fn a_damaged_file_is_not_kept() {
-        let key = Identity::generate();
+        let key = Key::generate();
         let mut files = release(&key);
         files.insert(
             format!("download/v0.2.0/{}", name()),
@@ -557,7 +554,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_and_keys_are_read_strictly() {
+    fn lists_are_read_strictly() {
         assert_eq!(version("1.20.3"), Some([1, 20, 3]));
         for v in ["", "1.2", "1.2.3.4", "1.2.3-rc.1", "relay-1.2.3"] {
             assert_eq!(version(v), None, "{v}");
@@ -567,27 +564,5 @@ mod tests {
             assert_eq!(unhex(s), None, "{s}");
         }
         assert_eq!(find("no list", SUFFIX), None);
-    }
-
-    #[test]
-    fn a_signature_made_by_openssl_is_accepted() {
-        // the commands of CONTRIBUTING.md and release.yml, with a key thrown away
-        let key =
-            public_key("MCowBQYDK2VwAyEATjXn84Zw5NxSlXjxnllwF5qSl5xOYaSqQf1w2uvc8e8=").unwrap();
-        let signature = [
-            65, 95, 59, 20, 52, 66, 32, 232, 102, 132, 240, 196, 62, 115, 191, 15, 71, 165, 182, 5,
-            122, 69, 108, 210, 31, 9, 183, 4, 91, 63, 79, 62, 251, 142, 15, 127, 38, 22, 91, 115,
-            88, 225, 195, 195, 222, 211, 118, 29, 109, 186, 38, 160, 33, 37, 55, 29, 203, 208, 200,
-            31, 147, 42, 11, 15,
-        ];
-        hearth_crypto::identity::verify(&key, b"abc\n", &signature).unwrap();
-        for wrong in [
-            "",
-            "=",
-            "!CowBQYDK2VwAyEATjXn84Zw5NxSlXjxnllwF5qSl5xOYaSqQf1w2uvc8e8=",
-            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        ] {
-            assert_eq!(public_key(wrong), None, "{wrong}");
-        }
     }
 }

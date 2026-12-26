@@ -3,12 +3,13 @@
 //! The main device shows a code ([`hearth_crypto::link`]) and receives at the
 //! address it gives. The new one, still a profile of nobody, writes there:
 //!
-//! 1. new: its key; main: our ID;
-//! 2. new: that it belongs to our ID, and its name; main asks the user, signs
+//! 1. new: where it reads; main: our ID;
+//! 2. new: its keys, and its name; main asks the user, signs
 //!    the new list, and gives a copy of the profile.
 //!
 //! The copy goes through the relay as a file does. The new device takes it,
-//! keeps its own keys, and starts again as one of ours.
+//! keeps its own keys, and starts again as one of ours: under another ID, which
+//! says so.
 
 use super::*;
 use crate::net;
@@ -22,8 +23,15 @@ const LINK_TIMEOUT: Duration = Duration::from_secs(600);
 /// What a new device says to the one that shows the code.
 #[derive(Serialize, Deserialize)]
 enum Ask {
-    Hello { device: IdentityKey },
-    Join { device: Device, name: String },
+    /// `device`, that of `person` until then.
+    Hello {
+        device: Device,
+        person: IdentityKey,
+    },
+    Join {
+        device: Device,
+        name: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -41,8 +49,8 @@ pub(super) struct Linking {
     /// Signed in as the address of the code.
     net: Arc<Net>,
     started: Instant,
-    /// The one device that uses it.
-    device: Option<IdentityKey>,
+    /// The one device that uses it, and where it reads.
+    device: Option<(Device, IdentityKey)>,
     /// It asks to join, under this name.
     asks: Option<(Device, String)>,
 }
@@ -112,9 +120,9 @@ impl Engine {
     /// Stop linking, on either side.
     pub(super) fn cancel_linking(&mut self) {
         if let Some(l) = &self.linking
-            && let Some(device) = l.device
+            && let Some((_, to)) = l.device
         {
-            self.answer(&l.code.clone(), device, &Answer::Refused);
+            self.answer(&l.code.clone(), to, &Answer::Refused);
         }
         if self.stop_linking() || self.joining.take().is_some() {
             self.emit(Event::Linking(LinkStep::Idle));
@@ -147,13 +155,16 @@ impl Engine {
             return;
         };
         match decode(&plain) {
-            Ok(Ask::Hello { device }) if l.device.is_none_or(|d| d == device) => {
-                l.device = Some(device);
+            Ok(Ask::Hello { device, person })
+                if l.device.as_ref().is_none_or(|(d, _)| *d == device) =>
+            {
+                let to = device.id(&person);
+                l.device = Some((device, to));
                 let code = l.code.clone();
-                self.answer(&code, device, &Answer::Root(me));
+                self.answer(&code, to, &Answer::Root(me));
             }
             Ok(Ask::Join { device, name })
-                if l.device == Some(device.key) && device.belongs_to(&me).is_ok() =>
+                if l.device.as_ref().is_some_and(|(d, _)| *d == device) =>
             {
                 let name = device_name(&name);
                 l.asks = Some((device, name.clone()));
@@ -167,13 +178,17 @@ impl Engine {
     pub(super) fn confirm_device(&mut self) {
         let asks = self.linking.as_mut().and_then(|l| l.asks.take());
         let Some((device, name)) = asks else { return };
-        let (key, code) = (device.key, self.linking.as_ref().unwrap().code.clone());
+        let linking = self.linking.as_ref().unwrap();
+        let (code, Some((_, to))) = (linking.code.clone(), &linking.device) else {
+            return;
+        };
+        let (key, to) = (device.id(&self.me()), *to);
         self.stop_linking();
         let mut all = self.st.own_devices.devices().to_vec();
         all.push(device);
         self.st.device_names.insert(key, name);
         if !self.sign_devices(all) {
-            self.answer(&code, key, &Answer::Refused);
+            self.answer(&code, to, &Answer::Refused);
             return self.emit(Event::Linking(LinkStep::Idle));
         }
         self.emit(Event::Linking(LinkStep::Copying));
@@ -181,20 +196,26 @@ impl Engine {
         let (wallet, tx) = (self.wallet.clone(), self.internal_tx.clone());
         rt::spawn(async move {
             let result = transfer::give(&wallet, copy).await;
-            let _ = tx.send(Internal::CopyGiven { key, code, result });
+            let _ = tx.send(Internal::CopyGiven {
+                key,
+                to,
+                code,
+                result,
+            });
         });
     }
 
     pub(super) fn copy_given(
         &mut self,
         key: IdentityKey,
+        to: IdentityKey,
         code: &LinkCode,
         result: Result<FileRef, String>,
     ) {
         match result {
-            Ok(file) => self.answer(code, key, &Answer::Profile(file)),
+            Ok(file) => self.answer(code, to, &Answer::Profile(file)),
             Err(e) => {
-                self.answer(code, key, &Answer::Refused);
+                self.answer(code, to, &Answer::Refused);
                 self.error(format!("The new device could not be added: {e}"));
                 self.remove_device(key);
             }
@@ -206,9 +227,10 @@ impl Engine {
         if key == self.id.public {
             return self.error("Your main device cannot be removed.");
         }
+        let me = self.me();
         let mut all = self.st.own_devices.devices().to_vec();
         let before = all.len();
-        all.retain(|d| d.key != key);
+        all.retain(|d| d.id(&me) != key);
         if all.len() < before {
             self.st.device_names.remove(&key);
             self.sign_devices(all);
@@ -313,8 +335,8 @@ impl Engine {
             copying: None,
         });
         self.emit(Event::Linking(LinkStep::Waiting));
-        let device = self.id.public;
-        self.ask(&Ask::Hello { device });
+        let (device, person) = (Device::of(&self.id), self.me());
+        self.ask(&Ask::Hello { device, person });
     }
 
     fn ask(&mut self, a: &Ask) {
@@ -336,7 +358,7 @@ impl Engine {
         match decode(&plain) {
             Ok(Answer::Root(root)) if j.root.is_none() => {
                 j.root = Some(root);
-                let (device, name) = (Device::joining(&self.id, &root), j.name.clone());
+                let (device, name) = (Device::of(&self.id), j.name.clone());
                 self.ask(&Ask::Join { device, name });
             }
             Ok(Answer::Profile(file)) if j.root.is_some() && j.copying.is_none() => {
@@ -362,7 +384,7 @@ impl Engine {
         let Some(root) = self.joining.as_ref().and_then(|j| j.root) else {
             return;
         };
-        let device = self.id.public;
+        let device = self.id.owned(&root).public;
         let ours = |c: &ProfileCopy| {
             let list = c.own_devices.verify(&root);
             c.me == root && list.is_ok_and(|l| l.keys().contains(&device))
@@ -455,6 +477,11 @@ mod tests {
         }
     }
 
+    /// The ID of `new` as a device of `main`.
+    fn joined(main: &Bench, new: &Bench) -> IdentityKey {
+        new.e.id.owned(&main.e.me()).public
+    }
+
     /// `new` typed the code of `main` and waits for its user.
     async fn asking(what: &str) -> (Bench, Bench, LinkCode) {
         let mut main = on_a_relay(&format!("{what}-main"));
@@ -478,7 +505,7 @@ mod tests {
         let before = now_millis();
         main.e.command(Command::ConfirmDevice);
         assert!(main.e.linking.is_none(), "it serves once");
-        let device = new.device();
+        let device = joined(&main, &new);
         let shown: Vec<_> = main
             .e
             .own_devices()
@@ -510,7 +537,7 @@ mod tests {
             duration_ms: None,
         };
         main.events();
-        main.e.copy_given(device, &code, Ok(file));
+        main.e.copy_given(device, new.device(), &code, Ok(file));
         assert_eq!(main.steps(), [LinkStep::Idle]);
         new.events();
         main.answers(&mut new).await;
@@ -612,22 +639,19 @@ mod tests {
         let to: Vec<_> = main.envelopes().await.into_iter().map(|e| e.0).collect();
         assert_eq!(to, [[first.device()]]);
         // it knows our ID, by other means
-        let root = main.e.me();
-        let join = |b: &Bench, root: &IdentityKey| Ask::Join {
-            device: Device::joining(&b.e.id, root),
+        let join = |b: &Bench| Ask::Join {
+            device: Device::of(&b.e.id),
             name: "x".into(),
         };
-        for (b, root) in [(&mut second, root), (&mut first, random())] {
-            let ask = join(b, &root);
-            b.e.ask(&ask);
-            b.asks(&mut main).await;
-            assert_eq!(main.steps(), [], "not the one, or not for us");
-        }
+        let ask = join(&second);
+        second.e.ask(&ask);
+        second.asks(&mut main).await;
+        assert_eq!(main.steps(), [], "not the one");
         main.e.asked(1, b"noise");
         main.e.command(Command::ConfirmDevice);
         assert_eq!(main.e.st.own_devices.keys().count(), 1, "nobody asked");
         assert!(main.e.linking.is_some());
-        let ask = join(&first, &root);
+        let ask = join(&first);
         first.e.ask(&ask);
         first.asks(&mut main).await;
         assert_eq!(main.steps().len(), 1);
@@ -653,7 +677,8 @@ mod tests {
         main.e.command(Command::ConfirmDevice);
         let version = main.e.st.own_devices.version();
         let full = Err("full".to_string());
-        main.e.copy_given(new.device(), &code, full);
+        let (device, to) = (joined(&main, &new), new.device());
+        main.e.copy_given(device, to, &code, full);
         assert_eq!(main.e.own_devices().len(), 1);
         assert!(main.e.st.own_devices.version() > version);
         assert!(main.e.st.device_names.is_empty());
@@ -719,7 +744,7 @@ mod tests {
         assert!(!main.fails(Command::LinkDevice));
         let mut all = main.e.st.own_devices.devices().to_vec();
         while all.len() < MAX_DEVICES {
-            all.push(Device::joining(&Identity::generate(), &main.e.me()));
+            all.push(Device::of(&Identity::generate()));
         }
         let root = main.e.st.root.as_ref().unwrap();
         main.e.st.own_devices = root.sign(3, all).unwrap();
@@ -781,7 +806,7 @@ mod tests {
         let mut b = Bench::new("stale-restored");
         // as of a backup made before the second device
         b.e.st.me = root.public();
-        let alone = Device::joining(&main.e.id, &root.public());
+        let alone = Device::of(&main.e.id);
         b.e.st.own_devices = root.sign(1, vec![alone]).unwrap();
         b.e.st.root = Some(root.clone());
         b.e.id = main.e.id.clone();

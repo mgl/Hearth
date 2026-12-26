@@ -16,20 +16,30 @@ fn sig(b: u8) -> [u8; 64] {
     std::array::from_fn(|i| b.wrapping_mul(3).wrapping_add(i as u8))
 }
 
+fn public(b: u8) -> PublicKey {
+    PublicKey {
+        ed: key(b),
+        dsa: std::array::from_fn(|i| b.wrapping_add((i % 251) as u8)),
+        owner: key(b + 1),
+    }
+}
+
+fn hybrid(b: u8) -> Signature {
+    Signature(std::array::from_fn(|i| b.wrapping_add((i % 253) as u8)))
+}
+
 fn kem(b: u8) -> [u8; KEM_PUBLIC] {
     std::array::from_fn(|i| b.wrapping_add((i % 251) as u8))
 }
 
 fn bundle() -> PrekeyBundle {
     PrekeyBundle {
-        identity: key(1),
-        identity_x: key(2),
-        identity_x_sig: sig(3),
+        key: public(1),
         signed_prekey: SignedPrekey {
             id: 7,
             key: key(4),
             kem: kem(8),
-            sig: sig(5),
+            sig: hybrid(5),
         },
         one_time: Some(OneTimePrekey {
             id: 300,
@@ -44,20 +54,19 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             "client.hello",
             ClientMsg::Hello {
                 version: PROTOCOL_VERSION,
-                identity: key(1),
-                sig: sig(2),
+                key: Box::new(public(1)),
+                sig: Box::new(hybrid(2)),
             },
         ),
         (
             "client.publish_bundle",
             ClientMsg::PublishBundle {
-                identity_x: key(2),
-                identity_x_sig: sig(3),
+                key: Box::new(public(2)),
                 signed_prekey: Box::new(SignedPrekey {
                     id: 1,
                     key: key(4),
                     kem: kem(8),
-                    sig: sig(5),
+                    sig: hybrid(5),
                 }),
             },
         ),
@@ -114,18 +123,18 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             "client.web_hello.hashes",
             ClientMsg::WebHello {
                 version: PROTOCOL_VERSION,
-                identity: key(11),
+                key: Box::new(public(11)),
                 binding: WebBinding::CertHashes(vec![key(12), key(13)]),
-                sig: sig(14),
+                sig: Box::new(hybrid(14)),
             },
         ),
         (
             "client.web_hello.host",
             ClientMsg::WebHello {
                 version: PROTOCOL_VERSION,
-                identity: key(11),
+                key: Box::new(public(11)),
                 binding: WebBinding::Host("relay.example.org".into()),
-                sig: sig(14),
+                sig: Box::new(hybrid(14)),
             },
         ),
         (
@@ -207,7 +216,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             "server.welcome",
             ServerMsg::Welcome {
                 one_time_remaining: 99,
-                has_bundle: true,
+                signed_prekey: Some([7; 32]),
                 max_file: 5_000_000_000,
             },
         ),
