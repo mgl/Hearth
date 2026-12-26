@@ -269,3 +269,13 @@ async fn settings_are_saved_when_they_change() {
     }
     assert_eq!((b.e.st.voice, &b.e.st.devices), (voice, &devices));
 }
+
+#[tokio::test]
+async fn the_theme_is_kept() {
+    let mut b = Bench::new("theme");
+    assert_eq!(b.e.snapshot().appearance, Appearance::System);
+    b.changed();
+    b.e.command(Command::SetAppearance(Appearance::Dark));
+    assert!(b.changed());
+    assert_eq!(b.e.snapshot().appearance, Appearance::Dark);
+}

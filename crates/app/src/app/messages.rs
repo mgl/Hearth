@@ -131,6 +131,26 @@ pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
     }
 }
 
+/// The day of the messages below.
+fn day_line(ts: u64, p: Pal) -> Div {
+    let line = || div().flex_1().h_px().bg(p.border);
+    h_flex()
+        .w_full()
+        .max_w(px(COLUMN_W))
+        .mx_auto()
+        .px_5()
+        .pt_4()
+        .pb_1()
+        .gap_3()
+        .child(line())
+        .child(
+            small(fmt_day(ts), p)
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM),
+        )
+        .child(line())
+}
+
 impl HearthApp {
     pub(super) fn update_message(
         &mut self,
@@ -341,9 +361,11 @@ impl HearthApp {
         Some(
             h_flex()
                 .flex_none()
-                .mx_5()
+                .w_full()
+                .max_w(px(COLUMN_W))
+                .mx_auto()
                 .mb_1()
-                .px_3()
+                .px_8()
                 .gap_2()
                 .text_xs()
                 .text_color(p.muted_fg)
@@ -371,18 +393,46 @@ impl HearthApp {
         let Some(m) = self.visible.get(ix).cloned() else {
             return div().into_any_element();
         };
-        if let Some(end) = m.call {
-            return self.render_call_line(&m, end, p, cx).into_any_element();
-        }
         let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
-        let grouped = m.reply.is_none()
+        let new_day = prev.is_none_or(|q| !same_day(q.ts, m.ts));
+        let grouped = !new_day
+            && m.reply.is_none()
             && prev.is_some_and(|q| {
                 q.call.is_none() && q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000
             });
+        let (id, ts) = (m.id, m.ts);
+        let row = match m.call {
+            Some(end) => self.render_call_line(&m, end, p, cx),
+            None => self.render_row(ix, m, grouped, p, cx),
+        };
+        // the row in the column, under its day if it is the first of it
+        let row = div().w_full().max_w(px(COLUMN_W)).mx_auto().child(row);
+        let row = match self.arrived == Some(id) {
+            true => {
+                appear(SharedString::from(format!("arrived-{}", hex(&id))), row).into_any_element()
+            }
+            false => row.into_any_element(),
+        };
+        v_flex()
+            .w_full()
+            .when(new_day, |d| d.child(day_line(ts, p)))
+            .child(row)
+            .into_any_element()
+    }
+
+    /// A message; `grouped` with the one before, it does not name its author.
+    fn render_row(
+        &mut self,
+        ix: usize,
+        m: MessageView,
+        grouped: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let id = m.id;
         let pending = m.status == MessageStatus::Pending;
         let failed = m.status == MessageStatus::Failed;
-        let hover = p.muted.opacity(0.45);
+        let hover = p.muted.opacity(0.6);
         let attachment = m
             .attachment
             .clone()
@@ -427,7 +477,8 @@ impl HearthApp {
             .w_full()
             .items_start()
             .gap_3()
-            .px_5()
+            .px(px(if self.narrow { 12. } else { 20. }))
+            .rounded(p.radius)
             .relative()
             .id(format!("message-{}", hex(&id)))
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
@@ -442,13 +493,13 @@ impl HearthApp {
             .hover(move |s| s.bg(hover));
         let row = if grouped {
             row.py_0p5()
-                .child(div().w(px(32.)).flex_none())
+                .child(div().w(px(40.)).flex_none())
                 .child(div().flex_1().min_w_0().child(body))
         } else {
             let name = self.name_of(&m.from);
             row.pt_3()
                 .pb_0p5()
-                .child(div().pt_0p5().child(self.face(&m.from, 32.)))
+                .child(div().pt_0p5().child(self.face(&m.from, 40.)))
                 .child(
                     v_flex()
                         .flex_1()
@@ -459,14 +510,11 @@ impl HearthApp {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.fg)
                                         .child(name),
                                 )
-                                .child(
-                                    div().text_xs().text_color(p.muted_fg).child(fmt_time(m.ts)),
-                                ),
+                                .child(small(fmt_clock(m.ts), p)),
                         )
                         .children(m.reply.map(|to| self.render_quote(ix, to, p, cx)))
                         .child(body),
@@ -475,8 +523,7 @@ impl HearthApp {
         // only where they show: they would be a third of the work of a frame
         let shown = [self.hovered, self.reacting].contains(&Some(id));
         let actions = shown && !self.is_request(m.conv);
-        row.when(actions, |d| d.child(self.render_actions(m, p, cx)))
-            .into_any_element()
+        row.when(actions, |d| d.child(self.render_actions(m, grouped, p, cx)))
     }
 
     /// A call, among the messages.
@@ -503,13 +550,13 @@ impl HearthApp {
             .gap_3()
             .text_sm()
             .text_color(p.muted_fg)
-            .child(h_flex().w(px(32.)).flex_none().justify_center().child(icon(
+            .child(h_flex().w(px(40.)).flex_none().justify_center().child(icon(
                 I::Phone,
                 14.,
                 color,
             )))
             .child(div().text_color(color).child(what))
-            .child(div().text_xs().child(fmt_time(m.ts)))
+            .child(small(fmt_clock(m.ts), p))
             .child(
                 div()
                     .invisible()
@@ -692,8 +739,10 @@ impl HearthApp {
             }))
     }
 
-    /// What can be done with a message, shown under the pointer.
-    fn render_actions(&self, m: MessageView, p: Pal, cx: &mut Context<Self>) -> Div {
+    /// What can be done with a message, shown under the pointer: beside its
+    /// author if there is room, or else over the end of the message before.
+    fn render_actions(&self, m: MessageView, grouped: bool, p: Pal, cx: &mut Context<Self>) -> Div {
+        let top = if grouped { -14. } else { 4. };
         let (id, outgoing) = (m.id, m.outgoing);
         let button = |name: &str, what: I, tip: &'static str| {
             Button::new(format!("{name}-{}", hex(&id)))
@@ -747,12 +796,13 @@ impl HearthApp {
         }));
         h_flex()
             .absolute()
-            .top_0()
-            .right(px(20.))
-            .rounded(px(6.))
+            .top(px(top))
+            .right(px(16.))
+            .rounded(p.radius)
             .border_1()
             .border_color(p.border)
-            .bg(p.bg)
+            .bg(p.popover)
+            .shadow_sm()
             .child(reactions)
             .child(compose(
                 button("reply", I::Reply, "Reply"),

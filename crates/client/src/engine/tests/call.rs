@@ -150,6 +150,20 @@ async fn who_comes_or_goes_in_a_call_changes_our_media_key() {
 }
 
 #[tokio::test]
+#[cfg(native_audio)]
+async fn who_joins_or_leaves_a_voice_room_is_heard() {
+    let mut b = Bench::new("sound-room");
+    let g = b.join_group(true);
+    b.e.command(Command::JoinVoice(g));
+    let audio = AudioEngine::without_devices(b.e.events.clone(), b.e.internal_tx.clone());
+    b.e.call.as_mut().unwrap().audio = Some(audio);
+    b.in_room(&[*PEER, *OTHER]);
+    assert_eq!(b.e.notes.sound, Some(Sound::Joined));
+    b.in_room(&[*PEER]);
+    assert_eq!(b.e.notes.sound, Some(Sound::Left));
+}
+
+#[tokio::test]
 async fn each_participant_gets_a_proof_of_its_own() {
     let mut b = Bench::new("proofs");
     let g = b.join_group(true);

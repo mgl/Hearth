@@ -12,14 +12,19 @@ gpui_kit_assets::icon_assets!(
     [
         AppWindow,
         ArchiveRestore,
+        ArrowLeft,
         AtSign,
         AudioLines,
         Bell,
         BellOff,
+        EllipsisVertical,
         Eraser,
+        Globe,
+        Check,
         ChevronDown,
         ChevronRight,
         CircleAlert,
+        CircleUser,
         Clock,
         Copy,
         Crown,
@@ -43,6 +48,7 @@ gpui_kit_assets::icon_assets!(
         MicOff,
         Minimize,
         Monitor,
+        MonitorSmartphone,
         Paperclip,
         Pencil,
         Phone,
@@ -64,6 +70,7 @@ gpui_kit_assets::icon_assets!(
         SignalLow,
         SignalMedium,
         Square,
+        SunMoon,
         Trash,
         UserMinus,
         UserPlus,
@@ -234,6 +241,9 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         Cow::Borrowed(include_bytes!("../assets/fonts/HearthEmoji.ttf").as_slice()),
         #[cfg(target_arch = "wasm32")]
         Cow::Borrowed(include_bytes!("../assets/fonts/InterVariable.ttf").as_slice()),
+        // made by scripts/semibold-font.py
+        #[cfg(target_arch = "wasm32")]
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterSemiBold.ttf").as_slice()),
         #[cfg(target_arch = "wasm32")]
         Cow::Borrowed(include_bytes!("../assets/fonts/NotoSans-Regular.ttf").as_slice()),
         #[cfg(target_arch = "wasm32")]

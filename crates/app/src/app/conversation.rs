@@ -2,6 +2,12 @@
 //! composer.
 
 use super::*;
+use gpui::Anchor;
+use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+
+/// Longer lines are hard to read: on a wide window, the messages stay in a
+/// column.
+pub(super) const COLUMN_W: f32 = 960.;
 
 impl HearthApp {
     pub(super) fn remeasure(&mut self, id: MsgId) {
@@ -17,22 +23,6 @@ impl HearthApp {
         }
     }
 
-    fn mute_button(&self, conv: ConvId) -> Button {
-        let muted = self.is_muted(&conv);
-        let (icon, tip) = match muted {
-            false => (I::Bell, "Mute this conversation"),
-            true => (I::BellOff, "Unmute this conversation"),
-        };
-        Button::new("mute-conv")
-            .icon(icon)
-            .ghost()
-            .tooltip(tip)
-            .on_click(self.sends(Command::MuteConv {
-                conv,
-                muted: !muted,
-            }))
-    }
-
     fn is_pinned(&self, conv: &ConvId) -> bool {
         match conv {
             ConvId::Direct(p) => self.contacts.get(p).is_some_and(|c| c.pinned),
@@ -40,20 +30,49 @@ impl HearthApp {
         }
     }
 
-    fn pin_button(&self, conv: ConvId) -> Button {
-        let pinned = self.is_pinned(&conv);
-        let (icon, tip) = match pinned {
-            false => (I::Pin, "Keep this conversation first"),
-            true => (I::PinOff, "Unpin this conversation"),
-        };
-        Button::new("pin-conv")
-            .icon(icon)
-            .ghost()
-            .tooltip(tip)
-            .on_click(self.sends(Command::PinConv {
-                conv,
-                pinned: !pinned,
+    /// What can be done with a conversation: the menu of its row and of its
+    /// header.
+    pub(super) fn conversation_menu(
+        &self,
+        conv: ConvId,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + use<> {
+        let (view, client) = (cx.entity(), self.client.clone());
+        let (muted, pinned) = (self.is_muted(&conv), self.is_pinned(&conv));
+        move |menu, _, _| {
+            let item = |icon, label: &'static str| PopupMenuItem::new(label).icon(Icon::new(icon));
+            let sends = |item: PopupMenuItem, command: Command| {
+                let client = client.clone();
+                item.on_click(move |_, _, _| client.send(command.clone()))
+            };
+            let pin = match pinned {
+                false => item(I::Pin, "Pin to the top"),
+                true => item(I::PinOff, "Unpin"),
+            };
+            let mute = match muted {
+                false => item(I::BellOff, "Mute"),
+                true => item(I::Bell, "Unmute"),
+            };
+            let (view, details) = (view.clone(), item(I::Info, "Details"));
+            menu.item(sends(
+                pin,
+                Command::PinConv {
+                    conv,
+                    pinned: !pinned,
+                },
+            ))
+            .item(sends(
+                mute,
+                Command::MuteConv {
+                    conv,
+                    muted: !muted,
+                },
+            ))
+            .separator()
+            .item(details.on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| this.open_info(conv, window, cx))
             }))
+        }
     }
 
     pub(super) fn lifetime_of(&self, conv: &ConvId) -> Option<u32> {
@@ -83,7 +102,21 @@ impl HearthApp {
         self.list.scroll_to_end();
     }
 
+    /// Go to a conversation.
     pub(super) fn select(
+        &mut self,
+        conv: Option<ConvId>,
+        channel: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_settings(window, cx);
+        self.listing = false;
+        self.show(conv, channel, window, cx);
+    }
+
+    /// Have `conv` be the open conversation, on screen or not.
+    pub(super) fn show(
         &mut self,
         conv: Option<ConvId>,
         channel: Option<String>,
@@ -94,6 +127,7 @@ impl HearthApp {
         self.current = conv;
         self.channel = channel;
         self.marked = None;
+        self.arrived = None;
         if let Some(ConvId::Group(g)) = conv {
             self.collapsed.remove(&g);
         }
@@ -106,14 +140,14 @@ impl HearthApp {
             (Some(ConvId::Group(_)), Some(ch)) => format!("Message #{ch}"),
             _ => "Select a conversation".into(),
         };
-        let writable = conv.is_some_and(|c| !self.is_request(c));
+        let writable = conv.is_some_and(|c| !self.is_request(c)) && self.reads();
         self.composer.update(cx, |s, cx| {
             s.set_placeholder(placeholder, window, cx);
             if writable {
                 s.focus(window, cx);
             }
         });
-        if !writable {
+        if !writable && self.settings.is_none() {
             window.focus(&self.focus, cx);
         }
         if conv.is_some() {
@@ -146,18 +180,11 @@ impl HearthApp {
                 )
             }
         };
-        let answer = |b: Button, c: Command| b.small().on_click(self.sends(c));
-        h_flex()
-            .flex_1()
+        let answer = |b: Button, c: Command| b.on_click(self.sends(c));
+        let text = div().min_w_0().text_sm().text_color(p.fg).child(text);
+        let answers = h_flex()
+            .justify_end()
             .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(p.fg)
-                    .child(text),
-            )
             .child(answer(
                 Button::new("block").label("Block").ghost(),
                 Command::Block(from),
@@ -169,7 +196,22 @@ impl HearthApp {
             .child(answer(
                 Button::new("accept").label("Accept").primary(),
                 Command::Accept(conv),
-            ))
+            ));
+        if self.narrow {
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(text)
+                .child(answers)
+        } else {
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(text.flex_1())
+                .child(answers.flex_none())
+        }
     }
 
     pub(super) fn render_conversation(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
@@ -180,6 +222,7 @@ impl HearthApp {
         let drop_bg = p.primary.opacity(0.06);
         v_flex()
             .id("conversation")
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -197,7 +240,7 @@ impl HearthApp {
                 h_flex()
                     .h(px(56.))
                     .flex_none()
-                    .px_5()
+                    .px(px(if self.narrow { 12. } else { 20. }))
                     .border_b_1()
                     .border_color(p.border)
                     .child(self.render_header(conv, p, cx).flex_1()),
@@ -217,15 +260,20 @@ impl HearthApp {
                         .child("Offline: your messages will be sent when you reconnect."),
                 )
             })
-            .child(
-                list(
-                    self.list.clone(),
-                    cx.processor(|this, ix: usize, _w, cx| this.render_message(ix, cx)),
-                )
-                .flex_1()
-                .w_full()
-                .pb_3(),
-            )
+            .when(self.visible.is_empty() && !self.is_request(conv), |d| {
+                d.child(self.render_empty(conv, p))
+            })
+            .child(appear(
+                SharedString::from(format!("messages-{conv:?}-{:?}", self.channel)),
+                div().flex_1().min_h_0().w_full().child(
+                    list(
+                        self.list.clone(),
+                        cx.processor(|this, ix: usize, _w, cx| this.render_message(ix, cx)),
+                    )
+                    .size_full()
+                    .pb_3(),
+                ),
+            ))
             .map(|d| self.mention_keys(d, cx))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.composing.is_some() {
@@ -244,12 +292,47 @@ impl HearthApp {
             .into_any_element()
     }
 
+    /// In place of the messages, until there is one.
+    fn render_empty(&self, conv: ConvId, p: Pal) -> Div {
+        let (face, text) = match conv {
+            ConvId::Direct(peer) => (
+                self.face(&peer, 72.).into_any_element(),
+                format!(
+                    "This is the start of your conversation with {}.",
+                    self.name_of(&peer)
+                ),
+            ),
+            ConvId::Group(_) => (
+                icon(I::Hash, 40., p.muted_fg).into_any_element(),
+                format!(
+                    "This is the start of #{}.",
+                    self.channel.clone().unwrap_or_default()
+                ),
+            ),
+        };
+        v_flex()
+            .absolute()
+            .inset_0()
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .px_6()
+            .child(face)
+            .child(
+                div()
+                    .text_center()
+                    .text_sm()
+                    .text_color(p.muted_fg)
+                    .child(text),
+            )
+    }
+
     /// The bar above the messages: who or where, and what can be done there.
     fn render_header(&self, conv: ConvId, p: Pal, cx: &mut Context<Self>) -> Div {
         let request = self.is_request(conv);
         let (face, title, about) = match conv {
             ConvId::Direct(peer) => (
-                self.face(&peer, 28.).into_any_element(),
+                self.face(&peer, 34.).into_any_element(),
                 self.name_of(&peer),
                 match request {
                     true => "Contact request".to_string(),
@@ -266,7 +349,9 @@ impl HearthApp {
             ),
         };
         h_flex()
+            .min_w_0()
             .gap_3()
+            .when(self.narrow, |d| d.child(self.list_button(cx)))
             .child(face)
             .child(
                 v_flex()
@@ -284,14 +369,36 @@ impl HearthApp {
                             .text_xs()
                             .text_color(p.muted_fg)
                             .child(icon(I::Lock, 11., p.muted_fg))
-                            .child(about),
+                            .child(div().min_w_0().truncate().child(about)),
                     ),
             )
             .children(self.call_button(conv, request))
-            .when(!request, |d| {
-                d.child(self.pin_button(conv)).child(self.mute_button(conv))
-            })
             .child(self.info_button(conv, cx))
+            .when(!request, |d| {
+                d.child(
+                    Button::new("conversation-menu")
+                        .icon(I::EllipsisVertical)
+                        .ghost()
+                        .tooltip("More")
+                        .dropdown_menu_with_anchor(
+                            Anchor::TopRight,
+                            self.conversation_menu(conv, cx),
+                        ),
+                )
+            })
+    }
+
+    /// Back to the conversations, in a narrow window.
+    pub(super) fn list_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("conversations")
+            .icon(I::ArrowLeft)
+            .ghost()
+            .tooltip("Conversations")
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.listing = true;
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }))
     }
 
     /// Call them, or join the voice channel of the group.
@@ -309,12 +416,12 @@ impl HearthApp {
             ConvId::Group(g) => {
                 let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
                 (!in_voice && !request).then(|| {
-                    Button::new("join-voice")
-                        .icon(I::Headphones)
-                        .label("Join voice")
-                        .ghost()
-                        .small()
-                        .disabled(busy)
+                    let join = Button::new("join-voice").icon(I::Headphones);
+                    let join = match self.narrow {
+                        true => join.ghost().tooltip("Join voice"),
+                        false => join.label("Join voice").outline(),
+                    };
+                    join.disabled(busy)
                         .on_click(self.sends(Command::JoinVoice(g)))
                 })
             }
@@ -354,12 +461,11 @@ impl HearthApp {
             .pl_3()
             .pr_2()
             .py_1()
-            .min_h(px(48.))
+            .min_h(px(52.))
             .rounded(px(12.))
             .border_1()
             .border_color(p.border)
-            .bg(p.bg)
-            .shadow_sm();
+            .bg(p.card);
         let row = if self.is_request(conv) {
             row.child(self.render_request(conv, p))
         } else if let Some(r) = self.recording.filter(|r| r.conv == conv) {
@@ -370,7 +476,6 @@ impl HearthApp {
                 Button::new("attach")
                     .icon(I::Paperclip)
                     .ghost()
-                    .small()
                     .tooltip("Send files")
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, window, cx| this.attach(window, cx)),
@@ -389,13 +494,20 @@ impl HearthApp {
                 Button::new("send")
                     .icon(I::SendHorizontal)
                     .primary()
-                    .small()
                     .tooltip("Send (Enter) · new line: Shift+Enter")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.send_composer(window, cx)
                     })),
             )
         };
-        div().flex_none().px_5().pb_5().child(row)
+        let pad = px(if self.narrow { 12. } else { 20. });
+        div()
+            .flex_none()
+            .w_full()
+            .max_w(px(COLUMN_W))
+            .mx_auto()
+            .px(pad)
+            .pb(pad)
+            .child(row)
     }
 }

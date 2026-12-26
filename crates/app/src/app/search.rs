@@ -103,8 +103,12 @@ impl HearthApp {
         let messages = self.open_messages();
         let before = std::mem::replace(&mut self.visible, messages);
         // what is on screen stays there
-        self.list
-            .splice(0..0, self.visible.len().saturating_sub(before.len()));
+        let older = self.visible.len().saturating_sub(before.len());
+        self.list.splice(0..0, older);
+        // what was first may follow messages of its day, or its author
+        if older > 0 && !before.is_empty() {
+            self.list.remeasure_items(older..older + 1);
+        }
         if let Some(id) = self.marked
             && !before.iter().any(|m| m.id == id)
         {
@@ -119,8 +123,7 @@ impl HearthApp {
             .child(
                 Input::new(&self.search)
                     .prefix(icon(I::Search, 14., cx.theme().muted_foreground))
-                    .cleanable(true)
-                    .small(),
+                    .cleanable(true),
             )
     }
 

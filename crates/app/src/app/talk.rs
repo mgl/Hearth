@@ -158,9 +158,11 @@ impl HearthApp {
                     this.choosing_key = None;
                 } else if holds(&k) {
                     this.choosing_key = None;
-                    if let Some(Modal::Settings(d)) = &mut this.modal {
-                        d.talk.key = k.unparse(HERE);
-                    }
+                    let key = k.unparse(HERE);
+                    this.client.send(Command::SetPushToTalk(PushToTalk {
+                        key,
+                        ..this.push_to_talk.clone()
+                    }));
                 }
                 cx.notify();
             });
@@ -169,18 +171,23 @@ impl HearthApp {
     }
 
     /// The setting, and its key once it is on.
-    pub(super) fn talk_setting(&self, talk: &PushToTalk, p: Pal, cx: &mut Context<Self>) -> Div {
+    pub(super) fn talk_setting(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        let talk = &self.push_to_talk;
         let choosing = self.choosing_key.is_some();
         v_flex()
             .gap_2()
-            .child(self.setting(
+            .child(self.option(
                 "push-to-talk",
                 (
                     "Push to talk",
                     "In a call, your microphone is heard only while you hold a key.",
                 ),
                 talk.on,
-                |d, on| d.talk.on = on,
+                |this, on| {
+                    this.push_to_talk.on = on;
+                    let talk = this.push_to_talk.clone();
+                    this.client.send(Command::SetPushToTalk(talk));
+                },
                 p,
                 cx,
             ))
@@ -195,7 +202,6 @@ impl HearthApp {
                                     false => key_name(&talk.key),
                                 })
                                 .outline()
-                                .small()
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.choose_talk_key(window, cx)
                                 })),

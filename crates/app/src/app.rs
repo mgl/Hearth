@@ -6,8 +6,8 @@
 use crate::hotkey::Hotkey;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
-    FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, SharedString, Stateful,
-    Subscription, Task, Window, actions, div, list, prelude::*, px,
+    FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels, SharedString,
+    Stateful, Subscription, Task, Window, actions, div, list, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt,
@@ -19,7 +19,7 @@ use gpui_component::{
     popover::Popover,
     slider::SliderState,
     tooltip::Tooltip,
-    v_flex,
+    v_flex, window_paddings,
 };
 use gpui_kit_assets::IconName as I;
 use hearth_client::*;
@@ -36,22 +36,26 @@ mod files;
 mod invites;
 mod mention;
 mod messages;
+mod moving;
 mod names;
 mod panes;
 mod parts;
 mod search;
+mod settings;
 mod sidebar;
 mod stage;
 mod talk;
 mod voice_notes;
 use alerts::About;
 use calls::SPEAKING;
-use dialogs::{Modal, fmt_lifetime};
+use conversation::COLUMN_W;
+use dialogs::{Modal, RELAY_EXAMPLE, RELAY_HELP, fmt_lifetime};
 use faces::Faces;
 use files::{FileSlot, PREVIEW_H};
 use messages::{Composing, Pasted};
 use panes::Panes;
 use parts::*;
+use settings::Settings;
 use sidebar::SIDEBAR_W;
 use talk::{Held, Talking, key_name};
 
@@ -66,12 +70,32 @@ actions!(
         Search,
         ToggleMute,
         ToggleDeafen,
-        ToggleCamera
+        ToggleCamera,
+        Back
     ]
 );
 
 /// Longest message the composer accepts (the protocol caps payloads anyway).
 const MAX_MESSAGE_CHARS: usize = 8000;
+
+/// Narrower than that, the window shows the conversations or the open one.
+const NARROW: f32 = 720.;
+
+/// Width of what shows, without the shadow around the window on Linux.
+fn width(window: &Window) -> Pixels {
+    let around = window_paddings(window);
+    window.viewport_size().width - around.left - around.right
+}
+
+fn is_narrow(window: &Window) -> bool {
+    width(window) < px(NARROW)
+}
+
+/// Notices keep a margin on both sides of the narrowest windows.
+fn fit_notices(window: &Window, cx: &mut App) {
+    let width = (width(window) - px(32.)).min(px(382.));
+    gpui_component::Theme::global_mut(cx).notification.width = width;
+}
 
 pub fn bind_keys(cx: &mut App) {
     // Cmd on macOS, Ctrl elsewhere.
@@ -94,6 +118,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k!("shift-m"), ToggleMute, Some("HearthApp")),
         KeyBinding::new(k!("shift-d"), ToggleDeafen, Some("HearthApp")),
         KeyBinding::new(k!("shift-e"), ToggleCamera, Some("HearthApp")),
+        KeyBinding::new("escape", Back, Some("HearthSettings")),
     ]);
 }
 
@@ -167,6 +192,16 @@ pub struct HearthApp {
     /// are refused.
     mention: Option<usize>,
     modal: Option<Modal>,
+    settings: Option<Settings>,
+    /// The window has room for the conversations or for the open one, not for
+    /// both ([`NARROW`]).
+    narrow: bool,
+    /// The title bar shows the app's name.
+    titled: bool,
+    /// Which of the two shows then.
+    listing: bool,
+    /// The message that just came, to fade it in.
+    arrived: Option<MsgId>,
     call: Option<CallView>,
     stage: stage::Stage,
     /// Link quality of the call in progress, once it has been measured.
@@ -246,10 +281,22 @@ impl HearthApp {
         .detach();
         let active = cx.observe_window_activation(window, |this, window, cx| {
             this.mark_read(window, cx);
+            // the pictures that move start again
+            this.panes.draw_main(cx);
             if !window.is_window_active() {
                 this.talk(Held::Here, false); // its release would go unseen
             }
         });
+        let resized = cx.observe_window_bounds(window, |this, window, cx| {
+            fit_notices(window, cx);
+            let narrow = is_narrow(window);
+            if std::mem::replace(&mut this.narrow, narrow) != narrow {
+                this.settings_resized();
+                this.mark_read(window, cx);
+                cx.notify();
+            }
+        });
+        fit_notices(window, cx);
         let panes = Panes::new(&search, &composer, cx);
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
         list.set_follow_mode(FollowMode::Tail);
@@ -303,6 +350,11 @@ impl HearthApp {
             picking: false,
             mention: None,
             modal: None,
+            settings: None,
+            narrow: is_narrow(window),
+            titled: crate::frame::has_title_bar(window),
+            listing: false,
+            arrived: None,
             call: None,
             stage: stage::Stage::default(),
             recording: None,
@@ -313,7 +365,7 @@ impl HearthApp {
             files: HashMap::new(),
             save_when_ready: HashSet::new(),
             focus,
-            _subs: vec![sub, searching, active],
+            _subs: vec![sub, searching, active, resized],
         }
     }
 
@@ -337,6 +389,18 @@ impl HearthApp {
         move |_, _, _| client.send(command.clone())
     }
 
+    /// Whether the conversations show in the place of the open one, in a
+    /// narrow window.
+    fn lists(&self) -> bool {
+        let some = !self.contacts.is_empty() || !self.groups.is_empty();
+        self.listing || (self.current.is_none() && some)
+    }
+
+    /// Whether the open conversation is on screen.
+    fn reads(&self) -> bool {
+        self.settings.is_none() && !(self.narrow && self.lists())
+    }
+
     /// Beside the sidebar: the videos of the call and the conversation.
     fn render_main(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let whole = self.stage_is_whole();
@@ -351,10 +415,29 @@ impl HearthApp {
 }
 
 impl Render for HearthApp {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
+        let titled = crate::frame::has_title_bar(window);
+        if std::mem::replace(&mut self.titled, titled) != titled {
+            self.panes.draw_sidebar(cx);
+        }
         let incoming = self.render_incoming(p, cx).map(|e| e.into_any_element());
-        messages::with_emojis(self.panes.render())
+        let settings = self.settings.as_ref();
+        let settings = settings.map(|s| self.render_settings(s, p, cx));
+        // the sidebar has the controls of the call
+        let no_sidebar = settings.is_some() || (self.narrow && !self.lists());
+        let call = self.call.as_ref().filter(|_| no_sidebar);
+        let call = call.map(|c| self.render_call_bar(c, p, cx));
+        let body = match settings {
+            Some(settings) => appear("settings", settings).into_any_element(),
+            None => self
+                .panes
+                .render(self.narrow.then(|| self.lists()))
+                .into_any_element(),
+        };
+        messages::with_emojis(v_flex().size_full())
+            .children(call)
+            .child(div().flex_1().min_h_0().w_full().child(body))
             .key_context("HearthApp")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, e, _, cx| this.talk_key_down(e, cx)))
@@ -369,11 +452,14 @@ impl Render for HearthApp {
                 cx.listener(|this, _: &NewGroup, window, cx| this.open_new_group(window, cx)),
             )
             .on_action(cx.listener(|this, _: &ConversationInfo, window, cx| {
-                if let Some(conv) = this.current {
+                if let Some(conv) = this.current.filter(|_| this.reads()) {
                     this.open_info(conv, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Search, window, cx| {
+                this.close_settings(window, cx);
+                this.listing = true;
+                cx.notify();
                 this.search.update(cx, |s, cx| s.focus(window, cx))
             }))
             .on_action(cx.listener(|this, _: &ToggleMute, _, _| {

@@ -48,8 +48,8 @@ Native tests start real relays and real clients on local sockets:
 
 `scripts/web-e2e.sh` drives the browser build in Chromium against a relay and a
 native peer: messages, files, voice messages, a call with video, device
-changes, a passphrase, a backup, and a network without UDP. Screenshots and
-logs go to `target/web-e2e/`.
+changes, a passphrase, a backup, a narrow window, and a network without UDP.
+Screenshots and logs go to `target/web-e2e/`.
 
 ```bash
 pnpm install

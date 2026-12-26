@@ -34,8 +34,8 @@ key in your profile folder. If you lose it, only a
 | Browser | the site's storage (IndexedDB) |
 
 **Passphrase**: without one, anyone who can read the folder can open your
-profile. Set it in **Settings → Set a passphrase…**: Hearth then asks for it at
-each start. Nobody can recover a forgotten passphrase. On the desktop,
+profile. Set it in **Settings › Privacy and security**: Hearth then asks for it
+at each start. Nobody can recover a forgotten passphrase. On the desktop,
 `HEARTH_PASSPHRASE` gives it without the prompt.
 
 ## Invite a friend
@@ -85,9 +85,9 @@ wait at once: those of new strangers are dropped until you answer some.
 list of a group's members. You receive nothing from them any more: no
 messages, calls or invitations, and in the groups you share, neither what
 they write nor their voice. They are not told, and still receive what you
-write in those groups. **Settings → Blocked…** lists them and unblocks them;
-adding them as a contact does too. Your app does the blocking: the relay
-cannot tell who writes to you, and knows nothing of your list.
+write in those groups. **Settings › Privacy and security** lists them and
+unblocks them; adding them as a contact does too. Your app does the blocking:
+the relay cannot tell who writes to you, and knows nothing of your list.
 
 To remove a contact, open the conversation's details (<kbd>Ctrl</kbd>+<kbd>I</kbd>)
 and choose **Remove contact**.
@@ -118,7 +118,8 @@ Someone you name is told of it even if they muted the group.
 
 ### Pin or clear a conversation
 
-The pin at the top right of a conversation keeps it before the others.
+**Pin to the top**, in the **⋮** menu of a conversation or with a right click on
+its name, keeps it before the others.
 
 To clear one, open its details and click the eraser: its messages and their
 files go from your device, and only from it.
@@ -145,11 +146,15 @@ calls as system notifications. Click one to open the conversation, or
 buttons). Messages that come close together make one notification, and they
 get rarer until you read them. The window's title counts what is unread.
 
-- **Mute a conversation**: the bell at its top right. Its messages are still
-  counted next to its name, and its calls still ring.
+- **Mute a conversation**: in its **⋮** menu, or with a right click on its
+  name. Its messages are still counted next to it, and its calls still ring.
 - **Do not disturb**: the bell at the bottom of the sidebar. No
   notifications, and calls do not ring; they still show in the window.
-- **Hide what messages say**: turn off **Settings → Show messages**.
+- **Hide what messages say**: turn off **Settings › Notifications › Show
+  messages**.
+- **Sounds**: a message you are not reading makes a short one, and so do
+  calling, hanging up, and someone who joins or leaves a call. Each kind has
+  its switch in **Settings › Notifications**.
 
 In the browser, Hearth asks for the permission to show notifications when you
 send your first message, and shows them while its tab is open.
@@ -287,7 +292,7 @@ in person, or over a call where you recognize each other's voice.
 One person can use up to eight devices. All of them get your messages and
 calls, and show what you send, read or change on the others.
 
-1. On the device you already use, open the settings, **Devices…**, then **Add a
+1. On the device you already use, open **Settings › Devices**, then **Add a
    device**. It shows a code, which serves once and for ten minutes.
 2. On the new device, start Hearth. If it asks for a relay, give the same one.
    Before you add anyone, choose **Link to my other device** and type the code.
@@ -307,14 +312,14 @@ on each device. Set a passphrase on those that others could open.
 
 ## Back up and move your profile
 
-In the settings, **Back up…** makes a file with your identity, contacts,
-groups and messages, sealed with a passphrase you choose. Files you received
+**Settings › Privacy and security › Backup** makes a file with your identity,
+contacts, groups and messages, sealed with a passphrase you choose. Files you received
 are not in it. Take a long passphrase: whoever has the file and guesses it
 becomes you. Keep a recent backup: messages since the last one are lost with
 the device.
 
-On another device, start Hearth and choose **Restore a backup…** in the
-settings it opens with, before you add anyone. The profile then opens with the
+On another device, start Hearth and choose **Restore a backup** on the
+welcome screen, before you add anyone. The profile then opens with the
 passphrase of the backup, which you can change or remove in the settings.
 Your contacts have nothing to do.
 
@@ -326,19 +331,31 @@ To use it for something else, delete its profile folder.
 
 <kbd>Ctrl</kbd>+<kbd>,</kbd> opens the settings:
 
-| Setting | |
+| Part | |
 |---|---|
-| **Picture** | what your contacts and the members of your groups see next to your name. It is cropped to a square and made small on your device. |
-| **Display name** | the name they see |
-| **Microphone**, **Speakers** | the devices for calls, or the system's default. Hearth switches back on its own when a device you chose is unplugged and plugged in again. |
-| **Echo cancellation** | removes your speakers' sound from the microphone. Not needed with a headset. |
-| **Noise suppression** | neural denoising: keyboard, fans, street. Turn it off to share music. |
-| **Automatic gain** | keeps your voice at a steady level, near or far from the microphone. |
-| **Push to talk** | your microphone is heard only while you hold a key. |
-| **Camera** | the camera for calls, or the first one there is. |
-| **Show messages** | notifications show what messages say, not only who wrote. |
+| **Profile** | your name, your picture (cropped to a square and made small on your device) and your ID |
+| **Devices** | the devices that share your identity |
+| **Privacy and security** | passphrase, backup, blocked people |
+| **Appearance** | light, dark, or the theme of the system |
+| **Voice and video** | microphone, speakers, camera, voice processing, push to talk |
+| **Notifications** | do not disturb, what notifications show, sounds |
+| **Connection** | the relay you use |
 
-Changes to the voice settings apply to the call in progress too.
+What you change applies at once, to the call in progress too.
+
+**Microphone** and **Speakers** are the devices for calls, or the system's
+default. Hearth switches back on its own when a device you chose is unplugged
+and plugged in again. Three switches process your voice:
+
+- **Echo cancellation** removes your speakers' sound from the microphone. Not
+  needed with a headset.
+- **Noise suppression** removes keyboard, fans and street. Turn it off to share
+  music.
+- **Automatic gain** keeps your voice at a steady level, near or far from the
+  microphone.
+
+In a narrow window, Hearth shows either the list of conversations or the open
+one; the arrow at the top left goes back to the list.
 
 ## Keyboard shortcuts
 
@@ -346,7 +363,7 @@ Changes to the voice settings apply to the call in progress too.
 |---|---|
 | <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> | send / new line |
 | <kbd>↑</kbd> in an empty composer | edit your last message |
-| <kbd>Esc</kbd> | stop replying, editing or searching |
+| <kbd>Esc</kbd> | stop replying, editing or searching; go back in the settings |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | search |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | mute or unmute your microphone, in a call |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | stop hearing the call, or hear it again |
