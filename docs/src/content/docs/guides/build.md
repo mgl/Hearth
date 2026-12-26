@@ -74,7 +74,7 @@ The site lives in `docs/` and is built with
 ```bash
 cd docs
 pnpm install
-pnpm dev      # http://localhost:4321/hearth/
+pnpm dev      # http://localhost:4321/Hearth/
 pnpm build    # static site in docs/dist/
 ```
 

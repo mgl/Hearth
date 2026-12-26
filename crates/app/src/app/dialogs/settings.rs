@@ -244,6 +244,10 @@ impl HearthApp {
         if d.updates != self.updates {
             self.updates = d.updates;
             self.client.send(Command::SetUpdates(d.updates));
+            #[cfg(not(target_arch = "wasm32"))]
+            if !d.updates {
+                hearth_client::update::forget();
+            }
         }
         if d.graphics_card != self.graphics_card {
             self.graphics_card = d.graphics_card;
@@ -359,9 +363,9 @@ impl HearthApp {
                         v.child(separator(p)).child(self.setting(
                             "updates",
                             (
-                                "Look for updates",
-                                "Asks GitHub once a day for the latest version, which shows it \
-                                 your IP address.",
+                                "Keep Hearth up to date",
+                                "Downloads new versions, and installs them when Hearth starts. \
+                                 Asks GitHub once a day, which shows it your IP address.",
                             ),
                             d.updates,
                             |d, on| d.updates = on,
