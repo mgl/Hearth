@@ -231,7 +231,8 @@ During a call, the call bar at the bottom left shows:
 - a **signal icon**, good, fair or poor: hover it for the round-trip time,
   the loss, and the bitrate in use;
 - **who is there**: click someone to change how loud you hear them, from
-  nothing to twice as loud. Hearth remembers it;
+  nothing to twice as loud. Hearth remembers it. Someone shown faded is still
+  connecting: they may hear you already;
 - **Mute** (your microphone) and **Deafen** (your speakers too);
 - **camera** and **screen** buttons, to show them;
 - **Hang up**.

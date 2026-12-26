@@ -388,6 +388,7 @@ impl Engine {
                     self.ring();
                     self.alert_more();
                     self.talk_ends();
+                    self.forget_old_keys();
                     self.flush();
                 }
                 _ = maint.tick() => self.maintenance(now_millis()),
