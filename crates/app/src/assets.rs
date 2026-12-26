@@ -1,8 +1,7 @@
 //! Embedded assets: the component library's default icon bundle plus only the
 //! Lucide icons this app uses (no runtime file access, minimal binary growth).
 //! The browser build embeds the same icons (the library's web default would
-//! fetch them from a CDN) and the UI fonts, since a page has no system fonts
-//! GPUI can read.
+//! fetch them from a CDN). A page and Linux also get the UI fonts.
 
 use gpui::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
@@ -232,21 +231,46 @@ impl AssetSource for Assets {
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 pub const EMOJI_FONT: &str = "Hearth Emoji";
 
-/// Fonts the system may lack (SIL Open Font License, see assets/fonts); for
-/// a page, that is all of them.
+/// Fonts the system may lack (SIL Open Font License, see assets/fonts). A page
+/// has none, and a small Linux may have none of those GPUI falls back to: it
+/// then panics. Noto Sans is one of them.
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
         // made by scripts/emoji-font.py
         Cow::Borrowed(include_bytes!("../assets/fonts/HearthEmoji.ttf").as_slice()),
-        #[cfg(target_arch = "wasm32")]
         Cow::Borrowed(include_bytes!("../assets/fonts/InterVariable.ttf").as_slice()),
         // made by scripts/semibold-font.py
-        #[cfg(target_arch = "wasm32")]
         Cow::Borrowed(include_bytes!("../assets/fonts/InterSemiBold.ttf").as_slice()),
-        #[cfg(target_arch = "wasm32")]
         Cow::Borrowed(include_bytes!("../assets/fonts/NotoSans-Regular.ttf").as_slice()),
-        #[cfg(target_arch = "wasm32")]
         Cow::Borrowed(include_bytes!("../assets/fonts/FiraMono-Medium.ttf").as_slice()),
     ]
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// Whether one of the embedded fonts bears this name.
+    fn embedded(family: &str) -> bool {
+        // names are in UTF-16, big end first
+        let name: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        fonts()
+            .iter()
+            .any(|font| font.windows(name.len()).any(|part| part == name))
+    }
+
+    #[test]
+    fn no_font_of_the_system_is_needed() {
+        for family in [
+            EMOJI_FONT,
+            crate::theme::SANS,
+            crate::theme::MONO,
+            // GPUI's own fallback
+            "Noto Sans",
+        ] {
+            assert!(embedded(family), "{family}");
+        }
+        assert!(!embedded("Hearth Sans"));
+    }
 }
