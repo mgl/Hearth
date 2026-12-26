@@ -6,8 +6,8 @@ pass, and how releases are made.
 ## Setup
 
 - **Rust and libraries**: see
-  [Requirements](https://mgl.github.io/hearth/guides/build/#requirements), and
-  [Browser client](https://mgl.github.io/hearth/guides/build/#browser-client)
+  [Requirements](https://mgl.github.io/Hearth/guides/build/#requirements), and
+  [Browser client](https://mgl.github.io/Hearth/guides/build/#browser-client)
   for the browser build.
 - **Browser tests**: Node.js 26 and pnpm. Run `pnpm install`, then
   `pnpm exec playwright install --with-deps chromium`.
@@ -56,18 +56,18 @@ Also run what matches your change:
   explain the diff in the pull request. A change to the wire format needs a
   new `PROTOCOL_VERSION`.
 - **Voice, DSP or networking**: run the benchmarks and `perf-report`. See
-  [Testing](https://mgl.github.io/hearth/reference/testing/#performance).
+  [Testing](https://mgl.github.io/Hearth/reference/testing/#performance).
 - **New logic**: run `cargo mutants --in-diff <(git diff main)`. No mutant of
   the new code should survive.
 - **Anything that reads bytes from the network or from a peer**: run
   `scripts/fuzz.sh`, and add a target for a new parser.
 - **Browser**: run `scripts/build-web.sh --dev && scripts/web-e2e.sh`.
 - **Documentation**: run `pnpm install && pnpm build` in `docs/` (see
-  [This documentation](https://mgl.github.io/hearth/guides/build/#this-documentation)).
+  [This documentation](https://mgl.github.io/Hearth/guides/build/#this-documentation)).
 - **Deployment**: run `helm lint deploy/helm/hearth` and
   `scripts/image-smoke.sh`.
 
-[Testing](https://mgl.github.io/hearth/reference/testing/) describes every suite.
+[Testing](https://mgl.github.io/Hearth/reference/testing/) describes every suite.
 
 ## Guidelines
 
