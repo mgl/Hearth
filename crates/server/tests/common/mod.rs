@@ -135,8 +135,8 @@ impl Peer {
         let hello = if sign_in {
             ClientMsg::Hello {
                 version: PROTOCOL_VERSION,
-                identity: id.public,
-                sig: id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat()),
+                key: Box::new(id.key().clone()),
+                sig: Box::new(id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat())),
             }
         } else {
             ClientMsg::Anonymous {

@@ -51,7 +51,8 @@ pub enum NetEvent {
     },
     Connected {
         one_time_remaining: u32,
-        has_bundle: bool,
+        /// The X25519 key of the signed prekey that the relay has for us.
+        signed_prekey: Option<[u8; 32]>,
         tcp: bool,
     },
     Offline {
@@ -302,7 +303,7 @@ pub(crate) struct Connected<S: Link> {
     pub send: S::Send,
     pub recv: S::Recv,
     pub one_time_remaining: u32,
-    pub has_bundle: bool,
+    pub signed_prekey: Option<[u8; 32]>,
 }
 
 /// How long a connection attempt may take: [`CONNECT_TIMEOUT`], doubled
@@ -415,7 +416,7 @@ async fn drive<S: Link>(
         mut send,
         mut recv,
         one_time_remaining,
-        has_bundle,
+        signed_prekey,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
     let target = net.target.lock().clone();
@@ -450,7 +451,7 @@ async fn drive<S: Link>(
     let _ = events.send(NetEvent::Pins);
     let _ = events.send(NetEvent::Connected {
         one_time_remaining,
-        has_bundle,
+        signed_prekey,
         tcp: session.over_tcp(),
     });
 
@@ -751,7 +752,7 @@ mod tests {
                     send,
                     recv,
                     one_time_remaining: 0,
-                    has_bundle: false,
+                    signed_prekey: None,
                 };
                 let sink: DatagramSink = Arc::new(|_| {});
                 drive(&net, &cfg, c, &tx, &sink).await

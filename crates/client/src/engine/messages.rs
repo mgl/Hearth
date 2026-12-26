@@ -473,8 +473,8 @@ mod tests {
         let say = |b: &mut Bench, from: IdentityKey, c: GroupContent| {
             let mut key = OwnSenderKey::generate();
             b.knows(from);
-            b.e.sender_key(from, &key.distribution(g));
-            let m = key.encrypt(g, from, &encode(&c).unwrap());
+            b.e.sender_key(from, &key.distribution(g, &b.e.me()));
+            let m = key.encrypt(g, from, &[b.e.me()], &encode(&c).unwrap());
             b.e.group_message(m, 0);
         };
         let (channel, message) = ("general".into(), text(1, "hello"));

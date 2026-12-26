@@ -20,7 +20,8 @@ The first release. Hearth has:
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender
-  keys and sealed envelopes. The relay is not told who sends a message, who
+  keys and sealed envelopes. Encryption and signatures also hold against quantum
+  computers. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers. A light and

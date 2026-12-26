@@ -19,8 +19,9 @@ only knows a key.
 ## End-to-end encryption
 
 Messages, files, group names and calls are encrypted on your device, and opened
-on those of the people you talk to. Conversations use PQXDH, which also protects
-them against future quantum computers, and the Double Ratchet. The
+on those of the people you talk to. Conversations use the protocols of Signal,
+PQXDH and the Double Ratchet, and signatures that also hold against future
+quantum computers. The
 [security model](../reference/security/) has the details.
 
 ## Your own server

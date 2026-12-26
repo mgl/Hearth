@@ -36,14 +36,16 @@ stands for at its top.
 
 | Model | Code | Proved | Time |
 |---|---|---|---|
-| [pqxdh](proverif/pqxdh.pv) | `x3dh.rs`, `ratchet.rs`, `session.rs` | First message and answer stay secret, also once both identity keys leak (forward secrecy), and once a quantum computer breaks every X25519 key ever used ("record now, decrypt later") or, instead, ML-KEM; each side takes a message as the other's only if the other sent it to them | 3 to 7 min |
+| [signature](proverif/signature.pv) | `identity.rs` | The hybrid signature: Bob takes a message as signed by an ID only if its owner signed it, whether Ed25519 or ML-DSA-44 is broken, from the start | 1 s |
+| [pqxdh](proverif/pqxdh.pv) | `x3dh.rs`, `ratchet.rs`, `session.rs` | First message and answer stay secret, and each side takes a message as the other's only if the other sent it to them: with a quantum computer at work during the session (`quantum`) or breaking every X25519 key later ("record now, decrypt later"), or with ML-KEM broken instead, and once both identity keys leak (forward secrecy) | 1 min |
 | [ratchet](proverif/ratchet.pv) | `ratchet.rs` | Four messages, two turns of the ratchet: secret, and taken only as sent; secret once the whole state leaks afterwards (forward secrecy); secret again one turn after a leak (post-compromise security) | 1 min |
-| [seal](proverif/seal.pv) | `seal.rs`, `engine/receive.rs` (`deliver`) | A direct envelope opens only for its recipient, who takes it as Alice's only if she sealed it | 1 s |
-| [seal-privacy](proverif/seal-privacy.pv) | `seal.rs` | Equivalence: the relay cannot tell who sent an envelope, whether it is a direct or a group one, or whether two envelopes belong to one group | 1 s |
-| [groups](proverif/groups.pv) | `sender_key.rs`, `seal.rs` (`GroupSeal`), group changes in the engine | A removed member reads nothing afterwards, a newcomer nothing before; no member can pass for another, though all of them hold each other's chain keys | 1 s |
+| [ratchet-pq](proverif/ratchet-pq.pv) | `ratchet.rs` (`Exchange`) | The same against a quantum computer that knows every X25519 key: forward secrecy, and secret again once an ML-KEM exchange started after the leak has gone both ways | 1 s |
+| [seal](proverif/seal.pv) | `seal.rs`, `session.rs` | What a sealed envelope holds stays secret, with a quantum computer from the start or with ML-KEM broken instead, and once the identity keys leak | 1 s |
+| [seal-privacy](proverif/seal-privacy.pv) | `seal.rs` | Equivalence: the relay, even with a quantum computer, cannot tell who sent a first envelope, whether a later one is of a session or a group, or whether two belong together | 1 s |
+| [groups](proverif/groups.pv) | `sender_key.rs`, `seal.rs` (`SharedSeal`), group changes in the engine | A removed member reads nothing afterwards, a newcomer nothing before; no member can pass for another, though all of them hold each other's chain keys | 1 s |
 | [files](proverif/files.pv) | `file.rs`, `transfer.rs` | A file stays secret, and is put together only as it was sealed, each chunk in its place | 1 s |
 | [media](proverif/media.pv) | `media.rs` | A participant who left hears nothing of the next epoch; packets, voice or video, are taken only from the participant who sent them, as the kind and at the place they were sent, even with someone malicious in the call | 1 s |
-| [devices](proverif/devices.pv) | `devices.rs`, `link.rs`, `engine/linking.rs` | A device counts as Alice's only if her root signed it in and it agreed to belong to her; the main device adds only the device on which its code was typed; the new device takes the ID and the profile only from it, and the profile stays secret | 1 s |
+| [devices](proverif/devices.pv) | `devices.rs`, `link.rs`, `engine/linking.rs` | A device counts as Alice's only if her root signed it in, and what it signs as said by her only if it speaks for her (nobody can list her device under another ID); the main device adds only the device on which its code was typed; the new device takes the ID and the profile only from it, and the profile stays secret | 1 s |
 | [tokens](proverif/tokens.pv) | `token.rs`, `wallet.rs`, `server/src/tokens.rs` | Equivalence: a relay that signs the tokens of two people cannot tell whose token pays for an upload, as long as it shows both the same key | 1 s |
 | [relay-auth](proverif/relay-auth.pv) | `net/native.rs`, `net/web.rs`, `server/src/conn.rs` | The relay lets Alice in only on a connection that she opened to it: a malicious relay cannot pass her signature on, natively (TLS exporter) or in a browser (nonce and certificate) | 1 s |
 
@@ -64,8 +66,9 @@ A model holds its variants in comments that `scripts/formal.sh` switches on:
 some line  (*-name*)   a line that the variant removes
 ```
 
-- **Scenarios** show what a property needs: `seal:kci` lets Bob's keys
-  leak, `pqxdh:kem-broken` breaks ML-KEM instead of X25519, `ratchet:fs`
+- **Scenarios** show what a property needs: `pqxdh:kci` lets Bob's identity
+  key leak, `pqxdh:quantum` gives the attacker a quantum computer from the
+  start, `pqxdh:kem-broken` breaks ML-KEM instead of X25519, `ratchet:fs`
   and `ratchet:pcs` leak the state after or during the conversation,
   `devices:code-leaks` shows the code to the attacker,
   `groups:carol-honest` keeps the removed member honest while she is in.
@@ -98,16 +101,15 @@ some line  (*-name*)   a line that the variant removes
   three or more now ends with a proof for each of the others, under a key
   that only the sender and that one share ([media](proverif/media.pv),
   first query, and the mutants `m-no-proof` and `m-shared-proof`).
-- **Key compromise impersonation, as in X3DH and Signal (by design).**
-  Whoever has all of Bob's keys can start a session with him in anyone's
-  name, as is known of X3DH, and seal envelopes to him in anyone's name
-  (`seal:kci`).
-- **Sealed envelopes have no forward secrecy for the sender's identity.**
-  Whoever later gets Bob's X25519 identity key opens the sender block of
-  the envelopes that he received, if they were recorded: it learns who
-  wrote to him, not what (the contents are protected by the ratchet
-  inside). The documentation says so for a quantum computer; it holds
-  for a leaked key too.
+- **Key compromise impersonation (fixed).** As in X3DH, whoever had Bob's
+  identity key could start a session with him in anyone's name. Alice now
+  signs the handshake, and Bob knows who starts a session whatever leaked of
+  his (`pqxdh:kci`, mutant `m-no-sig`).
+- **Sealed envelopes had no forward secrecy for the sender's identity
+  (fixed).** They were sealed to Bob's identity key: whoever got it later, or
+  broke X25519, learnt who had written to him. The first ones are now sealed
+  to his signed prekey, with ML-KEM too, and prekeys are replaced and
+  forgotten; the others are sealed under a key of the session.
 - The checks that the models show to be needed are all in the code. Some
   are not needed by any property, given the others: the main device refuses
   a `Join` from another device than the one that said `Hello`, but without
@@ -140,7 +142,13 @@ some line  (*-name*)   a line that the variant removes
   holds, and Alice answering sessions at the same time, are left out: with
   them ProVerif does not finish within hours. The ratchet is proved for one
   session of four messages, with leaks at one point; skipped and
-  out-of-order messages are not modelled.
+  out-of-order messages are not modelled. `ratchet-pq` takes the X25519 part
+  as public and starts at a turn that begins an ML-KEM exchange: one turn in
+  sixteen (`KEM_TURNS`) does.
+- **Hybrid signatures** are proved apart (`signature`): the other models have
+  one signature that nobody forges.
+- **Deniability.** A signed handshake proves to a third party that its
+  author started a session with someone, not what was said in it.
 - **The code.** The models are written by hand from the code, and nothing
   ties them to it mechanically: a change to a protocol needs a change to its
   model.

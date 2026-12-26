@@ -84,14 +84,15 @@ impl Drop for Bench {
 
 #[cfg(fuzzing)]
 impl Bench {
-    /// Back to a new profile, with the same identity.
+    /// Back to a new profile.
     pub fn reset(&mut self) {
         self.e.leave_call();
         self.e.ringing.clear();
         self.e.voice.clear();
         self.e.told.clear();
         self.e.held = Held::default();
-        self.e.st = State::new(self.e.id.to_secret(), now_millis());
+        self.e.st = State::new(now_millis());
+        self.e.id = Arc::new(Identity::from_secret(&self.e.st.identity).unwrap());
         while self.out.try_recv().is_ok() {}
         while self.anon_out.try_recv().is_ok() {}
         while self.events.try_recv().is_ok() {}

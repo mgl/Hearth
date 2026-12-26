@@ -21,7 +21,7 @@ in [known limits](../security/#known-limits).
 | Crate | Role |
 |---|---|
 | `hearth-proto` | Wire protocol: `ClientMsg` and `ServerMsg` as length-prefixed postcard frames, the media datagram layout, the TLS/TCP record format, and send-rate control shared by clients and relay. |
-| `hearth-crypto` | Identities, PQXDH, Double Ratchet, Sender Keys, call media encryption, safety numbers. aws-lc-rs on desktop; RustCrypto and dalek in the browser, with identical outputs. |
+| `hearth-crypto` | Identities, hybrid signatures, PQXDH, Double Ratchet, Sender Keys, call media encryption, safety numbers. aws-lc-rs on desktop; RustCrypto and dalek in the browser, with identical outputs. |
 | `hearth-server` | The relay. |
 | `hearth-dsp` | Desktop microphone processing: high-pass, AEC3 echo cancellation, DeepFilterNet3 noise suppression, AGC2. |
 | `hearth-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
@@ -67,24 +67,28 @@ relay refuses anything on the wrong one (`BadRequest`).
 
 ### Messages
 
-1. Each client publishes a **prekey bundle**: a signed prekey plus up to 200
-   one-time prekeys. The relay asks for more when they run low
-   (`OneTimeLow`).
+1. Each client publishes a **prekey bundle**: its public key and a signed
+   prekey, plus up to 200 one-time prekeys. The relay asks for more when they
+   run low (`OneTimeLow`). When a client signs in, the relay says which signed
+   prekey it has (`Welcome`): a bundle is 5 kB, and only goes again if it
+   changed.
 2. To start a conversation, the sender fetches the peer's bundle and runs
-   **PQXDH** (X3DH plus an ML-KEM-768 encapsulation to the signed prekey's
-   KEM key), then uses the **Double Ratchet** for every message. Payloads are
+   a handshake derived from **PQXDH** (X3DH plus an ML-KEM-768 encapsulation to
+   the signed prekey's KEM key) that it signs
+   ([why](../security/#what-differs-from-signal)), then uses the **Double Ratchet** for every message. Payloads are
    padded to hide their length. Decryption is transactional: a forged or
    corrupted message never changes the session state.
 3. **Groups** use **Sender Keys**: each device of a member has one hash chain
-   and one Ed25519 signing key per group, sent to the others over the pairwise
-   sessions. The keys rotate whenever membership changes, so a removed member
+   per group, and a key for each reader that proves who writes, sent to the
+   others over the pairwise sessions. The keys rotate whenever membership changes, so a removed member
    cannot read later messages. The group itself (name, members, channels,
    administrators) is a state that administrators send to everyone, ordered so
    that members agree without the relay's help
    ([how](../security/#group-administrators)).
 4. The client seals the result ([sealed envelopes](../security/#sealed-envelopes)):
-   a direct message to the recipient's X25519 identity key, a group message
-   under a key derived from the group secret. The relay sees neither the
+   the first messages of a session to the recipient's signed prekey, the next
+   ones under a key of the session, a group message under a key derived from
+   the group secret. The relay sees neither the
    headers nor the sender: the client sends over its anonymous connection.
 5. A `Send` carries one opaque payload to up to 256 recipients. The relay
    delivers it at once to connected recipients, or queues it for offline
@@ -94,21 +98,25 @@ relay refuses anything on the wrong one (`BadRequest`).
 
 ### Device lists
 
-An ID is the public half of a key that only signs a numbered list of devices
+An ID is the hash of the public half of a key that only signs a numbered list of devices
 (`hearth_crypto::devices`). Each device has keys, prekeys and sessions of its
 own, and it is a device that signs in to the relay. The client adds people and
 devices up (`engine/devices.rs`): a message for someone is encrypted for each
 of their devices, and one from any of them is from that person. Contacts,
 group members and those in a call are people.
 
-A first message, and any other until the device it goes to has answered,
-carries the sender's ID and list. A device is believed only if it is on a list
-signed by the ID, and signed in turn that it belongs to it. It then speaks for
+A first message carries the sender's ID and list, with the handshake of the
+session: about 10 kB. So do the next ones, until the device they go to has
+answered or the relay has stored one of them, which it delivers first. After an
+hour without an answer, one more message carries them. A device is believed only if it is on a list
+signed by the ID, and its own ID says that it belongs to it: the ID of a device
+is a hash of its keys and of the ID it speaks for. Nobody can list the device of
+someone else as theirs. It then speaks for
 that person until a later list leaves it out: its sessions are dropped, and
 the groups it was in change their keys.
 
 The relay keeps a **record** of the list for those who only have the ID. The
-client writes it each time it connects, and reads that of a new contact or
+client writes it when it connects to a relay that may not have it, and reads that of a new contact or
 group member before its first message to them.
 
 - It is sealed under a key made from the ID, always at the same size, in a slot
@@ -128,14 +136,15 @@ removes the others (`engine/linking.rs`).
    the main device then receives, and the keys that seal what both say
    (`hearth_crypto::link`).
 2. The new device, still a new profile, uses the same relay. The user types the
-   code there, and it writes to that address: first its key, then, once it
-   knows the ID, its signature that it belongs to it, and its name.
+   code there, and it writes to that address: first its keys, then, once it
+   knows the ID, that it asks to belong to it, and its name.
 3. The user accepts it on the main device, which signs the new list, tells
    everyone it knows, and gives a copy of the profile: contacts, groups,
    messages and the keys of files, but none of its own keys. The copy goes
    through the relay as a file does. It has the latest messages that fit in
    16 MiB.
-4. The new device takes the copy, keeps its own keys, and starts again.
+4. The new device takes the copy, keeps its own keys, and starts again under the
+   ID that these keys have as a device of that person.
 
 To remove a device, the main one signs a list without it. The device learns it
 from that list and disconnects. Versions of the list follow the clock, so that

@@ -511,7 +511,11 @@ mod tests {
         tokio::time::sleep(SETTLE * 5).await;
         let keys = || vec![otk(1), otk(2), otk(3)];
         // one with everything, one with one-time prekeys only
-        let [all, few] = [(); 2].map(|_| owned_by(&relays[0], [0, 1]));
+        let all = owned_by(&relays[0], [0, 1]);
+        // in another share, as the one-time prekeys of its share get lost
+        let few = std::iter::repeat_with(|| owned_by(&relays[0], [0, 1]))
+            .find(|few| few[0] != all[0])
+            .unwrap();
         let publish = move |s: &mut Share| {
             s.publish_bundle(&all, &bundle(1, 0))?;
             s.upload_one_time(&all, keys())
@@ -581,7 +585,7 @@ mod tests {
         let messages = [2, 1, 3].map(message).to_vec();
         assert_eq!(mailbox(there, who).await, (messages, true, 0));
         let newest = at(there, who, move |s| s.bundle(&who)).await.unwrap();
-        assert_eq!(newest.identity_x, [1; 32]);
+        assert_eq!(newest.key.ed, [1; 32]);
         assert_eq!(mailbox(here, who).await.0.len(), 3, "it stays here too");
         assert_eq!(lacks(Some(7), &[1, 2, 3]).await, (false, vec![]));
     }

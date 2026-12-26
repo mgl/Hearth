@@ -1,82 +1,82 @@
-(* Sealed direct envelopes: the outer layer of every direct message.
+(* Sealed envelopes: the outer layer of every direct message.
 
-   Code: crates/crypto/src/seal.rs (seal_direct, open_direct, sender_key,
-   content_key), the check of the sender in crates/client/src/engine/receive.rs
-   (deliver, open_session).
+   Code: crates/crypto/src/seal.rs (seal_first, open_first, SharedSeal),
+   crates/crypto/src/session.rs (session_seal).
 
-   An envelope from Alice to Bob:
-     EPH                        a fresh X25519 key
-     aead(k1, EPH, sender)      Alice's identity, her X25519 key and the
-                                signature that binds the two
-     aead(k2, head, inner)      the content
-   with k1 and a chain key from DH(EPH, Bob), and k2 from that chain and
-   DH(Alice, Bob). Alice, Bob and Carol seal to anyone and open what
-   comes; Carol's keys are the attacker's.
+   The first envelopes that Alice sends Bob are sealed to his signed prekey:
+     EPH, ct       a fresh X25519 key, and an ML-KEM ciphertext
+     aead(k, inner)
+   with k from DH(EPH, SPK) and the ML-KEM secret. Later ones are sealed
+   under a key of the session. Bob checks who sent them inside (pqxdh.pv,
+   ratchet.pv): an envelope only hides what it holds, above all who wrote.
+   Anyone may seal to Bob, and he opens what comes.
 
-   Scenario: kci (Bob's keys leak: anyone can then seal "from Alice" to
-   him, which the X3DH and ratchet layers inside still catch);
-   mutants m-no-x-sig, m-no-static (drop the signature check, or the
-   static exchange that authenticates the sender). *)
+   Phases: 1, the identity keys leak; 2, a quantum computer breaks every
+   X25519 key ever used.
 
-free ikA, ikB, ikC: sigkey [private].
-free ixA, ixB, ixC: exponent [private].
-free secretAB: bitstring [private].
+   Variants: quantum (from the start), kem-broken (ML-KEM is broken instead,
+   X25519 holds); mutants m-no-kem, m-no-dh (one of the two exchanges is left
+   out of the key).
+   (*@ m-no-dh: kem-broken *) *)
 
-event Sealed(verkey, G, bitstring).
-event Opened(verkey, G, bitstring).
+free ikB: sigkey [private].
+free sk: key [private].          (* the session's *)
+free first, later: bitstring [private].
 
-query attacker(secretAB).
-(* Bob takes an envelope as Alice's only if she sealed it, for him. *)
-query rx: G, m: bitstring;
-  event(Opened(vk(ikA), rx, m)) ==> event(Sealed(vk(ikA), rx, m)).
-query a: verkey, rx: G, m: bitstring; event(Opened(a, rx, m)).
+event Opened(bitstring).
 
-const ctx_x, info_sender, info_direct: bitstring.
+query m: bitstring;
+  attacker(first);
+  attacker(later);
+  event(Opened(m)).
 
-noselect x: G, k: sigkey; attacker(sign(k, (ctx_x, x))).
+const ctx_spk, info_first, info_session, seal_key, seal_hint: bitstring.
 
+letfun first_key(dh: G, ss: bitstring, head: bitstring, SPK: G) =  (*-m-no-kem*) (*-m-no-dh*)
+  hkdf(hash((head, SPK)), (dh, ss), info_first).                   (*-m-no-kem*) (*-m-no-dh*)
+(*+m-no-kem
+letfun first_key(dh: G, ss: bitstring, head: bitstring, SPK: G) =
+  hkdf(hash((head, SPK)), g2b(dh), info_first).
+*)
+(*+m-no-dh
+letfun first_key(dh: G, ss: bitstring, head: bitstring, SPK: G) =
+  hkdf(hash((head, SPK)), ss, info_first).
+*)
 
-letfun seal_direct(ik: sigkey, ix: exponent, RX: G, eph: exponent, inner: bitstring) =
-  let EPH = exp(g, eph) in
-  let k1 = hkdf((EPH, RX), g2b(exp(RX, eph)), info_sender) in
-  let chain = hkdf2((EPH, RX), g2b(exp(RX, eph)), info_sender) in
-  let sender = aead(k1, g2b(EPH), (vk(ik), exp(g, ix), sign(ik, (ctx_x, exp(g, ix))))) in
-  let k2 = hkdf(k2b(chain), g2b(exp(RX, ix)), info_direct) in
-  (*+m-no-static
-  let k2 = hkdf(k2b(chain), g2b(EPH), info_direct) in
-  *)
-  (EPH, sender, aead(k2, (EPH, sender), inner)).
+(* SharedSeal: a key and a hint key; a random nonce, its keyed hint. *)
+letfun seal_shared(s: key, nonce: bitstring, inner: bitstring) =
+  let hint = k2b(hmac(hmac(s, seal_hint), nonce)) in
+  (nonce, hint, aead(hmac(s, seal_key), (nonce, hint), inner)).
 
-let Sender(ik: sigkey, ix: exponent) =
-  new eph: exponent; new n: bitstring;
-  in(c, RX: G);
-  let inner = if RX = exp(g, ixB) then (secretAB, n) else (n, n) in
-  event Sealed(vk(ik), RX, inner);
-  out(c, seal_direct(ik, ix, RX, eph, inner)).
+let Alice =
+  ! new eph: exponent; new coins: bitstring; new nonce: bitstring;
+    in(c, (SPK: G, KEMP: kempk, sig: bitstring));
+    if checksig(vk(ikB), (ctx_spk, SPK, KEMP), sig) = true then
+    let head = (exp(g, eph), kemct(KEMP, coins)) in
+    out(c, (head, aead(first_key(exp(SPK, eph), kemss(coins), head, SPK), head, first)));
+    out(c, seal_shared(hmac(sk, info_session), nonce, later)).
 
-let Recipient(rx: exponent) =
-  let RX = exp(g, rx) in
-  in(c, (EPH: G, sender: bitstring, body: bitstring));
-  let k1 = hkdf((EPH, RX), g2b(exp(EPH, rx)), info_sender) in
-  let chain = hkdf2((EPH, RX), g2b(exp(EPH, rx)), info_sender) in
-  let (IK: verkey, IX: G, xsig: bitstring) = open(k1, g2b(EPH), sender) in
-  if checksig(IK, (ctx_x, IX), xsig) = true then  (*-m-no-x-sig*)
-  let k2 = hkdf(k2b(chain), g2b(exp(IX, rx)), info_direct) in
-  (*+m-no-static
-  let k2 = hkdf(k2b(chain), g2b(EPH), info_direct) in
-  *)
-  let inner = open(k2, (EPH, sender), body) in
-  event Opened(IK, RX, inner).
+let Bob =
+  ! new spk: exponent; new kem: kemsk;
+    out(c, (exp(g, spk), kempub(kem), sign(ikB, (ctx_spk, exp(g, spk), kempub(kem)))));
+    (  (! in(c, (EPH: G, ct: bitstring, body: bitstring));
+          let head = (EPH, ct) in
+          let inner = open(first_key(exp(EPH, spk), kemdec(kem, ct), head, exp(g, spk)), head, body) in
+          event Opened(inner))
+(*+kem-broken
+     | out(c, kem)
+*)
+(*+m-no-dh
+     | out(c, kem)
+*)
+    ).
 
 process
-  (* identities and their signed X25519 keys are public (prekey bundles) *)
-  out(c, (vk(ikA), exp(g, ixA), sign(ikA, (ctx_x, exp(g, ixA)))));
-  out(c, (vk(ikB), exp(g, ixB), sign(ikB, (ctx_x, exp(g, ixB)))));
-  out(c, (vk(ikC), exp(g, ixC), sign(ikC, (ctx_x, exp(g, ixC)))));
-  (  (! Sender(ikA, ixA)) | (! Sender(ikB, ixB))
-   | (! Recipient(ixA)) | (! Recipient(ixB))
-   | (event Compromised(vk(ikC)); out(c, (ikC, ixC)))
-(*+kci
-   | (event Compromised(vk(ikB)); out(c, (ikB, ixB)))
+  out(c, vk(ikB));
+  (  Alice | Bob
+   | (phase 1; out(c, ikB))
+   | (phase 2; QuantumComputer)  (*-kem-broken*) (*-m-no-dh*)
+(*+quantum
+   | QuantumComputer
 *)
   )

@@ -290,7 +290,7 @@ fn attach(
     Some(Mailbox {
         pending: st.pending(&identity).unwrap_or_default(),
         one_time: st.one_time_count(&identity).unwrap_or(0) as u32,
-        has_bundle: st.has_bundle(&identity).unwrap_or(false),
+        bundle: st.published(&identity).unwrap_or_default(),
     })
 }
 

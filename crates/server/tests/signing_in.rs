@@ -36,15 +36,15 @@ async fn only_the_owner_of_an_identity_signs_in_with_it() {
     let hello = |label: &[u8], signer: &Identity, version| {
         let label = label.to_vec();
         let secret = signer.to_secret();
-        let identity = me.public;
+        let key = Box::new(me.key().clone());
         move |c: &quinn::Connection| {
             let mut binding = [0u8; 32];
             c.export_keying_material(&mut binding, &label, b"").unwrap();
             let signer = Identity::from_secret(&secret).unwrap();
             ClientMsg::Hello {
                 version,
-                identity,
-                sig: signer.sign(&[AUTH_SIGN_CONTEXT, &binding].concat()),
+                key: key.clone(),
+                sig: Box::new(signer.sign(&[AUTH_SIGN_CONTEXT, &binding].concat())),
             }
         }
     };

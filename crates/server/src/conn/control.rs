@@ -10,7 +10,6 @@ use crate::store::StoredBundle;
 use crate::telemetry::METRICS;
 use crate::wire::Wire;
 use anyhow::{Result, anyhow, bail};
-use hearth_crypto::identity::verify_identity_x;
 use hearth_crypto::token::Grant;
 use hearth_crypto::x3dh::verify_signed_prekey;
 use hearth_proto::frame::read_frame;
@@ -106,18 +105,14 @@ impl<'a> Control<'a> {
                 };
                 self.answer(req, granted.map(tokens))
             }
-            ClientMsg::PublishBundle {
-                identity_x,
-                identity_x_sig,
-                signed_prekey,
-            } => {
-                if !signed_by(&me.identity, &identity_x, &identity_x_sig, &signed_prekey) {
+            ClientMsg::PublishBundle { key, signed_prekey } => {
+                // the relay serves no other
+                if verify_signed_prekey(&me.identity, &key, &signed_prekey).is_err() {
                     return self.refuse(0, ErrorCode::BadRequest);
                 }
                 let now = now_millis();
                 let bundle = StoredBundle {
-                    identity_x,
-                    identity_x_sig,
+                    key: *key,
                     spk: *signed_prekey,
                     published: now,
                     last_seen: now,
@@ -269,32 +264,4 @@ impl<'a> Control<'a> {
 fn count_blob_bytes(bytes: usize, direction: &'static str) {
     let direction = KeyValue::new("direction", direction);
     METRICS.blob_bytes.add(bytes as u64, &[direction]);
-}
-
-/// Whether `identity` signed both keys of a bundle: the relay serves no other.
-fn signed_by(identity: &IdentityKey, x: &[u8; 32], x_sig: &[u8; 64], spk: &SignedPrekey) -> bool {
-    verify_identity_x(identity, x, x_sig).is_ok() && verify_signed_prekey(identity, spk).is_ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use hearth_crypto::identity::Identity;
-    use hearth_crypto::x3dh::PrekeyStore;
-
-    #[test]
-    fn bundles_need_both_signatures() {
-        let me = Identity::generate();
-        let spk = PrekeyStore::new(0).signed_prekey(&me);
-        let (x, x_sig) = (me.x.public, me.x_sig);
-        assert!(signed_by(&me.public, &x, &x_sig, &spk));
-        let mut bad_spk = spk.clone();
-        bad_spk.sig[0] ^= 1;
-        assert!(!signed_by(&me.public, &x, &x_sig, &bad_spk));
-        let mut bad_x = x_sig;
-        bad_x[0] ^= 1;
-        assert!(!signed_by(&me.public, &x, &bad_x, &spk));
-        let other = Identity::generate();
-        assert!(!signed_by(&other.public, &x, &x_sig, &spk));
-    }
 }
