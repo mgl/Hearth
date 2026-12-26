@@ -96,7 +96,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 let key = keys
                     .entry((from, group))
                     .or_insert_with(OwnSenderKey::generate);
-                bench.group_message(key.encrypt(group, from, &encode(&c).unwrap()));
+                bench.group_message(key.encrypt(group, from, &[me], &encode(&c).unwrap()));
             };
             match what % 24 {
                 0 | 1 => {
@@ -214,7 +214,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     let key = keys
                         .entry((from, group))
                         .or_insert_with(OwnSenderKey::generate)
-                        .distribution(group);
+                        .distribution(group, &me);
                     bench.direct(from, DirectContent::SenderKey(key))
                 }
                 7 | 8 if b % 4 == 0 => {

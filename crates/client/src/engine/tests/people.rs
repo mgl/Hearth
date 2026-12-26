@@ -200,13 +200,13 @@ async fn nothing_more_is_heard_from_who_is_blocked() {
     assert!(b.e.voice[&g].contains(&*PEER));
     let mut key = OwnSenderKey::generate();
     b.knows(*PEER);
-    b.e.sender_key(*PEER, &key.distribution(g));
+    b.e.sender_key(*PEER, &key.distribution(g, &b.e.me()));
     let mut say = |b: &mut Bench| {
         let text = GroupContent::Message {
             channel: String::new(),
             message: Message::text(random(), 0, "hello".into()),
         };
-        let m = key.encrypt(g, *PEER, &encode(&text).unwrap());
+        let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
         b.e.group_message(m, 0);
         b.e.st.history.get(&ConvId::Group(g)).map_or(0, |h| h.len())
     };

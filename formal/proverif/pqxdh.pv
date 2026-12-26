@@ -9,7 +9,8 @@
    first message, with or without a one-time prekey; Bob answers it. Bob
    publishes any number of signed and one-time prekeys, and answers first
    messages from anyone: from identities that the attacker makes, and from
-   Carol, an identity whose keys are public.
+   Carol, an identity whose keys are public. The envelopes around these
+   messages (seal.pv) are left out: the attacker sees more here.
 
    Phases:
      0  the sessions run;
@@ -18,21 +19,21 @@
         decrypt later". ML-KEM-768 holds.
 
    Variants, switched on by scripts/formal.sh (see formal/README.md):
+     quantum         the quantum computer is there from the start, and the
+                     attacker uses it while the sessions run: what an
+                     X25519 exchange gives is known to all;
      kem-broken      ML-KEM is broken instead, X25519 holds;
+     kci             Bob's identity key leaks from the start (key compromise
+                     impersonation): his sessions still are with who they say;
      m-kem-unsigned  the signature of the signed prekey leaves out its
                      ML-KEM key: an active attacker swaps it, and the
                      quantum computer then reads everything;
      m-no-kem        the ML-KEM secret left out of the session key;
-     m-no-x-sig      Bob does not check that Alice's X25519 key is hers.
+     m-no-sig        Bob does not check Alice's signature of the handshake.
    Each mutant (m-) drops something that the code has, and must break a
-   property: the model sees what it prevents.
-
-   Key compromise impersonation (whoever has all of Bob's keys can start a
-   session with him in anyone's name) is known of X3DH and is not
-   re-proved here: seal.pv shows it for the envelopes, in less time. *)
+   property: the model sees what it prevents. *)
 
 free ikA, ikB, ikC: sigkey [private].
-free ixA, ixB, ixC: exponent [private].
 
 free secretAB: bitstring [private].
 free secretBA: bitstring [private].
@@ -54,22 +55,27 @@ query m: bitstring;
   event(ARecv(vk(ikA), vk(ikB), m)) ==> event(BSent(vk(ikA), vk(ikB), m));
   event(ARecv(vk(ikA), vk(ikB), m)).
 
-const ctx_x, ctx_spk, ctx_ad, ctx_tr, info_pqxdh, info_root, one, f32: bitstring.
+const ctx_spk, ctx_hs, ctx_ad, ctx_tr, info_pqxdh, info_root, one, f32, noopk: bitstring.
 
-letfun xcert(ik: sigkey, x: G) = sign(ik, (ctx_x, x)).
 letfun spkcert(ik: sigkey, spk: G, kem: kempk) = sign(ik, (ctx_spk, spk, kem)).  (*-m-kem-unsigned*)
 (*+m-kem-unsigned
 letfun spkcert(ik: sigkey, spk: G, kem: kempk) = sign(ik, (ctx_spk, spk)).
 noselect x: G, k: sigkey; attacker(sign(k, (ctx_spk, x))).
 *)
 
-(* derive_sk: KDF(F || DH1 || DH2 || DH3 [|| DH4] || SS), salted with the
-   transcript (identities, ephemeral key, KEM ciphertext). *)
-letfun derive_sk(ad: bitstring, ek: G, ct: bitstring, dhs: bitstring, ss: bitstring) =  (*-m-no-kem*)
-  hkdf(hash((ctx_tr, ad, ek, ct)), (f32, dhs, ss), info_pqxdh).                         (*-m-no-kem*)
+(* An X25519 exchange. *)
+letfun dh(P: G, x: exponent) = exp(P, x).  (*-quantum*)
+(*+quantum
+letfun dh(P: G, x: exponent) = g.
+*)
+(* The hash of the handshake: identities, prekeys, ephemeral key and KEM
+   ciphertext. The initiator signs it, and it salts the session key. *)
+letfun transcript(ad: bitstring, SPK: G, KEMP: kempk, OPK: bitstring, ek: G, ct: bitstring) =
+  hash((ctx_tr, ad, SPK, KEMP, OPK, ek, ct)).
+(* derive_sk: KDF(F || DH(EK, SPK) [|| DH(EK, OPK)] || SS). *)
+letfun derive_sk(t: bitstring, dhs: bitstring, ss: bitstring) = hkdf(t, (f32, dhs, ss), info_pqxdh).  (*-m-no-kem*)
 (*+m-no-kem
-letfun derive_sk(ad: bitstring, ek: G, ct: bitstring, dhs: bitstring, ss: bitstring) =
-  hkdf(hash((ctx_tr, ad, ek, ct)), (f32, dhs), info_pqxdh).
+letfun derive_sk(t: bitstring, dhs: bitstring, ss: bitstring) = hkdf(t, (f32, dhs), info_pqxdh).
 *)
 
 (* kdf_rk: the root key step of the Double Ratchet, two outputs. *)
@@ -78,21 +84,18 @@ letfun chain_key(rk: key, dh: G) = hkdf2(k2b(rk), g2b(dh), info_root).
 (* kdf_ck: message key of a chain key. *)
 letfun msg_key(ck: key) = hmac(ck, one).
 
-noselect x: G, k: sigkey; attacker(sign(k, (ctx_x, x))).
 noselect x: G, m: kempk, k: sigkey; attacker(sign(k, (ctx_spk, x, m))).
 
 (* Secrets that the attacker never learns before phase 1: ProVerif proves
    them first, then uses them to prune its search. *)
 not attacker(ikA) phase 0.
-not attacker(ixA) phase 0.
-not attacker(ikB) phase 0.
-not attacker(ixB) phase 0.
-not attacker(new spk) phase 0.
-not attacker(new opk) phase 0.
+not attacker(ikB) phase 0.      (*-kci*)
+not attacker(new spk) phase 0.  (*-quantum*)
+not attacker(new opk) phase 0.  (*-quantum*)
 not attacker(new kem) phase 0.
-not attacker(new ek) phase 1.
-not attacker(new ra) phase 1.
-not attacker(new rb) phase 1.
+not attacker(new ek) phase 1.  (*-quantum*)
+not attacker(new ra) phase 1.  (*-quantum*)
+not attacker(new rb) phase 1.  (*-quantum*)
 not attacker(new coins) phase 2.
 
 (* Alice starts sessions with Bob: a session with someone whose keys the
@@ -105,12 +108,9 @@ table honest(verkey).
 let Initiator =
   (* fresh values first: ProVerif terminates better *)
   new coins: bitstring; new ek: exponent; new ra: exponent; new n: bitstring;
-  in(c, (IKp: verkey, IXp: G, xsig: bitstring, SPK: G, KEMP: kempk,
-         spksig: bitstring, hasopk: bool, OPK: G));
-  let (ik: sigkey, ix: exponent) = (ikA, ixA) in
+  in(c, (IKp: verkey, SPK: G, KEMP: kempk, spksig: bitstring, hasopk: bool, OPK: G));
   get honest(=IKp) in
-  let IK = vk(ik) in
-  if checksig(IKp, (ctx_x, IXp), xsig) = true then
+  let IK = vk(ikA) in
   if checksig(IKp, (ctx_spk, SPK, KEMP), spksig) = true then  (*-m-kem-unsigned*)
   (*+m-kem-unsigned
   if checksig(IKp, (ctx_spk, SPK), spksig) = true then
@@ -119,43 +119,44 @@ let Initiator =
   let ss = kemss(coins) in
   let EK = exp(g, ek) in
   let ad = (ctx_ad, IK, IKp) in
-  let dh3 = (exp(SPK, ix), exp(IXp, ek), exp(SPK, ek)) in
-  let dhs = if hasopk then (dh3, exp(OPK, ek)) else dh3 in
-  let sk = derive_sk(ad, EK, ct, dhs, ss) in
+  let dhs = if hasopk then (dh(SPK, ek), dh(OPK, ek)) else g2b(dh(SPK, ek)) in
+  let t = transcript(ad, SPK, KEMP, (if hasopk then g2b(OPK) else noopk), EK, ct) in
+  let sk = derive_sk(t, dhs, ss) in
   (* Ratchet::init_initiator: the first sending chain *)
   let RA = exp(g, ra) in
-  let rk1 = root_key(sk, exp(SPK, ra)) in
-  let cks = chain_key(sk, exp(SPK, ra)) in
+  let rk1 = root_key(sk, dh(SPK, ra)) in
+  let cks = chain_key(sk, dh(SPK, ra)) in
   let pt = if IKp = vk(ikB) then (secretAB, n) else (n, n) in
   event ASent(IK, IKp, pt);
-  out(c, ((IK, exp(g, ix), xcert(ik, exp(g, ix)), EK, ct, hasopk),
+  out(c, ((IK, EK, ct, hasopk, sign(ikA, (ctx_hs, t))),
           RA, aead(msg_key(cks), (ad, RA), pt)));
   (* the answer: a DH ratchet step *)
   in(c, (RB: G, ctb: bitstring));
-  let ckr = chain_key(rk1, exp(RB, ra)) in
+  let ckr = chain_key(rk1, dh(RB, ra)) in
   let ptb = open(msg_key(ckr), (ad, RB), ctb) in
   event ARecv(IK, IKp, ptb).
 
 (* Any number of first messages to one signed prekey (and possibly one
    one-time prekey), from anyone. *)
-let Responder(ik: sigkey, ix: exponent, spk: exponent, kem: kemsk, hasopk: bool, opk: exponent) =
+let Responder(spk: exponent, kem: kemsk, hasopk: bool, opk: exponent) =
   new rb: exponent; new n: bitstring;
-  let IK = vk(ik) in
-  in(c, ((IKp: verkey, IXp: G, xsig: bitstring, EK: G, ct: bitstring, withopk: bool),
+  let IK = vk(ikB) in
+  in(c, ((IKp: verkey, EK: G, ct: bitstring, withopk: bool, sig: bitstring),
          RA: G, cta: bitstring));
   if withopk = hasopk then
-  if checksig(IKp, (ctx_x, IXp), xsig) = true then  (*-m-no-x-sig*)
   let ad = (ctx_ad, IKp, IK) in
-  let dh3 = (exp(IXp, spk), exp(EK, ix), exp(EK, spk)) in
-  let dhs = if hasopk then (dh3, exp(EK, opk)) else dh3 in
-  let sk = derive_sk(ad, EK, ct, dhs, kemdec(kem, ct)) in
+  let SPK = exp(g, spk) in
+  let t = transcript(ad, SPK, kempub(kem), (if hasopk then g2b(exp(g, opk)) else noopk), EK, ct) in
+  if checksig(IKp, (ctx_hs, t), sig) = true then  (*-m-no-sig*)
+  let dhs = if hasopk then (dh(EK, spk), dh(EK, opk)) else g2b(dh(EK, spk)) in
+  let sk = derive_sk(t, dhs, kemdec(kem, ct)) in
   (* Ratchet::init_responder, then the DH ratchet step of the first message *)
-  let rk1 = root_key(sk, exp(RA, spk)) in
-  let ckr = chain_key(sk, exp(RA, spk)) in
+  let rk1 = root_key(sk, dh(RA, spk)) in
+  let ckr = chain_key(sk, dh(RA, spk)) in
   let pta = open(msg_key(ckr), (ad, RA), cta) in
   event BRecv(IKp, IK, pta);
   let RB = exp(g, rb) in
-  let cks = chain_key(rk1, exp(RA, rb)) in
+  let cks = chain_key(rk1, dh(RA, rb)) in
   let ptb = if IKp = vk(ikA) then (secretBA, n) else (n, n) in
   event BSent(IKp, IK, ptb);
   out(c, (RB, aead(msg_key(cks), (ad, RB), ptb))).
@@ -164,11 +165,9 @@ let Responder(ik: sigkey, ix: exponent, spk: exponent, kem: kemsk, hasopk: bool,
    with any number of one-time prekeys. *)
 let Prekeys =
   ! new spk: exponent; new kem: kemsk;
-    let (ik: sigkey, ix: exponent) = (ikB, ixB) in
-    out(c, (vk(ik), exp(g, ix), xcert(ik, exp(g, ix)),
-            exp(g, spk), kempub(kem), spkcert(ik, exp(g, spk), kempub(kem))));
+    out(c, (vk(ikB), exp(g, spk), kempub(kem), spkcert(ikB, exp(g, spk), kempub(kem))));
     (  (! new opk: exponent; out(c, exp(g, opk));
-          ! in(c, hasopk: bool); Responder(ik, ix, spk, kem, hasopk, opk))
+          ! in(c, hasopk: bool); Responder(spk, kem, hasopk, opk))
 (*+kem-broken
      | (phase 1; out(c, kem))
 *)
@@ -176,10 +175,13 @@ let Prekeys =
 
 process
   insert honest(vk(ikB));
-  out(c, (vk(ikA), vk(ikB), vk(ikC), exp(g, ixA), exp(g, ixB), exp(g, ixC)));
+  out(c, (vk(ikA), vk(ikB), vk(ikC)));
   (  (! Initiator) | Prekeys
    (* Carol stands for anyone the attacker controls: her keys are public *)
-   | (event Compromised(vk(ikC)); out(c, (ikC, ixC)))
-   | (phase 1; out(c, (ikA, ixA, ikB, ixB)))
-   | (phase 2; QuantumComputer)  (*-kem-broken*)
+   | (event Compromised(vk(ikC)); out(c, ikC))
+   | (phase 1; out(c, (ikA, ikB)))
+   | (phase 2; QuantumComputer)  (*-kem-broken*) (*-quantum*)
+(*+kci
+   | (event Compromised(vk(ikB)); out(c, ikB))
+*)
   )

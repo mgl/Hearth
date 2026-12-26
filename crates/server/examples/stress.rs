@@ -313,8 +313,8 @@ impl Endpoints {
                     .map_err(|_| anyhow::anyhow!("exporter"))?;
                 ClientMsg::Hello {
                     version,
-                    identity: id.public,
-                    sig: id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat()),
+                    key: Box::new(id.key().clone()),
+                    sig: Box::new(id.sign(&[AUTH_SIGN_CONTEXT, &binding].concat())),
                 }
             }
         };
@@ -613,8 +613,7 @@ async fn sign_up(relays: &Relays, count: usize) -> Result<()> {
             let mut c = ends.client(relay, Some(&id)).await?;
             let prekeys = PrekeyStore::new(0);
             let bundle = ClientMsg::PublishBundle {
-                identity_x: id.x.public,
-                identity_x_sig: id.x_sig,
+                key: Box::new(id.key().clone()),
                 signed_prekey: Box::new(prekeys.signed_prekey(&id)),
             };
             write_frame(&mut c.send, &bundle).await?;

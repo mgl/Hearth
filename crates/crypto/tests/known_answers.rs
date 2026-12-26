@@ -29,10 +29,20 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn identity(seed: u8) -> Identity {
-    let x = XKeyPair::from_secret(bytes32(seed.wrapping_add(100))).unwrap();
     let secret: IdentitySecret =
-        postcard::from_bytes(&postcard::to_allocvec(&(bytes32(seed), x)).unwrap()).unwrap();
+        postcard::from_bytes(&postcard::to_allocvec(&(bytes32(seed), [0u8; 32])).unwrap()).unwrap();
     Identity::from_secret(&secret).unwrap()
+}
+
+/// ML-DSA signatures are random: one made once must still be valid.
+fn still_valid(key: &hearth_proto::PublicKey, msg: &[u8], new: &hearth_proto::Signature) {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/signature.bin");
+    if std::env::var_os("HEARTH_BLESS").is_some() {
+        std::fs::write(path, new.0).unwrap();
+    }
+    let kept = std::fs::read(path).expect("record with HEARTH_BLESS=1");
+    let kept = hearth_proto::Signature(kept.try_into().unwrap());
+    verify(key, msg, &kept).expect("a signature from before");
 }
 
 fn golden(lines: &[(&str, String)]) {
@@ -69,11 +79,12 @@ fn known_answers() {
     l.push(("identity.public", hex(&alice.public)));
     l.push(("identity.string", identity_to_string(&alice.public)));
     assert_eq!(parse_identity(&alice.id_string()), Some(alice.public));
-    l.push(("identity.x", hex(&alice.x.public)));
-    l.push(("identity.x_sig", hex(&alice.x_sig)));
+    let key = postcard::to_allocvec(alice.key()).unwrap();
+    l.push(("identity.key_hash", hex(&sha256(&[&key]))));
     let sig = alice.sign(b"hearth kat");
-    verify(&alice.public, b"hearth kat", &sig).unwrap();
-    l.push(("identity.sig", hex(&sig)));
+    assert_eq!(verify(alice.key(), b"hearth kat", &sig), Ok(alice.public));
+    still_valid(alice.key(), b"hearth kat", &sig);
+    l.push(("identity.sig_ed25519", hex(&sig.0[..64])));
     // the secret round-trips through its persisted form
     let again = Identity::from_secret(&alice.to_secret()).unwrap();
     assert_eq!(again.public, alice.public);
@@ -82,8 +93,9 @@ fn known_answers() {
     l.push(("safety_number", safety_number(&alice.public, &bob.public)));
 
     // X25519 agreement, both ways
-    let dh = alice.x.dh(&bob.x.public).unwrap();
-    assert_eq!(dh, bob.x.dh(&alice.x.public).unwrap());
+    let [x, y] = [101, 102].map(|b| XKeyPair::from_secret(bytes32(b)).unwrap());
+    let dh = x.dh(&y.public).unwrap();
+    assert_eq!(dh, y.dh(&x.public).unwrap());
     l.push(("x25519", hex(&dh)));
 
     // a ratchet message key sealing a message
@@ -122,9 +134,16 @@ fn known_answers() {
     let root: Root =
         postcard::from_bytes(&postcard::to_allocvec(&(bytes32(1), alice.public)).unwrap()).unwrap();
     let id = root.public();
-    let devices = [&bob, &identity(3)].map(|d| Device::joining(d, &id));
+    let devices = [&bob, &identity(3)].map(Device::of);
     let list = root.sign(2, devices.to_vec()).unwrap();
-    l.push(("devices.list", hex(&postcard::to_allocvec(&list).unwrap())));
+    let bytes = postcard::to_allocvec(&list).unwrap();
+    l.push((
+        "devices.list",
+        hex(&bytes[..bytes.len() - hearth_proto::SIGNATURE]),
+    ));
+    let first = bob.owned(&id).public;
+    assert_eq!(list.keys().next(), Some(first));
+    l.push(("devices.first", hex(&first)));
     l.push(("devices.slot", hex(&record_slot(&id))));
 
     l.push(("devices.writer", hex(&root.record(&list).unwrap().writer)));

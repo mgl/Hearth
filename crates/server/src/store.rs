@@ -16,11 +16,10 @@ use crate::kv::{Broken, Kv, Table, Write};
 use anyhow::Result;
 use bytes::{BufMut, Bytes};
 use hearth_proto::{
-    ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, Record, RecordSlot,
-    SignedPrekey, now_millis,
+    ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, PublicKey, Record,
+    RecordSlot, SignedPrekey, now_millis,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_big_array::BigArray;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -34,7 +33,7 @@ pub const MAX_QUEUE_MSGS: usize = 10_000;
 pub const MAX_QUEUE_BYTES: usize = 64 * 1024 * 1024;
 pub const QUEUE_TTL_MS: u64 = 30 * 24 * 3600 * 1000;
 pub const BUNDLE_TTL_MS: u64 = 180 * 24 * 3600 * 1000;
-/// Records kept, about 1.2 kB each.
+/// Records kept, about 4.3 kB each.
 pub const MAX_RECORDS: u64 = 1_000_000;
 /// A record nobody has read or written for this long goes.
 pub const RECORD_TTL_MS: u64 = BUNDLE_TTL_MS;
@@ -42,9 +41,7 @@ pub const OTK_LOW_WATERMARK: usize = 20;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StoredBundle {
-    pub identity_x: [u8; 32],
-    #[serde(with = "BigArray")]
-    pub identity_x_sig: [u8; 64],
+    pub key: PublicKey,
     pub spk: SignedPrekey,
     /// Of the copies on several relays, the one published last counts.
     pub published: u64,
@@ -351,6 +348,13 @@ impl Share {
         Ok(Some(b))
     }
 
+    /// When the bundle of `who` was published, and the X25519 key of its
+    /// signed prekey.
+    pub fn published(&self, who: &IdentityKey) -> Stored<Option<(u64, [u8; 32])>> {
+        Ok(self.bundle(who)?.map(|b| (b.published, b.spk.key)))
+    }
+
+    #[cfg(test)]
     pub fn has_bundle(&self, who: &IdentityKey) -> Stored<bool> {
         Ok(self.kv.has(Table::Bundles, who)?)
     }
@@ -362,9 +366,6 @@ impl Share {
         let mut writes = vec![Write(Table::Seen, who.to_vec(), time(seen))];
         if old.as_ref().is_none_or(|old| old.published <= b.published) {
             writes.push(Write(Table::Bundles, who.to_vec(), encode(b)));
-            if old.is_some_and(|old| old.identity_x != b.identity_x) {
-                writes.push(Write(Table::OneTime, who.to_vec(), None));
-            }
         }
         Ok(self.kv.write(writes)?)
     }
@@ -444,9 +445,7 @@ impl Share {
             self.kv.write(vec![left])?;
         }
         let bundle = PrekeyBundle {
-            identity: *target,
-            identity_x: b.identity_x,
-            identity_x_sig: b.identity_x_sig,
+            key: b.key,
             signed_prekey: b.spk,
             one_time,
         };
@@ -862,7 +861,7 @@ pub fn replace(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use hearth_proto::KEM_PUBLIC;
+    use hearth_proto::{DSA_PUBLIC, KEM_PUBLIC, SIGNATURE, Signature};
 
     const A: IdentityKey = [1; 32];
     const B: IdentityKey = [2; 32];
@@ -871,13 +870,16 @@ pub(crate) mod tests {
 
     pub fn bundle(x: u8, last_seen: u64) -> StoredBundle {
         StoredBundle {
-            identity_x: [x; 32],
-            identity_x_sig: [x; 64],
+            key: PublicKey {
+                ed: [x; 32],
+                dsa: [x; DSA_PUBLIC],
+                owner: [0; 32],
+            },
             spk: SignedPrekey {
                 id: 1,
                 key: [x; 32],
                 kem: [x; KEM_PUBLIC],
-                sig: [x; 64],
+                sig: Signature([x; SIGNATURE]),
             },
             published: 0,
             last_seen,
@@ -1076,11 +1078,11 @@ pub(crate) mod tests {
         old.last_seen = 9;
         s.publish_bundle(&A, &old).unwrap();
         let kept = s.bundle(&A).unwrap().unwrap();
-        assert_eq!((kept.identity_x, kept.last_seen), ([1; 32], 9));
+        assert_eq!((kept.key.ed, kept.last_seen), ([1; 32], 9));
         assert_eq!(s.one_time_count(&A), Ok(1));
         s.publish_bundle(&A, &published(3, 5)).unwrap();
         let kept = s.bundle(&A).unwrap().unwrap();
-        assert_eq!((kept.identity_x, kept.last_seen), ([3; 32], 9));
+        assert_eq!((kept.key.ed, kept.last_seen), ([3; 32], 9));
         s.forget_bundle(&A, 4).unwrap();
         assert_eq!(s.has_bundle(&A), Ok(true));
         s.forget_bundle(&A, 5).unwrap();
@@ -1128,20 +1130,17 @@ pub(crate) mod tests {
         // one per fetch, oldest first, then none
         for (key, left) in [(Some(1), 2), (Some(2), 1), (Some(3), 0), (None, 0)] {
             let (b, n) = s.fetch_bundle(&A).unwrap().unwrap();
-            assert_eq!((b.identity, b.identity_x), (A, [1; 32]));
+            assert_eq!(b.key.ed, [1; 32]);
             assert_eq!((b.one_time, n), (key.map(otk), left));
         }
         // at most MAX_ONE_TIME_PREKEYS are kept
         s.upload_one_time(&A, (0..300).map(otk).collect()).unwrap();
         assert_eq!(s.one_time_count(&A), Ok(MAX_ONE_TIME_PREKEYS));
-        // the same X25519 identity: the prekeys stay
-        s.publish_bundle(&A, &bundle(1, 5)).unwrap();
-        assert_eq!(s.one_time_count(&A), Ok(MAX_ONE_TIME_PREKEYS));
-        // a new one: they were for the old key, they go
+        // and stay when the bundle changes
         s.publish_bundle(&A, &bundle(9, 5)).unwrap();
-        assert_eq!(s.one_time_count(&A), Ok(0));
+        assert_eq!(s.one_time_count(&A), Ok(MAX_ONE_TIME_PREKEYS));
         let (b, _) = s.fetch_bundle(&A).unwrap().unwrap();
-        assert_eq!(b.identity_x, [9; 32]);
+        assert_eq!(b.key.ed, [9; 32]);
     }
 
     #[test]
@@ -1336,7 +1335,7 @@ pub(crate) mod tests {
         assert_eq!((store.queued(), store.record_count()), ((20, 185), 1));
         let read = |s: &mut Share| {
             let (b, left) = s.fetch_bundle(&B)?.unwrap();
-            Ok((s.pending(&B)?, b.identity_x, b.one_time, left, size(s, &B)))
+            Ok((s.pending(&B)?, b.key.ed, b.one_time, left, size(s, &B)))
         };
         let queue = vec![sent[2].1.clone(), last];
         let expected = (queue, [2; 32], Some(otk(4)), 1, (2, 6));

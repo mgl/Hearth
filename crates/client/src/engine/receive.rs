@@ -17,56 +17,48 @@ impl Engine {
         if self.answered(&payload) {
             return;
         }
-        match open_direct(&self.id, &payload) {
-            Ok(opened) => self.open_session(ts, opened),
-            // or a group whose invite has not arrived yet
-            Err(_) => {
+        let opened = self
+            .st
+            .sessions
+            .open(&self.id, &mut self.st.prekeys, &payload);
+        match opened {
+            Ok((device, plain)) => self.said(ts, device, &plain),
+            // a group whose invite has not arrived yet, perhaps
+            Err(CryptoError::NoSession) => {
                 self.st.keep_sealed(PendingSealed { ts, payload });
                 self.dirty = true;
             }
+            Err(CryptoError::Duplicate) => {}
+            Err(e) => tracing::debug!("direct message rejected: {e}"),
         }
     }
 
-    fn open_session(&mut self, ts: u64, opened: Opened) {
-        let device = opened.sender;
-        let Ok(dm) = decode::<DirectMessage>(&opened.inner) else {
+    /// `device` sent us `plain`.
+    fn said(&mut self, ts: u64, device: IdentityKey, plain: &[u8]) {
+        let Ok(Direct {
+            claim,
+            knows,
+            content,
+        }) = decode(plain)
+        else {
             return;
         };
-        match self
-            .st
-            .sessions
-            .decrypt(&self.id, &mut self.st.prekeys, &device, &dm)
-        {
-            Ok(plain) => {
-                if let Ok(Direct {
-                    claim,
-                    knows,
-                    content,
-                }) = decode(&plain)
-                {
-                    match self.speaker(&device, claim) {
-                        // each device writes in groups with its own key
-                        Some(_) if let DirectContent::SenderKey(d) = &content => {
-                            self.sender_key(device, d);
-                        }
-                        Some(from) if from == self.me() => {
-                            if let DirectContent::Own(own) = content {
-                                self.own(device, ts, own);
-                            }
-                        }
-                        Some(from) => {
-                            self.st.heard.insert(device, knows);
-                            self.pass_on(from, &content, knows);
-                            self.direct(from, ts, content);
-                        }
-                        None => tracing::debug!("a device of nobody: {}", short(&device)),
-                    }
+        match self.speaker(&device, claim) {
+            // each device writes in groups with its own key
+            Some(_) if let DirectContent::SenderKey(d) = &content => {
+                self.sender_key(device, d);
+            }
+            Some(from) if from == self.me() => {
+                if let DirectContent::Own(own) = content {
+                    self.own(device, ts, own);
                 }
             }
-            Err(CryptoError::Duplicate) => {}
-            Err(e) => {
-                tracing::debug!("undecryptable direct message from {}: {e}", short(&device))
+            Some(from) => {
+                self.st.heard.insert(device, knows);
+                self.pass_on(from, &content, knows);
+                self.direct(from, ts, content);
             }
+            None => tracing::debug!("a device of nobody: {}", short(&device)),
         }
     }
 
@@ -173,7 +165,7 @@ impl Engine {
             DirectContent::GroupLeave { group } => self.left_group(from, group),
             DirectContent::Join { group, link } => self.asked_to_join(from, group, link),
             DirectContent::JoinRefused { group } => self.join_refused(from, group),
-            // that of a device: see [`Engine::open_session`]
+            // that of a device: see [`Engine::said`]
             DirectContent::SenderKey(_) => {}
             DirectContent::CallInvite { call } => self.peer_calls(from, ts, call),
             DirectContent::CallCancel { call } => {

@@ -49,8 +49,8 @@ impl Connector {
                 };
                 ClientMsg::WebHello {
                     version: PROTOCOL_VERSION,
-                    identity: id.public,
-                    sig: id.sign(&web_auth_message(&nonce, &binding)),
+                    key: Box::new(id.key().clone()),
+                    sig: Box::new(id.sign(&web_auth_message(&nonce, &binding))),
                     binding,
                 }
             }
@@ -62,13 +62,13 @@ impl Connector {
         match read_msg::<_, ServerMsg>(&mut recv, &mut buf).await? {
             Some(ServerMsg::Welcome {
                 one_time_remaining,
-                has_bundle,
+                signed_prekey,
             }) => Ok(Connected {
                 session,
                 send,
                 recv,
                 one_time_remaining,
-                has_bundle,
+                signed_prekey,
             }),
             Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),
             other => bail!("unexpected greeting {other:?}"),

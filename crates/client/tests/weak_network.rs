@@ -217,7 +217,9 @@ async fn wait<T>(h: &ClientHandle, what: &str, mut f: impl FnMut(&Event) -> Opti
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(30), fut)
+    // at 16 kb/s, two new profiles take up to 30 s to publish their keys and
+    // for a first message, about 10 kB, to arrive
+    tokio::time::timeout(Duration::from_secs(60), fut)
         .await
         .unwrap_or_else(|_| panic!("timeout waiting for {what}"))
 }
