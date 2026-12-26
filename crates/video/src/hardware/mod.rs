@@ -372,6 +372,10 @@ mod tests {
         assert_eq!([luma(1, 59, 0), luma(1, 60, 0)], [220, 43]);
         assert_eq!([luma(3, 51, 0), luma(3, 52, 0)], [220, 43]);
         let at = scene(0);
+        assert_eq!(
+            [at.y.len(), at.u.len(), at.v.len()],
+            [921_600, 230_400, 230_400]
+        );
         assert_eq!([at.u[0], at.u[639]], [60, 187]);
         assert_eq!([at.v[0], at.v[359 * 640]], [200, 81]);
     }

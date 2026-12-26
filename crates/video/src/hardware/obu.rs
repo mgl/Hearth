@@ -116,7 +116,7 @@ impl Reader<'_> {
     }
 
     fn bits(&mut self, n: u32) -> Option<u32> {
-        (0..n).try_fold(0, |v, _| Some(v << 1 | self.bit()? as u32))
+        (0..n).try_fold(0, |v, _| Some(v * 2 + self.bit()? as u32))
     }
 }
 
@@ -358,6 +358,58 @@ mod tests {
         for len in 0..plain.len() - 1 {
             assert_eq!(with_colors(&plain[..len]), None, "{len}");
         }
+    }
+
+    /// Numbers, each in so many bits.
+    fn written(numbers: &[(u32, u64)]) -> (Vec<u8>, usize) {
+        let bits: Vec<_> = (numbers.iter())
+            .flat_map(|(n, v)| (0..*n).rev().map(move |i| (v >> i & 1) as u8))
+            .collect();
+        let byte = |b: &[u8]| (0..8).fold(0, |v, i| v * 2 + b.get(i).unwrap_or(&1));
+        (bits.chunks(8).map(byte).collect(), bits.len())
+    }
+
+    #[test]
+    fn every_part_of_a_sequence_header_is_skipped() {
+        const MANY: u64 = u32::MAX as u64;
+        let size = [(4, 10), (4, 9), (11, 1919), (10, 1023), (1, 0), (3, 0)];
+        let end = [(3, 7), (1, 0), (1, 0)];
+        // no order hint, no tools for screens, then with both
+        let short = [(4, 0), (1, 0), (1, 0), (1, 0)];
+        let long = [(4, 15), (1, 1), (2, 3), (1, 1), (1, 0), (1, 0), (3, 7)];
+        let named = [(4, 0), (1, 0), (1, 0), (1, 1), (1, 1)];
+        for (level, tier) in [(7, None), (8, Some(1)), (9, Some(0)), (13, Some(1))] {
+            let needs = |all: &mut Vec<(u32, u64)>| {
+                all.extend([(12, 0xFFF), (5, level)]);
+                all.extend(tier.map(|t| (1, t)));
+            };
+            // when each picture is due: at a steady pace, with what a decoder
+            // keeps, for two operating points; the second has no such numbers
+            let mut timed = vec![(3, 0), (1, 0), (1, 0), (1, 1), (32, MANY), (32, MANY)];
+            timed.extend([(1, 1), (3, 0), (1, 1), (3, 0)]);
+            timed.extend([(1, 1), (5, 6), (32, MANY), (10, 0x3FF), (1, 1), (5, 1)]);
+            needs(&mut timed);
+            timed.extend([(1, 1), (7, 0), (7, 0), (1, 0), (1, 1), (4, 0)]);
+            timed.extend([(12, 0), (5, 1), (1, 0), (1, 0)]);
+            let mut plain = vec![(3, 0), (1, 0), (1, 0), (1, 0), (1, 0), (5, 0)];
+            needs(&mut plain);
+            for start in [&timed, &plain] {
+                for tools in [&short[..], &long, &named] {
+                    let (body, at) = written(&[start, &size[..], tools, &end].concat());
+                    let seen = layout(&body).unwrap();
+                    assert_eq!((seen.width, seen.height), (1920, 1024));
+                    assert_eq!((seen.level, seen.tier), (level as u8, tier == Some(1)));
+                    assert_eq!(seen.colors_at, at);
+                }
+            }
+        }
+        // that of a still picture
+        let reduced = [(3, 0), (1, 1), (1, 1), (5, 8)];
+        let size = [(4, 10), (4, 9), (11, 1919), (10, 1023), (3, 0)];
+        let (body, at) = written(&[&reduced[..], &size, &end].concat());
+        let seen = layout(&body).unwrap();
+        assert_eq!((seen.width, seen.height, seen.level), (1920, 1024, 8));
+        assert_eq!((seen.tier, seen.colors_at), (false, at));
     }
 
     #[test]
