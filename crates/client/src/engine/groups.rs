@@ -352,6 +352,7 @@ impl Engine {
         }
         if hello && accepted {
             self.tell_member(from, g, false);
+            self.tell_if_in_voice(from, g);
         }
     }
 
@@ -362,7 +363,7 @@ impl Engine {
             self.st.group_keys.remove_member(g, &d);
         }
         self.st.own_keys.remove(g);
-        if let Some(v) = self.voice.get_mut(g) {
+        if let Some(v) = self.st.in_voice.get_mut(g) {
             v.remove(member);
         }
         self.dirty = true;
@@ -374,7 +375,7 @@ impl Engine {
         self.st.group_keys.remove_group(g);
         self.forget(&ConvId::Group(*g));
         self.st.pending_group.retain(|p| &p.msg.group != g);
-        self.voice.remove(g);
+        self.st.in_voice.remove(g);
         self.dirty = true;
         self.emit(Event::GroupRemoved(*g));
     }

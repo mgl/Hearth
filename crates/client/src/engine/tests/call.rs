@@ -20,7 +20,7 @@ async fn who_leaves_a_group_leaves_its_voice_channel() {
                 joined: true,
             },
         );
-        assert!(b.e.voice[&group_id].contains(&*OTHER));
+        assert!(b.e.st.in_voice[&group_id].contains(&*OTHER));
         state.admins[0].changes = 2;
         match how {
             0 => {
@@ -38,7 +38,7 @@ async fn who_leaves_a_group_leaves_its_voice_channel() {
             _ => b.e.direct(*OTHER, 0, leave.clone()),
         }
         assert_eq!(members(&b), [*PEER, me]);
-        assert!(b.e.voice[&group_id].is_empty(), "case {how}");
+        assert!(b.e.st.in_voice[&group_id].is_empty(), "case {how}");
     }
 }
 
@@ -98,7 +98,7 @@ async fn a_voice_channel_is_joined_once_and_left_aloud() {
     };
     b.e.command(Command::JoinVoice(g));
     assert_eq!(b.e.call.as_ref().unwrap().allowed, [*PEER, *OTHER].into());
-    assert!(b.e.voice[&g].contains(&me));
+    assert!(b.e.st.in_voice[&g].contains(&me));
     assert_eq!(presence(&mut b), [true]);
     b.e.command(Command::JoinVoice(g));
     assert_eq!(presence(&mut b), [false; 0], "already there");
@@ -108,7 +108,7 @@ async fn a_voice_channel_is_joined_once_and_left_aloud() {
     b.waiting(*PEER);
     b.e.command(Command::LeaveCall);
     assert_eq!(presence(&mut b), [false]);
-    assert!(!b.e.voice[&g].contains(&me));
+    assert!(!b.e.st.in_voice[&g].contains(&me));
     b.e.st.groups.get_mut(&g).unwrap().state.secret = random();
     b.e.command(Command::StartCall(*PEER));
     b.e.command(Command::JoinVoice(g));
@@ -549,4 +549,68 @@ async fn deafening_reaches_the_sound_and_the_interface() {
         let shown = |e: &Event| matches!(e, Event::Call(Some(c)) if c.deafened == deafened);
         assert!(b.told().iter().any(shown));
     }
+}
+
+#[tokio::test]
+async fn who_is_in_a_voice_channel_is_known_after_a_restart() {
+    let mut b = Bench::new("still-there");
+    let g = b.join_group(false);
+    let me = b.e.me();
+    let says = |b: &mut Bench, joined| {
+        b.changed();
+        b.e.direct(*PEER, 0, DirectContent::VoicePresence { group: g, joined });
+        assert!(b.changed(), "saved");
+    };
+    says(&mut b, true);
+    b.e.command(Command::JoinVoice(g));
+    assert_eq!(b.e.st.entered, Some(g));
+    // what an app that crashes there finds when it starts again
+    b.waiting(*OTHER);
+    let saved: State = decode(&encode(&b.e.st).unwrap()).unwrap();
+    b.e.call = None;
+    b.e.st = saved;
+    b.changed();
+    b.e.not_in_voice();
+    assert!(b.changed());
+    assert_eq!(b.e.group_view(&g).unwrap().voice, [*PEER]);
+    let said = b.waiting(*OTHER);
+    assert!(matches!(
+        said[..],
+        [DirectContent::VoicePresence { group, joined: false }] if group == g
+    ));
+    b.e.not_in_voice();
+    assert!(b.waiting(*OTHER).is_empty() && !b.changed(), "once");
+    says(&mut b, false);
+    assert!(b.e.group_view(&g).unwrap().voice.is_empty());
+
+    // one who leaves has nothing to say later
+    b.e.command(Command::JoinVoice(g));
+    assert!(b.e.group_view(&g).unwrap().voice.contains(&me));
+    b.changed();
+    b.e.command(Command::LeaveCall);
+    assert!(b.changed() && b.e.st.entered.is_none());
+}
+
+#[tokio::test]
+async fn who_is_new_in_a_group_learns_who_is_in_its_voice_channel() {
+    let mut b = Bench::new("newcomer");
+    let g = b.join_group(false);
+    let told = |b: &mut Bench| {
+        b.waiting(*OTHER);
+        let hello = DirectContent::Member {
+            group: g,
+            name: "New".into(),
+            picture: None,
+            hello: true,
+        };
+        b.e.direct(*OTHER, 0, hello);
+        let here =
+            |c: &DirectContent| matches!(c, DirectContent::VoicePresence { joined: true, .. });
+        b.waiting(*OTHER).iter().filter(|c| here(c)).count()
+    };
+    assert_eq!(told(&mut b), 0);
+    b.e.command(Command::JoinVoice(g));
+    assert_eq!(told(&mut b), 1);
+    b.e.command(Command::StartCall(*PEER));
+    assert_eq!(told(&mut b), 0, "in another call");
 }
