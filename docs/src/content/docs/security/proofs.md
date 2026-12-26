@@ -36,6 +36,6 @@ the models leave out is listed with them.
 Part of the Rust code is proved too: Aeneas translates it to Lean, where the
 proofs are checked at each change. They cover the media and record parsers, the
 replay window (a packet is taken once), padding, the sealing of files (what
-opens is what was sealed, whole), the message ids already taken, and the rules of
-a group's administrators. The same page says what the proofs trust, and what
+opens is what was sealed, whole), the messages and first messages already
+taken, and the rules of a group's administrators. The same page says what the proofs trust, and what
 is not proved.

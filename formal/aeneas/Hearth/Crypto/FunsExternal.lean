@@ -19,6 +19,13 @@ def core.option.Option.Insts.CoreCmpPartialEqOption.eq
   | none, none => ok true
   | _, _ => ok false
 
+@[rust_fun "core::option::{core::option::Option<@T>}::unwrap_or_default"]
+def core.option.Option.unwrap_or_default
+  {T : Type _} (inst : core.default.Default T) (o : Option T) : Result T :=
+  match o with
+  | some x => ok x
+  | none => inst.default
+
 @[rust_fun "core::option::{core::option::Option<@T>}::filter"]
 def core.option.Option.filter
   {T : Type _} {P : Type _} (inst : core.ops.function.FnOnce P T Bool)
@@ -75,6 +82,62 @@ def alloc.vec.Vec.pop
   Result ((Option T) × (alloc.vec.Vec T)) :=
   ok (v.val.getLast?, .from v.val.dropLast (by
     have := v.property; simp only [List.length_dropLast]; scalar_tac))
+
+/-! ## Ordered maps
+
+That two keys are the same is their equality: `BTreeMap` wants `Ord` to agree
+with it, which that of integers does. -/
+
+open Classical in
+/-- The key of the map that `q` stands for, if there is one. -/
+noncomputable def alloc.collections.btree.map.BTreeMap.key
+  {K : Type _} {V : Type _} {A : Type _} {Q : Type _}
+  (borrow : core.borrow.Borrow K Q)
+  (m : alloc.collections.btree.map.BTreeMap K V A) (q : Q) : Option K :=
+  if h : ∃ k, (m.elems k).isSome ∧ borrow.borrow k = ok q then some h.choose else none
+
+open Classical in
+/-- The same map, but for the value of `k`. -/
+noncomputable def alloc.collections.btree.map.BTreeMap.update
+  {K : Type _} {V : Type _} {A : Type _}
+  (m : alloc.collections.btree.map.BTreeMap K V A) (k : K) (v : Option V) :
+  alloc.collections.btree.map.BTreeMap K V A :=
+  { elems := fun k' => if k' = k then v else m.elems k' }
+
+@[rust_fun
+  "alloc::collections::btree::map::{alloc::collections::btree::map::BTreeMap<@K, @V, @A>}::get"]
+noncomputable def alloc.collections.btree.map.BTreeMap.get
+  {K : Type _} {V : Type _} {A : Type _} {Q : Type _}
+  (_ : core.alloc.AllocatorClone A) (borrow : core.borrow.Borrow K Q)
+  (_ : core.cmp.Ord K) (_ : core.cmp.Ord Q)
+  (m : alloc.collections.btree.map.BTreeMap K V A) (q : Q) :
+  Result (Option V) :=
+  ok ((m.key borrow q).bind m.elems)
+
+/-- Gives the value that the key had. -/
+@[rust_fun
+  "alloc::collections::btree::map::{alloc::collections::btree::map::BTreeMap<@K, @V, @A>}::insert"]
+noncomputable def alloc.collections.btree.map.BTreeMap.insert
+  {K : Type _} {V : Type _} {A : Type _}
+  (_ : core.alloc.AllocatorClone A) (_ : core.cmp.Ord K)
+  (m : alloc.collections.btree.map.BTreeMap K V A) (k : K) (v : V) :
+  Result ((Option V) × (alloc.collections.btree.map.BTreeMap K V A)) :=
+  ok (m.elems k, m.update k (some v))
+
+/-- Gives the value that the key had. -/
+@[rust_fun
+  "alloc::collections::btree::map::{alloc::collections::btree::map::BTreeMap<@K, @V, @A>}::remove"]
+noncomputable def alloc.collections.btree.map.BTreeMap.remove
+  {K : Type _} {V : Type _} {A : Type _} {Q : Type _}
+  (_ : core.alloc.AllocatorClone A) (borrow : core.borrow.Borrow K Q)
+  (_ : core.cmp.Ord K) (_ : core.cmp.Ord Q)
+  (m : alloc.collections.btree.map.BTreeMap K V A) (q : Q) :
+  Result ((Option V) × (alloc.collections.btree.map.BTreeMap K V A)) :=
+  match m.key borrow q with
+  | none => ok (none, m)
+  | some k => ok (m.elems k, m.update k none)
+
+/-! ## Cryptography -/
 
 @[rust_fun "zeroize::{zeroize::Zeroize<@Z>}::zeroize"]
 def zeroize.Zeroize.Blanket.zeroize

@@ -3,6 +3,7 @@ import Hearth.Proto.Record
 import Hearth.Crypto.Replay
 import Hearth.Crypto.Pad
 import Hearth.Crypto.File
+import Hearth.Crypto.Taken
 import Hearth.Client.Seen
 import Hearth.Client.Admins
 import Hearth.Check

@@ -40,6 +40,7 @@ translate proto Proto \
   -- --lib
 translate crypto Crypto \
   --start-from crate::replay,crate::file,crate::prims::pad,crate::prims::unpad \
+  --start-from crate::taken::contains,crate::taken::add,crate::taken::forget \
   --opaque crate::prims --include crate::prims::pad --include crate::prims::unpad \
   -- --lib
 translate client Client \
