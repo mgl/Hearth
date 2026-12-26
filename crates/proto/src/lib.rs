@@ -24,8 +24,9 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 
-/// An identity is an Ed25519 public key. There are no accounts: a key pair
-/// generated locally *is* the user.
+/// Who someone is: the SHA-256 of their [`PublicKey`] (computed by
+/// `hearth_crypto::identity`). There are no accounts: a key pair generated
+/// locally *is* the user.
 pub type IdentityKey = [u8; 32];
 /// Opaque, random call room identifier (unguessable, chosen by clients).
 pub type RoomId = [u8; 16];
@@ -35,14 +36,15 @@ pub type MemberId = [u8; 32];
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 9: media packets prove which member sent them ([`media`]).
-pub const PROTOCOL_VERSION: u16 = 9;
+/// Version 10: signatures are also ML-DSA, and an identity is the hash of its
+/// keys.
+pub const PROTOCOL_VERSION: u16 = 10;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
-pub const AUTH_SIGN_CONTEXT: &[u8] = b"hearth-auth-v1";
+pub const AUTH_SIGN_CONTEXT: &[u8] = b"hearth-auth-v2";
 /// Signature context for browser (WebTransport) sessions, which have no TLS exporter.
-pub const AUTH_WEB_CONTEXT: &[u8] = b"hearth-web-auth-v1";
+pub const AUTH_WEB_CONTEXT: &[u8] = b"hearth-web-auth-v2";
 /// HTTP/3 ALPN used by browsers for WebTransport.
 pub const WEB_ALPN: &[u8] = b"h3";
 /// Path of the WebTransport endpoint on the relay.
@@ -94,7 +96,7 @@ pub fn blob_chunk_len(size: u64, index: u32) -> usize {
 /// Where the relay keeps a [`Record`].
 pub type RecordSlot = [u8; 32];
 /// Bytes of a record's data: all have the same size, whatever they hold.
-pub const RECORD_LEN: usize = 1052;
+pub const RECORD_LEN: usize = 4156;
 const RECORD_CONTEXT: &[u8] = b"hearth-record-v1";
 
 /// Something the relay keeps for whoever knows where it is: the sealed list
@@ -103,7 +105,9 @@ const RECORD_CONTEXT: &[u8] = b"hearth-record-v1";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     pub slot: RecordSlot,
-    /// Ed25519 key of the only one who may replace it, made for that.
+    /// Ed25519 key of the only one who may replace it, made for that. A
+    /// quantum computer could replace it too, which the relay can anyway:
+    /// the list inside is signed by its root.
     pub writer: [u8; 32],
     /// Only a higher one replaces it.
     pub version: u64,
@@ -127,6 +131,39 @@ pub const KEM_PUBLIC: usize = 1184;
 /// ML-KEM-768 ciphertext.
 pub const KEM_CIPHERTEXT: usize = 1088;
 
+/// ML-DSA-44 public key.
+pub const DSA_PUBLIC: usize = 1312;
+/// An Ed25519 signature, then an ML-DSA-44 one, of the same message.
+pub const SIGNATURE: usize = 64 + 2420;
+
+/// The keys that sign for an identity: a signature needs both.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicKey {
+    pub ed: [u8; 32],
+    #[serde(with = "BigArray")]
+    pub dsa: [u8; DSA_PUBLIC],
+    /// Whom they belong to, for the keys of a device: a hash that says
+    /// nothing to those who do not know (`hearth_crypto::devices`). Zeros
+    /// for others.
+    pub owner: [u8; 32],
+}
+
+impl std::fmt::Debug for PublicKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "PublicKey({:02x?}..)", &self.ed[..4])
+    }
+}
+
+/// By the holder of a [`PublicKey`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signature(#[serde(with = "BigArray")] pub [u8; SIGNATURE]);
+
+impl std::fmt::Debug for Signature {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Signature({:02x?}..)", &self.0[..4])
+    }
+}
+
 /// The signed prekey: an X25519 key and an ML-KEM-768 key, which make the
 /// key agreement hybrid (PQXDH), under one identity signature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,8 +172,7 @@ pub struct SignedPrekey {
     pub key: [u8; 32],
     #[serde(with = "BigArray")]
     pub kem: [u8; KEM_PUBLIC],
-    #[serde(with = "BigArray")]
-    pub sig: [u8; 64],
+    pub sig: Signature,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,33 +181,29 @@ pub struct OneTimePrekey {
     pub key: [u8; 32],
 }
 
-/// Public key material needed to start an asynchronous X3DH session.
+/// Public key material needed to start a session with someone offline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrekeyBundle {
-    pub identity: IdentityKey,
-    /// X25519 identity key, signed by the Ed25519 identity.
-    pub identity_x: [u8; 32],
-    #[serde(with = "BigArray")]
-    pub identity_x_sig: [u8; 64],
+    /// Its hash is the identity asked for.
+    pub key: PublicKey,
     pub signed_prekey: SignedPrekey,
     pub one_time: Option<OneTimePrekey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClientMsg {
-    /// First frame. `sig` is an Ed25519 signature over
+    /// First frame: `key`, whose hash is the identity that signs in. `sig`
+    /// covers
     /// `AUTH_SIGN_CONTEXT || tls_exporter(AUTH_EXPORTER_LABEL, 32)`, which binds
     /// the proof of key possession to this very TLS session (no replay, no relay).
     Hello {
         version: u16,
-        identity: IdentityKey,
-        #[serde(with = "BigArray")]
-        sig: [u8; 64],
+        key: Box<PublicKey>,
+        sig: Box<Signature>,
     },
+    /// By the identity that signed in.
     PublishBundle {
-        identity_x: [u8; 32],
-        #[serde(with = "BigArray")]
-        identity_x_sig: [u8; 64],
+        key: Box<PublicKey>,
         signed_prekey: Box<SignedPrekey>,
     },
     UploadOneTime {
@@ -212,10 +244,9 @@ pub enum ClientMsg {
     /// browser actually authenticated, so a malicious relay cannot replay it elsewhere.
     WebHello {
         version: u16,
-        identity: IdentityKey,
+        key: Box<PublicKey>,
         binding: WebBinding,
-        #[serde(with = "BigArray")]
-        sig: [u8; 64],
+        sig: Box<Signature>,
     },
     /// Most our downlink can currently take in the room we are in, b/s on
     /// the wire, measured from the one-way delay of the media the relay
@@ -337,7 +368,9 @@ pub enum ErrorCode {
 pub enum ServerMsg {
     Welcome {
         one_time_remaining: u32,
-        has_bundle: bool,
+        /// The id of the signed prekey that the relay serves for us: no need
+        /// to publish it again.
+        signed_prekey: Option<[u8; 32]>,
     },
     Bundle {
         req: u32,

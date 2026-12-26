@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(b.alerts(), [], "a contact's group is no request");
         let mut key = OwnSenderKey::generate();
         b.knows(*PEER);
-        b.e.sender_key(*PEER, &key.distribution(g));
+        b.e.sender_key(*PEER, &key.distribution(g, &b.e.me()));
         b.e.st.display_name = "Zoe".into();
         for (muted, body) in [(false, "hello"), (true, "hello"), (true, "hi @zoe")] {
             let conv = ConvId::Group(g);
@@ -370,7 +370,7 @@ mod tests {
                 channel: "general".into(),
                 message: Message::text(random(), 0, body.into()),
             };
-            let m = key.encrypt(g, *PEER, &encode(&text).unwrap());
+            let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
             b.e.group_message(m, 0);
             let told = (!muted || body != "hello").then(|| alert("Ann · Club", body));
             assert_eq!(b.alerts(), Vec::from_iter(told));
@@ -399,12 +399,12 @@ mod tests {
             b.e.direct(from, 0, member);
             let mut key = OwnSenderKey::generate();
             b.knows(from);
-            b.e.sender_key(from, &key.distribution(group));
+            b.e.sender_key(from, &key.distribution(group, &b.e.me()));
             let text = GroupContent::Message {
                 channel: "general".into(),
                 message: Message::text(random(), 0, "hello".into()),
             };
-            let m = key.encrypt(group, from, &encode(&text).unwrap());
+            let m = key.encrypt(group, from, &[b.e.me()], &encode(&text).unwrap());
             b.e.group_message(m, 0);
             b.later();
             assert_eq!(b.alerts(), [alert(&format!("{shown} · Club"), "hello")]);

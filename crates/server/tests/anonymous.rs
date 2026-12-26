@@ -28,7 +28,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
         anon.welcome,
         ServerMsg::Welcome {
             one_time_remaining: 0,
-            has_bundle: false
+            signed_prekey: None
         }
     );
 
@@ -48,8 +48,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
     // a's prekey bundle
     let prekeys = PrekeyStore::new(hearth_proto::now_millis());
     a.send(&ClientMsg::PublishBundle {
-        identity_x: a.id.x.public,
-        identity_x_sig: a.id.x_sig,
+        key: Box::new(a.id.key().clone()),
         signed_prekey: Box::new(prekeys.signed_prekey(&a.id)),
     })
     .await;
@@ -61,7 +60,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
     .await;
     match anon.next().await {
         ServerMsg::Bundle { req: 2, bundle } => {
-            assert_eq!(bundle.expect("no bundle").identity, a.id.public)
+            assert_eq!(bundle.expect("no bundle").key, *a.id.key())
         }
         m => panic!("{m:?}"),
     }
@@ -164,7 +163,7 @@ async fn an_upload_is_paid_once_and_in_full() {
 }
 
 fn record(root: &Root, version: u64) -> Record {
-    let device = Device::joining(&Identity::generate(), &root.public());
+    let device = Device::of(&Identity::generate());
     root.record(&root.sign(version, vec![device]).unwrap())
         .unwrap()
 }
@@ -226,8 +225,7 @@ async fn an_anonymous_connection_cannot_act_as_an_identity() {
     let prekeys = PrekeyStore::new(hearth_proto::now_millis());
     let refused = [
         ClientMsg::PublishBundle {
-            identity_x: anon.id.x.public,
-            identity_x_sig: anon.id.x_sig,
+            key: Box::new(anon.id.key().clone()),
             signed_prekey: Box::new(prekeys.signed_prekey(&anon.id)),
         },
         ClientMsg::UploadOneTime { keys: vec![] },
@@ -249,9 +247,11 @@ async fn an_anonymous_connection_cannot_act_as_an_identity() {
         );
     }
     // nothing was stored for the identity it could have claimed
-    let identity = anon.id.public;
-    anon.send(&ClientMsg::FetchBundle { req: 3, identity })
-        .await;
+    anon.send(&ClientMsg::FetchBundle {
+        req: 3,
+        identity: anon.id.public,
+    })
+    .await;
     assert_eq!(
         anon.next().await,
         ServerMsg::Bundle {
@@ -266,11 +266,11 @@ async fn an_anonymous_connection_cannot_act_as_an_identity() {
 async fn an_anonymous_connection_cannot_sign_in_later() {
     let server = relay().await;
     let mut anon = Peer::anonymous(server.addr).await;
-    let identity = anon.id.public;
+    let (key, sig) = (anon.id.key().clone(), anon.id.sign(b""));
     anon.send(&ClientMsg::Hello {
         version: PROTOCOL_VERSION,
-        identity,
-        sig: [0; 64],
+        key: Box::new(key),
+        sig: Box::new(sig),
     })
     .await;
     assert!(anon.closed().await, "a second hello was accepted");

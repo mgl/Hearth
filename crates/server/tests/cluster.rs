@@ -240,9 +240,9 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
     let mut alice = Peer::new(c.addr(0)).await;
     let mut store = PrekeyStore::new(0);
     let signed_prekey = Box::new(store.signed_prekey(&alice.id));
+    let published = signed_prekey.key;
     let publish = ClientMsg::PublishBundle {
-        identity_x: alice.id.x.public,
-        identity_x_sig: alice.id.x_sig,
+        key: Box::new(alice.id.key().clone()),
         signed_prekey,
     };
     alice.send(&publish).await;
@@ -270,7 +270,7 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
     let alice = Peer::with(c.addr(2), alice.into_identity()).await;
     let welcome = ServerMsg::Welcome {
         one_time_remaining: 18,
-        has_bundle: true,
+        signed_prekey: Some(published),
     };
     assert_eq!(alice.welcome, welcome);
     // whichever relay stops, the bundle is there; and none comes back
@@ -550,7 +550,7 @@ async fn files_and_tokens_are_good_at_every_relay() {
 }
 
 async fn put_list(anon: &mut Peer, root: &Root, version: u64, token: Option<Token>) -> ServerMsg {
-    let device = Device::joining(&Identity::generate(), &root.public());
+    let device = Device::of(&Identity::generate());
     let list = root.sign(version, vec![device]).unwrap();
     let record = Box::new(root.record(&list).unwrap());
     let req = 5;

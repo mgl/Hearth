@@ -1,0 +1,115 @@
+(* The Double Ratchet against a quantum computer: its ML-KEM exchange.
+
+   Code: crates/crypto/src/ratchet.rs (Exchange, KemHalf, dh_ratchet, kdf_rk),
+   which adds to each root key step the ML-KEM secret of an exchange, one
+   turn out of KEM_TURNS.
+
+   The attacker knows every X25519 secret from the start: the DH results are
+   public here, and only the session key and ML-KEM hide anything. Alice's
+   whole state leaks just before she writes, and draws a new ML-KEM key. Then:
+     1. Alice sends m1 with the public half of that key;
+     2. Bob answers m2 with a ciphertext for it;
+     3. Alice mixes its secret into the root key of her next chain, m3, and
+        says so in the header (epoch); Bob does the same;
+     4. Bob answers m4.
+   As in ratchet.pv (pcs), after the leak the attacker only listens to the
+   headers. m1 and m2 are lost; m3 and m4 are secret again.
+
+   Variant fs: no leak at first, and the state of both leaks at the end:
+   every message stays secret, and is taken only as sent.
+   Mutants: m-no-mix (the secret of the exchange is not used),
+   m-kem-outside (compared with fs: the headers do not authenticate the
+   ML-KEM halves; the attacker swaps Alice's key, and Bob takes m1 with a
+   key that is not hers).
+   (*@ m-kem-outside: fs *) *)
+
+free sk: key [private].
+free m1, m2, m3, m4: bitstring [private].
+free toBob, toAlice: channel [private].
+
+event Sent(bitstring, bitstring, bitstring).
+event Received(bitstring, bitstring, bitstring).
+
+query attacker(m1).
+query attacker(m2).
+query attacker(m3).
+query attacker(m4).
+(* each message, and the half of an exchange that came with it *)
+query i: bitstring, m: bitstring, h: bitstring;
+  event(Received(i, m, h)) ==> event(Sent(i, m, h)).
+query i: bitstring, m: bitstring, h: bitstring; event(Received(i, m, h)).
+
+const info_root, one, two, ad, n1, n2, n3, n4, no_kem, no_ss: bitstring.
+(* what X25519 gives at each step, known to all *)
+const dh1, dh2, dh3, dh4: bitstring.
+fun p2b(kempk): bitstring [data, typeConverter].
+
+letfun root_key(rk: key, dh: bitstring, ss: bitstring) = hkdf(k2b(rk), (dh, ss), info_root).
+letfun chain_key(rk: key, dh: bitstring, ss: bitstring) = hkdf2(k2b(rk), (dh, ss), info_root).
+letfun msg_key(ck: key) = hmac(ck, one).
+letfun header(i: bitstring, half: bitstring) = (ad, i, half).  (*-m-kem-outside*)
+(*+m-kem-outside
+letfun header(i: bitstring, half: bitstring) = (ad, i).
+*)
+
+let Alice =
+  out(c, sk);              (*-fs*) (*-m-kem-outside*)
+  new a: kemsk;
+  let ka = p2b(kempub(a)) in
+  let rk1 = root_key(sk, dh1, no_ss) in
+  event Sent(n1, m1, ka);
+  out(c, (ka, aead(msg_key(chain_key(sk, dh1, no_ss)), header(n1, ka), m1)));
+  out(toBob, ka);          (*-fs*) (*-m-kem-outside*)
+  in(c, (ct: bitstring, x2: bitstring));
+  in(toAlice, =ct);        (*-fs*) (*-m-kem-outside*)
+  let rk2 = root_key(rk1, dh2, no_ss) in
+  let y2 = open(msg_key(chain_key(rk1, dh2, no_ss)), header(n2, ct), x2) in
+  event Received(n2, y2, ct);
+  let ss = kemdec(a, ct) in
+  (*+m-no-mix
+  let ss = no_ss in
+  *)
+  let rk3 = root_key(rk2, dh3, ss) in
+  event Sent(n3, m3, no_kem);
+  out(c, aead(msg_key(chain_key(rk2, dh3, ss)), header(n3, no_kem), m3));
+  in(c, x4: bitstring);
+  let rk4 = root_key(rk3, dh4, no_ss) in
+  let ck4 = chain_key(rk3, dh4, no_ss) in
+  let y4 = open(msg_key(ck4), header(n4, no_kem), x4) in
+  event Received(n4, y4, no_kem)
+  (*+fs
+  ; phase 1; out(c, (rk4, hmac(ck4, two)))
+  *)
+  .
+
+let Bob =
+  new coins: bitstring;
+  in(c, (ka: kempk, x1: bitstring));
+  in(toBob, =p2b(ka));     (*-fs*) (*-m-kem-outside*)
+  let rk1 = root_key(sk, dh1, no_ss) in
+  let y1 = open(msg_key(chain_key(sk, dh1, no_ss)), header(n1, p2b(ka)), x1) in
+  event Received(n1, y1, p2b(ka));
+  let ct = kemct(ka, coins) in
+  let ss = kemss(coins) in
+  (*+m-no-mix
+  let ss = no_ss in
+  *)
+  let rk2 = root_key(rk1, dh2, no_ss) in
+  event Sent(n2, m2, ct);
+  out(c, (ct, aead(msg_key(chain_key(rk1, dh2, no_ss)), header(n2, ct), m2)));
+  out(toAlice, ct);        (*-fs*) (*-m-kem-outside*)
+  in(c, x3: bitstring);
+  let rk3 = root_key(rk2, dh3, ss) in
+  let y3 = open(msg_key(chain_key(rk2, dh3, ss)), header(n3, no_kem), x3) in
+  event Received(n3, y3, no_kem);
+  let rk4 = root_key(rk3, dh4, no_ss) in
+  let ck4 = chain_key(rk3, dh4, no_ss) in
+  event Sent(n4, m4, no_kem);
+  out(c, aead(msg_key(ck4), header(n4, no_kem), m4))
+  (*+fs
+  ; phase 1; out(c, (rk4, hmac(ck4, two)))
+  *)
+  .
+
+process
+  (Alice | Bob)
