@@ -200,6 +200,15 @@ jobs:
       # .github/codecov.yml. Codecov takes uploads from a public repository
       # without a token, unless its settings ask for one. The CI does not
       # depend on it: the floors above are the check
+      #
+      # It never processes a report with the 64 characters of a SHA-256 commit
+      # hash. GitHub finds the commit from the first 40
+      - name: Commit, for Codecov
+        id: commit
+        if: ${{ !cancelled() }}
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "sha=${SHA:0:40}" >> "$GITHUB_OUTPUT"
       - name: Send to Codecov
         if: ${{ !cancelled() && github.ref_type != 'tag' && hashFiles('target/coverage/lcov.info') != '' }}
         continue-on-error: true
@@ -208,6 +217,7 @@ jobs:
         with:
           version: v11.4.0
           token: ${{ secrets.CODECOV_TOKEN }}
+          override_commit: ${{ steps.commit.outputs.sha }}
           files: target/coverage/lcov.info
           disable_search: true
           plugins: noop
