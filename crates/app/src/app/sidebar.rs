@@ -2,8 +2,9 @@
 //! our own state.
 
 use super::*;
+use gpui_component::menu::ContextMenuExt;
 
-pub(super) const SIDEBAR_W: f32 = 272.;
+pub(super) const SIDEBAR_W: f32 = 288.;
 
 impl HearthApp {
     pub(super) fn render_sidebar(&self, p: Pal, cx: &mut Context<Self>) -> Div {
@@ -12,20 +13,21 @@ impl HearthApp {
             .bg(p.side)
             .border_r_1()
             .border_color(p.side_border)
-            .child(
-                h_flex()
-                    .h(px(52.))
+            .child(match self.titled {
+                true => div().h_3(),
+                false => h_flex()
+                    .h(px(56.))
                     .flex_none()
                     .px_4()
                     .gap_2()
-                    .child(gpui::img(crate::assets::LOGO).size(px(20.)))
+                    .child(gpui::img(crate::assets::LOGO).size(px(24.)))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.side_fg)
                             .child("Hearth"),
                     ),
-            )
+            })
             .child(self.render_search(cx))
             .child(
                 v_flex()
@@ -71,8 +73,8 @@ impl HearthApp {
                     p,
                 )
                 .child(match conv {
-                    ConvId::Direct(id) => self.face(&id, 22.).into_any_element(),
-                    ConvId::Group(g) => self.group_face(&g, 22., p),
+                    ConvId::Direct(id) => self.face(&id, 26.).into_any_element(),
+                    ConvId::Group(g) => self.group_face(&g, 26., p),
                 })
                 .child(div().flex_1().min_w_0().truncate().child(name))
                 .when(unread > 0, |d| d.child(count_pill(unread, p)))
@@ -105,7 +107,7 @@ impl HearthApp {
                     Button::new("add-contact")
                         .icon(I::Plus)
                         .ghost()
-                        .xsmall()
+                        .small()
                         .tooltip_with_action("Add contact", &AddContact, Some("HearthApp"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.open_add_contact(None, window, cx)
@@ -130,7 +132,7 @@ impl HearthApp {
                     selected,
                     p,
                 )
-                .child(self.face(&id, 22.))
+                .child(self.face(&id, 26.))
                 .child(
                     div()
                         .flex_1()
@@ -139,12 +141,13 @@ impl HearthApp {
                         .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(c.name.clone()),
                 )
-                .when(c.pinned, |d| d.child(icon(I::Pin, 12., p.muted_fg)))
-                .when(c.muted, |d| d.child(icon(I::BellOff, 12., p.muted_fg)))
+                .when(c.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
+                .when(c.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
                 .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select(Some(ConvId::Direct(id)), None, window, cx);
                 }))
+                .context_menu(self.conversation_menu(ConvId::Direct(id), cx))
             }))
     }
 
@@ -157,7 +160,7 @@ impl HearthApp {
                 Button::new("add-group")
                     .icon(I::Plus)
                     .ghost()
-                    .xsmall()
+                    .small()
                     .tooltip_with_action("New group", &NewGroup, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_new_group(window, cx)
@@ -190,7 +193,7 @@ impl HearthApp {
                     .id(ElementId::Name(format!("g-{}", hex(&g)).into()))
                     .gap_1p5()
                     .px_2()
-                    .h(px(30.))
+                    .h(px(36.))
                     .rounded(p.radius)
                     .cursor_pointer()
                     .text_sm()
@@ -216,8 +219,8 @@ impl HearthApp {
                             .truncate()
                             .child(group.name.clone()),
                     )
-                    .when(group.pinned, |d| d.child(icon(I::Pin, 12., p.muted_fg)))
-                    .when(group.muted, |d| d.child(icon(I::BellOff, 12., p.muted_fg)))
+                    .when(group.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
+                    .when(group.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
                     .when(!open && group.unread > 0, |d| {
                         d.child(count_pill(group.unread, p))
                     })
@@ -226,7 +229,8 @@ impl HearthApp {
                             this.collapsed.insert(g);
                         }
                         cx.notify();
-                    })),
+                    }))
+                    .context_menu(self.conversation_menu(ConvId::Group(g), cx)),
             )
             .when(open, |d| d.child(self.render_channels(group, p, cx)))
     }
@@ -251,8 +255,8 @@ impl HearthApp {
                     selected,
                     p,
                 )
-                .h(px(28.))
-                .child(icon(I::Hash, 14., p.muted_fg))
+                .h(px(34.))
+                .child(icon(I::Hash, 16., p.muted_fg))
                 .child(div().flex_1().min_w_0().truncate().child(ch.clone()))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select(Some(ConvId::Group(g)), Some(ch2.clone()), window, cx);
@@ -264,10 +268,10 @@ impl HearthApp {
                     in_voice,
                     p,
                 )
-                .h(px(28.))
+                .h(px(34.))
                 .child(icon(
                     I::AudioLines,
-                    14.,
+                    16.,
                     if group.voice.is_empty() {
                         p.muted_fg
                     } else {
@@ -291,16 +295,16 @@ impl HearthApp {
                 h_flex()
                     .gap_2()
                     .pl_6()
-                    .h(px(26.))
-                    .text_xs()
+                    .h(px(30.))
+                    .text_sm()
                     .text_color(if speaking { p.side_fg } else { p.muted_fg })
-                    .child(self.voice_face(m, 18., speaking, p))
+                    .child(self.voice_face(m, 22., speaking, p))
                     .child(div().truncate().child(name))
             }))
     }
 
     /// How the connection is, and its color.
-    fn status(&self, p: Pal) -> (Hsla, String) {
+    pub(super) fn status(&self, p: Pal) -> (Hsla, String) {
         match &self.conn {
             _ if self.removed => (p.danger, "Offline · removed".to_string()),
             ConnState::Connected { rtt_ms, tcp: false } => {
@@ -324,13 +328,26 @@ impl HearthApp {
         }
     }
 
+    /// Try again now, while offline.
+    pub(super) fn reconnect_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let offline = matches!(self.conn, ConnState::Offline { .. }) && !self.removed;
+        offline.then(|| {
+            Button::new("reconnect")
+                .icon(I::RefreshCw)
+                .ghost()
+                .tooltip("Reconnect")
+                .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()))
+        })
+    }
+
     fn render_user_panel(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let (color, status) = self.status(p);
         let name = self.name_of(&self.me);
         let speaking = self.level_of(&self.me) > SPEAKING;
         h_flex()
-            .h(px(56.))
+            .h(px(64.))
             .flex_none()
+            .bg(p.card)
             .px_3()
             .gap_2()
             .border_t_1()
@@ -338,7 +355,7 @@ impl HearthApp {
             .child(
                 div()
                     .relative()
-                    .child(self.voice_face(&self.me, 30., speaking, p))
+                    .child(self.voice_face(&self.me, 34., speaking, p))
                     .child(
                         dot(color, 10.)
                             .absolute()
@@ -368,18 +385,7 @@ impl HearthApp {
                             .child(status),
                     ),
             )
-            .children(
-                (matches!(self.conn, ConnState::Offline { .. }) && !self.removed).then(|| {
-                    Button::new("reconnect")
-                        .icon(I::RefreshCw)
-                        .ghost()
-                        .small()
-                        .tooltip("Reconnect")
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()),
-                        )
-                }),
-            )
+            .children(self.reconnect_button(cx))
             .child(
                 Button::new("do-not-disturb")
                     .icon(if self.alerts.do_not_disturb {
@@ -388,7 +394,6 @@ impl HearthApp {
                         I::Bell
                     })
                     .ghost()
-                    .small()
                     .tooltip(if self.alerts.do_not_disturb {
                         "Do not disturb is on: no notifications, calls do not ring"
                     } else {
@@ -403,7 +408,6 @@ impl HearthApp {
                 Button::new("copy-id")
                     .icon(I::Copy)
                     .ghost()
-                    .small()
                     .tooltip("Copy my invite link")
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -415,7 +419,6 @@ impl HearthApp {
                 Button::new("settings")
                     .icon(I::Settings)
                     .ghost()
-                    .small()
                     .tooltip_with_action("Settings", &OpenSettings, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_settings(window, cx)

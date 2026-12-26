@@ -48,6 +48,7 @@ mod people;
 mod receive;
 mod relay;
 mod send;
+mod sounds;
 mod sync;
 mod views;
 use alerts::Told;
@@ -55,6 +56,7 @@ use call::{Call, Talk};
 use files::Upload;
 use linking::{Joining, Linking};
 use notes::Notes;
+use sounds::Sound;
 
 const MAX_BODY: usize = 8000;
 /// How often what changed is saved, unless something waits to be sent.
@@ -373,6 +375,7 @@ impl Engine {
                 _ = flush.tick() => {
                     self.notes_progress();
                     self.ring();
+                    self.sounds_progress();
                     self.alert_more();
                     self.talk_ends();
                     self.forget_old_keys();
@@ -601,6 +604,7 @@ impl Engine {
             Command::PinConv { conv, pinned } => self.pin_conv(conv, pinned),
             Command::SetLifetime { conv, secs } => self.set_lifetime(conv, secs),
             Command::ClearHistory(conv) => self.clear_history(conv),
+            Command::MessageSound => self.sound(Sound::Message),
             Command::SetAlerts(a) => self.set_alerts(a),
             Command::MarkRead(conv) => self.mark_read(conv),
             Command::SendText {
@@ -665,7 +669,7 @@ impl Engine {
             Command::AcceptCall(call) => self.accept_call(call),
             Command::DeclineCall(call) => self.decline_call(call),
             Command::JoinVoice(g) => self.join_voice(g),
-            Command::LeaveCall => self.leave_call(),
+            Command::LeaveCall => self.end_call(),
             Command::SetMuted(m) => self.set_muted(m),
             Command::SetDeafened(d) => self.set_deafened(d),
             Command::SetVolume { id, percent } => self.set_volume(id, percent),
@@ -674,6 +678,10 @@ impl Engine {
             Command::Talk(down) => self.talk(down),
             Command::SetUpdates(on) => {
                 self.st.updates = on;
+                self.dirty = true;
+            }
+            Command::SetAppearance(a) => {
+                self.st.appearance = a;
                 self.dirty = true;
             }
             Command::ListAudioDevices => crate::audio::list_devices(self.events.clone()),

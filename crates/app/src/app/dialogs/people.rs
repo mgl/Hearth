@@ -1,4 +1,4 @@
-//! Dialogs about people: add one, who a contact is, everyone blocked.
+//! Dialogs about people: add one, who a contact is.
 
 use super::*;
 
@@ -78,7 +78,7 @@ impl HearthApp {
                     administrators to let you in.";
         dialog
             .title("Add a contact or join a group")
-            .child(
+            .body(
                 v_flex()
                     .gap_4()
                     .child(note(help, p))
@@ -119,11 +119,13 @@ impl HearthApp {
             .title(
                 h_flex().gap_3().child(self.face(&id, 32.)).child(
                     div()
+                        .min_w_0()
+                        .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(self.name_of(&id)),
                 ),
             )
-            .child(
+            .body(
                 v_flex()
                     .gap_4()
                     .children(announced.map(|n| note(format!("Introduces themselves as “{n}”"), p)))
@@ -159,54 +161,15 @@ impl HearthApp {
                                 "Compare this number with your contact, out loud or in person. If \
                                  it matches on both sides, nobody is in the middle.",
                             )),
-                    ),
-            )
-            .footer(
-                self.footer(None, cx)
-                    .child(self.clear_button(conv, cx))
-                    .child(block)
-                    .child(remove),
-            )
-    }
-
-    pub(super) fn blocked_dialog(&self, dialog: Dialog, p: Pal, cx: &mut Context<Self>) -> Dialog {
-        let help = "You receive nothing from them, in your groups either. They are not told.";
-        let row = |(i, (id, name)): (usize, (&IdentityKey, &String))| {
-            h_flex()
-                .gap_3()
-                .child(avatar(name, 28.))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .child(div().truncate().child(name.clone()))
-                        .child(small(identity_to_string(id), p).truncate()),
-                )
-                .child(
-                    Button::new(("unblock", i))
-                        .label("Unblock")
-                        .outline()
-                        .small()
-                        .on_click(self.sends(Command::Unblock(*id))),
-                )
-        };
-        dialog
-            .title("Blocked")
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(note(help, p))
-                    .when(self.blocked.is_empty(), |d| {
-                        d.child(div().text_sm().text_color(p.fg).child("Nobody."))
-                    })
+                    )
+                    .child(div().h_px().bg(p.border))
                     .child(
-                        v_flex()
-                            .id("blocked")
-                            .max_h(px(320.))
-                            .overflow_y_scroll()
-                            .gap_1()
-                            .children(self.blocked.iter().enumerate().map(row)),
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(self.clear_button(conv, cx))
+                            .child(block)
+                            .child(remove),
                     ),
             )
             .footer(self.footer(None, cx))

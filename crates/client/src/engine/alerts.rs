@@ -10,7 +10,7 @@ const ALERT_GAP: Duration = Duration::from_secs(5);
 const ALERT_GAP_MAX: Duration = Duration::from_secs(300);
 /// Longest text shown in an alert, in characters.
 const ALERT_TEXT: usize = 200;
-/// Two rising notes and a pause (`cargo run -p hearth-voice --example ringtone`).
+/// Knocks on wood and a pause (`cargo run -p hearth-voice --example sounds`).
 const RINGTONE: &[u8] = include_bytes!("../../assets/ringtone.ogg");
 
 /// The last alert of a conversation.
@@ -176,6 +176,7 @@ impl Engine {
         self.notes.ring = match self.note_audio(false) {
             Ok(a) => {
                 a.play(RINGTONE.to_vec());
+                self.notes.sound = None;
                 Ring::On
             }
             Err(e) => {
@@ -216,7 +217,7 @@ mod tests {
             self.e.alert_more();
         }
 
-        fn friend(&mut self) {
+        pub(in crate::engine) fn friend(&mut self) {
             let (id, name) = (*PEER, "Ann".into());
             self.e.command(Command::AddContact { id, name });
         }
@@ -339,6 +340,7 @@ mod tests {
         let quiet = AlertSettings {
             do_not_disturb: true,
             preview: true,
+            ..AlertSettings::default()
         };
         b.e.command(Command::SetAlerts(quiet));
         assert!(b.e.told.is_empty(), "nor of what waited");
@@ -452,7 +454,7 @@ mod tests {
 
         b.e.command(Command::SetAlerts(AlertSettings {
             do_not_disturb: true,
-            preview: true,
+            ..AlertSettings::default()
         }));
         b.e.ring();
         assert_eq!(b.e.notes.ring, Ring::Off);

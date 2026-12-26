@@ -23,6 +23,7 @@ pub mod ctl {
     pub const DRED_DURATION: i32 = 4050;
     pub const OSCE_BWE: i32 = 4054;
     pub const SIGNAL_VOICE: i32 = 3001;
+    pub const SIGNAL_MUSIC: i32 = 3002;
 }
 
 pub const RATE: u32 = 48_000;
