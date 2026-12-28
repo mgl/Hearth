@@ -4,9 +4,9 @@
 #![no_main]
 
 use hearth_crypto::Identity;
-use hearth_crypto::session::{DirectMessage, SessionStore};
+use hearth_crypto::session::SessionStore;
 use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::{PrekeyBundle, decode, encode};
+use hearth_proto::PrekeyBundle;
 use libfuzzer_sys::fuzz_target;
 use std::sync::LazyLock;
 
@@ -31,9 +31,7 @@ impl Peer {
 
     fn bundle(&mut self, one_time: bool) -> PrekeyBundle {
         PrekeyBundle {
-            identity: self.identity.public,
-            identity_x: self.identity.x.public,
-            identity_x_sig: self.identity.x_sig,
+            key: self.identity.key().clone(),
             signed_prekey: self.prekeys.signed_prekey(self.identity),
             one_time: one_time.then(|| self.prekeys.generate_one_time(1).remove(0)),
         }
@@ -42,7 +40,7 @@ impl Peer {
 
 struct Sent {
     to: usize,
-    message: DirectMessage,
+    sealed: Vec<u8>,
     text: Vec<u8>,
     read: bool,
 }
@@ -72,10 +70,10 @@ fuzz_target!(|steps: &[u8]| {
             1 | 2 => {
                 let text = vec![sent.len() as u8; usize::from(arg)];
                 let peer = &IDENTITIES[to].public;
-                if let Ok(message) = peers[from].sessions.encrypt(peer, &text) {
+                if let Ok(sealed) = peers[from].sessions.seal(peer, &text) {
                     sent.push(Sent {
                         to,
-                        message,
+                        sealed,
                         text,
                         read: false,
                     });
@@ -87,29 +85,23 @@ fuzz_target!(|steps: &[u8]| {
                     continue;
                 };
                 let sent = &mut sent[i];
-                let mut message = sent.message.clone();
+                let mut sealed = sent.sealed.clone();
                 if kind == 7 {
-                    let mut bytes = encode(&message).unwrap();
-                    let at = usize::from(at) * bytes.len() / 256;
-                    bytes[at] ^= 1 << (step >> 5);
-                    let Ok(altered) = decode(&bytes) else {
-                        continue;
-                    };
-                    message = altered;
+                    let at = usize::from(at) * sealed.len() / 256;
+                    sealed[at] ^= 1 << (step >> 5);
                 }
                 let from = IDENTITIES[1 - sent.to].public;
                 let me = &mut peers[sent.to];
-                match me
-                    .sessions
-                    .decrypt(me.identity, &mut me.prekeys, &from, &message)
-                {
-                    Ok(text) => {
+                match me.sessions.open(me.identity, &mut me.prekeys, &sealed) {
+                    Ok((who, text)) => {
+                        assert_eq!(sealed, sent.sealed, "a forged message was read");
+                        assert_eq!(who, from);
                         assert!(!sent.read, "read twice");
                         assert_eq!(text, sent.text);
                         sent.read = true;
                     }
                     Err(e) => {
-                        let untouched = message == sent.message;
+                        let untouched = sealed == sent.sealed;
                         assert!(sent.read || !untouched, "lost: {e:?}");
                     }
                 }

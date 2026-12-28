@@ -216,7 +216,7 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
         Request::BlobPut { blob, index, data } => {
             done(shared.blobs.put(blob, index, data, now).await)
         }
-        Request::BlobGet { blob, index } => match shared.blobs.get(blob, index).await {
+        Request::BlobGet { blob, index } => match shared.blobs.get_here(blob, index).await {
             Ok(data) => Reply::Chunk(data),
             Err(code) => Reply::Refused(code),
         },
@@ -290,7 +290,7 @@ fn attach(
     Some(Mailbox {
         pending: st.pending(&identity).unwrap_or_default(),
         one_time: st.one_time_count(&identity).unwrap_or(0) as u32,
-        has_bundle: st.has_bundle(&identity).unwrap_or(false),
+        bundle: st.published(&identity).unwrap_or_default(),
     })
 }
 

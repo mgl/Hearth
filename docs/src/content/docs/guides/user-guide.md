@@ -162,12 +162,21 @@ send your first message, and shows them while its tab is open.
 ## Files and images
 
 Click the paperclip left of the composer, or drop files on the conversation
-(desktop). Files up to 100 MB are encrypted on your device, in chunks, before
-they leave it; the relay keeps them for 30 days by default. Images show
-inline. Transfers resume after a disconnection.
+(desktop). They are encrypted on your device before they leave it. Images show
+inline.
+
+A file can be as large as your relay allows: 5 GB, unless its owner chose
+otherwise. The paperclip says how much. The relay keeps files for 30 days by
+default, and less if it runs out of space.
 
 To keep a file, click **Save**: the desktop app asks where, the browser puts
-it in your downloads.
+it in your downloads. The cross on a file stops its transfer.
+
+Transfers go on by themselves after a disconnection. In the desktop app, they
+also go on after you close Hearth and start it again, as long as you leave the
+file you send where it is and as it is.
+
+In the browser, files are at most 100 MiB, sent or received.
 
 ## Voice messages
 
@@ -302,6 +311,9 @@ calls, and show what you send, read or change on the others.
 2. On the new device, start Hearth. If it asks for a relay, give the same one.
    Before you add anyone, choose **Link to my other device** and type the code.
 3. On the first device, check that the new one is yours and choose **Add it**.
+
+On an Android phone, start the app and scan the QR code shown beside the code:
+it holds the relay too.
 
 The new device then gets your contacts, groups and messages. A file opens on it
 as long as the relay keeps it.

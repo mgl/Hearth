@@ -9,7 +9,7 @@
 //! exchange is of no use to a future quantum computer either.
 
 use crate::identity::Identity;
-use crate::prims::{Aead, XKeyPair, hkdf, random, sha256};
+use crate::prims::{Aead, hkdf, random, sha256};
 use crate::{CryptoError, Result};
 use zeroize::Zeroizing;
 
@@ -99,8 +99,7 @@ impl LinkCode {
 
     /// Who receives what the new device says, while the code is shown.
     pub fn address(&self) -> Result<Identity> {
-        let x = XKeyPair::from_secret(*self.derive(b"hearth-link-v1 address x25519"))?;
-        Identity::from_parts(*self.derive(b"hearth-link-v1 address ed25519"), x)
+        Identity::from_seed(*self.derive(b"hearth-link-v2 address"))
     }
 
     fn key(&self, way: Way) -> Aead {
@@ -211,10 +210,9 @@ mod tests {
         let code = LinkCode::generate();
         let again = LinkCode::parse(&code.text()).unwrap();
         let (a, b) = (code.address().unwrap(), again.address().unwrap());
-        assert_eq!((a.public, a.x.public), (b.public, b.x.public));
+        assert_eq!(a.public, b.public);
         let other = LinkCode::generate().address().unwrap();
         assert_ne!(a.public, other.public);
-        assert_ne!(a.x.public, other.x.public);
     }
 
     #[test]

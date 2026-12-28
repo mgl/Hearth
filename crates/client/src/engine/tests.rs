@@ -13,13 +13,15 @@ use hearth_proto::media::MAX_PROOFS;
 use std::sync::LazyLock;
 
 mod call;
+mod files;
 mod groups;
 mod people;
 
 fn connected() -> NetEvent {
     NetEvent::Connected {
         one_time_remaining: 0,
-        has_bundle: false,
+        signed_prekey: None,
+        max_file: MAX_FILE,
         tcp: false,
     }
 }
@@ -70,8 +72,7 @@ async fn a_voice_message_plays_once_downloaded_unless_stopped() {
     let mut b = Bench::new("voice");
     let (conv, id, blob) = (ConvId::Direct(*PEER), MsgId::default(), [1; 16]);
     let file = FileRef {
-        blob,
-        key: [1; 32],
+        parts: vec![Part { blob, key: [1; 32] }],
         size: 1,
         name: String::new(),
         mime: String::new(),
@@ -446,17 +447,23 @@ async fn the_relay_gets_one_time_keys_when_it_runs_low() {
     for (one_time_remaining, has_bundle, sent) in cases {
         b.e.st.prekeys.clear_one_time();
         b.e.st.prekeys.generate_one_time(1);
+        let signed_prekey = has_bundle.then(|| b.e.st.prekeys.signed_key());
         b.e.net_event(NetEvent::Connected {
             one_time_remaining,
-            has_bundle,
+            signed_prekey,
+            max_file: MAX_FILE,
             tcp: false,
         });
         b.saved();
         let kept = usize::from(has_bundle);
         assert_eq!(b.e.st.prekeys.one_time_count(), kept + sent);
-        let uploads = std::iter::from_fn(|| b.out.try_recv().ok())
-            .filter(|m| matches!(m, ClientMsg::UploadOneTime { .. }));
-        assert_eq!(uploads.count(), sent / ONE_TIME_BATCH);
+        let (out, _) = left(&mut b);
+        let count = |f: fn(&ClientMsg) -> bool| out.iter().filter(|m| f(m)).count();
+        let uploads = count(|m| matches!(m, ClientMsg::UploadOneTime { .. }));
+        assert_eq!(uploads, sent / ONE_TIME_BATCH);
+        // the bundle is large: not again for nothing
+        let bundles = count(|m| matches!(m, ClientMsg::PublishBundle { .. }));
+        assert_eq!(bundles, usize::from(!has_bundle));
     }
 }
 
@@ -489,12 +496,8 @@ async fn the_keys_of_someone_else_are_not_used() {
     b.e.anon_connected = false;
     let id = Identity::generate();
     let bundle = PrekeyBundle {
-        identity: id.public,
-        identity_x: id.x.public,
-        identity_x_sig: id.x_sig,
-        signed_prekey: State::new(id.to_secret(), now_millis())
-            .prekeys
-            .signed_prekey(&id),
+        key: id.key().clone(),
+        signed_prekey: State::new(now_millis()).prekeys.signed_prekey(&id),
         one_time: None,
     };
     let bundle = Some(Box::new(bundle));
@@ -508,14 +511,14 @@ async fn the_keys_of_someone_else_are_not_used() {
 }
 
 #[tokio::test]
-async fn a_file_of_the_maximum_size_is_sent() {
+async fn a_file_of_the_maximum_size_is_sent_from_memory() {
     let mut b = Bench::new("size");
     for (more, uploads) in [(1, 0), (0, 1)] {
         b.e.command(Command::SendFile {
             conv: ConvId::Direct(*PEER),
             channel: None,
             name: String::new(),
-            data: vec![0; MAX_FILE as usize + more],
+            data: vec![0; MAX_IN_MEMORY as usize + more],
             caption: String::new(),
             reply: None,
         });
@@ -530,14 +533,14 @@ async fn reading_a_conversation_is_told_once() {
     let g = b.join_group(false);
     let mut key = OwnSenderKey::generate();
     b.knows(*PEER);
-    b.e.sender_key(*PEER, &key.distribution(g));
+    b.e.sender_key(*PEER, &key.distribution(g, &b.e.me()));
     for _ in 0..2 {
         b.receive_text(*PEER);
         let text = GroupContent::Message {
             channel: "nowhere".into(),
             message: Message::text(random(), 0, "hello".into()),
         };
-        let m = key.encrypt(g, *PEER, &encode(&text).unwrap());
+        let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
         b.e.group_message(m, 0);
     }
     assert_eq!(b.contact(*PEER).unread, 2);
@@ -561,7 +564,7 @@ async fn messages_that_cannot_be_read_yet_are_kept_up_to_a_limit() {
     let mut b = Bench::new("early");
     let mut key = OwnSenderKey::generate();
     for ts in 0..=PENDING_GROUP_MAX as u64 {
-        b.e.group_message(key.encrypt(*GROUP, *PEER, &[]), ts);
+        b.e.group_message(key.encrypt(*GROUP, *PEER, &[b.e.me()], &[]), ts);
     }
     assert_eq!(b.e.st.pending_group.len(), PENDING_GROUP_MAX);
     assert_eq!(b.e.st.pending_group[0].ts, 1, "the oldest goes");
@@ -616,8 +619,10 @@ async fn a_file_sent_again_does_not_replace_the_first() {
     let id = random();
     for (from, blob) in [(*PEER, [1; 16]), (*PEER, [2; 16]), (*OTHER, [3; 16])] {
         let file = FileRef {
-            blob,
-            key: random(),
+            parts: vec![Part {
+                blob,
+                key: random(),
+            }],
             size: 1,
             name: "notes.txt".into(),
             mime: "text/plain".into(),
@@ -629,7 +634,7 @@ async fn a_file_sent_again_does_not_replace_the_first() {
             ..Message::text(id, 0, String::new())
         };
         b.e.direct(from, 0, DirectContent::Message(m));
-        assert_eq!(b.e.st.files[&id].blob, [1; 16]);
+        assert_eq!(b.e.st.files[&id].id(), [1; 16]);
     }
 }
 

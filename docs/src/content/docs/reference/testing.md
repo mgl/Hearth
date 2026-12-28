@@ -11,6 +11,7 @@ fuzzing also run every week, for longer.
 | Unit | Every crate, next to the code | `cargo test --workspace` |
 | End to end, native | A real relay and real clients over local QUIC and TLS/TCP | `client/tests/` |
 | End to end, browser | The wasm build in Chromium against a relay and a native peer | `scripts/web-e2e.sh` |
+| Android | The app on a virtual phone joins a computer by its code and writes, through a real relay; the same without the interface | `android/app/src/test`, `mobile/tests/phone.rs` |
 | Relay | Admission, the control protocol's checks and limits, as a client sees them | `server/tests/` |
 | Several relays | Clients on different relays of a cluster; relays that crash, restart, come back empty | `server/tests/cluster.rs`, `client/tests/e2e.rs` |
 | Crashes | Writes cut at every step; a client and a relay killed while they work | `client/tests/crash.rs`, the unit tests of `store` and `kv` |
@@ -137,8 +138,8 @@ Once the bug is fixed, add a unit test, and move the input to
 ## Formal verification
 
 [formal/](https://github.com/mgl/hearth/blob/main/formal/README.md) models the
-protocols in ProVerif: PQXDH, the Double Ratchet, sealed envelopes, groups,
-files, calls, devices, upload tokens and signing in to the relay. `scripts/formal.sh` proves
+protocols in ProVerif: signatures, PQXDH, the Double Ratchet, sealed envelopes,
+groups, files, calls, devices, upload tokens and signing in to the relay. `scripts/formal.sh` proves
 each model, its scenarios and its mutants, and compares what ProVerif answers
 with `formal/proverif/results`; `HEARTH_BLESS=1` records them again. A mutant
 drops one check that the code makes, and must break a property. CI
@@ -230,6 +231,7 @@ depend on how busy the machine is:
 | `media_seal`, `media_open` | 20 ms of voice, encrypted and decrypted |
 | `media_group_seal`, `media_group_open` | the same in a call of five, with the proofs of who sent it |
 | `ratchet_*`, `direct_*` | a 200-byte message in the Double Ratchet, and its sealed envelope |
+| `session_start`, `session_accept` | the handshake that starts a session, with its first message |
 | `group_encrypt`, `group_decrypt`, `group_seal`, `group_open` | the same for a group: sender key, then envelope |
 | `file_seal`, `file_open` | a 64 KiB chunk of a file |
 | `frame_write`, `frame_read` | a delivery of 512 bytes on the control stream |
@@ -264,6 +266,7 @@ the protocol without encrypting:
 | `messages` | Messages between people who are there, to one or many recipients |
 | `backlog` | The same while messages wait for many who are away; then the relay is killed and starts again |
 | `calls` | One voice packet every 20 ms in each room |
+| `files` | People send a file each at once, then others fetch them |
 | `failover` | Messages while one of several relays is killed, then comes back |
 
 CI runs small versions of them (`scripts/relay-stress.sh`), in which no message

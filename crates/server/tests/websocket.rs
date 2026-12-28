@@ -121,9 +121,9 @@ async fn browsers_connect_over_a_websocket() {
         let binding = WebBinding::Host("localhost".into());
         let hello = |binding: WebBinding, sig| ClientMsg::WebHello {
             version: PROTOCOL_VERSION,
-            identity: me.public,
+            key: Box::new(me.key().clone()),
             binding,
-            sig,
+            sig: Box::new(sig),
         };
         let sig = me.sign(&web_auth_message(&nonce, &binding));
         send(&mut ws, &hello(binding, sig)).await;

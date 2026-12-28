@@ -1,0 +1,3 @@
+RESULT event(Takes(vk(edA[]),dsapk(dsaA[]),id,m)) ==> event(Signs(id,m)) is false.
+RESULT event(Takes(vk(edA[]),d,id,m)) ==> event(Signs(id,m)) is false.
+RESULT not event(Takes(vk(edA[]),dsapk(dsaA[]),id,m)) is false.

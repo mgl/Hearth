@@ -254,7 +254,7 @@ pub(super) fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
         .border_1()
         .border_color(p.border)
         .bg(p.muted)
-        .font_family("monospace")
+        .font_family(crate::theme::MONO)
         .text_xs()
         .text_color(p.fg)
         .child(text.into())

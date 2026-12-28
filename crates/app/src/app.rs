@@ -50,7 +50,7 @@ mod voice_notes;
 use alerts::About;
 use calls::SPEAKING;
 use conversation::COLUMN_W;
-use dialogs::{Modal, RELAY_EXAMPLE, RELAY_HELP, fmt_lifetime};
+use dialogs::{Modal, RELAY_EXAMPLE, RELAY_HELP, ShownLink, fmt_lifetime};
 use faces::Faces;
 use files::{FileSlot, PREVIEW_H};
 use messages::{Composing, Pasted};
@@ -136,6 +136,8 @@ pub struct HearthApp {
     /// The main one first.
     own_devices: Vec<DeviceView>,
     linking: LinkStep,
+    /// The code on screen for a new device, as a phone scans it.
+    device_link: Option<ShownLink>,
     /// Our main device removed this one.
     removed: bool,
     voice: VoiceSettings,
@@ -213,6 +215,8 @@ pub struct HearthApp {
     incoming: Vec<(CallId, IdentityKey)>,
     levels: HashMap<Option<IdentityKey>, f32>,
     files: HashMap<MsgId, FileSlot>,
+    /// The largest that the relay takes, once known.
+    max_file: Option<u64>,
     /// Files to save as soon as they arrive.
     save_when_ready: HashSet<MsgId>,
     /// The voice message being recorded, and the one being played.
@@ -317,6 +321,7 @@ impl HearthApp {
             passphrase: false,
             own_devices: Vec::new(),
             linking: LinkStep::Idle,
+            device_link: None,
             removed: false,
             voice: VoiceSettings::default(),
             push_to_talk: PushToTalk::default(),
@@ -369,6 +374,7 @@ impl HearthApp {
             incoming: Vec::new(),
             levels: HashMap::new(),
             files: HashMap::new(),
+            max_file: None,
             save_when_ready: HashSet::new(),
             focus,
             _subs: vec![sub, searching, active, resized],

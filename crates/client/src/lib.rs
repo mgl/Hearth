@@ -25,6 +25,8 @@ mod store;
 mod transfer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod update;
+// phones build without video: what sends it has no use there yet
+#[cfg_attr(not(any(native_video, target_arch = "wasm32")), allow(dead_code))]
 mod video;
 mod wallet;
 #[cfg(target_arch = "wasm32")]
@@ -35,7 +37,7 @@ mod web;
 pub mod fuzz {
     pub use crate::admins::Admin;
     pub use crate::content::{
-        Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
+        Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part,
     };
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;

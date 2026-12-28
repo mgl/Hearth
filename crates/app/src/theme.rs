@@ -5,6 +5,20 @@ use gpui::{App, Global, Window, px};
 use gpui_component::{Theme, ThemeMode, ThemeRegistry, scroll::ScrollbarMode};
 use hearth_client::Appearance;
 
+/// The font of the interface where the system may have none: an embedded one.
+/// Elsewhere, that of the system.
+#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
+pub const SANS: &str = "Inter Variable";
+
+/// The font of what is compared or copied: IDs, links, safety numbers.
+pub const MONO: &str = if cfg!(target_os = "windows") {
+    "Consolas"
+} else if cfg!(target_os = "macos") {
+    "Menlo"
+} else {
+    "Fira Mono" // embedded
+};
+
 /// What the window shows.
 #[derive(Clone, Copy, Default)]
 struct Chosen {
@@ -23,12 +37,11 @@ fn apply_tweaks(cx: &mut App) {
     t.shadow = true;
     // that there is more below has to show
     t.scrollbar_mode = ScrollbarMode::Always;
-    // the browser has no system fonts for GPUI: use the embedded ones
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
     {
-        t.font_family = "Inter Variable".into();
-        t.mono_font_family = "Fira Mono".into();
+        t.font_family = SANS.into();
     }
+    t.mono_font_family = MONO.into();
 }
 
 fn apply(window: &mut Window, cx: &mut App) {

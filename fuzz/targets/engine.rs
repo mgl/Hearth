@@ -4,7 +4,7 @@
 #![no_main]
 
 use hearth_client::fuzz::{
-    Admin, Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
+    Admin, Bench, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part,
 };
 use hearth_client::{Command, ConvId, GroupId, GroupInvite, IdentityKey};
 use hearth_crypto::media::{MediaKey, ProofKey};
@@ -43,8 +43,10 @@ fn number(n: u8) -> u64 {
 
 fn file(n: u8) -> FileRef {
     FileRef {
-        blob: [1; 16],
-        key: [1; 32],
+        parts: vec![Part {
+            blob: [1; 16],
+            key: [1; 32],
+        }],
         size: number(n),
         name: NAMES[usize::from(n % 4)].into(),
         mime: "image/png".into(),
@@ -96,7 +98,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                 let key = keys
                     .entry((from, group))
                     .or_insert_with(OwnSenderKey::generate);
-                bench.group_message(key.encrypt(group, from, &encode(&c).unwrap()));
+                bench.group_message(key.encrypt(group, from, &[me], &encode(&c).unwrap()));
             };
             match what % 24 {
                 0 | 1 => {
@@ -214,7 +216,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     let key = keys
                         .entry((from, group))
                         .or_insert_with(OwnSenderKey::generate)
-                        .distribution(group);
+                        .distribution(group, &me);
                     bench.direct(from, DirectContent::SenderKey(key))
                 }
                 7 | 8 if b % 4 == 0 => {
