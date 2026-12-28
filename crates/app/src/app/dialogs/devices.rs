@@ -1,5 +1,5 @@
-//! The dialogs that add a device to our identity, or make this one a device
-//! of someone who is already on Hearth.
+//! The settings that add a device to our identity, and the dialog that makes
+//! this one a device of someone who is already on Hearth.
 
 use super::*;
 
@@ -19,15 +19,6 @@ impl HearthApp {
         self.own_devices.iter().any(|d| d.main && d.this)
     }
 
-    /// What this device is for our identity, in the settings.
-    pub(in crate::app) fn role(&self) -> &'static str {
-        if self.is_main() {
-            "Main device"
-        } else {
-            "Linked device"
-        }
-    }
-
     pub(in crate::app) fn open_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let code = Self::text_input("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X", None, window, cx);
         let name = Some(default_name().to_string());
@@ -35,8 +26,8 @@ impl HearthApp {
         self.open_modal(Modal::Join([code, name]), window, cx);
     }
 
-    /// A dialog that shows how linking goes was closed.
-    pub(super) fn stop_linking(&self) {
+    /// What shows how linking goes was closed.
+    pub(in crate::app) fn stop_linking(&self) {
         // the copy of the profile goes on by itself
         if !matches!(self.linking, LinkStep::Idle | LinkStep::Copying) {
             self.client.send(Command::CancelLinking);
@@ -57,7 +48,8 @@ impl HearthApp {
         self.linking = step;
     }
 
-    pub(super) fn devices_dialog(&self, dialog: Dialog, p: Pal, cx: &mut Context<Self>) -> Dialog {
+    /// Our devices, and adding one.
+    pub(in crate::app) fn devices_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let main = self.is_main();
         let devices = self.own_devices.iter().enumerate().map(|(i, d)| {
             let name = match (&*d.name, d.main) {
@@ -74,6 +66,7 @@ impl HearthApp {
             let (key, shown) = (d.key, SharedString::from(name.to_string()));
             h_flex()
                 .gap_3()
+                .child(icon(I::Monitor, 20., p.muted_fg))
                 .child(
                     v_flex()
                         .flex_1()
@@ -149,7 +142,7 @@ impl HearthApp {
                     )
             }
             LinkStep::Copying => v_flex().child(note("Copying your profile to the new device…", p)),
-            LinkStep::Idle | LinkStep::Waiting if main => v_flex().child(
+            LinkStep::Idle | LinkStep::Waiting if main => h_flex().child(
                 Button::new("device-link")
                     .icon(I::Plus)
                     .label("Add a device")
@@ -161,21 +154,16 @@ impl HearthApp {
                 p,
             )),
         };
-        dialog
-            .title("Your devices")
-            .child(
-                v_flex()
-                    .gap_4()
-                    .child(note(
-                        "Your messages come to all of them. One that you remove gets nothing \
-                         more, and keeps what it has.",
-                        p,
-                    ))
-                    .child(v_flex().gap_2().children(devices))
-                    .child(div().h_px().bg(p.border))
-                    .child(step),
-            )
-            .footer(self.footer(None, cx))
+        v_flex()
+            .gap_4()
+            .child(note(
+                "Your messages come to all of them. One that you remove gets nothing more, and \
+                 keeps what it has.",
+                p,
+            ))
+            .child(v_flex().gap_3().children(devices))
+            .child(div().h_px().bg(p.border))
+            .child(step)
     }
 
     pub(super) fn join_dialog(
@@ -189,14 +177,14 @@ impl HearthApp {
             LinkStep::Waiting => "Now accept this device on the other one.",
             LinkStep::Copying => "Copying your profile…",
             _ => {
-                "On the device you already use, open Settings, Devices…, then “Add a device”. It \
+                "On the device you already use, open Settings, Devices, then “Add a device”. It \
                  shows a code to type here. Both have to use the same relay."
             }
         };
         let idle = self.linking == LinkStep::Idle;
         dialog
             .title("Link to my other device")
-            .child(v_flex().gap_4().child(note(text, p)).when(idle, |d| {
+            .body(v_flex().gap_4().child(note(text, p)).when(idle, |d| {
                 d.child(field("Code", Input::new(code), p)).child(field(
                     "Name of this device",
                     Input::new(name),

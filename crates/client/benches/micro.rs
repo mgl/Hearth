@@ -15,10 +15,12 @@ use hearth_crypto::file::{CHUNK, FileCipher};
 use hearth_crypto::media::{MediaReceiver, MediaSender, OwnKey};
 use hearth_crypto::prims::{XKeyPair, random};
 use hearth_crypto::ratchet::Ratchet;
-use hearth_crypto::seal::{GroupSeal, open_direct, seal_direct};
+use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupKeyStore, OwnSenderKey};
+use hearth_crypto::session::SessionStore;
+use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::frame::{read_frame, write_frame};
-use hearth_proto::{ServerMsg, record};
+use hearth_proto::{PrekeyBundle, ServerMsg, record};
 use hearth_voice::pipeline::{Mixer, VoiceEncoder, desktop_complexity};
 use hearth_voice::{FRAME, RATE};
 use std::hint::black_box;
@@ -140,26 +142,53 @@ fn encryption() {
         black_box(bob.decrypt(&sent[i]).unwrap());
     });
 
+    // a conversation both have written in, in its envelopes
+    let mut prekeys = PrekeyStore::new(0);
+    let bundle = PrekeyBundle {
+        key: to.key().clone(),
+        signed_prekey: prekeys.signed_prekey(&to),
+        one_time: None,
+    };
+    let (mut ours, mut theirs) = (SessionStore::default(), SessionStore::default());
+    ours.start(&from, &bundle).unwrap();
+    let first = ours.seal(&to.public, &text).unwrap();
+    theirs.open(&to, &mut prekeys, &first).unwrap();
+    let answer = theirs.seal(&from.public, &text).unwrap();
+    let mut none = PrekeyStore::new(0);
+    ours.open(&from, &mut none, &answer).unwrap();
     let mut sealed = Vec::with_capacity(TEXT + 1);
     case("direct_seal", TEXT, |_| {
-        sealed.push(seal_direct(&from, &to.x.public, &text).unwrap());
+        sealed.push(ours.seal(&to.public, &text).unwrap());
     });
     case("direct_open", TEXT, |i| {
-        black_box(open_direct(&to, &sealed[i]).unwrap());
+        black_box(theirs.open(&to, &mut prekeys, &sealed[i]).unwrap());
+    });
+
+    // what a session starts with
+    const STARTS: usize = 20;
+    let mut firsts = Vec::with_capacity(STARTS + 1);
+    case("session_start", STARTS, |_| {
+        let mut sessions = SessionStore::default();
+        sessions.start(&from, &bundle).unwrap();
+        firsts.push(sessions.seal(&to.public, &text).unwrap());
+    });
+    case("session_accept", STARTS, |i| {
+        let mut sessions = SessionStore::default();
+        black_box(sessions.open(&to, &mut prekeys, &firsts[i]).unwrap());
     });
 
     // as the client does: the sender key's message, then the group's envelope
     let mut own = OwnSenderKey::generate();
     let mut members = GroupKeyStore::default();
-    members.add(from.public, &own.distribution(group));
+    members.add(from.public, &own.distribution(group, &to.public));
     let mut sent = Vec::with_capacity(TEXT + 1);
     case("group_encrypt", TEXT, |_| {
-        sent.push(own.encrypt(group, from.public, &text));
+        sent.push(own.encrypt(group, from.public, &[to.public], &text));
     });
     case("group_decrypt", TEXT, |i| {
         black_box(members.decrypt(&sent[i]).unwrap());
     });
-    let envelope = GroupSeal::new(&key);
+    let envelope = SharedSeal::group(&key);
     let mut sealed = Vec::with_capacity(TEXT + 1);
     case("group_seal", TEXT, |_| sealed.push(envelope.seal(&text)));
     case("group_open", TEXT, |i| {

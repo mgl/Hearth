@@ -11,16 +11,16 @@ use crate::net::{Net, NetEvent};
 use crate::picture::is_picture;
 use crate::rt::{self, Instant};
 use crate::store::*;
-use crate::transfer::{self, MemoryCache};
+use crate::transfer::{self, MemoryCache, OutFile};
 use crate::video::{self, Pictures, What};
 use crate::wallet::Wallet;
 use hearth_crypto::Identity;
 use hearth_crypto::devices::{Devices, open_record, record_slot};
+use hearth_crypto::identity::id_of;
 use hearth_crypto::link::LinkCode;
 use hearth_crypto::prims::{random, sha256};
-use hearth_crypto::seal::{GroupSeal, Opened, open_direct, seal_direct};
+use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, SenderKeyDistribution};
-use hearth_crypto::session::DirectMessage;
 use hearth_crypto::{CryptoError, identity_to_string};
 use hearth_proto::*;
 use hearth_video::Source;
@@ -48,13 +48,15 @@ mod people;
 mod receive;
 mod relay;
 mod send;
+mod sounds;
 mod sync;
 mod views;
 use alerts::Told;
 use call::{Call, Talk};
-use files::Upload;
+use files::{Saving, Sending, Upload};
 use linking::{Joining, Linking};
 use notes::Notes;
+use sounds::Sound;
 
 const MAX_BODY: usize = 8000;
 /// How often what changed is saved, unless something waits to be sent.
@@ -63,6 +65,9 @@ const SAVE_EVERY: Duration = Duration::from_millis(150);
 const SAVE_AGAIN: Duration = Duration::from_secs(5);
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
+/// How long we count on the relay to keep the handshake of a session, which
+/// is several kB: the messages after it cannot be read without.
+const HANDSHAKE_AGAIN_MS: u64 = 3600 * 1000;
 /// Longest name of a person, in characters.
 const MAX_PERSON_NAME: usize = 48;
 
@@ -73,7 +78,9 @@ pub enum Internal {
     Asked { id: u64, payload: bytes::Bytes },
     /// The copy for a new device is on the relay, or not.
     CopyGiven {
+        /// The device, which reads at `to` until it has the copy.
         key: IdentityKey,
+        to: IdentityKey,
         code: LinkCode,
         result: Result<FileRef, String>,
     },
@@ -81,6 +88,8 @@ pub enum Internal {
     CopyTaken(Result<Vec<u8>, String>),
     /// The record of a person.
     Devices(IdentityKey, Option<Vec<u8>>),
+    /// The relay has this version of the list of our devices.
+    DevicesKept(u64),
     /// The relay does not have our devices: tell it again.
     DevicesNotKept,
     /// An asynchronous state write finished (browser storage).
@@ -106,10 +115,28 @@ pub enum Internal {
     /// A voice message recorded, or why it could not be.
     #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
     Recorded(Result<Option<(Vec<u8>, u32)>, String>),
+    /// A file to send was opened, or could not be.
+    Opened {
+        to: Sending,
+        file: Result<OutFile, String>,
+    },
+    /// The same, for one that a restart stopped.
+    Reopened {
+        id: MsgId,
+        file: Result<OutFile, String>,
+    },
+    /// The relay has the next part of a file.
+    PartSent { id: MsgId, part: Part },
     /// An upload ended.
     Uploaded {
         id: MsgId,
-        result: Result<BlobId, String>,
+        result: Result<Vec<Part>, String>,
+    },
+    /// A file was saved where the user wanted it.
+    FileSaved {
+        conv: ConvId,
+        id: MsgId,
+        result: Result<(), String>,
     },
     /// A file was read from the cache or downloaded.
     Fetched {
@@ -180,10 +207,13 @@ pub struct Engine {
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
     uploads: HashMap<MsgId, Upload>,
+    saves: HashMap<MsgId, Saving>,
+    /// The largest file that the relay takes, once it told us.
+    max_file: u64,
     wallet: Wallet,
     /// The wallet was filled for this anonymous session.
     stocked: bool,
-    downloads: HashMap<MsgId, rt::Task>,
+    downloads: HashMap<MsgId, rt::Scoped>,
     files: MemoryCache,
     files_dir: Option<std::path::PathBuf>,
     notes: Notes,
@@ -197,6 +227,10 @@ pub struct Engine {
     joined: bool,
     /// Our devices may have changed without a word: ask the relay.
     check_devices: bool,
+    /// The version of our list that the relay has, and when it took it.
+    devices_kept: Option<(u64, Instant)>,
+    /// The relay knew nothing of us: it asks a token for our list.
+    devices_cost: bool,
     /// The relay did not take our devices.
     publish_again: bool,
     /// We do what another of our devices did: nobody is told.
@@ -253,13 +287,15 @@ impl Engine {
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
         let files_dir = storage.files_dir();
         let mut st = st;
-        // uploads do not survive a restart: the file is no longer in memory
+        // those of files that were only in memory do not survive a restart
+        st.uploads.retain(|_, u| u.on_disk.is_some());
         for h in st.history.values_mut() {
             let lost = |m: &MessageView| {
                 m.outgoing
                     && m.status == MessageStatus::Pending
                     && m.attachment.is_some()
                     && !st.files.contains_key(&m.id)
+                    && !st.uploads.contains_key(&m.id)
             };
             // looked for first: what is borrowed to be changed is saved again
             let lost: Vec<usize> = (0..h.len()).filter(|&i| lost(&h[i])).collect();
@@ -291,6 +327,8 @@ impl Engine {
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
+            saves: HashMap::new(),
+            max_file: MAX_FILE,
             wallet,
             stocked: false,
             downloads: HashMap::new(),
@@ -302,6 +340,8 @@ impl Engine {
             joining: None,
             joined: false,
             check_devices: false,
+            devices_kept: None,
+            devices_cost: false,
             publish_again: false,
             mirroring: false,
             talk: Talk::default(),
@@ -330,8 +370,9 @@ impl Engine {
         self.emit(Event::Ready(Box::new(self.snapshot())));
         rt::spawn(transfer::disk::prune(
             self.files_dir.clone(),
-            self.st.files.values().map(|f| f.blob).collect(),
+            self.st.files.values().map(FileRef::id).collect(),
         ));
+        self.resume_files();
         let mut flush = rt::Interval::new(SAVE_EVERY);
         let mut maint = rt::Interval::new(Duration::from_secs(15));
         self.tell_restored();
@@ -359,6 +400,7 @@ impl Engine {
                 _ = flush.tick() => {
                     self.notes_progress();
                     self.ring();
+                    self.sounds_progress();
                     self.alert_more();
                     self.talk_ends();
                     self.forget_old_keys();
@@ -483,6 +525,8 @@ impl Engine {
         if before != self.st.outbox.len() {
             self.dirty = true;
         }
+        let before = now.saturating_sub(HANDSHAKE_AGAIN_MS);
+        self.st.sessions.repeat_handshakes(before);
         self.expire(now);
         self.expire_linking();
         self.stop_unanswered();
@@ -522,6 +566,10 @@ impl Engine {
             }
             Internal::Saved(r) => self.saved(r),
             Internal::Recorded(r) => self.recorded(r),
+            Internal::Opened { to, file } => self.opened(to, file),
+            Internal::Reopened { id, file } => self.reopened(id, file),
+            Internal::PartSent { id, part } => self.part_sent(id, part),
+            Internal::FileSaved { conv, id, result } => self.file_saved(conv, id, result),
             Internal::Uploaded { id, result } => self.uploaded(id, result),
             Internal::Fetched {
                 conv,
@@ -531,8 +579,17 @@ impl Engine {
                 from_disk,
             } => self.fetched((conv, id), blob, result, from_disk),
             Internal::Asked { id, payload } => self.asked(id, &payload),
-            Internal::CopyGiven { key, code, result } => self.copy_given(key, &code, result),
+            Internal::CopyGiven {
+                key,
+                to,
+                code,
+                result,
+            } => self.copy_given(key, to, &code, result),
             Internal::CopyTaken(copy) => self.copy_taken(copy),
+            Internal::DevicesKept(v) => {
+                self.devices_kept = Some((v, Instant::now()));
+                self.devices_cost = false;
+            }
             Internal::DevicesNotKept => self.publish_again = true,
             Internal::Devices(person, data) => self.devices_answer(person, data),
             Internal::Bundle(peer, bundle) => self.bundle_answer(peer, bundle),
@@ -576,6 +633,7 @@ impl Engine {
             Command::PinConv { conv, pinned } => self.pin_conv(conv, pinned),
             Command::SetLifetime { conv, secs } => self.set_lifetime(conv, secs),
             Command::ClearHistory(conv) => self.clear_history(conv),
+            Command::MessageSound => self.sound(Sound::Message),
             Command::SetAlerts(a) => self.set_alerts(a),
             Command::MarkRead(conv) => self.mark_read(conv),
             Command::SendText {
@@ -605,7 +663,34 @@ impl Engine {
                 data,
                 caption,
                 reply,
-            } => self.send_file((conv, channel), name, data, caption, reply, None),
+            } => {
+                let to = Sending {
+                    conv,
+                    channel,
+                    caption,
+                    reply,
+                    duration_ms: None,
+                };
+                self.send_bytes(to, &name, data);
+            }
+            Command::SendPaths {
+                conv,
+                channel,
+                paths,
+                caption,
+                reply,
+            } => {
+                let to = Sending {
+                    conv,
+                    channel,
+                    caption,
+                    reply,
+                    duration_ms: None,
+                };
+                self.send_paths(to, paths);
+            }
+            Command::SaveFile { conv, id, to } => self.save_file(conv, id, to),
+            Command::CancelFile { conv, id } => self.cancel_file(conv, id),
             Command::RecordVoice { conv, channel } => self.record_voice(conv, channel),
             Command::StopRecording { send } => self.stop_recording(send),
             Command::SendVoice {
@@ -640,7 +725,7 @@ impl Engine {
             Command::AcceptCall(call) => self.accept_call(call),
             Command::DeclineCall(call) => self.decline_call(call),
             Command::JoinVoice(g) => self.join_voice(g),
-            Command::LeaveCall => self.leave_call(),
+            Command::LeaveCall => self.end_call(),
             Command::SetMuted(m) => self.set_muted(m),
             Command::SetDeafened(d) => self.set_deafened(d),
             Command::SetVolume { id, percent } => self.set_volume(id, percent),
@@ -649,6 +734,10 @@ impl Engine {
             Command::Talk(down) => self.talk(down),
             Command::SetUpdates(on) => {
                 self.st.updates = on;
+                self.dirty = true;
+            }
+            Command::SetAppearance(a) => {
+                self.st.appearance = a;
                 self.dirty = true;
             }
             Command::ListAudioDevices => crate::audio::list_devices(self.events.clone()),

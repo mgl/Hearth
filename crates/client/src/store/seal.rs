@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use hearth_crypto::prims::{Aead, random};
 use zeroize::Zeroizing;
 
-const MAGIC: &[u8; 5] = b"HRTH\x05";
+const MAGIC: &[u8; 5] = b"HRTH\x06";
 
 /// Why a profile did not open, when the right passphrase opens it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

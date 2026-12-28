@@ -148,13 +148,13 @@ notes from the README and the documentation.
 
 The desktop app updates itself only with files listed in a `SHA256SUMS` that
 the project signed. Create the key once, on a machine you trust, with the
-[GitHub CLI](https://cli.github.com) signed in:
+[GitHub CLI](https://cli.github.com) signed in and Rust installed:
 
 ```bash
 scripts/update-key.sh
 ```
 
-It writes the private key to `~/hearth-update.pem` and saves it on GitHub as
+It writes the private key to `~/hearth-update.key` and saves it on GitHub as
 the secret `HEARTH_UPDATE_PRIVATE_KEY` of the environment `release`, which only
 the workflows of `v*` tags can read. The public key becomes the variable
 `HEARTH_UPDATE_KEY`. Keep a copy of the file offline: without it, the apps
@@ -170,4 +170,4 @@ HEARTH_UPDATE_KEY=<public key> HEARTH_UPDATE_URL=http://127.0.0.1:8099/releases 
 ```
 
 The server gives `latest/download/SHA256SUMS`, its `.sig`
-(`scripts/sign.sh`), and the package in `download/v<version>/`.
+(`scripts/release-key.sh`), and the package in `download/v<version>/`.

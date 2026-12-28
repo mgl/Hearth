@@ -1,62 +1,101 @@
-//! Long-term identity: an Ed25519 signing key plus an X25519 key signed by it.
-//! Generated locally; no account, no phone number, no e-mail.
+//! Who someone is: a key pair that signs, made on their device; no account,
+//! no phone number, no e-mail.
+//!
+//! * A signature is two, of the same message: Ed25519 and ML-DSA-44 (FIPS
+//!   204). Forging one takes breaking both, so neither a quantum computer nor
+//!   a flaw found in the younger ML-DSA is enough.
+//! * The ID that people share is the hash of the public key, which is too
+//!   long to be typed: whoever shows a signature shows the key with it, and
+//!   [`verify`] says whose it is.
+//! * The keys of a device also say whom they belong to ([`Identity::owned`]),
+//!   so its ID does too: see [`crate::devices`].
 
-use crate::Result;
-use crate::backend::{self, Signer};
-use crate::prims::XKeyPair;
+use crate::backend::{DsaSigner, Signer, dsa_verify, ed25519_verify};
+use crate::prims::{hmac256, random, sha256};
+use crate::{CryptoError, Result};
+use hearth_proto::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 
-pub type IdentityKey = [u8; 32];
+pub use hearth_proto::IdentityKey;
 
-const X_SIG_CONTEXT: &[u8] = b"hearth-identity-x25519-v1";
+const SIGN_CONTEXT: &[u8] = b"hearth-signature-v2";
+const KEYS_CONTEXT: &[u8] = b"hearth-keys-v2";
+const ID_CONTEXT: &[u8] = b"hearth-id-v2";
+const OWNER_CONTEXT: &[u8] = b"hearth-owner-v2";
+const ED_SIGNATURE: usize = 64;
 
 pub struct Identity {
-    signing: Signer,
-    seed: zeroize::Zeroizing<[u8; 32]>,
+    ed: Signer,
+    dsa: DsaSigner,
+    secret: IdentitySecret,
+    key: Box<PublicKey>,
     pub public: IdentityKey,
-    pub x: XKeyPair,
-    pub x_sig: [u8; 64],
 }
 
 /// Persistable form of an identity (secrets).
 #[derive(Clone, Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
 pub struct IdentitySecret {
     seed: [u8; 32],
-    x: XKeyPair,
+    #[zeroize(skip)]
+    owner: [u8; 32],
 }
 
 impl Identity {
     pub fn generate() -> Self {
-        let seed = crate::prims::random::<32>();
-        Self::from_parts(seed, XKeyPair::generate()).expect("fresh identity")
+        Self::from_seed(random()).expect("fresh identity")
     }
 
-    pub(crate) fn from_parts(seed: [u8; 32], x: XKeyPair) -> Result<Self> {
-        let signing = Signer::from_seed(&seed)?;
-        let public: IdentityKey = signing.public();
-        let x_sig = sig64(&signing, &[X_SIG_CONTEXT, &x.public].concat());
-        Ok(Self {
-            signing,
-            seed: zeroize::Zeroizing::new(seed),
-            public,
-            x,
-            x_sig,
-        })
+    /// The identity of this seed, which belongs to nobody else.
+    pub(crate) fn from_seed(seed: [u8; 32]) -> Result<Self> {
+        let owner = [0; 32];
+        Self::from_secret(&IdentitySecret { seed, owner })
     }
 
     pub fn to_secret(&self) -> IdentitySecret {
-        IdentitySecret {
-            seed: *self.seed,
-            x: self.x.clone(),
-        }
+        self.secret.clone()
     }
 
     pub fn from_secret(s: &IdentitySecret) -> Result<Self> {
-        Self::from_parts(s.seed, s.x.clone())
+        let ed = Signer::from_seed(&hmac256(&s.seed, b"hearth-identity-v2 ed25519"))?;
+        let dsa = DsaSigner::from_seed(&hmac256(&s.seed, b"hearth-identity-v2 ml-dsa-44"))?;
+        let key = Box::new(PublicKey {
+            ed: ed.public(),
+            dsa: dsa.public(),
+            owner: s.owner,
+        });
+        Ok(Self {
+            ed,
+            dsa,
+            secret: s.clone(),
+            public: id_of(&key),
+            key,
+        })
     }
 
-    pub fn sign(&self, msg: &[u8]) -> [u8; 64] {
-        sig64(&self.signing, msg)
+    /// The same keys as those of a device of `root`, under another ID.
+    pub fn owned(&self, root: &IdentityKey) -> Self {
+        let owner = owner_of(root, &self.keys());
+        let seed = self.secret.seed;
+        Self::from_secret(&IdentitySecret { seed, owner }).expect("the same keys")
+    }
+
+    /// Its public key, which its ID is the hash of.
+    pub fn key(&self) -> &PublicKey {
+        &self.key
+    }
+
+    /// The hash of its keys alone, whomever they belong to.
+    pub(crate) fn keys(&self) -> [u8; 32] {
+        hash_keys(&self.key)
+    }
+
+    pub fn sign(&self, msg: &[u8]) -> Signature {
+        let msg = signed_message(&self.public, msg);
+        let mut sig = [0; hearth_proto::SIGNATURE];
+        let (ed, dsa) = sig.split_at_mut(ED_SIGNATURE);
+        ed.copy_from_slice(&self.ed.sign(&msg));
+        self.dsa.sign(&msg, dsa.try_into().unwrap());
+        Signature(sig)
     }
 
     pub fn id_string(&self) -> String {
@@ -64,33 +103,53 @@ impl Identity {
     }
 }
 
-fn sig64(kp: &Signer, msg: &[u8]) -> [u8; 64] {
-    kp.sign(msg)
+/// What both algorithms sign. The ID in it binds the two keys together, and
+/// to their owner.
+fn signed_message(id: &IdentityKey, msg: &[u8]) -> Vec<u8> {
+    [SIGN_CONTEXT, id, msg].concat()
 }
 
-pub fn verify(pk: &IdentityKey, msg: &[u8], sig: &[u8; 64]) -> Result<()> {
-    backend::ed25519_verify(pk, msg, sig)
+/// Whose signature of `msg` this is: that of the identity whose public key
+/// is `key`.
+pub fn verify(key: &PublicKey, msg: &[u8], sig: &Signature) -> Result<IdentityKey> {
+    let id = id_of(key);
+    let msg = signed_message(&id, msg);
+    let (ed, dsa) = sig.0.split_first_chunk::<ED_SIGNATURE>().unwrap();
+    ed25519_verify(&key.ed, &msg, ed)?;
+    dsa_verify(&key.dsa, &msg, dsa.try_into().unwrap())?;
+    Ok(id)
 }
 
-/// Verify that `x` is the X25519 identity key certified by `identity`.
-pub fn verify_identity_x(identity: &IdentityKey, x: &[u8; 32], sig: &[u8; 64]) -> Result<()> {
-    verify(identity, &[X_SIG_CONTEXT, x].concat(), sig)
+/// [`verify`], when we know who should have signed.
+pub fn verify_from(who: &IdentityKey, key: &PublicKey, msg: &[u8], sig: &Signature) -> Result<()> {
+    match verify(key, msg, sig)? == *who {
+        true => Ok(()),
+        false => Err(CryptoError::BadSignature),
+    }
 }
 
-/// Generate a fresh Ed25519 key pair (used for per-group sender signing keys).
-pub fn ed25519_generate() -> ([u8; 32], IdentityKey) {
-    let seed = crate::prims::random::<32>();
-    let kp = Signer::from_seed(&seed).expect("seed");
-    (seed, kp.public())
+/// The identity whose public key is `key`.
+pub fn id_of(key: &PublicKey) -> IdentityKey {
+    id_owned(&hash_keys(key), &key.owner)
 }
 
-pub fn ed25519_public(seed: &[u8; 32]) -> IdentityKey {
-    Signer::from_seed(seed).expect("seed").public()
+fn hash_keys(key: &PublicKey) -> [u8; 32] {
+    sha256(&[KEYS_CONTEXT, &key.ed, &key.dsa])
 }
 
-pub fn ed25519_sign(seed: &[u8; 32], msg: &[u8]) -> [u8; 64] {
-    let kp = Signer::from_seed(seed).expect("seed");
-    sig64(&kp, msg)
+fn id_owned(keys: &[u8; 32], owner: &[u8; 32]) -> IdentityKey {
+    sha256(&[ID_CONTEXT, keys, owner])
+}
+
+/// What the keys of a device of `root` have as their owner. It depends on
+/// them, so that nobody can tell the devices of one root by it.
+fn owner_of(root: &IdentityKey, keys: &[u8; 32]) -> [u8; 32] {
+    sha256(&[OWNER_CONTEXT, root, keys])
+}
+
+/// The ID of the device of `root` that has these `keys` ([`Identity::keys`]).
+pub(crate) fn device_id(root: &IdentityKey, keys: &[u8; 32]) -> IdentityKey {
+    id_owned(keys, &owner_of(root, keys))
 }
 
 /// Human-shareable form of an identity (base58, 43-44 chars).
@@ -98,13 +157,10 @@ pub fn identity_to_string(pk: &IdentityKey) -> String {
     bs58::encode(pk).into_string()
 }
 
+/// The identity that [`identity_to_string`] wrote. Any 32 bytes may be one.
 pub fn parse_identity(s: &str) -> Option<IdentityKey> {
     let v = bs58::decode(s.trim()).into_vec().ok()?;
-    let pk: IdentityKey = v.try_into().ok()?;
-    // Reject anything that is not a valid Ed25519 point encoding: verifying a
-    // dummy signature fails either way, so validate by attempting a parse.
-    backend::ed25519_valid_public(&pk).then_some(())?;
-    Some(pk)
+    v.try_into().ok()
 }
 
 #[cfg(test)]
@@ -112,34 +168,63 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn sign_verify_roundtrip() {
         let id = Identity::generate();
         let s = id.sign(b"msg");
-        verify(&id.public, b"msg", &s).unwrap();
-        assert!(verify(&id.public, b"msh", &s).is_err());
-        verify_identity_x(&id.public, &id.x.public, &id.x_sig).unwrap();
+        assert_eq!(verify(id.key(), b"msg", &s), Ok(id.public));
+        assert!(verify(id.key(), b"msh", &s).is_err());
+        assert_eq!(verify_from(&id.public, id.key(), b"msg", &s), Ok(()));
+        let other = Identity::generate();
+        let wrong = verify_from(&other.public, id.key(), b"msg", &s);
+        assert_eq!(wrong, Err(CryptoError::BadSignature));
         let restored = Identity::from_secret(&id.to_secret()).unwrap();
         assert_eq!(restored.public, id.public);
-        assert_eq!(restored.x.public, id.x.public);
+        assert_eq!(restored.key(), id.key());
+        assert_ne!(other.public, id.public);
         assert_eq!(parse_identity(&id.id_string()), Some(id.public));
         assert_eq!(parse_identity("not-a-key"), None);
+        assert_eq!(parse_identity(&format!("1{}", id.id_string())), None);
+    }
+
+    /// Breaking one of the two algorithms is not enough.
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn both_signatures_count() {
+        let (id, other) = (Identity::generate(), Identity::generate());
+        let (good, theirs) = (id.sign(b"msg"), id.sign(b"other"));
+        for range in [0..ED_SIGNATURE, ED_SIGNATURE..hearth_proto::SIGNATURE] {
+            let mut half = good.clone();
+            half.0[range.clone()].copy_from_slice(&theirs.0[range]);
+            let checked = verify(id.key(), b"msg", &half);
+            assert_eq!(checked, Err(CryptoError::BadSignature));
+        }
+        // nor is putting a key of ours beside one of theirs: it is someone else
+        let mut mixed = id.key().clone();
+        mixed.dsa = other.key().dsa;
+        assert_ne!(id_of(&mixed), id.public);
+        assert_ne!(id_of(&mixed), other.public);
+        assert!(verify(&mixed, b"msg", &good).is_err());
     }
 
     #[test]
-    fn identity_x_certificate_is_checked() {
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn the_same_keys_have_another_id_under_each_owner() {
         let id = Identity::generate();
-        let other = Identity::generate();
-        assert!(verify_identity_x(&id.public, &other.x.public, &id.x_sig).is_err());
-        assert!(verify_identity_x(&other.public, &id.x.public, &id.x_sig).is_err());
-        let mut sig = id.x_sig;
-        sig[10] ^= 1;
-        assert!(verify_identity_x(&id.public, &id.x.public, &sig).is_err());
-    }
-
-    #[test]
-    fn ids_that_are_not_curve_points_are_refused() {
-        // 32 bytes of 2 do not encode a point (both backends agree)
-        assert_eq!(parse_identity(&bs58::encode([2u8; 32]).into_string()), None);
-        assert!(parse_identity(&bs58::encode([1u8; 32]).into_string()).is_some());
+        let (a, b) = (id.owned(&[1; 32]), id.owned(&[2; 32]));
+        assert_eq!((id.keys(), id.keys()), (a.keys(), b.keys()));
+        assert!(a.public != b.public && a.public != id.public);
+        assert_eq!(a.public, id.owned(&[1; 32]).public);
+        assert_eq!(a.public, b.owned(&[1; 32]).public, "whoever had them");
+        assert_eq!(a.public, device_id(&[1; 32], &id.keys()));
+        assert_eq!(id_of(a.key()), a.public);
+        assert_eq!(id.key().owner, [0; 32]);
+        // the owner is not to be read in the key, nor the same on two devices
+        let other = Identity::generate().owned(&[1; 32]);
+        assert!(a.key().owner != [1; 32] && a.key().owner != other.key().owner);
+        let kept = Identity::from_secret(&a.to_secret()).unwrap();
+        assert_eq!(kept.public, a.public);
+        // what one says is not taken as from the other
+        assert!(verify(b.key(), b"msg", &a.sign(b"msg")).is_err());
     }
 }

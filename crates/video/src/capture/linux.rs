@@ -57,10 +57,12 @@ pub fn cameras() -> Result<Vec<Device>, String> {
 fn list_cameras() -> Result<Vec<Device>, String> {
     pw::init();
     let main = MainLoopRc::new(None).map_err(text)?;
-    let context = ContextRc::new(&main, None).map_err(text)?;
-    let core = context
-        .connect_rc(None)
-        .map_err(|_| "PipeWire is not running, and cameras need it.")?;
+    let context = ContextRc::new(&main, None);
+    let Ok(core) = context.and_then(|c| c.connect_rc(None)) else {
+        // opening one says it: the list alone is no reason to complain
+        tracing::warn!("PipeWire is not running, and cameras need it");
+        return Ok(Vec::new());
+    };
     let registry = core.get_registry().map_err(text)?;
     let found = Rc::new(RefCell::new(Vec::new()));
     let _objects = {

@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/mgl/hearth/actions/workflows/ci.yml"><img src="https://github.com/mgl/hearth/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://codecov.io/gh/mgl/hearth"><img src="https://codecov.io/gh/mgl/hearth/graph/badge.svg" alt="Coverage"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-e8611c" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/Rust-1.100-e8611c" alt="Rust 1.100">
 </p>
@@ -37,7 +38,7 @@ the first build takes about 20 minutes on 4 cores.
 
 - **Private.** Messages, files, calls and group names are encrypted on your
   device. The relay carries ciphertext, and is not told who wrote a message or
-  who is in a call. Post-quantum key agreement, protocols
+  who is in a call. Post-quantum encryption and signatures, protocols
   [proved in ProVerif](formal/README.md), and part of the code
   [proved in Lean](formal/README.md#the-code).
 - **No identity check.** Your identity is a key pair made on your device. No
@@ -46,10 +47,13 @@ the first build takes about 20 minutes on 4 cores.
 - **Fast.** Written in Rust and drawn by the graphics card, without Electron. A
   voice crosses the relay in 15 ms, and a call holds on a 32 kb/s uplink
   ([measured in CI](https://mgl.github.io/Hearth/reference/testing/#performance)).
-- **Self-hosted.** The relay is one small program that you can run anywhere.
+- **Room for your files.** 5 GB each, encrypted like the rest. Discord takes
+  [20 MB, or up to 1 GB with Nitro](https://support.discord.com/hc/en-us/articles/25444343291031-File-Attachments-FAQ).
+- **Self-hosted.** The relay is one small program that you can run anywhere. You
+  set how large files may be and how long they stay.
 
-Hearth also has files up to 100 MB, voice messages, reactions, search, several
-devices per person and neural noise suppression.
+Hearth also has voice messages, reactions, search, several devices per person
+and neural noise suppression.
 
 ## Run it
 

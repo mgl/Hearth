@@ -1,12 +1,13 @@
 //! File transfers with the relay's blob store.
 //!
-//! A file is sealed chunk by chunk with [`FileCipher`] under a fresh random
-//! key and uploaded as an opaque blob; the key, the blob id and what the UI
-//! shows (name, type, size, image dimensions) travel in the end-to-end
-//! encrypted message that announces the file. Up to [`WINDOW`] chunk
-//! requests are in flight at once. A dropped connection resumes where the
-//! relay stopped acknowledging; an upload the relay forgot (restart without
-//! a data directory, idle timeout) starts over. Both ways, files go over the
+//! A file is cut in parts of [`PART`] bytes. Each is sealed chunk by chunk
+//! with [`FileCipher`] under a fresh random key and uploaded as an opaque
+//! blob; the keys, the blob ids and what the UI shows (name, type, size,
+//! image dimensions) travel in the end-to-end encrypted message that
+//! announces the file. Up to [`MAX_WINDOW`] chunk
+//! requests are in flight at once, fewer on a slow network. A dropped connection resumes where the
+//! relay stopped acknowledging; a part the relay forgot (restart without a
+//! data directory, idle timeout) starts over. Both ways, files go over the
 //! anonymous session; tokens pay for uploads ([`Wallet`]).
 //!
 //! Each transfer runs as its own task, outside the engine actor, and reports
@@ -17,16 +18,21 @@
 
 pub mod disk;
 mod memory;
+mod save;
+mod source;
 
 pub use memory::MemoryCache;
+use save::Partial;
+pub use save::{Origin, partial};
+pub use source::{OnDisk, OutFile, Source};
 
-use crate::api::{AttachmentView, ConvId, Event, MAX_FILE, MsgId};
-use crate::content::FileRef;
+use crate::api::{AttachmentView, ConvId, Event, MAX_FILE, MAX_IN_MEMORY, MsgId};
+use crate::content::{FileRef, Part};
 use crate::engine::Internal;
 use crate::net::Net;
-use crate::rt::{self, Clock, Instant};
+use crate::rt::{self, Clock, Instant, Scoped};
 use crate::wallet::{Short, Wallet};
-use hearth_crypto::file::{FileCipher, chunk_range, sealed_size};
+use hearth_crypto::file::{CHUNK, FileCipher, chunk_range, sealed_size};
 use hearth_crypto::prims::random;
 use hearth_proto::{BlobId, ClientMsg, ErrorCode, ServerMsg, blob_tokens};
 use std::collections::VecDeque;
@@ -35,15 +41,39 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-/// Chunk requests in flight per transfer: 512 KiB, enough to fill the
-/// relay's per-connection rate at a 60 ms round trip.
-pub const WINDOW: usize = 8;
+/// Chunk requests in flight per transfer, at first and at most: 512 KiB, up to
+/// 2 MiB, which fill 32 MiB per second at a round trip of 60 ms.
+const WINDOW: usize = 8;
+const MAX_WINDOW: usize = 32;
+/// There are more of them while answers come within this...
+const FAST: Duration = Duration::from_millis(250);
+/// ...and fewer when they take longer than this: the network is full, and the
+/// messages sent meanwhile wait behind them.
+const SLOW: Duration = Duration::from_millis(500);
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A transfer that makes no progress for this long fails.
 const GIVE_UP: Duration = Duration::from_secs(600);
 const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 /// Longest voice message (`hearth_voice::note::MAX_MS`).
 pub(crate) const MAX_VOICE_MS: u32 = 10 * 60 * 1000;
+
+/// Bytes in each part of a file but the last: a part takes 64 MiB on the
+/// relay, a blob and its key each.
+pub const PART: u64 = 1024 * CHUNK as u64;
+
+/// Parts of a file of `size` bytes.
+fn part_count(size: u64) -> usize {
+    size.div_ceil(PART).max(1) as usize
+}
+
+/// Bytes in part `n` of a file of `size` bytes.
+fn part_len(size: u64, n: usize) -> u64 {
+    (size - n as u64 * PART).min(PART)
+}
+
+fn hex(id: &[u8; 16]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// Request ids of transfers have the top bit set; the engine's own (which
 /// are persisted with the outbox) never do.
@@ -113,7 +143,7 @@ pub fn clean_name(name: &str) -> String {
 
 /// The attachment of a received message, or `None` when it is unusable.
 pub fn accept(mut f: FileRef) -> Option<(FileRef, AttachmentView)> {
-    if f.size > hearth_crypto::file::MAX_FILE {
+    if f.size > MAX_FILE || f.parts.len() != part_count(f.size) {
         return None;
     }
     f.name = clean_name(&f.name);
@@ -184,13 +214,16 @@ impl Progress {
 /// Waits between retries, longer each time; fails once nothing moved for
 /// [`GIVE_UP`].
 struct Backoff {
+    /// Never fails.
+    patient: bool,
     tries: u32,
     progress: Clock,
 }
 
 impl Backoff {
-    fn new() -> Self {
+    fn new(patient: bool) -> Self {
         Self {
+            patient,
             tries: 0,
             progress: Clock::now(),
         }
@@ -202,7 +235,7 @@ impl Backoff {
     }
 
     async fn wait(&mut self) -> Result<(), String> {
-        if self.progress.elapsed() > GIVE_UP {
+        if !self.patient && self.progress.elapsed() > GIVE_UP {
             return Err("The relay is unreachable.".into());
         }
         let ms = (500u64 << self.tries.min(5)).min(10_000);
@@ -215,7 +248,8 @@ impl Backoff {
 /// Requests in flight, in the order they were sent.
 struct Window<'a> {
     net: &'a Net,
-    q: VecDeque<(u32, u32, oneshot::Receiver<ServerMsg>)>,
+    q: VecDeque<(u32, u32, Instant, oneshot::Receiver<ServerMsg>)>,
+    size: usize,
 }
 
 enum Reply {
@@ -229,11 +263,21 @@ impl<'a> Window<'a> {
         Self {
             net,
             q: VecDeque::new(),
+            size: WINDOW,
         }
     }
 
     fn full(&self) -> bool {
-        self.q.len() >= WINDOW
+        self.q.len() >= self.size
+    }
+
+    /// An answer came after that long.
+    fn resize(&mut self, took: Duration) {
+        if took <= FAST {
+            self.size = MAX_WINDOW.min(self.size + 1);
+        } else if took >= SLOW {
+            self.size = WINDOW.max(self.size - 1);
+        }
     }
 
     /// Send a request for chunk `index`; false when offline.
@@ -241,7 +285,7 @@ impl<'a> Window<'a> {
         let req = next_req();
         match self.net.begin(req, msg(req)) {
             Some(rx) => {
-                self.q.push_back((index, req, rx));
+                self.q.push_back((index, req, Instant::now(), rx));
                 true
             }
             None => false,
@@ -250,9 +294,12 @@ impl<'a> Window<'a> {
 
     /// The reply to the oldest request, with its chunk index.
     async fn next(&mut self) -> Option<(u32, Reply)> {
-        let (index, req, rx) = self.q.pop_front()?;
+        let (index, req, sent, rx) = self.q.pop_front()?;
         let r = match rt::timeout(RESPONSE_TIMEOUT, rx).await {
-            Ok(Ok(m)) => Reply::Ok(m),
+            Ok(Ok(m)) => {
+                self.resize(sent.elapsed());
+                Reply::Ok(m)
+            }
             _ => {
                 self.net.forget(req);
                 Reply::Retry
@@ -262,7 +309,7 @@ impl<'a> Window<'a> {
     }
 
     fn clear(&mut self) {
-        for (_, req, _) in self.q.drain(..) {
+        for (_, req, ..) in self.q.drain(..) {
             self.net.forget(req);
         }
     }
@@ -284,20 +331,50 @@ fn refusal(code: ErrorCode) -> Option<String> {
     }
 }
 
-/// Seal and upload a file; returns the blob that holds it.
+/// What a part of a file is sealed with.
+fn cipher(key: &[u8; 32], size: u64, part: usize) -> (FileCipher, u64) {
+    let len = part_len(size, part);
+    (FileCipher::new(key, len), len)
+}
+
+/// Upload what `parts` lacks of a file; tells each new part to `sent`.
 async fn upload(
     wallet: &Wallet,
-    key: &[u8; 32],
-    data: &[u8],
+    file: &OutFile,
+    mut parts: Vec<Part>,
     progress: &mut Progress,
-) -> Result<BlobId, String> {
-    let size = data.len() as u64;
-    let cipher = FileCipher::new(key, size);
-    let count = cipher.chunks();
+    sent: impl Fn(&Part),
+) -> Result<Vec<Part>, String> {
+    // one that goes on after a restart also waits for the network
+    let mut backoff = Backoff::new(file.on_disk.is_some());
+    for n in parts.len()..part_count(file.source.size()) {
+        let part = upload_part(wallet, &file.source, n, &mut backoff, progress).await?;
+        if let Some(on_disk) = &file.on_disk {
+            on_disk.unchanged().await?;
+        }
+        sent(&part);
+        parts.push(part);
+    }
+    Ok(parts)
+}
+
+/// Seal and upload part `n` of a file.
+async fn upload_part(
+    wallet: &Wallet,
+    source: &Source,
+    n: usize,
+    backoff: &mut Backoff,
+    progress: &mut Progress,
+) -> Result<Part, String> {
+    let (size, start) = (source.size(), n as u64 * PART);
     let net = &*wallet.anon;
-    let mut backoff = Backoff::new();
     'create: loop {
-        let size_sealed = sealed_size(size);
+        // A new one each time: the file may change between two attempts, and
+        // a key must not seal two contents.
+        let key = random();
+        let (cipher, len) = cipher(&key, size, n);
+        let count = cipher.chunks();
+        let size_sealed = sealed_size(len);
         let tokens = match wallet.take(blob_tokens(size_sealed)).await {
             Ok(tokens) => tokens,
             Err(Short::Today) => {
@@ -331,17 +408,25 @@ async fn upload(
             }
         };
         let mut acked = 0u32;
+        // the chunks from `acked` on, sealed once and sent as often as needed
+        let mut sealed = VecDeque::new();
         loop {
             let mut w = Window::new(net);
             let mut next = acked;
             let restart = loop {
                 while !w.full() && next < count {
-                    let chunk = cipher.seal(next, &data[chunk_range(size, next)]);
+                    let at = (next - acked) as usize;
+                    if at == sealed.len() {
+                        let range = chunk_range(len, next);
+                        let plain = source.read(start + range.start as u64, range.len());
+                        sealed.push_back(cipher.seal(next, &plain.await?));
+                    }
+                    let data = sealed[at].clone();
                     if !w.push(next, |req| ClientMsg::BlobPut {
                         req,
                         blob,
                         index: next,
-                        data: chunk,
+                        data,
                     }) {
                         break;
                     }
@@ -353,10 +438,11 @@ async fn upload(
                 match reply {
                     Reply::Ok(ServerMsg::BlobStored { .. }) => {
                         acked = index + 1;
+                        sealed.pop_front();
                         backoff.moved();
-                        progress.report(u64::from(acked) * size / u64::from(count));
+                        progress.report(start + chunk_range(len, index).end as u64);
                         if acked == count {
-                            return Ok(blob);
+                            return Ok(Part { blob, key });
                         }
                     }
                     Reply::Ok(ServerMsg::Error {
@@ -378,13 +464,25 @@ async fn upload(
     }
 }
 
-/// Download and open a file.
-async fn download(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec<u8>, String> {
-    let cipher = FileCipher::new(&f.key, f.size);
+/// Where a download goes.
+enum Sink<'a> {
+    Memory(&'a mut Vec<u8>),
+    Disk(&'a Partial),
+}
+
+/// Download and open part `n` of a file.
+async fn download(
+    net: &Net,
+    f: &FileRef,
+    n: usize,
+    to: &mut Sink<'_>,
+    backoff: &mut Backoff,
+    progress: &mut Progress,
+) -> Result<(), String> {
+    let Part { blob, key } = &f.parts[n];
+    let (cipher, len) = cipher(key, f.size, n);
     let count = cipher.chunks();
-    let mut out = Vec::with_capacity(f.size as usize);
     let mut got = 0u32;
-    let mut backoff = Backoff::new();
     loop {
         let mut w = Window::new(net);
         let mut next = got;
@@ -392,7 +490,7 @@ async fn download(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec
             while !w.full() && next < count {
                 if !w.push(next, |req| ClientMsg::BlobGet {
                     req,
-                    blob: f.blob,
+                    blob: *blob,
                     index: next,
                 }) {
                     break;
@@ -404,17 +502,21 @@ async fn download(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec
             };
             match reply {
                 Reply::Ok(ServerMsg::BlobData { data, .. }) => {
+                    let range = chunk_range(len, index);
                     let plain = cipher
                         .open(index, &data)
                         .ok()
-                        .filter(|p| p.len() == chunk_range(f.size, index).len())
+                        .filter(|p| p.len() == range.len())
                         .ok_or("The file is damaged.")?;
-                    out.extend_from_slice(&plain);
+                    match to {
+                        Sink::Memory(out) => out.extend_from_slice(&plain),
+                        Sink::Disk(file) => file.write(plain).await?,
+                    }
                     got = index + 1;
                     backoff.moved();
-                    progress.report(out.len() as u64);
+                    progress.report(n as u64 * PART + range.end as u64);
                     if got == count {
-                        return Ok(out);
+                        return Ok(());
                     }
                 }
                 Reply::Ok(ServerMsg::Error {
@@ -429,13 +531,24 @@ async fn download(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec
     }
 }
 
+/// Download and open a file, in memory.
+async fn fetch(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(f.size as usize);
+    let mut backoff = Backoff::new(false);
+    for n in 0..f.parts.len() {
+        let mut to = Sink::Memory(&mut out);
+        download(net, f, n, &mut to, &mut backoff, progress).await?;
+    }
+    Ok(out)
+}
+
 /// Seal `data` for another of our devices and leave it on the relay.
 pub async fn give(wallet: &Wallet, data: Vec<u8>) -> Result<FileRef, String> {
-    let (key, size) = (random(), data.len() as u64);
-    let blob = upload(wallet, &key, &data, &mut Progress::untold(size)).await?;
+    let (size, file) = (data.len() as u64, OutFile::from_bytes("", data));
+    let mut progress = Progress::untold(size);
+    let parts = upload(wallet, &file, Vec::new(), &mut progress, |_| {}).await?;
     Ok(FileRef {
-        blob,
-        key,
+        parts,
         size,
         name: String::new(),
         mime: String::new(),
@@ -446,73 +559,93 @@ pub async fn give(wallet: &Wallet, data: Vec<u8>) -> Result<FileRef, String> {
 
 /// Fetch what another of our devices left ([`give`]).
 pub async fn take(net: &Net, f: &FileRef) -> Result<Vec<u8>, String> {
-    if f.size > MAX_FILE {
+    if f.size > MAX_IN_MEMORY || f.parts.len() != part_count(f.size) {
         return Err("it is too large.".into());
     }
-    download(net, f, &mut Progress::untold(f.size)).await
+    fetch(net, f, &mut Progress::untold(f.size)).await
 }
 
-/// Start uploading; the result comes as [`Internal::Uploaded`].
-pub fn spawn_upload(
-    wallet: Wallet,
-    events: async_channel::Sender<Event>,
-    tx: mpsc::UnboundedSender<Internal>,
-    conv: ConvId,
-    id: MsgId,
-    key: [u8; 32],
-    data: Arc<Vec<u8>>,
-) -> rt::Task {
-    rt::spawn(async move {
-        let mut p = Progress {
-            events,
+/// What a transfer needs to run and to tell how it goes.
+#[derive(Clone)]
+pub struct Context {
+    pub wallet: Wallet,
+    pub events: async_channel::Sender<Event>,
+    pub tx: mpsc::UnboundedSender<Internal>,
+    pub cache: Option<std::path::PathBuf>,
+}
+
+impl Context {
+    fn progress(&self, (conv, id): (ConvId, MsgId), total: u64) -> Progress {
+        Progress {
+            events: self.events.clone(),
             conv,
             id,
-            total: data.len() as u64,
+            total,
             last: None,
-        };
-        let r = upload(&wallet, &key, &data, &mut p).await;
-        let _ = tx.send(Internal::Uploaded { id, result: r });
-    })
-}
+        }
+    }
 
-/// Start fetching a file: from the disk cache, else from the relay; the
-/// result comes as [`Internal::Fetched`].
-pub fn spawn_download(
-    net: Arc<Net>,
-    events: async_channel::Sender<Event>,
-    tx: mpsc::UnboundedSender<Internal>,
-    disk: Option<std::path::PathBuf>,
-    conv: ConvId,
-    id: MsgId,
-    file: FileRef,
-) -> rt::Task {
-    rt::spawn(async move {
-        if let Some(data) = disk::read(disk, file.clone()).await {
-            let _ = tx.send(Internal::Fetched {
+    fn tell(&self, i: Internal) {
+        let _ = self.tx.send(i);
+    }
+
+    /// Upload what `parts` lacks of a file; each part comes as
+    /// [`Internal::PartSent`], the result as [`Internal::Uploaded`].
+    pub fn upload(self, (conv, id): (ConvId, MsgId), file: OutFile, parts: Vec<Part>) -> Scoped {
+        let task = rt::spawn(async move {
+            let mut p = self.progress((conv, id), file.source.size());
+            let sent = |part: &Part| {
+                let part = part.clone();
+                self.tell(Internal::PartSent { id, part });
+            };
+            let result = upload(&self.wallet, &file, parts, &mut p, sent).await;
+            self.tell(Internal::Uploaded { id, result });
+        });
+        task.scoped()
+    }
+
+    /// Fetch a file: from the disk cache, else from the relay; the result
+    /// comes as [`Internal::Fetched`].
+    pub fn fetch(self, (conv, id): (ConvId, MsgId), file: FileRef) -> Scoped {
+        let task = rt::spawn(async move {
+            let cached = disk::read(self.cache.clone(), file.clone()).await;
+            let from_disk = cached.is_some();
+            let result = match cached {
+                Some(data) => Ok(data),
+                None => {
+                    let mut p = self.progress((conv, id), file.size);
+                    fetch(&self.wallet.anon, &file, &mut p).await
+                }
+            };
+            self.tell(Internal::Fetched {
                 conv,
                 id,
-                blob: file.blob,
-                result: Ok(data),
-                from_disk: true,
+                blob: file.id(),
+                result,
+                from_disk,
             });
-            return;
-        }
-        let mut p = Progress {
-            events,
-            conv,
-            id,
-            total: file.size,
-            last: None,
-        };
-        let r = download(&net, &file, &mut p).await;
-        let _ = tx.send(Internal::Fetched {
-            conv,
-            id,
-            blob: file.blob,
-            result: r,
-            from_disk: false,
         });
-    })
+        task.scoped()
+    }
+
+    /// Save a file as `to`; the result comes as [`Internal::FileSaved`].
+    pub fn save(self, at: (ConvId, MsgId), origin: Origin, to: std::path::PathBuf) -> Scoped {
+        let task = rt::spawn(async move {
+            let size = match &origin {
+                Origin::Here(source) => source.size(),
+                Origin::Relay(file) => file.size,
+            };
+            let mut p = self.progress(at, size);
+            let net = &self.wallet.anon;
+            let result = save::save(net, self.cache.clone(), origin, to, at.1, &mut p).await;
+            self.tell(Internal::FileSaved {
+                conv: at.0,
+                id: at.1,
+                result,
+            });
+        });
+        task.scoped()
+    }
 }
 
 #[cfg(test)]
@@ -520,14 +653,17 @@ mod tests {
     use super::*;
     use hearth_crypto::token::{Grant, Issuer};
     use hearth_proto::TOKEN_BATCH;
+    use parking_lot::Mutex;
+
+    /// The start of a picture, 3 by 2.
+    const PNG: [u8; 29] = [
+        0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0, 0,
+        0, 3, 0, 0, 0, 2, 8, 6, 0, 0, 0,
+    ];
 
     #[test]
     fn sniffs_images_and_extensions() {
-        // 1x1 PNG header
-        let png = [
-            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R', 0,
-            0, 0, 3, 0, 0, 0, 2, 8, 6, 0, 0, 0,
-        ];
+        let png = PNG;
         assert_eq!(sniff("x.bin", &png), ("image/png".into(), Some((3, 2))));
         assert_eq!(
             sniff("Notes.PDF", b"%PDF-1.7"),
@@ -590,22 +726,31 @@ mod tests {
     #[test]
     fn the_largest_file_is_accepted() {
         let f = FileRef {
-            blob: [1; 16],
-            key: [2; 32],
-            size: hearth_crypto::file::MAX_FILE,
+            parts: vec![MISSING; 1025],
+            size: MAX_FILE,
             name: "big.bin".into(),
             mime: "application/octet-stream".into(),
             dims: None,
             duration_ms: None,
         };
-        assert!(accept(f).is_some());
+        assert!(accept(f.clone()).is_some());
+        let refused = |f| assert!(accept(f).is_none());
+        // parts and size do not agree
+        for parts in [0, 1, 1024, 1026] {
+            let parts = vec![MISSING; parts];
+            refused(FileRef { parts, ..f.clone() });
+        }
+        let size = MAX_FILE + 1;
+        refused(FileRef { size, ..f });
     }
 
     #[test]
     fn accept_sanitises_received_files() {
         let f = FileRef {
-            blob: [1; 16],
-            key: [2; 32],
+            parts: vec![Part {
+                blob: [1; 16],
+                key: [2; 32],
+            }],
             size: 10,
             name: "dir/evil\u{202e}.png".into(),
             mime: "IMAGE/PNG".into(),
@@ -622,18 +767,15 @@ mod tests {
             ..f.clone()
         };
         assert_eq!(accept(bad).unwrap().0.mime, "application/octet-stream");
-        let huge = FileRef {
-            size: hearth_crypto::file::MAX_FILE + 1,
-            ..f
-        };
-        assert!(accept(huge).is_none());
     }
 
     #[test]
     fn only_voice_messages_have_a_length_of_ten_minutes_at_most() {
         let voice = FileRef {
-            blob: [1; 16],
-            key: [2; 32],
+            parts: vec![Part {
+                blob: [1; 16],
+                key: [2; 32],
+            }],
             size: 10,
             name: "Voice message.ogg".into(),
             mime: "audio/ogg".into(),
@@ -692,7 +834,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn retries_wait_longer_each_time_and_give_up_when_stuck() {
-        let mut b = Backoff::new();
+        let mut b = Backoff::new(false);
         let mut waits = Vec::new();
         for _ in 0..7 {
             let t = tokio::time::Instant::now();
@@ -706,6 +848,8 @@ mod tests {
         assert_eq!(t.elapsed().as_millis(), 500, "progress starts over");
         tokio::time::advance(GIVE_UP + Duration::from_secs(1)).await;
         assert!(b.wait().await.is_err());
+        b.patient = true;
+        assert!(b.wait().await.is_ok());
     }
 
     /// A relay's blob store, in memory, with failures on demand.
@@ -727,6 +871,8 @@ mod tests {
         get_error: Option<ErrorCode>,
         /// Most requests in flight at once.
         window: usize,
+        /// Chunks asked for.
+        gets: usize,
         /// Chunks asked for that the blob does not have.
         beyond: usize,
     }
@@ -796,6 +942,7 @@ mod tests {
                     (req, ServerMsg::BlobStored { req })
                 }
                 ClientMsg::BlobGet { req, blob, index } => {
+                    self.gets += 1;
                     if let Some(code) = self.get_error.take() {
                         return error(req, code);
                     }
@@ -835,22 +982,28 @@ mod tests {
         (net, r)
     }
 
-    const KEY: [u8; 32] = [7; 32];
-    /// Twice the window's worth of chunks, and a bit.
-    const SIZE: usize = 2 * WINDOW * hearth_proto::BLOB_CHUNK + 1000;
+    const MISSING: Part = Part {
+        blob: [9; 16],
+        key: [9; 32],
+    };
+    /// Twice the largest window's worth of chunks, and a bit.
+    const SIZE: usize = 2 * MAX_WINDOW * hearth_proto::BLOB_CHUNK + 1000;
+    /// What it costs: 4 MiB, and a bit.
+    const TOKENS: usize = 5;
 
     fn wallet(net: &Arc<Net>) -> Wallet {
         Wallet::new(net.clone(), net.clone(), Arc::default())
     }
 
-    async fn send(net: &Arc<Net>) -> (Result<BlobId, String>, Vec<u64>) {
+    async fn send(net: &Arc<Net>) -> (Result<Vec<Part>, String>, Vec<u64>) {
         send_with(&wallet(net)).await
     }
 
-    async fn send_with(wallet: &Wallet) -> (Result<BlobId, String>, Vec<u64>) {
+    async fn send_with(wallet: &Wallet) -> (Result<Vec<Part>, String>, Vec<u64>) {
         let (mut p, rx) = progress();
         p.total = SIZE as u64;
-        let r = upload(wallet, &KEY, &content(), &mut p).await;
+        let file = OutFile::from_bytes("f", content());
+        let r = upload(wallet, &file, Vec::new(), &mut p, |_| {}).await;
         let done = std::iter::from_fn(|| rx.try_recv().ok())
             .map(|e| match e {
                 Event::Transfer { done, .. } => done,
@@ -860,18 +1013,19 @@ mod tests {
         (r, done)
     }
 
-    async fn fetch(net: &Net, blob: BlobId) -> Result<Vec<u8>, String> {
-        let f = FileRef {
-            blob,
-            key: KEY,
-            size: SIZE as u64,
+    fn file(parts: Vec<Part>, size: usize) -> FileRef {
+        FileRef {
+            parts,
+            size: size as u64,
             name: "f".into(),
             mime: "application/octet-stream".into(),
             dims: None,
             duration_ms: None,
-        };
-        let (mut p, _rx) = progress();
-        download(net, &f, &mut p).await
+        }
+    }
+
+    async fn get(net: &Net, parts: &[Part]) -> Result<Vec<u8>, String> {
+        fetch(net, &file(parts.to_vec(), SIZE), &mut progress().0).await
     }
 
     fn content() -> Vec<u8> {
@@ -888,11 +1042,27 @@ mod tests {
             Some(&(SIZE as u64)),
             "progress ends at the size"
         );
-        assert_eq!(fetch(&net, blob).await.unwrap(), content());
+        assert_eq!(get(&net, &blob).await.unwrap(), content());
         let r = r.lock().unwrap();
-        assert_eq!(r.window, WINDOW, "never more than a window in flight");
+        assert_eq!(r.window, MAX_WINDOW, "it grew, and no further");
         assert_eq!(r.beyond, 0, "no chunk past the end asked for");
         assert_eq!(net.in_flight(), 0);
+    }
+
+    #[test]
+    fn the_window_follows_the_network() {
+        let (net, _sent) = Net::fake();
+        let mut w = Window::new(&net);
+        let mut after = |ms, times| {
+            (0..times).for_each(|_| w.resize(Duration::from_millis(ms)));
+            w.size
+        };
+        assert_eq!(after(250, 1), 9);
+        assert_eq!(after(251, 5), 9, "neither fast nor slow");
+        assert_eq!(after(499, 5), 9);
+        assert_eq!(after(20, 100), 32);
+        assert_eq!(after(500, 1), 31);
+        assert_eq!(after(900, 100), 8);
     }
 
     #[test]
@@ -913,8 +1083,9 @@ mod tests {
         let (net, _) = relay(Relay::default());
         let mut left = give(&wallet(&net), content()).await.unwrap();
         assert_eq!(take(&net, &left).await.unwrap(), content());
-        for (size, says) in [(MAX_FILE, "no longer"), (MAX_FILE + 1, "too large")] {
-            (left.size, left.blob) = (size, [9; 16]);
+        let max = MAX_IN_MEMORY;
+        for (size, says) in [(max, "no longer"), (max + 1, "too large")] {
+            (left.size, left.parts) = (size, vec![MISSING; 2]);
             assert!(take(&net, &left).await.unwrap_err().contains(says));
         }
     }
@@ -926,8 +1097,8 @@ mod tests {
             ..Default::default()
         });
         let blob = send(&net).await.0.unwrap();
-        assert_eq!(blob, [2; 16], "a second blob");
-        assert_eq!(fetch(&net, blob).await.unwrap(), content());
+        assert_eq!(blob[0].blob, [2; 16], "a second blob");
+        assert_eq!(get(&net, &blob).await.unwrap(), content());
         assert_eq!(r.lock().unwrap().beyond, 0);
         assert_eq!(
             net.in_flight(),
@@ -944,7 +1115,7 @@ mod tests {
             ..Default::default()
         });
         let blob = send(&net).await.0.unwrap();
-        assert_eq!(fetch(&net, blob).await.unwrap(), content());
+        assert_eq!(get(&net, &blob).await.unwrap(), content());
         for (code, says) in [
             (ErrorCode::TooLarge, "too large"),
             (ErrorCode::QuotaExceeded, "full"),
@@ -971,13 +1142,13 @@ mod tests {
         for sent in 1..=2 {
             send_with(&wallet).await.0.unwrap();
             let r = r.lock().unwrap();
-            assert_eq!((r.granted, r.spent), (TOKEN_BATCH, sent * 2));
+            assert_eq!((r.granted, r.spent), (TOKEN_BATCH, sent * TOKENS));
         }
         assert!(wallet.used());
         // enough for the largest file: no need for more
         wallet.stock_up().await;
         assert_eq!(r.lock().unwrap().granted, TOKEN_BATCH);
-        drop(wallet.take(TOKEN_BATCH - 4 - 100).await.unwrap());
+        drop(wallet.take(TOKEN_BATCH - 2 * TOKENS - 100).await.unwrap());
         wallet.stock_up().await;
         assert_eq!(r.lock().unwrap().granted, 2 * TOKEN_BATCH);
         // a new day: the relay changed its key
@@ -1019,10 +1190,152 @@ mod tests {
         let (net, r) = relay(Relay::default());
         let blob = send(&net).await.0.unwrap();
         r.lock().unwrap().get_error = Some(ErrorCode::RateLimited);
-        assert_eq!(fetch(&net, blob).await.unwrap(), content());
+        assert_eq!(get(&net, &blob).await.unwrap(), content());
         r.lock().unwrap().get_error = Some(ErrorCode::NotFound);
-        assert!(fetch(&net, blob).await.unwrap_err().contains("no longer"));
-        assert!(fetch(&net, [9; 16]).await.is_err());
+        assert!(get(&net, &blob).await.unwrap_err().contains("no longer"));
+        assert!(get(&net, &[MISSING]).await.is_err());
+    }
+
+    #[test]
+    fn a_part_is_64_mib_on_the_relay() {
+        assert_eq!(sealed_size(PART), 64 << 20);
+        let sizes = [0, 1, PART, PART + 1, 2 * PART, MAX_FILE];
+        assert_eq!(sizes.map(part_count), [1, 1, 1, 2, 2, 1025]);
+        assert_eq!((part_len(0, 0), part_len(PART, 0)), (0, PART));
+        assert_eq!([0, 1].map(|n| part_len(PART + 5, n)), [PART, 5]);
+    }
+
+    /// A folder of its own for a test.
+    fn folder(name: &str) -> std::path::PathBuf {
+        let name = format!("hearth-{name}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A little more than one part.
+    fn large() -> Vec<u8> {
+        let size = PART as usize + 3 * CHUNK + 5;
+        (0..size).map(|i| (i % 251) as u8).collect()
+    }
+
+    #[tokio::test]
+    async fn a_large_file_goes_from_disk_to_disk_and_on_where_it_stopped() {
+        // a file on disk is sent for as long as it takes
+        let limit = Duration::from_secs(60);
+        let done = tokio::time::timeout(limit, from_disk_to_disk()).await;
+        done.expect("a transfer without end");
+    }
+
+    async fn from_disk_to_disk() {
+        let (dir, data) = (folder("parts"), large());
+        let (from, to) = (dir.join("a.mov"), dir.join("b.mov"));
+        std::fs::write(&from, &data).unwrap();
+        let (net, r) = relay(Relay::default());
+        let wallet = wallet(&net);
+        let out = OutFile::at(from.clone()).await.unwrap();
+        assert_eq!(
+            (&*out.name, out.source.size()),
+            ("a.mov", data.len() as u64)
+        );
+        let (told, mut p) = (Mutex::new(Vec::new()), progress().0);
+        let sent = |part: &Part| told.lock().push(part.clone());
+        let all = upload(&wallet, &out, Vec::new(), &mut p, sent).await;
+        let all = all.unwrap();
+        assert_eq!((all.len(), &all), (2, &*told.lock()));
+        assert_ne!(all[0].key, all[1].key);
+        // after a restart, only what the relay lacks
+        let was = out.on_disk.clone().unwrap();
+        let again = OutFile::again(was.clone()).await.unwrap();
+        let first = all[..1].to_vec();
+        let parts = upload(&wallet, &again, first, &mut p, |_| {}).await;
+        let parts = parts.unwrap();
+        assert_eq!((&parts[0], r.lock().unwrap().created), (&all[0], 3));
+
+        let id = [4; 16];
+        let part = partial(&to, &id);
+        let f = file(parts, data.len());
+        let gets = || r.lock().unwrap().gets;
+        // the last part of a file under way may have holes: it comes again
+        let full = PART as usize;
+        for (has, chunks) in [(0, 1028), (full, 1028), (full + 9, 4), (data.len(), 4)] {
+            std::fs::write(&part, &data[..has]).unwrap();
+            let before = gets();
+            let origin = Origin::Relay(f.clone());
+            let saved = save::save(&net, None, origin, to.clone(), id, &mut p).await;
+            saved.unwrap();
+            assert_eq!(gets() - before, chunks, "{has}");
+            assert!(std::fs::read(&to).unwrap() == data);
+            assert!(!part.exists());
+        }
+        // the sender has it already
+        let origin = Origin::Here(out.source.clone());
+        std::fs::write(&part, [1; 9]).unwrap();
+        let before = gets();
+        let saved = save::save(&net, None, origin, to.clone(), id, &mut p).await;
+        saved.unwrap();
+        assert!(std::fs::read(&to).unwrap() == data && gets() == before);
+        // nothing is left of one that cannot come
+        r.lock().unwrap().blobs.clear();
+        let saved = save::save(&net, None, Origin::Relay(f), to, id, &mut p).await;
+        assert!(saved.unwrap_err().contains("no longer") && !part.exists());
+
+        // another content is not mixed with what was sent
+        std::fs::write(&from, &data[1..]).unwrap();
+        let other = upload(&wallet, &out, Vec::new(), &mut p, |_| {}).await;
+        assert!(other.unwrap_err().contains("changed"));
+        let other = OutFile::again(was).await.err().unwrap();
+        assert!(other.contains("changed"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_file_in_parts_is_cached_whole() {
+        let (dir, data) = (folder("cache"), large());
+        let key = |n| Part {
+            blob: [n; 16],
+            key: [n; 32],
+        };
+        let f = file(vec![key(1), key(2)], data.len());
+        disk::write(Some(dir.clone()), f.clone(), Arc::new(data.clone()));
+        let read = async {
+            loop {
+                if let Some(read) = disk::read(Some(dir.clone()), f.clone()).await {
+                    break read;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let read = tokio::time::timeout(Duration::from_secs(20), read).await;
+        assert!(read.unwrap() == data);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn small_files_are_read_at_once_and_folders_not_at_all() {
+        let dir = folder("open");
+        let path = dir.join("a.txt");
+        std::fs::write(&path, "hello").unwrap();
+        let out = OutFile::at(path).await.unwrap();
+        assert_eq!(out.mime, "text/plain");
+        assert!(matches!(out.source, Source::Memory(d) if **d == *b"hello"));
+        assert!(out.on_disk.is_some(), "it can go on after a restart");
+        for (size, at_once) in [(16 << 20, true), ((16 << 20) + 1, false)] {
+            let path = dir.join("b");
+            std::fs::write(&path, PNG).unwrap();
+            let file = std::fs::File::options().write(true).open(&path);
+            file.unwrap().set_len(size).unwrap();
+            let out = OutFile::at(path).await.unwrap();
+            assert_eq!((&*out.mime, out.dims), ("image/png", Some((3, 2))));
+            assert_eq!(out.source.size(), size);
+            assert_eq!(matches!(out.source, Source::Memory(_)), at_once);
+        }
+        for path in [dir.join("missing"), dir.clone()] {
+            let e = OutFile::at(path).await.err().unwrap();
+            assert!(e.starts_with("Could not read"), "{e}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

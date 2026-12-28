@@ -47,15 +47,21 @@ impl HearthApp {
 
     pub(super) fn render_welcome(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
-            .flex_1()
-            .h_full()
+            .id("welcome")
+            .size_full()
             .bg(p.bg)
             .items_center()
-            .justify_center()
-            .p_8()
+            .overflow_y_scroll()
+            .p(px(if self.narrow { 16. } else { 32. }))
+            .when(self.narrow, |d| {
+                d.child(h_flex().flex_none().w_full().child(self.list_button(cx)))
+            })
             .child(
                 v_flex()
-                    .w(px(480.))
+                    .flex_none()
+                    .my_auto()
+                    .w_full()
+                    .max_w(px(480.))
                     .gap_5()
                     .child(
                         div()
@@ -76,6 +82,18 @@ impl HearthApp {
                                  Messages, channels and calls are end-to-end encrypted.",
                             )),
                     )
+                    .when(!self.is_set_up(), |d| {
+                        d.child(
+                            h_flex().child(
+                                Button::new("setup")
+                                    .label("Choose your name and relay")
+                                    .primary()
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.open_setup(window, cx)
+                                    })),
+                            ),
+                        )
+                    })
                     .child(field(
                         "Invite a friend",
                         v_flex()
