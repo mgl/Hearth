@@ -167,6 +167,11 @@ pub struct State {
     pub device_names: HashMap<IdentityKey, String>,
     /// The main device took this one off the list.
     pub removed: bool,
+    /// Who is in the voice channel of each group, as they said: it is said
+    /// once, so an app that starts again has to know it still.
+    pub in_voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
+    /// The voice channel this device is in.
+    pub entered: Option<GroupId>,
 }
 
 /// A file being uploaded; announced once the relay holds all of it.
@@ -201,6 +206,7 @@ pub struct ProfileCopy {
     pub(super) history: HashMap<ConvId, Vec<MessageView>>,
     pub(super) files: HashMap<MsgId, FileRef>,
     seen: Seen,
+    in_voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
 }
 
 /// The largest [`ProfileCopy`], as encoded; older messages stay out of it.
@@ -255,6 +261,8 @@ impl State {
             restored: false,
             device_names: HashMap::new(),
             removed: false,
+            in_voice: HashMap::new(),
+            entered: None,
         }
     }
 
@@ -306,6 +314,7 @@ impl State {
             files: files.map(|(id, f)| (*id, f.clone())).collect(),
             history,
             seen: self.seen.clone(),
+            in_voice: self.in_voice.clone(),
         }
     }
 
@@ -331,6 +340,8 @@ impl State {
             history: history.collect(),
             files: c.files,
             seen: c.seen,
+            in_voice: c.in_voice,
+            entered: None,
             uploads: HashMap::new(),
             saves: HashMap::new(),
             // told of the identity this device leaves
@@ -347,6 +358,9 @@ impl State {
         let mut copy = Self {
             tokens: Arc::default(),
             restored: true,
+            // those who are there by then say so
+            in_voice: HashMap::new(),
+            entered: None,
             uploads: HashMap::new(),
             saves: HashMap::new(),
             ..self.clone()
