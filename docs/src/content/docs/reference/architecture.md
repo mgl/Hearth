@@ -29,6 +29,7 @@ in [known limits](../security/#known-limits).
 | `hearth-client` | Client core: the engine actor, networking, encrypted storage, calls, audio I/O and video. Everything except the UI. |
 | `hearth-client-web` | The client core, and the browser's video codec, built as a wasm module for two Web Workers. |
 | `hearth-app` | The GPUI interface, for the desktop app and the browser build. |
+| `hearth-mobile` | The client core as the Android app sees it: what the screens show, kept up to date from the core's events, with Kotlin bindings made by UniFFI. |
 | `hearth-web` | Precompresses and serves the browser build. |
 
 ## Protocol
