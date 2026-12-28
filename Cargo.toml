@@ -31,7 +31,7 @@ parking_lot = { version = "0.13", features = ["serde"] }
 async-channel = "2"
 zeroize = { version = "1", features = ["derive"] }
 bs58 = "0.5"
-mimalloc = "0.1"
+mimalloc = "3.7"
 clap = { version = "4.6", features = ["derive", "env"] }
 
 [profile.release]
