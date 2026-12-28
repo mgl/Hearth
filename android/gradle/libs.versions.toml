@@ -1,0 +1,25 @@
+[versions]
+android = "9.5.3"
+kotlin = "2.5.0"
+
+[plugins]
+android = { id = "com.android.application", version.ref = "android" }
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+# Android's plugin compiles the Kotlin; this only chooses the version
+kotlin = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+
+[libraries]
+activity = "androidx.activity:activity-compose:1.13.1"
+camera = "androidx.camera:camera-camera2:1.7.0"
+camera-lifecycle = "androidx.camera:camera-lifecycle:1.7.0"
+camera-view = "androidx.camera:camera-view:1.7.0"
+compose-bom = "androidx.compose:compose-bom:2026.12.00"
+coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
+jna = "net.java.dev.jna:jna:5.19.1"
+junit = "junit:junit:4.13.2"
+lifecycle = "androidx.lifecycle:lifecycle-runtime-compose:2.11.1"
+material3 = { module = "androidx.compose.material3:material3" }
+robolectric = "org.robolectric:robolectric:4.18.1"
+ui-test = { module = "androidx.compose.ui:ui-test-junit4" }
+ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+zxing = "com.google.zxing:core:3.6.0"

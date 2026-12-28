@@ -5,6 +5,7 @@
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(any(target_os = "android", target_os = "ios"), path = "none.rs")]
 mod imp;
 
 /// What the system answered for an address.

@@ -92,6 +92,36 @@ impl GroupInvite {
     }
 }
 
+/// What makes a new device one of ours, shown as a QR code by the main one:
+/// `hearth://device/<code>?relay=<host:port>&pin=<hex>`. It holds the secret
+/// code, so it is only read off a screen: [`Link::parse`] does not take it,
+/// and no app opens it from another.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeviceLink {
+    /// As [`super::LinkStep::Code`] gives it.
+    pub code: String,
+    pub relay: Relay,
+}
+
+impl DeviceLink {
+    const PREFIX: &str = "hearth://device/";
+
+    pub fn link(&self) -> String {
+        let mut q = Query::new(Self::PREFIX, &self.code);
+        q.relay(Some(&self.relay));
+        q.link
+    }
+
+    pub fn parse(s: &str) -> Option<DeviceLink> {
+        let (code, params) = Params::parse(s.trim().strip_prefix(Self::PREFIX)?)?;
+        hearth_crypto::link::LinkCode::parse(code)?;
+        Some(DeviceLink {
+            code: code.to_string(),
+            relay: params.relay?,
+        })
+    }
+}
+
 /// Any link that Hearth opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
@@ -356,6 +386,29 @@ mod tests {
             format!("hearth://add/{g}/{g}?admin={admin}"),
         ] {
             assert_eq!(Link::parse(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_device_link_round_trips_and_no_app_opens_it() {
+        let code = hearth_crypto::link::LinkCode::generate().text().to_string();
+        let full = DeviceLink {
+            code: code.clone(),
+            relay: Relay {
+                addr: "r.example:7443".into(),
+                pins: vec![[7; 32]],
+            },
+        };
+        let link = full.link();
+        assert!(DeviceLink::parse(&format!(" {link}\n")) == Some(full));
+        assert_eq!(Link::parse(&link), None);
+        for bad in [
+            format!("hearth://device/{code}"),
+            format!("hearth://device/{}?relay=r:1", &code[1..]),
+            format!("hearth://add/{code}?relay=r:1"),
+            code,
+        ] {
+            assert!(DeviceLink::parse(&bad).is_none(), "{bad}");
         }
     }
 }

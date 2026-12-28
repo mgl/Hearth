@@ -1,0 +1,239 @@
+package app.hearth
+
+import android.text.format.DateFormat
+import android.text.format.DateUtils
+import android.text.format.Formatter
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import app.hearth.core.Call
+import app.hearth.core.Connection
+import app.hearth.core.Conversation
+import app.hearth.core.Message
+import app.hearth.core.Quote
+import app.hearth.core.Status
+import java.util.Date
+
+@Composable
+fun ConversationScreen(session: Session, c: Conversation, place: Place, connection: Connection) {
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val seen = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
+    LaunchedEffect(c.id, c.unread, seen) {
+        if (seen && c.unread > 0u) session.read(c.id)
+    }
+    var reply by remember(place) { mutableStateOf<Message?>(null) }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.padding(4.dp, 6.dp),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            IconButton(session::leave) { Icon(painterResource(R.drawable.back), "Back") }
+            Face(session, c, 36.dp)
+            Text(
+                c.title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        ConnectionBar(connection)
+        if (c.channels.size > 1) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                Arrangement.spacedBy(8.dp),
+            ) {
+                for (channel in c.channels) {
+                    FilterChip(channel == place.channel, { session.open(c, channel) }, { Text("#$channel") })
+                }
+            }
+        }
+        Messages(session.messages, c.channels.isNotEmpty(), Modifier.weight(1f)) { reply = it }
+        if (c.accepted) {
+            Composer(place, reply, { reply = null }) {
+                session.send(it, reply)
+                reply = null
+            }
+        }
+    }
+}
+
+@Composable
+private fun Messages(
+    all: List<Message>,
+    group: Boolean,
+    modifier: Modifier,
+    onReply: (Message) -> Unit,
+) {
+    val list = rememberLazyListState()
+    val last = all.lastOrNull()
+    LaunchedEffect(last?.id) {
+        // follow the conversation, unless the user reads further up
+        if (last?.mine == true || list.firstVisibleItemIndex <= 1) list.scrollToItem(0)
+    }
+    LazyColumn(modifier.fillMaxWidth(), list, reverseLayout = true) {
+        itemsIndexed(all.asReversed(), key = { _, m -> m.id }) { i, m ->
+            val before = all.getOrNull(all.lastIndex - i - 1)
+            Column {
+                if (before == null || day(before) != day(m)) {
+                    Text(
+                        DateUtils.formatDateTime(LocalContext.current, m.at.toLong(), DateUtils.FORMAT_SHOW_DATE),
+                        Modifier.fillMaxWidth().padding(12.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                Bubble(m, group && !m.mine && before?.author != m.author) { onReply(m) }
+            }
+        }
+    }
+}
+
+private fun day(m: Message) = DateFormat.format("yyyyMMdd", m.at.toLong()).toString()
+
+@Composable
+private fun Bubble(m: Message, named: Boolean, onReply: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val quiet = if (m.mine) colors.onPrimaryContainer.copy(alpha = 0.7f) else colors.onSurfaceVariant
+    Box(
+        Modifier.fillMaxWidth().padding(12.dp, 2.dp),
+        if (m.mine) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Column(
+            Modifier.widthIn(max = 320.dp)
+                .background(
+                    if (m.mine) colors.primaryContainer else colors.surfaceContainerHigh,
+                    RoundedCornerShape(16.dp),
+                )
+                .combinedClickable(onLongClickLabel = "Reply", onLongClick = onReply, onClick = {})
+                .padding(12.dp, 8.dp),
+            Arrangement.spacedBy(2.dp),
+        ) {
+            if (named) {
+                Text(m.author, style = MaterialTheme.typography.labelLarge, color = colors.primary)
+            }
+            m.reply?.let { Quoted(it) }
+            m.file?.let {
+                val size = Formatter.formatShortFileSize(LocalContext.current, it.size.toLong())
+                Text(
+                    it.durationMs?.let { ms -> "Voice message, ${length(ms / 1000u)}" } ?: "${it.name} ($size)",
+                    fontWeight = FontWeight.Medium,
+                )
+                Text("Open it on your computer", style = MaterialTheme.typography.labelSmall, color = quiet)
+            }
+            when (val call = m.call) {
+                is Call.Missed -> Text("Missed call")
+                is Call.Declined -> Text("Declined call")
+                is Call.Ended -> Text("Call, ${length(call.secs)}")
+                null -> if (m.body.isNotEmpty()) Text(m.body)
+            }
+            if (m.reactions.isNotEmpty()) {
+                Text(m.reactions.joinToString("  ") { "${it.emoji} ${it.count}" })
+            }
+            val time = DateFormat.getTimeFormat(LocalContext.current).format(Date(m.at.toLong()))
+            val state =
+                when {
+                    m.status == Status.FAILED -> "not sent"
+                    m.mine && m.status == Status.PENDING -> "sending…"
+                    m.edited -> "edited"
+                    else -> null
+                }
+            Text(
+                listOfNotNull(time, state).joinToString(" · "),
+                Modifier.align(Alignment.End),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (m.status == Status.FAILED) colors.error else quiet,
+            )
+        }
+    }
+}
+
+private fun length(secs: UInt) = DateUtils.formatElapsedTime(secs.toLong())
+
+@Composable
+private fun Quoted(q: Quote) {
+    Column(Modifier.padding(bottom = 4.dp)) {
+        val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+        if (q.author.isNotEmpty()) {
+            Text(q.author, style = MaterialTheme.typography.labelMedium, color = quiet)
+        }
+        Text(
+            q.text,
+            style = MaterialTheme.typography.bodySmall,
+            color = quiet,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun Composer(place: Place, reply: Message?, onForget: () -> Unit, onSend: (String) -> Unit) {
+    var text by rememberSaveable(place.conversation, place.channel) { mutableStateOf("") }
+    Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
+        if (reply != null) {
+            Row(Modifier.padding(start = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Quoted(Quote(reply.author, reply.body)) }
+                IconButton(onForget) { Icon(painterResource(R.drawable.close), "Do not reply") }
+            }
+        }
+        Row(Modifier.padding(12.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                text,
+                { text = it },
+                Modifier.weight(1f),
+                placeholder = { Text("Message") },
+                maxLines = 5,
+                shape = RoundedCornerShape(24.dp),
+            )
+            IconButton(
+                {
+                    onSend(text)
+                    text = ""
+                },
+                enabled = text.isNotBlank(),
+            ) {
+                Icon(painterResource(R.drawable.send), "Send", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
