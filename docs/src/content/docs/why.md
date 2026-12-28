@@ -19,8 +19,9 @@ only knows a key.
 ## End-to-end encryption
 
 Messages, files, group names and calls are encrypted on your device, and opened
-on those of the people you talk to. Conversations use PQXDH, which also protects
-them against future quantum computers, and the Double Ratchet. The
+on those of the people you talk to. Conversations use the protocols of Signal,
+PQXDH and the Double Ratchet, and signatures that also hold against future
+quantum computers. The
 [security model](../reference/security/) has the details.
 
 ## Your own server
@@ -28,6 +29,11 @@ them against future quantum computers, and the Double Ratchet. The
 The relay is one small program, or a container. It carries encrypted messages,
 keeps them for those who are offline, and forwards calls.
 [Run one](../guides/deploy/) for your group, or use that of someone you know.
+
+## Files up to 5 GB
+
+Whoever runs the relay can allow more or less. A file goes from your disk to your
+friends' disks, encrypted on the way, and goes on after a cut or a restart.
 
 ## Calls on bad networks
 

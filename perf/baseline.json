@@ -142,20 +142,28 @@
    "max": 76000
   },
   "micro/direct_seal/instructions": {
-   "ref": 1005478,
-   "max": 1600000
+   "ref": 73788,
+   "max": 120000
   },
   "micro/direct_open/instructions": {
-   "ref": 1390218,
-   "max": 2100000
+   "ref": 70320,
+   "max": 110000
+  },
+  "micro/session_start/instructions": {
+   "ref": 4619350,
+   "max": 7000000
+  },
+  "micro/session_accept/instructions": {
+   "ref": 3899087,
+   "max": 5900000
   },
   "micro/group_encrypt/instructions": {
-   "ref": 267093,
-   "max": 410000
+   "ref": 87856,
+   "max": 140000
   },
   "micro/group_decrypt/instructions": {
-   "ref": 536879,
-   "max": 810000
+   "ref": 77280,
+   "max": 120000
   },
   "micro/group_seal/instructions": {
    "ref": 16623,
@@ -203,7 +211,11 @@
   },
   "stress/1 relay, 2000 connections/sign_ins_per_s": {
    "ref": 3031.95,
-   "min": 400
+   "min": 600
+  },
+  "stress/1 relay, 2000 connections/sign_in_cpu_ms": {
+   "ref": 0.54,
+   "max": 2.5
   },
   "stress/1 relay, 2000 connections/sign_in_p99_ms": {
    "ref": 94.96,
@@ -284,6 +296,18 @@
   "stress/1 relay, 50 calls of 5/relay_cpu_cores": {
    "ref": 0.17,
    "max": 1
+  },
+  "stress/1 relay, 10 files of 16 MiB/sent_mib_per_s": {
+   "ref": 674.28,
+   "min": 70
+  },
+  "stress/1 relay, 10 files of 16 MiB/fetched_mib_per_s": {
+   "ref": 573.49,
+   "min": 60
+  },
+  "stress/1 relay, 10 files of 16 MiB/relay_memory_peak_mib": {
+   "ref": 71.07,
+   "max": 200
   },
   "stress/3 relays, a relay is killed/lost": {
    "ref": 0.0,

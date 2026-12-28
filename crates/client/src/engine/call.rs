@@ -253,7 +253,9 @@ impl Engine {
             }
             ConvId::Group(g) => {
                 self.tell_presence(g, &c.allowed, false);
-                if let Some(v) = self.voice.get_mut(&g).filter(|_| !self.mirroring) {
+                self.st.entered = None;
+                self.dirty = true;
+                if let Some(v) = self.st.in_voice.get_mut(&g).filter(|_| !self.mirroring) {
                     v.remove(&self.st.me);
                 }
                 self.emit_group(&g);
@@ -279,6 +281,7 @@ impl Engine {
             return;
         }
         let left: Vec<IdentityKey> = c.in_room.difference(&now_in).copied().collect();
+        let joined = now_in.difference(&c.in_room).next().is_some();
         let had_peers = !c.in_room.is_empty();
         c.in_room = now_in.clone();
         for l in &left {
@@ -308,9 +311,10 @@ impl Engine {
         }
         if direct_ended {
             self.emit(Event::Notice("Call ended.".into()));
-            self.leave_call();
+            self.end_call();
             return;
         }
+        self.sound_of_peers(joined, !left.is_empty());
         if let ConvId::Group(g) = conv {
             self.emit_group(&g);
         }
@@ -374,7 +378,9 @@ impl Engine {
         self.leave_call();
         self.enter_call(call, ConvId::Group(g), CallPhase::Active, members.clone());
         self.tell_presence(g, &members, true);
-        self.voice.entry(g).or_default().insert(me);
+        self.st.in_voice.entry(g).or_default().insert(me);
+        self.st.entered = Some(g);
+        self.dirty = true;
         self.emit_group(&g);
     }
 
@@ -385,6 +391,34 @@ impl Engine {
             self.send_direct(*m, presence, None);
         }
         self.tell_own(&Own::Voice { group, joined });
+    }
+
+    /// Tell `to`, who may not know it, that we are in the voice channel of
+    /// their group, if we are.
+    pub(super) fn tell_if_in_voice(&mut self, to: IdentityKey, group: GroupId) {
+        let call = self.call.as_ref();
+        if call.is_some_and(|c| c.conv == ConvId::Group(group)) {
+            let joined = true;
+            let here = DirectContent::VoicePresence { group, joined };
+            self.send_direct(to, here, None);
+        }
+    }
+
+    /// The app starts: if it stopped without leaving a voice channel, say now
+    /// that we are no longer there.
+    pub(super) fn not_in_voice(&mut self) {
+        let Some(g) = self.st.entered.take() else {
+            return;
+        };
+        self.dirty = true;
+        if let Some(gr) = self.st.groups.get(&g) {
+            let members = gr.state.members.iter().copied().collect();
+            self.tell_presence(g, &members, false);
+        }
+        if let Some(v) = self.st.in_voice.get_mut(&g) {
+            v.remove(&self.st.me);
+        }
+        self.emit_group(&g);
     }
 
     /// Someone calls us.
@@ -407,7 +441,7 @@ impl Engine {
         if self.call.as_ref().is_some_and(ours) {
             self.log_call(from, &call, now_millis(), true, CallEnd::Declined);
             self.emit(Event::Notice("Call declined.".into()));
-            self.leave_call();
+            self.end_call();
         }
     }
 
@@ -438,12 +472,13 @@ impl Engine {
         if !group.is_some_and(|gr| gr.state.members.contains(&from)) {
             return;
         }
-        let v = self.voice.entry(g).or_default();
+        let v = self.st.in_voice.entry(g).or_default();
         if joined {
             v.insert(from);
         } else {
             v.remove(&from);
         }
+        self.dirty = true;
         self.emit_group(&g);
     }
 
@@ -459,7 +494,7 @@ impl Engine {
             && c.started.elapsed() > RING_TIMEOUT
         {
             self.emit(Event::Notice("No answer.".into()));
-            self.leave_call();
+            self.end_call();
         }
     }
 

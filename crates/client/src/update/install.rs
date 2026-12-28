@@ -76,7 +76,7 @@ fn judge(dir: &Path, current: &str) -> Result<Verdict> {
 }
 
 /// See [`super::start`].
-pub fn start(dir: &Path, key: &[u8; 32], install_now: bool) -> Result<bool> {
+pub fn start(dir: &Path, key: &hearth_crypto::IdentityKey, install_now: bool) -> Result<bool> {
     match judge(dir, VERSION)? {
         Verdict::Trying => return Ok(false),
         Verdict::GoBack => {

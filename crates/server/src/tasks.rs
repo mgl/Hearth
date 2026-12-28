@@ -3,7 +3,7 @@
 
 use crate::store::{SHARES, Share};
 use crate::telemetry::rejected;
-use crate::{Shared, cluster, conn};
+use crate::{Shared, bucket, cluster, conn};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -13,6 +13,8 @@ const TLS_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often what expired goes: a share of the store each time, all of it in
 /// about an hour.
 const MAINTENANCE: Duration = Duration::from_secs(15);
+/// How often a day of files may leave the bucket.
+const BUCKET: Duration = Duration::from_secs(3600);
 
 /// Take the QUIC connections of clients and of the other relays.
 pub async fn accept_quic(shared: Arc<Shared>, endpoint: quinn::Endpoint) {
@@ -94,6 +96,36 @@ pub async fn adapt_rates(shared: Arc<Shared>) {
     loop {
         tick.tick().await;
         cluster::front::adapt_rates(&shared);
+    }
+}
+
+/// Delete the files of the bucket whose days are over.
+pub async fn empty_bucket(shared: Arc<Shared>) {
+    let Some(bucket) = &shared.blobs.bucket else {
+        return;
+    };
+    let mut tick = tokio::time::interval(BUCKET);
+    loop {
+        tick.tick().await;
+        let keep = shared.blobs.limits.read().keep.as_millis() as u64;
+        let last = bucket::day(hearth_proto::now_millis().saturating_sub(keep));
+        let days = match bucket.days().await {
+            Ok(days) => days,
+            Err(e) => {
+                tracing::error!("the bucket cannot be read: {e:#}");
+                continue;
+            }
+        };
+        for day in days.into_iter().filter(|day| *day < last) {
+            // one relay for each day
+            let first = shared.cluster.view().ranking(&day.to_be_bytes())[0];
+            if first != shared.cluster.here() {
+                continue;
+            }
+            if let Err(e) = bucket.forget(day).await {
+                tracing::error!("old files stay in the bucket: {e:#}");
+            }
+        }
     }
 }
 

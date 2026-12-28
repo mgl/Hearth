@@ -62,8 +62,10 @@ groups:
         annotations:
           summary: "Relay {{ $labels.instance }} has used 90% of its file storage"
           description: >-
-            New files are refused once the limit is reached. Raise
-            `files.storage` (and the volume), or shorten `files.keep`.
+            Once the limit is reached, the oldest files go before `files.keep`,
+            and new ones are refused if none is older than
+            `files.keep_at_least`. Raise `files.storage` (and the volume), or
+            use a bucket.
 
       - alert: HearthRelayConnectionsNearLimit
         expr: |

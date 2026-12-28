@@ -104,6 +104,18 @@ spec:
             - name: HEARTH_CLUSTER_SECRET
               value: /cluster/secret
             {{- end }}
+            {{- if $r.bucket.endpoint }}
+            - name: HEARTH_BUCKET_ENDPOINT
+              value: {{ $r.bucket.endpoint | quote }}
+            - name: HEARTH_BUCKET_NAME
+              value: {{ required "relay.bucket.name is required with a bucket" $r.bucket.name | quote }}
+            - name: HEARTH_BUCKET_REGION
+              value: {{ $r.bucket.region | quote }}
+            - name: HEARTH_BUCKET_KEY
+              value: {{ required "relay.bucket.key is required with a bucket" $r.bucket.key | quote }}
+            - name: HEARTH_BUCKET_SECRET
+              value: /bucket/secret
+            {{- end }}
             {{- with $r.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -138,6 +150,11 @@ spec:
               mountPath: /cluster
               readOnly: true
             {{- end }}
+            {{- if $r.bucket.endpoint }}
+            - name: bucket
+              mountPath: /bucket
+              readOnly: true
+            {{- end }}
             {{- if $r.webCertificate.secretName }}
             - name: certs
               mountPath: /certs
@@ -155,6 +172,11 @@ spec:
         - name: cluster
           secret:
             secretName: {{ include "hearth.clusterSecretName" . }}
+        {{- end }}
+        {{- if $r.bucket.endpoint }}
+        - name: bucket
+          secret:
+            secretName: {{ required "relay.bucket.secretName is required with a bucket" $r.bucket.secretName }}
         {{- end }}
         {{- if $r.webCertificate.secretName }}
         - name: certs

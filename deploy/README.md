@@ -53,7 +53,8 @@ helm install hearth deploy/helm/hearth \
 
 The relay runs as a StatefulSet (its TLS identity, the
 offline message queues and the encrypted files live on a persistent volume,
-20 GiB by default) behind a `LoadBalancer`
+60 GiB by default; `relay.bucket.*` keeps the files in an S3 bucket
+instead) behind a `LoadBalancer`
 service with `externalTrafficPolicy: Local`, so the relay sees client
 addresses (needed for per-address limits). To serve the web client too, set
 `web.enabled=true` and `web.ingress.*`. Every option is documented in

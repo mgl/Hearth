@@ -20,7 +20,7 @@ fn secret(placeholder: &'static str, window: &mut Window, cx: &mut App) -> Entit
 
 impl HearthApp {
     /// Ask for a passphrase: that of the profile, or of a backup to make.
-    pub(super) fn open_passphrase(
+    pub(in crate::app) fn open_passphrase(
         &mut self,
         backup: bool,
         window: &mut Window,
@@ -112,7 +112,7 @@ impl HearthApp {
                 (false, true) => "Change passphrase",
                 (false, false) => "Set a passphrase",
             })
-            .child(
+            .body(
                 v_flex()
                     .gap_4()
                     .child(note(help, p))
@@ -135,7 +135,7 @@ impl HearthApp {
         let passphrase = Input::new(passphrase).mask_toggle();
         dialog
             .title("Restore a backup")
-            .child(v_flex().gap_4().child(note(help, p)).child(field(
+            .body(v_flex().gap_4().child(note(help, p)).child(field(
                 "Passphrase of the backup",
                 passphrase,
                 p,

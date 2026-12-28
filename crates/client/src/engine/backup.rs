@@ -72,12 +72,7 @@ impl Engine {
             if g.state.rank(&me).is_some() {
                 self.send_direct(from, DirectContent::GroupState(g.state), None);
             }
-            let call = self.call.as_ref();
-            if call.is_some_and(|c| c.conv == ConvId::Group(group)) {
-                let joined = true;
-                let here = DirectContent::VoicePresence { group, joined };
-                self.send_direct(from, here, None);
-            }
+            self.tell_if_in_voice(from, group);
         }
         if let Some(c) = self.st.contacts.get_mut(&from).filter(|c| c.accepted) {
             c.profile_sent = false;

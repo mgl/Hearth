@@ -126,6 +126,13 @@ impl HearthApp {
             Event::Levels(l) => self.levels.extend(l),
 
             Event::Alert(a) => {
+                let seen = window.is_window_active()
+                    && self.reads()
+                    && self.current == Some(a.conv)
+                    && (a.channel.is_none() || a.channel == self.channel);
+                if !seen {
+                    self.client.send(Command::MessageSound);
+                }
                 if !window.is_window_active() {
                     let about = About::Conv(a.conv, a.channel);
                     self.notify(about, a.title, a.body, Vec::new(), cx);
@@ -153,6 +160,14 @@ impl HearthApp {
                 }
             }
             Event::File { conv, id, data } => self.on_file(conv, id, data, window, cx),
+            Event::MaxFile(max) => self.max_file = Some(max),
+            Event::FileSaved { id, .. } => {
+                tracing::debug!("ui: file saved");
+                if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
+                    self.files.insert(id, FileSlot::Saved);
+                }
+                self.remeasure(id);
+            }
             Event::FileFailed { id, reason, .. } => {
                 if self.save_when_ready.remove(&id) {
                     window.push_notification(Notification::error(reason.clone()), cx);
@@ -198,7 +213,7 @@ impl HearthApp {
             .filter_map(|(c, h)| h.last().map(|m| (m.ts, *c, m.channel.clone())))
             .max_by_key(|(ts, _, _)| *ts);
         if let Some((_, conv, channel)) = latest {
-            self.select(Some(conv), channel, window, cx);
+            self.show(Some(conv), channel, window, cx);
         }
         self.voice = s.voice;
         self.push_to_talk = s.push_to_talk;
@@ -215,10 +230,11 @@ impl HearthApp {
         self.updates = s.updates;
         self.graphics_card = s.graphics_card;
         self.screen_sound = s.screen_sound;
+        crate::theme::saved(s.appearance, window, cx);
         #[cfg(not(target_arch = "wasm32"))]
         self.look_for_updates(window, cx);
         if !self.is_set_up() {
-            self.open_settings(window, cx);
+            self.open_setup(window, cx);
         }
         tracing::debug!("ui: ready");
     }
@@ -232,7 +248,7 @@ impl HearthApp {
         if current && changed {
             // refresh the composer: shown once they are accepted, with their
             // name in its placeholder
-            self.select(self.current, self.channel.clone(), window, cx);
+            self.show(self.current, self.channel.clone(), window, cx);
         }
     }
 
@@ -244,20 +260,20 @@ impl HearthApp {
             && !g.channels.contains(ch)
         {
             let first = g.channels.first().cloned();
-            self.select(self.current, first, window, cx);
+            self.show(self.current, first, window, cx);
         }
         let taken = g.accepted && self.is_request(conv);
         self.faces.group(&g);
         self.groups.insert(g.id, g);
         if taken && current {
-            self.select(self.current, self.channel.clone(), window, cx);
+            self.show(self.current, self.channel.clone(), window, cx);
         }
     }
 
     fn forget_conversation(&mut self, conv: ConvId, window: &mut Window, cx: &mut Context<Self>) {
         self.history.remove(&conv);
         if self.current == Some(conv) {
-            self.select(None, None, window, cx);
+            self.show(None, None, window, cx);
         }
     }
 
@@ -270,6 +286,7 @@ impl HearthApp {
         if is_current {
             let n = self.visible.len();
             self.visible.push(m.clone());
+            self.arrived = Some(m.id);
             self.list.splice(n..n, 1);
             if m.outgoing {
                 self.list.scroll_to_end();

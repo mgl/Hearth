@@ -2,11 +2,10 @@ use super::cut;
 use super::seal::argon2_key;
 use super::*;
 use crate::api::{AttachmentView, ConvId, MessageStatus, MessageView};
-use crate::content::{FileRef, GroupState};
+use crate::content::{FileRef, GroupState, Message, Part};
 use crate::group::{Group, GroupEdit};
-use hearth_crypto::identity::Identity;
 use hearth_crypto::prims::random;
-use hearth_crypto::seal::GroupSeal;
+use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -24,14 +23,14 @@ fn join(st: &mut State, name: &str, id: GroupId, secret: [u8; 32]) {
 }
 
 fn group_envelope(g: GroupId, secret: &[u8; 32], body: &[u8]) -> (GroupMessage, Vec<u8>) {
-    let gm = OwnSenderKey::generate().encrypt(g, [2; 32], body);
-    let sealed = GroupSeal::new(secret).seal(&postcard::to_allocvec(&gm).unwrap());
+    let gm = OwnSenderKey::generate().encrypt(g, [2; 32], &[], body);
+    let sealed = SharedSeal::group(secret).seal(&postcard::to_allocvec(&gm).unwrap());
     (gm, sealed)
 }
 
 #[test]
 fn group_envelopes_open_with_their_own_group_only() {
-    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     assert_eq!(st.open_group(&random::<100>()), None);
     let (a, a_secret) = group(&mut st, "a");
     let (b, b_secret) = group(&mut st, "b");
@@ -43,7 +42,7 @@ fn group_envelopes_open_with_their_own_group_only() {
     let (_, sealed) = group_envelope(b, &a_secret, b"mislabelled");
     assert_eq!(st.open_group(&sealed), None);
     // not a group message
-    let not_gm = GroupSeal::new(&a_secret).seal(b"x");
+    let not_gm = SharedSeal::group(&a_secret).seal(b"x");
     assert_eq!(st.open_group(&not_gm), None);
     // a group we are not in
     let (_, sealed) = group_envelope(random::<16>(), &random::<32>(), b"other");
@@ -56,7 +55,7 @@ fn group_envelopes_open_with_their_own_group_only() {
 
 #[test]
 fn late_envelopes_open_with_the_secrets_a_group_had() {
-    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     let (g, first) = group(&mut st, "g");
     let late = |secret: &[u8; 32]| group_envelope(g, secret, b"late");
     let gr = st.groups.get_mut(&g).unwrap();
@@ -81,7 +80,7 @@ fn late_envelopes_open_with_the_secrets_a_group_had() {
 
 #[test]
 fn kept_envelopes_open_once_their_group_is_known() {
-    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     let id = random::<16>();
     let secret = random::<32>();
     let (first, e1) = group_envelope(id, &secret, b"early");
@@ -104,7 +103,7 @@ fn kept_envelopes_open_once_their_group_is_known() {
 
 #[test]
 fn unopened_envelopes_are_bounded_oldest_first() {
-    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     let sealed = |ts, len| PendingSealed {
         ts,
         payload: vec![0; len],
@@ -115,7 +114,7 @@ fn unopened_envelopes_are_bounded_oldest_first() {
     assert_eq!(st.pending_sealed.len(), PENDING_SEALED_MAX);
     assert_eq!(st.pending_sealed.front().unwrap().ts, 3);
 
-    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     let big = PENDING_SEALED_BYTES / 4;
     for ts in 0..4 {
         st.keep_sealed(sealed(ts, big));
@@ -251,7 +250,7 @@ fn locks_are_told_apart_from_other_errors() {
 
 #[test]
 fn a_relay_keeps_its_pins_unless_given_new_ones() {
-    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     assert!(st.use_relay("").is_err());
     let pin = "01".repeat(32);
     assert_eq!(st.use_relay(&format!("a:1#{pin}")).unwrap().pins, [[1; 32]]);
@@ -297,8 +296,10 @@ fn attachments_survive_a_save() {
         duration_ms: None,
     };
     let f = FileRef {
-        blob: [3; 16],
-        key: [4; 32],
+        parts: vec![Part {
+            blob: [3; 16],
+            key: [4; 32],
+        }],
         size: 1234,
         name: a.name.clone(),
         mime: a.mime.clone(),
@@ -472,9 +473,32 @@ fn a_directory_that_cannot_be_synced_is_an_error() {
     assert!(super::disk::sync_dir(&dir.join(hex(&random::<8>()))).is_err());
 }
 
+fn outgoing() -> Outgoing {
+    let m = Message::text([1; 16], 0, String::new());
+    Outgoing {
+        conv: A,
+        channel: None,
+        message: m,
+        view: AttachmentView {
+            name: "a".into(),
+            mime: "a/a".into(),
+            size: 1,
+            dims: None,
+            duration_ms: None,
+        },
+        on_disk: None,
+        parts: Vec::new(),
+        started: 0,
+    }
+}
+
 #[test]
 fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     let (dir, mut s, mut st) = two_conversations();
+    st.in_voice.insert([1; 16], [st.me].into());
+    st.entered = Some([1; 16]);
+    st.uploads.insert([1; 16], outgoing());
+    st.saves.insert([1; 16], (A, "b".into()));
     let backup = st.backup("pass").unwrap();
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
@@ -483,6 +507,10 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     assert!(e.to_string().contains("not a backup"), "{e}");
     let mut st = s.restore(&backup, "pass").unwrap();
     assert_eq!([A, B].map(|c| st.history[&c].len()), [1, 1]);
+    let gone = st.in_voice.is_empty() && st.entered.is_none();
+    assert!(gone, "that was true at the time");
+    // this device goes on with them
+    assert!(st.uploads.is_empty() && st.saves.is_empty());
     s.save(&mut st).unwrap();
     assert_eq!(pages(&dir).len(), 2, "its pages take the place of others");
     std::fs::remove_dir_all(dir).ok();
@@ -540,10 +568,12 @@ fn a_damaged_page_costs_only_its_messages() {
 
 #[test]
 fn messages_that_go_take_their_files() {
-    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     let f = FileRef {
-        blob: [3; 16],
-        key: [4; 32],
+        parts: vec![Part {
+            blob: [3; 16],
+            key: [4; 32],
+        }],
         size: 1,
         name: "a".into(),
         mime: "text/plain".into(),
@@ -571,7 +601,7 @@ fn messages_that_go_take_their_files() {
 
 #[test]
 fn request_ids_stay_in_the_lower_half() {
-    let mut st = State::new(hearth_crypto::Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     st.next_req = 0x7fff_fffe;
     assert_eq!(st.alloc_req(), 0x7fff_fffe);
     assert_eq!(st.alloc_req(), 0x7fff_ffff);
@@ -586,9 +616,9 @@ fn request_ids_stay_in_the_lower_half() {
 
 #[test]
 fn a_device_takes_the_whole_copy() {
-    let mut st = State::new(Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     // one of each, as a map gives its entries in no set order
-    let other = State::new(Identity::generate().to_secret(), 0);
+    let other = State::new(0);
     let devices = other.own_devices.verify(&other.me).unwrap();
     st.people.insert(other.me, Person { devices });
     st.display_name = "Ada".into();
@@ -598,8 +628,10 @@ fn a_device_takes_the_whole_copy() {
     group(&mut st, "a");
     let m = message(1, None);
     let file = FileRef {
-        blob: [1; 16],
-        key: [2; 32],
+        parts: vec![Part {
+            blob: [1; 16],
+            key: [2; 32],
+        }],
         size: 1,
         name: String::new(),
         mime: String::new(),
@@ -609,25 +641,32 @@ fn a_device_takes_the_whole_copy() {
     st.files.insert(m.id, file);
     st.push_history(m);
     st.mark_seen([7; 16]);
+    st.in_voice.insert([1; 16], [other.me].into());
 
-    let mut new = State::new(Identity::generate().to_secret(), 0);
+    let mut new = State::new(0);
     new.list_sent.insert(other.me, 1);
+    new.entered = Some([2; 16]);
+    new.uploads.insert([1; 16], outgoing());
+    new.saves.insert([1; 16], (A, "b".into()));
     new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
     assert!(new.copy() == st.copy());
-    assert!(new.root.is_none());
+    assert!(new.root.is_none() && new.entered.is_none());
     assert!(new.list_sent.is_empty(), "nobody knows the new list");
+    assert!(new.uploads.is_empty() && new.saves.is_empty());
 }
 
 #[test]
 fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
-    let mut st = State::new(Identity::generate().to_secret(), 0);
+    let mut st = State::new(0);
     let conv = message(0, None).conv;
     for n in 0..100 {
         let mut m = message(n, None);
         (m.status, m.body) = (MessageStatus::Pending, "x".repeat(100));
         let file = FileRef {
-            blob: [n; 16],
-            key: [n; 32],
+            parts: vec![Part {
+                blob: [n; 16],
+                key: [n; 32],
+            }],
             size: 1,
             name: String::new(),
             mime: String::new(),
@@ -651,7 +690,7 @@ fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
     assert_eq!(part.files.len(), kept.len(), "those of its messages");
     assert_eq!(open(&st.copy_within(0)).history[&conv].len(), 0);
 
-    let mut new = State::new(Identity::generate().to_secret(), 0);
+    let mut new = State::new(0);
     new.take_copy(part);
     assert_eq!(new.me, st.me);
     let sent = |m: &MessageView| m.status == MessageStatus::Sent;

@@ -42,7 +42,7 @@ impl Engine {
     /// Who said they are in a group's voice channel, and who the relay says is
     /// there while we are: someone may not say it, only to listen.
     fn in_voice(&self, g: &GroupId) -> BTreeSet<IdentityKey> {
-        let mut there = self.voice.get(g).cloned().unwrap_or_default();
+        let mut there = self.st.in_voice.get(g).cloned().unwrap_or_default();
         if let Some(c) = &self.call
             && c.conv == ConvId::Group(*g)
         {
@@ -64,6 +64,7 @@ impl Engine {
             updates: self.st.updates,
             graphics_card: self.st.graphics_card,
             screen_sound: self.st.screen_sound,
+            appearance: self.st.appearance,
             devices: self.st.devices.clone(),
             alerts: self.st.alerts,
             volumes: self.st.volumes.iter().map(|(id, v)| (*id, *v)).collect(),

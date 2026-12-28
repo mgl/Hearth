@@ -40,8 +40,10 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q ocaml
-          curl -sSfL --retry 5 --retry-all-errors --retry-delay 10 -o proverif.tar.gz \
-            "https://bblanche.gitlabpages.inria.fr/proverif/proverif$PROVERIF_VERSION.tar.gz"
+          # opam keeps the same archive, for when the site of ProVerif is down
+          get() { curl -sSfL --max-time 60 --retry 2 --retry-all-errors --retry-delay 10 -o proverif.tar.gz "$1"; }
+          get "https://bblanche.gitlabpages.inria.fr/proverif/proverif$PROVERIF_VERSION.tar.gz" \
+            || get "https://opam.ocaml.org/cache/sha256/${PROVERIF_SHA256:0:2}/$PROVERIF_SHA256"
           echo "$PROVERIF_SHA256  proverif.tar.gz" | sha256sum -c -
           tar -xzf proverif.tar.gz
           (cd "proverif$PROVERIF_VERSION" && ./build -nointeract)

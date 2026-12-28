@@ -284,14 +284,18 @@ impl HearthApp {
             )
     }
 
+    pub(super) fn share_sound(&mut self, on: bool) {
+        self.screen_sound = on;
+        self.client.send(Command::SetScreenSound(on));
+    }
+
     /// Whether what the programs play goes with the screen.
     pub(super) fn sound_switch(&self, cx: &mut Context<Self>) -> Switch {
         Switch::new("share-sound")
             .label("Share the sound too")
             .checked(self.screen_sound)
             .on_click(cx.listener(|this, on: &bool, _, cx| {
-                this.screen_sound = *on;
-                this.client.send(Command::SetScreenSound(*on));
+                this.share_sound(*on);
                 cx.notify();
             }))
     }

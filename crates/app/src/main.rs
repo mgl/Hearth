@@ -1,8 +1,12 @@
 //! Hearth desktop client (GPUI + gpui-component, GPU-rendered).
 
-use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-use hearth_app::ThemeMode;
-use hearth_client::{ClientConfig, ClientHandle, Command, Link, Locked, instance, update};
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px, size,
+};
+use gpui_component::TitleBar;
+use hearth_client::{
+    Appearance, ClientConfig, ClientHandle, Command, Link, Locked, instance, update,
+};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -25,7 +29,7 @@ struct Launch {
     invite: Option<Link>,
     cfg: ClientConfig,
     passphrase: Option<String>,
-    theme: Option<ThemeMode>,
+    theme: Option<Appearance>,
 }
 
 impl Launch {
@@ -57,8 +61,8 @@ impl Launch {
                 .ok()
                 .filter(|p| !p.is_empty()),
             theme: match std::env::var("HEARTH_THEME").as_deref() {
-                Ok("light") => Some(ThemeMode::Light),
-                Ok("dark") => Some(ThemeMode::Dark),
+                Ok("light") => Some(Appearance::Light),
+                Ok("dark") => Some(Appearance::Dark),
                 _ => None,
             },
         })
@@ -139,13 +143,14 @@ fn window_options(cx: &mut App) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some("Hearth".into()),
-            ..Default::default()
+            ..TitleBar::title_bar_options()
         }),
-        window_min_size: Some(size(px(820.), px(520.))),
+        window_decorations: Some(WindowDecorations::Client),
+        window_min_size: Some(size(px(360.), px(480.))),
         // Wayland app id: matches the installed app.hearth.Hearth.desktop,
         // which gives the window its name and icon in the shell
         app_id: Some("app.hearth.Hearth".into()),
-        ..Default::default()
+        ..TitleBar::window_options()
     }
 }
 

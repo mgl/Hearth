@@ -7,9 +7,9 @@
 // changed mid-call (microphone reopened on the chosen device, output moved,
 // the chosen microphone unplugged and plugged back, all kept across a
 // reload), then push-to-talk, a picture and a group with an invite link.
-// Last, a passphrase set in the settings, asked for after a reload, and a
-// backup restored in another profile, then other languages. Screenshots go to
-// OUT.
+// Last, a passphrase set in the settings, asked for after a reload, a backup
+// restored in another profile, a narrow window, then other languages.
+// Screenshots go to OUT.
 const { chromium } = require('playwright');
 
 (async () => {
@@ -111,6 +111,24 @@ const { chromium } = require('playwright');
     await page.keyboard.type(text, { delay });
   };
   const reopened = /microphone reopened/;
+  // The settings: a list of parts at the left, the one shown beside it. In a
+  // call, its bar is above them.
+  const PARTS = ['Profile', 'Devices', 'Privacy', 'Appearance', 'Calls'];
+  let bar = 0;
+  const settings = async (part) => {
+    let at = mark();
+    await press('Control+Comma');
+    await waitLog(/ui: settings open/, 'the settings', at);
+    if (part === 'Profile') return;
+    at = mark();
+    await click(100, 72 + 38 * PARTS.indexOf(part) + bar);
+    await waitLog(new RegExp(`ui: settings ${part}`), `the settings, ${part}`, at);
+  };
+  const leaveSettings = async () => {
+    const at = mark();
+    await press('Escape');
+    await waitLog(/ui: settings closed/, 'the settings to close', at);
+  };
 
   await page.goto(url);
   await waitLog(/ui: dialog open/, 'the first-run dialog', 0, 60000);
@@ -139,16 +157,16 @@ const { chromium } = require('playwright');
   // Voice messages: play the peer's (a 2.5 s tone), then record one from the
   // fake microphone and send it. The peer decodes it and logs its length.
   at = mark();
-  await click(349, 664); // play, on the peer's voice message
+  await click(381, 653); // play, on the peer's voice message
   await waitLog(/ui: voice message playing, 2500 ms/, 'the voice message to play', at);
   await page.waitForTimeout(1000);
   await shot(page, `${out}/web-voice-playing.png`);
   at = mark();
-  await click(1127, 716); // microphone, left of send
+  await click(1108, 709); // microphone, left of send
   await waitLog(/ui: recording/, 'the recording to start', at);
   await page.waitForTimeout(3000);
   await shot(page, `${out}/web-recording.png`);
-  await click(1161, 716); // send it
+  await click(1148, 709); // send it
   await page.waitForTimeout(2000);
 
   // Files: send one with the attach button, through the browser's picker.
@@ -159,7 +177,7 @@ const { chromium } = require('playwright');
   require('fs').writeFileSync(`${out}/file.expected`, `${file.length} bytes, fnv ${fnv.toString(16).padStart(16, '0')}\n`);
   // Paperclip, left of the composer.
   at = mark();
-  await click(318, 716);
+  await click(334, 709);
   await waitLog(/ui: file picker/, 'the attach button to open the file picker', at);
   await (await picker()).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: file });
   await page.waitForTimeout(3000);
@@ -169,7 +187,7 @@ const { chromium } = require('playwright');
   await page.reload();
   await waitLog(/ui: ready/, 'the page to reload', at, 60000);
   at = mark();
-  await click(100, 133); // first direct conversation
+  await click(100, 148); // first direct conversation
   await waitLog(/ui: conversation open/, 'the conversation to reopen', at);
   await shot(page, `${out}/web-after-reload.png`);
 
@@ -182,7 +200,7 @@ const { chromium } = require('playwright');
   // Voice: call the native peer (it picks up, talks, and decodes us).
   await page.bringToFront();
   at = mark();
-  await click(1043, 27); // call button in the conversation header
+  await click(1069, 27); // call button in the conversation header
   await waitLog(/audio_host: audio: microphone /, 'the call to open the microphone', at);
   // Video: the peer shows a camera and a screen, and we show ours. The peer
   // decodes them and counts the pictures.
@@ -212,39 +230,38 @@ const { chromium } = require('playwright');
   await press('Control+Shift+KeyE');
   await waitLog(/ui: Camera of ours/, 'our camera', at);
   await received('Camera', 'our camera');
-  await click(183, 673); // "Share the screen", in the call bar
+  await click(191, 657); // "Share the screen", in the call bar
   await received('Screen', 'our screen');
   await shot(page, `${out}/web-video.png`);
   await press('Control+Shift+KeyE');
-  await click(183, 673); // "Stop sharing the screen"
+  await click(191, 657); // "Stop sharing the screen"
   await page.waitForTimeout(1000);
   await shot(page, `${out}/web-video-watching.png`);
   // Settings during the call: turn noise suppression off, pick the second
-  // fake microphone and speakers, save. The page must reopen the microphone
-  // on that device with the new constraints and move the call's output,
-  // without a gap in the call.
-  // The lists of devices arrive after the dialog opens: wait for them, or
-  // the entries clicked below are not there yet.
+  // fake microphone and speakers. The page must reopen the microphone on that
+  // device with the new constraints and move the call's output, without a gap
+  // in the call. The lists of devices arrive after the settings open: wait
+  // for them, or the entries clicked below are not there yet.
+  bar = 57;
   at = mark();
-  await press('Control+Comma');
+  await settings('Calls');
   await waitLog(/ui: device lists \(2 inputs, 2 outputs\)/, 'the lists of devices', at);
-  await click(795, 530); // "Noise suppression" switch
-  await page.waitForTimeout(300);
-  await click(708, 426); // "Speakers" list
-  await page.waitForTimeout(600);
-  await click(680, 510); // its third entry: "Fake Audio Output 2"
-  await page.waitForTimeout(300);
-  await click(490, 426); // "Microphone" list
+  let before = mark();
+  await click(998, 369 + bar); // "Noise suppression" switch
+  await waitLog(reopened, 'the microphone to reopen without noise suppression', before);
+  before = mark();
+  await click(887, 164 + bar); // "Speakers" list
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-devices.png`);
-  await click(453, 510); // "Fake Audio Input 2"
-  await page.waitForTimeout(300);
-  await shot(page, `${out}/web-settings.png`);
-  let before = mark();
-  await click(787, 711); // "Save"
-  await waitLog(/ui: dialog done/, 'the settings to be saved', before);
-  await waitLog(reopened, 'the microphone to reopen with the new settings', before);
+  await click(860, 270 + bar); // its third entry: "Fake Audio Output 2"
   await waitLog(/speakers set to/, 'the call to move to the chosen speakers', before);
+  before = mark();
+  await click(887, 107 + bar); // "Microphone" list
+  await page.waitForTimeout(600);
+  await click(860, 213 + bar); // "Fake Audio Input 2"
+  await waitLog(reopened, 'the microphone to reopen on the chosen device', before);
+  await shot(page, `${out}/web-settings.png`);
+  await leaveSettings();
   await page.waitForTimeout(2000);
   // Unplug the chosen microphone (Chromium's fake devices cannot be
   // unplugged: hide it from enumerateDevices and signal the change), then
@@ -258,9 +275,9 @@ const { chromium } = require('playwright');
   });
   await waitLog(reopened, 'the call to move to the default microphone', before);
   at = mark();
-  await press('Control+Comma');
+  await settings('Calls');
   await waitLog(/ui: device lists \(1 inputs, 2 outputs\)/, 'the lists of devices', at);
-  await click(490, 426); // "Microphone" list: the chosen one is "(absent)"
+  await click(887, 107 + bar); // "Microphone" list: the chosen one is "(absent)"
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-unplugged.png`);
   // plugged back while the list is open: it redraws itself
@@ -273,12 +290,10 @@ const { chromium } = require('playwright');
   await waitLog(reopened, 'the call to move back to the chosen microphone', before);
   await page.waitForTimeout(1000);
   await shot(page, `${out}/web-replugged.png`);
-  await press('Escape');
+  await press('Escape'); // the list
   await page.waitForTimeout(300);
-  await press('Escape');
-  await page.waitForTimeout(500);
+  await leaveSettings();
   await shot(page, `${out}/web-call.png`);
-  await press('Escape');
 
   // Push-to-talk: once it is on, nothing is sent until its key is held.
   const sent = async () => {
@@ -286,13 +301,9 @@ const { chromium } = require('playwright');
     await waitLog(/voice: mic .*, sent \d+/, 'the voice statistics', from);
     return +/, sent (\d+)/.exec(pageLog.slice(from).filter((l) => /voice: mic/.test(l)).pop())[1];
   };
-  at = mark();
-  await press('Control+Comma');
-  await waitLog(/ui: dialog open/, 'the settings', at);
-  await click(795, 634); // "Push to talk" switch
-  at = mark();
-  await click(787, 711); // "Save"
-  await waitLog(/ui: dialog done/, 'the settings to be saved', at);
+  await settings('Calls');
+  await click(998, 523 + bar); // "Push to talk" switch
+  await leaveSettings();
   await page.waitForTimeout(1000);
   const silent = await sent();
   if ((await sent()) !== silent) {
@@ -311,30 +322,28 @@ const { chromium } = require('playwright');
   console.log(`push-to-talk: ${silent} packets sent before the key, ${spoken} with it`);
 
   // A picture for the profile, then a group with one and with an invite link.
+  await settings('Profile');
   at = mark();
-  await press('Control+Comma');
-  await waitLog(/ui: dialog open/, 'the settings', at);
-  at = mark();
-  await click(510, 115); // "Add a picture…"
+  await click(570, 123 + bar); // "Add a picture…"
   await (await picker()).setFiles(`${out}/web-chat.png`);
   await waitLog(/ui: picture chosen/, 'the picture to be made', at);
   await shot(page, `${out}/web-picture.png`);
-  await press('Escape');
+  await leaveSettings();
   at = mark();
   await press('Control+Shift+N');
   await waitLog(/ui: dialog open/, 'the new-group dialog', at);
   await type('Friends');
-  await click(394, 232); // the peer
+  await click(384, 240); // the peer
   at = mark();
-  await click(782, 278); // "Create"
+  await click(783, 287); // "Create"
   await waitLog(/ui: dialog done/, 'the group to be created', at);
   at = mark();
-  await click(70, 225); // its first channel
+  await click(80, 263); // its first channel
   await waitLog(/ui: conversation open/, 'the group', at);
   at = mark();
   await press('Control+i');
   await waitLog(/ui: dialog open/, 'the details of the group', at);
-  await click(442, 193); // "Create a link"
+  await click(436, 232); // "Create a link"
   await page.waitForTimeout(500);
   await shot(page, `${out}/web-group.png`);
   await press('Escape');
@@ -346,12 +355,10 @@ const { chromium } = require('playwright');
 
   // Passphrase: set one in the settings, then reload: the profile asks for
   // it, refuses a wrong one and opens with the right one.
+  bar = 0;
+  await settings('Privacy');
   at = mark();
-  await press('Control+Comma');
-  await waitLog(/ui: dialog open/, 'the settings', at);
-  await shot(page, `${out}/web-settings-profile.png`);
-  at = mark();
-  await click(760, 312); // "Set a passphrase…", under "Your ID"
+  await click(987, 113); // "Passphrase", "Set…"
   await waitLog(/ui: dialog open/, 'the passphrase dialog', at);
   await type('correct horse');
   await press('Tab'); // "Repeat it" (the eye buttons take no focus)
@@ -376,11 +383,9 @@ const { chromium } = require('playwright');
 
   // Backup: save one, then open it in a new profile, which takes over the
   // contact and the messages.
+  await settings('Privacy');
   at = mark();
-  await press('Control+Comma');
-  await waitLog(/ui: dialog open/, 'the settings', at);
-  at = mark();
-  await click(703, 312); // "Back up…"
+  await click(968, 182); // "Back up…"
   await waitLog(/ui: dialog open/, 'the backup dialog', at);
   await type('battery staple');
   await press('Tab');
@@ -395,7 +400,7 @@ const { chromium } = require('playwright');
   await waitLog(/ui: dialog open/, 'the first-run dialog', at, 60000);
   await shot(page, `${out}/web-new-profile.png`);
   at = mark();
-  await click(650, 312); // "Restore a backup…"
+  await click(630, 297); // "Restore a backup"
   await (await picker()).setFiles(backup);
   await waitLog(/ui: dialog open/, 'the restore dialog', at);
   await type('battery staple');
@@ -408,9 +413,32 @@ const { chromium } = require('playwright');
   await press('Enter');
   await waitLog(/ui: ready/, 'the restored profile to open', at, 60000);
   at = mark();
-  await click(100, 133); // first direct conversation
+  await click(100, 148); // first direct conversation
   await waitLog(/ui: conversation open/, 'the restored conversation', at);
   await shot(page, `${out}/web-restored.png`);
+
+  // A narrow window shows the list or the conversation, and the settings the
+  // same way.
+  await page.setViewportSize({ width: 400, height: 720 });
+  await page.waitForTimeout(500);
+  await shot(page, `${out}/web-narrow.png`);
+  await click(27, 27); // back to the list
+  await page.waitForTimeout(300);
+  await shot(page, `${out}/web-narrow-list.png`);
+  at = mark();
+  await click(100, 148);
+  await waitLog(/ui: conversation open/, 'the conversation, in a narrow window', at);
+  at = mark();
+  await press('Control+Comma');
+  await waitLog(/ui: settings open/, 'the settings, in a narrow window', at);
+  at = mark();
+  await click(100, 215); // the fourth part
+  await waitLog(/ui: settings Appearance/, 'the theme', at);
+  await click(325, 151); // "Dark"
+  await page.waitForTimeout(500);
+  await shot(page, `${out}/web-narrow-settings.png`);
+  await press('Escape'); // back to the parts
+  await leaveSettings();
 
   // The language: that of the page's address, here on the screen that asks
   // for the passphrase, else that of the browser.
