@@ -43,6 +43,9 @@ postcard.workspace = true
 anyhow.workspace = true
 # the store: mailboxes and device lists
 fjall = { version = "3.1", features = ["bytes_1"] }
+# files in an S3 bucket
+rusty-s3 = { version = "0.12", default-features = false, features = ["aws-lc-rs", "full"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["json"] }
 mimalloc.workspace = true

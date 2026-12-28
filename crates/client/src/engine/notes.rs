@@ -21,6 +21,8 @@ pub(super) struct Notes {
     /// Waiting for this message's file to start playing.
     pub(super) fetching: Option<(ConvId, MsgId)>,
     pub(super) ring: Ring,
+    /// The last of the app's sounds, until it is over.
+    pub(super) sound: Option<Sound>,
 }
 
 impl Notes {
@@ -64,7 +66,7 @@ impl Engine {
 
     /// Close the devices opened for voice messages once nothing uses them.
     pub(super) fn release_note_audio(&mut self) {
-        if self.notes.idle() && self.notes.ring != Ring::On {
+        if self.notes.idle() && self.notes.ring != Ring::On && self.notes.sound.is_none() {
             self.notes.audio = None;
         }
     }
@@ -128,19 +130,25 @@ impl Engine {
         ms: u32,
     ) {
         let ms = ms.min(transfer::MAX_VOICE_MS);
-        let name = "Voice message.ogg".to_string();
-        self.send_file((conv, channel), name, data, String::new(), None, Some(ms));
+        let to = Sending {
+            conv,
+            channel,
+            caption: String::new(),
+            reply: None,
+            duration_ms: Some(ms),
+        };
+        self.send_bytes(to, "Voice message.ogg", data);
     }
 
     pub(super) fn play_voice(&mut self, conv: ConvId, id: MsgId) {
         self.stop_voice();
-        let cached = match self.uploads.get(&id) {
-            Some(u) => Some(u.data.to_vec()),
-            None => self
+        let cached = match self.uploads.get(&id).map(|u| &u.source) {
+            Some(transfer::Source::Memory(data)) => Some(data.to_vec()),
+            _ => self
                 .st
                 .files
                 .get(&id)
-                .and_then(|f| self.files.get(&f.blob))
+                .and_then(|f| self.files.get(&f.id()))
                 .map(|d| d.to_vec()),
         };
         match cached {
@@ -162,6 +170,7 @@ impl Engine {
         match self.note_audio(false) {
             Ok(a) => {
                 a.play(data);
+                self.notes.sound = None;
                 self.notes.playing = Some((conv, id));
             }
             Err(e) => {
@@ -180,7 +189,8 @@ impl Engine {
         }
     }
 
-    pub(super) fn stop_playing(&self) {
+    pub(super) fn stop_playing(&mut self) {
+        self.notes.sound = None;
         if let Some(a) = self.note_player() {
             a.stop_playing();
         }

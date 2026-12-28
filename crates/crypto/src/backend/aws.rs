@@ -1,7 +1,9 @@
+use super::DSA_SIGNATURE;
 use crate::{CryptoError, Result};
 use aws_lc_rs::encoding::AsBigEndian;
-use aws_lc_rs::signature::{self, Ed25519KeyPair, KeyPair};
+use aws_lc_rs::signature::{self, Ed25519KeyPair, KeyPair, PqdsaKeyPair};
 use aws_lc_rs::{aead, agreement, digest, hkdf, hmac, rand};
+use hearth_proto::DSA_PUBLIC;
 
 pub fn random<const N: usize>() -> [u8; N] {
     rand::generate(&rand::SystemRandom::new())
@@ -145,10 +147,28 @@ pub fn ed25519_verify(pk: &[u8; 32], msg: &[u8], sig: &[u8; 64]) -> Result<()> {
         .map_err(|_| CryptoError::BadSignature)
 }
 
-/// Whether `pk` encodes a point of the curve, as the browser backend
-/// (ed25519-dalek) checks: aws-lc-rs parses any 32 bytes.
-pub fn ed25519_valid_public(pk: &[u8; 32]) -> bool {
-    curve25519_dalek::edwards::CompressedEdwardsY(*pk)
-        .decompress()
-        .is_some()
+/// ML-DSA-44 signing key.
+pub struct DsaSigner(PqdsaKeyPair);
+
+impl DsaSigner {
+    pub fn from_seed(seed: &[u8; 32]) -> Result<Self> {
+        PqdsaKeyPair::from_seed(&signature::ML_DSA_44_SIGNING, seed)
+            .map(Self)
+            .map_err(|_| CryptoError::BadKey)
+    }
+
+    pub fn public(&self) -> [u8; DSA_PUBLIC] {
+        self.0.public_key().as_ref().try_into().unwrap()
+    }
+
+    pub fn sign(&self, msg: &[u8], out: &mut [u8; DSA_SIGNATURE]) {
+        let len = self.0.sign(msg, out).expect("ML-DSA signature");
+        debug_assert_eq!(len, DSA_SIGNATURE);
+    }
+}
+
+pub fn dsa_verify(pk: &[u8; DSA_PUBLIC], msg: &[u8], sig: &[u8; DSA_SIGNATURE]) -> Result<()> {
+    signature::UnparsedPublicKey::new(&signature::ML_DSA_44, pk)
+        .verify(msg, sig)
+        .map_err(|_| CryptoError::BadSignature)
 }

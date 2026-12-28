@@ -1,13 +1,21 @@
-//! Sender Keys for group messaging: each member owns a symmetric hash chain and
-//! an Ed25519 signing key per group, distributed to members over pairwise E2E
-//! sessions. Rotated whenever group membership changes.
+//! Sender Keys for group messaging: each member owns a symmetric hash chain per
+//! group, distributed to members over pairwise E2E sessions. Rotated whenever
+//! group membership changes.
+//!
+//! All members have the chain, so sealing with it does not say who wrote. Each
+//! message carries a tag for each reader: a MAC under a key that only the
+//! writer and that reader have, given with the chain. Signatures would do as
+//! well, but ones that hold against a quantum computer take 2.4 kB per message,
+//! and tags 16 bytes per reader. Readers are people: the devices of one, who
+//! may write in each other's name anyway, share a key.
 
-use crate::identity::{IdentityKey, ed25519_generate, ed25519_sign, verify};
-use crate::prims::{open_with_message_key, pad, random, seal_with_message_key, unpad};
+use crate::identity::IdentityKey;
+use crate::prims::{
+    hmac256, open_with_message_key, pad, random, seal_with_message_key, sha256, unpad,
+};
 use crate::ratchet::kdf_ck;
 use crate::{CryptoError, Result};
 use serde::{Deserialize, Serialize};
-use serde_big_array::BigArray;
 use std::collections::{HashMap, VecDeque};
 use zeroize::Zeroize;
 
@@ -15,6 +23,7 @@ pub type GroupId = [u8; 16];
 const MAX_FORWARD: u32 = 2000;
 const MAX_SKIPPED: usize = 500;
 const CHAINS_PER_SENDER: usize = 2;
+const TAG: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SenderKeyDistribution {
@@ -22,7 +31,8 @@ pub struct SenderKeyDistribution {
     pub chain_id: u32,
     pub iteration: u32,
     pub chain_key: [u8; 32],
-    pub signing_pub: [u8; 32],
+    /// Proves to this reader who writes. No other reader has it.
+    pub reader_key: [u8; 32],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,19 +43,28 @@ pub struct GroupMessage {
     pub iteration: u32,
     #[serde(with = "serde_bytes")]
     pub ciphertext: Vec<u8>,
-    #[serde(with = "BigArray")]
-    pub sig: [u8; 64],
+    /// One for each reader, who finds theirs by trying: their order says
+    /// nothing.
+    pub tags: Vec<[u8; TAG]>,
 }
 
 fn aad(group: &GroupId, sender: &IdentityKey, chain_id: u32, iteration: u32) -> Vec<u8> {
     [
-        b"hearth-group-v1".as_slice(),
+        b"hearth-group-v2".as_slice(),
         group,
         sender,
         &chain_id.to_be_bytes(),
         &iteration.to_be_bytes(),
     ]
     .concat()
+}
+
+/// What tells the reader who has `key` that the writer made this message.
+fn tag(key: &[u8; 32], aad: &[u8], ciphertext: &[u8]) -> [u8; TAG] {
+    // the length of `aad` is always the same
+    *hmac256(key, &sha256(&[aad, ciphertext]))
+        .first_chunk()
+        .unwrap()
 }
 
 #[derive(Clone, Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
@@ -55,38 +74,43 @@ pub struct OwnSenderKey {
     #[zeroize(skip)]
     iteration: u32,
     chain_key: [u8; 32],
-    signing_seed: [u8; 32],
-    #[zeroize(skip)]
-    signing_pub: [u8; 32],
+    /// The keys of the readers come from it.
+    readers: [u8; 32],
 }
 
 impl OwnSenderKey {
     pub fn generate() -> Self {
-        let (signing_seed, signing_pub) = ed25519_generate();
         Self {
             chain_id: u32::from_be_bytes(random::<4>()),
             iteration: 0,
             chain_key: random::<32>(),
-            signing_seed,
-            signing_pub,
+            readers: random::<32>(),
         }
     }
 
-    /// Distribution message for a member; reveals only future keys.
-    pub fn distribution(&self, group: GroupId) -> SenderKeyDistribution {
+    fn reader_key(&self, reader: &IdentityKey) -> [u8; 32] {
+        hmac256(&self.readers, reader)
+    }
+
+    /// Distribution message for `reader`, a member, and nobody else; reveals
+    /// only future keys.
+    pub fn distribution(&self, group: GroupId, reader: &IdentityKey) -> SenderKeyDistribution {
         SenderKeyDistribution {
             group,
             chain_id: self.chain_id,
             iteration: self.iteration,
             chain_key: self.chain_key,
-            signing_pub: self.signing_pub,
+            reader_key: self.reader_key(reader),
         }
     }
 
-    pub fn encrypt(
+    /// `plaintext` from `sender`, one of our devices, to `readers`: others
+    /// who have the chain do not take it.
+    pub fn encrypt<'a>(
         &mut self,
         group: GroupId,
         sender: IdentityKey,
+        readers: impl IntoIterator<Item = &'a IdentityKey>,
         plaintext: &[u8],
     ) -> GroupMessage {
         let (next, mut mk) = kdf_ck(&self.chain_key);
@@ -96,14 +120,15 @@ impl OwnSenderKey {
         let ad = aad(&group, &sender, self.chain_id, iteration);
         let ciphertext = seal_with_message_key(&mk, &ad, &pad(plaintext, 64));
         mk.zeroize();
-        let sig = ed25519_sign(&self.signing_seed, &[ad.as_slice(), &ciphertext].concat());
+        let tag_of = |r| tag(&self.reader_key(r), &ad, &ciphertext);
+        let tags = readers.into_iter().map(tag_of).collect();
         GroupMessage {
             group,
             sender,
             chain_id: self.chain_id,
             iteration,
             ciphertext,
-            sig,
+            tags,
         }
     }
 }
@@ -113,13 +138,14 @@ struct RecvChain {
     chain_id: u32,
     iteration: u32,
     chain_key: [u8; 32],
-    signing_pub: [u8; 32],
+    reader_key: [u8; 32],
     skipped: VecDeque<(u32, [u8; 32])>,
 }
 
 impl Drop for RecvChain {
     fn drop(&mut self) {
         self.chain_key.zeroize();
+        self.reader_key.zeroize();
         for (_, k) in self.skipped.iter_mut() {
             k.zeroize();
         }
@@ -129,11 +155,9 @@ impl Drop for RecvChain {
 impl RecvChain {
     fn decrypt(&mut self, m: &GroupMessage) -> Result<Vec<u8>> {
         let ad = aad(&m.group, &m.sender, m.chain_id, m.iteration);
-        verify(
-            &self.signing_pub,
-            &[ad.as_slice(), &m.ciphertext].concat(),
-            &m.sig,
-        )?;
+        if !m.tags.contains(&tag(&self.reader_key, &ad, &m.ciphertext)) {
+            return Err(CryptoError::BadSignature);
+        }
         let mut mk = if m.iteration < self.iteration {
             let pos = self
                 .skipped
@@ -187,7 +211,7 @@ impl GroupKeyStore {
                 chain_id: d.chain_id,
                 iteration: d.iteration,
                 chain_key: d.chain_key,
-                signing_pub: d.signing_pub,
+                reader_key: d.reader_key,
                 skipped: VecDeque::new(),
             },
         );
@@ -226,21 +250,25 @@ impl GroupKeyStore {
 mod tests {
     use super::*;
 
+    const BOB: IdentityKey = [2; 32];
+
     #[test]
     fn group_roundtrip_out_of_order() {
         let g = [3u8; 16];
         let alice = [1u8; 32];
         let mut own = OwnSenderKey::generate();
         let mut bob = GroupKeyStore::default();
-        bob.add(alice, &own.distribution(g));
-        let msgs: Vec<_> = (0..5u8).map(|i| own.encrypt(g, alice, &[i])).collect();
+        bob.add(alice, &own.distribution(g, &BOB));
+        let msgs: Vec<_> = (0..5u8)
+            .map(|i| own.encrypt(g, alice, &[BOB], &[i]))
+            .collect();
         assert_eq!(bob.decrypt(&msgs[4]).unwrap(), vec![4]);
         assert_eq!(bob.decrypt(&msgs[1]).unwrap(), vec![1]);
         assert!(bob.decrypt(&msgs[1]).is_err(), "replay");
-        let mut forged = own.encrypt(g, alice, b"evil");
+        let mut forged = own.encrypt(g, alice, &[BOB], b"evil");
         forged.ciphertext[0] ^= 1;
         assert!(bob.decrypt(&forged).is_err());
-        let ok = own.encrypt(g, alice, b"ok");
+        let ok = own.encrypt(g, alice, &[BOB], b"ok");
         assert_eq!(bob.decrypt(&ok).unwrap(), b"ok");
     }
 
@@ -249,11 +277,11 @@ mod tests {
         let g = [3u8; 16];
         let alice = [1u8; 32];
         let mut own = OwnSenderKey::generate();
-        let past = own.encrypt(g, alice, b"secret past");
+        let past = own.encrypt(g, alice, &[BOB], b"secret past");
         let mut carol = GroupKeyStore::default();
-        carol.add(alice, &own.distribution(g));
+        carol.add(alice, &own.distribution(g, &BOB));
         assert!(carol.decrypt(&past).is_err());
-        let now = own.encrypt(g, alice, b"now");
+        let now = own.encrypt(g, alice, &[BOB], b"now");
         assert_eq!(carol.decrypt(&now).unwrap(), b"now");
     }
 
@@ -262,10 +290,10 @@ mod tests {
         let g = [3u8; 16];
         let alice = [1u8; 32];
         let mut own = OwnSenderKey::generate();
-        let d0 = own.distribution(g);
+        let d0 = own.distribution(g, &BOB);
         let mut bob = GroupKeyStore::default();
         bob.add(alice, &d0);
-        let m = own.encrypt(g, alice, b"a");
+        let m = own.encrypt(g, alice, &[BOB], b"a");
         bob.decrypt(&m).unwrap();
         bob.add(alice, &d0);
         assert!(bob.decrypt(&m).is_err());
@@ -275,7 +303,7 @@ mod tests {
     fn associated_data_binds_every_field() {
         let base = aad(&[1; 16], &[2; 32], 3, 4);
         assert_eq!(base.len(), 15 + 16 + 32 + 4 + 4);
-        assert!(base.starts_with(b"hearth-group-v1"));
+        assert!(base.starts_with(b"hearth-group-v2"));
         for other in [
             aad(&[9; 16], &[2; 32], 3, 4),
             aad(&[1; 16], &[9; 32], 3, 4),
@@ -294,30 +322,30 @@ mod tests {
         for (ahead, ok) in [(MAX_FORWARD, true), (MAX_FORWARD + 1, false)] {
             let mut own = OwnSenderKey::generate();
             let mut bob = GroupKeyStore::default();
-            bob.add(alice, &own.distribution(g));
-            bob.decrypt(&own.encrypt(g, alice, b"0")).unwrap();
+            bob.add(alice, &own.distribution(g, &BOB));
+            bob.decrypt(&own.encrypt(g, alice, &[BOB], b"0")).unwrap();
             // the chain is at 1: a message `ahead` further skips that many keys
             for _ in 0..ahead {
-                own.encrypt(g, alice, b"skipped");
+                own.encrypt(g, alice, &[BOB], b"skipped");
             }
-            let r = bob.decrypt(&own.encrypt(g, alice, b"far"));
+            let r = bob.decrypt(&own.encrypt(g, alice, &[BOB], b"far"));
             assert_eq!(r.is_ok(), ok, "ahead {ahead}");
         }
         // exactly MAX_SKIPPED stored keys: the oldest still opens
         let mut own = OwnSenderKey::generate();
         let mut bob = GroupKeyStore::default();
-        bob.add(alice, &own.distribution(g));
+        bob.add(alice, &own.distribution(g, &BOB));
         let msgs: Vec<_> = (0..=MAX_SKIPPED)
-            .map(|_| own.encrypt(g, alice, b"m"))
+            .map(|_| own.encrypt(g, alice, &[BOB], b"m"))
             .collect();
         bob.decrypt(&msgs[MAX_SKIPPED]).unwrap();
         assert_eq!(bob.decrypt(&msgs[0]).unwrap(), b"m");
         // one more: the oldest is gone
         let mut own = OwnSenderKey::generate();
         let mut bob = GroupKeyStore::default();
-        bob.add(alice, &own.distribution(g));
+        bob.add(alice, &own.distribution(g, &BOB));
         let msgs: Vec<_> = (0..=MAX_SKIPPED + 1)
-            .map(|_| own.encrypt(g, alice, b"m"))
+            .map(|_| own.encrypt(g, alice, &[BOB], b"m"))
             .collect();
         bob.decrypt(&msgs[MAX_SKIPPED + 1]).unwrap();
         assert!(bob.decrypt(&msgs[0]).is_err());
@@ -331,13 +359,20 @@ mod tests {
         let (mut first, mut second) = (OwnSenderKey::generate(), OwnSenderKey::generate());
         let mut bob = GroupKeyStore::default();
         assert!(!bob.has(&g, &alice));
-        bob.add(alice, &first.distribution(g));
-        bob.add(alice, &second.distribution(g));
+        bob.add(alice, &first.distribution(g, &BOB));
+        bob.add(alice, &second.distribution(g, &BOB));
         assert!(bob.has(&g, &alice));
-        second.encrypt(g, alice, b"advance");
-        bob.add(alice, &second.distribution(g));
-        assert_eq!(bob.decrypt(&first.encrypt(g, alice, b"1")).unwrap(), b"1");
-        assert_eq!(bob.decrypt(&second.encrypt(g, alice, b"2")).unwrap(), b"2");
+        second.encrypt(g, alice, &[BOB], b"advance");
+        bob.add(alice, &second.distribution(g, &BOB));
+        assert_eq!(
+            bob.decrypt(&first.encrypt(g, alice, &[BOB], b"1")).unwrap(),
+            b"1"
+        );
+        assert_eq!(
+            bob.decrypt(&second.encrypt(g, alice, &[BOB], b"2"))
+                .unwrap(),
+            b"2"
+        );
     }
 
     #[test]
@@ -346,18 +381,67 @@ mod tests {
         let (alice, carol) = ([1u8; 32], [5u8; 32]);
         let mut keys: Vec<OwnSenderKey> = (0..3).map(|_| OwnSenderKey::generate()).collect();
         let mut bob = GroupKeyStore::default();
-        bob.add(alice, &keys[0].distribution(g));
-        bob.add(carol, &keys[1].distribution(g));
-        bob.add(alice, &keys[2].distribution(h));
+        bob.add(alice, &keys[0].distribution(g, &BOB));
+        bob.add(carol, &keys[1].distribution(g, &BOB));
+        bob.add(alice, &keys[2].distribution(h, &BOB));
         bob.remove_member(&g, &alice);
         assert!(!bob.has(&g, &alice));
         assert_eq!(
-            bob.decrypt(&keys[0].encrypt(g, alice, b"x")),
+            bob.decrypt(&keys[0].encrypt(g, alice, &[BOB], b"x")),
             Err(CryptoError::NoSession)
         );
-        assert_eq!(bob.decrypt(&keys[1].encrypt(g, carol, b"c")).unwrap(), b"c");
+        assert_eq!(
+            bob.decrypt(&keys[1].encrypt(g, carol, &[BOB], b"c"))
+                .unwrap(),
+            b"c"
+        );
         bob.remove_group(&g);
         assert!(!bob.has(&g, &carol));
-        assert_eq!(bob.decrypt(&keys[2].encrypt(h, alice, b"h")).unwrap(), b"h");
+        assert_eq!(
+            bob.decrypt(&keys[2].encrypt(h, alice, &[BOB], b"h"))
+                .unwrap(),
+            b"h"
+        );
+    }
+
+    /// Carol has the chain of Alice, as every member: she cannot pass for her
+    /// to Bob, nor give him a message that was not for him.
+    #[test]
+    fn a_member_cannot_write_as_another() {
+        let g = [3u8; 16];
+        let (alice, carol) = ([1u8; 32], [5u8; 32]);
+        let mut own = OwnSenderKey::generate();
+        let (to_bob, to_carol) = (own.distribution(g, &BOB), own.distribution(g, &carol));
+        assert_eq!(to_bob.chain_key, to_carol.chain_key);
+        assert_ne!(to_bob.reader_key, to_carol.reader_key);
+        let (mut bob, mut hers) = (GroupKeyStore::default(), GroupKeyStore::default());
+        bob.add(alice, &to_bob);
+        hers.add(alice, &to_carol);
+
+        // all she can make: a message of the chain, with the tag she has
+        let ad = aad(&g, &alice, own.chain_id, 0);
+        let mk = kdf_ck(&to_carol.chain_key).1;
+        let ciphertext = seal_with_message_key(&mk, &ad, &pad(b"forged", 64));
+        let forged = GroupMessage {
+            group: g,
+            sender: alice,
+            chain_id: own.chain_id,
+            iteration: 0,
+            tags: vec![tag(&to_carol.reader_key, &ad, &ciphertext); 2],
+            ciphertext,
+        };
+        assert_eq!(hers.clone().decrypt(&forged).unwrap(), b"forged");
+        assert_eq!(bob.decrypt(&forged), Err(CryptoError::BadSignature));
+
+        let both = own.encrypt(g, alice, &[carol, BOB], b"to both");
+        assert_eq!(both.tags.len(), 2);
+        for reader in [&mut bob, &mut hers] {
+            assert_eq!(reader.decrypt(&both).unwrap(), b"to both");
+        }
+        let one = own.encrypt(g, alice, &[carol], b"not to Bob");
+        assert_eq!(hers.decrypt(&one).unwrap(), b"not to Bob");
+        assert_eq!(bob.decrypt(&one), Err(CryptoError::BadSignature));
+        let none = own.encrypt(g, alice, &[], b"to nobody");
+        assert_eq!(hers.decrypt(&none), Err(CryptoError::BadSignature));
     }
 }

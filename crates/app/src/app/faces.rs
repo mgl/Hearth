@@ -133,7 +133,6 @@ impl HearthApp {
                     })
                     .icon(I::Image)
                     .outline()
-                    .small()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.pick_picture(group, window, cx)
                     })),
@@ -143,7 +142,6 @@ impl HearthApp {
                     Button::new("picture-remove")
                         .icon(I::Trash)
                         .ghost()
-                        .small()
                         .tooltip("Remove the picture")
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
                             this.client.send(set_picture(group, None))

@@ -20,12 +20,15 @@ equation forall x: exponent, y: exponent; exp(exp(g, x), y) = exp(exp(g, y), x).
 
 (* A quantum computer: whoever runs it learns the exponent behind any public
    key. Never public by itself: a model hands it to the attacker through
-   [QuantumComputer], in a later phase ("record now, decrypt later"). *)
+   [QuantumComputer], from the start or in a later phase ("record now, decrypt
+   later"). *)
 reduc forall x: exponent; dlog(exp(g, x)) = x [private].
 let QuantumComputer = ! in(c, y: G); out(c, dlog(y)).
 
-(* --------------------------------------------------------------- Ed25519 *)
-(* crates/crypto/src/identity.rs: Identity::sign, verify. *)
+(* ------------------------------------------------- Ed25519 and ML-DSA-44 *)
+(* crates/crypto/src/identity.rs: Identity::sign, verify. A signature is one of
+   each, and holds as long as one of the two algorithms does (signature.pv):
+   here, one that nobody forges, a quantum computer included. *)
 type sigkey.
 type verkey.
 fun vk(sigkey): verkey.

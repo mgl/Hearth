@@ -53,14 +53,15 @@ helm install hearth deploy/helm/hearth \
 
 The relay runs as a StatefulSet (its TLS identity, the
 offline message queues and the encrypted files live on a persistent volume,
-20 GiB by default) behind a `LoadBalancer`
+60 GiB by default; `relay.bucket.*` keeps the files in an S3 bucket
+instead) behind a `LoadBalancer`
 service with `externalTrafficPolicy: Local`, so the relay sees client
 addresses (needed for per-address limits). To serve the web client too, set
 `web.enabled=true` and `web.ingress.*`. Every option is documented in
 [`values.yaml`](helm/hearth/values.yaml).
 
 `relay.replicas=3` runs three relays as [one
-service](https://mgl.github.io/hearth/guides/deploy/#several-relays): any one
+service](https://mgl.github.io/Hearth/guides/deploy/#several-relays): any one
 of them can stop. The chart makes the secret they share, and Kubernetes updates
 them one after the other. Decide it before clients connect: their certificate
 is not the one of a single relay. With `externalTrafficPolicy: Local`, the load

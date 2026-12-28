@@ -15,8 +15,11 @@ use std::sync::Arc;
 
 pub type MsgId = [u8; 16];
 
-/// Largest file that can be sent.
-pub const MAX_FILE: u64 = hearth_crypto::file::MAX_FILE;
+/// Largest file that can be sent, if the relay takes it ([`Event::MaxFile`]).
+pub use hearth_proto::MAX_FILE;
+/// Largest file that goes through memory: [`Command::SendFile`] and
+/// [`Command::FetchFile`], the only ones in a browser.
+pub const MAX_IN_MEMORY: u64 = 100 << 20;
 
 /// The loudest someone can be made in calls, in percent.
 pub const MAX_VOLUME: u8 = 200;
@@ -188,7 +191,17 @@ pub enum Command {
     /// The whole of a conversation, of which [`Snapshot`] only has the last
     /// [`SNAPSHOT_HISTORY`] messages: answered by [`Event::History`].
     LoadHistory(ConvId),
-    /// Send a file (at most [`MAX_FILE`] bytes) with an optional caption.
+    /// Send files from disk, the caption with the first. They are read as
+    /// they go, and go on after a restart. [`Event::Error`] tells which
+    /// cannot be sent; progress comes as [`Event::Transfer`].
+    SendPaths {
+        conv: ConvId,
+        channel: Option<String>,
+        paths: Vec<PathBuf>,
+        caption: String,
+        reply: Option<MsgId>,
+    },
+    /// Send a file (at most [`MAX_IN_MEMORY`] bytes) with an optional caption.
     /// Progress comes as [`Event::Transfer`].
     SendFile {
         conv: ConvId,
@@ -226,6 +239,18 @@ pub enum Command {
     /// The content of a message's file: answered by [`Event::File`], or
     /// [`Event::FileFailed`]; [`Event::Transfer`] while it downloads.
     FetchFile {
+        conv: ConvId,
+        id: MsgId,
+    },
+    /// Save a message's file as `to`, straight to disk; a restart does not
+    /// stop it. Answered by [`Event::FileSaved`] or [`Event::FileFailed`].
+    SaveFile {
+        conv: ConvId,
+        id: MsgId,
+        to: PathBuf,
+    },
+    /// Stop sending or saving a file: answered by [`Event::FileFailed`].
+    CancelFile {
         conv: ConvId,
         id: MsgId,
     },
@@ -329,6 +354,11 @@ pub enum Command {
     /// Whether the desktop app looks for updates (`update`), saved with the
     /// profile.
     SetUpdates(bool),
+    /// Play the sound of a new message: the app knows if the user already
+    /// sees it ([`Event::Alert`]).
+    MessageSound,
+    /// Light or dark, saved with the profile. The app applies it.
+    SetAppearance(Appearance),
     /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
     ListAudioDevices,
     /// Microphone and speakers to use; applies at once, including to a call
@@ -538,8 +568,12 @@ pub struct CallView {
     pub id: CallId,
     pub conv: ConvId,
     pub phase: CallPhase,
-    /// Participants with verified media keys (excluding ourselves).
+    /// Everyone else in the call. All of them have our key and may hear us, so
+    /// all of them are to be shown.
     pub participants: Vec<IdentityKey>,
+    /// Those of them whose key we do not have yet: they hear us, and we do not
+    /// hear them.
+    pub connecting: Vec<IdentityKey>,
     pub muted: bool,
     pub deafened: bool,
     pub audio_error: Option<String>,
@@ -550,6 +584,13 @@ pub struct CallView {
     /// What the others show. The pictures come through
     /// [`crate::ClientHandle::pictures`].
     pub videos: Vec<VideoView>,
+}
+
+impl CallView {
+    /// Whether we hear `who`, and they hear us.
+    pub fn connected(&self, who: &IdentityKey) -> bool {
+        self.participants.contains(who) && !self.connecting.contains(who)
+    }
 }
 
 /// How the current call is doing, about once a second while it lasts.
@@ -656,6 +697,15 @@ impl VoiceSettings {
     }
 }
 
+/// Light or dark, or as the system is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 /// How the user is told of what happens while they look elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSettings {
@@ -663,6 +713,11 @@ pub struct AlertSettings {
     pub do_not_disturb: bool,
     /// Alerts show the text of messages.
     pub preview: bool,
+    /// Heard when a message arrives.
+    pub message_sound: bool,
+    /// Heard when a call goes out or ends, and when someone joins or leaves
+    /// it.
+    pub call_sounds: bool,
 }
 
 impl Default for AlertSettings {
@@ -670,6 +725,8 @@ impl Default for AlertSettings {
         Self {
             do_not_disturb: false,
             preview: true,
+            message_sound: true,
+            call_sounds: true,
         }
     }
 }
@@ -745,6 +802,7 @@ pub struct Snapshot {
     pub push_to_talk: PushToTalk,
     /// Whether the desktop app looks for updates.
     pub updates: bool,
+    pub appearance: Appearance,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// Those not at 100 % ([`Command::SetVolume`]).
@@ -863,6 +921,13 @@ pub enum Event {
         id: MsgId,
         data: Vec<u8>,
     },
+    /// A message's file is where the user wanted it.
+    FileSaved {
+        conv: ConvId,
+        id: MsgId,
+    },
+    /// The largest file that the relay takes, once connected.
+    MaxFile(u64),
     /// A file could not be uploaded or downloaded.
     FileFailed {
         conv: ConvId,

@@ -37,7 +37,20 @@ impl<T: ?Sized> MaybeSync for T {}
 /// Handle to a spawned task. Dropping it does not stop the task; `abort` does.
 pub struct Task(futures_util::future::AbortHandle);
 
+/// A task that stops when this is dropped.
+pub struct Scoped(Task);
+
+impl Drop for Scoped {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 impl Task {
+    pub fn scoped(self) -> Scoped {
+        Scoped(self)
+    }
+
     pub fn abort(&self) {
         self.0.abort();
     }
@@ -57,6 +70,17 @@ where
         let _ = f.await;
     });
     Task(handle)
+}
+
+/// Run what may wait for the disk, away from the tasks.
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    #[cfg(not(target_arch = "wasm32"))]
+    match tokio::task::spawn_blocking(f).await {
+        Ok(done) => done,
+        Err(e) => std::panic::resume_unwind(e.into_panic()),
+    }
+    #[cfg(target_arch = "wasm32")]
+    f()
 }
 
 pub async fn sleep(d: Duration) {

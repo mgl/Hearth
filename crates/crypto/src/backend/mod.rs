@@ -9,6 +9,8 @@
 //! Under Miri, which cannot run aws-lc's C and assembly, the tests use the
 //! pure-Rust backend.
 
+const DSA_SIGNATURE: usize = hearth_proto::SIGNATURE - 64;
+
 #[cfg(not(any(target_arch = "wasm32", miri)))]
 mod aws;
 #[cfg(not(any(target_arch = "wasm32", miri)))]
@@ -21,7 +23,7 @@ pub use rc::*;
 
 #[cfg(all(test, not(any(target_arch = "wasm32", miri))))]
 mod cross {
-    use super::{aws, rc};
+    use super::{DSA_SIGNATURE, aws, rc};
 
     fn rnd<const N: usize>() -> [u8; N] {
         rc::random()
@@ -71,28 +73,38 @@ mod cross {
             rc::ed25519_verify(&kr.public(), &data, &sig).unwrap();
             aws::ed25519_verify(&ka.public(), &data, &kr.sign(&data)).unwrap();
             assert!(rc::ed25519_verify(&kr.public(), b"other", &sig).is_err());
-            assert!(
-                rc::ed25519_valid_public(&kr.public()) && aws::ed25519_valid_public(&ka.public())
-            );
         }
         assert!(rc::x25519(&rnd::<32>(), &[0u8; 32]).is_err());
         assert!(aws::x25519(&rnd::<32>(), &[0u8; 32]).is_err());
     }
 
     #[test]
-    fn backends_agree_on_valid_public_keys() {
-        let mut invalid = 0;
-        for i in 0..=255u8 {
-            let k = [i; 32];
-            assert_eq!(
-                rc::ed25519_valid_public(&k),
-                aws::ed25519_valid_public(&k),
-                "{i}"
+    fn backends_agree_on_ml_dsa() {
+        for i in 0..16usize {
+            let msg: Vec<u8> = (0..i * 37).map(|x| x as u8).collect();
+            let seed = rnd::<32>();
+            let (ka, kr) = (
+                aws::DsaSigner::from_seed(&seed).unwrap(),
+                rc::DsaSigner::from_seed(&seed).unwrap(),
             );
-            invalid += usize::from(!aws::ed25519_valid_public(&k));
+            let pk = ka.public();
+            assert_eq!(pk, kr.public());
+            let (mut sa, mut sr) = ([0; DSA_SIGNATURE], [0; DSA_SIGNATURE]);
+            ka.sign(&msg, &mut sa);
+            kr.sign(&msg, &mut sr);
+            assert_ne!(sa, sr, "hedged");
+            for sig in [&sa, &sr] {
+                aws::dsa_verify(&pk, &msg, sig).unwrap();
+                rc::dsa_verify(&pk, &msg, sig).unwrap();
+                let mut bad = *sig;
+                // from the first byte to the last, which holds the hints
+                bad[i * (DSA_SIGNATURE - 1) / 15] ^= 1;
+                for (msg, sig) in [(&b"other"[..], sig), (&msg, &bad)] {
+                    assert!(aws::dsa_verify(&pk, msg, sig).is_err());
+                    assert!(rc::dsa_verify(&pk, msg, sig).is_err());
+                }
+            }
         }
-        // about half of all encodings are not curve points
-        assert!(invalid > 64, "{invalid}");
     }
 
     #[test]

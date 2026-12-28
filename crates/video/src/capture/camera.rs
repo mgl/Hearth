@@ -48,7 +48,8 @@ fn index(i: &CameraIndex) -> String {
 }
 
 pub fn cameras() -> Result<Vec<Device>, String> {
-    let list = nokhwa::query(ApiBackend::Auto).map_err(|e| e.to_string())?;
+    let list =
+        nokhwa::query(ApiBackend::Auto).map_err(|e| format!("Could not list the cameras: {e}"))?;
     Ok(list
         .iter()
         .map(|c| Device {

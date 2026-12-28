@@ -37,7 +37,7 @@ mod web;
 pub mod fuzz {
     pub use crate::admins::Admin;
     pub use crate::content::{
-        Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own,
+        Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part,
     };
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;

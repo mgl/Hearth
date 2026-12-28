@@ -4,10 +4,19 @@ use super::*;
 use crate::calls;
 use hearth_crypto::media::{MediaKey, MediaSender, OwnKey};
 use hearth_proto::media::MAX_PROOFS;
+use std::collections::BTreeMap;
 
 /// How long the microphone is still heard once the key of push-to-talk is
 /// released.
 pub(super) const TALK_TAIL: Duration = Duration::from_millis(200);
+
+/// How long someone's previous key still opens what they sent with it, once
+/// they gave the next one.
+pub(super) const OLD_KEY_KEPT: Duration = Duration::from_secs(10);
+
+/// How long a key waits for the relay to say that its owner is in the call.
+/// Keys come over another connection than the relay's word.
+pub(super) const EARLY_KEY_KEPT: Duration = Duration::from_secs(60);
 
 pub(super) struct Call {
     pub(super) id: CallId,
@@ -17,8 +26,18 @@ pub(super) struct Call {
     pub(super) conv: ConvId,
     pub(super) phase: CallPhase,
     pub(super) allowed: BTreeSet<IdentityKey>,
+    /// Who has our key, and so hears us.
     pub(super) in_room: BTreeSet<IdentityKey>,
+    /// Those of them whose key we have.
     pub(super) keyed: BTreeSet<IdentityKey>,
+    /// The last key of those who are not in the room, as far as we know.
+    pub(super) early: BTreeMap<IdentityKey, (Instant, u32, MediaKey)>,
+    /// Since when each one has the key of this epoch: those before it are to
+    /// be forgotten.
+    pub(super) current: BTreeMap<IdentityKey, (Instant, u32)>,
+    /// We entered the room again: the others may have seen us leave, and
+    /// forgotten our key.
+    pub(super) back: bool,
     pub(super) epoch: u32,
     pub(super) muted: bool,
     pub(super) deafened: bool,
@@ -29,6 +48,16 @@ pub(super) struct Call {
     pub(super) started: Instant,
     /// Since the other one came.
     pub(super) talking: Option<Instant>,
+}
+
+impl Call {
+    /// Hear someone in the room with the key they gave us. Returns whether it
+    /// is their first.
+    fn hear(&mut self, media: &MediaShared, from: IdentityKey, epoch: u32, key: &MediaKey) -> bool {
+        media.receiver.lock().add_key(from, epoch, key);
+        self.current.insert(from, (Instant::now(), epoch));
+        self.keyed.insert(from)
+    }
 }
 
 /// The key of push-to-talk.
@@ -102,6 +131,9 @@ impl Engine {
             allowed,
             in_room: BTreeSet::new(),
             keyed: BTreeSet::new(),
+            early: BTreeMap::new(),
+            current: BTreeMap::new(),
+            back: false,
             epoch: 1,
             muted: false,
             deafened: false,
@@ -223,7 +255,9 @@ impl Engine {
             }
             ConvId::Group(g) => {
                 self.tell_presence(g, &c.allowed, false);
-                if let Some(v) = self.voice.get_mut(&g).filter(|_| !self.mirroring) {
+                self.st.entered = None;
+                self.dirty = true;
+                if let Some(v) = self.st.in_voice.get_mut(&g).filter(|_| !self.mirroring) {
                     v.remove(&self.st.me);
                 }
                 self.emit_group(&g);
@@ -244,10 +278,12 @@ impl Engine {
             // the relay may say anything, a call holds no more
             .take(MAX_PROOFS)
             .collect();
-        if now_in == c.in_room {
+        let back = std::mem::take(&mut c.back);
+        if now_in == c.in_room && !back {
             return;
         }
         let left: Vec<IdentityKey> = c.in_room.difference(&now_in).copied().collect();
+        let joined = now_in.difference(&c.in_room).next().is_some();
         let had_peers = !c.in_room.is_empty();
         c.in_room = now_in.clone();
         for l in &left {
@@ -255,11 +291,17 @@ impl Engine {
             self.media.receiver.lock().remove_sender(l);
             self.media.video.remove(l);
         }
+        for p in &now_in {
+            if let Some((_, epoch, key)) = c.early.remove(p) {
+                c.hear(&self.media, *p, epoch, &key);
+            }
+        }
         if !now_in.is_empty() {
             c.talking.get_or_insert_with(Instant::now);
             c.phase = CallPhase::Active;
         }
-        let direct_ended = matches!(c.conv, ConvId::Direct(_)) && had_peers && now_in.is_empty();
+        let conv = c.conv;
+        let direct_ended = matches!(conv, ConvId::Direct(_)) && had_peers && now_in.is_empty();
         // rotate our key on every membership change: leavers can't listen to the
         // future, joiners can't decrypt the past
         c.epoch = c.epoch.wrapping_add(1);
@@ -271,10 +313,30 @@ impl Engine {
         }
         if direct_ended {
             self.emit(Event::Notice("Call ended.".into()));
-            self.leave_call();
+            self.end_call();
             return;
         }
+        self.sound_of_peers(joined, !left.is_empty());
+        if let ConvId::Group(g) = conv {
+            self.emit_group(&g);
+        }
         self.emit_call();
+    }
+
+    /// Forget the keys that are no longer used: what was said must stay secret
+    /// even from who takes the memory of this device later in the call.
+    pub(super) fn forget_old_keys(&mut self) {
+        self.media.change_key();
+        let Some(c) = self.call.as_mut() else { return };
+        c.early.retain(|_, (since, ..)| {
+            let late = since.elapsed() >= EARLY_KEY_KEPT;
+            !late
+        });
+        let old =
+            |_: &IdentityKey, (since, _): &mut (Instant, u32)| since.elapsed() >= OLD_KEY_KEPT;
+        for (who, (_, epoch)) in c.current.extract_if(.., old) {
+            self.media.receiver.lock().keep_only(&who, epoch);
+        }
     }
 
     /// Call someone.
@@ -318,7 +380,9 @@ impl Engine {
         self.leave_call();
         self.enter_call(call, ConvId::Group(g), CallPhase::Active, members.clone());
         self.tell_presence(g, &members, true);
-        self.voice.entry(g).or_default().insert(me);
+        self.st.in_voice.entry(g).or_default().insert(me);
+        self.st.entered = Some(g);
+        self.dirty = true;
         self.emit_group(&g);
     }
 
@@ -329,6 +393,34 @@ impl Engine {
             self.send_direct(*m, presence, None);
         }
         self.tell_own(&Own::Voice { group, joined });
+    }
+
+    /// Tell `to`, who may not know it, that we are in the voice channel of
+    /// their group, if we are.
+    pub(super) fn tell_if_in_voice(&mut self, to: IdentityKey, group: GroupId) {
+        let call = self.call.as_ref();
+        if call.is_some_and(|c| c.conv == ConvId::Group(group)) {
+            let joined = true;
+            let here = DirectContent::VoicePresence { group, joined };
+            self.send_direct(to, here, None);
+        }
+    }
+
+    /// The app starts: if it stopped without leaving a voice channel, say now
+    /// that we are no longer there.
+    pub(super) fn not_in_voice(&mut self) {
+        let Some(g) = self.st.entered.take() else {
+            return;
+        };
+        self.dirty = true;
+        if let Some(gr) = self.st.groups.get(&g) {
+            let members = gr.state.members.iter().copied().collect();
+            self.tell_presence(g, &members, false);
+        }
+        if let Some(v) = self.st.in_voice.get_mut(&g) {
+            v.remove(&self.st.me);
+        }
+        self.emit_group(&g);
     }
 
     /// Someone calls us.
@@ -351,11 +443,13 @@ impl Engine {
         if self.call.as_ref().is_some_and(ours) {
             self.log_call(from, &call, now_millis(), true, CallEnd::Declined);
             self.emit(Event::Notice("Call declined.".into()));
-            self.leave_call();
+            self.end_call();
         }
     }
 
-    /// The key of someone's sound and videos in the call in progress.
+    /// The key of someone's sound and videos in the call in progress. It is of
+    /// no use until the relay says that they are in the room: they are shown
+    /// from then on, and hear us.
     pub(super) fn peer_media_key(
         &mut self,
         from: IdentityKey,
@@ -367,10 +461,10 @@ impl Engine {
         let Some(c) = self.call.as_mut().filter(expected) else {
             return;
         };
-        self.media.receiver.lock().add_key(from, epoch, key);
-        if c.keyed.insert(from) {
-            c.talking.get_or_insert_with(Instant::now);
-            c.phase = CallPhase::Active;
+        if !c.in_room.contains(&from) {
+            let early = (Instant::now(), epoch, key.clone());
+            c.early.insert(from, early);
+        } else if c.hear(&self.media, from, epoch, key) {
             self.emit_call();
         }
     }
@@ -380,12 +474,13 @@ impl Engine {
         if !group.is_some_and(|gr| gr.state.members.contains(&from)) {
             return;
         }
-        let v = self.voice.entry(g).or_default();
+        let v = self.st.in_voice.entry(g).or_default();
         if joined {
             v.insert(from);
         } else {
             v.remove(&from);
         }
+        self.dirty = true;
         self.emit_group(&g);
     }
 
@@ -401,7 +496,7 @@ impl Engine {
             && c.started.elapsed() > RING_TIMEOUT
         {
             self.emit(Event::Notice("No answer.".into()));
-            self.leave_call();
+            self.end_call();
         }
     }
 

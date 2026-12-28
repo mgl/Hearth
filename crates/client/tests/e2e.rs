@@ -305,14 +305,14 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
     .await;
     b.h.send(Command::AcceptCall(call));
     let call = wait(&a, "call active", |e| match e {
-        Event::Call(Some(cv)) if cv.participants.contains(&b.h.me) => Some(cv.clone()),
+        Event::Call(Some(cv)) if cv.connected(&b.h.me) => Some(cv.clone()),
         _ => None,
     })
     .await;
     // these clients have no sound: the call says so
     assert_eq!(call.audio_error.as_deref(), Some("audio disabled"));
     wait(&b, "call active", |e| match e {
-        Event::Call(Some(cv)) if cv.participants.contains(&a.h.me) => Some(()),
+        Event::Call(Some(cv)) if cv.connected(&a.h.me) => Some(()),
         _ => None,
     })
     .await;
@@ -375,9 +375,7 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
         (&c, [a.h.me, b.h.me]),
     ] {
         let room = wait(p, "voice keys", |e| match e {
-            Event::Call(Some(cv)) if others.iter().all(|o| cv.participants.contains(o)) => {
-                Some(cv.id)
-            }
+            Event::Call(Some(cv)) if others.iter().all(|o| cv.connected(o)) => Some(cv.id),
             _ => None,
         })
         .await;
@@ -403,7 +401,11 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
     let mut new_room = None;
     for (p, other) in [(&a, b.h.me), (&b, a.h.me)] {
         let room = wait(p, "new voice room", |e| match e {
-            Event::Call(Some(cv)) if Some(cv.id) != voice_room && cv.participants == [other] => {
+            Event::Call(Some(cv))
+                if Some(cv.id) != voice_room
+                    && cv.participants == [other]
+                    && cv.connected(&other) =>
+            {
                 Some(cv.id)
             }
             _ => None,

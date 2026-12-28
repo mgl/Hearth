@@ -1,13 +1,14 @@
 (* Group messages: Sender Keys inside group envelopes.
 
    Code: crates/crypto/src/sender_key.rs (OwnSenderKey, GroupKeyStore,
-   aad), crates/crypto/src/seal.rs (GroupSeal), the rotation on removal
+   aad, tag), crates/crypto/src/seal.rs (SharedSeal), the rotation on removal
    in crates/client/src/engine/groups.rs (group_state).
 
    Alice writes in a group with Bob and Carol. Each member has a chain key
-   and a signing key of their own for the group, and gives both to the
-   others over the pairwise sessions (pqxdh.pv, ratchet.pv: here private
-   channels). Carol is malicious from the start: what she receives, the
+   of their own for the group, and a key for each reader, and gives the
+   others the chain and their key over the pairwise sessions (pqxdh.pv,
+   ratchet.pv: here private channels). A message has a tag for each reader,
+   under that reader's key. Carol is malicious from the start: what she receives, the
    attacker has. Alice sends two messages, then Carol is removed: Alice
    draws a new sender key and a new group secret, and gives them to Bob
    only, then sends two more. Dave joins after the second message: he gets
@@ -19,9 +20,10 @@
        Carol was there and read them, so they are checked in a variant
        where Carol is honest, carol-honest);
      - Bob takes a message as Alice's only if she sent it: Carol knows
-       Alice's chain key, but not her signing key.
+       Alice's chain key, and the key that Alice gave her, not Bob's.
 
-   Mutants: m-no-sig (Bob does not check the signature: Carol forges),
+   Mutants: m-no-tag (Bob does not look for his tag: Carol forges),
+   m-shared-tag (all readers have the same key: Carol forges too),
    m-no-rotation (Alice keeps her sender key when Carol leaves),
    m-rewind (Dave gets the chain from its start; Carol honest).
    (*@ m-rewind: carol-honest *)
@@ -31,7 +33,7 @@
 free gs1, gs2: key [private].        (* group secrets, before and after *)
 free m1, m2, m3, m4: bitstring [private].
 free toBob, toCarol, toDave: channel [private].
-const group, alice, info_key, info_hint, one, two, ctx_group,
+const group, alice, bob, carol, dave, info_key, info_hint, one, two, ctx_group,
       i1, i2, i3, i4: bitstring.
 
 event Sent(bitstring, bitstring).
@@ -49,56 +51,66 @@ query i: bitstring, m: bitstring;
 letfun next(ck: key) = hmac(ck, two).
 letfun mkey(ck: key) = hmac(ck, one).
 
-(* OwnSenderKey::encrypt, then GroupSeal::seal around it. *)
-letfun group_message(gsec: key, ck: key, sk: sigkey, i: bitstring, m: bitstring, nonce: bitstring) =
+(* The key of a reader, from a secret of the writer; and a reader's tag. *)
+letfun reader_key(rs: key, reader: bitstring) = hmac(rs, reader).  (*-m-shared-tag*)
+(*+m-shared-tag
+letfun reader_key(rs: key, reader: bitstring) = hmac(rs, group).
+*)
+letfun tag(rs: key, reader: bitstring, ad: bitstring, ct: bitstring) =
+  hmac(reader_key(rs, reader), hash((ad, ct))).
+
+(* OwnSenderKey::encrypt, then SharedSeal::seal around it. *)
+letfun group_message(gsec: key, ck: key, rs: key, i: bitstring, m: bitstring, nonce: bitstring) =
   let ad = (ctx_group, group, alice, i) in
   let ct = aead(mkey(ck), ad, m) in
-  let inner = (group, alice, i, ct, sign(sk, (ad, ct))) in
+  let tags = (tag(rs, bob, ad, ct), tag(rs, carol, ad, ct), tag(rs, dave, ad, ct)) in
+  let inner = (group, alice, i, ct, tags) in
   let hint = hmac(hmac(gsec, info_hint), nonce) in
   (nonce, k2b(hint), aead(hmac(gsec, info_key), (nonce, hint), inner)).
 
 let Alice =
-  new ck1: key; new sk1: sigkey; new ck2: key; new sk2: sigkey;
+  new ck1: key; new rs1: key; new ck2: key; new rs2: key;
   new n1: bitstring; new n2: bitstring; new n3: bitstring; new n4: bitstring;
   (*+m-no-rotation
   let ck2 = next(next(ck1)) in
-  let sk2 = sk1 in
+  let rs2 = rs1 in
   let gs2 = gs1 in
   *)
   (* SenderKeyDistribution to the members, then two messages *)
-  out(toBob, (i1, gs1, ck1, vk(sk1)));
-  out(toCarol, (gs1, ck1, vk(sk1)));
+  out(toBob, (i1, gs1, ck1, reader_key(rs1, bob)));
+  out(toCarol, (gs1, ck1, reader_key(rs1, carol)));
   event Sent(i1, m1);
-  out(c, group_message(gs1, ck1, sk1, i1, m1, n1));
+  out(c, group_message(gs1, ck1, rs1, i1, m1, n1));
   event Sent(i2, m2);
-  out(c, group_message(gs1, next(ck1), sk1, i2, m2, n2));
+  out(c, group_message(gs1, next(ck1), rs1, i2, m2, n2));
   (* Dave joins: the chain as it is now *)
-  out(toDave, (gs1, next(next(ck1)), vk(sk1)));  (*-m-rewind*)
+  out(toDave, (gs1, next(next(ck1)), reader_key(rs1, dave)));  (*-m-rewind*)
   (*+m-rewind
-  out(toDave, (gs1, ck1, vk(sk1)));
+  out(toDave, (gs1, ck1, reader_key(rs1, dave)));
   *)
   (* Carol is removed: a new sender key and group secret, to Bob alone *)
-  out(toBob, (i3, gs2, ck2, vk(sk2)));
+  out(toBob, (i3, gs2, ck2, reader_key(rs2, bob)));
   event Sent(i3, m3);
-  out(c, group_message(gs2, ck2, sk2, i3, m3, n3));
+  out(c, group_message(gs2, ck2, rs2, i3, m3, n3));
   event Sent(i4, m4);
-  out(c, group_message(gs2, next(ck2), sk2, i4, m4, n4)).
+  out(c, group_message(gs2, next(ck2), rs2, i4, m4, n4)).
 
 (* Bob opens what comes in either group secret, with either chain, at
-   either position; GroupKeyStore::decrypt checks the signature first. *)
+   either position; GroupKeyStore::decrypt looks for his tag first. *)
 let Bob =
-  in(toBob, (=i1, gsa: key, cka: key, vka: verkey));
-  in(toBob, (=i3, gsb: key, ckb: key, vkb: verkey));
+  in(toBob, (=i1, gsa: key, cka: key, rka: key));
+  in(toBob, (=i3, gsb: key, ckb: key, rkb: key));
   ! in(c, (nonce: bitstring, hint: bitstring, sealed: bitstring));
     in(c, (which: bool, step: bool));
     let gsec = if which then gsa else gsb in
     let ck0 = if which then cka else ckb in
-    let v = if which then vka else vkb in
+    let rk = if which then rka else rkb in
     let ck = if step then next(ck0) else ck0 in
-    let (=group, =alice, i: bitstring, ct: bitstring, sig: bitstring) =
+    let (=group, =alice, i: bitstring, ct: bitstring,
+         (mine: key, carols: key, daves: key)) =
       open(hmac(gsec, info_key), (nonce, hmac(hmac(gsec, info_hint), nonce)), sealed) in
     let ad = (ctx_group, group, alice, i) in
-    if checksig(v, (ad, ct), sig) = true then  (*-m-no-sig*)
+    if mine = hmac(rk, hash((ad, ct))) then  (*-m-no-tag*)
     let m = open(mkey(ck), ad, ct) in
     event Accepted(i, m).
 

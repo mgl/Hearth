@@ -92,6 +92,10 @@ const PRIOR_PERIOD: Duration = Duration::from_secs(10);
 /// quiet time after a decrease before increasing again.
 const DOWN_EVERY: Duration = Duration::from_secs(1);
 const HOLD: Duration = Duration::from_secs(2);
+/// A first queue that is gone this soon was not ours: we send almost as much
+/// as before. What a new contact takes, or a file, can leave one when a call
+/// starts, on a path with all the room for a video.
+const PASSING: Duration = Duration::from_millis(1500);
 /// A path that could not take video is not tried again before this long,
 /// doubled each time up to the second one: each try costs the voice a queue.
 const VIDEO_RETRY: Duration = Duration::from_secs(5);
@@ -141,6 +145,9 @@ pub struct RateControl {
     queue_ms: u32,
     /// When the budget was last lowered, and the RTT then.
     last_down: Option<(Instant, u32)>,
+    /// Whether that was the only time, for a queue that is or was
+    /// [`PASSING`]: it says nothing of the path.
+    passing: bool,
     last_tick: Option<Instant>,
     prev: Option<Sample>,
     loss: LossMeter,
@@ -191,6 +198,7 @@ impl RateControl {
             prior: true,
             queue_ms: 0,
             last_down: None,
+            passing: false,
             last_tick: None,
             prev: None,
             loss: LossMeter::default(),
@@ -296,6 +304,10 @@ impl RateControl {
             .rtt_ms
             .map_or(0, |rtt| self.push_rtt(now, rtt, s.min_rtt_ms));
         self.queue_ms = queue_ms;
+        self.passing &= queue_ms < QUEUE_LOW_MS
+            || self
+                .last_down
+                .is_some_and(|(t, _)| now.duration_since(t) <= PASSING);
         let rtt = s.rtt_ms.unwrap_or(0);
         let refused = s.drops > prev.drops;
         if refused || queue_ms > QUEUE_HIGH_MS {
@@ -338,6 +350,7 @@ impl RateControl {
                     self.ceiling = Some(self.budget);
                 }
                 self.budget = lower.max(floor);
+                self.passing = self.last_down.is_none() && !refused && queue_ms <= QUEUE_SEVERE_MS;
                 self.last_down = Some((now, rtt));
                 if self.budget < MAX_WIRE + MIN_VIDEO
                     && let Some(since) = self.video_since.take()
@@ -361,7 +374,7 @@ impl RateControl {
             let mut per_second = (self.budget / 20).max(2_000);
             let mut limit = self.max;
             // tried at once on a path that never showed a limit
-            let proven = self.budget >= MAX_WIRE || self.last_down.is_none();
+            let proven = self.budget >= MAX_WIRE || self.last_down.is_none() || self.passing;
             if self.max > MAX_WIRE && proven {
                 // video: +25 % per second, or it would take a minute to look
                 // good; but +5 % near what was too much last time
@@ -448,6 +461,57 @@ mod tests {
         assert!(narrow < MAX_WIRE);
         sim.rc.set_video(true);
         assert!(sim.tick(40) < MAX_WIRE);
+    }
+
+    #[test]
+    fn a_queue_that_soon_goes_away_does_not_keep_a_video_waiting() {
+        // seconds until a video starts, after a queue of `ms` for `ticks`
+        let wait = |ms: u32, ticks: usize| {
+            let mut sim = Sim::new();
+            sim.rc.set_video(true);
+            sim.now += TICK;
+            sim.rc.observe(sim.now, Some(40));
+            for _ in 0..ticks {
+                sim.tick(40 + ms);
+            }
+            let mut waited = 0;
+            while sim.tick(40 + QUEUE_LOW_MS - 1) < MAX_WIRE + START_VIDEO {
+                waited += 1;
+                assert!(waited < 400);
+            }
+            (waited * TICK).as_secs_f32()
+        };
+        let hold = HOLD.as_secs_f32();
+        assert!(wait(QUEUE_HIGH_MS + 1, 1) <= hold);
+        assert!(wait(QUEUE_SEVERE_MS, 1) <= hold);
+        // the path is narrow: voice first has all it can use
+        let voice_first = 10.0;
+        assert!(wait(QUEUE_SEVERE_MS + 1, 1) > voice_first);
+        assert!(wait(QUEUE_HIGH_MS + 1, 5) > voice_first, "another cut");
+
+        // a queue that a cut once stopped, but slow to go
+        let after = |ticks: usize| {
+            let mut sim = Sim::new();
+            sim.run(0.5, 40);
+            sim.tick(40 + QUEUE_HIGH_MS + 1);
+            sim.rc.set_video(true);
+            for _ in 0..ticks {
+                sim.tick(40 + QUEUE_LOW_MS);
+            }
+            sim.run(HOLD.as_secs_f32(), 40);
+            sim.rc.budget() > MAX_WIRE
+        };
+        let most = (PASSING.as_millis() / TICK.as_millis()) as usize;
+        assert!(after(most) && !after(most + 1));
+
+        // refused datagrams are our own queue
+        let mut sim = Sim::new();
+        sim.run(0.5, 40);
+        sim.s.drops += 1;
+        sim.tick(40);
+        sim.rc.set_video(true);
+        sim.run(HOLD.as_secs_f32() + 1.0, 40);
+        assert!(sim.rc.budget() < MAX_WIRE);
     }
 
     #[test]

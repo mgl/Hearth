@@ -62,7 +62,7 @@ fun JoinScreen(session: Session, joining: Joining) {
         }
         Text("Link this phone", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "On your computer, open Hearth, then Settings, Devices… and Add a device. " +
+            "On your computer, open Hearth, then Settings, Devices and Add a device. " +
                 "Scan the code it shows.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

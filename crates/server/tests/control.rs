@@ -23,19 +23,18 @@ fn error(code: ErrorCode) -> impl Fn(&ServerMsg) -> bool {
     move |m| matches!(m, ServerMsg::Error { code: c, .. } if *c == code)
 }
 
-async fn publish(p: &mut Peer, spoil_x: bool, spoil_spk: bool) {
+async fn publish(p: &mut Peer, spoil_key: bool, spoil_spk: bool) {
     let prekeys = PrekeyStore::new(hearth_proto::now_millis());
     let mut signed_prekey = prekeys.signed_prekey(&p.id);
-    let mut identity_x_sig = p.id.x_sig;
-    if spoil_x {
-        identity_x_sig[0] ^= 1;
+    let mut key = Box::new(p.id.key().clone());
+    if spoil_key {
+        key.owner[0] ^= 1;
     }
     if spoil_spk {
-        signed_prekey.sig[0] ^= 1;
+        signed_prekey.sig.0[0] ^= 1;
     }
     p.send(&ClientMsg::PublishBundle {
-        identity_x: p.id.x.public,
-        identity_x_sig,
+        key,
         signed_prekey: Box::new(signed_prekey),
     })
     .await;
@@ -62,12 +61,12 @@ async fn fetch(p: &mut Peer, of: [u8; 32]) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bundles_need_both_signatures() {
+async fn bundles_need_the_right_key_and_signature() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
     let mut b = Peer::anonymous(server.addr).await;
-    for (spoil_x, spoil_spk) in [(true, false), (false, true)] {
-        publish(&mut a, spoil_x, spoil_spk).await;
+    for (spoil_key, spoil_spk) in [(true, false), (false, true)] {
+        publish(&mut a, spoil_key, spoil_spk).await;
         let before = a.sync().await;
         assert!(
             before.iter().any(error(ErrorCode::BadRequest)),

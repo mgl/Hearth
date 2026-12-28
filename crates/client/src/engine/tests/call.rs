@@ -20,7 +20,7 @@ async fn who_leaves_a_group_leaves_its_voice_channel() {
                 joined: true,
             },
         );
-        assert!(b.e.voice[&group_id].contains(&*OTHER));
+        assert!(b.e.st.in_voice[&group_id].contains(&*OTHER));
         state.admins[0].changes = 2;
         match how {
             0 => {
@@ -38,7 +38,7 @@ async fn who_leaves_a_group_leaves_its_voice_channel() {
             _ => b.e.direct(*OTHER, 0, leave.clone()),
         }
         assert_eq!(members(&b), [*PEER, me]);
-        assert!(b.e.voice[&group_id].is_empty(), "case {how}");
+        assert!(b.e.st.in_voice[&group_id].is_empty(), "case {how}");
     }
 }
 
@@ -98,7 +98,7 @@ async fn a_voice_channel_is_joined_once_and_left_aloud() {
     };
     b.e.command(Command::JoinVoice(g));
     assert_eq!(b.e.call.as_ref().unwrap().allowed, [*PEER, *OTHER].into());
-    assert!(b.e.voice[&g].contains(&me));
+    assert!(b.e.st.in_voice[&g].contains(&me));
     assert_eq!(presence(&mut b), [true]);
     b.e.command(Command::JoinVoice(g));
     assert_eq!(presence(&mut b), [false; 0], "already there");
@@ -108,7 +108,7 @@ async fn a_voice_channel_is_joined_once_and_left_aloud() {
     b.waiting(*PEER);
     b.e.command(Command::LeaveCall);
     assert_eq!(presence(&mut b), [false]);
-    assert!(!b.e.voice[&g].contains(&me));
+    assert!(!b.e.st.in_voice[&g].contains(&me));
     b.e.st.groups.get_mut(&g).unwrap().state.secret = random();
     b.e.command(Command::StartCall(*PEER));
     b.e.command(Command::JoinVoice(g));
@@ -147,6 +147,20 @@ async fn who_comes_or_goes_in_a_call_changes_our_media_key() {
     assert!(noticed(&b.told(), "Call ended."));
     assert!(b.e.call.is_none());
     assert!(b.waiting(*PEER).is_empty(), "nothing to cancel");
+}
+
+#[tokio::test]
+#[cfg(native_audio)]
+async fn who_joins_or_leaves_a_voice_room_is_heard() {
+    let mut b = Bench::new("sound-room");
+    let g = b.join_group(true);
+    b.e.command(Command::JoinVoice(g));
+    let audio = AudioEngine::without_devices(b.e.events.clone(), b.e.internal_tx.clone());
+    b.e.call.as_mut().unwrap().audio = Some(audio);
+    b.in_room(&[*PEER, *OTHER]);
+    assert_eq!(b.e.notes.sound, Some(Sound::Joined));
+    b.in_room(&[*PEER]);
+    assert_eq!(b.e.notes.sound, Some(Sound::Left));
 }
 
 #[tokio::test]
@@ -274,29 +288,152 @@ async fn a_call_given_up_stops_ringing_there() {
     ));
 }
 
+/// The key someone gives us for a call, and what they send with it.
+fn given(who: &IdentityKey, call: CallId, epoch: u32) -> (DirectContent, Vec<u8>) {
+    let (own, mut packet) = (OwnKey::new(1), Vec::new());
+    MediaSender::new(who, epoch, &own).seal(b"voice", &mut packet);
+    let key = own.given_to(0);
+    (DirectContent::CallKey { call, epoch, key }, packet)
+}
+
+/// The last thing told of the call.
+fn call_told(b: &mut Bench) -> Option<CallView> {
+    let mut calls = b.told().into_iter().filter_map(|e| match e {
+        Event::Call(c) => Some(c),
+        _ => None,
+    });
+    calls.next_back().flatten()
+}
+
 #[tokio::test]
 async fn a_media_key_counts_only_from_who_we_call() {
     let mut b = Bench::new("call-key");
     b.e.command(Command::StartCall(*PEER));
+    b.in_room(&[*PEER]);
+    let call = b.e.call.as_ref().unwrap().id;
+    let c = call_told(&mut b).unwrap();
+    assert_eq!((c.participants, c.connecting), (vec![*PEER], vec![*PEER]));
+    b.e.direct(*OTHER, 0, given(&OTHER, call, 1).0);
+    b.e.direct(*PEER, 0, given(&PEER, [0; 32], 1).0);
+    assert!(b.told().is_empty() && b.e.call.as_ref().unwrap().early.is_empty());
+    b.e.direct(*PEER, 0, given(&PEER, call, 1).0);
+    let c = call_told(&mut b).unwrap();
+    assert!(c.phase == CallPhase::Active && c.connected(&PEER));
+    assert_eq!((c.participants, c.connecting), (vec![*PEER], vec![]));
+    b.e.direct(*PEER, 0, given(&PEER, call, 2).0);
+    assert!(b.told().is_empty(), "they are shown already");
+}
+
+#[tokio::test]
+async fn who_gets_our_key_is_shown_even_if_they_keep_theirs() {
+    let mut b = Bench::new("listener");
+    let g = b.join_group(false);
+    let me = b.e.me();
+    b.e.command(Command::JoinVoice(g));
+    b.told();
+    // they are in the room, and say nothing of it
+    b.in_room(&[*OTHER]);
+    let sent = b.waiting(*OTHER);
+    let key = |c: &DirectContent| matches!(c, DirectContent::CallKey { .. });
+    assert!(sent.iter().any(key), "they can hear us");
+    let told = b.told();
+    let group = told.iter().rev().find_map(|e| match e {
+        Event::Group(g) => Some(g.voice.iter().copied().collect::<BTreeSet<_>>()),
+        _ => None,
+    });
+    assert_eq!(group, Some([me, *OTHER].into()));
+    let shown = told.iter().rev().find_map(|e| match e {
+        Event::Call(c) => c.clone(),
+        _ => None,
+    });
+    let shown = shown.unwrap();
+    assert_eq!(shown.participants, [*OTHER]);
+    assert!(!shown.connected(&OTHER) && !shown.connected(&PEER));
+    // only the call we are in says so
+    b.e.command(Command::StartCall(*PEER));
+    b.in_room(&[*PEER]);
+    assert!(b.e.group_view(&g).unwrap().voice.is_empty());
+}
+
+#[tokio::test]
+async fn a_key_waits_for_its_owner_to_be_in_the_room() {
+    let mut b = Bench::new("early");
+    let g = b.join_group(false);
+    b.e.command(Command::JoinVoice(g));
     let call = b.e.call.as_ref().unwrap().id;
     b.told();
-    let key = |call, epoch| DirectContent::CallKey {
-        call,
-        epoch,
-        key: OwnKey::new(1).given_to(0),
+    let opens = |b: &Bench, p: &[u8]| b.e.media.receiver.lock().open(p).is_ok();
+    let (key, packet) = given(&PEER, call, 1);
+    b.e.direct(*PEER, 0, key);
+    assert!(b.told().is_empty(), "not shown while they are not there");
+    assert!(!opens(&b, &packet));
+    // the relay may say it later than they do
+    b.in_room(&[*PEER]);
+    assert!(call_told(&mut b).unwrap().connected(&PEER));
+    assert!(opens(&b, &packet));
+
+    // not for ever
+    let long_ago = Instant::now().checked_sub(EARLY_KEY_KEPT).unwrap();
+    for (since, kept) in [(Instant::now(), true), (long_ago, false)] {
+        b.in_room(&[]);
+        b.e.direct(*PEER, 0, given(&PEER, call, 1).0);
+        let early = &mut b.e.call.as_mut().unwrap().early;
+        early.get_mut(&*PEER).unwrap().0 = since;
+        b.e.forget_old_keys();
+        b.in_room(&[*PEER]);
+        assert_eq!(call_told(&mut b).unwrap().connected(&PEER), kept);
+    }
+
+    // nor from who is blocked meanwhile
+    b.e.direct(*OTHER, 0, given(&OTHER, call, 1).0);
+    b.e.block(*OTHER);
+    assert!(b.e.call.as_ref().unwrap().early.is_empty());
+}
+
+#[tokio::test]
+async fn an_old_key_is_soon_forgotten() {
+    let mut b = Bench::new("old-key");
+    b.e.command(Command::StartCall(*PEER));
+    b.in_room(&[*PEER]);
+    let call = b.e.call.as_ref().unwrap().id;
+    let [(first, late), (second, now)] = [1, 2].map(|epoch| given(&PEER, call, epoch));
+    b.e.direct(*PEER, 0, first);
+    b.e.direct(*PEER, 0, second);
+    let aged = |b: &mut Bench, age: Duration| {
+        let current = &mut b.e.call.as_mut().unwrap().current;
+        current.get_mut(&*PEER).unwrap().0 = Instant::now().checked_sub(age).unwrap();
+        b.e.forget_old_keys();
     };
-    b.e.direct(*OTHER, 0, key(call, 1));
-    b.e.direct(*PEER, 0, key([0; 32], 1));
-    assert!(b.told().is_empty());
-    b.e.direct(*PEER, 0, key(call, 1));
-    let told = b.told();
-    assert!(matches!(
-        &told[..],
-        [Event::Call(Some(c))]
-            if c.phase == CallPhase::Active && c.participants == [*PEER]
-    ));
-    b.e.direct(*PEER, 0, key(call, 2));
-    assert!(b.told().is_empty(), "they are shown already");
+    let why = |b: &Bench, p: &[u8]| b.e.media.receiver.lock().open(p).err();
+    aged(&mut b, OLD_KEY_KEPT / 2);
+    // what was still on its way is heard, here a copy of it
+    let mut bad = late.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    assert!(!matches!(why(&b, &bad), Some(CryptoError::NoSession)));
+    aged(&mut b, OLD_KEY_KEPT);
+    assert!(matches!(why(&b, &late), Some(CryptoError::NoSession)));
+    assert!(why(&b, &now).is_none());
+    assert!(b.e.call.as_ref().unwrap().current.is_empty());
+}
+
+#[tokio::test]
+async fn who_is_back_in_the_room_gives_their_key_again() {
+    let mut b = Bench::new("back");
+    let g = b.join_group(false);
+    b.e.command(Command::JoinVoice(g));
+    b.in_room(&[*PEER]);
+    let keys = |b: &mut Bench| {
+        let key = |c: &DirectContent| matches!(c, DirectContent::CallKey { .. });
+        b.waiting(*PEER).iter().filter(|c| key(c)).count()
+    };
+    assert_eq!(keys(&mut b), 1);
+    b.e.anon_event(offline());
+    b.e.anon_event(connected());
+    // they saw us leave, and forgot our key
+    b.in_room(&[*PEER]);
+    assert_eq!(keys(&mut b), 1);
+    b.in_room(&[*PEER]);
+    assert_eq!(keys(&mut b), 0, "once");
 }
 
 #[tokio::test]
@@ -426,4 +563,68 @@ async fn deafening_reaches_the_sound_and_the_interface() {
         let shown = |e: &Event| matches!(e, Event::Call(Some(c)) if c.deafened == deafened);
         assert!(b.told().iter().any(shown));
     }
+}
+
+#[tokio::test]
+async fn who_is_in_a_voice_channel_is_known_after_a_restart() {
+    let mut b = Bench::new("still-there");
+    let g = b.join_group(false);
+    let me = b.e.me();
+    let says = |b: &mut Bench, joined| {
+        b.changed();
+        b.e.direct(*PEER, 0, DirectContent::VoicePresence { group: g, joined });
+        assert!(b.changed(), "saved");
+    };
+    says(&mut b, true);
+    b.e.command(Command::JoinVoice(g));
+    assert_eq!(b.e.st.entered, Some(g));
+    // what an app that crashes there finds when it starts again
+    b.waiting(*OTHER);
+    let saved: State = decode(&encode(&b.e.st).unwrap()).unwrap();
+    b.e.call = None;
+    b.e.st = saved;
+    b.changed();
+    b.e.not_in_voice();
+    assert!(b.changed());
+    assert_eq!(b.e.group_view(&g).unwrap().voice, [*PEER]);
+    let said = b.waiting(*OTHER);
+    assert!(matches!(
+        said[..],
+        [DirectContent::VoicePresence { group, joined: false }] if group == g
+    ));
+    b.e.not_in_voice();
+    assert!(b.waiting(*OTHER).is_empty() && !b.changed(), "once");
+    says(&mut b, false);
+    assert!(b.e.group_view(&g).unwrap().voice.is_empty());
+
+    // one who leaves has nothing to say later
+    b.e.command(Command::JoinVoice(g));
+    assert!(b.e.group_view(&g).unwrap().voice.contains(&me));
+    b.changed();
+    b.e.command(Command::LeaveCall);
+    assert!(b.changed() && b.e.st.entered.is_none());
+}
+
+#[tokio::test]
+async fn who_is_new_in_a_group_learns_who_is_in_its_voice_channel() {
+    let mut b = Bench::new("newcomer");
+    let g = b.join_group(false);
+    let told = |b: &mut Bench| {
+        b.waiting(*OTHER);
+        let hello = DirectContent::Member {
+            group: g,
+            name: "New".into(),
+            picture: None,
+            hello: true,
+        };
+        b.e.direct(*OTHER, 0, hello);
+        let here =
+            |c: &DirectContent| matches!(c, DirectContent::VoicePresence { joined: true, .. });
+        b.waiting(*OTHER).iter().filter(|c| here(c)).count()
+    };
+    assert_eq!(told(&mut b), 0);
+    b.e.command(Command::JoinVoice(g));
+    assert_eq!(told(&mut b), 1);
+    b.e.command(Command::StartCall(*PEER));
+    assert_eq!(told(&mut b), 0, "in another call");
 }

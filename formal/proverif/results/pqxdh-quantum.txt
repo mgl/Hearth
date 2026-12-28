@@ -1,0 +1,5 @@
+RESULT not attacker_p2(secretAB[]) is true.
+RESULT not attacker_p2(secretBA[]) is true.
+RESULT event(BRecv(vk(ikA[]),vk(ikB[]),m)) ==> event(ASent(vk(ikA[]),vk(ikB[]),m)) is true.
+RESULT event(ARecv(vk(ikA[]),vk(ikB[]),m)) ==> event(BSent(vk(ikA[]),vk(ikB[]),m)) is true.
+RESULT not event(ARecv(vk(ikA[]),vk(ikB[]),m)) is false.
