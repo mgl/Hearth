@@ -636,6 +636,19 @@ mod tests {
         w.numbers(&[5, 0, 6]);
         size(&mut w, 1).colors(Some(6), false);
         assert_eq!(told(H264, &w.unit()), Some(((634, 466), BT601)));
+        // each one alone, whole or not
+        for i in 0..8 {
+            let whole = [1, 2].repeat(if i < 6 { 8 } else { 32 });
+            for list in [&whole[..], &[16], &[2, 14], &[15, 32]] {
+                let mut w = sps(100);
+                w.numbers(&[1, 0, 0]).bits(1, 0).bits(1, 1);
+                w.bits(i, 0).bits(1, 1).numbers(list);
+                w.bits(7 - i, 0).numbers(&[5, 0, 6]);
+                size(&mut w, 1).colors(Some(6), false);
+                let got = told(H264, &w.unit());
+                assert_eq!(got, Some(((634, 466), BT601)), "list {i}: {list:?}");
+            }
+        }
     }
 
     #[test]
@@ -675,9 +688,9 @@ mod tests {
         let mut w = Writer::default();
         w.bits(16, 0x4201).bits(4, 0).bits(3, 3).bits(1, 1);
         w.bits(64, 0x0160_0000_0000_0000).bits(32, 0x5A);
-        // the first says its profile, the others their level too
-        w.bits(16, 0b10_11_11 << 10);
-        for _ in 0..88 + 2 * 96 {
+        // the first says its profile, the second its level, the last both
+        w.bits(16, 0b10_01_11 << 10);
+        for _ in 0..88 + 8 + 96 {
             w.bits(1, 1);
         }
         w.numbers(&[0, 1, 1280, 720]);
