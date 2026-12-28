@@ -29,6 +29,8 @@ The first release. Hearth has:
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers. A light and
   a dark theme, sounds for calls and messages, a title bar in the app's
   colors, and one pane at a time in a narrow window.
+  An Android prototype, to build from source, reads and writes messages while
+  it is open.
 - **Installation in one step**: one click on Windows, a disk image or one
   command on macOS, one command or a package on Linux.
 - **Updates that install themselves**: signed, downloaded in the background,

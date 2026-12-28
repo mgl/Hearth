@@ -1,0 +1,609 @@
+//! The profile as the client core tells it, event by event.
+
+use crate::view::*;
+use hearth_client::{
+    CallEnd, ConnState, ContactView, ConvId, DeviceView, Event, GroupId, GroupView, IdentityKey,
+    LinkStep, MessageStatus, MessageView, Snapshot, identity_to_string,
+};
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+/// Characters of a message shown in a list or a quote.
+const PREVIEW: usize = 120;
+
+pub(crate) struct State {
+    me: IdentityKey,
+    ready: bool,
+    removed: bool,
+    name: String,
+    devices: Vec<DeviceView>,
+    connection: Connection,
+    joining: Joining,
+    contacts: HashMap<IdentityKey, ContactView>,
+    groups: HashMap<GroupId, GroupView>,
+    blocked: HashMap<IdentityKey, String>,
+    history: HashMap<ConvId, Vec<MessageView>>,
+}
+
+impl State {
+    pub fn new(me: IdentityKey) -> Self {
+        Self {
+            me,
+            ready: false,
+            removed: false,
+            name: String::new(),
+            devices: Vec::new(),
+            connection: Connection::Connecting,
+            joining: Joining::No,
+            contacts: HashMap::new(),
+            groups: HashMap::new(),
+            blocked: HashMap::new(),
+            history: HashMap::new(),
+        }
+    }
+
+    /// What the app has to look at again after `event`, if anything.
+    pub fn apply(&mut self, event: Event) -> Option<Change> {
+        match event {
+            Event::Ready(s) => self.ready(*s),
+            Event::Connection(c) => {
+                let c = match c {
+                    ConnState::Connecting { .. } => Connection::Connecting,
+                    ConnState::Connected { .. } => Connection::Connected,
+                    ConnState::Offline { reason, .. } => Connection::Offline { reason },
+                };
+                if c == self.connection {
+                    return None;
+                }
+                self.connection = c;
+            }
+            Event::Profile { display_name, .. } => self.name = display_name,
+            Event::OwnDevices(d) => self.devices = d,
+            Event::Linking(step) => {
+                self.joining = match step {
+                    LinkStep::Waiting => Joining::Waiting,
+                    LinkStep::Copying => Joining::Copying,
+                    _ => Joining::No,
+                }
+            }
+            Event::Removed => self.removed = true,
+            Event::Contact(c) => drop(self.contacts.insert(c.id, c)),
+            Event::ContactRemoved(id) => {
+                self.contacts.remove(&id);
+                self.history.remove(&ConvId::Direct(id));
+            }
+            Event::Blocked(b) => self.blocked = b.into_iter().collect(),
+            Event::Group(g) => drop(self.groups.insert(g.id, g)),
+            Event::GroupRemoved(g) => {
+                self.groups.remove(&g);
+                self.history.remove(&ConvId::Group(g));
+            }
+            Event::Message(m) | Event::MessageChanged(m) => return Some(self.message(m)),
+            Event::MessageStatus { conv, id, status } => {
+                let mut all = self.history.get_mut(&conv)?.iter_mut();
+                all.rfind(|m| m.id == id)?.status = status;
+                return Some(messages(&conv));
+            }
+            Event::MessageDeleted { conv, id } => {
+                self.history.get_mut(&conv)?.retain(|m| m.id != id);
+                return Some(messages(&conv));
+            }
+            Event::HistoryCleared(conv) => {
+                self.history.remove(&conv)?;
+                return Some(messages(&conv));
+            }
+            Event::Error(text) => return Some(Change::Error { text }),
+            _ => return None,
+        }
+        Some(Change::Home)
+    }
+
+    fn ready(&mut self, s: Snapshot) {
+        self.ready = true;
+        self.me = s.me;
+        self.removed = s.removed;
+        self.name = s.display_name;
+        self.devices = s.own_devices;
+        self.contacts = s.contacts.into_iter().map(|c| (c.id, c)).collect();
+        self.groups = s.groups.into_iter().map(|g| (g.id, g)).collect();
+        self.blocked = s.blocked.into_iter().collect();
+        self.history = s.history.into_iter().collect();
+    }
+
+    fn message(&mut self, m: MessageView) -> Change {
+        let conv = m.conv;
+        let all = self.history.entry(conv).or_default();
+        match all.iter_mut().rfind(|old| old.id == m.id) {
+            Some(old) => *old = m,
+            None => all.push(m),
+        }
+        messages(&conv)
+    }
+
+    pub fn home(&self) -> Home {
+        let linked = self.devices.iter().any(|d| d.this && !d.main);
+        let mut conversations: Vec<_> = self
+            .contacts
+            .values()
+            .map(|c| self.person(c))
+            .chain(self.groups.values().map(|g| self.group(g)))
+            .collect();
+        conversations.sort_by_cached_key(|c| {
+            let name = (c.title.to_lowercase(), c.id.clone());
+            (Reverse(c.pinned), Reverse(c.at), name)
+        });
+        Home {
+            account: match self.ready {
+                false => Account::Loading,
+                _ if self.removed => Account::Removed,
+                _ if linked => Account::Joined,
+                _ => Account::New,
+            },
+            connection: self.connection.clone(),
+            joining: self.joining,
+            conversations,
+        }
+    }
+
+    fn person(&self, c: &ContactView) -> Conversation {
+        let mut out = self.conversation(ConvId::Direct(c.id), self.name_of(&c.id));
+        (out.unread, out.muted, out.pinned) = (c.unread, c.muted, c.pinned);
+        (out.accepted, out.has_picture) = (c.accepted, c.picture.is_some());
+        out
+    }
+
+    fn group(&self, g: &GroupView) -> Conversation {
+        let mut out = self.conversation(ConvId::Group(g.id), g.name.clone());
+        (out.unread, out.muted, out.pinned) = (g.unread, g.muted, g.pinned);
+        (out.accepted, out.has_picture) = (g.accepted, g.picture.is_some());
+        out.channels = g.channels.clone();
+        out
+    }
+
+    fn conversation(&self, conv: ConvId, title: String) -> Conversation {
+        let last = self.history.get(&conv).and_then(|h| h.last());
+        let preview = last.map(|m| match conv {
+            ConvId::Group(_) if !m.outgoing => {
+                format!("{}: {}", self.name_of(&m.from), summary(m))
+            }
+            _ => summary(m),
+        });
+        Conversation {
+            id: conv_id(&conv),
+            title,
+            preview: preview.unwrap_or_default(),
+            at: last.map(|m| m.ts),
+            unread: 0,
+            muted: false,
+            pinned: false,
+            has_picture: false,
+            channels: Vec::new(),
+            accepted: true,
+        }
+    }
+
+    pub fn picture(&self, conv: &ConvId) -> Option<&[u8]> {
+        let picture = match conv {
+            ConvId::Direct(id) => &self.contacts.get(id)?.picture,
+            ConvId::Group(g) => &self.groups.get(g)?.picture,
+        };
+        picture.as_ref().map(|p| p.as_slice())
+    }
+
+    pub fn messages(&self, conv: &ConvId, channel: Option<&str>) -> Vec<Message> {
+        let Some(all) = self.history.get(conv) else {
+            return Vec::new();
+        };
+        let shown = |m: &&MessageView| channel.is_none() || m.channel.as_deref() == channel;
+        all.iter()
+            .filter(shown)
+            .map(|m| self.shown(m, all))
+            .collect()
+    }
+
+    fn shown(&self, m: &MessageView, all: &[MessageView]) -> Message {
+        let quote = |id| match all.iter().rfind(|q| q.id == id) {
+            Some(q) => Quote {
+                author: self.name_of(&q.from),
+                text: summary(q),
+            },
+            None => Quote {
+                author: String::new(),
+                text: "This message is no longer there".into(),
+            },
+        };
+        Message {
+            id: hex(&m.id),
+            author: self.name_of(&m.from),
+            mine: m.outgoing,
+            body: m.body.clone(),
+            at: m.ts,
+            status: match m.status {
+                MessageStatus::Pending => Status::Pending,
+                MessageStatus::Sent => Status::Sent,
+                MessageStatus::Received => Status::Received,
+                MessageStatus::Failed => Status::Failed,
+            },
+            edited: m.edited,
+            reply: m.reply.map(quote),
+            file: m.attachment.as_ref().map(|a| File {
+                name: a.name.clone(),
+                size: a.size,
+                duration_ms: a.duration_ms.filter(|_| a.is_voice()),
+            }),
+            reactions: m
+                .reactions
+                .iter()
+                .map(|(emoji, who)| Reaction {
+                    emoji: emoji.clone(),
+                    count: who.len() as u32,
+                })
+                .collect(),
+            call: m.call.map(|c| match c {
+                CallEnd::Missed => Call::Missed,
+                CallEnd::Declined => Call::Declined,
+                CallEnd::Ended { secs } => Call::Ended { secs },
+            }),
+        }
+    }
+
+    /// As on the desktop: the name we gave, else what they say in a group,
+    /// with a doubt since anyone can take any name, else the start of the ID.
+    fn name_of(&self, id: &IdentityKey) -> String {
+        if *id == self.me {
+            return match self.name.is_empty() {
+                true => "Me".into(),
+                false => self.name.clone(),
+            };
+        }
+        if let Some(name) = self.contacts.get(id).map(|c| &c.name) {
+            return name.clone();
+        }
+        if let Some(name) = self.blocked.get(id) {
+            return name.clone();
+        }
+        let mut people = self.groups.values().flat_map(|g| &g.people);
+        match people.find(|(p, who)| p == id && !who.name.is_empty()) {
+            Some((_, who)) => format!("{} (?)", who.name),
+            None => identity_to_string(id).chars().take(8).collect(),
+        }
+    }
+}
+
+fn messages(conv: &ConvId) -> Change {
+    let conversation = conv_id(conv);
+    Change::Messages { conversation }
+}
+
+/// A message on one line.
+fn summary(m: &MessageView) -> String {
+    let text = match (&m.call, &m.attachment) {
+        (Some(CallEnd::Missed), _) => "Missed call",
+        (Some(CallEnd::Declined), _) => "Declined call",
+        (Some(CallEnd::Ended { .. }), _) => "Call",
+        (None, Some(a)) if m.body.is_empty() && a.is_voice() => "Voice message",
+        (None, Some(a)) if m.body.is_empty() => &a.name,
+        _ => &m.body,
+    };
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    words.chars().take(PREVIEW).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_client::{AttachmentView, Person};
+    use std::sync::Arc;
+
+    fn key(n: u8) -> IdentityKey {
+        std::array::from_fn(|i| n.wrapping_add(i as u8))
+    }
+
+    fn contact(id: IdentityKey, name: &str) -> ContactView {
+        ContactView {
+            id,
+            name: name.into(),
+            announced_name: None,
+            picture: Some(Arc::new(vec![7])),
+            accepted: true,
+            unread: 0,
+            muted: false,
+            pinned: false,
+            lifetime: None,
+        }
+    }
+
+    fn group(by: IdentityKey, people: Vec<(IdentityKey, Person)>) -> GroupView {
+        GroupView {
+            id: [9; 16],
+            name: "Hiking".into(),
+            picture: None,
+            admins: vec![by],
+            by,
+            link: None,
+            people,
+            accepted: true,
+            members: vec![by],
+            channels: vec!["general".into()],
+            unread: 3,
+            muted: false,
+            pinned: false,
+            lifetime: None,
+            voice: Vec::new(),
+        }
+    }
+
+    fn message(conv: ConvId, id: u8, from: IdentityKey, body: &str) -> MessageView {
+        MessageView {
+            id: [id; 16],
+            conv,
+            channel: None,
+            from,
+            body: body.into(),
+            ts: id.into(),
+            outgoing: false,
+            status: MessageStatus::Received,
+            attachment: None,
+            reply: None,
+            edited: false,
+            reactions: Vec::new(),
+            expires: None,
+            call: None,
+        }
+    }
+
+    fn bodies(s: &State, conv: &ConvId, channel: Option<&str>) -> Vec<String> {
+        let all = s.messages(conv, channel);
+        all.into_iter().map(|m| m.body).collect()
+    }
+
+    fn titles(s: &State) -> Vec<String> {
+        let all = s.home().conversations;
+        all.into_iter().map(|c| c.title).collect()
+    }
+
+    fn with_bob() -> (State, ConvId) {
+        let mut s = State::new(key(1));
+        assert_eq!(
+            s.apply(Event::Contact(contact(key(2), "Bob"))),
+            Some(Change::Home)
+        );
+        (s, ConvId::Direct(key(2)))
+    }
+
+    #[test]
+    fn the_account_follows_the_devices() {
+        let mut s = State::new(key(1));
+        assert_eq!(s.home().account, Account::Loading);
+        s.ready = true;
+        assert_eq!(s.home().account, Account::New);
+        let device = |main, this| DeviceView {
+            key: key(3),
+            name: String::new(),
+            main,
+            this,
+        };
+        for (devices, account) in [
+            (vec![device(true, true)], Account::New),
+            (vec![device(true, true), device(false, false)], Account::New),
+            (
+                vec![device(true, false), device(false, true)],
+                Account::Joined,
+            ),
+        ] {
+            assert_eq!(s.apply(Event::OwnDevices(devices)), Some(Change::Home));
+            assert_eq!(s.home().account, account);
+        }
+        s.apply(Event::Removed);
+        assert_eq!(s.home().account, Account::Removed);
+    }
+
+    #[test]
+    fn only_a_new_connection_state_is_a_change() {
+        let mut s = State::new(key(1));
+        let connected = |rtt_ms| Event::Connection(ConnState::Connected { rtt_ms, tcp: false });
+        assert_eq!(s.apply(connected(10)), Some(Change::Home));
+        assert_eq!(s.apply(connected(20)), None);
+        assert_eq!(s.home().connection, Connection::Connected);
+        let offline = ConnState::Offline {
+            retry_in_ms: None,
+            reason: "in use".into(),
+        };
+        assert_eq!(s.apply(Event::Connection(offline)), Some(Change::Home));
+        let reason = "in use".into();
+        assert_eq!(s.home().connection, Connection::Offline { reason });
+        s.apply(Event::Connection(ConnState::Connecting { attempt: 2 }));
+        assert_eq!(s.home().connection, Connection::Connecting);
+    }
+
+    #[test]
+    fn joining_shows_its_steps() {
+        let mut s = State::new(key(1));
+        for (step, joining) in [
+            (LinkStep::Waiting, Joining::Waiting),
+            (LinkStep::Copying, Joining::Copying),
+            (LinkStep::Idle, Joining::No),
+        ] {
+            assert_eq!(s.apply(Event::Linking(step)), Some(Change::Home));
+            assert_eq!(s.home().joining, joining);
+        }
+        let text = "wrong code".to_string();
+        let error = Change::Error { text: text.clone() };
+        assert_eq!(s.apply(Event::Error(text)), Some(error));
+    }
+
+    #[test]
+    fn messages_come_change_and_go() {
+        let (mut s, bob) = with_bob();
+        let changed = Some(messages(&bob));
+        for (id, body) in [(1, "one"), (2, "two")] {
+            let m = message(bob, id, key(2), body);
+            assert_eq!(s.apply(Event::Message(m)), changed);
+        }
+        let mut m = message(bob, 1, key(2), "uno");
+        m.edited = true;
+        assert_eq!(s.apply(Event::MessageChanged(m)), changed);
+        assert_eq!(bodies(&s, &bob, None), ["uno", "two"]);
+
+        let (conv, id) = (bob, [1; 16]);
+        let status = MessageStatus::Failed;
+        assert_eq!(s.apply(Event::MessageStatus { conv, id, status }), changed);
+        let statuses: Vec<_> = s.messages(&bob, None).iter().map(|m| m.status).collect();
+        assert_eq!(statuses, [Status::Failed, Status::Received]);
+
+        assert_eq!(s.apply(Event::MessageDeleted { conv, id }), changed);
+        assert_eq!(bodies(&s, &bob, None), ["two"]);
+        assert_eq!(s.apply(Event::HistoryCleared(bob)), changed);
+        assert!(bodies(&s, &bob, None).is_empty());
+        assert_eq!(s.apply(Event::HistoryCleared(bob)), None);
+    }
+
+    #[test]
+    fn a_conversation_that_ends_takes_its_messages() {
+        let (mut s, bob) = with_bob();
+        let hiking = ConvId::Group([9; 16]);
+        s.apply(Event::Group(group(key(2), Vec::new())));
+        for conv in [bob, hiking] {
+            s.apply(Event::Message(message(conv, 1, key(2), "hi")));
+        }
+        s.apply(Event::ContactRemoved(key(2)));
+        assert_eq!(titles(&s), ["Hiking"]);
+        assert!(bodies(&s, &bob, None).is_empty());
+        assert_eq!(bodies(&s, &hiking, None), ["hi"]);
+        s.apply(Event::GroupRemoved([9; 16]));
+        assert!(titles(&s).is_empty());
+        assert!(bodies(&s, &hiking, None).is_empty());
+    }
+
+    #[test]
+    fn the_list_puts_pinned_then_recent_first() {
+        let (mut s, bob) = with_bob();
+        s.apply(Event::Group(group(key(2), Vec::new())));
+        for (n, name) in [(3, "zoe"), (4, "Ann")] {
+            s.apply(Event::Contact(contact(key(n), name)));
+        }
+        let pinned = ContactView {
+            pinned: true,
+            muted: true,
+            unread: 2,
+            accepted: false,
+            ..contact(key(5), "Pin")
+        };
+        s.apply(Event::Contact(pinned));
+        s.apply(Event::Message(message(bob, 1, key(2), "hi")));
+        let hiking = message(ConvId::Group([9; 16]), 2, key(2), "a\n  b");
+        s.apply(Event::Message(hiking));
+        assert_eq!(titles(&s), ["Pin", "Hiking", "Bob", "Ann", "zoe"]);
+
+        let all = s.home().conversations;
+        let first = &all[0];
+        assert!(first.pinned && first.muted && !first.accepted && first.has_picture);
+        assert_eq!((first.unread, first.at), (2, None));
+        assert_eq!((all[1].unread, all[1].at), (3, Some(2)));
+        assert!(!all[1].has_picture && all[1].accepted);
+        assert_eq!(all[1].channels, ["general"]);
+        // who wrote it, in a group only
+        assert_eq!(all[1].preview, "Bob: a b");
+        assert_eq!(all[2].preview, "hi");
+        let mut mine = message(ConvId::Group([9; 16]), 3, key(1), "me too");
+        mine.outgoing = true;
+        s.apply(Event::Message(mine));
+        assert_eq!(s.home().conversations[1].preview, "me too");
+        assert_eq!(s.picture(&bob), Some(&[7][..]));
+        assert_eq!(s.picture(&ConvId::Group([9; 16])), None);
+    }
+
+    #[test]
+    fn a_channel_shows_its_own_messages() {
+        let mut s = State::new(key(1));
+        let conv = ConvId::Group([9; 16]);
+        for (id, channel) in [(1, "general"), (2, "maps")] {
+            let mut m = message(conv, id, key(2), channel);
+            m.channel = Some(channel.into());
+            s.apply(Event::Message(m));
+        }
+        assert_eq!(bodies(&s, &conv, None), ["general", "maps"]);
+        assert_eq!(bodies(&s, &conv, Some("maps")), ["maps"]);
+    }
+
+    #[test]
+    fn people_go_by_the_name_we_gave_them() {
+        let mut s = State::new(key(1));
+        assert_eq!(s.name_of(&key(1)), "Me");
+        let display_name = "Alice".to_string();
+        s.apply(Event::Profile {
+            display_name,
+            picture: None,
+        });
+        assert_eq!(s.name_of(&key(1)), "Alice");
+
+        let id = identity_to_string(&key(2));
+        assert_eq!(s.name_of(&key(2)), id[..8]);
+        let says = |n, name: &str| {
+            let name = name.into();
+            let picture = None;
+            (key(n), Person { name, picture })
+        };
+        s.apply(Event::Group(group(
+            key(2),
+            vec![says(3, "Eve"), says(2, "Bobby"), says(4, "")],
+        )));
+        assert_eq!(s.name_of(&key(2)), "Bobby (?)");
+        assert_eq!(s.name_of(&key(4)), identity_to_string(&key(4))[..8]);
+        s.apply(Event::Blocked(vec![(key(2), "Spam".into())]));
+        assert_eq!(s.name_of(&key(2)), "Spam");
+        s.apply(Event::Contact(contact(key(2), "Bob")));
+        assert_eq!(s.name_of(&key(2)), "Bob");
+    }
+
+    #[test]
+    fn a_message_shows_what_it_holds() {
+        let (mut s, bob) = with_bob();
+        s.apply(Event::Message(message(bob, 1, key(2), "one")));
+        let voice = AttachmentView {
+            name: "note.ogg".into(),
+            mime: "audio/ogg".into(),
+            size: 5,
+            dims: None,
+            duration_ms: Some(900),
+        };
+        let mut m = message(bob, 2, key(1), "");
+        m.attachment = Some(voice.clone());
+        m.reply = Some([1; 16]);
+        m.reactions = vec![("👍".into(), vec![key(1), key(2)])];
+        assert_eq!(summary(&m), "Voice message");
+        s.apply(Event::Message(m.clone()));
+        let shown = s.messages(&bob, None).pop().unwrap();
+        let (author, text) = ("Bob".into(), "one".into());
+        assert_eq!(shown.reply, Some(Quote { author, text }));
+        assert_eq!(shown.file.unwrap().duration_ms, Some(900));
+        assert_eq!((shown.reactions[0].count, shown.call), (2, None));
+        s.apply(Event::MessageDeleted {
+            conv: bob,
+            id: [1; 16],
+        });
+        let quote = s.messages(&bob, None).pop().unwrap().reply.unwrap();
+        assert!(quote.author.is_empty() && !quote.text.is_empty());
+
+        m.body = "listen".into();
+        assert_eq!(summary(&m), "listen");
+        m.body.clear();
+        let mime = "text/plain".into();
+        m.attachment = Some(AttachmentView { mime, ..voice });
+        assert_eq!(summary(&m), "note.ogg");
+        for (call, text) in [
+            (CallEnd::Missed, "Missed call"),
+            (CallEnd::Declined, "Declined call"),
+            (CallEnd::Ended { secs: 3 }, "Call"),
+        ] {
+            m.call = Some(call);
+            assert_eq!(summary(&m), text);
+        }
+        assert_eq!(
+            summary(&message(bob, 3, key(2), &"é".repeat(200)))
+                .chars()
+                .count(),
+            PREVIEW
+        );
+    }
+}

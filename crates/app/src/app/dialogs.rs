@@ -13,6 +13,7 @@ mod people;
 mod profile;
 mod setup;
 
+pub(super) use devices::ShownLink;
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
 use people::AddContactDialog;

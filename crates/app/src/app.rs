@@ -49,7 +49,7 @@ mod voice_notes;
 use alerts::About;
 use calls::SPEAKING;
 use conversation::COLUMN_W;
-use dialogs::{Modal, RELAY_EXAMPLE, RELAY_HELP, fmt_lifetime};
+use dialogs::{Modal, RELAY_EXAMPLE, RELAY_HELP, ShownLink, fmt_lifetime};
 use faces::Faces;
 use files::{FileSlot, PREVIEW_H};
 use messages::{Composing, Pasted};
@@ -135,6 +135,8 @@ pub struct HearthApp {
     /// The main one first.
     own_devices: Vec<DeviceView>,
     linking: LinkStep,
+    /// The code on screen for a new device, as a phone scans it.
+    device_link: Option<ShownLink>,
     /// Our main device removed this one.
     removed: bool,
     voice: VoiceSettings,
@@ -318,6 +320,7 @@ impl HearthApp {
             passphrase: false,
             own_devices: Vec::new(),
             linking: LinkStep::Idle,
+            device_link: None,
             removed: false,
             voice: VoiceSettings::default(),
             push_to_talk: PushToTalk::default(),
