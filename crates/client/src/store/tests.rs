@@ -681,9 +681,11 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
     let profile = std::fs::read(dir.join("state.hearth")).unwrap();
-    let e = s.restore(&profile, "pass").err().unwrap();
+    let e = s.restore(&profile, "pass", &[]).err().unwrap();
     assert!(e.to_string().contains("not a backup"), "{e}");
-    let mut st = s.restore(&backup, "pass").unwrap();
+    let e = s.restore(&backup, "pass", &[st.me]).err().unwrap();
+    assert!(e.is::<AlreadyHere>());
+    let mut st = s.restore(&backup, "pass", &[[9; 32]]).unwrap();
     assert_eq!([A, B].map(|c| st.history[&c].len()), [1, 1]);
     let gone = st.in_voice.is_empty() && st.entered.is_none();
     assert!(gone, "that was true at the time");

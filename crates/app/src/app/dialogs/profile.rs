@@ -72,10 +72,10 @@ impl HearthApp {
             return false;
         }
         let new = Passphrase(new);
-        self.client.send(match d.backup {
-            true => Command::Backup(new),
-            false => Command::SetPassphrase(Some(new)),
-        });
+        match d.backup {
+            true => cx.emit(Asked::BackUp(new)),
+            false => self.client.send(Command::SetPassphrase(Some(new))),
+        }
         true
     }
 
@@ -96,7 +96,14 @@ impl HearthApp {
                     this.close_modal(window, cx);
                 }))
         });
-        let help = if d.backup {
+        let several = self.client.together().several();
+        let help = if d.backup && several {
+            t!(
+                "A file with your identities, contacts and messages on all your relays, to restore \
+             if you lose this device or to move to another. Choose a long passphrase: whoever has \
+             the file and guesses it becomes you. Nobody can recover a forgotten one."
+            )
+        } else if d.backup {
             t!(
                 "A file with your identity, contacts and messages, to restore if you lose this device \
              or to move to another. Choose a long passphrase: whoever has the file and guesses it \
@@ -112,6 +119,7 @@ impl HearthApp {
         let [new, again] = d.new.each_ref().map(|f| Input::new(f).mask_toggle());
         dialog
             .title(match (d.backup, self.passphrase) {
+                (true, _) if several => t!("Back up all your relays"),
                 (true, _) => t!("Back up this profile"),
                 (false, true) => t!("Change passphrase"),
                 (false, false) => t!("Set a passphrase"),

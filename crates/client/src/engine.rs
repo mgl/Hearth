@@ -404,8 +404,8 @@ impl Engine {
                 biased;
                 c = cmds.recv() => match c {
                     Some(Command::Shutdown) | None => break false,
-                    Some(Command::Restore { backup, passphrase }) => {
-                        if self.restore(&backup, &passphrase.0) {
+                    Some(Command::Restore { backup, passphrase, here }) => {
+                        if self.restore(&backup, &passphrase.0, &here) {
                             break true;
                         }
                     }

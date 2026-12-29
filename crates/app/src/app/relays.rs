@@ -14,6 +14,7 @@ use gpui_component::dialog::{Dialog, DialogFooter};
 use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
 use std::cell::Cell;
 
+mod backups;
 mod lock;
 
 /// Width of the rail.
@@ -150,6 +151,8 @@ pub(crate) struct Relays {
     /// Links to follow once all the profiles are open.
     links: Vec<Link>,
     modal: Option<Modal>,
+    backing_up: Option<backups::BackingUp>,
+    restoring: Option<backups::Restoring>,
     /// The last menu shown.
     menu: Option<gpui::WeakEntity<PopupMenu>>,
     /// The one that looks for updates, for all.
@@ -219,6 +222,8 @@ impl Relays {
             failed: None,
             links: Vec::new(),
             modal: None,
+            backing_up: None,
+            restoring: None,
             menu: None,
             #[cfg(not(target_arch = "wasm32"))]
             leader: gpui::WeakEntity::new_invalid(),
@@ -299,6 +304,7 @@ impl Relays {
                     s.boot.update(cx, |b, cx| b.retry(window, cx));
                 }
                 self.follow_links(window, cx);
+                self.after_restored(app, window, cx);
                 if self.locked(cx) {
                     app.update(cx, |app, cx| app.lock(window, cx));
                 } else {
@@ -308,13 +314,13 @@ impl Relays {
             Asked::Lock => self.lock_now(window, cx),
             Asked::LockChanged => self.count_idle(window, cx),
             Asked::Unlocked => self.unlocked(window, cx),
-            #[cfg(not(target_arch = "wasm32"))]
-            Asked::Restored => {
-                // its `Boot` opens it again
-                if self.spaces.len() == 1 {
-                    self.opener.together.start_over();
-                }
+            Asked::BackUp(passphrase) => self.back_up(passphrase, window, cx),
+            Asked::BackedUp(data) => self.backed_up(app, data, window, cx),
+            Asked::Restore(file, passphrase) => {
+                self.restore(app, file.clone(), passphrase.clone(), window, cx)
             }
+            Asked::Restored => self.restored(app, window, cx),
+            Asked::NotRestored { here } => self.not_restored(*here, window, cx),
             Asked::Follow(link) => self.follow(link.clone(), window, cx),
             Asked::Show => {
                 let of = |s: &Space| s.app(cx).is_some_and(|a| a == app);
@@ -478,7 +484,7 @@ impl Relays {
 
     // ---- Changes ----
 
-    fn save_order(&self, cx: &mut Context<Self>) {
+    fn save_order(&self, cx: &mut Context<Self>) -> Task<()> {
         let names: Vec<_> = self.spaces.iter().map(|s| s.profile.clone()).collect();
         let profiles = self.profiles.clone();
         cx.spawn(async move |_, _| {
@@ -486,7 +492,6 @@ impl Relays {
                 tracing::warn!("could not save the order of the relays: {e:#}");
             }
         })
-        .detach();
     }
 
     fn move_by(&mut self, profile: &str, by: isize, cx: &mut Context<Self>) {
@@ -499,19 +504,21 @@ impl Relays {
         };
         self.spaces.swap(from, to);
         self.current = moved(self.current, from, to);
-        self.save_order(cx);
+        self.save_order(cx).detach();
         cx.notify();
+    }
+
+    fn full(window: &mut Window, cx: &mut Context<Self>) {
+        let full = t!(
+            "Hearth stays on %{max} relays at most. Remove one first.",
+            max = MAX_RELAYS
+        );
+        window.push_notification(Notification::warning(full), cx);
     }
 
     fn open_add(&mut self, link: Option<Link>, window: &mut Window, cx: &mut Context<Self>) {
         if self.spaces.len() >= MAX_RELAYS {
-            let max = MAX_RELAYS;
-            let full = t!(
-                "Hearth stays on %{max} relays at most. Remove one first.",
-                max = max
-            );
-            window.push_notification(Notification::warning(full), cx);
-            return;
+            return Self::full(window, cx);
         }
         let app = self.spaces.get(self.current).and_then(|s| s.app(cx));
         let mine = app.map(|a| a.read(cx).display_name.clone());
@@ -565,7 +572,7 @@ impl Relays {
         first.push(Command::SetRelay(relay.to_string()));
         first.extend(link.map(Link::open));
         self.open(Profiles::fresh(), first, window, cx);
-        self.save_order(cx);
+        self.save_order(cx).detach();
         self.show(self.spaces.len() - 1, false, window, cx);
         true
     }
@@ -593,7 +600,7 @@ impl Relays {
         if self.current > i {
             self.current -= 1;
         }
-        self.save_order(cx);
+        self.save_order(cx).detach();
         let client = gone.app(cx).map(|a| a.read(cx).client.clone());
         let title = gone.seen.title();
         drop(gone);

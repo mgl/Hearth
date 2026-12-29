@@ -44,7 +44,8 @@ known; to report anything else, see
 - A backup is as strong as its passphrase (Argon2id): it holds the identity
   key, and the messages. It has none of the keys that encrypt what the profile
   sends, so that a copy never uses a key twice: once restored, it starts new
-  sessions with everyone.
+  sessions with everyone. Without the passphrase, the file of several relays
+  shows how many there are, and how large each profile is, not which ones.
 
 ## The people you talk to
 

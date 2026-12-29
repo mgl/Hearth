@@ -29,8 +29,8 @@ run two relays cannot tell from it that you are the same person. This also means
 
 - someone you know on two relays is two contacts, with two conversations and
   two safety numbers;
-- each relay has its own [backup](../devices/#back-up-and-move-your-profile),
-  and its own [linked devices](../devices/): make a backup on each one;
+- each relay has its own [linked devices](../devices/). One
+  [backup](../devices/#back-up-and-move-your-profile) holds all your relays;
 - your name and picture are copied when you add a relay, then change on each
   one separately. Your contacts see them, the relays do not;
 - both relays see your IP address, and could compare it

@@ -33,14 +33,15 @@ impl HearthApp {
             )
             .into_any_element()
         });
-        let mut rows =
-            vec![
+        let mut rows = vec![
             row(
                 t!("Passphrase"),
                 match self.passphrase {
                     true => t!("Hearth asks for it at each start."),
-                    false => t!("Without one, anyone who can read this device's files can open your \
-                              profile."),
+                    false => t!(
+                        "Without one, anyone who can read this device's files can open your \
+                              profile."
+                    ),
                 },
                 passphrase,
                 p,
@@ -48,7 +49,16 @@ impl HearthApp {
             .into_any_element(),
             row(
                 t!("Backup"),
-                t!("A file with your identity, contacts and messages, in case you lose this device."),
+                match self.client.together().several() {
+                    true => t!(
+                        "A file with your identities, contacts and messages on all your relays, \
+                         in case you lose this device."
+                    ),
+                    false => t!(
+                        "A file with your identity, contacts and messages, in case you lose this \
+                         device."
+                    ),
+                },
                 backup,
                 p,
             )

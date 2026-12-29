@@ -341,10 +341,8 @@ impl HearthApp {
                 });
             }
             Modal::Restore { backup, passphrase } => {
-                self.client.send(Command::Restore {
-                    backup: backup.clone(),
-                    passphrase: Passphrase(passphrase.read(cx).value().to_string()),
-                });
+                let passphrase = Passphrase(passphrase.read(cx).value().to_string());
+                cx.emit(Asked::Restore(backup.clone(), passphrase));
                 return false; // until it opened
             }
             Modal::Join(fields) => {

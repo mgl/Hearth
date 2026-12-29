@@ -56,6 +56,8 @@ pub struct Boot {
     opener: Opener,
     /// What a new profile starts with.
     first: Vec<Command>,
+    /// That of the backup it is about to take.
+    restored: Option<String>,
     shown: bool,
     stage: Stage,
 }
@@ -77,6 +79,7 @@ impl Boot {
             profile,
             opener,
             first,
+            restored: None,
             shown: false,
             stage: Stage::Opening,
         };
@@ -126,6 +129,7 @@ impl Boot {
     fn open(&mut self, typed: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let was_typed = typed.is_some();
         let passphrase = typed
+            .or_else(|| self.restored.take())
             .or_else(|| self.opener.together.passphrase())
             .or_else(|| self.opener.passphrase.clone());
         let started = (self.opener.start)(&self.profile, passphrase.clone(), cx);
@@ -136,6 +140,11 @@ impl Boot {
             })
         })
         .detach();
+    }
+
+    /// A backup sealed with this takes the place of the profile.
+    pub fn restores(&mut self, passphrase: String) {
+        self.restored = Some(passphrase);
     }
 
     /// Another profile opened: its passphrase may open this one.

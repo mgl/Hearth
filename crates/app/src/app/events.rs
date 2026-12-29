@@ -89,8 +89,7 @@ impl HearthApp {
                 );
             }
             Event::Backup(data) => {
-                let mime = "application/octet-stream";
-                self.write_file("hearth-backup.hearth", mime, Arc::new(data), window, cx);
+                cx.emit(Asked::BackedUp(data));
             }
             Event::OwnDevices(d) => self.own_devices = d,
             Event::Linking(step) => self.linking_changed(step),
@@ -105,11 +104,9 @@ impl HearthApp {
             }
             Event::Restored => {
                 self.close_modal(window, cx);
-                #[cfg(not(target_arch = "wasm32"))]
                 cx.emit(Asked::Restored);
-                #[cfg(target_arch = "wasm32")]
-                crate::web::reload();
             }
+            Event::NotRestored { here } => cx.emit(Asked::NotRestored { here }),
 
             Event::Contact(c) => self.on_contact(c, window, cx),
             Event::ContactRemoved(id) => {

@@ -164,10 +164,14 @@ pub enum Command {
     Backup(Passphrase),
     /// Take the profile of a backup in place of this one, which must have no
     /// contact nor group yet. [`Event::Restored`] is then the last event: the
-    /// client has stopped, and its profile opens with this passphrase.
+    /// client has stopped, and its profile opens with this passphrase. Else
+    /// [`Event::NotRestored`] says why, and the client goes on.
     Restore {
+        /// One of [`crate::split_backup`].
         backup: Vec<u8>,
         passphrase: Passphrase,
+        /// The identities of the other profiles, not to have one twice.
+        here: Vec<IdentityKey>,
     },
     /// Show a code that adds a device to this identity, for ten minutes.
     /// Main device only. How it goes: [`Event::Linking`].
@@ -1269,6 +1273,11 @@ pub enum Event {
     /// The profile of a backup, or that of our main device, has taken the
     /// place of this one.
     Restored,
+    /// It has not, after an [`Event::Error`]: as its identity is `here`, or
+    /// for a reason that another try may not have.
+    NotRestored {
+        here: bool,
+    },
     /// All of them, after a change.
     OwnDevices(Vec<DeviceView>),
     Linking(LinkStep),

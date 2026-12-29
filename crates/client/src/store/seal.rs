@@ -1,7 +1,7 @@
 //! The encryption of a profile.
 
 use super::history::{self, Changes, Pages};
-use super::state::State;
+use super::{IdentityKey, state::State};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::prims::{Aead, random};
 use zeroize::Zeroizing;
@@ -26,6 +26,12 @@ impl Locked {
             .find(|l| error == l.to_string())
     }
 }
+
+/// The identity of a backup is that of another profile of the app: twice, one
+/// would put the other offline.
+#[derive(Debug, thiserror::Error)]
+#[error("this identity is already here")]
+pub struct AlreadyHere;
 
 /// Encryption parameters of a profile.
 pub struct Sealer {
@@ -117,10 +123,16 @@ impl Sealer {
         Ok((Self { key, kdf, salt }, pages, st))
     }
 
-    /// What [`State::backup`] made.
-    pub(super) fn open_backup(backup: &[u8], passphrase: &str) -> Result<(Self, State)> {
+    /// What [`State::backup`] made, unless it is that of an identity among
+    /// `here` ([`AlreadyHere`]).
+    pub(super) fn open_backup(
+        backup: &[u8],
+        passphrase: &str,
+        here: &[IdentityKey],
+    ) -> Result<(Self, State)> {
         let (sealer, pages, st) = Self::open(backup, Some(passphrase), |_| None)?;
         anyhow::ensure!(pages.is_empty(), "this is a profile, not a backup");
+        anyhow::ensure!(!here.contains(&st.me), AlreadyHere);
         Ok((sealer, st))
     }
 

@@ -8,6 +8,7 @@ mod adapt;
 mod admins;
 pub mod api;
 mod audio;
+mod backups;
 mod calls;
 mod clean;
 mod congestion;
@@ -49,6 +50,7 @@ pub mod fuzz {
 }
 
 pub use api::*;
+pub use backups::{join_backups, split_backup};
 pub use group::Person;
 pub use hearth_crypto::safety::safety_number;
 pub use hearth_crypto::sender_key::GroupId;

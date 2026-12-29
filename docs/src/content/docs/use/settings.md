@@ -19,8 +19,8 @@ description: Every part of the settings, and every keyboard shortcut.
 | **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |
 
 What you change applies at once, to the call in progress too. With
-[several relays](../relays/), the first two parts, who sees when you are online and
-the backup are for the one on screen, and the rest is for all of them.
+[several relays](../relays/), the first two parts and who sees when you are
+online are for the one on screen, and the rest is for all of them.
 
 **Microphone** and **Speakers** are the devices for calls, or the system's
 default. Hearth switches back on its own when a device you chose is unplugged

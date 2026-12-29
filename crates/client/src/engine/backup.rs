@@ -5,14 +5,20 @@ use super::*;
 impl Engine {
     /// Whether the profile of `backup` took the place of this one, which
     /// then has to stop.
-    pub(super) fn restore(&mut self, backup: &[u8], passphrase: &str) -> bool {
+    pub(super) fn restore(
+        &mut self,
+        backup: &[u8],
+        passphrase: &str,
+        here: &[IdentityKey],
+    ) -> bool {
         if !self.st.is_new() {
             self.error(text!(
                 "Only a new profile can take a backup: this one has contacts."
             ));
+            self.emit(Event::NotRestored { here: false });
             return false;
         }
-        match self.storage.restore(backup, passphrase) {
+        match self.storage.restore(backup, passphrase, here) {
             Ok(mut st) => {
                 // that of the network we are on
                 st.proxy = std::mem::take(&mut self.st.proxy);
@@ -21,10 +27,16 @@ impl Engine {
                 true
             }
             Err(e) => {
-                self.error(text!(
-                    "Could not open the backup: %{error}.",
-                    error = format!("{e:#}")
-                ));
+                let here = e.is::<crate::store::AlreadyHere>();
+                self.error(if here {
+                    text!("An identity of this backup is already in Hearth: it stays as it is.")
+                } else {
+                    text!(
+                        "Could not open the backup: %{error}.",
+                        error = format!("{e:#}")
+                    )
+                });
+                self.emit(Event::NotRestored { here });
                 false
             }
         }
@@ -215,11 +227,17 @@ mod tests {
         *b.e.st.tokens.lock() = postcard::from_bytes(&some).unwrap();
         assert!(b.e.st.backup("").is_err());
         let backup = b.e.st.backup("open").unwrap();
-        assert!(!b.e.restore(&backup, "open"), "in use");
+        assert!(!b.e.restore(&backup, "open", &[]), "in use");
         let mut new = Bench::new("backup-new");
-        assert!(!new.e.restore(&backup, "wrong"));
+        assert!(!new.e.restore(&backup, "wrong", &[]));
+        assert!(!new.e.restore(&backup, "open", &[b.e.me()]), "twice");
+        let told: Vec<_> = std::iter::from_fn(|| new.events.try_recv().ok()).collect();
+        let refused = [false, true].map(|here| format!("{:?}", Event::NotRestored { here }));
+        let told = told.iter().map(|e| format!("{e:?}"));
+        let told: Vec<_> = told.filter(|e| e.starts_with("NotRestored")).collect();
+        assert_eq!(told, refused);
         assert!(!new.e.st.restored);
-        assert!(new.e.restore(&backup, "open"));
+        assert!(new.e.restore(&backup, "open", &[]));
         assert!(new.e.st.restored && new.e.st.own_keys.is_empty());
         assert_eq!(new.e.st.groups.len(), 2);
         let tokens = postcard::to_allocvec(&*new.e.st.tokens.lock()).unwrap();

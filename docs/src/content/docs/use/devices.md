@@ -37,6 +37,9 @@ are not in it. Take a long passphrase: whoever has the file and guesses it
 becomes you. Keep a recent backup: messages since the last one are lost with
 the device.
 
+With [several relays](../relays/), one file holds your identity on each of them.
+An identity that is already in Hearth where you restore it stays as it is there.
+
 On another device, start Hearth and choose **Restore a backup** on the
 welcome screen, before you add anyone. The profile then opens with the
 passphrase of the backup, which you can change or remove in the settings.

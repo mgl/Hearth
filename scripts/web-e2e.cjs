@@ -7,9 +7,9 @@
 // changed mid-call (microphone reopened on the chosen device, output moved,
 // the chosen microphone unplugged and plugged back, all kept across a
 // reload), then push-to-talk, a picture and a group with an invite link.
-// Last, a passphrase set in the settings, asked for after a reload, a backup
-// restored in another profile, a narrow window, a second relay, then other
-// languages.
+// Last, a passphrase set in the settings, asked for after a reload, a second
+// relay, a backup of both restored in another profile, a narrow window, then
+// other languages.
 // Screenshots go to OUT.
 const { chromium } = require('playwright');
 
@@ -438,11 +438,26 @@ const { chromium } = require('playwright');
   await press('Enter');
   await waitLog(/ui: ready/, 'the right passphrase to open the profile', at, 60000);
 
-  // Backup: save one, then open it in a new profile, which takes over the
-  // contact and the messages.
+  // A second relay beside the first, with an identity of its own.
+  at = mark();
+  await click(32, 86); // "Add a relay", under the first
+  await waitLog(/ui: dialog open/, 'the add-relay dialog', at);
+  await press('Control+a');
+  await type(relay2, 5);
+  at = mark();
+  await press('Enter');
+  await waitLog(/ui: relay 2/, 'the second relay to show', at);
+  await waitLog(/ui: online/, 'the second relay to connect', at);
+  await shot(page, `${out}/web-relays.png`);
+  at = mark();
+  await press('Control+1');
+  await waitLog(/ui: relay 1/, 'the first relay to show again', at);
+
+  // Backup: save one of both relays, then open it in a new profile, which
+  // takes over the contact and the messages, and the second relay.
   await settings('Privacy');
   at = mark();
-  await click(1024, 182); // "Back up…"
+  await click(1024, 191); // "Back up…"
   await waitLog(/ui: dialog open/, 'the backup dialog', at);
   await type('battery staple');
   await press('Tab');
@@ -469,6 +484,15 @@ const { chromium } = require('playwright');
   at = mark();
   await press('Enter');
   await waitLog(/ui: ready/, 'the restored profile to open', at, 60000);
+  const first = pageLog.findIndex((l, i) => i >= at && /ui: ready/.test(l));
+  await waitLog(/ui: ready/, 'the other restored profile to open', first + 1, 60000);
+  at = mark();
+  await press('Control+2');
+  await waitLog(/ui: relay 2/, 'the second relay, restored too', at);
+  await shot(page, `${out}/web-restored-relays.png`);
+  at = mark();
+  await press('Control+1');
+  await waitLog(/ui: relay 1/, 'the first restored relay', at);
   at = mark();
   await click(164, 148); // first direct conversation
   await waitLog(/ui: conversation open/, 'the restored conversation', at);
@@ -496,23 +520,6 @@ const { chromium } = require('playwright');
   await shot(page, `${out}/web-narrow-settings.png`);
   await press('Escape'); // back to the parts
   await leaveSettings();
-
-  // A second relay beside the first, with an identity of its own.
-  await page.setViewportSize({ width: 1200, height: 760 });
-  await page.waitForTimeout(500);
-  at = mark();
-  await click(32, 86); // "Add a relay", under the first
-  await waitLog(/ui: dialog open/, 'the add-relay dialog', at);
-  await press('Control+a');
-  await type(relay2, 5);
-  at = mark();
-  await press('Enter');
-  await waitLog(/ui: relay 2/, 'the second relay to show', at);
-  await waitLog(/ui: online/, 'the second relay to connect', at);
-  await shot(page, `${out}/web-relays.png`);
-  at = mark();
-  await press('Control+1');
-  await waitLog(/ui: relay 1/, 'the first relay to show again', at);
 
   // The language: that of the page's address, here on the screen that asks
   // for the passphrase, else that of the browser.

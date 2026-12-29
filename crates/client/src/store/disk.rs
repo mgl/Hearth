@@ -276,9 +276,15 @@ impl Storage {
         Ok(())
     }
 
-    /// The profile of a backup, which replaces this one at the next save.
-    pub fn restore(&mut self, backup: &[u8], passphrase: &str) -> Result<State> {
-        let (sealer, st) = Sealer::open_backup(backup, passphrase)?;
+    /// The profile of a backup, which replaces this one at the next save. Not
+    /// if its identity is one of those that are `here`.
+    pub fn restore(
+        &mut self,
+        backup: &[u8],
+        passphrase: &str,
+        here: &[IdentityKey],
+    ) -> Result<State> {
+        let (sealer, st) = Sealer::open_backup(backup, passphrase, here)?;
         (self.sealer, self.key_changed) = (sealer, true);
         Ok(st)
     }

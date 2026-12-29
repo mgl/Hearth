@@ -161,9 +161,19 @@ pub(crate) struct Start {
 pub(crate) enum Asked {
     /// The profile is open, and its state here.
     Ready,
-    /// The profile of a backup took the place of the one shown.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Back up all the relays in one file, sealed with this.
+    BackUp(Passphrase),
+    /// The backup of this one.
+    BackedUp(Vec<u8>),
+    /// Bring back what a file holds: here first, then beside.
+    Restore(Vec<u8>, Passphrase),
+    /// The profile of a backup, or that of our main device, took the place of
+    /// this one.
     Restored,
+    /// It has not: its identity is `here`, or the file does not open.
+    NotRestored {
+        here: bool,
+    },
     /// Follow a link to someone on another relay.
     Follow(Link),
     /// Ask for the passphrase again, or count the time until then anew.
