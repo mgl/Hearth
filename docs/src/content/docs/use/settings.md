@@ -34,7 +34,7 @@ Two more switches, in the desktop app, are about video:
 
 - **Hardware acceleration for video** has the graphics card encode and decode
   large videos when it can, which spares the processor. On by default and
-  recommended: turn it off only if videos look broken.
+  recommended: turn it off only if videos look broken. On Windows and macOS.
 - **Share the sound of your screen** lets the others hear what your other
   programs play while you share a screen.
 

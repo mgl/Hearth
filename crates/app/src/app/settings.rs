@@ -19,6 +19,8 @@ const UPDATES: bool = false;
 /// The browser decides for itself what the graphics card does, and does not
 /// share the sound of a screen.
 const DESKTOP: bool = cfg!(not(target_arch = "wasm32"));
+/// Where Hearth uses the graphics card for video.
+const VIDEO_CARD: bool = cfg!(any(windows, target_os = "macos"));
 
 /// Lines longer than that are hard to read.
 const PART_W: f32 = 640.;
@@ -1024,25 +1026,20 @@ impl HearthApp {
             t!("Share the sound of your screen"),
             t!("With a screen you share, the others also hear what your other programs play."),
         );
-        let rows = [
-            self.option(
-                "graphics-card",
-                card_text,
-                self.graphics_card,
-                use_card,
-                p,
-                cx,
-            ),
-            self.option(
-                "screen-sound",
-                sound_text,
-                self.screen_sound,
-                Self::share_sound,
-                p,
-                cx,
-            ),
-        ];
-        card(rows.map(|r| r.into_any_element()), p)
+        let on = self.graphics_card;
+        let mut rows = Vec::new();
+        if VIDEO_CARD {
+            rows.push(self.option("graphics-card", card_text, on, use_card, p, cx));
+        }
+        rows.push(self.option(
+            "screen-sound",
+            sound_text,
+            self.screen_sound,
+            Self::share_sound,
+            p,
+            cx,
+        ));
+        card(rows.into_iter().map(|r| r.into_any_element()), p)
     }
 
     fn notifications_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {

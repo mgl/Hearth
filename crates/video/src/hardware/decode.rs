@@ -115,10 +115,7 @@ fn copy(p: Planes, to: &mut I420) {
 
 /// What cards make: the two colors together, in rows of so many bytes.
 /// Refused if there is not enough for the picture.
-#[cfg_attr(
-    not(any(windows, target_os = "linux", target_os = "macos")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(windows, target_os = "macos", test)), allow(dead_code))]
 pub fn from_nv12(
     (y, y_stride): (&[u8], usize),
     (uv, uv_stride): (&[u8], usize),
