@@ -1,0 +1,58 @@
+---
+title: Host the browser client
+description: "Serve Hearth to browsers: hosting, URL parameters and certificates."
+---
+
+The browser client runs in recent Chromium browsers. It needs HTTPS, since
+browsers only allow the microphone in a secure context.
+
+## Hosting
+
+```bash
+docker run -d -p 8080:8080 -e HEARTH_WEB_RELAY=relay.example.org:7443 \
+  ghcr.io/mgl/hearth-web:latest
+```
+
+Or serve `web/`, from [a build](../../contribute/build/#browser-client), as a
+static site. Serve the compressed copies and revalidate on each
+visit:
+
+| Server | Configuration |
+|---|---|
+| `hearth-web serve` | Built in: precompressed files, `ETag`, `Cache-Control: no-cache`, a strict CSP, `/healthz`. This is what the `ghcr.io/mgl/hearth-web` image runs. |
+| Caddy | `file_server { precompressed br gzip }` |
+| nginx | `brotli_static on; gzip_static on;` |
+
+The whole client is 9 MB compressed. At 20 Mb/s with 40 ms of latency, the first
+draw comes after 3.1 s.
+
+`hearth-web serve --relay host:port` (or `HEARTH_WEB_RELAY`) writes the
+default relay into the page, so users do not have to type it.
+
+## URL parameters
+
+| Parameter | Effect |
+|---|---|
+| `relay=host:port` | Relay to connect to. Default: the relay named by `hearth-web serve --relay`, else this page's host on port 7443. Browsers use the relay's UDP port with WebTransport (ALPN `h3`), or its TCP port with a WebSocket when UDP is blocked; desktop clients use the same port with ALPN `hearth/1`. |
+| `pins=hash,hash` | SHA-256 hashes of the relay's browser certificates, for relays without a CA certificate (see below). |
+| `profile=name` | Profile to open (default `default`); each profile is a separate identity in the browser's storage. |
+| `audio=0` | No microphone or speaker: text only. |
+| `lang=fr` | Language of the interface, instead of that of the browser: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN`. |
+| `debug=1` | Debug logs in the console, in release builds too: connection, storage, and per-second voice statistics. |
+
+### Relay certificates for browsers
+
+Browsers accept a WebTransport server in one of two ways:
+
+- **Pinned certificates** (the default). The relay generates ECDSA P-256
+  certificates valid for 13 days and rotates them every 6 days. It logs
+  their hashes at startup (`browser certificate hashes: …`), and sends the
+  current and next hashes to connected clients so that they keep working
+  across rotations. Pass the hashes once in `pins=`.
+- **A CA certificate**, for example from Let's Encrypt:
+  the `[browsers]` settings of the [relay's configuration](../configuration/).
+  No `pins=` is needed then, and the relay also accepts WebSockets on its
+  TCP port: when WebTransport gets no answer within 1.5 s (UDP blocked),
+  the browser tries `wss://host:port/hearth` as well, which carries the
+  records of the desktop TCP fallback. The handshake is the same challenge
+  and signed hello, bound to the host name the browser verified.

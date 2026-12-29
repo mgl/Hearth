@@ -1,27 +1,16 @@
 ---
 title: Browser client
-description: Building, hosting and running the browser client.
+description: How Hearth runs in Chromium, and how it differs from the desktop app.
 ---
 
 Hearth runs in recent Chromium browsers (Chrome, Edge, Brave), from the same Rust
 code as the desktop app, compiled to WebAssembly. GPUI draws through WebGPU, or
 WebGL2 without it.
 
-## Building
+## The build
 
-```bash
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
-pnpm install                  # the TypeScript compiler, once
-scripts/build-web.sh          # release build
-scripts/build-web.sh --dev    # faster build, larger and slower module
-```
-
-The wasm-bindgen CLI must match the `wasm-bindgen` version in `Cargo.lock`.
-libopus is compiled to wasm from the `opusic-sys` sources, which needs
-`clang` and `llvm-ar` on the `PATH`.
-
-The output goes to `web/`: the page and its scripts, the wasm modules under
+[Build from source](../../contribute/build/#browser-client) has the commands.
+The output is in `web/`: the page and its scripts, the wasm modules under
 `web/pkg/`, and a maximum-compression `.br` and `.gz` copy of each file, made
 by `hearth-web compress`.
 
@@ -34,51 +23,6 @@ The parts that cannot be Rust are in TypeScript, in `web/src/`:
 | `voice-worklet.ts` | Cuts and queues frames of 20 ms on the audio thread. |
 
 To check them alone, after a first build: `pnpm exec tsc -p web/src --noEmit`.
-
-## Hosting
-
-`web/` is a static site. Serve the compressed copies and revalidate on each
-visit:
-
-| Server | Configuration |
-|---|---|
-| `hearth-web serve` | Built in: precompressed files, `ETag`, `Cache-Control: no-cache`, a strict CSP, `/healthz`. This is what the `ghcr.io/mgl/hearth-web` image runs. |
-| Caddy | `file_server { precompressed br gzip }` |
-| nginx | `brotli_static on; gzip_static on;` |
-
-The whole client is 9 MB compressed. At 20 Mb/s with 40 ms of latency, the first
-draw comes after 3.1 s.
-
-`hearth-web serve --relay host:port` (or `HEARTH_WEB_RELAY`) writes the
-default relay into the page, so users do not have to type it.
-
-## URL parameters
-
-| Parameter | Effect |
-|---|---|
-| `relay=host:port` | Relay to connect to. Default: the relay named by `hearth-web serve --relay`, else this page's host on port 7443. Browsers use the relay's UDP port with WebTransport (ALPN `h3`), or its TCP port with a WebSocket when UDP is blocked; desktop clients use the same port with ALPN `hearth/1`. |
-| `pins=hash,hash` | SHA-256 hashes of the relay's browser certificates, for relays without a CA certificate (see below). |
-| `profile=name` | Profile to open (default `default`); each profile is a separate identity in the browser's storage. |
-| `audio=0` | No microphone or speaker: text only. |
-| `lang=fr` | Language of the interface, instead of that of the browser: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN`. |
-| `debug=1` | Debug logs in the console, in release builds too: connection, storage, and per-second voice statistics. |
-
-### Relay certificates for browsers
-
-Browsers accept a WebTransport server in one of two ways:
-
-- **Pinned certificates** (the default). The relay generates ECDSA P-256
-  certificates valid for 13 days and rotates them every 6 days. It logs
-  their hashes at startup (`browser certificate hashes: …`), and sends the
-  current and next hashes to connected clients so that they keep working
-  across rotations. Pass the hashes once in `pins=`.
-- **A CA certificate**, for example from Let's Encrypt:
-  the `[browsers]` settings of the [relay's configuration](../../guides/deploy/#from-a-binary).
-  No `pins=` is needed then, and the relay also accepts WebSockets on its
-  TCP port: when WebTransport gets no answer within 1.5 s (UDP blocked),
-  the browser tries `wss://host:port/hearth` as well, which carries the
-  records of the desktop TCP fallback. The handshake is the same challenge
-  and signed hello, bound to the host name the browser verified.
 
 ## Voice
 

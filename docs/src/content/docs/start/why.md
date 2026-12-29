@@ -22,13 +22,13 @@ Messages, files, group names and calls are encrypted on your device, and opened
 on those of the people you talk to. Conversations use the protocols of Signal,
 PQXDH and the Double Ratchet, and signatures that also hold against future
 quantum computers. The
-[security model](../reference/security/) has the details.
+[security model](../../security/overview/) has the details.
 
 ## Your own server
 
 The relay is one small program, or a container. It carries encrypted messages,
 keeps them for those who are offline, and forwards calls.
-[Run one](../guides/deploy/) for your group, or use that of someone you know.
+[Run one](../../relay/deploy/) for your group, or use that of someone you know.
 
 ## Files up to 5 GB
 
@@ -39,7 +39,7 @@ friends' disks, encrypted on the way, and goes on after a cut or a restart.
 
 Voice goes from 48 down to 6 kb/s with the network, and lost packets are
 rebuilt. When a network blocks UDP, Hearth goes through TCP.
-[Bad networks](../reference/bad-networks/) says what a call survives.
+[Bad networks](../../internals/bad-networks/) says what a call survives.
 
 ## A native app
 
@@ -51,10 +51,10 @@ Linux. The same code runs in Chromium browsers.
 - The cryptography has **not been independently audited**.
 - The relay sees **metadata**: who receives messages and when, and that a call
   takes place.
-- Your profile is on your devices only: keep a [backup](../guides/user-guide/#back-up-and-move-your-profile).
+- Your profile is on your devices only: keep a [backup](../../use/devices/#back-up-and-move-your-profile).
 - Everyone in a conversation uses the same relay, or
-  [several run together](../guides/deploy/#several-relays) by the same people.
+  [several run together](../../relay/cluster/) by the same people.
 - There are no bots and no public communities.
 
-See also the [known limits](../reference/security/#known-limits) and the
+See also the [known limits](../../security/limits/) and the
 [roadmap](https://github.com/mgl/hearth/blob/main/ROADMAP.md).

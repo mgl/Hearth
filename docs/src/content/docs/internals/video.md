@@ -7,10 +7,20 @@ In any call, each member can show a camera and a screen (or a window) at the
 same time. Video is end-to-end encrypted like voice, and always comes
 after it: a call that has no room for video keeps its sound.
 
-```
-camera, screen ─▶ latest picture ─▶ encode ─▶ pieces ─▶ seal ─▶ datagrams, paced
-datagrams ─▶ open ─▶ frames back in order ─▶ decode ─▶ latest picture ─▶ window
-```
+<ol class="flow">
+	<li>Camera, screen</li>
+	<li>Encode</li>
+	<li>Seal</li>
+	<li>Datagrams, paced</li>
+</ol>
+
+<ol class="flow">
+	<li>Datagrams</li>
+	<li>Open</li>
+	<li>Frames in order</li>
+	<li>Decode</li>
+	<li>Window</li>
+</ol>
 
 Nothing queues on the way. Between two stages there is at most one picture,
 the latest: a slow encoder or a slow window skips pictures instead of falling
@@ -84,7 +94,7 @@ trusted:
 **Hardware acceleration for video**, in the settings, is on by default, and
 recommended. Without it, the processor does both, in AV1. A driver that
 decodes reads what other members of the call send, in C and in the process of
-the app; turned off, only Rust does. See [Security](../security/).
+the app; turned off, only Rust does. See [Security](../../security/overview/).
 
 To see what a card does, and how long it takes:
 
@@ -145,7 +155,7 @@ Each member's media key gives one key for voice, one for video and one for the
 sound of a screen, with their own counters. The header, with the kind of the packet, is authenticated. In a
 group call, each packet also proves to each viewer who sent it. A
 video packet is accepted up to 1024 packets late, once. See
-[Security](../security/).
+[Security](../../security/overview/).
 
 ## Capture
 

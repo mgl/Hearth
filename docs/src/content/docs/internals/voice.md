@@ -1,6 +1,6 @@
 ---
 title: Voice
-description: Echo, noise, codec, loss recovery and rate control in Hearth's calls.
+description: Echo, noise, codec, loss recovery and rate control in calls.
 ---
 
 ## Microphone (desktop)
@@ -78,7 +78,7 @@ A call starts at 24 kb/s and reaches 48 kb/s in about 8 s.
 The budget counts the headers, about 95 bytes per packet. Packets get longer as
 it shrinks: 40 ms below 62 kb/s, 60 ms below 35 kb/s, 120 ms below 23 kb/s. The
 lowest rate takes 12.3 kb/s on the wire. In a group, the
-[proofs](../security/#encryption) of who sent a packet take 1.6 kb/s for each
+[proofs](../../security/encryption/) of who sent a packet take 1.6 kb/s for each
 other participant.
 
 Send queues hold about 100 ms of audio in the client and 150 ms per member on
@@ -127,7 +127,7 @@ the default one, and takes the chosen one back when it returns.
 
 A voice message is an Ogg Opus file (RFC 7845) that any player opens: mono,
 16 kb/s in 60 ms packets, about 120 KB a minute, 10 minutes at most. It is sent
-like a [file](../architecture/#files).
+like a [file](../protocol/#files).
 
 - Recording goes through the same echo and noise processing as a call. It is
   not available during a call.

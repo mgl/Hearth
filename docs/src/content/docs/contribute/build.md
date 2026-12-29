@@ -1,6 +1,6 @@
 ---
 title: Build from source
-description: Build the desktop app, the relay and the browser client from source.
+description: Build the desktop app, the relay, the browser client and the Android app.
 ---
 
 ## Requirements
@@ -63,8 +63,7 @@ scripts/build-web.sh          # release build
 scripts/build-web.sh --dev    # faster build, larger and slower module
 ```
 
-The output goes to `web/`. See [Browser client](../../reference/web/) to
-host it.
+The output goes to `web/`: [host it](../../relay/browser/).
 
 ## Android app
 
@@ -109,5 +108,5 @@ that touches `docs/` publishes the site to GitHub Pages.
 ## Contribute
 
 [CONTRIBUTING.md](https://github.com/mgl/hearth/blob/main/CONTRIBUTING.md) lists
-the checks to run before a pull request, and [Testing](../../reference/testing/)
+the checks to run before a pull request, and [Testing](../testing/)
 describes every suite.

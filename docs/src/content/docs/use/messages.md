@@ -1,0 +1,81 @@
+---
+title: Messages and files
+description: Write, react, reply, search, send files and voice messages, and make messages disappear.
+---
+
+## Write
+
+Type in the composer and press <kbd>Enter</kbd> to send;
+<kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line.
+
+The button beside the field has every emoji, by category or by name:
+<kbd>Enter</kbd> takes the first one found, and <kbd>Shift</kbd>+click picks
+several. The hand at the bottom sets the skin tone.
+
+Messages to someone who is offline wait on the relay, encrypted, until they
+connect. If you are offline yourself, Hearth says so at the top of the
+conversation and sends your messages when you reconnect; a message that
+could not be sent is marked **Not sent**.
+
+## React, reply, edit, delete
+
+Point at a message to react to it, reply to it or copy its text. A reply
+shows the message it answers: click that to go to it. Click a reaction to
+add yours, or to take it back.
+
+You can edit your own messages, which then say **Edited**, and delete them:
+they go from everyone's conversation, but those who have read them may have
+kept a copy. Someone else's message is deleted for you only.
+
+## Name someone in a group
+
+Type `@`, then choose with the arrows and <kbd>Enter</kbd>, or click. The
+names are those people gave themselves, and those of your contacts only.
+Someone you name is told of it even if they muted the group.
+
+## Pin or clear a conversation
+
+**Pin to the top**, in the **⋮** menu of a conversation or with a right click on
+its name, keeps it before the others.
+
+To clear one, open its details and click the eraser: its messages and their
+files go from your device, and only from it.
+
+## Disappearing messages
+
+Open the details of a conversation and choose how long its new messages live,
+from an hour to 30 days. Either of you can change it, and the header says so;
+in a group, the admins choose. Each device counts from when it gets the
+message, read or not. Whoever reads a message can still keep a copy.
+
+## Search
+
+The field at the top of the sidebar finds people, channels and messages: those
+with every word you type, in their text or the name of their file.
+<kbd>Enter</kbd> opens the first result. The search runs on your device: the
+relay never sees what you look for.
+
+## Files and images
+
+Click the paperclip left of the composer, or drop files on the conversation
+(desktop). They are encrypted on your device before they leave it. Images show
+inline.
+
+A file can be as large as your relay allows: 5 GB, unless its owner chose
+otherwise. The paperclip says how much. The relay keeps files for 30 days by
+default, and less if it runs out of space.
+
+To keep a file, click **Save**: the desktop app asks where, the browser puts
+it in your downloads. The cross on a file stops its transfer.
+
+Transfers go on by themselves after a disconnection. In the desktop app, they
+also go on after you close Hearth and start it again, as long as you leave the
+file you send where it is and as it is.
+
+In the browser, files are at most 100 MiB, sent or received.
+
+## Voice messages
+
+Click the microphone right of the composer (outside a call), speak, then click
+**Send**, or the bin to drop it. A message lasts up to 10 minutes. It is sent
+like a file, end-to-end encrypted, and waits for a friend who is offline.

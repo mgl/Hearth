@@ -1,0 +1,77 @@
+---
+title: Quick start
+description: Run a relay and two apps on one computer, then message and call between them.
+---
+
+import { Steps, Tabs, TabItem, LinkCard, CardGrid } from '@astrojs/starlight/components';
+
+You need [Rust and a few libraries](../../contribute/build/#requirements). The
+first build takes about 20 minutes on 4 cores.
+
+## See it in one command
+
+On Linux and macOS, this starts a relay, a few simulated friends who write and
+talk, and the app. It keeps nothing.
+
+```bash
+git clone https://github.com/mgl/hearth && hearth/scripts/demo.sh
+```
+
+## Talk between two apps
+
+<Steps>
+
+1. **Build Hearth, and start a relay.**
+
+   ```bash
+   git clone https://github.com/mgl/hearth && cd hearth
+   cargo build --release
+   ./target/release/hearth-server --listen 127.0.0.1:7443
+   ```
+
+2. **Start the app twice**, in another terminal, each with its own profile.
+
+   <Tabs syncKey="os">
+   <TabItem label="Linux and macOS" icon="linux">
+
+   ```bash
+   HEARTH_DATA=/tmp/hearth-alice ./target/release/hearth &
+   HEARTH_DATA=/tmp/hearth-bob ./target/release/hearth &
+   ```
+
+   </TabItem>
+   <TabItem label="Windows" icon="seti:windows">
+
+   ```powershell
+   $env:HEARTH_DATA = "$env:TEMP\hearth-alice"; Start-Process .\target\release\hearth.exe
+   $env:HEARTH_DATA = "$env:TEMP\hearth-bob"; Start-Process .\target\release\hearth.exe
+   ```
+
+   </TabItem>
+   </Tabs>
+
+3. **In Bob's window**, type `Bob` and `127.0.0.1:7443` as the relay, and press
+   <kbd>Enter</kbd>. Then click **Copy my invite link**, next to Bob's name at the
+   bottom left.
+
+4. **In Alice's window**, type `Alice`, paste Bob's link in the relay field, and
+   press <kbd>Enter</kbd>. Alice joins Bob's relay and has Bob as a contact.
+   Write a message.
+
+5. **Bob finds it under Requests**: click **Accept**. They are now contacts.
+
+6. **Call**: click the phone at the top right of the conversation, and
+   **Answer** in the other window.
+
+7. **Check who you are talking to**: <kbd>Ctrl</kbd>+<kbd>I</kbd> shows the same
+   60-digit safety number in both windows. With a real contact, compare it in
+   person: if it matches, nobody is in between.
+
+</Steps>
+
+## Next
+
+<CardGrid>
+	<LinkCard title="Use Hearth" href="../../use/contacts/" description="Contacts, messages, groups, calls and settings." />
+	<LinkCard title="Deploy a relay" href="../../relay/deploy/" description="To talk to people on other networks." />
+</CardGrid>

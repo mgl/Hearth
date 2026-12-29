@@ -9,6 +9,8 @@ import { tableLabels } from './src/plugins/table-labels.mjs';
 export default defineConfig({
 	site: 'https://mgl.github.io',
 	base: '/Hearth',
+	// Named by the notes of a release (.github/workflows/release.yml)
+	redirects: { '/guides/install': '/Hearth/start/install/' },
 	markdown: { processor: satteri({ hastPlugins: [tableLabels] }) },
 	integrations: [
 		starlight({
@@ -23,7 +25,10 @@ export default defineConfig({
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/mgl/hearth' }],
 			editLink: { baseUrl: 'https://github.com/mgl/hearth/edit/main/docs/' },
 			lastUpdated: true,
-			components: { Hero: './src/components/Hero.astro' },
+			components: {
+				Hero: './src/components/Hero.astro',
+				SocialIcons: './src/components/SocialIcons.astro',
+			},
 			// Long commands wrap, so that they can be read on a phone
 			expressiveCode: { defaultProps: { wrap: true, hangingIndent: 2 } },
 			customCss: ['./src/styles/custom.css'],
@@ -31,30 +36,68 @@ export default defineConfig({
 				{
 					label: 'Start here',
 					items: [
-						{ slug: 'why' },
-						{ slug: 'guides/quick-start' },
+						'start/why',
+						'start/quick-start',
+						'start/install',
 					],
 				},
 				{
-					label: 'Guides',
+					label: 'Use Hearth',
 					items: [
-						{ label: 'Install', slug: 'guides/install' },
-						{ slug: 'guides/user-guide' },
-						{ slug: 'guides/deploy' },
-						{ slug: 'guides/scale' },
-						{ label: 'Build from source', slug: 'guides/build' },
+						'use/contacts',
+						'use/messages',
+						'use/groups',
+						'use/calls',
+						'use/notifications',
+						'use/devices',
+						'use/settings',
+						'use/proxies',
 					],
 				},
 				{
-					label: 'Reference',
+					label: 'Run a relay',
 					items: [
-						{ slug: 'reference/architecture' },
-						{ slug: 'reference/security' },
-						{ slug: 'reference/voice' },
-						{ slug: 'reference/video' },
-						{ slug: 'reference/bad-networks' },
-						{ slug: 'reference/web' },
-						{ slug: 'reference/testing' },
+						'relay/deploy',
+						'relay/configuration',
+						'relay/cluster',
+						'relay/bucket',
+						'relay/scale',
+						'relay/browser',
+					],
+				},
+				{
+					label: 'Security',
+					items: [
+						'security/overview',
+						'security/encryption',
+						'security/metadata',
+						'security/post-quantum',
+						'security/proofs',
+						'security/limits',
+					],
+				},
+				{
+					label: 'How it works',
+					collapsed: true,
+					items: [
+						'internals/architecture',
+						'internals/protocol',
+						'internals/devices',
+						'internals/relay',
+						'internals/voice',
+						'internals/video',
+						'internals/bad-networks',
+						'internals/browser',
+					],
+				},
+				{
+					label: 'Contribute',
+					collapsed: true,
+					items: [
+						'contribute/build',
+						'contribute/testing',
+						'contribute/benchmarks',
+						'contribute/robustness',
 					],
 				},
 			],

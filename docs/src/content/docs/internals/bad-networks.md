@@ -1,6 +1,6 @@
 ---
 title: Bad networks
-description: What Hearth's calls survive, measured, how they do it, and where they stop.
+description: What calls survive, measured, how they do it, and where they stop.
 ---
 
 What a call survives, and what it does not. [Voice](../voice/#resilience)
@@ -30,7 +30,7 @@ HEARTH_HARSH=1 cargo test --release -p hearth-client --test weak_network -- --no
 ```
 
 The usual weak networks run in CI with limits: see
-[Testing](../testing/#weak-networks).
+[Testing](../../contribute/benchmarks/#weak-networks).
 
 ## How
 
@@ -40,9 +40,9 @@ The usual weak networks run in CI with limits: see
 | **Bursts** | The playout delay grows up to 240 ms, to wait for the packet that rebuilds the burst. |
 | **Narrow link** | Down to 6 kb/s of Opus in 120 ms packets, 12 kb/s on the wire. Connecting gets more time after each timeout. |
 | **Blocked UDP** | TLS over TCP on the same port; a WebSocket in the browser. |
-| **Web-only firewall** | [Put the relay on port 443](../../guides/deploy/#restrictive-networks). |
+| **Web-only firewall** | [Put the relay on port 443](../../relay/deploy/#restrictive-networks). |
 | **HTTP proxy** | A tunnel through the system's proxy or the one of the settings, with PAC, basic authentication, and NTLM or Kerberos on Windows. |
-| **No call possible** | [Voice messages](../../guides/user-guide/#voice-messages), which wait for the network. |
+| **No call possible** | [Voice messages](../../use/messages/#voice-messages), which wait for the network. |
 
 ## Where it stops
 
