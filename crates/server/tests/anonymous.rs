@@ -130,12 +130,37 @@ async fn a_signal_is_for_those_who_are_there() {
         signal(vec![me], MAX_SIGNAL + 1).await,
         std::slice::from_ref(&too_large)
     );
+    assert_eq!(signal(vec![me; MAX_RECIPIENTS], 1).await, []);
+    let payload = vec![7].into();
+    assert_eq!(a.sync().await, [ServerMsg::Signal { payload }]);
     let many = vec![me; MAX_RECIPIENTS + 1];
     assert_eq!(signal(many, 1).await, [too_large]);
     assert_eq!(a.sync().await, []);
     // nothing waits for who was not
     let mut away = Peer::with(server.addr, away).await;
     assert_eq!(away.sync().await, []);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signal_counts_for_each_recipient() {
+    let server = relay().await;
+    let mut anon = Peer::anonymous(server.addr).await;
+    // 256 KiB each: the burst of 8 MiB lets 32 through, then 8 a second
+    let signal = ClientMsg::Signal {
+        to: vec![Identity::generate().public; MAX_RECIPIENTS],
+        payload: vec![7; MAX_SIGNAL],
+    };
+    for _ in 0..150 {
+        anon.send(&signal).await;
+    }
+    let refused = anon.sync().await;
+    let limited = ServerMsg::Error {
+        req: 0,
+        code: ErrorCode::RateLimited,
+    };
+    assert!(refused.iter().all(|m| *m == limited), "{refused:?}");
+    assert!((1..=150 - 32).contains(&refused.len()), "{}", refused.len());
     server.shutdown().await;
 }
 
