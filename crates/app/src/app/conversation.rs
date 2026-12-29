@@ -1,6 +1,7 @@
 //! The open conversation: which one, its header, its messages and the
 //! composer.
 
+use super::dialogs::Picker;
 use super::*;
 use gpui::Anchor;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
@@ -134,6 +135,7 @@ impl HearthApp {
     ) {
         self.close_settings(window, cx);
         self.listing = false;
+        self.nav.reveal();
         self.show(conv, channel, window, cx);
     }
 
@@ -242,6 +244,7 @@ impl HearthApp {
             v_flex()
                 .flex_1()
                 .min_w_0()
+                .py_2()
                 .gap_2()
                 .child(text)
                 .child(answers)
@@ -536,7 +539,7 @@ impl HearthApp {
     pub(super) fn open_info(&mut self, conv: ConvId, window: &mut Window, cx: &mut Context<Self>) {
         let modal = match conv {
             ConvId::Direct(id) => Modal::ContactInfo(id),
-            ConvId::Group(g) => Modal::GroupInfo(g),
+            ConvId::Group(g) => Modal::GroupInfo(g, Picker::new(window, cx)),
         };
         self.open_modal(modal, window, cx);
     }

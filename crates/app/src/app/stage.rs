@@ -151,12 +151,14 @@ impl HearthApp {
                     .when(!others.is_empty(), |d| {
                         d.child(
                             h_flex()
+                                .id("strip")
                                 .flex_none()
                                 .h(px(STRIP_H))
                                 .gap_2()
-                                .justify_center()
+                                .overflow_x_scroll()
                                 .children(others.into_iter().map(|(of, stalled)| {
                                     div()
+                                        .flex_none()
                                         .w(px(STRIP_H * 16. / 9.))
                                         .h_full()
                                         .flex()

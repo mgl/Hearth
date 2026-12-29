@@ -239,7 +239,7 @@ impl Engine {
     }
 
     pub(super) fn mark_read(&mut self, conv: ConvId) {
-        self.told.remove(&Some(conv));
+        self.forget_alerts(&conv);
         if let Some(n) = self.unread(&conv).filter(|n| **n > 0) {
             *n = 0;
             self.dirty = true;
@@ -319,7 +319,7 @@ impl Engine {
         for id in ids {
             self.stop_transfers(id);
         }
-        self.told.remove(&Some(*conv));
+        self.forget_alerts(conv);
         self.st.forget(conv);
     }
 

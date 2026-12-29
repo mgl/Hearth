@@ -53,7 +53,7 @@ mod sounds;
 mod status;
 mod sync;
 mod views;
-use alerts::Told;
+use alerts::{Burst, Told};
 use call::{Call, Talk};
 use files::{Saving, Sending, Upload};
 use linking::{Joining, Linking};
@@ -223,6 +223,7 @@ pub struct Engine {
     notes: Notes,
     /// Alerts given lately, by conversation; those of strangers share one.
     told: HashMap<Option<ConvId>, Told>,
+    burst: Burst,
     /// A code of ours that adds a device.
     linking: Option<Linking>,
     /// A code typed here, to be a device of someone.
@@ -347,6 +348,7 @@ impl Engine {
             files_dir,
             notes: Notes::default(),
             told: HashMap::new(),
+            burst: Burst::default(),
             linking: None,
             joining: None,
             joined: false,

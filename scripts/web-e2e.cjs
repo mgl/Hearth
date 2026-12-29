@@ -389,7 +389,7 @@ const { chromium } = require('playwright');
   await click(783, 287); // "Create"
   await waitLog(/ui: dialog done/, 'the group to be created', at);
   at = mark();
-  await click(80, 263); // its first channel
+  await click(80, 282); // its first channel
   await waitLog(/ui: conversation open/, 'the group', at);
   at = mark();
   await press('Control+i');

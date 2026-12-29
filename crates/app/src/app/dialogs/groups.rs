@@ -20,6 +20,15 @@ pub(in crate::app) fn fmt_lifetime(secs: u32) -> SharedString {
 pub(in crate::app) struct NewGroupDialog {
     pub(super) name: Entity<InputState>,
     pub(super) selected: BTreeSet<IdentityKey>,
+    among: Picker,
+}
+
+/// The title of a list to choose from.
+fn members_title(selected: &BTreeSet<IdentityKey>) -> SharedString {
+    match selected.len() {
+        0 => t!("Members").into(),
+        n => t!("Members · %{n} chosen", n = n).into(),
+    }
 }
 
 /// Whether `me` may change what `id` is in a group with these
@@ -34,6 +43,7 @@ impl HearthApp {
         let dialog = NewGroupDialog {
             name: Self::text_input(t!("Group name"), None, window, cx),
             selected: BTreeSet::new(),
+            among: Picker::new(window, cx),
         };
         self.open_modal(Modal::CreateGroup(dialog), window, cx);
     }
@@ -56,14 +66,14 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Dialog {
-        let picker = self.contact_picker(&d.selected, &[], p, cx);
+        let picker = self.contact_picker(&d.selected, &d.among, &[], p, cx);
         dialog
             .title(t!("New group"))
             .body(
                 v_flex()
                     .gap_4()
                     .child(field(t!("Name"), Input::new(&d.name), p))
-                    .child(field(t!("Members"), picker, p)),
+                    .child(field(members_title(&d.selected), picker, p)),
             )
             .footer(self.footer(Some(t!("Create")), cx))
     }
@@ -73,13 +83,18 @@ impl HearthApp {
         dialog: Dialog,
         group: &GroupId,
         selected: &BTreeSet<IdentityKey>,
+        among: &Picker,
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Dialog {
         let members = self.groups.get(group).map_or(&[][..], |g| &g.members);
         dialog
             .title(t!("Add members"))
-            .body(self.contact_picker(selected, members, p, cx))
+            .body(field(
+                members_title(selected),
+                self.contact_picker(selected, among, members, p, cx),
+                p,
+            ))
             .footer(self.footer(Some(t!("Add")), cx))
     }
 
@@ -87,52 +102,56 @@ impl HearthApp {
     fn contact_picker(
         &self,
         selected: &BTreeSet<IdentityKey>,
+        among: &Picker,
         exclude: &[IdentityKey],
         p: Pal,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let contacts = self.contacts.values();
-        let mut contacts = contacts
-            .filter(|c| c.accepted && !exclude.contains(&c.id))
-            .peekable();
-        v_flex()
-            .id("picker")
-            .max_h(px(260.))
-            .overflow_y_scroll()
-            .gap_1()
-            .when(contacts.peek().is_none(), |d| {
-                d.child(note(t!("No contacts available."), p))
-            })
-            .children(contacts.map(|c| {
-                let id = c.id;
-                h_flex()
-                    .gap_3()
-                    .py_1()
-                    .child(
-                        Checkbox::new(format!("pick-{}", hex(&id)))
-                            .checked(selected.contains(&id))
-                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                if let Some(selected) =
-                                    this.modal.as_mut().and_then(Modal::selected)
-                                {
-                                    if *checked {
-                                        selected.insert(id);
-                                    } else {
-                                        selected.remove(&id);
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(self.face(&id, 24.))
-                    .child(div().text_sm().child(c.name.clone()))
-            }))
+    ) -> Div {
+        let contacts = self.contacts.values().filter(|c| c.accepted);
+        let contacts = contacts.filter(|c| !exclude.contains(&c.id));
+        let contacts: Vec<_> = contacts.map(|c| (c.id, c.name.clone())).collect();
+        if contacts.is_empty() {
+            return note(t!("No contacts available."), p);
+        }
+        let total = contacts.len();
+        let shown = among.among(contacts, cx);
+        let selected = selected.clone();
+        among.list(shown, total, 36., p, cx, move |this, id, cx| {
+            let choose = cx.listener(move |this, checked: &bool, _, cx| {
+                if let Some(selected) = this.modal.as_mut().and_then(Modal::selected) {
+                    if *checked {
+                        selected.insert(id);
+                    } else {
+                        selected.remove(&id);
+                    }
+                }
+                cx.notify();
+            });
+            h_flex()
+                .h_full()
+                .gap_3()
+                .child(
+                    Checkbox::new(format!("pick-{}", hex(&id)))
+                        .checked(selected.contains(&id))
+                        .on_click(choose),
+                )
+                .child(this.face(&id, 24.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .child(this.name_of(&id)),
+                )
+        })
     }
 
     pub(super) fn group_dialog(
         &self,
         dialog: Dialog,
         g: GroupId,
+        among: &Picker,
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Dialog {
@@ -166,7 +185,11 @@ impl HearthApp {
                 .ghost()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     let selected = BTreeSet::new();
-                    let modal = Modal::AddMembers { group: g, selected };
+                    let modal = Modal::AddMembers {
+                        group: g,
+                        selected,
+                        among: Picker::new(window, cx),
+                    };
                     this.open_modal(modal, window, cx)
                 }))
         });
@@ -220,7 +243,7 @@ impl HearthApp {
                     .child(
                         v_flex()
                             .child(titled(members, add_members))
-                            .child(self.member_list(group, p, cx)),
+                            .child(self.member_list(group, among, p, cx)),
                     )
                     .child(
                         v_flex()
@@ -275,55 +298,91 @@ impl HearthApp {
             }))
     }
 
-    /// The members, and what we may do with each.
-    fn member_list(&self, group: &GroupView, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
-        // those online first
-        let mut members = group.members.clone();
-        members.sort_by_key(|m| std::cmp::Reverse(self.presence_of(m)));
-        v_flex()
-            .id("members")
-            .gap_0p5()
-            .children(members.into_iter().enumerate().map(|(i, m)| {
-                let status = self.status_of(&m).map(str::to_string);
-                let name = div().child(self.name_of(&m));
-                let who = h_flex()
-                    .gap_3()
-                    .child(self.present_face(&m, 32., p.popover, p))
-                    .child(messages::with_emojis(two_lines(name, status, p)));
-                let admin = group.admins.contains(&m);
-                h_flex()
-                    .gap_3()
-                    .h(px(44.))
-                    .child(self.person(("member", i), m, who, cx).flex_1().min_w_0())
-                    .when(admin, |d| d.child(small(t!("Admin"), p).pr_2()))
-                    .when(m != self.me, |d| d.child(self.block_button(i, m, p)))
-                    .when(overrules(&group.admins, &self.me, &m), |d| {
-                        let promote = Button::new(("promote", i)).icon(I::Crown);
-                        let promote = match admin {
-                            true => promote.primary().tooltip(t!("No longer admin")),
-                            false => promote.quiet(p).tooltip(t!("Make admin")),
-                        };
-                        d.child(promote.on_click(self.sends(Command::SetGroupAdmin {
-                            group: group.id,
-                            member: m,
-                            admin: !admin,
-                        })))
-                        .child(
-                            Button::new(("kick", i))
-                                .icon(I::UserMinus)
-                                .quiet(p)
-                                .tooltip(t!("Remove from group"))
-                                .on_click(self.sends(Command::RemoveGroupMember {
-                                    group: group.id,
-                                    member: m,
-                                })),
-                        )
-                    })
-            }))
+    /// The members, those online first, and what we may do with each.
+    fn member_list(
+        &self,
+        group: &GroupView,
+        among: &Picker,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut shown = among.among(self.members_by_name(group), cx);
+        shown.sort_by_key(|m| std::cmp::Reverse(self.presence_of(m)));
+        let g = group.id;
+        among.list(
+            shown,
+            group.members.len(),
+            46.,
+            p,
+            cx,
+            move |this, m, cx| {
+                let group = this.groups.get(&g);
+                div().children(group.map(|g| this.render_member(g, m, p, cx)))
+            },
+        )
     }
 
-    fn block_button(&self, i: usize, id: IdentityKey, p: Pal) -> Button {
-        let b = Button::new(("block", i)).icon(I::Ban);
+    /// The members, as [`Self::name_of`] calls them, which looks for each in
+    /// all the groups.
+    fn members_by_name(&self, group: &GroupView) -> Vec<(IdentityKey, String)> {
+        let say: HashMap<_, _> = group.people.iter().map(|(id, who)| (id, who)).collect();
+        let name = |m: &IdentityKey| match say.get(m) {
+            Some(who) if !self.knows(m) && !who.name.is_empty() => who.name.clone(),
+            _ => self.name_of(m),
+        };
+        group.members.iter().map(|m| (*m, name(m))).collect()
+    }
+
+    fn render_member(
+        &self,
+        group: &GroupView,
+        m: IdentityKey,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let button = |what: &str| Button::new(format!("{what}-{}", hex(&m)));
+        let status = self.status_of(&m).map(str::to_string);
+        let name = div().child(self.name_of(&m));
+        let who = h_flex()
+            .gap_3()
+            .child(self.present_face(&m, 32., p.popover, p))
+            .child(messages::with_emojis(two_lines(name, status, p)));
+        let id = format!("member-{}", hex(&m));
+        let admin = group.admins.contains(&m);
+        h_flex()
+            .gap_3()
+            .h(px(44.))
+            .child(self.person(id, m, who, cx).flex_1().min_w_0())
+            .when(admin, |d| d.child(small(t!("Admin"), p).pr_2()))
+            .when(m != self.me, |d| {
+                d.child(self.block_button(button("block"), m, p))
+            })
+            .when(overrules(&group.admins, &self.me, &m), |d| {
+                let promote = button("promote").icon(I::Crown);
+                let promote = match admin {
+                    true => promote.primary().tooltip(t!("No longer admin")),
+                    false => promote.quiet(p).tooltip(t!("Make admin")),
+                };
+                d.child(promote.on_click(self.sends(Command::SetGroupAdmin {
+                    group: group.id,
+                    member: m,
+                    admin: !admin,
+                })))
+                .child(
+                    button("kick")
+                        .icon(I::UserMinus)
+                        .quiet(p)
+                        .tooltip(t!("Remove from group"))
+                        .on_click(self.sends(Command::RemoveGroupMember {
+                            group: group.id,
+                            member: m,
+                        })),
+                )
+            })
+    }
+
+    fn block_button(&self, b: Button, id: IdentityKey, p: Pal) -> Button {
+        let b = b.icon(I::Ban);
         if self.blocked.contains_key(&id) {
             let unblock = self.sends(Command::Unblock(id));
             b.danger().tooltip(t!("Unblock")).on_click(unblock)

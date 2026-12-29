@@ -116,10 +116,14 @@ impl HearthApp {
         }
     }
 
-    /// Unread messages in the window's title, muted conversations aside.
+    /// Unread messages in the window's title, muted conversations aside. A
+    /// request counts for one: a stranger does not choose what we see there.
     pub(super) fn show_badge(&mut self, window: &mut Window) {
-        let contacts = self.contacts.values().map(|c| (c.muted, c.unread));
-        let groups = self.groups.values().map(|g| (g.muted, g.unread));
+        let of = |accepted, unread: u32| if accepted { unread } else { unread.min(1) };
+        let contacts = self.contacts.values();
+        let contacts = contacts.map(|c| (c.muted, of(c.accepted, c.unread)));
+        let groups = self.groups.values();
+        let groups = groups.map(|g| (g.muted, of(g.accepted, g.unread)));
         let n = contacts
             .chain(groups)
             .filter_map(|(muted, n)| (!muted).then_some(n))

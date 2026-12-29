@@ -546,11 +546,13 @@ impl HearthApp {
                                 .line_height(px(22.))
                                 .child(
                                     self.person(format!("name-{}", hex(&id)), m.from, name, cx)
+                                        .min_w_0()
+                                        .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.fg)
                                         .hover(|s| s.underline()),
                                 )
-                                .child(small(fmt_clock(m.ts), p)),
+                                .child(small(fmt_clock(m.ts), p).flex_none()),
                         )
                         .children(m.reply.map(|to| self.render_quote(ix, to, p, cx)))
                         .child(body),

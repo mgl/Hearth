@@ -32,9 +32,18 @@ impl HearthApp {
         let Some(ConvId::Group(g)) = self.current else {
             return Vec::new();
         };
-        let members = self.groups.get(&g).into_iter().flat_map(|g| &g.members);
-        let contacts = members.filter_map(|m| self.contacts.get(m));
-        contacts.filter_map(|c| c.announced_name.clone()).collect()
+        let Some(group) = self.groups.get(&g) else {
+            return Vec::new();
+        };
+        // a group with many has more than our contacts
+        let say: HashMap<_, _> = group.people.iter().map(|(id, who)| (id, who)).collect();
+        let name = |m: &IdentityKey| {
+            let to_us = self.contacts.get(m).and_then(|c| c.announced_name.clone());
+            to_us.or_else(|| Some(say.get(m)?.name.clone()))
+        };
+        let others = group.members.iter().filter(|m| **m != self.me);
+        let names = others.filter_map(name);
+        names.filter(|n| !n.is_empty()).collect()
     }
 
     /// Where a message names someone of its group, and whether it is us.

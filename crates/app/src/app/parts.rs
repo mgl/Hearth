@@ -318,22 +318,6 @@ pub(super) fn dot(color: Hsla, size: f32) -> Div {
     div().flex_none().size(px(size)).rounded_full().bg(color)
 }
 
-pub(super) fn section(label: impl Into<SharedString>, p: Pal) -> Div {
-    h_flex()
-        .pl_2()
-        .pr(px(6.))
-        .pt_4()
-        .pb_1()
-        .justify_between()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.muted_fg)
-                .child(label.into()),
-        )
-}
-
 pub(super) fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> Stateful<Div> {
     let hover = p.side_active.opacity(0.6);
     h_flex()

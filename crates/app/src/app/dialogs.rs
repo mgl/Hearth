@@ -10,6 +10,7 @@ use std::cell::Cell;
 mod devices;
 mod groups;
 mod people;
+mod picker;
 mod profile;
 mod setup;
 mod status;
@@ -18,6 +19,7 @@ pub(super) use devices::ShownLink;
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
 use people::AddContactDialog;
+pub(super) use picker::Picker;
 use profile::PassphraseDialog;
 use setup::SetupDialog;
 pub(super) use setup::{relay_example, relay_help};
@@ -30,6 +32,7 @@ pub(super) enum Modal {
     AddMembers {
         group: GroupId,
         selected: BTreeSet<IdentityKey>,
+        among: Picker,
     },
     AddChannel {
         group: GroupId,
@@ -61,7 +64,9 @@ pub(super) enum Modal {
     /// Become a device of someone: the code, and the name of this one.
     Join([Entity<InputState>; 2]),
     ContactInfo(IdentityKey),
-    GroupInfo(GroupId),
+    GroupInfo(GroupId, Picker),
+    /// Refuse all these requests.
+    RefuseAll(Vec<ConvId>),
     /// Take back a message we sent.
     DeleteMessage(ConvId, MsgId),
     ClearHistory(ConvId),
@@ -88,7 +93,8 @@ impl Modal {
             | Self::ShareScreen
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
-            | Self::GroupInfo(_)
+            | Self::GroupInfo(..)
+            | Self::RefuseAll(_)
             | Self::DeleteMessage(..)
             | Self::ClearHistory(_)
             | Self::Paste(_) => None,
@@ -297,7 +303,9 @@ impl HearthApp {
                 self.client.send(Command::JoinIdentity { code, name });
                 return false; // until the profile is there
             }
-            Modal::AddMembers { group, selected } => {
+            Modal::AddMembers {
+                group, selected, ..
+            } => {
                 if !selected.is_empty() {
                     self.client.send(Command::AddGroupMembers {
                         group: *group,
@@ -316,7 +324,16 @@ impl HearthApp {
             }),
             Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
             Modal::Paste(pasted) => self.send_pasted(pasted, window, cx),
-            Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::ShareScreen => {}
+            Modal::RefuseAll(all) => {
+                // but those answered since
+                for conv in all.iter().filter(|c| self.is_request(**c)) {
+                    self.client.send(match *conv {
+                        ConvId::Direct(id) => Command::RemoveContact(id),
+                        ConvId::Group(g) => Command::LeaveGroup(g),
+                    });
+                }
+            }
+            Modal::ContactInfo(_) | Modal::GroupInfo(..) | Modal::ShareScreen => {}
         }
         true
     }
@@ -333,9 +350,11 @@ impl HearthApp {
         let dialog = match &modal {
             Modal::AddContact(d) => self.add_contact_dialog(dialog, d, p, cx),
             Modal::CreateGroup(d) => self.new_group_dialog(dialog, d, p, cx),
-            Modal::AddMembers { group, selected } => {
-                self.add_members_dialog(dialog, group, selected, p, cx)
-            }
+            Modal::AddMembers {
+                group,
+                selected,
+                among,
+            } => self.add_members_dialog(dialog, group, selected, among, p, cx),
             Modal::AddChannel { name, .. } => dialog
                 .title(t!("New channel"))
                 .body(field(t!("Channel name"), Input::new(name), p))
@@ -378,7 +397,21 @@ impl HearthApp {
                 .footer(self.danger_footer(t!("Remove"), cx)),
             Modal::Join(fields) => self.join_dialog(dialog, fields, p, cx),
             Modal::ContactInfo(id) => self.contact_dialog(dialog, *id, p, cx),
-            Modal::GroupInfo(g) => self.group_dialog(dialog, *g, p, cx),
+            Modal::GroupInfo(g, among) => self.group_dialog(dialog, *g, among, p, cx),
+            Modal::RefuseAll(all) => dialog
+                .title(counted(
+                    "Refuse 1 request?",
+                    "Refuse %{count} requests?",
+                    all.len() as u64,
+                ))
+                .body(note(
+                    t!(
+                        "Their messages and invitations go. Nobody is told, and they may ask \
+                         again: to hear nothing more from someone, block them."
+                    ),
+                    p,
+                ))
+                .footer(self.danger_footer(t!("Refuse all"), cx)),
             Modal::DeleteMessage(..) => dialog
                 .title(t!("Delete this message?"))
                 .body(note(

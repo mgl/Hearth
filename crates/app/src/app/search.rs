@@ -1,6 +1,13 @@
 //! Search at the top of the sidebar: people, channels and messages.
 
+use super::sidebar::{Row, Section};
 use super::*;
+
+/// Where a name goes among those found: first those that the search begins.
+fn rank(name: &str, query: &str) -> (bool, String) {
+    let name = name.to_lowercase();
+    (!name.starts_with(query), name)
+}
 
 impl HearthApp {
     fn query(&self, cx: &App) -> String {
@@ -12,6 +19,7 @@ impl HearthApp {
             none if none.is_empty() => self.found.clear(),
             text => self.client.send(Command::Search(text)),
         }
+        self.nav.to_top();
         cx.notify();
     }
 
@@ -24,11 +32,13 @@ impl HearthApp {
     pub(super) fn end_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.found.clear();
+        self.nav.reveal();
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
-    /// The people and channels with every word of `query` in their name.
+    /// The people and channels with every word of `query` in their name, the
+    /// closest first.
     fn named(&self, query: &str) -> Vec<(ConvId, Option<String>, String)> {
         let people = self.contacts.values().filter(|c| c.accepted);
         let people = people.map(|c| (ConvId::Direct(c.id), None, c.name.clone()));
@@ -44,7 +54,13 @@ impl HearthApp {
             let name = name.to_lowercase();
             words.iter().all(|w| name.contains(w))
         });
-        named.collect()
+        let mut named: Vec<_> = named.collect();
+        // the channels of a group stay in their order
+        named.sort_by_cached_key(|(conv, _, name)| match conv {
+            ConvId::Direct(_) => rank(name, query),
+            ConvId::Group(g) => rank(&self.groups[g].name, query),
+        });
+        named
     }
 
     /// Open what the search shows first.
@@ -128,83 +144,94 @@ impl HearthApp {
     }
 
     /// What the search finds, in the place of the conversations.
-    pub(super) fn render_found(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn found_rows(&self, cx: &App) -> Option<Vec<Row>> {
         let query = self.query(cx);
         if query.is_empty() {
             return None;
         }
-        let named = self.named(&query);
-        let nothing = named.is_empty() && self.found.is_empty();
-        let named = named
-            .into_iter()
-            .enumerate()
-            .map(|(i, (conv, channel, name))| {
-                nav_row(("named", i), false, p)
-                    .child(match conv {
-                        ConvId::Direct(id) => self.face(&id, 22.).into_any_element(),
-                        ConvId::Group(_) => icon(I::Hash, 16., p.muted_fg).into_any_element(),
-                    })
-                    .child(div().flex_1().min_w_0().truncate().child(name))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.select(Some(conv), channel.clone(), window, cx);
-                        this.end_search(window, cx);
-                    }))
+        let named = self.named(&query).into_iter().enumerate();
+        let mut rows: Vec<_> = named
+            .map(|(i, (conv, channel, name))| Row::Named(i, conv, channel, name))
+            .collect();
+        if !self.found.is_empty() {
+            let (of, folds) = (Section::Messages, false);
+            rows.push(Row::Title { of, folds });
+            rows.extend((0..self.found.len()).map(Row::Found));
+        }
+        if rows.is_empty() {
+            rows.push(Row::Nothing(t!("Nothing found.").into()));
+        }
+        Some(rows)
+    }
+
+    pub(super) fn render_named(
+        &self,
+        i: usize,
+        conv: ConvId,
+        channel: Option<String>,
+        name: String,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        nav_row(("named", i), false, p)
+            .child(match conv {
+                ConvId::Direct(id) => self.face(&id, 22.).into_any_element(),
+                ConvId::Group(_) => icon(I::Hash, 16., p.muted_fg).into_any_element(),
             })
-            .collect::<Vec<_>>();
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.select(Some(conv), channel.clone(), window, cx);
+                this.end_search(window, cx);
+            }))
+    }
+
+    pub(super) fn render_found(
+        &self,
+        i: usize,
+        m: &MessageView,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let query = self.query(cx);
         let words: Vec<_> = query.split_whitespace().collect();
-        let messages = self.found.iter().enumerate().map(|(i, m)| {
-            let of = match &m.channel {
-                Some(ch) => format!("{} · #{ch}", self.conv_title(&m.conv)),
-                None => self.conv_title(&m.conv),
-            };
-            let from = if m.outgoing {
-                t!("You").into()
-            } else {
-                self.name_of(&m.from)
-            };
-            let small = || div().text_xs().text_color(p.muted_fg);
-            let m = m.clone();
-            nav_row(("found", i), self.marked == Some(m.id), p)
-                .h_auto()
-                .py_1p5()
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_0p5()
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .child(small().flex_1().min_w_0().truncate().child(of))
-                                .child(small().flex_none().child(fmt_time(m.ts))),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .child(format!("{from}: {}", messages::excerpt(&m, &words))),
-                        ),
-                )
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, window, cx| this.go_to(&m, window, cx)),
-                )
-        });
-        Some(
-            v_flex()
-                .when(nothing, |d| {
-                    d.child(
-                        div()
-                            .px_2()
-                            .py_3()
-                            .text_sm()
-                            .text_color(p.muted_fg)
-                            .child(t!("Nothing found.")),
-                    )
-                })
-                .children(named)
-                .when(!self.found.is_empty(), |d| {
-                    d.child(section(t!("Messages"), p))
-                })
-                .children(messages),
-        )
+        let of = match &m.channel {
+            Some(ch) => format!("{} · #{ch}", self.conv_title(&m.conv)),
+            None => self.conv_title(&m.conv),
+        };
+        let from = match m.outgoing {
+            true => t!("You").into(),
+            false => self.name_of(&m.from),
+        };
+        let text = format!("{from}: {}", messages::excerpt(m, &words));
+        let (about, when) = (small(of, p), small(fmt_time(m.ts), p));
+        let about = h_flex()
+            .gap_2()
+            .child(about.flex_1().min_w_0().truncate())
+            .child(when.flex_none());
+        let lines = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_0p5()
+            .child(about)
+            .child(div().truncate().child(text));
+        let m = m.clone();
+        nav_row(("found", i), self.marked == Some(m.id), p)
+            .h_full()
+            .child(lines)
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, window, cx| this.go_to(&m, window, cx)),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rank;
+
+    #[test]
+    fn the_closest_name_comes_first() {
+        let mut names = ["Talia", "alice 2", "Alice", "Team ali", "Ali Baba"];
+        names.sort_by_cached_key(|n| rank(n, "ali"));
+        assert_eq!(names, ["Ali Baba", "Alice", "alice 2", "Talia", "Team ali"]);
     }
 }
