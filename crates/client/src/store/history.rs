@@ -213,7 +213,7 @@ pub(super) const IDS: usize = 512;
 struct Ids {
     page: Page,
     #[serde(skip)]
-    first: MsgId,
+    first: Option<MsgId>,
     #[serde(skip)]
     len: usize,
 }
@@ -265,7 +265,7 @@ impl Pages {
         for i in &mut self.seen {
             match i.page.open::<MsgId>(&read(&i.page.id)?) {
                 Ok(some) => {
-                    (i.first, i.len) = (some.first().copied().unwrap_or_default(), some.len());
+                    (i.first, i.len) = (some.first().copied(), some.len());
                     ids.extend(some);
                 }
                 Err(e) => tracing::error!("the ids of some messages are lost: {e:#}"),
@@ -309,9 +309,9 @@ impl Pages {
         let mut all = Vec::with_capacity(ids.len() / IDS + 2);
         // where the pages saved end
         let mut end = 0;
-        let whole = |i: &Ids| i.len > 0 && seen::contains(seen, &i.first);
-        if let Some(n) = self.seen.iter().position(whole)
-            && let Some(at) = ids.iter().position(|id| *id == self.seen[n].first)
+        let there = |i: &Ids| i.first.is_some_and(|id| seen::contains(seen, &id));
+        if let Some(n) = self.seen.iter().position(there)
+            && let Some(at) = ids.iter().position(|id| Some(*id) == self.seen[n].first)
         {
             if at > 0 && n > 0 {
                 // some of its ids are still there
@@ -321,7 +321,8 @@ impl Pages {
                 end = at;
                 for i in &self.seen[n..] {
                     let last = end + i.len == ids.len();
-                    if ids.get(end) != Some(&i.first) || i.len < IDS && !last {
+                    let follows = ids.get(end).is_some_and(|id| Some(*id) == i.first);
+                    if !follows || i.len < IDS && !last {
                         break;
                     }
                     end += i.len;
@@ -329,14 +330,13 @@ impl Pages {
                 }
             }
         }
-        while end < ids.len() {
-            let some: Vec<_> = ids.range(end..).take(IDS).collect();
+        let new_ids: Vec<_> = ids.range(end..).collect();
+        for some in new_ids.chunks(IDS) {
             all.push(Ids {
                 page: Page::seal(&some, new)?,
-                first: *some[0],
+                first: Some(*some[0]),
                 len: some.len(),
             });
-            end += some.len();
         }
         Ok(all)
     }

@@ -540,6 +540,7 @@ fn a_save_writes_only_the_ids_that_are_new() {
     };
     assert_eq!(upto(&mut s, &mut st, 0, 0), (0, 0));
     assert_eq!(upto(&mut s, &mut st, 0, 1), (1, 0));
+    assert_eq!(upto(&mut s, &mut st, 1, 1), (0, 0), "the page is short");
     assert_eq!(upto(&mut s, &mut st, 1, IDS), (1, 1));
     assert_eq!(upto(&mut s, &mut st, IDS, IDS), (0, 0));
     assert_eq!(upto(&mut s, &mut st, IDS, IDS + 1), (1, 0), "it was full");
@@ -573,6 +574,27 @@ fn a_save_writes_only_the_ids_that_are_new() {
         .collect::<std::collections::VecDeque<_>>()
         .into();
     assert_eq!(upto(&mut s, &mut st, 3, 4), (1, 40));
+    // or go before them
+    let before_them = std::iter::once(id(9)).chain((0..4).map(id));
+    st.seen = before_them
+        .collect::<std::collections::VecDeque<_>>()
+        .into();
+    assert_eq!(upto(&mut s, &mut st, 4, 5), (1, 1));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Those of another device come all at once.
+#[test]
+fn a_whole_conversation_is_cut_in_pages() {
+    let (dir, mut s, mut st) = two_conversations();
+    let before = pages(&dir).len();
+    let all: std::collections::VecDeque<_> = (0..=PAGE as u8).map(|n| message(n, None)).collect();
+    st.history.insert(A, all.clone().into());
+    s.save(&mut st).unwrap();
+    assert_eq!(pages(&dir).len(), before + 1);
+    drop(s);
+    let (_s, read) = Storage::open(&dir, None, 0).unwrap();
+    assert!(read.history[&A].iter().eq(&all));
     std::fs::remove_dir_all(dir).ok();
 }
 
