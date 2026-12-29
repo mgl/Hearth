@@ -3882,7 +3882,7 @@ dependencies = [
  "web-time",
  "windows 0.62.2",
  "windows-capture 2.0.1",
- "windows-core 0.62.2",
+ "windows-core 0.101.0",
  "xcap",
  "zune-jpeg",
 ]

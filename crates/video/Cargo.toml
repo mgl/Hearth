@@ -59,7 +59,7 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Ole", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_WindowsAndMessaging",
 ], optional = true }
 # named by what its macro writes
-windows-core = { version = "0.62.2", optional = true }
+windows-core = { version = "0.101.0", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6.2", optional = true }
