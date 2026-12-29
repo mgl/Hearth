@@ -27,6 +27,8 @@ pub enum MediaKind {
     /// What the members tell each other about their videos: little, and as
     /// urgent as voice.
     Control = 3,
+    /// Opus too: the sound of a shared screen.
+    Sound = 4,
 }
 
 impl MediaKind {
@@ -36,6 +38,7 @@ impl MediaKind {
             1 => Some(Self::Voice),
             2 => Some(Self::Video),
             3 => Some(Self::Control),
+            4 => Some(Self::Sound),
             _ => None,
         }
     }
@@ -116,6 +119,12 @@ mod tests {
         assert_eq!(unstamp(b"abc"), None);
     }
 
+    #[test]
+    fn a_frame_fits_with_all_its_proofs() {
+        let proofs = MAX_PROOFS * PROOF_LEN;
+        assert_eq!(MAX_FRAME + HEADER_LEN + 16 + proofs, MAX_MEDIA_PACKET);
+    }
+
     fn packet(len: usize) -> Vec<u8> {
         let mut p = Vec::new();
         MediaHeader {
@@ -144,7 +153,8 @@ mod tests {
             (1, Some(MediaKind::Voice)),
             (2, Some(MediaKind::Video)),
             (3, Some(MediaKind::Control)),
-            (4, None),
+            (4, Some(MediaKind::Sound)),
+            (5, None),
         ] {
             let mut p = packet(100);
             p[0] = byte;

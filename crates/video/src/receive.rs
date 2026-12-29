@@ -1,8 +1,9 @@
 //! Frames put back together, in order, from packets that may be lost or come
-//! late. AV1 frames need those before them: a missing one is asked for again,
+//! late. Frames need those before them: a missing one is asked for again,
 //! and when that takes too long, the sender is asked to start over with a key
 //! frame.
 
+use crate::Codec;
 use crate::packet::{MAX_ASKED, Piece};
 use bytes::Bytes;
 use std::collections::BTreeMap;
@@ -23,6 +24,7 @@ const MAX_BYTES: usize = 4 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
+    pub codec: Codec,
     pub key: bool,
     pub number: u32,
     pub time_ms: u32,
@@ -49,6 +51,7 @@ struct Partial {
 }
 
 struct Known {
+    codec: Codec,
     key: bool,
     time_ms: u32,
     pieces: Vec<Option<Bytes>>,
@@ -96,12 +99,14 @@ impl Receiver {
             return;
         };
         let k = f.known.get_or_insert_with(|| Known {
+            codec: p.codec,
             key: p.key,
             time_ms: p.time_ms,
             pieces: vec![None; p.count as usize],
             missing: p.count as usize,
         });
-        if (k.key, k.time_ms, k.pieces.len()) != (p.key, p.time_ms, p.count as usize) {
+        let same = (k.codec, k.key, k.time_ms) == (p.codec, p.key, p.time_ms);
+        if !same || k.pieces.len() != p.count as usize {
             return;
         }
         let slot = &mut k.pieces[p.index as usize];
@@ -203,6 +208,7 @@ impl Receiver {
         self.refresh_asked = None;
         let k = f.known?;
         Some(Frame {
+            codec: k.codec,
             key: k.key,
             number,
             time_ms: k.time_ms,
@@ -281,7 +287,8 @@ mod tests {
 
     fn frame(n: u32, key: bool, pieces: usize) -> Vec<Piece> {
         let data = vec![n as u8; PIECE * (pieces - 1) + 1];
-        split(Source::Camera, key, n, n.wrapping_mul(33), data.into()).collect()
+        let what = (Codec::Hevc, key);
+        split(Source::Camera, what, n, n.wrapping_mul(33), data.into()).collect()
     }
 
     struct Bench {
@@ -338,8 +345,8 @@ mod tests {
         b.push(&f0[2..]); // twice
         let f = b.r.take().unwrap();
         assert_eq!(
-            (f.number, f.key, f.time_ms, f.data.len()),
-            (0, true, 0, 2 * PIECE + 1)
+            (f.number, f.codec, f.key, f.time_ms, f.data.len()),
+            (0, Codec::Hevc, true, 0, 2 * PIECE + 1)
         );
         assert!(b.r.take().is_none(), "2 needs 1");
         b.push(&frame(1, false, 2));
@@ -497,7 +504,7 @@ mod tests {
         for n in 2.. {
             let len = left.min(1000 * PIECE);
             let data = vec![0; len].into();
-            b.push(&split(Source::Camera, false, n, 0, data).collect::<Vec<_>>());
+            b.push(&split(Source::Camera, (Codec::Av1, false), n, 0, data).collect::<Vec<_>>());
             left -= len;
             assert_eq!(b.r.bytes, MAX_BYTES - left);
             if left == 0 {

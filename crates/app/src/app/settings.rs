@@ -15,6 +15,10 @@ const UPDATES: bool = hearth_client::update::ENABLED;
 #[cfg(target_arch = "wasm32")]
 const UPDATES: bool = false;
 
+/// The browser decides for itself what the graphics card does, and does not
+/// share the sound of a screen.
+const DESKTOP: bool = cfg!(not(target_arch = "wasm32"));
+
 /// Width of the list of parts, beside the one shown.
 const PARTS_W: f32 = 240.;
 /// Lines longer than that are hard to read.
@@ -873,7 +877,44 @@ impl HearthApp {
             ))
             .child(card(sound, p))
             .child(card([self.talk_setting(p, cx).into_any_element()], p))
+            .when(DESKTOP, |d| d.child(self.video_card(p, cx)))
             .child(small("Also applies to the current call.", p))
+    }
+
+    /// What videos may use, and what goes with a screen.
+    fn video_card(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        let card_text = (
+            "Hardware acceleration for video (recommended)",
+            "The graphics card encodes and decodes videos when it can, which spares the \
+             processor. Turn off only if videos look broken.",
+        );
+        let use_card = |this: &mut Self, on| {
+            this.graphics_card = on;
+            this.client.send(Command::SetGraphicsCard(on));
+        };
+        let sound_text = (
+            "Share the sound of your screen",
+            "With a screen you share, the others also hear what your other programs play.",
+        );
+        let rows = [
+            self.option(
+                "graphics-card",
+                card_text,
+                self.graphics_card,
+                use_card,
+                p,
+                cx,
+            ),
+            self.option(
+                "screen-sound",
+                sound_text,
+                self.screen_sound,
+                Self::share_sound,
+                p,
+                cx,
+            ),
+        ];
+        card(rows.map(|r| r.into_any_element()), p)
     }
 
     fn notifications_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {

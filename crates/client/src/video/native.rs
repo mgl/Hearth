@@ -2,18 +2,26 @@
 //! videos, which captures and encodes it, and one for each we get, which
 //! decodes it.
 
+#[path = "encoding.rs"]
+mod encoding;
+#[cfg(native_audio)]
+#[path = "sound.rs"]
+mod sound;
+
 use super::{Decode, DecoderFactory, Picture, Pictures, Shown, What};
 use crate::api::{AudioDevice, Event, ScreenView};
 use crate::engine::Internal;
 use crate::media::MediaShared;
+use encoding::{Encoded, Encoding, Terms};
 use hearth_proto::IdentityKey;
-use hearth_video::Source;
 use hearth_video::capture::{self, Slot, Taken};
-use hearth_video::codec::{Config, Decoder, Encoder};
+use hearth_video::codec::Config;
+use hearth_video::hardware::{self, Player, decodes};
 use hearth_video::ladder::{Ladder, largest};
 use hearth_video::picture::{I420, Order, Pixels, Scaler, fit, to_bgra};
 use hearth_video::receive::Frame;
 use hearth_video::timing::Timing;
+use hearth_video::{Codecs, Source};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -167,6 +175,11 @@ impl Job {
         if !self.unless_stopped(|| self.media.video.show(self.source, true)) {
             return Ok(());
         }
+        #[cfg(native_audio)]
+        let _sound = match what {
+            What::Screen(id) => Some(sound::Sound::start(self.media.clone(), id.clone(), real)),
+            What::Camera(_) => None,
+        };
         self.encode(&slot)
     }
 
@@ -174,7 +187,7 @@ impl Job {
         let video = &self.media.video;
         let started = Instant::now();
         let mut ladder: Option<Ladder> = None;
-        let mut encoder: Option<(Encoder, (u32, u32), u32)> = None;
+        let mut encoding = Encoding::new();
         let (mut scaler, mut scaled) = (Scaler::default(), I420::default());
         let mut latest: Option<I420> = None;
         // not encoded yet, or not at this size
@@ -229,32 +242,25 @@ impl Job {
                 fps: format.fps,
                 bps,
             };
-            let encoder = match &mut encoder {
-                Some((e, s, fps)) if (*s, *fps) == (size, format.fps) => {
-                    e.set_rate(bps);
-                    e
-                }
-                other => {
-                    tracing::debug!(
-                        "{:?}: {}x{}, {} frames/s, {} kb/s",
-                        self.source,
-                        size.0,
-                        size.1,
-                        format.fps,
-                        bps / 1000
-                    );
-                    let new = Encoder::new(config)?;
-                    &mut other.insert((new, size, format.fps)).0
-                }
-            };
             let key = video.take_key_wanted(self.source);
-            let frame = encoder.encode(picture, key)?;
-            let made = frame.as_ref().map(|(data, key)| (data.len(), *key));
+            let terms = Terms {
+                read: video.read_by_all(),
+                card: video.card.load(Ordering::Relaxed),
+            };
+            let Encoded::Frame(frame) = encoding.encode(picture, config, terms, key)? else {
+                // the processor goes on, with a key frame
+                fresh = true;
+                continue;
+            };
+            let made = frame.as_ref().map(|(data, (_, key))| (data.len(), *key));
             timing.made(now, format.fps, fresh, made);
             fresh = ladder.encoded(now.elapsed());
-            if let Some((data, key)) = frame {
+            if fresh {
+                encoding.too_slow();
+            }
+            if let Some((data, what)) = frame {
                 let time = started.elapsed().as_millis() as u32;
-                self.unless_stopped(|| video.send(self.source, key, time, data.into()));
+                self.unless_stopped(|| video.send(self.source, what, time, data.into()));
             }
         }
     }
@@ -328,25 +334,25 @@ impl Pattern {
     }
 }
 
-pub struct Decoders(pub Arc<Pictures>);
+/// Where the pictures go, and whether the graphics card may make them.
+pub struct Decoders(pub Arc<Pictures>, pub Arc<AtomicBool>);
 
 impl DecoderFactory for Decoders {
     fn open(&self, of: IdentityKey, source: Source) -> Box<dyn Decode> {
         let (frames, queue) = mpsc::sync_channel(BEHIND);
         let broken = Arc::new(AtomicBool::new(false));
-        let (pictures, failed) = (self.0.clone(), broken.clone());
+        let (pictures, card, failed) = (self.0.clone(), self.1.clone(), broken.clone());
         let spawned = thread::Builder::new()
             .name("hearth-decoder".into())
-            .spawn(move || {
-                if let Err(e) = decode((Some(of), source), &queue, &pictures, &failed) {
-                    tracing::warn!("{e}");
-                    failed.store(true, Ordering::Relaxed);
-                }
-            });
+            .spawn(move || decode((Some(of), source), &queue, &pictures, &card, &failed));
         if let Err(e) = spawned {
             tracing::warn!("no thread to decode a video: {e}");
         }
         Box::new(Decoding { frames, broken })
+    }
+
+    fn reads(&self) -> Codecs {
+        hardware::reads(self.1.load(Ordering::Relaxed))
     }
 }
 
@@ -408,9 +414,10 @@ fn decode(
     of: Shown,
     queue: &mpsc::Receiver<Frame>,
     pictures: &Pictures,
+    card: &AtomicBool,
     broken: &AtomicBool,
-) -> Result<(), String> {
-    let mut decoder = Decoder::new()?;
+) {
+    let mut player = Player::default();
     let mut shown = Instant::now();
     let mut stats = Stats::default();
     let mut next = queue.recv().ok();
@@ -418,7 +425,11 @@ fn decode(
         let waiting = queue.try_recv().ok();
         let show = worth_showing(waiting.is_some(), shown.elapsed());
         let start = Instant::now();
-        let decoded = decoder.decode(&f.data, |p| {
+        let card = card
+            .load(Ordering::Relaxed)
+            .then(|| decodes(f.codec).ready());
+        let card = card.flatten();
+        let decoded = player.decode(f.codec, &f.data, card.as_ref(), |p| {
             if show {
                 stats.shown += 1;
                 shown = Instant::now();
@@ -435,11 +446,14 @@ fn decode(
         if let Err(e) = decoded {
             tracing::debug!("{:?}: frame {}: {e}", of.1, f.number);
             broken.store(true, Ordering::Relaxed);
+            // nothing else reads these: the others have to know
+            if player.lost(f.codec) {
+                decodes(f.codec).give_up(&e);
+            }
         }
         stats.decoded(of.1, start.elapsed());
         next = waiting.or_else(|| queue.recv().ok());
     }
-    Ok(())
 }
 
 /// Answers with [`Event::Cameras`].
@@ -496,6 +510,7 @@ fn list(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hearth_video::Codec;
 
     #[test]
     fn a_late_picture_is_shown_now_and_then() {
@@ -513,6 +528,7 @@ mod tests {
         };
         let mut take = |key| {
             d.frame(Frame {
+                codec: Codec::Av1,
                 key,
                 number: 0,
                 time_ms: 0,
@@ -526,6 +542,12 @@ mod tests {
         assert!(take(true));
         queue.recv().unwrap();
         assert!(take(false));
+    }
+
+    #[test]
+    fn av1_is_always_read() {
+        let d = Decoders(Arc::default(), Arc::new(AtomicBool::new(false)));
+        assert!(d.reads() == Codecs::AV1);
     }
 
     #[test]
@@ -553,8 +575,12 @@ mod tests {
         let of = (Some([1; 32]), Source::Camera);
         let (frames, queue) = mpsc::sync_channel(BEHIND);
         let pictures = Arc::new(Pictures::default());
-        let (to, broken) = (pictures.clone(), AtomicBool::new(false));
-        let decoding = thread::spawn(move || decode(of, &queue, &to, &broken));
+        let (to, card, broken) = (
+            pictures.clone(),
+            AtomicBool::new(true),
+            AtomicBool::new(false),
+        );
+        let decoding = thread::spawn(move || decode(of, &queue, &to, &card, &broken));
         let start = Instant::now();
         let (mut sent, mut seen) = (0, 0);
         // waits when the queue is full: it hardly ever gets empty
@@ -565,6 +591,7 @@ mod tests {
             let data = data.clone();
             let (key, number, time_ms) = (false, 0, 0);
             (frames.send(Frame {
+                codec: Codec::Av1,
                 key,
                 number,
                 time_ms,
@@ -577,7 +604,7 @@ mod tests {
             seen += (new && start.elapsed() > 2 * (seen + 1) * LATE) as u32;
         }
         drop(frames);
-        decoding.join().unwrap().unwrap();
+        decoding.join().unwrap();
         assert!(seen >= 3, "{seen} pictures of {sent} frames");
     }
 }

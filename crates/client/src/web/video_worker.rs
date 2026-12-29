@@ -1,25 +1,27 @@
-//! The video worker: the browser's AV1 codec (WebCodecs) between the page,
+//! The video worker: the browser's codecs (WebCodecs) between the page,
 //! which opens cameras and screens and shows pictures, and the client worker,
 //! which holds the keys and the connection.
 //!
 //! ```text
-//! page --pictures of a camera or a screen--> here --AV1 frames--> client worker
-//! client worker --decrypted AV1 frames--> here --BGRA pictures--> page
+//! page --pictures of a camera or a screen--> here --frames--> client worker
+//! client worker --decrypted frames--> here --BGRA pictures--> page
 //! ```
 //!
 //! What to send is the client worker's to say (`go`, many times a second):
-//! the bit rate, the size, the frame rate, a key frame.
+//! the bit rate, the size, the frame rate, a key frame, the codecs that the
+//! others decode.
 
 use super::webcodecs::{
-    Callbacks, Decoder, EncodedVideoChunk, Encoder, Picture, VideoFrame, canvas_2d,
+    self, Callbacks, Decoder, EncodedVideoChunk, Encoder, Picture, VideoFrame, canvas_2d,
 };
 use super::worker::scope;
 use super::{get, js_err, kind, msg, obj};
-use crate::video::platform::{name, number, source};
+use crate::video::platform::{codec, name, number, source};
 use gloo_timers::callback::Interval;
-use hearth_video::Source;
+use hearth_video::codecs::{Load, Means, choose};
 use hearth_video::picture::{fit, mirror};
 use hearth_video::timing::Timing;
+use hearth_video::{Codec, Codecs, Source};
 use js_sys::{Array, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
@@ -31,8 +33,6 @@ use web_sys::{
 };
 use web_time::Instant;
 
-/// Main profile, up to 2560 × 1440, 8 bits.
-const CODEC: &str = "av01.0.12M.08";
 /// How often to look whether a frame is due without a new picture.
 const LOOK_EVERY_MS: u32 = 20;
 
@@ -136,7 +136,7 @@ fn stop(s: Source) {
 fn ended(s: Source, run: u32, why: JsValue) {
     let message = match get(&why, "name").as_string().as_deref() {
         Some("NotSupportedError") => {
-            "this browser cannot encode AV1. Update your browser.".to_string()
+            "this browser cannot encode video. Update your browser.".to_string()
         }
         _ => js_err(why).to_string(),
     };
@@ -186,11 +186,16 @@ struct Go {
     bps: u32,
     max: (u32, u32),
     fps: u32,
+    read: Codecs,
+    slow: bool,
 }
 
 /// What the encoder is set to.
 #[derive(Clone, Copy, PartialEq)]
 struct Config {
+    codec: Codec,
+    /// On the card, if the browser listens.
+    card: bool,
     size: (u32, u32),
     fps: u32,
     bps: u32,
@@ -224,12 +229,15 @@ struct State {
     fresh: bool,
     key: bool,
     timing: Timing,
+    /// What the browser encodes, once it said so.
+    means: Option<Means>,
     encoder: Option<Encoder>,
     config: Option<Config>,
     canvas: Option<OffscreenCanvas>,
     began: Instant,
-    /// The pictures in the encoder: their time, and when they got there.
-    started: VecDeque<(f64, Instant)>,
+    /// The pictures in the encoder: their time, when they got there, and the
+    /// codec.
+    started: VecDeque<(f64, Instant, Codec)>,
     stats: Stats,
 }
 
@@ -257,6 +265,7 @@ impl Sending {
             fresh: false,
             key: false,
             timing: Timing::new(s, now),
+            means: None,
             encoder: None,
             config: None,
             canvas: None,
@@ -296,6 +305,14 @@ impl Sending {
                     Interval::new(LOOK_EVERY_MS, with(Self::encode)),
                     Interval::new(1000, with(Self::log)),
                 ],
+            }
+        });
+        let weak = Rc::downgrade(&this);
+        spawn_local(async move {
+            let means = webcodecs::means().await;
+            tracing::debug!("the browser encodes {means:?}");
+            if let Some(this) = weak.upgrade() {
+                this.state.borrow_mut().means = Some(means);
             }
         });
         if let Some(reader) = reader {
@@ -339,6 +356,8 @@ impl Sending {
                 bps: number(m, "bps"),
                 max: (number(m, "width"), number(m, "height")),
                 fps: number(m, "fps").max(1),
+                read: Codecs::from_bits(number(m, "read") as u8),
+                slow: get(m, "slow").is_truthy(),
             });
             state.key |= get(m, "key").as_bool().unwrap_or(false);
         }
@@ -359,7 +378,7 @@ impl Sending {
     }
 
     fn output(&self, chunk: &EncodedVideoChunk) {
-        self.state.borrow_mut().done(chunk.timestamp());
+        let codec = self.state.borrow_mut().done(chunk.timestamp());
         let data = Uint8Array::new_with_length(chunk.byte_length());
         if let Err(e) = chunk.copy_to(&data) {
             return self.fail(e);
@@ -368,12 +387,17 @@ impl Sending {
         let fields = [
             ("source", name(self.source).into()),
             ("key", (chunk.kind() == "key").into()),
+            ("codec", (codec as u8).into()),
             ("data", data.into()),
         ];
         to_client(&msg("chunk", &fields), &Array::of1(&buffer));
     }
 
     fn fail(&self, why: JsValue) {
+        if self.state.borrow_mut().try_another() {
+            tracing::warn!("{:?}: another encoder: {}", self.source, js_err(why));
+            return;
+        }
         // unless another took its place
         if sending(self.source).is_some_and(|s| s.run == self.run) {
             ended(self.source, self.run, why);
@@ -419,7 +443,7 @@ impl State {
     /// `false`: a new picture was skipped, the encoder being late.
     fn encode(&mut self, source: Source, callbacks: &Callbacks) -> Result<bool, JsValue> {
         let now = Instant::now();
-        let (Some(go), Some(latest)) = (self.go, &self.latest) else {
+        let (Some(go), Some(latest), Some(means)) = (self.go, &self.latest, self.means) else {
             return Ok(true);
         };
         if !self.timing.is_time(now, self.fresh || self.key) {
@@ -443,18 +467,22 @@ impl State {
             0 => go.bps,
             rounded => rounded,
         };
+        let (codec, card) = choose(go.read, means, Load::of(size, go.fps, go.slow));
         let config = Config {
+            codec,
+            card,
             size,
             fps: go.fps,
             bps,
         };
         if self.config != Some(config) {
-            self.config = Some(config);
+            let before = self.config.replace(config);
+            self.key |= before.is_none_or(|b| (b.codec, b.card) != (codec, card));
             encoder.configure(&config.to_js(source))?;
         }
         let how = obj(&[("keyFrame", self.key.into())]);
         encoder.encode(&picture, &how)?;
-        self.started.push_back((time, now));
+        self.started.push_back((time, now, codec));
         self.stats.encoded += 1;
         self.timing.made(now, go.fps, self.fresh, None);
         self.fresh = false;
@@ -462,12 +490,33 @@ impl State {
         Ok(true)
     }
 
-    /// The encoder made a frame of the picture of this time.
-    fn done(&mut self, time: f64) {
+    /// The encoder made a frame of the picture of this time: in which codec.
+    fn done(&mut self, time: f64) -> Codec {
         self.stats.done += 1;
-        while let Some((_, since)) = self.started.pop_front_if(|(t, _)| *t <= time) {
+        let mut codec = self.config.map_or(Codec::Av1, |c| c.codec);
+        while let Some((_, since, of)) = self.started.pop_front_if(|(t, ..)| *t <= time) {
             self.stats.slowest = self.stats.slowest.max(since.elapsed().as_millis());
+            codec = of;
         }
+        codec
+    }
+
+    /// The encoder failed: do without it, unless it was the last resort.
+    fn try_another(&mut self) -> bool {
+        let (Some(c), Some(means)) = (self.config, &mut self.means) else {
+            return false;
+        };
+        if c.card {
+            means.card = means.card.without(c.codec);
+        } else if c.codec != Codec::Av1 {
+            means.processor = means.processor.without(c.codec);
+        } else {
+            return false;
+        }
+        (self.encoder, self.config) = (None, None);
+        self.started.clear();
+        self.fresh = true;
+        true
     }
 }
 
@@ -477,15 +526,8 @@ impl Config {
             Source::Camera => "motion",
             Source::Screen => "text",
         };
-        obj(&[
-            ("codec", CODEC.into()),
-            ("width", self.size.0.into()),
-            ("height", self.size.1.into()),
-            ("bitrate", self.bps.into()),
-            ("framerate", self.fps.into()),
-            ("latencyMode", "realtime".into()),
-            ("contentHint", hint.into()),
-        ])
+        let codec = (self.codec, self.card);
+        webcodecs::encoder_config(codec, self.size, (self.fps, self.bps), hint)
     }
 }
 
@@ -519,7 +561,7 @@ fn timed(
 /// A video of someone else, stopped on drop.
 struct Decoding {
     of: Of,
-    decoder: RefCell<Option<Decoder>>,
+    decoder: RefCell<Option<(Decoder, Codec)>>,
     /// The picture to show once the one being copied is.
     next: RefCell<Option<Picture>>,
     copying: Cell<bool>,
@@ -563,16 +605,14 @@ impl Decoding {
     /// `false`: it takes a key frame first.
     fn decode(&self, m: &JsValue) -> Result<bool, JsValue> {
         let key = get(m, "key").is_truthy();
+        let codec = codec(m).unwrap_or(Codec::Av1);
         let mut slot = self.decoder.borrow_mut();
         let decoder = match &mut *slot {
-            Some(d) if !d.is_closed() => d,
+            Some((d, of)) if !d.is_closed() && *of == codec => d,
             _ if !key => return Ok(false),
             other => {
-                let new = other.insert(Decoder::new(&self.callbacks)?);
-                new.configure(&obj(&[
-                    ("codec", CODEC.into()),
-                    ("optimizeForLatency", true.into()),
-                ]))?;
+                let (new, _) = other.insert((Decoder::new(&self.callbacks)?, codec));
+                new.configure(&webcodecs::decoder_config(codec))?;
                 new
             }
         };
@@ -588,14 +628,16 @@ impl Decoding {
 
     /// Nothing can be shown until a key frame.
     fn broken(&self, why: Option<JsValue>) {
-        if let Some(e) = why {
-            tracing::debug!("{:?}: {}", self.of.1, js_err(e));
-        }
-        self.decoder.take();
-        let fields = [
+        let decoder = self.decoder.take();
+        let mut fields = vec![
             ("who", self.of.0.as_str().into()),
             ("source", name(self.of.1).into()),
         ];
+        if let Some(e) = why {
+            tracing::debug!("{:?}: {}", self.of.1, js_err(e));
+            // it does not decode it after all
+            fields.extend(decoder.map(|(_, codec)| ("codec", (codec as u8).into())));
+        }
         to_client(&msg("broken", &fields), &Array::new());
     }
 

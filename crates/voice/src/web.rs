@@ -41,7 +41,8 @@ extern "C" {
     fn port(this: &Message) -> MessagePort;
     #[wasm_bindgen(method, getter)]
     fn client(this: &Message) -> MessagePort;
-    /// Sender (32 bytes), counter (`BigInt`) and payload of each frame, or
+    /// Sender (32 bytes), counter (`BigInt`), payload, and whether it is the
+    /// sound of a screen, of each frame; or
     /// how many a packet takes (`tune`).
     #[wasm_bindgen(method, getter)]
     fn frames(this: &Message) -> JsValue;
@@ -145,7 +146,8 @@ fn init(worklet: MessagePort, client: MessagePort) {
 struct Voice {
     client: MessagePort,
     enc: VoiceEncoder,
-    mixer: Mixer<[u8; 32]>,
+    /// The voice of each talker, and the sound of their screen.
+    mixer: Mixer<([u8; 32], bool)>,
     pcm: [f32; FRAME],
     out: [f32; FRAME],
     /// `send` is false when muted or not in a call, `deaf` when deafened.
@@ -218,7 +220,9 @@ impl Voice {
     }
 
     fn report(&self) {
-        let (keys, levels): (Vec<[u8; 32]>, Vec<f32>) = self.mixer.levels().unzip();
+        let voices = self.mixer.levels().filter(|((_, sound), _)| !sound);
+        let (keys, levels): (Vec<[u8; 32]>, Vec<f32>) =
+            voices.map(|((id, _), level)| (id, level)).unzip();
         let r = self.mixer.recovered;
         let stats = [
             r.fec as f64,
@@ -250,11 +254,12 @@ impl Voice {
     fn on_client(&mut self, m: &Message) {
         match m.t().as_str() {
             "frames" => {
-                for f in Array::from(&m.frames()).to_vec().as_chunks::<3>().0 {
-                    let [sender, counter, payload] = f;
+                for f in Array::from(&m.frames()).to_vec().as_chunks::<4>().0 {
+                    let [sender, counter, payload, sound] = f;
                     let sender = Uint8Array::new(sender).to_vec();
                     if let (Ok(k), Ok(n)) = (sender.try_into(), u64::try_from(counter.clone())) {
-                        self.mixer.push(k, n, Uint8Array::new(payload).to_vec());
+                        let from = (k, sound.is_truthy());
+                        self.mixer.push(from, n, Uint8Array::new(payload).to_vec());
                     }
                 }
             }
@@ -265,7 +270,8 @@ impl Voice {
             "gains" => {
                 let ids = m.ids();
                 let ids = ids.as_chunks::<32>().0.iter();
-                self.mixer.gains = ids.copied().zip(m.gains()).collect();
+                let both = |(id, g)| [((id, false), g), ((id, true), g)];
+                self.mixer.gains = ids.copied().zip(m.gains()).flat_map(both).collect();
             }
             "tune" => {
                 self.enc.set_bitrate(m.bitrate());

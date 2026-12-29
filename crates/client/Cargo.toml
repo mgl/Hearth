@@ -12,9 +12,9 @@ default = ["audio", "video"]
 ## headless builds/tests. The browser build always has audio (Web Audio + a
 ## wasm codec worker, built separately from crates/voice).
 audio = ["dep:cpal", "dep:hearth-voice", "dep:hearth-dsp", "dep:rtrb"]
-## Cameras, screens and AV1 on desktop. The browser build has them from Web
-## APIs.
-video = ["hearth-video/capture", "hearth-video/codec"]
+## Cameras, screens and AV1 on desktop, on the graphics card where it can. The
+## browser build has them from Web APIs.
+video = ["hearth-video/capture", "hearth-video/codec", "hearth-video/hardware"]
 
 [dependencies]
 hearth-proto.workspace = true

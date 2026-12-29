@@ -25,7 +25,7 @@ in [known limits](../security/#known-limits).
 | `hearth-server` | The relay. |
 | `hearth-dsp` | Desktop microphone processing: high-pass, AEC3 echo cancellation, DeepFilterNet3 noise suppression, AGC2. |
 | `hearth-voice` | Voice pipeline shared by desktop and browser: libopus 1.6 with DRED and OSCE, encoder settings, per-talker jitter buffer, loss recovery, mixer and limiter. |
-| `hearth-video` | Video of calls: AV1 (libaom, rav1d), frames in packets and back, sizes and rates, capture of cameras and screens. |
+| `hearth-video` | Video of calls: which codec, AV1 (libaom, rav1d), the codecs of graphics cards, frames in packets and back, sizes and rates, capture of cameras and screens. |
 | `hearth-client` | Client core: the engine actor, networking, encrypted storage, calls, audio I/O and video. Everything except the UI. |
 | `hearth-client-web` | The client core, and the browser's video codec, built as a wasm module for two Web Workers. |
 | `hearth-app` | The GPUI interface, for the desktop app and the browser build. |
@@ -215,9 +215,9 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
 - Each participant draws a random AES-256-GCM media key per epoch and sends
   it end to end to the others. A new epoch starts when members join or
   leave.
-- One datagram is `kind | epoch | sender_tag | counter | ciphertext | proofs`. The kind is voice, video or
-  what members tell each other about their videos; voice and video each have
-  a key derived from the media key. The tag is
+- One datagram is `kind | epoch | sender_tag | counter | ciphertext | proofs`. The kind is voice, video,
+  what members tell each other about their videos, or the sound of a screen;
+  voice, video and sound each have a key derived from the media key. The tag is
   derived from the media key, and changes with it. Every header field is authenticated as associated data, and a sliding window
   rejects replays.
 - With several others in the call, the sender gives each a secret proof key and a
@@ -380,7 +380,7 @@ played goes back to the encoder thread, as the reference of the echo canceller.
 
 The page holds only what a window can have: the GPUI canvas, the
 microphone, the `AudioContext` and the AudioWorklet. The client core runs in
-a Web Worker, libopus in a second worker, and the browser's AV1 codec in a
+a Web Worker, libopus in a second worker, and the browser's video codecs in a
 third. See [Browser client](../web/).
 
 ## Performance

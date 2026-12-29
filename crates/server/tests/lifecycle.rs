@@ -91,13 +91,29 @@ async fn a_relay_saves_what_changed_while_it_runs() {
 async fn a_relay_that_crashed_ends_its_connections_when_it_is_back() {
     let dir = std::env::temp_dir().join(format!("hearth-lifecycle-crash-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let first = runtime.spawn(hearth_server::start(config(&dir)));
-    let first = first.await.unwrap().unwrap();
-    let addr = first.addr;
+    // nothing of the first relay runs once its only thread has left it, so
+    // that it cannot say goodbye
+    let (started, addr) = tokio::sync::oneshot::channel();
+    let (crash, crashed) = tokio::sync::oneshot::channel::<()>();
+    let first = config(&dir);
+    let first = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let relay = runtime.block_on(async {
+            let relay = hearth_server::start(first).await.unwrap();
+            started.send(relay.addr).unwrap();
+            crashed.await.unwrap();
+            relay
+        });
+        runtime.shutdown_background();
+        drop(relay);
+    });
+    let addr = addr.await.unwrap();
     let client = common::quic(addr).await.unwrap();
-    runtime.shutdown_background();
-    drop(first);
+    crash.send(()).unwrap();
+    first.join().unwrap();
     let again = loop {
         let config = hearth_server::Config {
             listen: addr,
