@@ -35,7 +35,8 @@ The first release. Hearth has:
   parts of the code in Lean.
 - **Protection against abuse**: limits for each network on the relay, a mailbox
   that strangers cannot fill, and an app that neither a flood nor a message made
-  to crash it stops.
+  to crash it stops. Whoever sends or misses a message that a limit stopped is
+  told.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and

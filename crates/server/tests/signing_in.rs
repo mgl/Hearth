@@ -101,7 +101,7 @@ async fn a_device_that_takes_over_stays_reachable() {
         let payload = vec![req as u8; 10];
         let to = to.clone();
         anon.send(&ClientMsg::Send { req, to, payload }).await;
-        assert_eq!(anon.next().await, ServerMsg::Sent { req });
+        assert_eq!(anon.next().await, ServerMsg::Sent { req, full: vec![] });
         let got = second.next().await;
         assert!(matches!(got, ServerMsg::Deliver { .. }), "{got:?}");
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;

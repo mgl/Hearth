@@ -611,7 +611,10 @@ pub(super) mod tests {
         let light = |b: &Bench| b.e.st.sessions.handshake(&device).is_none();
         let taken = |b: &mut Bench| {
             for o in b.e.st.outbox.clone() {
-                b.e.server_msg(ServerMsg::Sent { req: o.req });
+                b.e.server_msg(ServerMsg::Sent {
+                    req: o.req,
+                    full: vec![],
+                });
             }
         };
         // a call's messages are not kept for someone offline

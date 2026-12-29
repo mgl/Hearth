@@ -54,6 +54,14 @@ impl Engine {
                 reason,
             } => {
                 self.connected = false;
+                if reason == crate::net::CROWDED {
+                    self.notice(About::Crowded, |_| {
+                        text!(
+                            "This relay takes no more connections for now, or not from your \
+                             network. The app tries again by itself."
+                        )
+                    });
+                }
                 self.emit(Event::Connection(ConnState::Offline {
                     retry_in_ms,
                     reason,
@@ -214,17 +222,23 @@ impl Engine {
                 self.survive(|e| e.deliver(ts, payload.into()));
             }
             ServerMsg::Signal { payload } => self.survive(|e| e.signaled(&payload)),
-            ServerMsg::Sent { req } => {
+            ServerMsg::Refused { strangers, others } => self.mailbox_refused(strangers, others),
+            ServerMsg::Sent { req, full } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     let o = self.st.outbox.remove(pos).unwrap();
                     self.dirty = true;
-                    self.taken(&o);
+                    if full.is_empty() {
+                        self.taken(&o);
+                    }
                     if let Some(h) = o.handshake {
                         let sessions = &mut self.st.sessions;
                         sessions.handshake_kept(&o.to[0], h, now_millis());
                     }
                     if let Some((conv, id)) = o.msg {
                         self.set_status(conv, id, MessageStatus::Sent);
+                        if let ConvId::Group(g) = conv {
+                            self.no_room(g, &full);
+                        }
                     }
                     self.send_outbox();
                 }
@@ -234,6 +248,16 @@ impl Engine {
                     match code {
                         // tried again by maintenance
                         ErrorCode::RateLimited => self.st.outbox[pos].sent = false,
+                        // the same, when there is room or tomorrow
+                        ErrorCode::NetworkLimit => {
+                            self.st.outbox[pos].sent = false;
+                            self.notice(About::NetworkFull, |_| {
+                                text!(
+                                    "This relay keeps no more messages from your network for \
+                                     now: yours wait here and go out later."
+                                )
+                            });
+                        }
                         _ => {
                             let o = self.st.outbox.remove(pos).unwrap();
                             self.dirty = true;
@@ -244,7 +268,7 @@ impl Engine {
                 } else if code == ErrorCode::RoomFull {
                     self.error(text!("The voice channel is full."));
                     self.leave_call();
-                } else if req == 0 && code == ErrorCode::QuotaExceeded {
+                } else if req == 0 && code == ErrorCode::NetworkLimit {
                     self.error(text!(
                         "This relay takes no more new people from your network today: nobody can \
                          write to you until tomorrow."

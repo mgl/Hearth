@@ -2,7 +2,7 @@
 //! relay their clients are connected to.
 
 use super::link::Link;
-use super::{Delivery, Event, Holds, Lacks, Mailbox, Reply, Request};
+use super::{Delivery, Event, Holds, Lacks, Mailbox, Refused, Reply, Request};
 use crate::Shared;
 use crate::sessions::Delivered;
 use crate::store::{Added, OTK_LOW_WATERMARK, Queued, Share};
@@ -11,6 +11,9 @@ use hearth_crypto::token::Grant;
 use hearth_proto::{ErrorCode, IdentityKey, Pass, Recipient, now_millis};
 use std::collections::HashSet;
 use std::sync::Arc;
+
+/// People for whom messages that found no room are counted.
+const REFUSED_MAX: usize = 100_000;
 
 /// Where an identity is signed in.
 pub struct Attached {
@@ -61,6 +64,20 @@ impl Attached {
                 l.push(Event::Replaced { identity, conn });
             }
             None => shared.sessions.replaced(&identity, conn),
+        }
+    }
+
+    fn refused(&self, shared: &Shared, identity: IdentityKey, count: Refused) {
+        let conn = self.conn;
+        match &self.link {
+            Some(l) => {
+                l.push(Event::Refused {
+                    identity,
+                    conn,
+                    count,
+                });
+            }
+            None => shared.sessions.refused(&identity, conn, count),
         }
     }
 
@@ -272,6 +289,7 @@ async fn enqueue(
         match added {
             // the first answer was lost, or another owner copied it
             Added::Again => return Delivery::Queued,
+            Added::Full if m.stranger => return Delivery::FullForStrangers,
             Added::Full => return Delivery::Full,
             Added::New => {}
         }
@@ -290,6 +308,30 @@ async fn enqueue(
     let ended = shared.store.enqueue(messages, push).await?;
     shared.store.synced().await?;
     Ok(ended)
+}
+
+/// These messages, of strangers or not, found no room.
+pub fn full(shared: &Shared, messages: &[(IdentityKey, bool)]) {
+    let mut refused = shared.refused.lock();
+    for (who, stranger) in messages {
+        if refused.len() >= REFUSED_MAX && !refused.contains_key(who) {
+            continue;
+        }
+        let one = Refused {
+            strangers: (*stranger).into(),
+            others: (!stranger).into(),
+        };
+        refused.entry(*who).or_default().add(one);
+    }
+}
+
+/// Tell those who are there what they did not get.
+pub fn tell_refused(shared: &Shared) {
+    let attached = shared.attached.lock();
+    shared.refused.lock().retain(|who, count| {
+        let there = attached.get(who);
+        there.inspect(|a| a.refused(shared, *who, *count)).is_none()
+    });
 }
 
 /// Hand `payload` to those of `to` who are connected and whose pass comes

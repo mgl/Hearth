@@ -186,7 +186,7 @@ impl<'a> Control<'a> {
             }
             ClientMsg::Send { req, to, payload } => {
                 let sent = self.send(to, payload).await;
-                self.answer(req, sent.map(|()| ServerMsg::Sent { req }))
+                self.answer(req, sent.map(|full| ServerMsg::Sent { req, full }))
             }
             ClientMsg::Signal { to, payload } => self.signal(to, payload),
             ClientMsg::GetTokenKey { req } => {
@@ -256,7 +256,7 @@ impl<'a> Control<'a> {
         let config = self.shared.config.read().clone();
         let taken = networks.take_tokens(self.client.network, blinded.len(), &config, now);
         if taken == 0 {
-            return Err(ErrorCode::QuotaExceeded);
+            return Err(ErrorCode::NetworkLimit);
         }
         blinded.truncate(taken);
         let granted = front::grant_tokens(self.shared, me.identity, blinded).await;
@@ -265,7 +265,12 @@ impl<'a> Control<'a> {
         granted
     }
 
-    async fn send(&mut self, to: Vec<Recipient>, payload: Vec<u8>) -> Result<(), ErrorCode> {
+    /// Who has no room for it.
+    async fn send(
+        &mut self,
+        to: Vec<Recipient>,
+        payload: Vec<u8>,
+    ) -> Result<Vec<IdentityKey>, ErrorCode> {
         if payload.len() > MAX_PAYLOAD || to.len() > MAX_RECIPIENTS || to.is_empty() {
             return Err(ErrorCode::TooLarge);
         }
@@ -275,12 +280,12 @@ impl<'a> Control<'a> {
         }
         let (networks, now) = (&self.shared.networks, now_millis());
         if !networks.may_store(self.client.network, bytes, self.shared.store.free(), now) {
-            return Err(ErrorCode::RateLimited);
+            return Err(ErrorCode::NetworkLimit);
         }
         let each = payload.len() as u64 + MESSAGE_COST;
-        let waiting = front::send(self.shared, distinct(to), payload.into()).await?;
-        networks.stored(self.client.network, waiting as u64 * each, now);
-        Ok(())
+        let sent = front::send(self.shared, distinct(to), payload.into()).await?;
+        networks.stored(self.client.network, sent.waiting as u64 * each, now);
+        Ok(sent.full)
     }
 
     fn signal(&mut self, to: Vec<Recipient>, payload: Vec<u8>) -> Result<()> {

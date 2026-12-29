@@ -401,6 +401,8 @@ pub enum ErrorCode {
     QuotaExceeded,
     /// An upload token already spent, expired or never granted.
     BadToken,
+    /// The network of the client has had what one may have in a day.
+    NetworkLimit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -427,8 +429,17 @@ pub enum ServerMsg {
         ts: u64,
         payload: Bytes,
     },
+    /// The relay has it, but for `full`: too many messages wait for these
+    /// already.
     Sent {
         req: u32,
+        full: Vec<IdentityKey>,
+    },
+    /// Messages to this identity that found no room since it was last told.
+    Refused {
+        /// Those that came without its [`Pass`].
+        strangers: u32,
+        others: u32,
     },
     Error {
         req: u32,

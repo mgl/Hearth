@@ -129,7 +129,7 @@ async fn messages_are_checked_before_they_fan_out() {
         })
         .await;
         match a.next().await {
-            ServerMsg::Sent { req: 5 } => None,
+            ServerMsg::Sent { req: 5, .. } => None,
             ServerMsg::Error { req: 5, code } => Some(code),
             m => panic!("{m:?}"),
         }
@@ -167,7 +167,7 @@ async fn acknowledged_messages_are_not_delivered_again() {
             payload: text,
         })
         .await;
-        assert_eq!(a.next().await, ServerMsg::Sent { req });
+        assert_eq!(a.next().await, ServerMsg::Sent { req, full: vec![] });
     }
     assert_eq!(server.queued_for(&b.id.public).await, 2);
     assert_eq!(server.queued_for(&[1; 32]).await, 0);

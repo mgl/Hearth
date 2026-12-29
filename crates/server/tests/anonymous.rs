@@ -44,7 +44,13 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
         payload: b"from nobody".to_vec(),
     })
     .await;
-    assert_eq!(anon.next().await, ServerMsg::Sent { req: 1 });
+    assert_eq!(
+        anon.next().await,
+        ServerMsg::Sent {
+            req: 1,
+            full: vec![]
+        }
+    );
     match a.next().await {
         ServerMsg::Deliver { payload, .. } => assert_eq!(payload, "from nobody"),
         m => panic!("{m:?}"),
@@ -158,9 +164,9 @@ async fn a_signal_is_for_those_who_are_there() {
 async fn a_signal_counts_for_each_recipient() {
     let server = relay().await;
     let mut anon = Peer::anonymous(server.addr).await;
-    // 256 KiB each: the burst of 8 MiB lets 32 through, then 8 a second
+    // 320 KiB each: the burst of 8 MiB lets 25 through, then 6 a second
     let signal = ClientMsg::Signal {
-        to: vec![Identity::generate().public; MAX_RECIPIENTS],
+        to: vec![Recipient::from(Identity::generate().public); MAX_RECIPIENTS],
         payload: vec![7; MAX_SIGNAL],
     };
     for _ in 0..150 {
@@ -172,7 +178,7 @@ async fn a_signal_counts_for_each_recipient() {
         code: ErrorCode::RateLimited,
     };
     assert!(refused.iter().all(|m| *m == limited), "{refused:?}");
-    assert!((1..=150 - 32).contains(&refused.len()), "{}", refused.len());
+    assert!((1..=150 - 25).contains(&refused.len()), "{}", refused.len());
     server.shutdown().await;
 }
 

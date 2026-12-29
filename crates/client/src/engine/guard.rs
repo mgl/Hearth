@@ -16,6 +16,9 @@ pub(super) const KEYS_TO_COME: usize = 32;
 /// in a row, and per minute after that. By the clock of the relay: those that
 /// waited while we were away are not one burst.
 pub(super) const TALK_BURST: f64 = 300.0;
+/// What we send in a row ourselves: a little less, for the clocks and the
+/// networks between us.
+pub(super) const OUR_BURST: f64 = 250.0;
 const TALK_PER_MINUTE: f64 = 30.0;
 /// A call takes as much as so many messages.
 pub(super) const CALL_COST: f64 = 10.0;
@@ -30,11 +33,18 @@ fn refilled((used, at): (f64, u64), now: u64) -> f64 {
 }
 
 impl Floods {
-    /// Whether `from` may send something that costs `cost` in `conv`, at `ts`.
-    pub(super) fn take(&mut self, conv: ConvId, from: IdentityKey, cost: f64, ts: u64) -> bool {
+    /// Whether `from` may send something that costs `cost` in `conv`, at `ts`,
+    /// with at most `burst` in a row.
+    fn take(
+        &mut self,
+        (conv, from): (ConvId, IdentityKey),
+        cost: f64,
+        burst: f64,
+        ts: u64,
+    ) -> bool {
         let last = self.0.entry((conv, from)).or_insert((0.0, ts));
         let used = refilled(*last, ts) + cost;
-        if used > TALK_BURST {
+        if used > burst {
             return false;
         }
         *last = (used, ts.max(last.1));
@@ -56,7 +66,33 @@ impl Engine {
             // logged by the panic hook
             tracing::error!("a message could not be handled");
             self.mirroring = false;
+            self.notice(About::Broken, |_| {
+                text!(
+                    "A message could not be read: it made the app fail. The app goes on without it."
+                )
+            });
         }
+    }
+
+    /// Whether we take something from `from`, which costs `cost`. Our other
+    /// devices hold themselves to it.
+    pub(super) fn takes(&mut self, conv: ConvId, from: IdentityKey, cost: f64, ts: u64) -> bool {
+        let takes = from == self.me() || self.floods.take((conv, from), cost, TALK_BURST, ts);
+        if !takes {
+            self.flooded(conv, from);
+        }
+        takes
+    }
+
+    /// Whether we may send something ourselves: those who get it would drop
+    /// what is too much. If not, the user knows.
+    pub(super) fn may_send(&mut self, conv: ConvId, cost: f64) -> bool {
+        let us = (conv, self.me());
+        let may = self.floods.take(us, cost, OUR_BURST, now_millis());
+        if !may {
+            self.error(text!("Not sent: you send too much at once. Wait a minute."));
+        }
+        may
     }
 
     /// Whether `person` is more to us than someone who wrote once.

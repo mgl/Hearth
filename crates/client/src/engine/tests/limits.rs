@@ -133,11 +133,17 @@ async fn a_message_nobody_gets_is_marked_so() {
     // one of them has it
     say(&mut b, 1003);
     b.refuses(1003, QueueFull);
-    b.e.server_msg(ServerMsg::Sent { req: 1004 });
+    b.e.server_msg(ServerMsg::Sent {
+        req: 1004,
+        full: vec![],
+    });
     assert_eq!(status(&b), Sent);
     assert!(b.warned().is_empty());
     say(&mut b, 1005);
-    b.e.server_msg(ServerMsg::Sent { req: 1005 });
+    b.e.server_msg(ServerMsg::Sent {
+        req: 1005,
+        full: vec![],
+    });
     b.refuses(1006, QueueFull);
     assert_eq!(status(&b), Sent);
     b.warned_of("Bob misses messages");
@@ -319,6 +325,7 @@ async fn a_long_absence_is_told() {
         let mut b = Bench::new("absence-back");
         b.e.st = State::new(now_millis() - away);
         b.e.net_event(NetEvent::Connected {
+            pass: None,
             one_time_remaining: 100,
             signed_prekey: None,
             max_file: 1,

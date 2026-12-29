@@ -262,9 +262,25 @@ pub async fn ask(shared: &Arc<Shared>, node: Node, request: Request) -> Option<R
 pub enum Delivery {
     /// The queue has no room.
     Full,
+    /// Nor has the part of it for strangers.
+    FullForStrangers,
     Queued,
     /// Queued, and pushed to its recipient.
     Online,
+}
+
+/// Messages that found no room in a mailbox, until its owner is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Refused {
+    pub strangers: u32,
+    pub others: u32,
+}
+
+impl Refused {
+    pub fn add(&mut self, more: Self) {
+        self.strangers = self.strangers.saturating_add(more.strangers);
+        self.others = self.others.saturating_add(more.others);
+    }
 }
 
 /// What an owner holds for a client that signs in.
@@ -431,6 +447,14 @@ pub enum Event {
         identity: IdentityKey,
         conn: u64,
         remaining: u32,
+    },
+    /// To an owner: these messages, of strangers or not, found no room.
+    Full(Vec<(IdentityKey, bool)>),
+    /// From an owner: so many did.
+    Refused {
+        identity: IdentityKey,
+        conn: u64,
+        count: Refused,
     },
     /// To an owner: something for those of `to` who are connected, not kept
     /// for the others.

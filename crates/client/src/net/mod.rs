@@ -43,6 +43,8 @@ const PING_EVERY: Duration = Duration::from_secs(10);
 const MAX_BACKOFF_MS: u64 = 30_000;
 /// Why a session ended that must not come back by itself: the two devices
 /// would cut each other off without end.
+/// Too many are on the relay, or of this network.
+pub const CROWDED: &str = "the relay takes no more connections from here";
 const REPLACED: &str = "this identity connected from another device";
 
 #[derive(Debug)]

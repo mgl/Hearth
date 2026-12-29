@@ -166,7 +166,13 @@ async fn send(from: &mut Peer, to: &[IdentityKey], text: &str) {
         payload,
     };
     from.send(&m).await;
-    assert_eq!(from.next().await, ServerMsg::Sent { req: 9 });
+    assert_eq!(
+        from.next().await,
+        ServerMsg::Sent {
+            req: 9,
+            full: vec![]
+        }
+    );
 }
 
 /// The next `count` messages for `to`, acknowledged.

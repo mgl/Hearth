@@ -48,6 +48,7 @@ mod limits;
 mod linking;
 mod messages;
 mod notes;
+mod notices;
 mod people;
 mod receive;
 mod relay;
@@ -63,6 +64,7 @@ use guard::Floods;
 use limits::Warned;
 use linking::{Joining, Linking};
 use notes::Notes;
+use notices::{About, Notices};
 use sounds::Sound;
 use status::Statuses;
 
@@ -245,6 +247,7 @@ pub struct Engine {
     mirroring: bool,
     talk: Talk,
     floods: Floods,
+    notices: Notices,
 }
 
 /// A person's name, as it is shown.
@@ -355,6 +358,7 @@ impl Engine {
             mirroring: false,
             talk: Talk::default(),
             floods: Floods::default(),
+            notices: Notices::default(),
         }
     }
 
@@ -546,6 +550,7 @@ impl Engine {
         self.expire_statuses(now);
         self.expire_presences(Instant::now());
         self.floods.forget(now);
+        self.say_refused();
         self.share_presence();
         self.expire_linking();
         self.stop_unanswered();
@@ -656,6 +661,7 @@ impl Engine {
             Command::MuteConv { conv, muted } => self.mute_conv(conv, muted),
             Command::PinConv { conv, pinned } => self.pin_conv(conv, pinned),
             Command::SetLifetime { conv, secs } => self.set_lifetime(conv, secs),
+            Command::LeftOutSeen(conv) => self.left_out_seen(conv),
             Command::ClearHistory(conv) => self.clear_history(conv),
             Command::MessageSound => self.sound(Sound::Message),
             Command::SetAlerts(a) => self.set_alerts(a),

@@ -250,7 +250,7 @@ async fn a_message_is_sent_once_per_connection_unless_refused() {
         assert_eq!(b.sent().await.len(), 0, "offline");
         b.e.anon_event(connected());
         assert_eq!(b.sent().await.len(), 1, "a new connection");
-        b.e.server_msg(ServerMsg::Sent { req });
+        b.e.server_msg(ServerMsg::Sent { req, full: vec![] });
         b.e.anon_event(offline());
     }
 }
@@ -490,7 +490,10 @@ async fn the_relay_s_answer_is_for_the_message_it_names() {
     }
     let reqs: Vec<_> = b.e.st.outbox.iter().map(|o| o.req).collect();
     b.told();
-    b.e.server_msg(ServerMsg::Sent { req: reqs[1] });
+    b.e.server_msg(ServerMsg::Sent {
+        req: reqs[1],
+        full: vec![],
+    });
     use MessageStatus::{Pending, Sent};
     assert_eq!(b.statuses(conv), [Pending, Sent, Pending]);
     let code = ErrorCode::BadRequest;

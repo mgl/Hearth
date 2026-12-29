@@ -12,7 +12,7 @@ use bytes::Bytes;
 use downlink::{DownlinkRate, Pace};
 use hearth_proto::media::MediaKind;
 use hearth_proto::rate::{MAX_CALL, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE};
-use hearth_proto::{MAX_ROOM_SIZE, MemberId, RoomId, ServerMsg};
+use hearth_proto::{ErrorCode, MAX_ROOM_SIZE, MemberId, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -367,7 +367,10 @@ fn make_place(members: &mut Vec<Member>, new: &Member) -> bool {
     let Some(last) = last.map(|m| m.conn_id) else {
         return false;
     };
-    members.retain(|m| m.conn_id != last);
+    for m in members.extract_if(.., |m| m.conn_id == last) {
+        let (req, code) = (0, ErrorCode::RoomFull);
+        let _ = m.tx.try_send(ServerMsg::Error { req, code });
+    }
     true
 }
 
@@ -967,6 +970,15 @@ mod tests {
         let packet = Bytes::from_static(&[0; 40]);
         assert_eq!(r.forward(2 * half, packet.clone()), (0, 0));
         assert_eq!(r.forward(51, packet).0, MAX_ROOM_SIZE as u64 - 1);
+        // and knows
+        let mut told = |id: u64| {
+            let rx = &mut keep[id as usize - 1].1;
+            std::iter::from_fn(|| rx.try_recv().ok()).any(|m| {
+                let (req, code) = (0, ErrorCode::RoomFull);
+                m == ServerMsg::Error { req, code }
+            })
+        };
+        assert!(told(2 * half) && !told(2 * half - 1));
     }
 
     fn elsewhere(id: u8, seat: u8, joined: u64) -> Elsewhere {

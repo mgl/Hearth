@@ -260,12 +260,32 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 payload: vec![0, 1, 2, 255].into(),
             },
         ),
-        ("server.sent", ServerMsg::Sent { req: 43 }),
+        (
+            "server.sent",
+            ServerMsg::Sent {
+                req: 43,
+                full: vec![key(20)],
+            },
+        ),
         (
             "server.error",
             ServerMsg::Error {
                 req: 44,
                 code: ErrorCode::RoomFull,
+            },
+        ),
+        (
+            "server.refused",
+            ServerMsg::Refused {
+                strangers: 300,
+                others: 1,
+            },
+        ),
+        (
+            "server.error.network",
+            ServerMsg::Error {
+                req: 45,
+                code: ErrorCode::NetworkLimit,
             },
         ),
         (
@@ -427,7 +447,7 @@ fn every_variant_is_recorded() {
     // postcard writes the variant index first; the next index must not decode
     assert_eq!(c.len(), 21);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
-    assert_eq!(s.len(), 20);
+    assert_eq!(s.len(), 21);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());
 }
 

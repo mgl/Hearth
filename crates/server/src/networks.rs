@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
 
-const DAY_MS: u64 = 24 * 3600 * 1000;
+const DAY_MS: u64 = 86_400_000;
 /// A network opens at once so many times the connections it may have open:
 /// everyone behind it comes back after a cut.
 const BURST: f64 = 4.0;
@@ -154,7 +154,7 @@ impl Networks {
     pub fn new_identity(&self, of: Network, config: &Config, now: u64) -> Result<(), ErrorCode> {
         self.today(of, now, |t| {
             if t.identities >= config.connections.new_per_ip {
-                return Err(ErrorCode::QuotaExceeded);
+                return Err(ErrorCode::NetworkLimit);
             }
             t.identities += 1;
             Ok(())
@@ -271,7 +271,7 @@ mod tests {
         config.files.daily_upload_per_ip = 5 * TOKEN_BYTES;
         let new = |of, now| all.new_identity(of, &config, now);
         assert_eq!([new(a, 1), new(a, 2)], [Ok(()); 2]);
-        assert_eq!(new(a, 3), Err(ErrorCode::QuotaExceeded));
+        assert_eq!(new(a, 3), Err(ErrorCode::NetworkLimit));
         assert_eq!([new(b, 3), new(a, DAY_MS)], [Ok(()); 2]);
         let take = |count| all.take_tokens(a, count, &config, DAY_MS);
         assert_eq!([take(3), take(3), take(3)], [3, 2, 0]);
@@ -288,6 +288,9 @@ mod tests {
         assert!(!all.may_store(a, most + 1, most * 8, 0));
         all.stored(a, most, 0);
         assert!(!all.may_store(a, 1, most * 8, 0));
+        all.admit(a, 1).unwrap();
+        all.admit(a, 2).unwrap();
+        assert!(!all.may_store(a, 1, most * 8, 0), "whatever the settings");
         assert!(all.may_store(a, most, most * 8, DAY_MS), "the next day");
         // little is left: a little is still taken
         assert!(all.may_store(a, STORAGE_LEAST, 0, DAY_MS));

@@ -163,6 +163,9 @@ impl Engine {
             ..Message::text(random(), now_millis(), body)
         };
         self.show_outgoing(conv, channel.clone(), &m, None);
+        if !self.may_send(conv, 1.0) {
+            return self.set_status(conv, m.id, MessageStatus::Failed);
+        }
         self.send_message(conv, channel, m);
     }
 
@@ -188,7 +191,7 @@ impl Engine {
         ts: u64,
         m: Message,
     ) {
-        if !self.floods.take(conv, from, 1.0, ts) {
+        if !self.takes(conv, from, 1.0, ts) {
             return;
         }
         let attachment = match m.file {
@@ -385,6 +388,9 @@ impl Engine {
         if matches!(change, Change::Delete) && !ours {
             self.tell_own(&Own::Deleted { conv, id });
             self.delete(conv, id);
+            return;
+        }
+        if !unsent && !self.may_send(conv, 1.0) {
             return;
         }
         if !self.changed(conv, me, id, &change) || unsent {

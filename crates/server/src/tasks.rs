@@ -155,6 +155,7 @@ pub async fn maintain(shared: Arc<Shared>) {
         if let Err(e) = shared.certs.rotate() {
             tracing::error!("browser certificate rotation failed: {e:#}");
         }
+        cluster::owner::tell_refused(&shared);
         shared.networks.forget(hearth_proto::now_millis());
         shared.blobs.expire(hearth_proto::now_millis()).await;
         shared.store.repair().await;

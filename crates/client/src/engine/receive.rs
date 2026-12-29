@@ -99,7 +99,9 @@ impl Engine {
             }
             Err(CryptoError::NoSession) => {
                 // the sender key (or group invite) has not arrived yet
-                self.st.keep_for_later(PendingGroup { msg: gm, ts });
+                for g in self.st.keep_for_later(PendingGroup { msg: gm, ts }) {
+                    self.unopened(g);
+                }
             }
             Err(e) => tracing::debug!("group message rejected: {e}"),
         }
@@ -128,7 +130,7 @@ impl Engine {
                 }
             }
             GroupContent::Change { id, change } => {
-                if from == self.me() || self.floods.take(conv, from, 1.0, ts) {
+                if self.takes(conv, from, 1.0, ts) {
                     self.changed(conv, from, id, &change);
                 }
             }
@@ -170,7 +172,7 @@ impl Engine {
             DirectContent::Message(m) => self.incoming(ConvId::Direct(from), None, from, ts, m),
             DirectContent::Change { id, change } => {
                 let conv = ConvId::Direct(from);
-                if self.floods.take(conv, from, 1.0, ts) {
+                if self.takes(conv, from, 1.0, ts) {
                     self.changed(conv, from, id, &change);
                 }
             }

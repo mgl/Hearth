@@ -46,7 +46,7 @@ impl Picture {
         let size = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
         Some(match Moving::new(format, data, size) {
             Some(moving) => Self::Moving(cx.new(|_| moving)),
-            None if !fits(data) => return None,
+            None if !decodable(data) => return None,
             None => Self::Still(Arc::new(gpui::Image::from_bytes(format, data.to_vec()))),
         })
     }
@@ -54,7 +54,7 @@ impl Picture {
 
 /// Whether a picture can be decoded without taking all the memory: a small
 /// file can hold a huge one, whatever size its message says.
-fn fits(data: &[u8]) -> bool {
+fn decodable(data: &[u8]) -> bool {
     imagesize::blob_size(data).is_ok_and(|s| {
         let pixels = s.width.saturating_mul(s.height);
         s.width.max(s.height) <= STILL_SIDE && (1..=STILL_PIXELS).contains(&pixels)
@@ -540,6 +540,10 @@ fn file_card(
             (how.into(), p.muted_fg)
         }
         Some(FileSlot::Failed(r)) => (crate::i18n::say(r), p.danger),
+        Some(FileSlot::Ready { image: None, .. }) if image_format(&a.mime).is_some() => (
+            t!("%{size} · Cannot be shown here", size = fmt_size(a.size)).into(),
+            p.muted_fg,
+        ),
         Some(FileSlot::Saved) => (
             t!("%{size} · Saved", size = fmt_size(a.size)).into(),
             p.muted_fg,
@@ -616,10 +620,10 @@ mod tests {
             data.resize(54, 0);
             data
         };
-        assert!(fits(&bmp(8192, 8192)));
-        assert!(!fits(&bmp(8193, 8192)));
-        assert!(!fits(&bmp(16_385, 1)));
-        assert!(!fits(&bmp(0, 5)));
-        assert!(!fits(b"not a picture"));
+        assert!(decodable(&bmp(8192, 8192)));
+        assert!(!decodable(&bmp(8193, 8192)));
+        assert!(!decodable(&bmp(16_385, 1)));
+        assert!(!decodable(&bmp(0, 5)));
+        assert!(!decodable(b"not a picture"));
     }
 }

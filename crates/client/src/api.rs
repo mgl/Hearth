@@ -366,6 +366,9 @@ pub enum Command {
     /// Forget the messages of a conversation and their files, here and
     /// nowhere else: answered by [`Event::HistoryCleared`].
     ClearHistory(ConvId),
+    /// The user saw how many messages of a conversation were left out
+    /// ([`ContactView::left_out`]).
+    LeftOutSeen(ConvId),
     SetAlerts(AlertSettings),
     /// 1:1 call (rings the peer).
     StartCall(IdentityKey),
@@ -532,7 +535,13 @@ pub struct ContactView {
     pub pinned: bool,
     /// Seconds after which its new messages disappear.
     pub lifetime: Option<u32>,
+    /// Messages, changes and calls of theirs that were dropped: too many came
+    /// at once.
+    pub left_out: u32,
 }
+
+/// Messages kept of a stranger, or of a group we have not accepted.
+pub const HISTORY_OF_REQUEST: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupView {
@@ -557,6 +566,8 @@ pub struct GroupView {
     pub pinned: bool,
     /// Seconds after which its new messages disappear.
     pub lifetime: Option<u32>,
+    /// What was dropped of it, as for a contact.
+    pub left_out: u32,
     /// Members currently in the group's voice channel (as announced, E2E).
     pub voice: Vec<IdentityKey>,
 }

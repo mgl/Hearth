@@ -40,7 +40,13 @@ async fn messages_calls_and_connections_are_counted() {
         payload: vec![0; 100],
     })
     .await;
-    assert_eq!(anon.next().await, ServerMsg::Sent { req: 1 });
+    assert_eq!(
+        anon.next().await,
+        ServerMsg::Sent {
+            req: 1,
+            full: vec![]
+        }
+    );
     assert_eq!(count("message.bytes"), [(String::new(), 500)]);
     assert_eq!(
         count("messages"),

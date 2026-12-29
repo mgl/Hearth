@@ -3,9 +3,9 @@
 use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
-    AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, HISTORY_PER_CONV,
-    MessageStatus, MessageView, MsgId, PickerSettings, ProxySettings, PushToTalk, REQUESTS_MAX,
-    Relay, Sharing, Status, VoiceSettings,
+    AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, HISTORY_OF_REQUEST,
+    HISTORY_PER_CONV, MessageStatus, MessageView, MsgId, PickerSettings, ProxySettings, PushToTalk,
+    REQUESTS_MAX, Relay, Sharing, Status, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -34,8 +34,6 @@ pub const PENDING_SEALED_BYTES: usize = 4 << 20;
 /// many, and this many bytes.
 pub const PENDING_GROUP_MAX: usize = 1000;
 pub const PENDING_GROUP_BYTES: usize = 8 << 20;
-/// Messages kept of a stranger, or of a group we have not accepted.
-pub const HISTORY_OF_REQUEST: usize = 100;
 /// The share of a group's messages that one member may have, in percent: past
 /// it, their own make place for the others'.
 const SHARE_OF_MEMBER: usize = 90;
@@ -135,6 +133,8 @@ pub struct State {
     pub pass_told: HashSet<IdentityKey>,
     /// Those of other devices.
     pub passes: HashMap<IdentityKey, Pass>,
+    /// What was dropped of each conversation, until the user saw it.
+    pub left_out: HashMap<ConvId, u32>,
     /// The version of our list that each device was told.
     pub list_sent: HashMap<IdentityKey, u64>,
     /// The version that each device of others writes to.
@@ -264,6 +264,7 @@ impl State {
             pass: random(),
             pass_told: HashSet::new(),
             passes: HashMap::new(),
+            left_out: HashMap::new(),
             list_sent: HashMap::new(),
             heard: HashMap::new(),
             did: HashMap::new(),
@@ -384,6 +385,7 @@ impl State {
             device_names: c.device_names,
             people: c.people,
             passes: c.passes,
+            left_out: HashMap::new(),
             strangers: VecDeque::new(),
             pass: random(),
             pass_told: HashSet::new(),
@@ -489,8 +491,10 @@ impl State {
     }
 
     /// Keep a message of a group until the key of its sender arrives. Past
-    /// the limits, the oldest of who has the most bytes there goes.
-    pub fn keep_for_later(&mut self, p: PendingGroup) {
+    /// the limits, the oldest of who has the most bytes there goes: the groups
+    /// of those that did.
+    pub fn keep_for_later(&mut self, p: PendingGroup) -> Vec<GroupId> {
+        let mut gone = Vec::new();
         let q = &mut self.pending_group;
         q.push_back(p);
         let size = |p: &PendingGroup| p.msg.ciphertext.len();
@@ -504,8 +508,9 @@ impl State {
             let first = q
                 .iter()
                 .position(|p| Some(p.msg.sender) == most.map(|m| m.0));
-            q.remove(first.unwrap_or(0));
+            gone.extend(q.remove(first.unwrap_or(0)).map(|p| p.msg.group));
         }
+        gone
     }
 
     /// The message inside a group envelope, if one of our groups sealed it
@@ -575,6 +580,7 @@ impl State {
 
     /// Forgets a conversation, and the files of its messages.
     pub fn forget(&mut self, conv: &ConvId) {
+        self.left_out.remove(conv);
         for m in self.history.remove(conv).into_iter().flatten() {
             self.files.remove(&m.id);
         }

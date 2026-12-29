@@ -4,6 +4,7 @@
 mod common;
 
 use common::{PASS, Peer, known};
+use hearth_crypto::identity::Identity;
 use hearth_proto::{
     BLOB_CHUNK, ClientMsg, ErrorCode, OneTimePrekey, Recipient, ServerMsg, TOKEN_BYTES, blob_tokens,
 };
@@ -29,17 +30,21 @@ async fn send(from: &mut Peer, to: Vec<Recipient>, len: usize) -> Result<(), Err
     })
     .await;
     match from.next().await {
-        ServerMsg::Sent { req: 1 } => Ok(()),
+        ServerMsg::Sent { req: 1, .. } => Ok(()),
         ServerMsg::Error { req: 1, code } => Err(code),
         m => panic!("{m:?}"),
     }
 }
 
 /// Someone with a bundle, who then left.
-async fn away(server: &ServerHandle) -> hearth_proto::IdentityKey {
+async fn left(server: &ServerHandle) -> Identity {
     let mut p = Peer::new(server.addr).await;
     p.publish().await;
-    p.into_identity().public
+    p.into_identity()
+}
+
+async fn away(server: &ServerHandle) -> hearth_proto::IdentityKey {
+    left(server).await.public
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -73,7 +78,8 @@ async fn strangers_do_not_fill_a_mailbox() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_member_whose_queue_is_full_does_not_silence_the_group() {
     let server = relay(|_| ()).await;
-    let bob = away(&server).await;
+    let left = left(&server).await;
+    let bob = left.public;
     let mut mallory = Peer::anonymous(server.addr).await;
     // the most messages of strangers at once
     let mut refused = None;
@@ -86,9 +92,30 @@ async fn a_member_whose_queue_is_full_does_not_silence_the_group() {
     assert_eq!(refused, Some(ErrorCode::QueueFull));
     let mut alice = Peer::anonymous(server.addr).await;
     let carol = Peer::new(server.addr).await;
-    let group = vec![bob.into(), carol.id.public.into()];
-    assert_eq!(send(&mut alice, group, 10).await, Ok(()));
+    let send = ClientMsg::Send {
+        req: 2,
+        to: vec![bob.into(), carol.id.public.into()],
+        payload: vec![7; 10],
+    };
+    alice.send(&send).await;
+    // she learns who has no room for it
+    let full = vec![bob];
+    assert_eq!(alice.next().await, ServerMsg::Sent { req: 2, full });
     assert_eq!(server.queued_for(&carol.id.public).await, 1);
+    // and he how many there were, once he is back
+    let mut bob = Peer::with(server.addr, left).await;
+    let mut told = None;
+    for _ in 0..30 {
+        told = bob.sync().await.into_iter().find_map(|m| match m {
+            ServerMsg::Refused { strangers, others } => Some((strangers, others)),
+            _ => None,
+        });
+        if told.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert_eq!(told, Some((2, 0)));
     server.shutdown().await;
 }
 
@@ -106,11 +133,11 @@ async fn one_network_does_not_fill_the_storage() {
             Err(e) => break e,
         }
     };
-    assert_eq!((stored, refused), (10, ErrorCode::RateLimited));
+    assert_eq!((stored, refused), (10, ErrorCode::NetworkLimit));
     // nor with another connection
     let mut again = Peer::anonymous(server.addr).await;
     let to = Recipient::from([1; 32]);
-    let refused = Err(ErrorCode::RateLimited);
+    let refused = Err(ErrorCode::NetworkLimit);
     assert_eq!(send(&mut again, vec![to], 100_000).await, refused);
     server.shutdown().await;
 }
@@ -121,7 +148,7 @@ async fn identities_are_not_made_without_end() {
     let bob = Peer::new(server.addr).await;
     let quota = ServerMsg::Error {
         req: 0,
-        code: ErrorCode::QuotaExceeded,
+        code: ErrorCode::NetworkLimit,
     };
     let mut first = Peer::new(server.addr).await;
     first.publish().await;
@@ -177,7 +204,7 @@ async fn a_network_uploads_its_share_whatever_its_identities() {
     b.send(&ClientMsg::GetTokens { req: 1, blinded }).await;
     let quota = ServerMsg::Error {
         req: 1,
-        code: ErrorCode::QuotaExceeded,
+        code: ErrorCode::NetworkLimit,
     };
     assert_eq!(b.sync().await, [quota]);
     server.shutdown().await;

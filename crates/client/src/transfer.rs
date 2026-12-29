@@ -370,7 +370,9 @@ async fn upload_part(
         let tokens = match wallet.take(blob_tokens(size_sealed)).await {
             Ok(tokens) => tokens,
             Err(Short::Today) => {
-                return Err(text!("You sent as much as this relay allows in a day."));
+                return Err(text!(
+                    "You, or your network, sent as much as this relay allows in a day."
+                ));
             }
             Err(Short::Now) => {
                 backoff.wait().await?;

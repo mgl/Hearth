@@ -77,6 +77,22 @@ impl Addresses {
 /// signature is bound to.
 type Opened = (NativeLink, NativeSend, NativeRecv, [u8; 32]);
 
+/// Why neither QUIC nor TCP worked.
+fn both(quic: &anyhow::Error, tcp: &anyhow::Error) -> anyhow::Error {
+    use quinn::ConnectionError::ConnectionClosed;
+    use quinn::TransportErrorCode;
+    let refused = |e: &(dyn std::error::Error + 'static)| {
+        let Some(ConnectionClosed(c)) = e.downcast_ref() else {
+            return false;
+        };
+        c.error_code == TransportErrorCode::CONNECTION_REFUSED
+    };
+    match quic.chain().any(refused) {
+        true => anyhow!(super::CROWDED),
+        false => anyhow!("quic: {quic:#}; tcp: {tcp:#}"),
+    }
+}
+
 impl Connector {
     pub async fn connect(&mut self, cfg: &NetConfig) -> Result<Connected<NativeLink>> {
         let (session, mut send, mut recv, binding) = self.open(cfg).await?;
@@ -178,17 +194,15 @@ impl Connector {
             _ = tokio::time::sleep(delay) => None,
         };
         let opened = match quic_error {
-            Some(qe) => tcp
-                .await
-                .map_err(|te| anyhow!("quic: {qe:#}; tcp: {te:#}"))?,
+            Some(qe) => tcp.await.map_err(|te| both(&qe, &te))?,
             None => tokio::select! {
                 r = &mut quic => match r {
                     Ok(o) => o,
-                    Err(qe) => tcp.await.map_err(|te| anyhow!("quic: {qe:#}; tcp: {te:#}"))?,
+                    Err(qe) => tcp.await.map_err(|te| both(&qe, &te))?,
                 },
                 r = &mut tcp => match r {
                     Ok(o) => o,
-                    Err(te) => quic.await.map_err(|qe| anyhow!("quic: {qe:#}; tcp: {te:#}"))?,
+                    Err(te) => quic.await.map_err(|qe| both(&qe, &te))?,
                 },
             },
         };
@@ -385,6 +399,26 @@ mod tests {
     fn next(a: &mut Addresses, all: &[&str]) -> String {
         let all = all.iter().map(|a| a.parse().unwrap());
         a.next(all).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_relay_that_refuses_is_told_from_one_out_of_reach() {
+        use quinn::{ConnectionClose, TransportErrorCode};
+        let closed = |error_code| {
+            let close = ConnectionClose {
+                error_code,
+                frame_type: None,
+                reason: Default::default(),
+            };
+            anyhow::Error::from(quinn::ConnectionError::ConnectionClosed(close)).context("quic")
+        };
+        let tcp = anyhow!("closed");
+        let refused = both(&closed(TransportErrorCode::CONNECTION_REFUSED), &tcp);
+        assert_eq!(refused.to_string(), crate::net::CROWDED);
+        for other in [closed(TransportErrorCode::INTERNAL_ERROR), anyhow!("lost")] {
+            let said = both(&other, &tcp).to_string();
+            assert!(said.ends_with("tcp: closed"), "{said}");
+        }
     }
 
     #[test]

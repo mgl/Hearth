@@ -53,14 +53,22 @@ async fn both(shared: &Arc<Shared>, key: &[u8], request: Request) -> Vec<Reply> 
     join_all(asked).await.into_iter().flatten().collect()
 }
 
-/// Queue `payload` for each of `to`, who are distinct. Returns for how many of
-/// them it waits. One whose queue is full does not get it, and does not keep
-/// it from the others.
+/// What became of a message.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Sent {
+    /// For how many it waits.
+    pub waiting: usize,
+    /// Those who had no room for it.
+    pub full: Vec<IdentityKey>,
+}
+
+/// Queue `payload` for each of `to`, who are distinct. One whose queue is full
+/// does not get it, and does not keep it from the others.
 pub async fn send(
     shared: &Arc<Shared>,
     to: Vec<Recipient>,
     payload: Bytes,
-) -> Result<usize, ErrorCode> {
+) -> Result<Sent, ErrorCode> {
     let ts = now_millis();
     let size = payload.len();
     // the same id with each owner
@@ -108,11 +116,11 @@ pub async fn send(
     }
     let queued = best.len();
     let metrics = &crate::telemetry::METRICS;
-    let (mut full, mut waiting) = (0, 0);
-    for d in best.into_values() {
+    let (mut full, mut waiting) = (Vec::new(), 0);
+    for (who, d) in best {
         let delivery = match d {
-            Delivery::Full => {
-                full += 1;
+            Delivery::Full | Delivery::FullForStrangers => {
+                full.push((who, d == Delivery::FullForStrangers));
                 continue;
             }
             Delivery::Queued => {
@@ -130,10 +138,30 @@ pub async fn send(
         // the client sends it again; who has it already will notice
         return Err(ErrorCode::RateLimited);
     }
-    if full == everyone {
+    tell_full(shared, &full);
+    if full.len() == everyone {
         return Err(ErrorCode::QueueFull);
     }
-    Ok(waiting)
+    let full = full.into_iter().map(|(who, _)| who).collect();
+    Ok(Sent { waiting, full })
+}
+
+/// Have the first owner of each count a message that they did not get.
+fn tell_full(shared: &Arc<Shared>, full: &[(IdentityKey, bool)]) {
+    let view = shared.cluster.view();
+    let mut by_node: HashMap<Node, Vec<_>> = HashMap::new();
+    for m in full {
+        if let Some(node) = view.owners(&m.0).first() {
+            by_node.entry(*node).or_default().push(*m);
+        }
+    }
+    for (node, who) in by_node {
+        if node == shared.cluster.here() {
+            owner::full(shared, &who);
+        } else if let Some(l) = shared.cluster.link(node.0) {
+            l.offer(Event::Full(who));
+        }
+    }
 }
 
 /// Hand `payload` to those of `to`, who are distinct, who are connected. One
@@ -766,6 +794,44 @@ mod tests {
         let told = ServerMsg::OneTimeLow { remaining };
         assert_eq!(low([0, 1], OTK_LOW_WATERMARK - 1).await, Some(told));
         assert_eq!(low([1, 0], 1).await, None);
+    }
+
+    #[tokio::test]
+    async fn people_are_told_what_found_no_room() {
+        use crate::cluster::Refused;
+
+        let relays = relays(2).await;
+        let here = &relays[0].shared;
+        for (owners, first) in [([0, 1], 0), ([1, 0], 1)] {
+            let owner = &relays[first].shared;
+            let who = owned_by(&relays[0], owners);
+            let full = |count: &Refused| {
+                owner.refused.lock().get(&who) == Some(count) && here.refused.lock().len() <= 1
+            };
+            tell_full(here, &[(who, true)]);
+            tell_full(here, &[(who, true), (who, false)]);
+            let count = Refused {
+                strangers: 2,
+                others: 1,
+            };
+            until(|| full(&count)).await;
+            // nobody there: it stays
+            owner::tell_refused(owner);
+            assert!(full(&count));
+            let (s, mut rx) = session(9, true);
+            let s = s.of(who);
+            here.sessions.open(&s);
+            sign_in(here, &s).await;
+            s.catch_up(vec![]).await.unwrap();
+            owner::tell_refused(owner);
+            let told = tokio::time::timeout(Duration::from_secs(5), rx.recv());
+            let refused = ServerMsg::Refused {
+                strangers: 2,
+                others: 1,
+            };
+            assert_eq!(told.await, Ok(Some(refused)));
+            assert!(owner.refused.lock().is_empty(), "once");
+        }
     }
 
     #[tokio::test]

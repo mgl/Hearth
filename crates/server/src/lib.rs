@@ -50,6 +50,8 @@ pub(crate) struct Shared {
     /// Where the identities this relay owns are signed in. Only changed for
     /// an identity by the thread of `store` that has it.
     pub attached: Mutex<HashMap<hearth_proto::IdentityKey, cluster::owner::Attached>>,
+    /// What people did not get, until they are told. In memory only.
+    pub refused: Mutex<HashMap<hearth_proto::IdentityKey, cluster::Refused>>,
     pub cluster: cluster::Cluster,
     pub rooms: rooms::Rooms,
     pub networks: networks::Networks,
@@ -245,6 +247,7 @@ async fn run(config: Config) -> Result<ServerHandle> {
         store,
         sessions: Default::default(),
         attached: Default::default(),
+        refused: Default::default(),
         cluster,
         rooms: rooms::Rooms::default(),
         networks: Default::default(),
