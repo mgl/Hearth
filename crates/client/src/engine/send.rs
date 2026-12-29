@@ -8,9 +8,7 @@ pub(super) const PENDING_ENVELOPES_MAX: usize = 1000;
 
 impl Engine {
     pub(super) fn set_status(&mut self, conv: ConvId, id: MsgId, status: MessageStatus) {
-        if let Some(h) = self.st.history.get_mut(&conv)
-            && let Some(m) = h.iter_mut().rev().find(|m| m.id == id)
-        {
+        if let Some(m) = self.message(&conv, &id) {
             m.status = status;
         }
         self.emit(Event::MessageStatus { conv, id, status });

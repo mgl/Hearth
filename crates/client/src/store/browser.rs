@@ -5,6 +5,7 @@ use super::*;
 use crate::engine::Internal;
 use anyhow::bail;
 use js_sys::{Promise, Uint8Array};
+use std::collections::HashMap;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -192,29 +193,26 @@ impl Storage {
         if let Some(bytes) = get(&db, &k_state).await? {
             let key_file = get(&db, &k_key).await?;
             let (sealer, mut pages, mut st) = Sealer::open(&bytes, passphrase, |_| key_file)?;
-            for (conv, page) in &mut pages {
-                let sealed = get(&db, &page_key(profile, &page.id)).await?;
-                match page.open(&sealed.unwrap_or_default()) {
-                    Ok(h) => drop(st.history.insert(*conv, h)),
-                    Err(e) => {
-                        tracing::error!("the messages of a conversation are lost: {e:#}")
-                    }
-                }
+            let mut sealed = HashMap::new();
+            for id in pages.ids() {
+                let page = get(&db, &page_key(profile, id)).await?;
+                sealed.insert(*id, page.unwrap_or_default());
             }
+            pages.open(&mut st, |id| Ok(sealed.remove(id).unwrap_or_default()))?;
             Ok((
                 Storage {
                     db: Rc::new(db),
                     profile: profile.to_string(),
                     sealer,
                     pages,
-                    saving: Pages::new(),
+                    saving: Pages::default(),
                 },
                 st,
             ))
         } else {
             let sealer = Sealer::create(passphrase)?;
             let mut st = State::new(now);
-            let (bytes, changes) = sealer.save(&Pages::new(), &mut st)?;
+            let (bytes, changes) = sealer.save(&Pages::default(), &mut st)?;
             tracing::debug!("storage: new profile created, saving");
             put(&db, profile, &bytes, &changes, sealer.stored_key()).await?;
             Ok((
@@ -223,7 +221,7 @@ impl Storage {
                     profile: profile.to_string(),
                     sealer,
                     pages: changes.pages,
-                    saving: Pages::new(),
+                    saving: Pages::default(),
                 },
                 st,
             ))

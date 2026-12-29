@@ -308,8 +308,8 @@ impl Engine {
             };
             // looked for first: what is borrowed to be changed is saved again
             let lost: Vec<usize> = (0..h.len()).filter(|&i| lost(&h[i])).collect();
-            for i in lost {
-                h[i].status = MessageStatus::Failed;
+            for m in lost {
+                h.get_mut(m).expect("just seen").status = MessageStatus::Failed;
             }
         }
         Self {

@@ -1,4 +1,5 @@
 use super::cut;
+use super::history::{IDS, PAGE};
 use super::seal::argon2_key;
 use super::*;
 use crate::api::{
@@ -451,11 +452,152 @@ fn a_save_writes_only_the_conversations_that_changed() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// The messages of A, on several pages.
+#[test]
+fn a_long_conversation_saves_only_the_pages_that_changed() {
+    let (dir, mut s, mut st) = two_conversations();
+    let say = |st: &mut State, n: usize| {
+        st.push_history(MessageView {
+            conv: A,
+            body: n.to_string(),
+            ..message(1, None)
+        })
+    };
+    // the first is there
+    (1..3 * PAGE).for_each(|n| say(&mut st, n));
+    s.save(&mut st).unwrap();
+    let mut before = pages(&dir);
+    assert_eq!(before.len(), 3 + 1);
+    // how many pages a save adds, and how many go
+    let mut saves = |s: &mut Storage, st: &mut State| {
+        s.save(st).unwrap();
+        let after = pages(&dir);
+        let new = after.difference(&before).count();
+        let old = before.difference(&after).count();
+        before = after;
+        (new, old)
+    };
+    say(&mut st, 3 * PAGE);
+    assert_eq!(saves(&mut s, &mut st), (1, 0), "the last one is full");
+    say(&mut st, 3 * PAGE + 1);
+    assert_eq!(saves(&mut s, &mut st), (1, 1));
+    let h = st.history.get_mut(&A).unwrap();
+    h.get_mut(PAGE).unwrap().body = "changed".into();
+    assert!(h.get_mut(3 * PAGE + 2).is_none());
+    assert_eq!(saves(&mut s, &mut st), (1, 1), "the second");
+    let h = st.history.get_mut(&A).unwrap();
+    assert_eq!(
+        h.remove(2 * PAGE - 1).unwrap().body,
+        (2 * PAGE - 1).to_string()
+    );
+    assert!(h.remove(3 * PAGE + 1).is_none());
+    assert_eq!(saves(&mut s, &mut st), (1, 1), "the second, shorter");
+    assert_eq!(saves(&mut s, &mut st), (0, 0));
+
+    // read again, they are cut the same
+    drop(s);
+    let (mut s, mut read) = Storage::open(&dir, None, 0).unwrap();
+    assert!(read.history[&A].iter().eq(st.history[&A].iter()));
+    assert_eq!(read.history[&A][PAGE].body, "changed");
+    assert_eq!(saves(&mut s, &mut read), (0, 0));
+    let h = read.history.get_mut(&A).unwrap();
+    for _ in 0..PAGE {
+        h.pop_front();
+    }
+    assert_eq!(h[0].body, "changed");
+    assert_eq!(saves(&mut s, &mut read), (0, 1), "the first is gone");
+
+    // one that is lost costs its messages, not those around it
+    std::fs::remove_file(dir.join("history").join(hex(s.page(&A)))).unwrap();
+    drop(s);
+    let (_s, left) = Storage::open(&dir, None, 0).unwrap();
+    let bodies: Vec<_> = left.history[&A].iter().map(|m| m.body.clone()).collect();
+    let rest: Vec<_> = (2 * PAGE..3 * PAGE + 2).map(|n| n.to_string()).collect();
+    assert_eq!(bodies, rest);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The ids of the messages taken are saved in the same way, for good.
+#[test]
+fn a_save_writes_only_the_ids_that_are_new() {
+    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    let id = |n: usize| (n as u128 + 1).to_le_bytes();
+    let taken = |st: &State| st.seen.ids().iter().copied().collect::<Vec<_>>();
+    let mut before = pages(&dir);
+    // up to `n` ids: how many pages it adds, and how many go
+    let mut upto = |s: &mut Storage, st: &mut State, from: usize, to: usize| {
+        (from..to).for_each(|n| assert!(st.mark_seen(id(n))));
+        s.save(st).unwrap();
+        let after = pages(&dir);
+        let new = after.difference(&before).count();
+        let old = before.difference(&after).count();
+        before = after;
+        let (_s, read) = Storage::open(&copy(&dir), None, 0).unwrap();
+        assert!(read.seen.consistent());
+        assert_eq!(taken(&read), taken(st), "{to}");
+        (new, old)
+    };
+    assert_eq!(upto(&mut s, &mut st, 0, 0), (0, 0));
+    assert_eq!(upto(&mut s, &mut st, 0, 1), (1, 0));
+    assert_eq!(upto(&mut s, &mut st, 1, IDS), (1, 1));
+    assert_eq!(upto(&mut s, &mut st, IDS, IDS), (0, 0));
+    assert_eq!(upto(&mut s, &mut st, IDS, IDS + 1), (1, 0), "it was full");
+    assert_eq!(upto(&mut s, &mut st, IDS + 1, 3 * IDS), (2, 1));
+
+    // the oldest go once there are many
+    let most = 20_000;
+    upto(&mut s, &mut st, 3 * IDS, most);
+    assert_eq!(st.seen.ids().len(), most);
+    let last = most.div_ceil(IDS) * IDS;
+    assert_eq!(
+        upto(&mut s, &mut st, most, last),
+        (1, 1),
+        "from the first page too"
+    );
+    assert_eq!(taken(&st)[0], id(last - most));
+    assert_eq!(upto(&mut s, &mut st, last, last + 1), (1, 0));
+    // after a start as well
+    drop(s);
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    assert_eq!(upto(&mut s, &mut st, last + 1, last + 2), (1, 1));
+    // the first page has nothing left, or all of them
+    assert_eq!(upto(&mut s, &mut st, last + 2, most + IDS), (1, 2));
+    let all = pages(&dir).len();
+    let later = most + IDS;
+    assert_eq!(upto(&mut s, &mut st, later, later + 2 * most), (40, all));
+
+    // others take their place, as on a new device
+    st.seen = (0..3)
+        .map(id)
+        .collect::<std::collections::VecDeque<_>>()
+        .into();
+    assert_eq!(upto(&mut s, &mut st, 3, 4), (1, 40));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The profile in `dir`, in another place.
+fn copy(dir: &std::path::Path) -> std::path::PathBuf {
+    let to = dir.join("copy");
+    std::fs::remove_dir_all(&to).ok();
+    std::fs::create_dir_all(to.join("history")).unwrap();
+    for f in std::fs::read_dir(dir)
+        .unwrap()
+        .chain(std::fs::read_dir(dir.join("history")).unwrap())
+    {
+        let f = f.unwrap().path();
+        if f.is_file() {
+            std::fs::copy(&f, to.join(f.strip_prefix(dir).unwrap())).unwrap();
+        }
+    }
+    to
+}
+
 /// Not lost: another start may read it.
 #[test]
 fn a_page_that_cannot_be_read_stops_the_start() {
     let (dir, s, _) = two_conversations();
-    let a = dir.join("history").join(hex(&s.page(&A).id));
+    let a = dir.join("history").join(hex(s.page(&A)));
     drop(s);
     let aside = dir.join("aside");
     std::fs::rename(&a, &aside).unwrap();
@@ -548,7 +690,7 @@ fn a_save_that_fails_leaves_the_last_one_whole() {
 #[test]
 fn a_damaged_page_costs_only_its_messages() {
     let (dir, s, _) = two_conversations();
-    let page = |s: &Storage, c| dir.join("history").join(hex(&s.page(&c).id));
+    let page = |s: &Storage, c| dir.join("history").join(hex(s.page(&c)));
     let (a, b) = (page(&s, A), page(&s, B));
     drop(s);
     // another page in its place, and one that no state lists

@@ -435,7 +435,7 @@ impl State {
         copy.sessions.stop_sending();
         copy.own_keys.clear();
         // a single file, with the messages and no pages
-        let copy = postcard::to_allocvec(&(Pages::new(), &copy))?;
+        let copy = postcard::to_allocvec(&(Pages::default(), &copy))?;
         Ok(Sealer::create(Some(passphrase))?.seal(copy))
     }
 

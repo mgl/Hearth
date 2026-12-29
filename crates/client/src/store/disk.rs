@@ -1,11 +1,10 @@
 //! Profiles in files, for the desktop.
 
 use super::cut;
-use super::history::{History, PageId, Pages};
+use super::history::{PageId, Pages};
 use super::*;
-use crate::api::ConvId;
 use anyhow::{Context, bail};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -86,28 +85,20 @@ fn remove_old_keys(dir: &Path, sealer: &Sealer) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The messages of each conversation. A page that is gone or damaged
-/// costs its messages, not the profile.
-fn read_pages(dir: &Path, pages: &mut Pages) -> Result<HashMap<ConvId, History>> {
-    let mut read = HashMap::with_capacity(pages.len());
-    for (conv, page) in pages.iter_mut() {
-        let sealed = match std::fs::read(page_file(dir, &page.id)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            r => r.context("read the messages")?,
-        };
-        match page.open(&sealed) {
-            Ok(h) => drop(read.insert(*conv, h)),
-            Err(e) => tracing::error!("the messages of a conversation are lost: {e:#}"),
-        }
-    }
+/// Puts in `st` what is saved apart.
+fn read_pages(dir: &Path, pages: &mut Pages, st: &mut State) -> Result<()> {
+    pages.open(st, |id| match std::fs::read(page_file(dir, id)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        r => r.context("read the messages"),
+    })?;
     // left by a save that did not finish
-    let known: HashSet<PathBuf> = pages.values().map(|p| page_file(dir, &p.id)).collect();
+    let known: HashSet<PathBuf> = pages.ids().map(|id| page_file(dir, id)).collect();
     for f in std::fs::read_dir(dir.join("history"))?.flatten() {
         if !known.contains(&f.path()) {
             let _ = std::fs::remove_file(f.path());
         }
     }
-    Ok(read)
+    Ok(())
 }
 
 impl Storage {
@@ -129,7 +120,7 @@ impl Storage {
             let bytes = std::fs::read(&path)?;
             let key = |salt: &_| std::fs::read(key_file(dir, salt)).ok();
             let (sealer, mut pages, mut st) = Sealer::open(&bytes, passphrase, key)?;
-            st.history = read_pages(dir, &mut pages)?;
+            read_pages(dir, &mut pages, &mut st)?;
             // left by a save that did not finish
             let key_changed = remove_old_keys(dir, &sealer).is_err();
             Ok((
@@ -147,7 +138,7 @@ impl Storage {
             let mut s = Storage {
                 dir: dir.to_path_buf(),
                 sealer: Sealer::create(passphrase)?,
-                pages: Pages::new(),
+                pages: Pages::default(),
                 key_changed: true,
                 _lock: lock,
             };
@@ -157,8 +148,8 @@ impl Storage {
     }
 
     #[cfg(test)]
-    pub(super) fn page(&self, conv: &ConvId) -> &history::Page {
-        &self.pages[conv]
+    pub(super) fn page(&self, conv: &crate::api::ConvId) -> &PageId {
+        self.pages.first_of(conv)
     }
 
     /// Seal the profile with `passphrase` from the next save on, or

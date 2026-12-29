@@ -85,7 +85,8 @@ impl Engine {
 
     pub(super) fn message(&mut self, conv: &ConvId, id: &MsgId) -> Option<&mut MessageView> {
         let h = self.st.history.get_mut(conv)?;
-        h.iter_mut().rev().find(|m| m.id == *id)
+        let at = h.iter().rposition(|m| m.id == *id)?;
+        h.get_mut(at)
     }
 
     /// Where a message of ours goes: the conversation must be there, and a
