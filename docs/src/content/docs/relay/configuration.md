@@ -37,6 +37,11 @@ hearth-server --config relay.toml
 | `connections.per_ip` | 32 | open connections from one address |
 | `connections.new_per_ip` | 100 | new people from one address per day; an IPv6 /64 counts as one address |
 | `messages.storage` | `4 GiB` | space for the messages that wait for people who are away, all together; beyond it, they are refused |
+| `messages.keep` | `30 days` | how long a message waits for its recipient, at least an hour; the apps show it in **Settings**, **Connection**, and tell who was away for longer |
+| `messages.max_per_device` | 10 000 | messages that wait for one device, from 100 to 50 000; beyond it, the sender is told |
+| `messages.storage_per_device` | `64 MiB` | their size, from 1 to 256 MiB; beyond it, the sender is told |
+| `calls.max_people` | 32 | people in one call, from 2 to 32 |
+| `calls.video_rate` | `500 kB` | video that one person sends per second, camera and screen together, from 12.5 to 500 kB: the relay sends it to everyone in the call, so lower it where the network is slow or costly |
 | `files.max_size` | `5 GB` | largest file (at most 64 GiB); the apps learn it when they connect, and refuse larger ones |
 | `files.storage` | `50 GiB` | space for all files; once it is full, the oldest go early |
 | `files.keep` | `30 days` | how long a file waits for its recipients |

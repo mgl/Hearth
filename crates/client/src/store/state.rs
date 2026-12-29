@@ -4,7 +4,7 @@ use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
     AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, HISTORY_OF_REQUEST,
-    HISTORY_PER_CONV, MessageStatus, MessageView, MsgId, PickerSettings, ProxySettings, PushToTalk,
+    MessageStatus, MessageView, MsgId, PickerSettings, Preferences, ProxySettings, PushToTalk,
     REQUESTS_MAX, Relay, Sharing, Status, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
@@ -180,6 +180,10 @@ pub struct State {
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
+    pub preferences: Preferences,
+    /// When this device was last connected to the relay, which keeps messages
+    /// for so long only; 0 before the first time.
+    pub last_there: u64,
     pub language: Option<String>,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
@@ -299,6 +303,8 @@ impl State {
             appearance: Appearance::default(),
             proxy: ProxySettings::default(),
             picker: PickerSettings::default(),
+            preferences: Preferences::default(),
+            last_there: 0,
             language: None,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
@@ -327,7 +333,7 @@ impl State {
     }
 
     pub(super) fn copy_within(&self, max: usize) -> Vec<u8> {
-        let mut last = HISTORY_PER_CONV;
+        let mut last = self.history_max();
         loop {
             let copy = postcard::to_allocvec(&self.copy_of(last)).expect("our own profile");
             if copy.len() <= max || last == 0 {
@@ -420,6 +426,12 @@ impl State {
         let mut copy = Self {
             tokens: Arc::default(),
             proxy: ProxySettings::default(),
+            // a folder of this machine
+            preferences: Preferences {
+                downloads: None,
+                ..self.preferences.clone()
+            },
+            last_there: 0,
             restored: true,
             // they may have had another since
             pass: random(),
@@ -554,12 +566,33 @@ impl State {
         }
     }
 
-    /// Keeps the last [`HISTORY_PER_CONV`] messages, fewer of a request; older
+    /// The messages that a conversation keeps.
+    pub fn history_max(&self) -> usize {
+        self.preferences.history as usize
+    }
+
+    /// Forget what goes beyond [`Self::history_max`]: the conversations that
+    /// lost something.
+    pub fn trim_history(&mut self) -> Vec<ConvId> {
+        let max = self.history_max();
+        let mut trimmed = Vec::new();
+        for (conv, h) in self.history.iter_mut().filter(|(_, h)| h.len() > max) {
+            while h.len() > max
+                && let Some(old) = h.pop_front()
+            {
+                self.files.remove(&old.id);
+            }
+            trimmed.push(*conv);
+        }
+        trimmed
+    }
+
+    /// Keeps the last [`Self::history_max`] messages, fewer of a request; older
     /// ones take their file with them.
     pub fn push_history(&mut self, m: MessageView) {
         let max = match self.is_request(&m.conv) {
             true => HISTORY_OF_REQUEST,
-            false => HISTORY_PER_CONV,
+            false => self.history_max(),
         };
         let (from, group) = (m.from, matches!(m.conv, ConvId::Group(_)));
         let h = self.history.entry(m.conv).or_default();

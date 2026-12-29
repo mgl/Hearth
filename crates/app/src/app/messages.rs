@@ -160,23 +160,6 @@ pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
     }
 }
 
-/// Above the oldest message, when there were others before it.
-fn forgotten_line(p: Pal) -> Div {
-    small(
-        t!(
-            "Older messages are gone: this device keeps the last %{max} of each conversation.",
-            max = HISTORY_PER_CONV
-        ),
-        p,
-    )
-    .w_full()
-    .max_w(px(COLUMN_W))
-    .mx_auto()
-    .px_5()
-    .pt_4()
-    .text_center()
-}
-
 /// The day of the messages below.
 fn day_line(ts: u64, p: Pal) -> Div {
     let line = || div().flex_1().h_px().bg(p.border);
@@ -467,7 +450,7 @@ impl HearthApp {
         };
         v_flex()
             .w_full()
-            .when(ix == 0 && self.forgets(), |d| d.child(forgotten_line(p)))
+            .when(ix == 0, |d| d.children(self.forgotten_line(p, cx)))
             .when(new_day, |d| d.child(day_line(ts, p)))
             .child(row)
             .into_any_element()
@@ -569,7 +552,7 @@ impl HearthApp {
                             h_flex()
                                 .items_baseline()
                                 .gap_2()
-                                .line_height(px(22.))
+                                .line_height(scaled(22.))
                                 .child(
                                     self.person(format!("name-{}", hex(&id)), m.from, name, cx)
                                         .min_w_0()

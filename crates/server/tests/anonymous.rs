@@ -34,6 +34,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
             signed_prekey: None,
             pass: None,
             max_file: hearth_server::config::Config::default().files.max_size,
+            keep_messages: 30 * 86_400,
         }
     );
 

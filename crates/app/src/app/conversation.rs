@@ -299,7 +299,7 @@ impl HearthApp {
             )
             .child(
                 h_flex()
-                    .h(px(56.))
+                    .h(scaled(56.))
                     .flex_none()
                     .px(px(if self.narrow { 12. } else { 20. }))
                     .border_b_1()
@@ -480,7 +480,7 @@ impl HearthApp {
                     .child(
                         h_flex()
                             .gap_1p5()
-                            .line_height(px(20.))
+                            .line_height(scaled(20.))
                             .child(
                                 div()
                                     .id("title")
@@ -507,7 +507,7 @@ impl HearthApp {
                                     }),
                             ),
                     )
-                    .child(small(about, p).truncate().line_height(px(16.))),
+                    .child(small(about, p).truncate().line_height(scaled(16.))),
             )
             .children(faces)
             .child(

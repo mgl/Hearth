@@ -312,6 +312,7 @@ pub(super) mod tests {
                 signed_prekey: Some([0; 32]),
                 pass: None,
                 max_file: MAX_FILE,
+                keep_messages: 2_592_000,
                 tcp: false,
             });
         }
@@ -643,6 +644,7 @@ pub(super) mod tests {
                     signed_prekey: None,
                     pass: None,
                     max_file: MAX_FILE,
+                    keep_messages: 2_592_000,
                     tcp: false,
                 });
             } else {
@@ -977,6 +979,7 @@ pub(super) mod tests {
             signed_prekey: None,
             pass: None,
             max_file: MAX_FILE,
+            keep_messages: 2_592_000,
             tcp: false,
         });
         let token = Token {

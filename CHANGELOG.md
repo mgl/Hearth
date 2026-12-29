@@ -39,6 +39,9 @@ The first release. Hearth has:
   that strangers cannot fill, and an app that neither a flood nor a message made
   to crash it stops. Whoever sends or misses a message that a limit stopped is
   told.
+- **Settings** for what people like differently: size of texts, clock, what
+  Enter does, pictures, folder of saved files, how many messages are kept,
+  notifications and their volume, quality of videos.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
@@ -53,4 +56,5 @@ The first release. Hearth has:
   gives its place back to the one before.
 - **A relay** configured by one file, that runs alone or with others as one
   service, with metrics, alerts, a dashboard, container images and a Helm chart.
-  It keeps files on its disk or in an S3 bucket, for as long as you choose.
+  It keeps files on its disk or in an S3 bucket, for as long as you choose, and
+  messages too.

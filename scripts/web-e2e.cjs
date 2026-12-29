@@ -118,7 +118,7 @@ const { chromium } = require('playwright');
   const reopened = /microphone reopened/;
   // The settings: a list of parts at the left, the one shown beside it. In a
   // call, its bar is above them.
-  const PARTS = ['Profile', 'Devices', 'Privacy', 'Appearance', 'Calls'];
+  const PARTS = ['Profile', 'Devices', 'Privacy', 'Appearance', 'Messages', 'Calls'];
   let bar = 0;
   const settings = async (part) => {
     let at = mark();

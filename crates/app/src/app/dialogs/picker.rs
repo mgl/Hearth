@@ -65,13 +65,14 @@ impl Picker {
                 .prefix(icon(I::Search, 14., p.muted_fg))
                 .cleanable(true)
         });
-        let height = (shown.len() as f32 * row).min(MOST);
+        let row = scaled_px(row, cx);
+        let height = (row * shown.len() as f32).min(px(MOST));
         let nobody = shown.is_empty() && total > 0;
-        let sizes = Rc::new(vec![gpui::size(px(0.), px(row)); shown.len()]);
+        let sizes = Rc::new(vec![gpui::size(px(0.), row); shown.len()]);
         let list = v_virtual_list(cx.entity(), "people", sizes, move |this, range, _, cx| {
             let people = shown[range].iter();
             people
-                .map(|id| div().w_full().h(px(row)).pr_3().child(draw(this, *id, cx)))
+                .map(|id| div().w_full().h(row).pr_3().child(draw(this, *id, cx)))
                 .collect()
         });
         v_flex()
@@ -83,7 +84,7 @@ impl Picker {
             .child(
                 div()
                     .relative()
-                    .h(px(height))
+                    .h(height)
                     .child(list.track_scroll(&self.scroll))
                     .vertical_scrollbar(&self.scroll),
             )

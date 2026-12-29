@@ -200,6 +200,8 @@ pub struct Video {
     budget: AtomicU32,
     /// What the relay says the others can take.
     cap: AtomicU32,
+    /// What the user lets our videos take; 0 for no limit.
+    most: AtomicU32,
     /// Bytes of proofs in each packet we send.
     proof_bytes: AtomicU32,
     /// Whether the sound of our screen is to be heard with it.
@@ -323,8 +325,21 @@ impl Video {
         self.share_budget();
     }
 
+    pub fn set_most(&self, bps: u32) {
+        self.most.store(bps, Ordering::Relaxed);
+        self.share_budget();
+    }
+
+    #[cfg(test)]
+    pub fn most(&self) -> u32 {
+        self.most.load(Ordering::Relaxed)
+    }
+
     fn rate(&self) -> u32 {
-        let r = (self.budget.load(Ordering::Relaxed)).min(self.cap.load(Ordering::Relaxed));
+        let all = [&self.budget, &self.cap, &self.most];
+        let [budget, cap, most] = all.map(|r| r.load(Ordering::Relaxed));
+        let most = if most == 0 { MAX_VIDEO } else { most };
+        let r = budget.min(cap).min(most);
         if r < MIN_VIDEO { 0 } else { r }
     }
 
@@ -992,6 +1007,25 @@ pub(crate) mod tests {
 
     fn set(all: &[Codec]) -> Codecs {
         all.iter().copied().collect()
+    }
+
+    #[test]
+    fn videos_take_no_more_than_the_user_lets_them() {
+        let (a, _) = pair();
+        let v = a.video();
+        v.set_budget(MAX_WIRE + 3_000_000);
+        v.set_cap(2_000_000);
+        assert_eq!(v.rate(), 2_000_000, "no limit of ours");
+        v.set_most(1_000_000);
+        assert_eq!(v.rate(), 1_000_000);
+        v.set_cap(500_000);
+        assert_eq!(v.rate(), 500_000);
+        v.show(CAMERA, true);
+        let camera = || v.camera.bps.load(Ordering::Relaxed);
+        let before = camera();
+        v.set_most(MIN_VIDEO);
+        assert_eq!(v.rate(), MIN_VIDEO);
+        assert!(camera() < before, "at once");
     }
 
     #[test]

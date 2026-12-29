@@ -2,9 +2,7 @@ use super::cut;
 use super::history::{IDS, PAGE};
 use super::seal::argon2_key;
 use super::*;
-use crate::api::{
-    AttachmentView, Audience, ConvId, HISTORY_PER_CONV, MessageStatus, MessageView, Status,
-};
+use crate::api::{AttachmentView, Audience, ConvId, MessageStatus, MessageView, Status};
 use crate::content::{FileRef, GroupState, Message, Part};
 use crate::group::{Group, GroupEdit};
 use hearth_crypto::prims::random;
@@ -12,6 +10,9 @@ use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
 use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// [`Preferences::history`] of a new profile.
+const HISTORY: usize = 5000;
 
 fn group(st: &mut State, name: &str) -> (GroupId, [u8; 32]) {
     let (id, secret) = (random::<16>(), random::<32>());
@@ -667,6 +668,9 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     st.saves.insert([1; 16], (A, "b".into()));
     let key = SharedSeal::status(&[1; 32]);
     st.status_given.insert([1; 32], (key, 1));
+    st.last_there = 5;
+    st.preferences.text_size = 125;
+    st.preferences.downloads = Some("here".into());
     let backup = st.backup("pass").unwrap();
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
@@ -678,6 +682,9 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     let gone = st.in_voice.is_empty() && st.entered.is_none();
     assert!(gone, "that was true at the time");
     assert!(st.status_given.is_empty(), "it gives new ones");
+    assert_eq!(st.last_there, 0, "it was another device");
+    assert_eq!(st.preferences.text_size, 125);
+    assert_eq!(st.preferences.downloads, None, "a folder there");
     // this device goes on with them
     assert!(st.uploads.is_empty() && st.saves.is_empty());
     s.save(&mut st).unwrap();
@@ -736,6 +743,23 @@ fn a_damaged_page_costs_only_its_messages() {
 }
 
 #[test]
+fn a_shorter_history_forgets_the_oldest() {
+    let mut st = State::new(0);
+    let conv = ConvId::Direct([9; 32]);
+    for n in 0..5 {
+        st.push_history(message(n, None));
+    }
+    st.preferences.history = 5;
+    assert_eq!(st.trim_history(), []);
+    st.preferences.history = 3;
+    assert_eq!(st.trim_history(), [conv]);
+    let left: Vec<_> = st.history[&conv].iter().map(|m| m.id[0]).collect();
+    assert_eq!(left, [2, 3, 4]);
+    st.push_history(message(5, None));
+    assert_eq!(st.history[&conv].len(), 3);
+}
+
+#[test]
 fn messages_that_go_take_their_files() {
     let mut st = State::new(0);
     let f = FileRef {
@@ -754,13 +778,13 @@ fn messages_that_go_take_their_files() {
     st.push_history(message(2, None));
     st.files.insert([2; 16], f.clone());
     // the oldest message falls out of the history
-    for _ in 2..HISTORY_PER_CONV {
+    for _ in 2..HISTORY {
         st.push_history(message(3, None));
     }
     assert_eq!(st.files.len(), 2);
     st.push_history(message(3, None));
     assert_eq!(st.files.keys().collect::<Vec<_>>(), [&[2; 16]]);
-    assert_eq!(st.history[&ConvId::Direct([9; 32])].len(), HISTORY_PER_CONV);
+    assert_eq!(st.history[&ConvId::Direct([9; 32])].len(), HISTORY);
     // a forgotten conversation
     st.files.insert([5; 16], f);
     st.forget(&ConvId::Direct([9; 32]));
@@ -863,7 +887,7 @@ fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
     let part = open(&st.copy_within(all.len() - 1));
     let kept = &part.history[&conv];
     // half of the most a conversation has, until it fits
-    assert_eq!(kept.len(), HISTORY_PER_CONV >> 6);
+    assert_eq!(kept.len(), HISTORY >> 6);
     assert_eq!(kept.last().unwrap().id, message(99, None).id);
     assert_eq!(part.files.len(), kept.len(), "those of its messages");
     assert_eq!(open(&st.copy_within(0)).history[&conv].len(), 0);
@@ -885,18 +909,18 @@ fn nobody_pushes_out_what_others_wrote_in_a_group() {
         from: [who; 32],
         ..message(who, None)
     };
-    for _ in 0..HISTORY_PER_CONV / 5 {
+    for _ in 0..HISTORY / 5 {
         st.push_history(from(1));
     }
-    for _ in 0..HISTORY_PER_CONV * 2 {
+    for _ in 0..HISTORY * 2 {
         st.push_history(from(2));
     }
     let of = |st: &State, who| {
         let all = st.history[&conv].iter();
         all.filter(|m| m.from == [who; 32]).count()
     };
-    assert_eq!(st.history[&conv].len(), HISTORY_PER_CONV);
-    assert!(of(&st, 1) >= HISTORY_PER_CONV / 10);
+    assert_eq!(st.history[&conv].len(), HISTORY);
+    assert!(of(&st, 1) >= HISTORY / 10);
     // what others write still replaces the oldest
     st.push_history(from(3));
     assert_eq!(of(&st, 3), 1);

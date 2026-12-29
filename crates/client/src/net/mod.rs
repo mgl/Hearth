@@ -59,6 +59,8 @@ pub enum NetEvent {
         /// The pass that it takes for ours.
         pass: Option<hearth_proto::Pass>,
         max_file: u64,
+        /// Seconds.
+        keep_messages: u64,
         tcp: bool,
     },
     Offline {
@@ -342,6 +344,7 @@ pub(crate) struct Connected<S: Link> {
     /// The pass that it takes for ours.
     pub pass: Option<hearth_proto::Pass>,
     pub max_file: u64,
+    pub keep_messages: u64,
 }
 
 /// How long a connection attempt may take: [`CONNECT_TIMEOUT`], doubled
@@ -461,6 +464,7 @@ async fn drive<S: Link>(
         signed_prekey,
         pass,
         max_file,
+        keep_messages,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
     // This connection answers the wakes before it. One left behind would have a
@@ -502,6 +506,7 @@ async fn drive<S: Link>(
         signed_prekey,
         pass,
         max_file,
+        keep_messages,
         tcp: session.over_tcp(),
     });
 
@@ -805,6 +810,7 @@ mod tests {
                     signed_prekey: None,
                     pass: None,
                     max_file: 0,
+                    keep_messages: 0,
                 };
                 let sink: DatagramSink = Arc::new(|_| {});
                 drive(&net, &cfg, c, &tx, &sink).await

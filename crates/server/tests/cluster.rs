@@ -314,6 +314,7 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
         signed_prekey: Some(published),
         pass: Some(common::PASS),
         max_file: Config::default().files.max_size,
+        keep_messages: 30 * 86_400,
     };
     assert_eq!(alice.welcome, welcome);
     // whichever relay stops, the bundle is there; and none comes back

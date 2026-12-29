@@ -101,7 +101,7 @@ impl HearthApp {
     /// Whether the open conversation had messages before those there.
     pub(super) fn forgets(&self) -> bool {
         let kept = self.current.and_then(|c| self.history.get(&c));
-        !self.has_older() && kept.is_some_and(|h| h.len() >= HISTORY_PER_CONV)
+        !self.has_older() && kept.is_some_and(|h| h.len() >= self.preferences.history as usize)
     }
 
     pub(super) fn load_older(&mut self) {
@@ -125,7 +125,13 @@ impl HearthApp {
         let messages = self.open_messages();
         let before = std::mem::replace(&mut self.visible, messages);
         // what is on screen stays there
-        let older = self.visible.len().saturating_sub(before.len());
+        if self.visible.len() < before.len() {
+            // the oldest went
+            self.list.reset(self.visible.len());
+            self.list.scroll_to_end();
+            return;
+        }
+        let older = self.visible.len() - before.len();
         self.list.splice(0..0, older);
         // what was first may follow messages of its day, or its author
         if older > 0 && !before.is_empty() {

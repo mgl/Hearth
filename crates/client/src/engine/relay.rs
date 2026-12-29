@@ -3,6 +3,8 @@
 
 use super::*;
 
+/// How often [`State::last_there`] is noted.
+const NOTED_EVERY_MS: u64 = 3600 * 1000;
 pub(super) const MIN_ONE_TIME: u32 = 40;
 
 pub(super) const ONE_TIME_BATCH: usize = 100;
@@ -24,7 +26,28 @@ impl Engine {
             self.emit(Event::Relay(r.clone()));
             self.dirty = true;
             self.max_file = MAX_FILE;
+            self.st.last_there = 0;
             self.upload_again();
+        }
+    }
+
+    /// We are connected, to a relay that keeps messages for `keep` seconds:
+    /// tell the user if we were away for longer.
+    pub(super) fn back_after(&mut self, keep: u64, now: u64) {
+        let gone = now.saturating_sub(keep.saturating_mul(1000));
+        let from = std::mem::replace(&mut self.st.last_there, now);
+        self.dirty = true;
+        self.emit(Event::KeepsMessages(keep));
+        if from != 0 && from < gone {
+            self.emit(Event::Away { from, to: gone });
+        }
+    }
+
+    /// From time to time while connected, in case the app is killed.
+    pub(super) fn note_presence(&mut self, now: u64) {
+        if self.connected && now.saturating_sub(self.st.last_there) >= NOTED_EVERY_MS {
+            self.st.last_there = now;
+            self.dirty = true;
         }
     }
 
@@ -53,6 +76,10 @@ impl Engine {
                 retry_in_ms,
                 reason,
             } => {
+                if self.connected {
+                    self.st.last_there = now_millis();
+                    self.dirty = true;
+                }
                 self.connected = false;
                 if reason == crate::net::CROWDED {
                     self.notice(About::Crowded, |_| {
@@ -90,10 +117,11 @@ impl Engine {
                 signed_prekey,
                 pass,
                 max_file,
+                keep_messages,
                 tcp,
             } => {
                 self.connected = true;
-                self.back_after(self.st.prekeys.age(now_millis()).unwrap_or(0));
+                self.back_after(keep_messages, now_millis());
                 self.share_presence_again();
                 self.over_tcp = tcp;
                 // those for the last connection

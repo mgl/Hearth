@@ -4,6 +4,7 @@
 use super::*;
 use gpui::{Animation, AnimationExt, ease_out_quint};
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// A voice message's length or position: `m:ss`, to the nearest second.
@@ -19,6 +20,16 @@ pub(super) fn fmt_size(n: u64) -> String {
         1_000_000..1_000_000_000 => t!("%{n} MB", n = decimal(n as f64 / 1e6, 1)).into(),
         _ => t!("%{n} GB", n = decimal(n as f64 / 1e9, 2)).into(),
     }
+}
+
+/// A height at the usual size of texts, that grows and shrinks with them.
+pub(super) fn scaled(height: f32) -> gpui::Rems {
+    gpui::rems(height / 16.)
+}
+
+/// The same in pixels, for the lists that only draw what is on screen.
+pub(super) fn scaled_px(height: f32, cx: &App) -> Pixels {
+    scaled(height).to_pixels(cx.theme().font_size)
 }
 
 /// Colours read once per render from the active theme.
@@ -98,9 +109,25 @@ fn local(ts: u64) -> Option<(jiff::ZonedDateTime, jiff::civil::Date)> {
     Some((t.to_zoned_datetime(tz), today))
 }
 
+/// Whether times are on a clock of twelve hours: read wherever one shows.
+static TWELVE_HOURS: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn use_twelve_hours(on: bool) {
+    TWELVE_HOURS.store(on, Ordering::Relaxed);
+}
+
+fn clock(time: jiff::civil::Time, twelve_hours: bool) -> String {
+    let format = if twelve_hours { "%-I:%M %p" } else { "%H:%M" };
+    time.strftime(format).to_string()
+}
+
+fn clock_now(time: jiff::civil::Time) -> String {
+    clock(time, TWELVE_HOURS.load(Ordering::Relaxed))
+}
+
 /// The time of day.
 pub(super) fn fmt_clock(ts: u64) -> String {
-    local(ts).map_or_else(String::new, |(t, _)| t.strftime("%H:%M").to_string())
+    local(ts).map_or_else(String::new, |(t, _)| clock_now(t.time()))
 }
 
 /// When the day of `ts` ends here.
@@ -115,9 +142,9 @@ pub(super) fn fmt_time(ts: u64) -> String {
     let Some((t, today)) = local(ts) else {
         return String::new();
     };
-    let time = t.strftime("%H:%M");
+    let time = clock_now(t.time());
     match t.date() {
-        d if d == today => time.to_string(),
+        d if d == today => time,
         d => {
             let date = date_name(d, &month_name(d.month(), true), today);
             t!("%{date}, %{time}", date = date, time = time).into()
@@ -313,7 +340,7 @@ pub(super) fn count_pill(n: u32, p: Pal) -> Div {
     div()
         .flex_none()
         .min_w(px(20.))
-        .h(px(20.))
+        .h(scaled(20.))
         .px_1p5()
         .rounded_full()
         .bg(p.primary)
@@ -340,7 +367,7 @@ pub(super) fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> State
         .id(id)
         .gap_2()
         .px_2()
-        .h(px(38.))
+        .h(scaled(38.))
         .flex_none()
         .rounded(p.radius)
         .text_sm()
@@ -395,8 +422,15 @@ pub(super) fn small(text: impl Into<SharedString>, p: Pal) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{day_name, end_of_day, face_colors, initials, same_day};
-    use jiff::civil::date;
+    use super::{clock, day_name, end_of_day, face_colors, initials, same_day};
+    use jiff::civil::{date, time};
+
+    #[test]
+    fn the_clock_has_twelve_hours_or_twenty_four() {
+        let at = |h, m, twelve| clock(time(h, m, 0, 0), twelve);
+        assert_eq!([at(15, 5, false), at(15, 5, true)], ["15:05", "3:05 PM"]);
+        assert_eq!([at(0, 30, false), at(0, 30, true)], ["00:30", "12:30 AM"]);
+    }
 
     #[test]
     fn initials_are_letters() {

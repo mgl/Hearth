@@ -11,6 +11,7 @@
 //! of the keys. All that concerns one key is done by the same one, in order:
 //! nothing needs a lock.
 
+use crate::config::Messages;
 use crate::cut;
 use crate::kv::{Broken, Kv, Table, Write};
 use crate::limits::TokenBucket;
@@ -30,10 +31,13 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
-pub const MAX_QUEUE_MSGS: usize = 10_000;
-pub const MAX_QUEUE_BYTES: usize = 64 * 1024 * 1024;
+/// The most that the settings may let wait for one device
+/// ([`Messages::max_per_device`], [`Messages::storage_per_device`]): a client
+/// that signs in gets it all at once.
+pub const MAX_QUEUE_MSGS: usize = 50_000;
+pub const MAX_QUEUE_BYTES: usize = 256 * 1024 * 1024;
 /// Of these, what strangers may take: those who do not show the pass of the
-/// recipient.
+/// recipient. Never more than a quarter of what may wait.
 pub const MAX_STRANGER_MSGS: usize = 1000;
 pub const MAX_STRANGER_BYTES: usize = 8 * 1024 * 1024;
 /// Messages from strangers per second (burst) that one recipient gets, all
@@ -42,7 +46,6 @@ pub const STRANGER_RATE: (f64, f64) = (5.0, 1000.0);
 /// One-time prekeys per second (burst) handed out for one identity: its
 /// device makes others when few are left. Beyond it, bundles go without.
 pub const ONE_TIME_RATE: (f64, f64) = (1.0 / 30.0, 100.0);
-pub const QUEUE_TTL_MS: u64 = 30 * 24 * 3600 * 1000;
 pub const BUNDLE_TTL_MS: u64 = 180 * 24 * 3600 * 1000;
 /// Records kept, about 4.3 kB each.
 pub const MAX_RECORDS: u64 = 1_000_000;
@@ -218,9 +221,23 @@ struct Counts {
     records: AtomicU64,
     /// The most `bytes`.
     room: AtomicU64,
+    /// How long a message waits, in milliseconds.
+    keep: AtomicU64,
+    /// The most for one device.
+    queue_messages: AtomicU64,
+    queue_bytes: AtomicU64,
     max_records: AtomicU64,
     /// The next [`Waiting::place`].
     place: AtomicU64,
+}
+
+impl Counts {
+    fn set_limits(&self, m: &Messages) {
+        self.room.store(m.storage, Relaxed);
+        self.keep.store(m.keep.as_millis() as u64, Relaxed);
+        self.queue_messages.store(m.max_per_device as u64, Relaxed);
+        self.queue_bytes.store(m.storage_per_device, Relaxed);
+    }
 }
 
 /// A thread's share of the store.
@@ -265,12 +282,14 @@ impl Share {
 
     fn has_room(&self, who: &IdentityKey, bytes: usize, stranger: bool) -> bool {
         let s = self.sizes.get(who).copied().unwrap_or_default();
+        let messages = self.counts.queue_messages.load(Relaxed) as usize;
+        let most = self.counts.queue_bytes.load(Relaxed) as usize;
         let known = !stranger
-            || (s.stranger_messages as usize) < MAX_STRANGER_MSGS
-                && s.stranger_bytes as usize + bytes <= MAX_STRANGER_BYTES;
+            || (s.stranger_messages as usize) < MAX_STRANGER_MSGS.min(messages / 4)
+                && s.stranger_bytes as usize + bytes <= MAX_STRANGER_BYTES.min(most / 4);
         known
-            && (s.messages as usize) < MAX_QUEUE_MSGS
-            && s.bytes as usize + bytes <= MAX_QUEUE_BYTES
+            && (s.messages as usize) < messages
+            && s.bytes as usize + bytes <= most
             && self.counts.bytes.load(Relaxed) + bytes as u64 <= self.counts.room.load(Relaxed)
     }
 
@@ -637,9 +656,10 @@ impl Share {
     /// Forget what is too old at `now`, of the keys that start with `first`.
     pub fn expire(&mut self, first: u8, now: u64) -> Stored<()> {
         let mut old = Vec::new();
+        let keep = self.counts.keep.load(Relaxed);
         self.kv.scan(Table::Waiting, &[first], |key, w| {
             let ts = Waiting::decode(&w).map_or(0, |w| w.ts);
-            if now.saturating_sub(ts) >= QUEUE_TTL_MS {
+            if now.saturating_sub(ts) >= keep {
                 old.push(key.to_vec());
             }
         })?;
@@ -695,6 +715,7 @@ impl Store {
 
     fn start(kv: Kv) -> Stored<Self> {
         let (kv, counts) = (Arc::new(kv), Arc::new(Counts::default()));
+        counts.set_limits(&crate::Config::default().messages);
         counts.room.store(u64::MAX, Relaxed);
         counts.max_records.store(MAX_RECORDS, Relaxed);
         // after those of the last run, whose clock was the same
@@ -845,9 +866,9 @@ impl Store {
         done.await.unwrap_or(Err(ErrorCode::Internal))
     }
 
-    /// The most bytes of all messages that wait.
-    pub fn set_room(&self, bytes: u64) {
-        self.counts.room.store(bytes, Relaxed);
+    /// How many messages wait, and for how long.
+    pub fn set_limits(&self, m: &Messages) {
+        self.counts.set_limits(m);
     }
 
     /// Messages waiting for their recipients, all queues together, and their
@@ -973,6 +994,9 @@ pub(crate) mod tests {
     const B: IdentityKey = [2; 32];
     const C: IdentityKey = [3; 32];
     const DAY: u64 = 24 * 3600 * 1000;
+    const KEEP_MS: u64 = 30 * DAY;
+    const QUEUE_MSGS: usize = 10_000;
+    const QUEUE_BYTES: usize = 64 << 20;
 
     pub fn bundle(x: u8, last_seen: u64) -> StoredBundle {
         StoredBundle {
@@ -1018,6 +1042,7 @@ pub(crate) mod tests {
     /// All of a store in one share, in memory.
     fn share() -> Share {
         let counts = Counts::default();
+        counts.set_limits(&crate::Config::default().messages);
         counts.room.store(u64::MAX, Relaxed);
         counts.max_records.store(MAX_RECORDS, Relaxed);
         Share {
@@ -1064,10 +1089,7 @@ pub(crate) mod tests {
 
     #[test]
     fn limits() {
-        assert_eq!(MAX_QUEUE_MSGS, 10_000);
-        assert_eq!(MAX_QUEUE_BYTES, 67_108_864); // 64 MiB
-        assert_eq!(QUEUE_TTL_MS, 30 * DAY);
-        assert_eq!(QUEUE_TTL_MS, 2_592_000_000);
+        assert_eq!(1.0 / ONE_TIME_RATE.0, 30.0); // seconds
         assert_eq!(BUNDLE_TTL_MS, 15_552_000_000); // 180 days
         assert_eq!(RECORD_TTL_MS, 180 * DAY);
         assert_eq!(NOTED, DAY);
@@ -1100,7 +1122,7 @@ pub(crate) mod tests {
     fn a_queue_holds_at_most_its_bytes() {
         let mut s = share();
         // exactly the limit fits, one byte more does not
-        add(&mut s, A, message(1, 0, vec![0; MAX_QUEUE_BYTES - 1])).unwrap();
+        add(&mut s, A, message(1, 0, vec![0; QUEUE_BYTES - 1])).unwrap();
         add(&mut s, A, message(2, 0, [0])).unwrap();
         let full = Err(ErrorCode::QueueFull);
         assert_eq!(add(&mut s, A, message(3, 0, [0])), full);
@@ -1111,14 +1133,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_queue_is_as_long_as_the_settings_say() {
+        let mut s = share();
+        let limits = Messages {
+            keep: Duration::from_secs(3600),
+            max_per_device: 100,
+            storage_per_device: 1000,
+            ..crate::Config::default().messages
+        };
+        s.counts.set_limits(&limits);
+        let full = Err(ErrorCode::QueueFull);
+        for id in 0..100 {
+            add(&mut s, A, message(id, 0, [1])).unwrap();
+        }
+        assert_eq!(add(&mut s, A, message(100, 0, [1])), full);
+        add(&mut s, B, message(1, 0, vec![1; 1000])).unwrap();
+        assert_eq!(add(&mut s, B, message(2, 0, [1])), full);
+        // strangers never take more than a quarter of it
+        assert!(s.has_room(&C, 250, true));
+        assert!(!s.has_room(&C, 251, true));
+        for id in 0..25 {
+            assert!(s.has_room(&C, 1, true), "{id}");
+            s.sizes.entry(C).or_default().stranger_messages += 1;
+        }
+        assert!(!s.has_room(&C, 1, true));
+        assert!(s.has_room(&C, 1, false));
+        s.expire(A[0], 3600 * 1000 - 1).unwrap();
+        assert_eq!(s.queued_for(&A), 100);
+        s.expire(A[0], 3600 * 1000).unwrap();
+        assert_eq!(s.queued_for(&A), 0);
+    }
+
+    #[test]
     fn a_queue_holds_at_most_its_messages() {
         let mut s = share();
-        for id in 0..MAX_QUEUE_MSGS as u64 {
+        for id in 0..QUEUE_MSGS as u64 {
             add(&mut s, A, message(id, 0, [1])).unwrap();
         }
         let more = message(u64::MAX, 0, [1]);
         assert_eq!(add(&mut s, A, more.clone()), Err(ErrorCode::QueueFull));
-        assert_eq!(s.queued_for(&A), MAX_QUEUE_MSGS);
+        assert_eq!(s.queued_for(&A), QUEUE_MSGS);
         s.ack(&A, &[0]).unwrap();
         assert_eq!(add(&mut s, A, more), Ok(()));
     }
@@ -1357,16 +1411,16 @@ pub(crate) mod tests {
         s.publish_bundle(&B, &bundle(2, t)).unwrap();
         s.upload_one_time(&B, vec![otk(1)]).unwrap();
         // nothing old enough yet
-        expire(&mut s, t + QUEUE_TTL_MS - 1);
+        expire(&mut s, t + KEEP_MS - 1);
         assert_eq!(total(&s), (3, 60));
         // the first message is 30 days old: gone, its bytes too
-        expire(&mut s, t + QUEUE_TTL_MS);
+        expire(&mut s, t + KEEP_MS);
         assert_eq!((ids(&s, &A), ids(&s, &B)), (vec![2], vec![3]));
         assert_eq!(total(&s), (2, 50));
         // only of the share asked for
-        s.expire(1, t + 1 + QUEUE_TTL_MS).unwrap();
+        s.expire(1, t + 1 + KEEP_MS).unwrap();
         assert_eq!((ids(&s, &A), ids(&s, &B)), (vec![], vec![3]));
-        expire(&mut s, t + 1 + QUEUE_TTL_MS);
+        expire(&mut s, t + 1 + KEEP_MS);
         assert!(s.sizes.is_empty());
         // an identity seen recently keeps its bundle; it is noted once a day
         s.touch(&A, t + DAY - 1).unwrap();
@@ -1546,7 +1600,10 @@ pub(crate) mod tests {
         let next = store.enqueue(vec![(B.into(), message(0, 0, []))], |_, _, _, a| a);
         next.await.unwrap();
         assert_eq!(store.with(&B, |s| Ok(ids(s, &B))).await, Ok(vec![7, 1, 0]));
-        store.set_room(185);
+        store.set_limits(&Messages {
+            storage: 185,
+            ..crate::Config::default().messages
+        });
         let full = store.enqueue(vec![(C.into(), message(1, 0, [0]))], |_, _, _, a| a);
         assert_eq!(full.await, Ok(vec![Added::Full]));
         store.close().await;

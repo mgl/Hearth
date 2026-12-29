@@ -173,7 +173,7 @@ impl Engine {
     pub(super) fn start_playing(&mut self, conv: ConvId, id: MsgId, data: Vec<u8>) {
         match self.note_audio(false) {
             Ok(a) => {
-                a.play(data);
+                a.play(data, 1.0);
                 self.notes.sound = None;
                 self.notes.playing = Some((conv, id));
             }

@@ -22,7 +22,7 @@ impl AudioEngine {
         None
     }
     pub fn stop_recording(&self, _keep: bool) {}
-    pub fn play(&self, _file: Vec<u8>) {}
+    pub fn play(&self, _file: Vec<u8>, _gain: f32) {}
     pub fn stop_playing(&self) {}
     pub fn playing(&self) -> Option<(u32, u32)> {
         None

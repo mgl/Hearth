@@ -47,9 +47,10 @@ impl Engine {
         if sound == Sound::Message && self.call.is_some() {
             return;
         }
+        let gain = self.st.alerts.gain();
         self.notes.sound = match self.note_audio(false) {
             Ok(a) => {
-                a.play(sound.file().to_vec());
+                a.play(sound.file().to_vec(), gain);
                 self.notes.sound_until = Some(Instant::now() + STUCK);
                 Some(sound)
             }

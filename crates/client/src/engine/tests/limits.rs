@@ -313,24 +313,119 @@ async fn a_full_group_says_so() {
     b.warned_of("1 left out");
 }
 
+const HOUR: u64 = 3600 * 1000;
+
+fn away(events: &[Event]) -> Vec<(u64, u64)> {
+    let away = events.iter().filter_map(|e| match e {
+        Event::Away { from, to } => Some((*from, *to)),
+        _ => None,
+    });
+    away.collect()
+}
+
 #[tokio::test]
-async fn a_long_absence_is_told() {
-    let mut b = Bench::new("absence");
-    const DAY: u64 = 24 * 3600 * 1000;
-    b.e.back_after(30 * DAY);
-    assert!(b.warned().is_empty());
-    b.e.back_after(30 * DAY + 1);
-    b.warned_of("keeps messages for 30 days");
-    for (away, words) in [(0, 0), (31 * DAY, 1)] {
-        let mut b = Bench::new("absence-back");
-        b.e.st = State::new(now_millis() - away);
-        b.e.net_event(NetEvent::Connected {
-            pass: None,
-            one_time_remaining: 100,
-            signed_prekey: None,
-            max_file: 1,
-            tcp: false,
-        });
-        assert_eq!(b.warned().len(), words);
+async fn an_absence_longer_than_the_relay_keeps_messages_is_told() {
+    let mut b = Bench::new("away");
+    b.e.back_after(3600, 10 * HOUR);
+    let first = b.told();
+    assert!(matches!(first[..], [Event::KeepsMessages(3600)]));
+    assert_eq!(b.e.st.last_there, 10 * HOUR);
+    b.e.back_after(3600, 11 * HOUR);
+    assert_eq!(away(&b.told()), [], "nothing was lost yet");
+    b.e.back_after(3600, 12 * HOUR + 1);
+    assert_eq!(away(&b.told()), [(11 * HOUR, 11 * HOUR + 1)]);
+    b.e.back_after(3600, 12 * HOUR + 2);
+    assert_eq!(away(&b.told()), [], "once");
+    // another relay had nothing for us
+    let relay = "relay.example:4433".to_string();
+    b.e.command(Command::SetRelay(relay));
+    assert_eq!(b.e.st.last_there, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_time_of_the_last_connection_is_noted() {
+    let mut b = Bench::new("last-there");
+    let now = now_millis();
+    b.e.note_presence(now);
+    assert_eq!(b.e.st.last_there, 0, "not connected");
+    b.e.net_event(connected());
+    assert!(b.e.st.last_there >= now);
+    let since = b.e.st.last_there;
+    b.e.dirty = false;
+    b.e.note_presence(since + HOUR - 1);
+    assert_eq!((b.e.st.last_there, b.e.dirty), (since, false));
+    b.e.note_presence(since + HOUR);
+    assert_eq!((b.e.st.last_there, b.e.dirty), (since + HOUR, true));
+    b.e.st.last_there = 1;
+    b.e.net_event(offline());
+    assert!(b.e.st.last_there >= now);
+    // tries that fail are no presence
+    b.e.st.last_there = 1;
+    b.e.net_event(offline());
+    assert_eq!(b.e.st.last_there, 1);
+}
+
+#[tokio::test]
+async fn acknowledgements_leave_in_frames_that_the_relay_takes() {
+    let mut b = Bench::new("acks");
+    let ids: Vec<u64> = (0..25_000).collect();
+    b.e.held.acks = ids.clone();
+    b.saved();
+    let sent: Vec<Vec<u64>> = std::iter::from_fn(|| b.out.try_recv().ok())
+        .map(|m| match m {
+            ClientMsg::Ack { ids } => ids,
+            m => panic!("{m:?}"),
+        })
+        .collect();
+    assert_eq!(sent.iter().map(Vec::len).max(), Some(10_000));
+    assert_eq!(sent.concat(), ids);
+}
+
+#[tokio::test]
+async fn preferences_apply_at_once_within_their_bounds() {
+    let mut b = Bench::new("preferences");
+    b.friend();
+    let conv = ConvId::Direct(*PEER);
+    b.e.direct(
+        *PEER,
+        0,
+        DirectContent::Message(Message::text(random(), 0, "0".into())),
+    );
+    let first = b.e.st.history[&conv][0].clone();
+    for n in 1..1002 {
+        let (id, body) = (random(), n.to_string());
+        let m = first.clone();
+        b.e.st.push_history(MessageView { id, body, ..m });
     }
+    b.told();
+    b.e.dirty = false;
+    let wanted = Preferences {
+        history: 5,
+        text_size: 125,
+        video: VideoQuality::Low,
+        ..Preferences::default()
+    };
+    b.e.command(Command::SetPreferences(wanted.clone()));
+    let kept = Preferences {
+        history: 1000,
+        ..wanted
+    };
+    assert_eq!(b.e.st.preferences, kept);
+    assert_eq!(b.e.snapshot().preferences, kept);
+    assert!(b.e.dirty);
+    assert_eq!(b.e.media.video.most(), 300_000);
+    let told = b.told();
+    let [Event::History { conv: of, messages }] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((*of, messages.len()), (conv, 1000));
+    assert_eq!(messages[0].body, "2", "the oldest went");
+    assert_eq!(b.e.st.history[&conv].len(), 1000);
+    let more = Preferences {
+        history: u32::MAX,
+        ..kept
+    };
+    b.e.command(Command::SetPreferences(more));
+    assert_eq!(b.e.st.preferences.history, 50_000);
+    assert_eq!(b.told().len(), 0);
 }

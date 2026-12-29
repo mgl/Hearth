@@ -57,7 +57,7 @@ impl From<IdentityKey> for Recipient {
 pub type BlobId = [u8; 16];
 
 /// Version 14: passes ([`Pass`]).
-pub const PROTOCOL_VERSION: u16 = 14;
+pub const PROTOCOL_VERSION: u16 = 15;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -417,6 +417,9 @@ pub enum ServerMsg {
         /// The largest file that this relay's operator wants, before it is
         /// sealed. The relay only sees blobs: apps check it.
         max_file: u64,
+        /// Seconds that a message waits for its recipient. Someone who was
+        /// away for longer may have missed some: apps say so.
+        keep_messages: u64,
     },
     Bundle {
         req: u32,

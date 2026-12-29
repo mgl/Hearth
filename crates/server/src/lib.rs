@@ -139,7 +139,8 @@ impl ServerHandle {
             tracing::warn!("`listen`, `data` and [cluster] only change when the relay restarts");
         }
         *self.shared.blobs.limits.write() = new.files.clone();
-        self.shared.store.set_room(new.messages.storage);
+        self.shared.store.set_limits(&new.messages);
+        *self.shared.rooms.limits.write() = new.calls.clone();
         *config = new.clone();
         Ok(true)
     }
@@ -232,7 +233,7 @@ async fn run(config: Config) -> Result<ServerHandle> {
     let addr = endpoint.local_addr()?;
 
     let store = store::Store::open(config.data.as_deref())?;
-    store.set_room(config.messages.storage);
+    store.set_limits(&config.messages);
     let bucket = bucket::Bucket::open(&config.bucket)?;
     anyhow::ensure!(
         bucket.is_none() || config.data.is_some(),
@@ -249,7 +250,7 @@ async fn run(config: Config) -> Result<ServerHandle> {
         attached: Default::default(),
         refused: Default::default(),
         cluster,
-        rooms: rooms::Rooms::default(),
+        rooms: rooms::Rooms::new(config.calls.clone()),
         networks: Default::default(),
         pending: Default::default(),
         next_conn_id: AtomicU64::new(1),

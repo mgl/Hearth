@@ -23,6 +23,7 @@ fn connected() -> NetEvent {
         signed_prekey: None,
         pass: None,
         max_file: MAX_FILE,
+        keep_messages: 2_592_000,
         tcp: false,
     }
 }
@@ -462,6 +463,7 @@ async fn the_relay_gets_one_time_keys_when_it_runs_low() {
             signed_prekey,
             pass: Some(b.e.st.pass),
             max_file: MAX_FILE,
+            keep_messages: 2_592_000,
             tcp: false,
         });
         b.saved();

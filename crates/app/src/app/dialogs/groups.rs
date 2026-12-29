@@ -279,7 +279,7 @@ impl HearthApp {
                 let name = c.clone();
                 h_flex()
                     .gap_2()
-                    .h(px(34.))
+                    .h(scaled(34.))
                     .text_sm()
                     .child(icon(I::Hash, 14., p.muted_fg))
                     .child(div().flex_1().min_w_0().truncate().child(c.clone()))
@@ -351,7 +351,7 @@ impl HearthApp {
         let admin = group.admins.contains(&m);
         h_flex()
             .gap_3()
-            .h(px(44.))
+            .h(scaled(44.))
             .child(self.person(id, m, who, cx).flex_1().min_w_0())
             .when(admin, |d| d.child(small(t!("Admin"), p).pr_2()))
             .when(m != self.me, |d| {

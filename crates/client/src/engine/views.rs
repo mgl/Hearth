@@ -76,6 +76,7 @@ impl Engine {
             appearance: self.st.appearance,
             proxy: self.st.proxy.clone(),
             picker: self.st.picker.clone(),
+            preferences: self.st.preferences.clone(),
             language: self.st.language.clone(),
             devices: self.st.devices.clone(),
             alerts: self.st.alerts,

@@ -3,9 +3,6 @@
 
 use super::*;
 
-/// How long the relay keeps a message for who does not come for it.
-const RELAY_KEEPS_MS: u64 = 30 * 24 * 3600 * 1000;
-
 /// What the user was told already: once is enough while it lasts.
 #[derive(Default)]
 pub(super) struct Warned {
@@ -131,16 +128,6 @@ impl Engine {
         st.outbox.iter().any(|o| is(&o.msg))
             || st.pending_plain.values().flatten().any(|p| is(&p.msg))
             || st.pending_envelopes.values().flatten().any(|p| is(&p.msg))
-    }
-
-    /// We are connected again: say if the relay may have let messages go.
-    pub(super) fn back_after(&self, away: u64) {
-        if away > RELAY_KEEPS_MS {
-            self.emit(Event::Notice(text!(
-                "It has been a while. The relay keeps messages for 30 days: those sent to you \
-                 before that are lost."
-            )));
-        }
     }
 
     /// A group was to have `count` members: say if some stay out.

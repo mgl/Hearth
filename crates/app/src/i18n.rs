@@ -142,6 +142,28 @@ pub fn decimal(n: f64, digits: usize) -> String {
     }
 }
 
+/// A large number, its digits by three.
+pub fn thousands(n: u32) -> String {
+    let separator = match &*rust_i18n::locale() {
+        "de" | "es" | "pt-BR" => '.',
+        "fr" | "pl" | "ru" => '\u{a0}',
+        _ => ',',
+    };
+    spaced(n, separator)
+}
+
+fn spaced(n: u32, separator: char) -> String {
+    let digits = n.to_string();
+    let mut text = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push(separator);
+        }
+        text.push(d);
+    }
+    text
+}
+
 fn counted_in(tag: &str, one: &'static str, other: &'static str, n: u64) -> SharedString {
     let key = format!("{other}.{}", category(tag, n));
     let text = crate::_rust_i18n_try_translate(tag, &key)
@@ -157,6 +179,12 @@ mod tests {
 
     fn chosen(wanted: &[&str]) -> &'static str {
         spoken(wanted.iter().map(|w| w.to_string())).unwrap_or("en")
+    }
+
+    #[test]
+    fn large_numbers_are_cut_by_three() {
+        let cut = [7, 999, 1000, 50_000, 1_234_567].map(|n| spaced(n, ','));
+        assert_eq!(cut, ["7", "999", "1,000", "50,000", "1,234,567"]);
     }
 
     #[test]

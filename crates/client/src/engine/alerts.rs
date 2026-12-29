@@ -88,7 +88,10 @@ impl Engine {
                 _ => return,
             },
             ConvId::Group(g) => match self.st.groups.get(g) {
-                Some(g) if g.accepted && (!g.muted || self.mentioned(m)) => {
+                Some(g)
+                    if g.accepted
+                        && (!g.muted && !self.st.alerts.only_mentions || self.mentioned(m)) =>
+                {
                     let says = g.people.get(&m.from).filter(|p| !p.name.is_empty());
                     if let Some(p) = says.filter(|_| !self.st.contacts.contains_key(&m.from)) {
                         name = format!("{} (?)", p.name); // no one vouches for it
@@ -242,7 +245,8 @@ impl Engine {
     /// Ring while someone calls: over and over, or once over a call in
     /// progress. A voice message being recorded or played goes first.
     pub(super) fn ring(&mut self) {
-        if self.ringing.is_empty() || self.st.alerts.do_not_disturb {
+        let alerts = self.st.alerts;
+        if self.ringing.is_empty() || alerts.do_not_disturb || !alerts.ring {
             if std::mem::take(&mut self.notes.ring) == Ring::On && self.notes.idle() {
                 self.stop_playing();
                 self.release_note_audio();
@@ -259,7 +263,7 @@ impl Engine {
         }
         self.notes.ring = match self.note_audio(false) {
             Ok(a) => {
-                a.play(RINGTONE.to_vec());
+                a.play(RINGTONE.to_vec(), alerts.gain());
                 self.notes.sound = None;
                 Ring::On
             }
@@ -572,6 +576,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn in_groups_mentions_may_be_all_that_is_told() {
+        let mut b = Bench::new("mentions-only");
+        b.friend();
+        b.e.command(Command::SetDisplayName("Zoe".into()));
+        let id = random();
+        let state = GroupState {
+            id,
+            ..GroupState::new("team".into(), *PEER, vec![*PEER, b.e.me()])
+        };
+        let group = Group::new(state, *PEER, true);
+        b.e.st.groups.insert(id, group);
+        let say = |b: &mut Bench, body: &str| {
+            let m = Message::text(random(), 0, body.into());
+            b.e.incoming(ConvId::Group(id), None, *PEER, 0, m);
+            b.later();
+            b.alerts().len()
+        };
+        assert_eq!(say(&mut b, "hello"), 1);
+        b.e.set_alerts(AlertSettings {
+            only_mentions: true,
+            ..AlertSettings::default()
+        });
+        assert_eq!(say(&mut b, "hello"), 0);
+        assert_eq!(say(&mut b, "hello @Zoe"), 1);
+        b.text(*PEER, "to you alone");
+        assert_eq!(b.alerts().len(), 1);
+    }
+
+    #[tokio::test]
     async fn a_call_rings_until_it_is_answered_or_given_up() {
         let mut b = Bench::new("ring");
         b.friend();
@@ -592,15 +625,23 @@ mod tests {
         assert_eq!(b.e.notes.ring, Ring::Off, "it would be recorded");
         b.e.notes.recording = None;
 
-        b.e.command(Command::SetAlerts(AlertSettings {
-            do_not_disturb: true,
-            ..AlertSettings::default()
-        }));
-        b.e.ring();
-        assert_eq!(b.e.notes.ring, Ring::Off);
-        assert_eq!(b.e.ringing.len(), 1, "still shown");
-        b.e.command(Command::SetAlerts(AlertSettings::default()));
-        assert_eq!(b.e.notes.ring, Ring::Failed, "it rings again");
+        for quiet in [
+            AlertSettings {
+                do_not_disturb: true,
+                ..AlertSettings::default()
+            },
+            AlertSettings {
+                ring: false,
+                ..AlertSettings::default()
+            },
+        ] {
+            b.e.command(Command::SetAlerts(quiet));
+            b.e.ring();
+            assert_eq!(b.e.notes.ring, Ring::Off);
+            assert_eq!(b.e.ringing.len(), 1, "still shown");
+            b.e.command(Command::SetAlerts(AlertSettings::default()));
+            assert_eq!(b.e.notes.ring, Ring::Failed, "it rings again");
+        }
     }
 
     #[tokio::test]

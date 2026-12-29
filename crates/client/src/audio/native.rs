@@ -103,8 +103,8 @@ impl AudioEngine {
     }
 
     /// Decode a voice message off the engine's task, then play it over the
-    /// output.
-    pub fn play(&self, file: Vec<u8>) {
+    /// output, `gain` times as loud.
+    pub fn play(&self, file: Vec<u8>, gain: f32) {
         let generation = self.notes.generation.fetch_add(1, Ordering::AcqRel) + 1;
         *self.notes.player.lock() = Playback::Decoding;
         let (notes, events) = (self.notes.clone(), self.events.clone());
@@ -118,7 +118,7 @@ impl AudioEngine {
                     return;
                 }
                 *p = match decoded {
-                    Ok(pcm) => Playback::Playing(Player::new(pcm)),
+                    Ok(pcm) => Playback::Playing(Player::new(pcm, gain)),
                     Err(e) => {
                         tracing::warn!("voice message: {e}");
                         let _ = events

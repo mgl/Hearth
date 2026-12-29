@@ -33,6 +33,21 @@ new_per_ip = 100
 # one IP address, or IPv6 network, fill at most an eighth of what is free a
 # day.
 storage = "4 GiB"
+# How long a message waits for its recipient, in days, hours or minutes. The
+# apps say so to someone who was away for longer. At least an hour.
+keep = "30 days"
+# What may wait for one device: so many messages, from 100 to 50,000, and their
+# size, from 1 to 256 MiB. Beyond either, the sender is told that it is full.
+max_per_device = 10_000
+storage_per_device = "64 MiB"
+
+[calls]
+# People in one call, from 2 to 32.
+max_people = 32
+# Video that one person sends per second, camera and screen together, from
+# "12.5 kB" to "500 kB". The relay sends it to everyone in the call: lower it
+# where the network is slow or costly.
+video_rate = "500 kB"
 
 [files]
 # Largest file, at most 64 GiB. The apps learn it as they connect, and refuse

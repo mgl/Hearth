@@ -72,6 +72,8 @@ use status::Statuses;
 const SAVE_EVERY: Duration = Duration::from_millis(150);
 /// How long after a save that failed, as when the disk is full.
 const SAVE_AGAIN: Duration = Duration::from_secs(5);
+/// The relay takes no more in one frame.
+const ACKS_AT_ONCE: usize = 10_000;
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
 /// How long we count on the relay to keep the handshake of a session, which
@@ -294,6 +296,7 @@ impl Engine {
         media.video.card.store(st.graphics_card, Ordering::Relaxed);
         #[cfg(all(native_audio, native_video))]
         media.video.set_sound(st.screen_sound);
+        media.video.set_most(st.preferences.video.most());
         let files_dir = storage.files_dir();
         let mut st = st;
         // those of files that were only in memory do not survive a restart
@@ -491,8 +494,10 @@ impl Engine {
     fn release(&mut self, held: Held) {
         self.save_again = None;
         let Held { acks, prekeys, .. } = held;
-        if !acks.is_empty() && !self.net.send(ClientMsg::Ack { ids: acks.clone() }) {
-            self.held.acks.splice(0..0, acks);
+        for ids in acks.chunks(ACKS_AT_ONCE) {
+            if !self.net.send(ClientMsg::Ack { ids: ids.to_vec() }) {
+                self.held.acks.extend_from_slice(ids);
+            }
         }
         for m in prekeys {
             // a connection that ended is told again by the next one
@@ -546,6 +551,7 @@ impl Engine {
         }
         let before = now.saturating_sub(HANDSHAKE_AGAIN_MS);
         self.st.sessions.repeat_handshakes(before);
+        self.note_presence(now);
         self.expire(now);
         self.expire_statuses(now);
         self.expire_presences(Instant::now());
@@ -776,6 +782,7 @@ impl Engine {
                 self.media.video.card.store(on, Ordering::Relaxed);
                 self.dirty = true;
             }
+            Command::SetPreferences(p) => self.set_preferences(p),
             Command::SetLanguage(l) => {
                 self.st.language = l;
                 self.dirty = true;

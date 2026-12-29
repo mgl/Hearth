@@ -44,8 +44,6 @@ pub const MAX_REACTIONS: usize = 20;
 /// Requests of strangers waiting for an answer: IDs are free, so past this
 /// many, those of new strangers are turned away.
 pub const REQUESTS_MAX: usize = 100;
-/// Messages kept of each conversation: the last ones.
-pub const HISTORY_PER_CONV: usize = 5000;
 
 /// Messages of each conversation in a [`Snapshot`].
 pub const SNAPSHOT_HISTORY: usize = 500;
@@ -411,6 +409,9 @@ pub enum Command {
     /// profile. Desktop only: browsers have their own.
     SetProxy(ProxySettings),
     SetPicker(PickerSettings),
+    /// What the user prefers, saved with the profile. A shorter
+    /// [`Preferences::history`] forgets at once what goes beyond it.
+    SetPreferences(Preferences),
     /// The language of the interface (BCP 47); `None` follows the system.
     SetLanguage(Option<String>),
     /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
@@ -871,6 +872,67 @@ pub struct PickerSettings {
     pub tone: u8,
 }
 
+/// The most that our videos take of the connection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VideoQuality {
+    /// What the connections of all can take.
+    #[default]
+    Best,
+    Medium,
+    Low,
+}
+
+impl VideoQuality {
+    /// In bits per second, the camera and the screen together.
+    pub fn most(self) -> u32 {
+        match self {
+            Self::Best => hearth_proto::rate::MAX_VIDEO,
+            Self::Medium => 1_000_000,
+            Self::Low => 300_000,
+        }
+    }
+}
+
+/// What people like differently. Most of it is for the app to apply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preferences {
+    /// In percent.
+    pub text_size: u8,
+    /// 3:30 PM rather than 15:30.
+    pub twelve_hours: bool,
+    /// Nothing moves that does not have to.
+    pub still: bool,
+    /// Enter sends; else it starts a line, and Ctrl+Enter sends.
+    pub enter_sends: bool,
+    /// Pictures are downloaded and shown as they arrive, else once asked for.
+    pub show_pictures: bool,
+    /// Where files are saved; `None` asks for each.
+    pub downloads: Option<PathBuf>,
+    /// The messages that each conversation keeps on this device.
+    pub history: u32,
+    pub video: VideoQuality,
+}
+
+impl Preferences {
+    /// What [`Self::history`] may be: all of it is in memory.
+    pub const HISTORY: std::ops::RangeInclusive<u32> = 1000..=50_000;
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            text_size: 100,
+            twelve_hours: false,
+            still: false,
+            enter_sends: true,
+            show_pictures: true,
+            downloads: None,
+            history: 5000,
+            video: VideoQuality::Best,
+        }
+    }
+}
+
 /// How the user is told of what happens while they look elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSettings {
@@ -883,6 +945,19 @@ pub struct AlertSettings {
     /// Heard when a call goes out or ends, and when someone joins or leaves
     /// it.
     pub call_sounds: bool,
+    /// Calls ring; they show in any case.
+    pub ring: bool,
+    /// In groups, only the messages that name us raise an alert.
+    pub only_mentions: bool,
+    /// Of all these sounds, in percent.
+    pub volume: u8,
+}
+
+impl AlertSettings {
+    /// What the sounds are multiplied by.
+    pub fn gain(&self) -> f32 {
+        f32::from(self.volume.min(100)) / 100.0
+    }
 }
 
 impl Default for AlertSettings {
@@ -892,6 +967,9 @@ impl Default for AlertSettings {
             preview: true,
             message_sound: true,
             call_sounds: true,
+            ring: true,
+            only_mentions: false,
+            volume: 100,
         }
     }
 }
@@ -976,6 +1054,7 @@ pub struct Snapshot {
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
+    pub preferences: Preferences,
     /// `None` follows the system.
     pub language: Option<String>,
     pub devices: DeviceChoice,
@@ -1022,6 +1101,14 @@ pub enum Event {
         id: IdentityKey,
         presence: Presence,
     },
+    /// We come back after longer than the relay keeps messages: those written
+    /// between the two times never reach this device.
+    Away {
+        from: u64,
+        to: u64,
+    },
+    /// For how many seconds the relay keeps the messages of who is away.
+    KeepsMessages(u64),
     /// Whether a passphrase now protects the profile (it is saved with it).
     Passphrase(bool),
     /// A copy of the profile, to keep in a file.
@@ -1130,6 +1217,25 @@ pub enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_volume_is_a_gain_of_at_most_one() {
+        let gain = |volume| {
+            let a = AlertSettings {
+                volume,
+                ..AlertSettings::default()
+            };
+            a.gain()
+        };
+        assert_eq!([0, 25, 100, 200].map(gain), [0.0, 0.25, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn a_lower_quality_sends_less() {
+        use VideoQuality::*;
+        let most = [Best, Medium, Low].map(VideoQuality::most);
+        assert_eq!(most, [hearth_proto::rate::MAX_VIDEO, 1_000_000, 300_000]);
+    }
 
     #[test]
     fn call_quality_grades() {

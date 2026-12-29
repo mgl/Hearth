@@ -65,6 +65,7 @@ impl Connector {
                 signed_prekey,
                 pass,
                 max_file,
+                keep_messages,
             }) => Ok(Connected {
                 session,
                 send,
@@ -73,6 +74,7 @@ impl Connector {
                 signed_prekey,
                 pass,
                 max_file,
+                keep_messages,
             }),
             Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),
             other => bail!("unexpected greeting {other:?}"),

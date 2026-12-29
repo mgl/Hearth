@@ -70,6 +70,8 @@ pub(super) enum Modal {
     /// Take back a message we sent.
     DeleteMessage(ConvId, MsgId),
     ClearHistory(ConvId),
+    /// Keep fewer messages in each conversation.
+    KeepFewer(u32),
     /// Send what was pasted.
     Paste(Pasted),
 }
@@ -97,6 +99,7 @@ impl Modal {
             | Self::RefuseAll(_)
             | Self::DeleteMessage(..)
             | Self::ClearHistory(_)
+            | Self::KeepFewer(_)
             | Self::Paste(_) => None,
         }
     }
@@ -149,7 +152,7 @@ fn members_fit(count: usize, window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// A dialog's explanation.
-fn note(text: impl Into<SharedString>, p: Pal) -> Div {
+pub(super) fn note(text: impl Into<SharedString>, p: Pal) -> Div {
     div().text_sm().text_color(p.muted_fg).child(text.into())
 }
 
@@ -185,7 +188,7 @@ impl RenderOnce for Body {
     }
 }
 
-trait DialogExt {
+pub(super) trait DialogExt {
     fn body(self, content: impl IntoElement) -> Self;
 }
 
@@ -373,6 +376,7 @@ impl HearthApp {
                 id: *id,
             }),
             Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
+            Modal::KeepFewer(max) => self.keep_history(*max, window, cx),
             Modal::Paste(pasted) => self.send_pasted(pasted, window, cx),
             Modal::RefuseAll(all) => {
                 // but those answered since
@@ -480,6 +484,7 @@ impl HearthApp {
                     p,
                 ))
                 .footer(self.danger_footer(t!("Clear"), cx)),
+            Modal::KeepFewer(max) => self.keep_fewer_dialog(dialog, *max, p, cx),
             Modal::Paste(pasted) => self.paste_dialog(dialog, pasted, cx),
         };
         self.modal = Some(modal);
@@ -542,7 +547,11 @@ impl HearthApp {
     }
 
     /// The buttons of a dialog that destroys something: Enter does not.
-    fn danger_footer(&self, accept: Cow<'static, str>, cx: &mut Context<Self>) -> DialogFooter {
+    pub(super) fn danger_footer(
+        &self,
+        accept: Cow<'static, str>,
+        cx: &mut Context<Self>,
+    ) -> DialogFooter {
         DialogFooter::new()
             .child(Self::cancel_button(t!("Cancel"), cx))
             .child(Self::accept_button(accept, cx).danger())

@@ -89,6 +89,26 @@ fn downloads() -> std::path::PathBuf {
     dirs.find(|d| d.is_dir()).unwrap_or_default()
 }
 
+/// Where a file goes in a folder without taking the place of another.
+#[cfg(not(target_arch = "wasm32"))]
+fn free_path(
+    folder: &std::path::Path,
+    name: &str,
+    taken: impl Fn(&std::path::Path) -> bool,
+) -> std::path::PathBuf {
+    let (stem, end) = match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    let mut to = folder.join(name);
+    let mut n = 1;
+    while taken(&to) {
+        n += 1;
+        to = folder.join(format!("{stem} ({n}){end}"));
+    }
+    to
+}
+
 impl HearthApp {
     /// Send files to the open conversation; the composer's text becomes the
     /// caption of the first one.
@@ -248,21 +268,39 @@ impl HearthApp {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn save(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
         let Some(a) = &m.attachment else { return };
-        let (conv, id, total) = (m.conv, m.id, a.size);
+        // a folder on a disk that is gone, for one, is asked again
+        let folder = self.preferences.downloads.as_ref().filter(|d| d.is_dir());
+        if let Some(folder) = folder {
+            let taken = |to: &std::path::Path| {
+                to.exists() || self.saving.values().any(|saving| saving == to)
+            };
+            let to = free_path(folder, &a.name, taken);
+            self.saving.insert(m.id, to.clone());
+            self.save_as(m, to, cx);
+            return;
+        }
+        let m = m.clone();
         let to = cx.prompt_for_new_path(&downloads(), Some(&a.name));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(to))) = to.await else { return };
             let _ = this.update(cx, |this, cx| {
-                if !matches!(this.files.get(&id), Some(FileSlot::Ready { .. })) {
-                    let slot = FileSlot::Transfer { done: 0, total };
-                    this.files.insert(id, slot);
-                    this.remeasure(id);
-                }
-                this.client.send(Command::SaveFile { conv, id, to });
-                cx.notify();
+                this.saving.remove(&m.id);
+                this.save_as(&m, to, cx)
             });
         })
         .detach();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_as(&mut self, m: &MessageView, to: std::path::PathBuf, cx: &mut Context<Self>) {
+        let (conv, id) = (m.conv, m.id);
+        if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
+            let total = m.attachment.as_ref().map_or(0, |a| a.size);
+            self.files.insert(id, FileSlot::Transfer { done: 0, total });
+            self.remeasure(id);
+        }
+        self.client.send(Command::SaveFile { conv, id, to });
+        cx.notify();
     }
 
     /// Hand a message's file to the browser's downloads; fetches it first
@@ -429,7 +467,10 @@ impl HearthApp {
         }
         let inline = a.is_image() && a.size <= INLINE_IMAGE && image_format(&a.mime).is_some();
         // a stranger's picture is downloaded and decoded only once asked for
-        let wanted = inline && m.status != MessageStatus::Failed && !self.is_request(m.conv);
+        let wanted = inline
+            && m.status != MessageStatus::Failed
+            && !self.is_request(m.conv)
+            && (self.preferences.show_pictures || m.outgoing);
         if wanted && !self.files.contains_key(&m.id) {
             self.fetch(m);
         }
@@ -457,7 +498,8 @@ impl HearthApp {
                 _ => {}
             }
         }
-        file_card(m, a, slot, p, cx)
+        let offered = inline && !wanted && slot.is_none() && m.status != MessageStatus::Failed;
+        file_card(m, a, slot, offered, p, cx)
     }
 }
 
@@ -519,11 +561,13 @@ fn picture(
 }
 
 /// A file in the conversation: its name, its size or how its transfer goes,
-/// and a button that saves it.
+/// and a button that saves it, after one that shows it if it is a picture
+/// `offered` to be.
 fn file_card(
     m: &MessageView,
     a: &AttachmentView,
     slot: Option<&FileSlot>,
+    offered: bool,
     p: Pal,
     cx: &mut Context<HearthApp>,
 ) -> AnyElement {
@@ -591,6 +635,20 @@ fn file_card(
                         .child(status),
                 ),
         )
+        .when(offered, |d| {
+            let msg = m.clone();
+            d.child(
+                Button::new(SharedString::from(format!("show-{}", hex(&m.id))))
+                    .icon(I::Eye)
+                    .quiet(p)
+                    .tooltip(t!("Show the picture"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.fetch(&msg);
+                        this.remeasure(msg.id);
+                        cx.notify();
+                    })),
+            )
+        })
         .child(
             Button::new(SharedString::from(format!("save-{}", hex(&m.id))))
                 .icon(if moving { I::X } else { I::Download })
@@ -625,5 +683,24 @@ mod tests {
         assert!(!decodable(&bmp(16_385, 1)));
         assert!(!decodable(&bmp(0, 5)));
         assert!(!decodable(b"not a picture"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_saved_file_takes_the_place_of_no_other() {
+        let to = |name: &str, there: &[&str]| {
+            let taken = |p: &std::path::Path| {
+                there
+                    .iter()
+                    .any(|t| p == std::path::Path::new("in").join(t))
+            };
+            let to = free_path(std::path::Path::new("in"), name, taken);
+            to.file_name().unwrap().to_str().unwrap().to_string()
+        };
+        assert_eq!(to("a.txt", &[]), "a.txt");
+        assert_eq!(to("a.txt", &["a.txt"]), "a (2).txt");
+        assert_eq!(to("a.txt", &["a.txt", "a (2).txt"]), "a (3).txt");
+        assert_eq!(to("a", &["a"]), "a (2)");
+        assert_eq!(to(".a", &[".a"]), ".a (2)");
     }
 }

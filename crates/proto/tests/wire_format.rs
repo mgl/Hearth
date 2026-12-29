@@ -236,6 +236,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 signed_prekey: Some([7; 32]),
                 pass: Some([0xE1; 16]),
                 max_file: 5_000_000_000,
+                keep_messages: 2_592_000,
             },
         ),
         (

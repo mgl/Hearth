@@ -177,14 +177,21 @@ impl HearthApp {
             }
             Event::File { conv, id, data } => self.on_file(conv, id, data, window, cx),
             Event::MaxFile(max) => self.max_file = Some(max),
+            Event::KeepsMessages(secs) => self.keep_messages = Some(secs),
+            Event::Away { from, to } => self.tell_away(from, to, window, cx),
             Event::FileSaved { id, .. } => {
                 tracing::debug!("ui: file saved");
+                if let Some(to) = self.saving.remove(&id) {
+                    let to = t!("Saved as %{file}", file = to.display());
+                    window.push_notification(Notification::success(to), cx);
+                }
                 if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
                     self.files.insert(id, FileSlot::Saved);
                 }
                 self.remeasure(id);
             }
             Event::FileFailed { id, reason, .. } => {
+                self.saving.remove(&id);
                 if self.save_when_ready.remove(&id) {
                     window.push_notification(Notification::error(say(&reason)), cx);
                 }
@@ -240,6 +247,8 @@ impl HearthApp {
         self.devices = s.devices;
         self.proxy = s.proxy;
         self.alerts = s.alerts;
+        self.preferences = s.preferences;
+        self.apply_preferences(window, cx);
         self.picker_settings = s.picker;
         self.saying = s.status;
         self.sharing = s.sharing;

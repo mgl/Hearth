@@ -27,6 +27,19 @@ impl Engine {
         }
     }
 
+    pub(super) fn set_preferences(&mut self, mut p: Preferences) {
+        let (least, most) = Preferences::HISTORY.into_inner();
+        p.history = p.history.clamp(least, most);
+        self.media.video.set_most(p.video.most());
+        self.st.preferences = p;
+        self.dirty = true;
+        for conv in self.st.trim_history() {
+            let messages = self.st.history.get(&conv).into_iter().flatten();
+            let messages = messages.cloned().collect();
+            self.emit(Event::History { conv, messages });
+        }
+    }
+
     pub(super) fn remove_contact(&mut self, id: IdentityKey) {
         self.st.contacts.remove(&id);
         self.forget(&ConvId::Direct(id));
