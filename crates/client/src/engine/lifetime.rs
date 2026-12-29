@@ -143,6 +143,7 @@ mod tests {
             data: vec![1],
             caption: String::new(),
             reply: None,
+            original: false,
         });
         b.e.maintenance(before + 1000 * u64::from(HOUR) - 1);
         assert_eq!(left(&b), 5);

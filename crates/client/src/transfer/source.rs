@@ -1,6 +1,8 @@
 //! What is sent: bytes in memory, or a file on disk that is read as it goes.
 
 use super::sniff;
+use crate::api::MAX_IN_MEMORY;
+use crate::photo;
 use crate::rt;
 use crate::text::{Text, text};
 use parking_lot::Mutex;
@@ -96,6 +98,8 @@ pub struct OutFile {
     pub source: Source,
     /// Where it is, to go on after a restart.
     pub on_disk: Option<OnDisk>,
+    /// Whether a photo stays as it is ([`crate::photo`]).
+    pub original: bool,
 }
 
 impl OutFile {
@@ -108,10 +112,29 @@ impl OutFile {
             dims,
             source: Source::Memory(Arc::new(data)),
             on_disk: None,
+            original: true,
         }
     }
 
-    fn open(path: &Path) -> io::Result<Self> {
+    /// The same, but a photo without what it hides, and not too large. It
+    /// takes a moment.
+    pub fn lighter(name: &str, data: Vec<u8>) -> Result<Self, Text> {
+        let name = super::clean_name(name);
+        let light = photo::lighten(name.clone(), data).ok_or_else(|| {
+            text!(
+                "The hidden information of %{name} cannot be removed. Send the original, or a \
+                 screenshot of it.",
+                name = name
+            )
+        });
+        let (name, data) = light?;
+        Ok(Self {
+            original: false,
+            ..Self::from_bytes(&name, data)
+        })
+    }
+
+    fn open(path: &Path, original: bool) -> io::Result<Result<Self, Text>> {
         // before it is opened: Windows refuses to open a folder
         if !std::fs::metadata(path)?.is_file() {
             return Err(io::Error::other("it is not a file"));
@@ -123,26 +146,33 @@ impl OutFile {
         let read = if at_once { AT_ONCE } else { HEAD };
         let mut head = Vec::new();
         file.by_ref().take(read).read_to_end(&mut head)?;
+        if !original && size <= MAX_IN_MEMORY && photo::is_photo(&head) {
+            file.take(MAX_IN_MEMORY).read_to_end(&mut head)?;
+            let light = Self::lighter(&name, head);
+            return Ok(light.map(|out| Self { on_disk, ..out }));
+        }
         let mut out = Self::from_bytes(&name, head);
         if !at_once {
             let file = Arc::new(Mutex::new(file));
             out.source = Source::Disk { file, size };
         }
         out.on_disk = on_disk;
-        Ok(out)
+        out.original = original;
+        Ok(Ok(out))
     }
 
-    /// The file at `path`, or why it cannot be read.
-    pub async fn at(path: PathBuf) -> Result<Self, Text> {
+    /// The file at `path`, or why it cannot be sent. Unless this is to be the
+    /// `original`, a photo is made lighter.
+    pub async fn at(path: PathBuf, original: bool) -> Result<Self, Text> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let name = super::clean_name(&name);
-        let open = rt::blocking(move || Self::open(&path)).await;
-        open.map_err(|e| text!("Could not read %{name}: %{error}.", name = name, error = e))
+        let open = rt::blocking(move || Self::open(&path, original)).await;
+        open.map_err(|e| text!("Could not read %{name}: %{error}.", name = name, error = e))?
     }
 
     /// The file that was being sent, if it is still the same.
-    pub async fn again(was: OnDisk) -> Result<Self, Text> {
-        let out = Self::at(PathBuf::from(&was.path)).await?;
+    pub async fn again(was: OnDisk, original: bool) -> Result<Self, Text> {
+        let out = Self::at(PathBuf::from(&was.path), original).await?;
         match out.on_disk.as_ref() == Some(&was) {
             true => Ok(out),
             false => Err(text!("The file changed while it was being sent.")),

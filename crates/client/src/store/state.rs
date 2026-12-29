@@ -233,6 +233,8 @@ pub struct Outgoing {
     pub view: AttachmentView,
     /// Where to read it again, unless it was only ever in memory.
     pub on_disk: Option<OnDisk>,
+    /// Whether a photo is sent as it is.
+    pub original: bool,
     /// Those that the relay has.
     pub parts: Vec<Part>,
     /// When the first of them left.

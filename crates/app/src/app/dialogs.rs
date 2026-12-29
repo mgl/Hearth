@@ -2,6 +2,7 @@
 //! what is typed in its [`Modal`], shows it, and applies it when it is
 //! accepted.
 
+use super::sending::ToSend;
 use super::*;
 use gpui_component::dialog::{Dialog, DialogFooter};
 use gpui_component::{TITLE_BAR_HEIGHT, scroll::ScrollableElement};
@@ -72,8 +73,8 @@ pub(super) enum Modal {
     ClearHistory(ConvId),
     /// Keep fewer messages in each conversation.
     KeepFewer(u32),
-    /// Send what was pasted.
-    Paste(Pasted),
+    /// Send files: photos, or what was pasted.
+    Send(ToSend),
 }
 
 impl Modal {
@@ -100,7 +101,7 @@ impl Modal {
             | Self::DeleteMessage(..)
             | Self::ClearHistory(_)
             | Self::KeepFewer(_)
-            | Self::Paste(_) => None,
+            | Self::Send(_) => None,
         }
     }
 
@@ -375,7 +376,7 @@ impl HearthApp {
             }),
             Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
             Modal::KeepFewer(max) => self.keep_history(*max, window, cx),
-            Modal::Paste(pasted) => self.send_pasted(pasted, window, cx),
+            Modal::Send(to) => self.send_files(to, window, cx),
             Modal::RefuseAll(all) => {
                 // but those answered since
                 for conv in all.iter().filter(|c| self.is_request(**c)) {
@@ -483,44 +484,18 @@ impl HearthApp {
                 ))
                 .footer(self.danger_footer(t!("Clear"), cx)),
             Modal::KeepFewer(max) => self.keep_fewer_dialog(dialog, *max, p, cx),
-            Modal::Paste(pasted) => self.paste_dialog(dialog, pasted, cx),
+            Modal::Send(to) => self.send_dialog(dialog, to, p, cx),
         };
         self.modal = Some(modal);
         dialog
     }
 
-    fn paste_dialog(&self, dialog: Dialog, pasted: &Pasted, cx: &mut Context<Self>) -> Dialog {
-        let (title, what) = match pasted {
-            Pasted::Image(i) => (
-                SharedString::from(t!("Send this picture?")),
-                gpui::img(i.clone())
-                    .max_w_full()
-                    .max_h(px(PREVIEW_H))
-                    .object_fit(gpui::ObjectFit::Contain)
-                    .into_any_element(),
-            ),
-            Pasted::Files(paths) => {
-                let names = paths.iter().filter_map(|p| p.file_name());
-                let names = names.map(|n| n.to_string_lossy().into_owned());
-                let n = paths.len() as u64;
-                let title = counted("Send this file?", "Send these %{count} files?", n);
-                let list = v_flex()
-                    .id("pasted")
-                    .max_h(px(PREVIEW_H))
-                    .overflow_y_scroll()
-                    .text_sm()
-                    .children(names);
-                (title, list.into_any_element())
-            }
-        };
-        dialog
-            .title(title)
-            .body(what)
-            .footer(self.footer(Some(t!("Send")), cx))
-    }
-
     /// The buttons of a dialog: `accept` applies it, if there is something to.
-    fn footer(&self, accept: Option<Cow<'static, str>>, cx: &mut Context<Self>) -> DialogFooter {
+    pub(super) fn footer(
+        &self,
+        accept: Option<Cow<'static, str>>,
+        cx: &mut Context<Self>,
+    ) -> DialogFooter {
         self.footer_after(None, accept, cx)
     }
 

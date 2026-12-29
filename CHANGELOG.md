@@ -27,6 +27,8 @@ The first release. Hearth has:
   you under another identity, and can announce its name.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
+  Photos lose the place where they were taken and what else they hide, and large
+  ones are made smaller, unless you send the original.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing
   with its sound, push-to-talk, echo cancellation and neural noise suppression.
   Video takes the best codec that everyone in the call reads (AV1, HEVC or

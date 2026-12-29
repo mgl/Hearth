@@ -13,12 +13,11 @@ pub const PICTURE_SIDE: u32 = 128;
 pub const PICTURE_MAX: usize = 12 << 10;
 /// Pixels on each side of the image a picture is made from, at most: enough
 /// for any photo, and it bounds the memory it takes.
-const SOURCE_SIDE: u32 = 16_384;
+pub(crate) const SOURCE_SIDE: u32 = 16_384;
 const SOURCE_BYTES: u64 = 512 << 20;
 
-/// Make a picture of the middle of an image. It takes a moment: not for the
-/// UI thread.
-pub fn make_picture(image: &[u8]) -> Result<Vec<u8>> {
+/// An image, the right way up, and its color profile.
+pub(crate) fn read(image: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>)> {
     let mut reader = ImageReader::new(Cursor::new(image))
         .with_guessed_format()
         .context("this is not an image")?;
@@ -32,10 +31,18 @@ pub fn make_picture(image: &[u8]) -> Result<Vec<u8>> {
         .context("this image is not supported")?;
     // photos of phones say in their metadata which side is up
     let orientation = image::ImageDecoder::orientation(&mut decoder);
+    let colors = image::ImageDecoder::icc_profile(&mut decoder);
     let mut image = DynamicImage::from_decoder(decoder).context("this image cannot be read")?;
     if let Ok(o) = orientation {
         image.apply_orientation(o);
     }
+    Ok((image, colors.ok().flatten()))
+}
+
+/// Make a picture of the middle of an image. It takes a moment: not for the
+/// UI thread.
+pub fn make_picture(image: &[u8]) -> Result<Vec<u8>> {
+    let (image, _) = read(image)?;
     let (w, h) = image.dimensions();
     let side = w.min(h);
     ensure!(side > 0, "this image is empty");

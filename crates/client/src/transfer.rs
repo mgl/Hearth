@@ -1251,7 +1251,7 @@ mod tests {
         std::fs::write(&from, &data).unwrap();
         let (net, r) = relay(Relay::default());
         let wallet = wallet(&net);
-        let out = OutFile::at(from.clone()).await.unwrap();
+        let out = OutFile::at(from.clone(), false).await.unwrap();
         assert_eq!(
             (&*out.name, out.source.size()),
             ("a.mov", data.len() as u64)
@@ -1264,7 +1264,7 @@ mod tests {
         assert_ne!(all[0].key, all[1].key);
         // after a restart, only what the relay lacks
         let was = out.on_disk.clone().unwrap();
-        let again = OutFile::again(was.clone()).await.unwrap();
+        let again = OutFile::again(was.clone(), false).await.unwrap();
         let first = all[..1].to_vec();
         let parts = upload(&wallet, &again, first, &mut p, |_| {}).await;
         let parts = parts.unwrap();
@@ -1302,7 +1302,7 @@ mod tests {
         std::fs::write(&from, &data[1..]).unwrap();
         let other = upload(&wallet, &out, Vec::new(), &mut p, |_| {}).await;
         assert!(other.unwrap_err().to_string().contains("changed"));
-        let other = OutFile::again(was).await.err().unwrap().to_string();
+        let other = OutFile::again(was, false).await.err().unwrap().to_string();
         assert!(other.contains("changed"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1334,7 +1334,7 @@ mod tests {
         let dir = folder("open");
         let path = dir.join("a.txt");
         std::fs::write(&path, "hello").unwrap();
-        let out = OutFile::at(path).await.unwrap();
+        let out = OutFile::at(path, false).await.unwrap();
         assert_eq!(out.mime, "text/plain");
         assert!(matches!(out.source, Source::Memory(d) if **d == *b"hello"));
         assert!(out.on_disk.is_some(), "it can go on after a restart");
@@ -1343,13 +1343,17 @@ mod tests {
             std::fs::write(&path, PNG).unwrap();
             let file = std::fs::File::options().write(true).open(&path);
             file.unwrap().set_len(size).unwrap();
-            let out = OutFile::at(path).await.unwrap();
+            // read whole, whatever its size, to be made lighter
+            let light = OutFile::at(path.clone(), false).await;
+            let damaged = light.err().unwrap().to_string();
+            assert!(damaged.starts_with("The hidden information of b"));
+            let out = OutFile::at(path, true).await.unwrap();
             assert_eq!((&*out.mime, out.dims), ("image/png", Some((3, 2))));
             assert_eq!(out.source.size(), size);
             assert_eq!(matches!(out.source, Source::Memory(_)), at_once);
         }
         for path in [dir.join("missing"), dir.clone()] {
-            let e = OutFile::at(path).await.err().unwrap().to_string();
+            let e = OutFile::at(path, false).await.err().unwrap().to_string();
             assert!(e.starts_with("Could not read"), "{e}");
         }
         std::fs::remove_dir_all(&dir).unwrap();

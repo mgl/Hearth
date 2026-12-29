@@ -839,6 +839,7 @@ async fn a_message_passes_a_file_on_a_slow_network() {
         data: vec![7; 4 << 20],
         caption: String::new(),
         reply: None,
+        original: false,
     });
     // from its start, then once it has found its pace
     let mut took = Vec::new();

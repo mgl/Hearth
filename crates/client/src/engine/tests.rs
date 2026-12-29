@@ -591,6 +591,7 @@ async fn a_file_of_the_maximum_size_is_sent_from_memory() {
             data: vec![0; MAX_IN_MEMORY as usize + more],
             caption: String::new(),
             reply: None,
+            original: false,
         });
         assert_eq!(b.e.uploads.len(), uploads);
         assert_eq!(failed(&b.told()), uploads == 0);

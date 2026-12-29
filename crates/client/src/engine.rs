@@ -230,6 +230,7 @@ pub struct Engine {
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
     uploads: HashMap<MsgId, Upload>,
+    opening: files::Opening,
     saves: HashMap<MsgId, Saving>,
     /// The largest file that the relay takes, once it told us.
     max_file: u64,
@@ -358,6 +359,7 @@ impl Engine {
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
+            opening: files::Opening::default(),
             saves: HashMap::new(),
             max_file: MAX_FILE,
             wallet,
@@ -726,6 +728,7 @@ impl Engine {
                 data,
                 caption,
                 reply,
+                original,
             } => {
                 let to = Sending {
                     conv,
@@ -734,7 +737,7 @@ impl Engine {
                     reply,
                     duration_ms: None,
                 };
-                self.send_bytes(to, &name, data);
+                self.send_bytes(to, &name, data, original);
             }
             Command::SendPaths {
                 conv,
@@ -742,6 +745,7 @@ impl Engine {
                 paths,
                 caption,
                 reply,
+                original,
             } => {
                 let to = Sending {
                     conv,
@@ -750,7 +754,7 @@ impl Engine {
                     reply,
                     duration_ms: None,
                 };
-                self.send_paths(to, paths);
+                self.send_paths(to, paths, original);
             }
             Command::SaveFile { conv, id, to } => self.save_file(conv, id, to),
             Command::CancelFile { conv, id } => self.cancel_file(conv, id),

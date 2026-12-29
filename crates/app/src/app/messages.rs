@@ -2,6 +2,7 @@
 //! react to it, edit it, delete it.
 
 use super::picker::PickFor;
+use super::sending::Chosen;
 use super::text::Words;
 use super::*;
 use gpui::{Anchor, ClipboardEntry, HighlightStyle, MouseButton, MouseDownEvent, UnderlineStyle};
@@ -22,13 +23,6 @@ const REACTIONS: [&str; 12] = [
 pub(super) enum Composing {
     Reply(MsgId),
     Edit(MsgId),
-}
-
-/// What the clipboard has besides text.
-#[derive(Clone)]
-pub(super) enum Pasted {
-    Image(Arc<gpui::Image>),
-    Files(Vec<std::path::PathBuf>),
 }
 
 /// Take what the font lacks from the emoji font.
@@ -768,14 +762,15 @@ impl HearthApp {
             return false;
         }
         let pasted = entries.iter().find_map(|e| match e {
-            ClipboardEntry::Image(i) => Some(Pasted::Image(Arc::new(i.clone()))),
-            ClipboardEntry::ExternalPaths(p) => Some(Pasted::Files(p.paths().to_vec())),
-            ClipboardEntry::String(_) => None,
+            ClipboardEntry::Image(i) => Some(Chosen::Image(Arc::new(i.clone()))),
+            #[cfg(not(target_arch = "wasm32"))]
+            ClipboardEntry::ExternalPaths(p) => Some(Chosen::Paths(p.paths().to_vec())),
+            _ => None,
         });
         let Some(pasted) = pasted else { return false };
         // once the paste is over: the dialog takes the focus
         cx.defer_in(window, |this, window, cx| {
-            this.open_modal(Modal::Paste(pasted), window, cx)
+            this.send_chosen(pasted, true, window, cx)
         });
         true
     }

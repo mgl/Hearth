@@ -239,6 +239,7 @@ async fn main() -> anyhow::Result<()> {
                             data: gradient_png(480, 270),
                             caption: "a picture for you".into(),
                             reply: None,
+                            original: false,
                         });
                     }
                 }

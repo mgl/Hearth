@@ -146,7 +146,7 @@ impl Engine {
             reply: None,
             duration_ms: Some(ms),
         };
-        self.send_bytes(to, "Voice message.ogg", data);
+        self.send_bytes(to, "Voice message.ogg", data, true);
     }
 
     pub(super) fn play_voice(&mut self, conv: ConvId, id: MsgId) {

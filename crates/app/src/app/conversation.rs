@@ -309,7 +309,12 @@ impl HearthApp {
             .on_drop(
                 cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                     #[cfg(not(target_arch = "wasm32"))]
-                    this.send_paths(paths.paths().to_vec(), window, cx);
+                    this.send_chosen(
+                        sending::Chosen::Paths(paths.paths().to_vec()),
+                        false,
+                        window,
+                        cx,
+                    );
                     #[cfg(target_arch = "wasm32")]
                     let _ = (this, paths, window, cx);
                 }),

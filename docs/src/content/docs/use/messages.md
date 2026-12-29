@@ -83,6 +83,20 @@ inline: click one to see it on its own, zoom with the wheel, drag to move it,
 and go to the next with the arrows. In **Settings**, **Messages**, you can have
 them shown only when you ask for each.
 
+### Photos
+
+A photo often hides where and when it was taken, and with which camera. Hearth
+removes this before it sends a JPEG, PNG or WebP photo, and makes photos above
+1 MB smaller: 2,560 pixels on the longest side. A window tells you so before the
+photo leaves. Tick **Send the original** there to send it exactly as it is,
+hidden information included.
+
+Hearth cannot do this for HEIC, AVIF, JPEG XL, TIFF and raw photos, for photos
+above 100 MiB, nor for videos, which may hide a place too: it sends them as they
+are, and the window says so first. Other files are never changed.
+
+### Sizes and transfers
+
 A file can be as large as your relay allows: 5 GB, unless its owner chose
 otherwise. The paperclip says how much. The relay keeps files for 30 days by
 default, and less if it runs out of space.

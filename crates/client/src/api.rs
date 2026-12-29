@@ -263,6 +263,10 @@ pub enum Command {
         paths: Vec<PathBuf>,
         caption: String,
         reply: Option<MsgId>,
+        /// Leave photos as they are: otherwise they lose what they hide, the
+        /// place they were taken at first, and large ones are made smaller
+        /// ([`crate::Look`]).
+        original: bool,
     },
     /// Send a file (at most [`MAX_IN_MEMORY`] bytes) with an optional caption.
     /// Progress comes as [`Event::Transfer`].
@@ -273,6 +277,8 @@ pub enum Command {
         data: Vec<u8>,
         caption: String,
         reply: Option<MsgId>,
+        /// As in [`Command::SendPaths`].
+        original: bool,
     },
     /// Record a voice message for a conversation (not during a call):
     /// [`Event::Recording`] tells how long it is so far.

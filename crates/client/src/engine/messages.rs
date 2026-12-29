@@ -650,6 +650,7 @@ mod tests {
                 data: vec![1],
                 caption: "helo".into(),
                 reply: Some([9; 16]),
+                original: false,
             });
             b.shown().last().unwrap().id
         };
@@ -836,6 +837,7 @@ mod tests {
                 data: vec![1],
                 caption: String::new(),
                 reply: None,
+                original: false,
             });
         }
         for (conv, playing) in [(*DIRECT, true), (other, false)] {

@@ -658,6 +658,7 @@ fn outgoing() -> Outgoing {
             duration_ms: None,
         },
         on_disk: None,
+        original: false,
         parts: Vec::new(),
         started: 0,
     }
