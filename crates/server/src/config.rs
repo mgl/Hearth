@@ -32,6 +32,7 @@ pub struct Config {
 pub struct Connections {
     pub max: usize,
     pub per_ip: usize,
+    pub new_per_ip: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -52,6 +53,8 @@ pub struct Files {
     pub keep_at_least: Duration,
     #[serde(deserialize_with = "bytes")]
     pub daily_upload: u64,
+    #[serde(deserialize_with = "bytes")]
+    pub daily_upload_per_ip: u64,
     #[serde(deserialize_with = "bytes")]
     pub rate: u64,
 }
@@ -356,7 +359,8 @@ mod tests {
                 data: Some("hearth-server-data".into()),
                 connections: Connections {
                     max: 50_000,
-                    per_ip: 32
+                    per_ip: 32,
+                    new_per_ip: 100,
                 },
                 messages: Messages { storage: 4 << 30 },
                 files: Files {
@@ -365,6 +369,7 @@ mod tests {
                     keep: Duration::from_secs(30 * 86_400),
                     keep_at_least: Duration::from_secs(3 * 86_400),
                     daily_upload: 10 << 30,
+                    daily_upload_per_ip: 30 << 30,
                     rate: 32 << 20,
                 },
                 bucket: Bucket {

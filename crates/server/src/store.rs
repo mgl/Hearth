@@ -13,14 +13,15 @@
 
 use crate::cut;
 use crate::kv::{Broken, Kv, Table, Write};
+use crate::limits::TokenBucket;
 use anyhow::Result;
 use bytes::{BufMut, Bytes};
 use hearth_proto::{
-    ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, PrekeyBundle, PublicKey, Record,
-    RecordSlot, SignedPrekey, now_millis,
+    ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, Pass, PrekeyBundle, PublicKey,
+    Recipient, Record, RecordSlot, SignedPrekey, now_millis,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::Arc;
@@ -31,6 +32,16 @@ use tokio::sync::oneshot;
 
 pub const MAX_QUEUE_MSGS: usize = 10_000;
 pub const MAX_QUEUE_BYTES: usize = 64 * 1024 * 1024;
+/// Of these, what strangers may take: those who do not show the pass of the
+/// recipient.
+pub const MAX_STRANGER_MSGS: usize = 1000;
+pub const MAX_STRANGER_BYTES: usize = 8 * 1024 * 1024;
+/// Messages from strangers per second (burst) that one recipient gets, all
+/// strangers together. A large group that one joins is one at first.
+pub const STRANGER_RATE: (f64, f64) = (5.0, 1000.0);
+/// One-time prekeys per second (burst) handed out for one identity: its
+/// device makes others when few are left. Beyond it, bundles go without.
+pub const ONE_TIME_RATE: (f64, f64) = (1.0 / 30.0, 100.0);
 pub const QUEUE_TTL_MS: u64 = 30 * 24 * 3600 * 1000;
 pub const BUNDLE_TTL_MS: u64 = 180 * 24 * 3600 * 1000;
 /// Records kept, about 4.3 kB each.
@@ -43,6 +54,7 @@ pub const OTK_LOW_WATERMARK: usize = 20;
 pub struct StoredBundle {
     pub key: PublicKey,
     pub spk: SignedPrekey,
+    pub pass: Pass,
     /// Of the copies on several relays, the one published last counts.
     pub published: u64,
     pub last_seen: u64,
@@ -55,6 +67,8 @@ pub struct Queued {
     pub ts: u64,
     /// Shared by the queues of all its recipients.
     pub payload: Bytes,
+    /// Whoever sent it did not show the recipient's pass.
+    pub stranger: bool,
 }
 
 /// A [`Record`] whose signature was checked.
@@ -76,6 +90,18 @@ impl StoredRecord {
         }
     }
 }
+
+/// What a client knows of its bundle here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Published {
+    pub at: u64,
+    /// The X25519 key.
+    pub signed_prekey: [u8; 32],
+    pub pass: Pass,
+}
+
+/// Where a bundle is.
+const BUNDLE: [Table; 2] = [Table::Bundles, Table::Passes];
 
 /// Threads, each with its share of the keys.
 const THREADS: usize = 4;
@@ -101,24 +127,32 @@ struct Waiting {
     place: u64,
     ts: u64,
     len: u32,
+    stranger: bool,
 }
 
 impl Waiting {
     fn encode(self) -> Bytes {
-        let mut b = Vec::with_capacity(20);
+        let mut b = Vec::with_capacity(21);
         b.put_u64(self.place);
         b.put_u64(self.ts);
         b.put_u32(self.len);
+        b.put_u8(self.stranger.into());
         b.into()
     }
 
     fn decode(b: &[u8]) -> Option<Self> {
         let (place, b) = b.split_first_chunk()?;
         let (ts, b) = b.split_first_chunk()?;
+        let (len, b) = b.split_first_chunk()?;
         Some(Self {
             place: u64::from_be_bytes(*place),
             ts: u64::from_be_bytes(*ts),
-            len: u32::from_be_bytes(b.try_into().ok()?),
+            len: u32::from_be_bytes(*len),
+            stranger: match b {
+                [] | [0] => false,
+                [1] => true,
+                _ => return None,
+            },
         })
     }
 }
@@ -155,6 +189,25 @@ fn time(ts: u64) -> Option<Bytes> {
 struct Size {
     messages: u32,
     bytes: u32,
+    /// Of these, those of strangers.
+    stranger_messages: u32,
+    stranger_bytes: u32,
+}
+
+/// What others may ask for one identity.
+struct Guard {
+    strangers: TokenBucket,
+    one_time: TokenBucket,
+}
+
+impl Default for Guard {
+    fn default() -> Self {
+        let new = |(rate, burst)| TokenBucket::new(rate, burst);
+        Self {
+            strangers: new(STRANGER_RATE),
+            one_time: new(ONE_TIME_RATE),
+        }
+    }
 }
 
 /// What the threads count together.
@@ -175,24 +228,34 @@ pub struct Share {
     kv: Arc<Kv>,
     /// Of the queues that are not empty.
     sizes: BTreeMap<IdentityKey, Size>,
+    /// Of the identities with a bundle here that strangers wrote to lately.
+    guards: HashMap<IdentityKey, Guard>,
     counts: Arc<Counts>,
 }
 
 impl Share {
-    fn count(&mut self, who: &IdentityKey, bytes: usize) {
+    fn count(&mut self, who: &IdentityKey, bytes: usize, stranger: bool) {
         let s = self.sizes.entry(*who).or_default();
         s.messages += 1;
         s.bytes += bytes as u32;
+        if stranger {
+            s.stranger_messages += 1;
+            s.stranger_bytes += bytes as u32;
+        }
         self.counts.messages.fetch_add(1, Relaxed);
         self.counts.bytes.fetch_add(bytes as u64, Relaxed);
     }
 
-    fn discount(&mut self, who: &IdentityKey, bytes: usize) {
+    fn discount(&mut self, who: &IdentityKey, bytes: usize, stranger: bool) {
         let Some(s) = self.sizes.get_mut(who) else {
             return;
         };
         s.messages -= 1;
         s.bytes -= bytes as u32;
+        if stranger {
+            s.stranger_messages -= 1;
+            s.stranger_bytes -= bytes as u32;
+        }
         if s.messages == 0 {
             self.sizes.remove(who);
         }
@@ -200,11 +263,32 @@ impl Share {
         self.counts.bytes.fetch_sub(bytes as u64, Relaxed);
     }
 
-    fn has_room(&self, who: &IdentityKey, bytes: usize) -> bool {
+    fn has_room(&self, who: &IdentityKey, bytes: usize, stranger: bool) -> bool {
         let s = self.sizes.get(who).copied().unwrap_or_default();
-        (s.messages as usize) < MAX_QUEUE_MSGS
+        let known = !stranger
+            || (s.stranger_messages as usize) < MAX_STRANGER_MSGS
+                && s.stranger_bytes as usize + bytes <= MAX_STRANGER_BYTES;
+        known
+            && (s.messages as usize) < MAX_QUEUE_MSGS
             && s.bytes as usize + bytes <= MAX_QUEUE_BYTES
             && self.counts.bytes.load(Relaxed) + bytes as u64 <= self.counts.room.load(Relaxed)
+    }
+
+    fn guard(&mut self, who: &IdentityKey) -> &mut Guard {
+        self.guards.entry(*who).or_default()
+    }
+
+    /// The pass of `who`, if it has a bundle here.
+    pub fn pass(&self, who: &IdentityKey) -> Stored<Option<Pass>> {
+        let pass = self.kv.get(Table::Passes, who)?;
+        Ok(pass.and_then(|p| Pass::try_from(&p[..]).ok()))
+    }
+
+    /// Whether the relay takes a message for `who` that comes from a
+    /// stranger, for how many came lately.
+    fn stranger_may(&mut self, who: &IdentityKey) -> Stored<bool> {
+        // nothing is kept of the others, whom anyone can make up
+        Ok(self.pass(who)?.is_none() || self.guard(who).strangers.take(1.0))
     }
 
     /// Add each message to the queue of its recipient: what became of it.
@@ -213,15 +297,16 @@ impl Share {
         let mut results = Vec::with_capacity(messages.len());
         for (who, m) in messages {
             let len = m.payload.len();
-            if !self.has_room(who, len) {
+            if !self.has_room(who, len, m.stranger) || m.stranger && !self.stranger_may(who)? {
                 results.push(Err(ErrorCode::QueueFull));
                 continue;
             }
-            self.count(who, len);
+            self.count(who, len, m.stranger);
             let waiting = Waiting {
                 place: self.counts.place.fetch_add(1, Relaxed),
                 ts: m.ts,
                 len: len as u32,
+                stranger: m.stranger,
             };
             let key = key(who, m.id);
             writes.push(Write(Table::Waiting, key.clone(), Some(waiting.encode())));
@@ -231,7 +316,7 @@ impl Share {
         if let Err(e) = self.kv.write(writes) {
             for ((who, m), r) in messages.iter().zip(results) {
                 if r.is_ok() {
-                    self.discount(who, m.payload.len());
+                    self.discount(who, m.payload.len(), m.stranger);
                 }
             }
             return Err(e.into());
@@ -277,6 +362,7 @@ impl Share {
                     id,
                     ts: w.ts,
                     payload,
+                    stranger: w.stranger,
                 },
             ));
         })?;
@@ -301,13 +387,13 @@ impl Share {
             let Some(w) = there.and_then(|w| Waiting::decode(&w)) else {
                 continue;
             };
-            gone.extend(parse(&key).map(|(who, _)| (who, w.len as usize)));
+            gone.extend(parse(&key).map(|(who, _)| (who, w)));
             writes.push(Write(Table::Waiting, key.clone(), None));
             writes.push(Write(Table::Payloads, key, None));
         }
         self.kv.write(writes)?;
-        for (who, len) in gone {
-            self.discount(&who, len);
+        for (who, w) in gone {
+            self.discount(&who, w.len as usize, w.stranger);
         }
         Ok(())
     }
@@ -340,18 +426,21 @@ impl Share {
     }
 
     pub fn bundle(&self, who: &IdentityKey) -> Stored<Option<StoredBundle>> {
-        let bundle: Option<StoredBundle> = decode(self.kv.get(Table::Bundles, who)?)?;
-        let Some(mut b) = bundle else {
+        let bundle = decode::<StoredBundle>(self.kv.get(Table::Bundles, who)?);
+        // one that makes no sense is replaced by the next
+        let Ok(Some(mut b)) = bundle else {
             return Ok(None);
         };
         b.last_seen = b.last_seen.max(self.time(Table::Seen, who)?.unwrap_or(0));
         Ok(Some(b))
     }
 
-    /// When the bundle of `who` was published, and the X25519 key of its
-    /// signed prekey.
-    pub fn published(&self, who: &IdentityKey) -> Stored<Option<(u64, [u8; 32])>> {
-        Ok(self.bundle(who)?.map(|b| (b.published, b.spk.key)))
+    pub fn published(&self, who: &IdentityKey) -> Stored<Option<Published>> {
+        Ok(self.bundle(who)?.map(|b| Published {
+            at: b.published,
+            signed_prekey: b.spk.key,
+            pass: b.pass,
+        }))
     }
 
     #[cfg(test)]
@@ -366,6 +455,8 @@ impl Share {
         let mut writes = vec![Write(Table::Seen, who.to_vec(), time(seen))];
         if old.as_ref().is_none_or(|old| old.published <= b.published) {
             writes.push(Write(Table::Bundles, who.to_vec(), encode(b)));
+            let pass = Bytes::copy_from_slice(&b.pass);
+            writes.push(Write(Table::Passes, who.to_vec(), Some(pass)));
         }
         Ok(self.kv.write(writes)?)
     }
@@ -373,7 +464,7 @@ impl Share {
     /// Forget the bundle of `who`, unless it is newer than `published`.
     pub fn forget_bundle(&mut self, who: &IdentityKey, published: u64) -> Stored<()> {
         if self.bundle(who)?.is_some_and(|b| b.published <= published) {
-            self.drop_from(&[Table::Bundles], who)?;
+            self.drop_from(&BUNDLE, who)?;
         }
         Ok(())
     }
@@ -439,7 +530,8 @@ impl Share {
             return Ok(None);
         };
         let mut keys = self.one_time(target)?;
-        let one_time = (!keys.is_empty()).then(|| keys.remove(0));
+        let one_time = !keys.is_empty() && self.guard(target).one_time.take(1.0);
+        let one_time = one_time.then(|| keys.remove(0));
         if one_time.is_some() {
             let left = Write(Table::OneTime, target.to_vec(), encode(&keys));
             self.kv.write(vec![left])?;
@@ -562,10 +654,12 @@ impl Share {
             })?;
             Stored::Ok(silent)
         };
+        self.guards
+            .retain(|who, g| who[0] != first || !g.strangers.is_full() || !g.one_time.is_full());
         let gone = silent(Table::Seen, BUNDLE_TTL_MS)?;
         let slots = silent(Table::Used, RECORD_TTL_MS)?;
         for who in gone {
-            self.drop_from(&[Table::Bundles, Table::OneTime], &who)?;
+            self.drop_from(&[Table::Bundles, Table::Passes, Table::OneTime], &who)?;
         }
         for slot in slots {
             self.forget_record(&slot, u64::MAX)?;
@@ -609,12 +703,13 @@ impl Store {
             .map(|_| Share {
                 kv: kv.clone(),
                 sizes: BTreeMap::new(),
+                guards: HashMap::new(),
                 counts: counts.clone(),
             })
             .collect();
         kv.scan(Table::Waiting, &[], |key, w| {
             if let Some(((who, _), w)) = parse(key).zip(Waiting::decode(&w)) {
-                shares[thread(&who)].count(&who, w.len as usize);
+                shares[thread(&who)].count(&who, w.len as usize, w.stranger);
             }
         })?;
         kv.scan(Table::Used, &[], |_, _| {
@@ -692,16 +787,17 @@ impl Store {
 
     /// Add messages to the queues of their recipients, who are distinct, and
     /// hand each to `then`, with what became of it, before anything else is
-    /// done for its recipient. In the order of `messages`.
+    /// done for its recipient. In the order of `messages`. Those of strangers
+    /// are not any more if they show the pass.
     pub async fn enqueue<T: Send + 'static>(
         &self,
-        messages: Vec<(IdentityKey, Queued)>,
+        messages: Vec<(Recipient, Queued)>,
         then: impl Fn(&mut Share, &IdentityKey, &Queued, Added) -> T + Clone + Send + 'static,
     ) -> Stored<Vec<T>> {
         let count = messages.len();
         let mut parts: Vec<(Vec<usize>, Vec<_>)> = vec![Default::default(); THREADS];
         for (i, m) in messages.into_iter().enumerate() {
-            let part = &mut parts[thread(&m.0)];
+            let part = &mut parts[thread(&m.0.who)];
             part.0.push(i);
             part.1.push(m);
         }
@@ -712,7 +808,11 @@ impl Store {
             let add = move |share: &mut Share| {
                 let mut results = Vec::with_capacity(messages.len());
                 let mut kept = Vec::with_capacity(messages.len());
-                for (i, (who, m)) in places.into_iter().zip(messages.drain(..)) {
+                for (i, (to, mut m)) in places.into_iter().zip(messages.drain(..)) {
+                    let who = to.who;
+                    if m.stranger && to.pass.is_some() {
+                        m.stranger = share.pass(&who)? != to.pass;
+                    }
                     if share.holds(&who, m.id)? {
                         results.push((i, then(share, &who, &m, Added::Again)));
                     } else {
@@ -755,6 +855,12 @@ impl Store {
     pub fn queued(&self) -> (u64, u64) {
         let c = &self.counts;
         (c.messages.load(Relaxed), c.bytes.load(Relaxed))
+    }
+
+    /// Bytes that may still wait.
+    pub fn free(&self) -> u64 {
+        let c = &self.counts;
+        c.room.load(Relaxed).saturating_sub(c.bytes.load(Relaxed))
     }
 
     pub fn record_count(&self) -> u64 {
@@ -881,6 +987,7 @@ pub(crate) mod tests {
                 kem: [x; KEM_PUBLIC],
                 sig: Signature([x; SIGNATURE]),
             },
+            pass: [x; 16],
             published: 0,
             last_seen,
         }
@@ -916,6 +1023,7 @@ pub(crate) mod tests {
         Share {
             kv: Arc::new(Kv::memory()),
             sizes: BTreeMap::new(),
+            guards: HashMap::new(),
             counts: Arc::new(counts),
         }
     }
@@ -931,6 +1039,7 @@ pub(crate) mod tests {
             id,
             ts,
             payload: Bytes::from(payload.into()),
+            stranger: false,
         }
     }
 
@@ -1012,6 +1121,99 @@ pub(crate) mod tests {
         assert_eq!(s.queued_for(&A), MAX_QUEUE_MSGS);
         s.ack(&A, &[0]).unwrap();
         assert_eq!(add(&mut s, A, more), Ok(()));
+    }
+
+    #[test]
+    fn strangers_have_a_place_of_their_own() {
+        let mut s = share();
+        let stranger = |id, len| Queued {
+            stranger: true,
+            ..message(id, 0, vec![0; len])
+        };
+        add(&mut s, A, stranger(1, MAX_STRANGER_BYTES - 1)).unwrap();
+        add(&mut s, A, stranger(2, 1)).unwrap();
+        let full = Err(ErrorCode::QueueFull);
+        assert_eq!(add(&mut s, A, stranger(3, 1)), full);
+        // it takes nothing from the others
+        add(&mut s, A, message(4, 0, [0; 9])).unwrap();
+        assert_eq!(s.pending(&A).unwrap()[1], stranger(2, 1));
+        s.ack(&A, &[1, 4]).unwrap();
+        for id in 5..4 + MAX_STRANGER_MSGS as u64 {
+            add(&mut s, A, stranger(id, 0)).unwrap();
+        }
+        assert_eq!(add(&mut s, A, stranger(3, 0)), full);
+        assert_eq!(s.queued_for(&A), MAX_STRANGER_MSGS);
+        add(&mut s, A, message(4, 0, [])).unwrap();
+        let all = s.waiting(&A).unwrap();
+        s.ack(&A, &all).unwrap();
+        assert!(!s.sizes.contains_key(&A));
+        add(&mut s, A, stranger(1, MAX_STRANGER_BYTES)).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn strangers_write_at_a_pace() {
+        let mut s = share();
+        s.publish_bundle(&A, &bundle(1, 0)).unwrap();
+        let mut write = |who, stranger| {
+            let m = Queued {
+                stranger,
+                ..message(1, 0, [])
+            };
+            let added = add(&mut s, who, m);
+            s.ack(&who, &[1]).unwrap();
+            added
+        };
+        let full = Err(ErrorCode::QueueFull);
+        for _ in 0..STRANGER_RATE.1 as usize {
+            assert_eq!(write(A, true), Ok(()));
+        }
+        assert_eq!(write(A, true), full);
+        assert_eq!(write(A, false), Ok(()));
+        assert_eq!(write(B, true), Ok(()), "another");
+        tokio::time::advance(Duration::from_millis(201)).await;
+        assert_eq!([write(A, true), write(A, true)], [Ok(()), full]);
+        assert_eq!(s.guards.len(), 1, "nothing is kept of who has no bundle");
+        s.expire(A[0], 0).unwrap();
+        assert_eq!(s.guards.len(), 1);
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        s.expire(B[0], 0).unwrap();
+        assert_eq!(s.guards.len(), 1);
+        s.expire(A[0], 0).unwrap();
+        assert!(s.guards.is_empty());
+    }
+
+    #[tokio::test]
+    async fn who_shows_the_pass_is_no_stranger() {
+        let store = Store::open(None).unwrap();
+        let publish = |s: &mut Share| s.publish_bundle(&A, &bundle(9, 0));
+        store.with(&A, publish).await.unwrap();
+        let shown = [None, Some([9; 16]), Some([8; 16])];
+        let to = shown.map(|pass| Recipient { who: A, pass });
+        let unknown = Recipient {
+            who: B,
+            pass: Some([9; 16]),
+        };
+        let messages = to.into_iter().chain([unknown]).zip(0..);
+        let messages = messages.map(|(to, id)| {
+            let m = Queued {
+                stranger: true,
+                ..message(id, 0, [])
+            };
+            (to, m)
+        });
+        let added = store.enqueue(messages.collect(), |_, _, m, _| m.stranger);
+        assert_eq!(added.await, Ok(vec![true, false, true, true]));
+        // a new pass takes the place of the old one, which goes with the
+        // bundle
+        let again = |s: &mut Share| {
+            let mut b = bundle(9, 0);
+            b.pass = [8; 16];
+            s.publish_bundle(&A, &b)?;
+            let new = s.pass(&A)?;
+            s.forget_bundle(&A, 0)?;
+            Ok((new, s.pass(&A)?))
+        };
+        assert_eq!(store.with(&A, again).await, Ok((Some([8; 16]), None)));
     }
 
     #[test]
@@ -1291,11 +1493,11 @@ pub(crate) mod tests {
         let tables = [Table::Bundles, Table::OneTime, Table::Records];
         s.kv.write(tables.map(bad).into()).unwrap();
         let internal = ErrorCode::Internal;
-        assert!(s.bundle(&A).is_err());
+        assert!(s.bundle(&A).unwrap().is_none(), "to publish again");
         assert_eq!(s.one_time_count(&A), Err(internal));
         assert_eq!(s.version(&A), Err(internal));
         assert_eq!(Waiting::decode(&[0; 19]), None);
-        assert_eq!(Waiting::decode(&[0; 21]), None);
+        assert_eq!(Waiting::decode(&[0; 22]), None);
     }
 
     #[tokio::test]
@@ -1303,7 +1505,7 @@ pub(crate) mod tests {
         let dir = temp_dir();
         let store = Store::open(Some(&dir)).unwrap();
         let messages: Vec<_> = (0..20u8)
-            .map(|i| ([i; 32], message(7, 5, vec![i; i as usize])))
+            .map(|i| ([i; 32].into(), message(7, 5, vec![i; i as usize])))
             .collect();
         let sent = messages.clone();
         let added = store.enqueue(messages, |_, who, m, added| (who[0], m.id, added));
@@ -1311,7 +1513,7 @@ pub(crate) mod tests {
         assert_eq!(added.await, Ok(expected), "in their order");
         let last = message(1, 6, b"last");
         let added = store.enqueue(
-            vec![(B, last.clone()), (C, sent[3].1.clone())],
+            vec![(B.into(), last.clone()), (C.into(), sent[3].1.clone())],
             |_, _, _, a| a,
         );
         assert_eq!(added.await, Ok(vec![Added::New, Added::Again]));
@@ -1341,11 +1543,11 @@ pub(crate) mod tests {
         let expected = (queue, [2; 32], Some(otk(4)), 1, (2, 6));
         assert_eq!(store.with(&B, read).await, Ok(expected));
         // what is added now goes after what was there
-        let next = store.enqueue(vec![(B, message(0, 0, []))], |_, _, _, a| a);
+        let next = store.enqueue(vec![(B.into(), message(0, 0, []))], |_, _, _, a| a);
         next.await.unwrap();
         assert_eq!(store.with(&B, |s| Ok(ids(s, &B))).await, Ok(vec![7, 1, 0]));
         store.set_room(185);
-        let full = store.enqueue(vec![(C, message(1, 0, [0]))], |_, _, _, a| a);
+        let full = store.enqueue(vec![(C.into(), message(1, 0, [0]))], |_, _, _, a| a);
         assert_eq!(full.await, Ok(vec![Added::Full]));
         store.close().await;
         std::fs::remove_dir_all(&dir).unwrap();

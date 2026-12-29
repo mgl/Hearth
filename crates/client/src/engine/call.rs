@@ -433,6 +433,15 @@ impl Engine {
         if !self.st.trusts(&from) {
             return; // only accepted contacts may ring us
         }
+        let conv = ConvId::Direct(from);
+        if !self.floods.take(conv, from, guard::CALL_COST, ts) {
+            return;
+        }
+        // they gave up on the one before
+        let before = self.ringing.iter().find(|(_, (f, _))| *f == from);
+        if let Some(before) = before.map(|(c, _)| *c).filter(|c| *c != call) {
+            self.stop_ringing(before, CallEnd::Missed);
+        }
         if now_millis().saturating_sub(ts) > RING_TIMEOUT.as_millis() as u64 {
             // delivered after being offline
             self.log_call(from, &call, ts, false, CallEnd::Missed);

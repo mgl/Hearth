@@ -53,7 +53,7 @@ mod tests {
             let (mut a, mut b) = tokio::io::duplex(1024);
             let m = ClientMsg::Send {
                 req: 7,
-                to: vec![[1; 32]],
+                to: vec![[1; 32].into()],
                 payload: vec![9; 100],
             };
             write_frame(&mut a, &m).await.unwrap();

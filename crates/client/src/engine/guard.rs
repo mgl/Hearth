@@ -1,0 +1,393 @@
+//! What others may make us keep or do. Whoever knows our ID can write to us,
+//! with as many identities as they like: a stranger, a contact or a member of
+//! a group must not make the profile grow without end, drown what others say,
+//! or stop the app.
+
+use super::*;
+use hearth_proto::Pass;
+
+/// People we know nothing of but their devices and keys: they may turn out to
+/// be members of a group whose invitation is on its way. Past this many, the
+/// first ones are forgotten.
+pub(super) const STRANGERS_MAX: usize = 500;
+/// Keys that a device may give us for groups we are not in.
+pub(super) const KEYS_TO_COME: usize = 32;
+/// Messages, and changes to them, that one person may send in a conversation
+/// in a row, and per minute after that. By the clock of the relay: those that
+/// waited while we were away are not one burst.
+pub(super) const TALK_BURST: f64 = 300.0;
+const TALK_PER_MINUTE: f64 = 30.0;
+/// A call takes as much as so many messages.
+pub(super) const CALL_COST: f64 = 10.0;
+
+/// How much of what they may send each person used up, and when they last did.
+#[derive(Default)]
+pub(super) struct Floods(HashMap<(ConvId, IdentityKey), (f64, u64)>);
+
+fn refilled((used, at): (f64, u64), now: u64) -> f64 {
+    let minutes = now.saturating_sub(at) as f64 / 60_000.0;
+    (used - minutes * TALK_PER_MINUTE).max(0.0)
+}
+
+impl Floods {
+    /// Whether `from` may send something that costs `cost` in `conv`, at `ts`.
+    pub(super) fn take(&mut self, conv: ConvId, from: IdentityKey, cost: f64, ts: u64) -> bool {
+        let last = self.0.entry((conv, from)).or_insert((0.0, ts));
+        let used = refilled(*last, ts) + cost;
+        if used > TALK_BURST {
+            return false;
+        }
+        *last = (used, ts.max(last.1));
+        true
+    }
+
+    /// Forget those who used nothing up.
+    pub(super) fn forget(&mut self, now: u64) {
+        self.0.retain(|_, last| refilled(*last, now) > 0.0);
+    }
+}
+
+impl Engine {
+    /// Do what a message asks for. One that makes us panic is lost: it must
+    /// not come back each time the app starts.
+    pub(super) fn survive(&mut self, what: impl FnOnce(&mut Self)) {
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| what(self)));
+        if done.is_err() {
+            // logged by the panic hook
+            tracing::error!("a message could not be handled");
+            self.mirroring = false;
+        }
+    }
+
+    /// Whether `person` is more to us than someone who wrote once.
+    fn kept(&self, person: &IdentityKey) -> bool {
+        let st = &self.st;
+        let waits = |d: &IdentityKey| st.pending_plain.contains_key(d);
+        *person == self.me()
+            || st.contacts.contains_key(person)
+            || st.blocked.contains_key(person)
+            || st.joining.values().any(|a| a.contains(person))
+            || st.groups.values().any(|g| g.state.members.contains(person))
+            || waits(person)
+            || self.devices_of(person).iter().any(waits)
+    }
+
+    /// `person` wrote for the first time.
+    pub(super) fn met(&mut self, person: IdentityKey) {
+        if self.kept(&person) {
+            return;
+        }
+        self.st.strangers.push_back(person);
+        while self.st.strangers.len() > STRANGERS_MAX {
+            let Some(old) = self.st.strangers.pop_front() else {
+                return;
+            };
+            if !self.kept(&old) {
+                self.forget_person(&old);
+            }
+        }
+    }
+
+    fn forget_person(&mut self, person: &IdentityKey) {
+        let devices = self.devices_of(person).to_vec();
+        self.devices_left(person, &devices);
+        for d in &devices {
+            self.st.group_keys.remove_sender(d);
+        }
+        self.st.people.remove(person);
+        self.dirty = true;
+    }
+
+    /// Whether we keep a key that `device` gives us for `group`.
+    pub(super) fn takes_key(&self, device: &IdentityKey, group: &GroupId) -> bool {
+        let keys = &self.st.group_keys;
+        let ours = |g: &GroupId| self.st.groups.contains_key(g);
+        ours(group)
+            || keys.has(group, device)
+            || keys.groups_of(device).filter(|g| !ours(g)).count() < KEYS_TO_COME
+    }
+
+    // ------------------------------------------------------------- passes
+
+    /// Whether `person` is no stranger to us: they get our pass.
+    fn welcome(&self, person: &IdentityKey) -> bool {
+        let there = |g: &Group| g.accepted && g.state.members.contains(person);
+        *person == self.me()
+            || !self.st.blocked.contains_key(person)
+                && (self.st.trusts(person) || self.st.groups.values().any(there))
+    }
+
+    /// Our pass for `device`, until it has it, if it may. A message that
+    /// `may_be_lost` does not count.
+    pub(super) fn pass_for(&mut self, device: &IdentityKey, may_be_lost: bool) -> Option<Pass> {
+        let told = self.st.pass_told.contains(device);
+        // as for the claim: it may have missed those before
+        if told && self.st.sessions.handshake(device).is_none() {
+            return None;
+        }
+        let person = self.owner(device)?;
+        if !self.welcome(&person) {
+            return None;
+        }
+        if !may_be_lost {
+            self.st.pass_told.insert(*device);
+        }
+        Some(self.st.pass)
+    }
+
+    /// Draw another pass: those we want nothing from any more keep one that
+    /// is worth nothing.
+    pub(super) fn new_pass(&mut self) {
+        self.st.pass = random();
+        self.st.pass_told.clear();
+        self.publish_bundle();
+        let people = self.known_people();
+        let theirs = people.iter().flat_map(|p| self.devices_of(p).to_vec());
+        let all: BTreeSet<_> = theirs.chain(self.other_devices()).collect();
+        for d in all {
+            self.send_to_device(d, DirectContent::Devices, None);
+        }
+    }
+
+    /// `device`, as the relay is to know that we write to it.
+    pub(super) fn recipient(&self, device: IdentityKey) -> hearth_proto::Recipient {
+        hearth_proto::Recipient {
+            who: device,
+            pass: self.st.passes.get(&device).copied(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::bench::{Bench, DIRECT, PEER};
+    use super::super::devices::tests::carry;
+    use super::*;
+
+    const MINUTE: u64 = 60_000;
+
+    fn person(n: u32) -> IdentityKey {
+        sha256(&[&n.to_be_bytes()])
+    }
+
+    impl Bench {
+        fn says(&mut self, from: IdentityKey, ts: u64) {
+            let text = Message::text(random(), ts, "hello".into());
+            self.e.direct(from, ts, DirectContent::Message(text));
+        }
+
+        fn kept_of(&self, conv: ConvId) -> usize {
+            self.e.st.history.get(&conv).map_or(0, |h| h.len())
+        }
+
+        fn befriends_id(&mut self, id: IdentityKey) {
+            let name = "Friend".into();
+            self.e.command(Command::AddContact { id, name });
+        }
+
+        fn invited(&mut self, by: IdentityKey) -> GroupId {
+            let members = vec![by, self.e.me()];
+            let state = GroupState::new("team".into(), by, members);
+            let id = state.id;
+            self.e.direct(by, 0, DirectContent::GroupState(state));
+            id
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_floods_a_conversation() {
+        let mut b = Bench::new("flood");
+        b.knows(*PEER);
+        b.befriends_id(*PEER);
+        let now = now_millis();
+        for _ in 0..TALK_BURST as usize + 5 {
+            b.says(*PEER, now);
+        }
+        assert_eq!(b.kept_of(*DIRECT), TALK_BURST as usize);
+        // what waited while we were away came over time
+        b.says(*PEER, now + MINUTE);
+        assert_eq!(b.kept_of(*DIRECT), TALK_BURST as usize + 1);
+        b.says(*DIRECT_OTHER, now);
+        assert_eq!(b.kept_of(ConvId::Direct(*DIRECT_OTHER)), 1);
+        b.e.floods.forget(now + 20 * MINUTE);
+        assert!(b.e.floods.0.is_empty());
+    }
+
+    static DIRECT_OTHER: std::sync::LazyLock<IdentityKey> = std::sync::LazyLock::new(random);
+
+    #[tokio::test]
+    async fn a_reaction_counts_as_much_as_a_message() {
+        let mut b = Bench::new("flood-changes");
+        b.knows(*PEER);
+        b.befriends_id(*PEER);
+        let text = Message::text([1; 16], 0, "hello".into());
+        b.e.direct(*PEER, 0, DirectContent::Message(text));
+        for i in 0..TALK_BURST as usize + 5 {
+            let emoji = "👍".into();
+            let (id, on) = ([1; 16], i % 2 == 0);
+            let change = Change::React { emoji, on };
+            b.e.direct(*PEER, 0, DirectContent::Change { id, change });
+        }
+        // the last one taken put it back
+        assert_eq!(b.e.st.history[&*DIRECT][0].reactions.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn little_is_kept_of_a_request() {
+        let mut b = Bench::new("request-flood");
+        b.knows(*PEER);
+        let now = now_millis();
+        for i in 0..150 {
+            b.says(*PEER, now + i);
+        }
+        assert_eq!(b.kept_of(*DIRECT), HISTORY_OF_REQUEST);
+        b.e.command(Command::Accept(*DIRECT));
+        b.says(*PEER, now);
+        assert_eq!(b.kept_of(*DIRECT), HISTORY_OF_REQUEST + 1);
+    }
+
+    #[tokio::test]
+    async fn strangers_are_forgotten_but_not_who_counts() {
+        let mut b = Bench::new("strangers");
+        let meets = |b: &mut Bench, n: u32| {
+            b.knows(person(n));
+            b.e.met(person(n));
+        };
+        meets(&mut b, 0);
+        meets(&mut b, 1);
+        // the first one wrote since
+        b.says(person(0), 0);
+        let key = OwnSenderKey::generate().distribution([7; 16], &b.e.me());
+        b.e.sender_key(person(1), &key);
+        for n in 2..=STRANGERS_MAX as u32 {
+            meets(&mut b, n);
+        }
+        assert!(b.e.st.people.contains_key(&person(1)), "the last to fit");
+        meets(&mut b, 1000);
+        meets(&mut b, 1001);
+        let st = &b.e.st;
+        assert!(st.people.contains_key(&person(0)), "a request");
+        assert!(!st.people.contains_key(&person(1)));
+        assert!(!st.group_keys.has(&[7; 16], &person(1)));
+        assert!(st.strangers.len() <= STRANGERS_MAX);
+        let before = st.strangers.len();
+        // someone we know is none
+        meets(&mut b, 0);
+        assert_eq!(b.e.st.strangers.len(), before);
+    }
+
+    #[tokio::test]
+    async fn a_device_gives_few_keys_for_groups_we_are_not_in() {
+        let mut b = Bench::new("keys");
+        b.knows(*PEER);
+        b.befriends_id(*PEER);
+        let ours = b.invited(*PEER);
+        let me = b.e.me();
+        let mut gives = |g| {
+            let key = OwnSenderKey::generate().distribution(g, &me);
+            b.e.sender_key(*PEER, &key);
+            b.e.st.group_keys.has(&g, &PEER)
+        };
+        for n in 0..KEYS_TO_COME as u8 {
+            assert!(gives([n; 16]));
+        }
+        assert!(!gives([100; 16]));
+        assert!(gives([0; 16]), "a newer one");
+        assert!(gives(ours));
+    }
+
+    #[tokio::test]
+    async fn a_contact_adds_us_to_so_many_groups_at_once() {
+        let mut b = Bench::new("groups");
+        b.knows(*PEER);
+        b.befriends_id(*PEER);
+        for _ in 0..GROUPS_OF_CONTACT {
+            let g = b.invited(*PEER);
+            assert!(b.e.st.groups[&g].accepted);
+        }
+        for _ in 0..REQUESTS_MAX + 5 {
+            b.invited(*PEER);
+        }
+        let asks = b.e.st.groups.values().filter(|g| !g.accepted);
+        assert_eq!(asks.count(), REQUESTS_MAX);
+    }
+
+    #[tokio::test]
+    async fn a_contact_rings_once_at_a_time_and_not_without_end() {
+        let mut b = Bench::new("rings");
+        b.knows(*PEER);
+        b.befriends_id(*PEER);
+        let now = now_millis();
+        for _ in 0..100 {
+            let call = random();
+            b.e.direct(*PEER, now, DirectContent::CallInvite { call });
+            assert_eq!(b.e.ringing.len(), 1);
+        }
+        let logged = (TALK_BURST / CALL_COST) as usize - 1;
+        assert_eq!(b.kept_of(*DIRECT), logged, "missed calls");
+    }
+
+    #[tokio::test]
+    async fn a_message_that_makes_us_panic_does_not_stop_us() {
+        let mut b = Bench::new("poison");
+        b.e.mirroring = true;
+        b.e.survive(|_| panic!("on purpose"));
+        assert!(!b.e.mirroring);
+        b.says(*PEER, 0);
+        assert_eq!(b.kept_of(*DIRECT), 1);
+    }
+
+    #[tokio::test]
+    async fn contacts_get_our_pass_and_who_is_blocked_does_not() {
+        let mut all = ["pass-alice", "pass-bob", "pass-eve"].map(Bench::new);
+        let ids: Vec<_> = all.iter().map(|b| b.e.me()).collect();
+        for i in 0..3 {
+            for j in 0..3 {
+                if i != j {
+                    let [a, b] = all.get_disjoint_mut([i, j]).unwrap();
+                    a.gets_devices_of(b);
+                    a.gets_keys_of(b);
+                }
+            }
+        }
+        let [alice, bob, eve] = &mut all;
+        let (a, b, e) = (ids[0], ids[1], ids[2]);
+        let pass_at = |who: &Bench, of: &Bench| who.e.recipient(of.device()).pass;
+        // Bob writes to Alice, who has not accepted him
+        bob.writes(ConvId::Direct(a), "hello");
+        eve.writes(ConvId::Direct(a), "hello");
+        carry(&mut [alice, bob, eve]).await;
+        assert_eq!(pass_at(alice, bob), Some(bob.e.st.pass));
+        assert_eq!(pass_at(bob, alice), None, "a stranger so far");
+        for p in [b, e] {
+            alice.e.command(Command::Accept(ConvId::Direct(p)));
+            alice.writes(ConvId::Direct(p), "hi");
+        }
+        carry(&mut [alice, bob, eve]).await;
+        let old = alice.e.st.pass;
+        assert_eq!(pass_at(bob, alice), Some(old));
+        assert_eq!(pass_at(eve, alice), Some(old));
+        while alice.out.try_recv().is_ok() {}
+        alice.e.command(Command::Block(e));
+        alice.saved();
+        let new = alice.e.st.pass;
+        assert_ne!(new, old);
+        let published = std::iter::from_fn(|| alice.out.try_recv().ok());
+        let mut published = published.filter_map(|m| match m {
+            ClientMsg::PublishBundle { pass, .. } => Some(pass),
+            _ => None,
+        });
+        assert_eq!(published.next(), Some(new));
+        carry(&mut [alice, bob, eve]).await;
+        assert_eq!(pass_at(bob, alice), Some(new));
+        assert_eq!(pass_at(eve, alice), Some(old));
+        // the relay is told with each message
+        bob.writes(ConvId::Direct(a), "again");
+        let sent = bob.relay_asked().await;
+        let shown = sent.iter().find_map(|m| match m {
+            ClientMsg::Send { to, .. } => Some(to[0].pass),
+            _ => None,
+        });
+        assert_eq!(shown, Some(Some(new)));
+    }
+}

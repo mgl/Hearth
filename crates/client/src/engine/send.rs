@@ -89,12 +89,14 @@ impl Engine {
         }
         let ephemeral = is_ephemeral(&content);
         let claim = self.claim_for(&device, ephemeral);
+        let pass = self.pass_for(&device, ephemeral);
         let person = self.owner(&device);
         let person = person.and_then(|p| self.st.people.get(&p));
         let knows = person.map_or(0, |p| p.devices.version());
         let direct = Direct {
             claim,
             knows,
+            pass,
             content,
         };
         let Ok(plain) = encode(&direct) else {

@@ -8,7 +8,7 @@ use crate::sessions::Delivered;
 use crate::store::{Added, OTK_LOW_WATERMARK, Queued, Share};
 use bytes::Bytes;
 use hearth_crypto::token::Grant;
-use hearth_proto::{ErrorCode, IdentityKey, now_millis};
+use hearth_proto::{ErrorCode, IdentityKey, Pass, Recipient, now_millis};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -16,6 +16,8 @@ use std::sync::Arc;
 pub struct Attached {
     conn: u64,
     since: u64,
+    /// Whoever sends it signals must show it.
+    pass: Option<Pass>,
     /// The relay it is connected to; `None`: this one.
     link: Option<Arc<Link>>,
 }
@@ -82,9 +84,14 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
     let now = now_millis();
     match request {
         Request::Enqueue { ts, payload, to } => {
-            let message = |(who, id)| {
-                let payload = payload.clone();
-                (who, Queued { id, ts, payload })
+            let message = |(to, id)| {
+                let message = Queued {
+                    id,
+                    ts,
+                    payload: payload.clone(),
+                    stranger: true,
+                };
+                (to, message)
             };
             match enqueue(shared, to.into_iter().map(message).collect()).await {
                 Ok(ended) => Reply::Enqueued(ended),
@@ -100,6 +107,7 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
             let new = Attached {
                 conn,
                 since,
+                pass: None,
                 link: link.cloned(),
             };
             let sharing = shared.clone();
@@ -108,7 +116,14 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
             attached.map_or_else(Reply::Refused, Reply::Attached)
         }
         Request::Publish { identity, bundle } => {
-            let publish = move |st: &mut Share| st.publish_bundle(&identity, &bundle);
+            let sharing = shared.clone();
+            let publish = move |st: &mut Share| {
+                st.publish_bundle(&identity, &bundle)?;
+                if let Some(a) = sharing.attached.lock().get_mut(&identity) {
+                    a.pass = Some(bundle.pass);
+                }
+                Ok(())
+            };
             done(shared.store.with(&identity, publish).await)
         }
         Request::UploadOneTime { identity, keys } => {
@@ -166,7 +181,7 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
             if let Err(code) = shared.store.with(&identity, keep).await {
                 return Reply::Refused(code);
             }
-            let messages = messages.into_iter().map(|m| (identity, m)).collect();
+            let messages = messages.into_iter().map(|m| (identity.into(), m)).collect();
             // a full queue is full on the other relay too
             done(enqueue(shared, messages).await.map(drop))
         }
@@ -248,7 +263,7 @@ fn done(r: Result<(), ErrorCode>) -> Reply {
 /// who are there. They outlive this relay once this returns.
 async fn enqueue(
     shared: &Arc<Shared>,
-    messages: Vec<(IdentityKey, Queued)>,
+    messages: Vec<(Recipient, Queued)>,
 ) -> Result<Vec<Delivery>, ErrorCode> {
     let sharing = shared.clone();
     // by the thread that queues it: who signs in meanwhile gets the message
@@ -277,12 +292,16 @@ async fn enqueue(
     Ok(ended)
 }
 
-/// Hand `payload` to those of `to` who are connected, and forget it.
-pub fn signal(shared: &Shared, to: &[IdentityKey], payload: &Bytes) {
+/// Hand `payload` to those of `to` who are connected and whose pass comes
+/// with it, and forget it.
+pub fn signal(shared: &Shared, to: &[Recipient], payload: &Bytes) {
     let attached = shared.attached.lock();
-    for who in to {
-        if let Some(a) = attached.get(who) {
-            a.signal(shared, *who, payload.clone());
+    for r in to {
+        if let Some(a) = attached.get(&r.who)
+            && r.pass.is_some()
+            && a.pass == r.pass
+        {
+            a.signal(shared, r.who, payload.clone());
         }
     }
 }
@@ -292,10 +311,11 @@ fn attach(
     shared: &Shared,
     st: &mut Share,
     identity: IdentityKey,
-    new: Attached,
+    mut new: Attached,
     fresh: bool,
     now: u64,
 ) -> Option<Mailbox> {
+    new.pass = st.pass(&identity).unwrap_or_default();
     {
         let mut attached = shared.attached.lock();
         if let Some(old) = attached.get(&identity)

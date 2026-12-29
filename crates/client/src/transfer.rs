@@ -27,6 +27,7 @@ pub use save::{Origin, partial};
 pub use source::{OnDisk, OutFile, Source};
 
 use crate::api::{AttachmentView, ConvId, Event, MAX_FILE, MAX_IN_MEMORY, MsgId};
+use crate::clean::clean;
 use crate::content::{FileRef, Part};
 use crate::engine::Internal;
 use crate::net::Net;
@@ -122,20 +123,10 @@ pub fn sniff(name: &str, data: &[u8]) -> (String, Option<(u32, u32)>) {
     (mime.into(), None)
 }
 
-/// Characters that reorder text: a name like `gpj.exe` behind U+202E
-/// would display as `exe.jpg`.
-fn is_bidi_control(c: char) -> bool {
-    matches!(c, '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
-/// A file name without directories, control or bidirectional characters.
+/// A file name without directories, nor characters that nobody sees.
 pub fn clean_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let n: String = base
-        .chars()
-        .filter(|c| !c.is_control() && !is_bidi_control(*c))
-        .take(120)
-        .collect();
+    let n = clean(base, 120, false);
     let n = n
         .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
         .trim_end();

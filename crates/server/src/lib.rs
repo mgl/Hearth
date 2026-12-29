@@ -16,6 +16,7 @@ mod conn;
 mod cut;
 mod kv;
 mod limits;
+mod networks;
 mod rooms;
 mod sessions;
 mod socket;
@@ -36,7 +37,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Duration;
 
 pub use config::Config;
@@ -51,7 +52,9 @@ pub(crate) struct Shared {
     pub attached: Mutex<HashMap<hearth_proto::IdentityKey, cluster::owner::Attached>>,
     pub cluster: cluster::Cluster,
     pub rooms: rooms::Rooms,
-    pub per_ip: Mutex<HashMap<std::net::IpAddr, usize>>,
+    pub networks: networks::Networks,
+    /// Connections of clients being made.
+    pub pending: AtomicUsize,
     pub next_conn_id: AtomicU64,
     /// As last read.
     pub config: RwLock<Config>,
@@ -244,7 +247,8 @@ async fn run(config: Config) -> Result<ServerHandle> {
         attached: Default::default(),
         cluster,
         rooms: rooms::Rooms::default(),
-        per_ip: Mutex::new(HashMap::new()),
+        networks: Default::default(),
+        pending: Default::default(),
         next_conn_id: AtomicU64::new(1),
         config: RwLock::new(config.clone()),
         certs,

@@ -45,7 +45,11 @@ impl Engine {
             if claim.person == self.me() {
                 self.own_devices_learnt(claim.devices);
             }
+            let new = !self.st.people.contains_key(&claim.person);
             self.learn(devices);
+            if new {
+                self.met(claim.person);
+            }
         }
         self.owner(device)
     }
@@ -111,6 +115,8 @@ impl Engine {
             self.st.sessions.forget(d);
             self.st.list_sent.remove(d);
             self.st.heard.remove(d);
+            self.st.passes.remove(d);
+            self.st.pass_told.remove(d);
             self.st.pending_plain.remove(d);
         }
         self.presence_left(person, gone);
@@ -304,6 +310,7 @@ pub(super) mod tests {
             self.e.anon_event(NetEvent::Connected {
                 one_time_remaining: 0,
                 signed_prekey: Some([0; 32]),
+                pass: None,
                 max_file: MAX_FILE,
                 tcp: false,
             });
@@ -320,7 +327,9 @@ pub(super) mod tests {
         /// call.
         pub(in crate::engine) async fn envelopes(&mut self) -> Vec<(Vec<IdentityKey>, Vec<u8>)> {
             let sent = |m| match m {
-                ClientMsg::Send { to, payload, .. } => Some((to, payload)),
+                ClientMsg::Send { to, payload, .. } => {
+                    Some((to.into_iter().map(|r| r.who).collect(), payload))
+                }
                 _ => None,
             };
             self.relay_asked()
@@ -629,6 +638,7 @@ pub(super) mod tests {
                 alice.e.net_event(NetEvent::Connected {
                     one_time_remaining: 0,
                     signed_prekey: None,
+                    pass: None,
                     max_file: MAX_FILE,
                     tcp: false,
                 });
@@ -962,6 +972,7 @@ pub(super) mod tests {
         b.e.net_event(NetEvent::Connected {
             one_time_remaining: 0,
             signed_prekey: None,
+            pass: None,
             max_file: MAX_FILE,
             tcp: false,
         });

@@ -69,6 +69,7 @@ impl Engine {
         for g in invitations {
             self.drop_group(&g);
         }
+        self.new_pass();
         self.emit_blocked();
     }
 

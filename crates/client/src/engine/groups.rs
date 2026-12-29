@@ -234,7 +234,7 @@ impl Engine {
             if state.invites(&from, &me) {
                 let asked = self.st.joining.remove(&g).is_some();
                 // or made on another of our devices
-                let accepted = asked || from == me || self.st.trusts(&from);
+                let accepted = asked || from == me || self.st.takes_groups_of(&from);
                 self.st.groups.insert(g, Group::new(state, from, accepted));
                 self.alert_invitation(&from, &g);
                 self.dirty = true;

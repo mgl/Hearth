@@ -711,3 +711,50 @@ fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
     assert!(new.history[&conv].iter().all(sent), "by the other device");
     assert!(!new.mark_seen([7; 16]));
 }
+
+#[test]
+fn nobody_pushes_out_what_others_wrote_in_a_group() {
+    let mut st = State::new(0);
+    let conv = ConvId::Group(group(&mut st, "g").0);
+    let from = |who: u8| MessageView {
+        conv,
+        from: [who; 32],
+        ..message(who, None)
+    };
+    for _ in 0..HISTORY_PER_CONV / 5 {
+        st.push_history(from(1));
+    }
+    for _ in 0..HISTORY_PER_CONV * 2 {
+        st.push_history(from(2));
+    }
+    let of = |st: &State, who| {
+        let all = st.history[&conv].iter();
+        all.filter(|m| m.from == [who; 32]).count()
+    };
+    assert_eq!(st.history[&conv].len(), HISTORY_PER_CONV);
+    assert!(of(&st, 1) >= HISTORY_PER_CONV / 10);
+    // what others write still replaces the oldest
+    st.push_history(from(3));
+    assert_eq!(of(&st, 3), 1);
+}
+
+#[test]
+fn who_sends_too_much_ahead_of_their_key_loses_their_own() {
+    let mut st = State::new(0);
+    let msg = |who: u8, len: usize| PendingGroup {
+        msg: OwnSenderKey::generate().encrypt([1; 16], [who; 32], &[], &vec![0; len]),
+        ts: 0,
+    };
+    st.keep_for_later(msg(1, 10));
+    for _ in 0..12 {
+        st.keep_for_later(msg(2, 1 << 20));
+    }
+    let bytes: usize = (st.pending_group.iter().map(|p| p.msg.ciphertext.len())).sum();
+    assert!(bytes <= PENDING_GROUP_BYTES);
+    assert_eq!(st.pending_group.front().unwrap().msg.sender, [1; 32]);
+    for _ in 0..PENDING_GROUP_MAX * 2 {
+        st.keep_for_later(msg(2, 10));
+    }
+    assert!(st.pending_group.len() <= PENDING_GROUP_MAX);
+    assert_eq!(st.pending_group.front().unwrap().msg.sender, [1; 32]);
+}

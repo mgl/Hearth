@@ -19,9 +19,21 @@ impl TokenBucket {
         }
     }
 
+    /// The tokens there are now.
+    pub fn left(&mut self) -> f64 {
+        self.take(0.0);
+        self.tokens
+    }
+
+    /// Whether nothing was taken lately: a new one would be the same.
+    pub fn is_full(&mut self) -> bool {
+        self.left() >= self.burst
+    }
+
     /// Wait until `cost` tokens are there, then take them (`cost` must not
     /// exceed the burst).
     pub async fn take_when_ready(&mut self, cost: f64) {
+        debug_assert!(cost <= self.burst);
         while !self.take(cost) {
             let missing = cost - self.tokens;
             tokio::time::sleep(std::time::Duration::from_secs_f64(missing / self.rate)).await;

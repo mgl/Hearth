@@ -3,8 +3,6 @@
 
 use super::*;
 
-pub(super) const PENDING_GROUP_MAX: usize = 1000;
-
 impl Engine {
     /// A sealed envelope from the relay, which does not say who sent it nor
     /// whether it is a group message: a group of ours, by its hint, or else
@@ -40,12 +38,20 @@ impl Engine {
         let Ok(Direct {
             claim,
             knows,
+            pass,
             content,
         }) = decode(plain)
         else {
+            if self.owner(&device).is_none() {
+                self.st.sessions.forget(&device);
+            }
             return;
         };
-        match self.speaker(&device, claim) {
+        let speaker = self.speaker(&device, claim);
+        if let Some(pass) = pass.filter(|_| speaker.is_some()) {
+            self.st.passes.insert(device, pass);
+        }
+        match speaker {
             // each device writes in groups with its own key
             Some(_) if let DirectContent::SenderKey(d) = &content => {
                 self.sender_key(device, d);
@@ -63,7 +69,10 @@ impl Engine {
                 self.pass_on(from, &content, knows);
                 self.direct(from, ts, content);
             }
-            None => tracing::debug!("a device of nobody: {}", short(&device)),
+            None => {
+                tracing::debug!("a device of nobody: {}", short(&device));
+                self.st.sessions.forget(&device);
+            }
         }
     }
 
@@ -90,13 +99,7 @@ impl Engine {
             }
             Err(CryptoError::NoSession) => {
                 // the sender key (or group invite) has not arrived yet
-                self.st
-                    .pending_group
-                    .push_back(PendingGroup { msg: gm, ts });
-                if self.st.pending_group.len() > PENDING_GROUP_MAX {
-                    self.st.pending_group.pop_front();
-                    self.never_read();
-                }
+                self.st.keep_for_later(PendingGroup { msg: gm, ts });
             }
             Err(e) => tracing::debug!("group message rejected: {e}"),
         }
@@ -125,7 +128,9 @@ impl Engine {
                 }
             }
             GroupContent::Change { id, change } => {
-                self.changed(conv, from, id, &change);
+                if from == self.me() || self.floods.take(conv, from, 1.0, ts) {
+                    self.changed(conv, from, id, &change);
+                }
             }
         }
     }
@@ -141,6 +146,9 @@ impl Engine {
     }
 
     pub(super) fn sender_key(&mut self, device: IdentityKey, d: &SenderKeyDistribution) {
+        if !self.takes_key(&device, &d.group) {
+            return;
+        }
         self.st.group_keys.add(device, d);
         self.dirty = true;
         self.retry_pending_group();
@@ -161,7 +169,10 @@ impl Engine {
         match c {
             DirectContent::Message(m) => self.incoming(ConvId::Direct(from), None, from, ts, m),
             DirectContent::Change { id, change } => {
-                self.changed(ConvId::Direct(from), from, id, &change);
+                let conv = ConvId::Direct(from);
+                if self.floods.take(conv, from, 1.0, ts) {
+                    self.changed(conv, from, id, &change);
+                }
             }
             DirectContent::Profile {
                 name,

@@ -4,6 +4,7 @@
 
 use crate::api::*;
 use crate::audio::AudioEngine;
+use crate::clean::clean;
 use crate::content::*;
 use crate::group::{Group, GroupEdit, Person};
 use crate::media::MediaShared;
@@ -41,6 +42,7 @@ mod calllog;
 mod devices;
 mod files;
 mod groups;
+mod guard;
 mod lifetime;
 mod limits;
 mod linking;
@@ -57,6 +59,7 @@ mod views;
 use alerts::{Burst, Told};
 use call::{Call, Talk};
 use files::{Saving, Sending, Upload};
+use guard::Floods;
 use limits::Warned;
 use linking::{Joining, Linking};
 use notes::Notes;
@@ -241,17 +244,7 @@ pub struct Engine {
     /// We do what another of our devices did: nobody is told.
     mirroring: bool,
     talk: Talk,
-}
-
-fn clean(s: &str, max: usize, multiline: bool) -> String {
-    // first, or the blanks around it would count
-    s.trim()
-        .chars()
-        .filter(|c| !c.is_control() || (multiline && (*c == '\n' || *c == '\t')))
-        .take(max)
-        .collect::<String>()
-        .trim()
-        .to_string()
+    floods: Floods,
 }
 
 /// A person's name, as it is shown.
@@ -361,6 +354,7 @@ impl Engine {
             publish_again: false,
             mirroring: false,
             talk: Talk::default(),
+            floods: Floods::default(),
         }
     }
 
@@ -551,6 +545,7 @@ impl Engine {
         self.expire(now);
         self.expire_statuses(now);
         self.expire_presences(Instant::now());
+        self.floods.forget(now);
         self.share_presence();
         self.expire_linking();
         self.stop_unanswered();

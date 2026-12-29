@@ -7,6 +7,7 @@
 
 mod downlink;
 
+use crate::networks::Network;
 use bytes::Bytes;
 use downlink::{DownlinkRate, Pace};
 use hearth_proto::media::MediaKind;
@@ -23,6 +24,7 @@ use tokio::sync::mpsc;
 
 pub struct Member {
     pub conn_id: u64,
+    pub network: Network,
     pub id: MemberId,
     /// Who joins with it again replaces this member.
     pub seat: [u8; 16],
@@ -217,7 +219,12 @@ impl Room {
         // one timestamped copy, shared by every member
         let data = Bytes::from(hearth_proto::media::stamp(now as u32, &data));
         let (mut sent, mut paced) = (0, 0);
-        for m in self.members.read().iter() {
+        let members = self.members.read();
+        // one who lost its place
+        if from_conn != NOT_OURS && !members.iter().any(|m| m.conn_id == from_conn) {
+            return (0, 0);
+        }
+        for m in members.iter() {
             if m.conn_id == from_conn {
                 let last = if video {
                     &m.pace.showed_ms
@@ -350,6 +357,20 @@ impl Room {
     }
 }
 
+/// Whoever knows a room may join it several times. If a network has more than
+/// half of the places, its last member leaves it to `new`, who comes from
+/// elsewhere.
+fn make_place(members: &mut Vec<Member>, new: &Member) -> bool {
+    let of = |network| members.iter().filter(|m| m.network == network).count();
+    let crowd = |m: &&Member| m.network != new.network && of(m.network) > MAX_ROOM_SIZE / 2;
+    let last = members.iter().filter(crowd).max_by_key(|m| m.conn_id);
+    let Some(last) = last.map(|m| m.conn_id) else {
+        return false;
+    };
+    members.retain(|m| m.conn_id != last);
+    true
+}
+
 #[derive(Default)]
 pub struct Rooms {
     rooms: Mutex<HashMap<RoomId, Arc<Room>>>,
@@ -443,7 +464,7 @@ impl Rooms {
                 }
                 remote.retain(|r| !r.members.is_empty());
                 let theirs: usize = remote.iter().map(|r| r.members.len()).sum();
-                if members.len() + theirs >= MAX_ROOM_SIZE {
+                if members.len() + theirs >= MAX_ROOM_SIZE && !make_place(&mut members, &member) {
                     return None;
                 }
                 members.push(member);
@@ -474,6 +495,10 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn network(n: u8) -> Network {
+        std::net::IpAddr::from([127, 0, 0, n]).into()
+    }
+
     /// A member over an in-memory TLS/TCP session, the peer's end of that
     /// session, and what the relay sends it on its control channel.
     fn member(
@@ -490,6 +515,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(64);
         let m = Member {
             conn_id,
+            network: network(conn_id as u8),
             id: [conn_id as u8; 32],
             seat: [conn_id as u8; 16],
             conn: crate::wire::Wire::Tcp(relay_end),
@@ -911,6 +937,36 @@ mod tests {
         assert_eq!(rooms.counts(), (1, MAX_ROOM_SIZE));
         assert!(r.members.read().iter().any(|m| m.conn_id == 200));
         assert!(!r.members.read().iter().any(|m| m.conn_id == 1));
+    }
+
+    #[tokio::test]
+    async fn a_network_that_takes_a_room_makes_place_for_others() {
+        let rooms = Rooms::default();
+        let half = MAX_ROOM_SIZE as u64 / 2;
+        let mut keep = Vec::new();
+        let mut join = |conn_id, from| {
+            let (mut m, peer, rx) = member(conn_id);
+            m.network = network(from);
+            keep.push((peer, rx));
+            rooms.join([1; 16], m)
+        };
+        for i in 0..half - 1 {
+            join(i + 1, 1).unwrap();
+        }
+        // one more than half of them
+        for i in half - 1..2 * half {
+            join(i + 1, 2).unwrap();
+        }
+        assert!(join(50, 2).is_none(), "not for one of its own");
+        let r = join(51, 3).unwrap();
+        let there = |id| r.members.read().iter().any(|m| m.conn_id == id);
+        assert_eq!(r.members.read().len(), MAX_ROOM_SIZE);
+        assert!(!there(2 * half) && there(2 * half - 1) && there(51));
+        assert!(join(52, 3).is_none(), "half of them is no crowd");
+        // who lost its place is not heard any more
+        let packet = Bytes::from_static(&[0; 40]);
+        assert_eq!(r.forward(2 * half, packet.clone()), (0, 0));
+        assert_eq!(r.forward(51, packet).0, MAX_ROOM_SIZE as u64 - 1);
     }
 
     fn elsewhere(id: u8, seat: u8, joined: u64) -> Elsewhere {

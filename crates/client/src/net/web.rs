@@ -63,6 +63,7 @@ impl Connector {
             Some(ServerMsg::Welcome {
                 one_time_remaining,
                 signed_prekey,
+                pass,
                 max_file,
             }) => Ok(Connected {
                 session,
@@ -70,6 +71,7 @@ impl Connector {
                 recv,
                 one_time_remaining,
                 signed_prekey,
+                pass,
                 max_file,
             }),
             Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),

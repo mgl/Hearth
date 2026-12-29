@@ -8,7 +8,11 @@ use std::time::Duration;
 fn config(max: usize, per_ip: usize) -> Config {
     Config {
         listen: "127.0.0.1:0".parse().unwrap(),
-        connections: Connections { max, per_ip },
+        connections: Connections {
+            max,
+            per_ip,
+            new_per_ip: 100,
+        },
         ..Default::default()
     }
 }

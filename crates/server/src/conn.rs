@@ -6,17 +6,17 @@ mod control;
 use crate::Shared;
 use crate::cluster::{self, front};
 use crate::limits::*;
+use crate::networks::Network;
 use crate::rooms::Room;
 use crate::sessions::Session as SignedIn;
 use crate::telemetry::{self, METRICS, rejected};
 use crate::wire::Wire;
 use auth::authenticate;
-use control::Control;
+use control::{Client, Control};
 use hearth_proto::frame::write_frame;
 use hearth_proto::*;
 use opentelemetry::KeyValue;
 use parking_lot::Mutex;
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -31,26 +31,6 @@ type CurrentRoom = Arc<Mutex<Option<Arc<Room>>>>;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// A TCP client silent this long is gone (it pings every 10 s).
 const TCP_IDLE: Duration = Duration::from_secs(30);
-
-pub fn ip_admit(shared: &Shared, ip: IpAddr) -> bool {
-    let mut m = shared.per_ip.lock();
-    let c = m.entry(ip).or_default();
-    if *c >= shared.config.read().connections.per_ip {
-        return false;
-    }
-    *c += 1;
-    true
-}
-
-pub fn ip_release(shared: &Shared, ip: IpAddr) {
-    let mut m = shared.per_ip.lock();
-    if let Some(c) = m.get_mut(&ip) {
-        *c -= 1;
-        if *c == 0 {
-            m.remove(&ip);
-        }
-    }
-}
 
 pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection, over: Option<&'static str>) {
     let remote = conn.remote_address();
@@ -97,7 +77,8 @@ pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection, over: Option<&
     let wire = Wire::Quic(Box::new(session));
     let transport = if web { "webtransport" } else { "quic" };
     let span = tracing::info_span!("relay.connection", transport);
-    match run(shared, wire.clone(), send, recv, web, binding)
+    let network = remote.ip().into();
+    match run(shared, network, wire.clone(), send, recv, web, binding)
         .instrument(span)
         .await
     {
@@ -156,7 +137,8 @@ pub async fn handle_tcp(
     let transport = if web { "websocket" } else { "tcp" };
     let span = tracing::info_span!("relay.connection", transport);
     let closing = shared.closing.clone();
-    let run = run(shared, wire.clone(), send, recv, web, binding).instrument(span);
+    let network = remote.ip().into();
+    let run = run(shared, network, wire.clone(), send, recv, web, binding).instrument(span);
     tokio::pin!(run);
     // QUIC connections close with the endpoint; these are closed here, and
     // then end as a client that leaves
@@ -189,6 +171,7 @@ async fn accept_web(conn: quinn::Connection) -> anyhow::Result<Session> {
 
 async fn run<W, R>(
     shared: Arc<Shared>,
+    network: Network,
     conn: Wire,
     mut send: W,
     mut recv: R,
@@ -237,7 +220,8 @@ where
     let greeting = async {
         tx.send(ServerMsg::Welcome {
             one_time_remaining: mailbox.one_time,
-            signed_prekey: mailbox.bundle.map(|(_, key)| key),
+            signed_prekey: mailbox.bundle.map(|b| b.signed_prekey),
+            pass: mailbox.bundle.map(|b| b.pass),
             max_file,
         })
         .await?;
@@ -260,7 +244,12 @@ where
 
     let result = match greeted {
         Ok(()) => {
-            let control = Control::new(&shared, &conn, conn_id, &tx, &bulk_tx, &room);
+            let client = Client {
+                conn_id,
+                network,
+                published: mailbox.bundle.is_some(),
+            };
+            let control = Control::new(&shared, &conn, client, &tx, &bulk_tx, &room);
             control.run(session.as_deref(), &mut recv).await
         }
         Err(e) => Err(e),

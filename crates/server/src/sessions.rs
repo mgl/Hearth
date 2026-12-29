@@ -17,7 +17,11 @@ use tokio::sync::mpsc;
 const REMEMBERED: usize = 3 * MAX_QUEUE_MSGS;
 
 impl From<Queued> for ServerMsg {
-    fn from(Queued { id, ts, payload }: Queued) -> Self {
+    fn from(
+        Queued {
+            id, ts, payload, ..
+        }: Queued,
+    ) -> Self {
         ServerMsg::Deliver { id, ts, payload }
     }
 }
@@ -274,6 +278,7 @@ pub(crate) mod tests {
             id,
             ts: 0,
             payload: vec![].into(),
+            stranger: false,
         }
     }
 

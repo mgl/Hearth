@@ -188,6 +188,9 @@ impl Engine {
         ts: u64,
         m: Message,
     ) {
+        if !self.floods.take(conv, from, 1.0, ts) {
+            return;
+        }
         let attachment = match m.file {
             None => None,
             Some(file) => {

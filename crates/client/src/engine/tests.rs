@@ -3,7 +3,6 @@
 
 use super::bench::{Bench, PEER};
 use super::call::{EARLY_KEY_KEPT, OLD_KEY_KEPT, TALK_TAIL, group_call};
-use super::receive::PENDING_GROUP_MAX;
 use super::relay::{MIN_ONE_TIME, ONE_TIME_BATCH};
 use super::*;
 use crate::calls;
@@ -22,6 +21,7 @@ fn connected() -> NetEvent {
     NetEvent::Connected {
         one_time_remaining: 0,
         signed_prekey: None,
+        pass: None,
         max_file: MAX_FILE,
         tcp: false,
     }
@@ -460,6 +460,7 @@ async fn the_relay_gets_one_time_keys_when_it_runs_low() {
         b.e.net_event(NetEvent::Connected {
             one_time_remaining,
             signed_prekey,
+            pass: Some(b.e.st.pass),
             max_file: MAX_FILE,
             tcp: false,
         });

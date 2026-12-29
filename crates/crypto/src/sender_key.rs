@@ -241,6 +241,16 @@ impl GroupKeyStore {
         self.chains.remove(&(*group, *member));
     }
 
+    /// The groups we have a key of `sender` for.
+    pub fn groups_of(&self, sender: &IdentityKey) -> impl Iterator<Item = &GroupId> {
+        let all = self.chains.keys().filter(move |(_, s)| s == sender);
+        all.map(|(g, _)| g)
+    }
+
+    pub fn remove_sender(&mut self, sender: &IdentityKey) {
+        self.chains.retain(|(_, s), _| s != sender);
+    }
+
     pub fn remove_group(&mut self, group: &GroupId) {
         self.chains.retain(|(g, _), _| g != group);
     }

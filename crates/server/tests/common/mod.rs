@@ -57,6 +57,15 @@ pub fn tls(alpn: &[u8]) -> rustls::ClientConfig {
     c
 }
 
+/// Of everyone in these tests who has a bundle.
+pub const PASS: hearth_proto::Pass = [0x5A; 16];
+
+/// `who`, as those who know them write to them.
+pub fn known(who: hearth_proto::IdentityKey) -> hearth_proto::Recipient {
+    let pass = Some(PASS);
+    hearth_proto::Recipient { who, pass }
+}
+
 /// A QUIC connection to the relay, or why there is none.
 pub async fn quic(addr: SocketAddr) -> Result<quinn::Connection, quinn::ConnectionError> {
     quic_as(addr, hearth_proto::ALPN).await
@@ -160,6 +169,18 @@ impl Peer {
             p.welcome
         );
         p
+    }
+
+    /// Publishes a new bundle.
+    pub async fn publish(&mut self) {
+        let prekeys = hearth_crypto::x3dh::PrekeyStore::new(hearth_proto::now_millis());
+        self.send(&hearth_proto::ClientMsg::PublishBundle {
+            key: Box::new(self.id.key().clone()),
+            signed_prekey: Box::new(prekeys.signed_prekey(&self.id)),
+            pass: PASS,
+        })
+        .await;
+        assert_eq!(self.sync().await, []);
     }
 
     /// Disconnects, keeping the identity to sign in with again.

@@ -80,6 +80,7 @@ impl Engine {
             NetEvent::Connected {
                 one_time_remaining,
                 signed_prekey,
+                pass,
                 max_file,
                 tcp,
             } => {
@@ -105,7 +106,8 @@ impl Engine {
                     self.st.sessions.repeat_handshakes(u64::MAX);
                 }
                 self.set_max_file(max_file);
-                if signed_prekey != Some(self.st.prekeys.signed_key()) {
+                if signed_prekey != Some(self.st.prekeys.signed_key()) || pass != Some(self.st.pass)
+                {
                     self.publish_bundle();
                 }
                 if one_time_remaining < MIN_ONE_TIME || signed_prekey.is_none() {
@@ -147,6 +149,7 @@ impl Engine {
         self.held.prekeys.push(ClientMsg::PublishBundle {
             key: Box::new(self.id.key().clone()),
             signed_prekey: Box::new(spk),
+            pass: self.st.pass,
         });
         self.dirty = true;
     }
@@ -183,15 +186,23 @@ impl Engine {
             let mut held = self.saving.iter().chain([&self.held]);
             held.any(|h| h.outbox.contains(&r))
         };
-        let ready = |o: &&mut OutboxItem| !o.sent && !unsaved(o.req);
         let unanswered = self.st.outbox.iter().filter(|o| o.sent).count();
-        let room = SENDS_AT_ONCE.saturating_sub(unanswered);
-        for o in self.st.outbox.iter_mut().filter(ready).take(room) {
-            o.sent = self.anon.send(ClientMsg::Send {
+        let mut room = SENDS_AT_ONCE.saturating_sub(unanswered);
+        for i in 0..self.st.outbox.len() {
+            let o = &self.st.outbox[i];
+            if room == 0 {
+                break;
+            }
+            if o.sent || unsaved(o.req) {
+                continue;
+            }
+            room -= 1;
+            let sent = self.anon.send(ClientMsg::Send {
                 req: o.req,
-                to: o.to.clone(),
+                to: o.to.iter().map(|d| self.recipient(*d)).collect(),
                 payload: o.payload.clone(),
             });
+            self.st.outbox[i].sent = sent;
         }
     }
 
@@ -200,9 +211,9 @@ impl Engine {
             ServerMsg::Deliver { id, ts, payload } => {
                 self.held.acks.push(id);
                 self.dirty = true;
-                self.deliver(ts, payload.into());
+                self.survive(|e| e.deliver(ts, payload.into()));
             }
-            ServerMsg::Signal { payload } => self.signaled(&payload),
+            ServerMsg::Signal { payload } => self.survive(|e| e.signaled(&payload)),
             ServerMsg::Sent { req } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     let o = self.st.outbox.remove(pos).unwrap();
@@ -233,6 +244,11 @@ impl Engine {
                 } else if code == ErrorCode::RoomFull {
                     self.error(text!("The voice channel is full."));
                     self.leave_call();
+                } else if req == 0 && code == ErrorCode::QuotaExceeded {
+                    self.error(text!(
+                        "This relay takes no more new people from your network today: nobody can \
+                         write to you until tomorrow."
+                    ));
                 }
             }
             ServerMsg::OneTimeLow { .. } => self.upload_one_time(),

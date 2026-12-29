@@ -487,7 +487,7 @@ mod tests {
     async fn add(relay: &Shared, who: IdentityKey, id: u64) {
         let added = relay
             .store
-            .enqueue(vec![(who, message(id))], |_, _, _, a| a);
+            .enqueue(vec![(who.into(), message(id))], |_, _, _, a| a);
         added.await.unwrap();
     }
 
@@ -679,6 +679,7 @@ mod tests {
             id,
             ts: 0,
             payload: vec![0; BATCH / 2].into(),
+            stranger: false,
         };
         let all = batches((0..7).map(message).collect());
         let ids: Vec<Vec<u64>> = all
@@ -690,12 +691,14 @@ mod tests {
             id: 0,
             ts: 0,
             payload: vec![0; BATCH - 32].into(),
+            stranger: false,
         };
         assert_eq!(batches(vec![full; 3]).len(), 2, "one more than fits");
         let empty = Queued {
             id: 0,
             ts: 0,
             payload: vec![].into(),
+            stranger: false,
         };
         let all = batches(vec![empty; 40_000]);
         assert_eq!(all.len(), 2, "empty payloads count");

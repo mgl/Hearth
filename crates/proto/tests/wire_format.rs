@@ -68,6 +68,7 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                     kem: kem(8),
                     sig: hybrid(5),
                 }),
+                pass: [0xE1; 16],
             },
         ),
         (
@@ -93,7 +94,13 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             "client.send",
             ClientMsg::Send {
                 req: 43,
-                to: vec![key(9), key(10)],
+                to: vec![
+                    Recipient {
+                        who: key(9),
+                        pass: Some([0xE2; 16]),
+                    },
+                    key(10).into(),
+                ],
                 payload: b"opaque ciphertext".to_vec(),
             },
         ),
@@ -210,7 +217,10 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
         (
             "client.signal",
             ClientMsg::Signal {
-                to: vec![key(9)],
+                to: vec![Recipient {
+                    who: key(9),
+                    pass: Some([0xE2; 16]),
+                }],
                 payload: b"online".to_vec(),
             },
         ),
@@ -224,6 +234,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             ServerMsg::Welcome {
                 one_time_remaining: 99,
                 signed_prekey: Some([7; 32]),
+                pass: Some([0xE1; 16]),
                 max_file: 5_000_000_000,
             },
         ),

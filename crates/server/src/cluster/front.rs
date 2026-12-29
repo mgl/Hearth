@@ -53,27 +53,29 @@ async fn both(shared: &Arc<Shared>, key: &[u8], request: Request) -> Vec<Reply> 
     join_all(asked).await.into_iter().flatten().collect()
 }
 
-/// Queue `payload` for each of `to`, who are distinct.
+/// Queue `payload` for each of `to`, who are distinct. Returns for how many of
+/// them it waits. One whose queue is full does not get it, and does not keep
+/// it from the others.
 pub async fn send(
     shared: &Arc<Shared>,
-    to: Vec<IdentityKey>,
+    to: Vec<Recipient>,
     payload: Bytes,
-) -> Result<(), ErrorCode> {
+) -> Result<usize, ErrorCode> {
     let ts = now_millis();
     let size = payload.len();
     // the same id with each owner
-    let mut left: Vec<(IdentityKey, u64)> = to
+    let mut left: Vec<(Recipient, u64)> = to
         .into_iter()
-        .map(|who| (who, u64::from_be_bytes(random())))
+        .map(|to| (to, u64::from_be_bytes(random())))
         .collect();
     let everyone = left.len();
     // with the owner where it went best
     let mut best: HashMap<IdentityKey, Delivery> = HashMap::new();
     for pause in TRIES {
         let view = shared.cluster.view();
-        let mut by_node: HashMap<Node, Vec<(IdentityKey, u64)>> = HashMap::new();
+        let mut by_node: HashMap<Node, Vec<(Recipient, u64)>> = HashMap::new();
         for m in &left {
-            for node in view.owners(&m.0) {
+            for node in view.owners(&m.0.who) {
                 by_node.entry(node).or_default().push(*m);
             }
         }
@@ -88,17 +90,17 @@ pub async fn send(
         let mut unanswered = HashSet::new();
         for (to, reply) in join_all(asked).await {
             if let Some(Reply::Enqueued(ended)) = reply {
-                for ((who, _), d) in to.into_iter().zip(ended) {
-                    let b = best.entry(who).or_insert(d);
+                for ((to, _), d) in to.into_iter().zip(ended) {
+                    let b = best.entry(to.who).or_insert(d);
                     *b = d.max(*b);
                 }
             } else {
-                unanswered.extend(to.into_iter().map(|(who, _)| who));
+                unanswered.extend(to.into_iter().map(|(to, _)| to.who));
             }
         }
         // even if the other owner has it: another relay takes the place of
         // one that is gone, and nobody else would tell it
-        left.retain(|(who, _)| unanswered.contains(who));
+        left.retain(|(to, _)| unanswered.contains(&to.who));
         if left.is_empty() {
             break;
         }
@@ -106,14 +108,17 @@ pub async fn send(
     }
     let queued = best.len();
     let metrics = &crate::telemetry::METRICS;
-    let mut full = false;
+    let (mut full, mut waiting) = (0, 0);
     for d in best.into_values() {
         let delivery = match d {
             Delivery::Full => {
-                full = true;
+                full += 1;
                 continue;
             }
-            Delivery::Queued => "queued",
+            Delivery::Queued => {
+                waiting += 1;
+                "queued"
+            }
             Delivery::Online => "online",
         };
         metrics.message_bytes.add(size as u64, &[]);
@@ -125,20 +130,20 @@ pub async fn send(
         // the client sends it again; who has it already will notice
         return Err(ErrorCode::RateLimited);
     }
-    if full {
+    if full == everyone {
         return Err(ErrorCode::QueueFull);
     }
-    Ok(())
+    Ok(waiting)
 }
 
 /// Hand `payload` to those of `to`, who are distinct, who are connected. One
 /// owner of each is enough: both know where they are.
-pub fn signal(shared: &Arc<Shared>, to: Vec<IdentityKey>, payload: &Bytes) {
+pub fn signal(shared: &Arc<Shared>, to: Vec<Recipient>, payload: &Bytes) {
     let view = shared.cluster.view();
-    let mut by_node: HashMap<Node, Vec<IdentityKey>> = HashMap::new();
-    for who in to {
-        if let Some(node) = view.owners(&who).first() {
-            by_node.entry(*node).or_default().push(who);
+    let mut by_node: HashMap<Node, Vec<Recipient>> = HashMap::new();
+    for r in to {
+        if let Some(node) = view.owners(&r.who).first() {
+            by_node.entry(*node).or_default().push(r);
         }
     }
     for (node, to) in by_node {
@@ -699,13 +704,17 @@ mod tests {
             let request = Request::Enqueue {
                 ts: 0,
                 payload: vec![1].into(),
-                to: vec![(who, 5)],
+                to: vec![(who.into(), 5)],
             };
             both(here, &who, request).await;
         }
         for r in &relays {
             let queue = r.shared.store.with(&who, move |s| s.pending(&who));
-            assert_eq!(queue.await, Ok(vec![message(5)]));
+            let stranger = Queued {
+                stranger: true,
+                ..message(5)
+            };
+            assert_eq!(queue.await, Ok(vec![stranger]));
         }
     }
 

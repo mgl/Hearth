@@ -30,12 +30,12 @@ mod secret;
 use crate::Shared;
 use crate::config;
 use crate::rooms::Elsewhere;
-use crate::store::{Queued, StoredBundle, StoredRecord};
+use crate::store::{Published, Queued, StoredBundle, StoredRecord};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use hearth_crypto::prims::sha256;
 use hearth_proto::{
-    BlobId, ErrorCode, IdentityKey, OneTimePrekey, PrekeyBundle, RecordSlot, RoomId,
+    BlobId, ErrorCode, IdentityKey, OneTimePrekey, PrekeyBundle, Recipient, RecordSlot, RoomId,
 };
 use link::Link;
 use parking_lot::{Mutex, RwLock};
@@ -272,8 +272,7 @@ pub enum Delivery {
 pub struct Mailbox {
     pub pending: Vec<Queued>,
     pub one_time: u32,
-    /// When its bundle was published, and the X25519 key of its signed prekey.
-    pub bundle: Option<(u64, [u8; 32])>,
+    pub bundle: Option<Published>,
 }
 
 /// What a relay has in a mailbox, for another to say what it lacks.
@@ -298,7 +297,7 @@ pub enum Request {
     Enqueue {
         ts: u64,
         payload: Bytes,
-        to: Vec<(IdentityKey, u64)>,
+        to: Vec<(Recipient, u64)>,
     },
     /// Connection `conn` of the relay that asks is where `identity` is.
     Attach {
@@ -435,10 +434,7 @@ pub enum Event {
     },
     /// To an owner: something for those of `to` who are connected, not kept
     /// for the others.
-    Signal {
-        to: Vec<IdentityKey>,
-        payload: Bytes,
-    },
+    Signal { to: Vec<Recipient>, payload: Bytes },
     /// From an owner: the same, for the client at connection `conn`.
     Signaled {
         identity: IdentityKey,
@@ -522,6 +518,7 @@ pub(crate) mod tests {
             id,
             ts: 0,
             payload: vec![1].into(),
+            stranger: false,
         }
     }
 
