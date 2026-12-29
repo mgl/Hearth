@@ -148,6 +148,10 @@ pub struct State {
     pub voice: VoiceSettings,
     pub push_to_talk: PushToTalk,
     pub updates: bool,
+    /// Whether the graphics card may encode and decode videos.
+    pub graphics_card: bool,
+    /// Whether a screen we show is heard too.
+    pub screen_sound: bool,
     pub appearance: Appearance,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
@@ -250,6 +254,8 @@ impl State {
             voice: VoiceSettings::default(),
             push_to_talk: PushToTalk::default(),
             updates: true,
+            graphics_card: true,
+            screen_sound: true,
             appearance: Appearance::default(),
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),

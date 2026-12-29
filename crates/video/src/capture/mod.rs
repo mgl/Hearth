@@ -61,6 +61,19 @@ pub fn screens() -> Result<Vec<Screen>, String> {
     platform::screens()
 }
 
+/// Who gets a sound as it plays: one channel, 48,000 samples per second.
+pub type Listener = Box<dyn FnMut(&[f32]) + Send>;
+
+/// A sound being captured, until it is dropped.
+pub struct Sound(#[allow(dead_code)] platform::Sound);
+
+/// What the computer plays besides this program, whose own sound is the voices
+/// of the call; for a window, what its program plays, where the system can
+/// tell. `of` is a [`Screen::id`].
+pub fn sound(of: Option<&str>, to: Listener) -> Result<Sound, String> {
+    platform::sound(of, to).map(Sound)
+}
+
 /// Open a camera, the first one if `id` is not there. What stops it later is
 /// told by the slot ([`Taken::Ended`]).
 pub fn camera(id: Option<&str>, format: Format, to: Arc<Slot>) -> Result<Capture, String> {

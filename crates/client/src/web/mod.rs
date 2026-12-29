@@ -19,7 +19,7 @@ mod log;
 pub mod remote;
 mod video_host;
 mod video_worker;
-mod webcodecs;
+pub(crate) mod webcodecs;
 mod worker;
 
 pub use remote::start_remote;

@@ -18,3 +18,9 @@ pub fn camera(_: Option<&str>, _: Format, _: Arc<Slot>) -> Result<Capture, Strin
 pub fn screen(_: Option<&str>, _: Format, _: Arc<Slot>) -> Result<Option<Capture>, String> {
     Err(WHY.into())
 }
+
+pub struct Sound;
+
+pub fn sound(_: Option<&str>, _: super::Listener) -> Result<Sound, String> {
+    Err("not here".into())
+}

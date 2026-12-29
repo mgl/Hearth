@@ -1,8 +1,11 @@
 //! WebCodecs, bound by hand: web-sys only has it under
 //! `web_sys_unstable_apis`, which the GPUI web platform cannot use.
 
+use hearth_video::codecs::Means;
+use hearth_video::{Codec, Codecs};
 use js_sys::{Function, Object, Promise, Uint8Array};
 use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
 use web_sys::OffscreenCanvas;
 
 #[wasm_bindgen]
@@ -41,6 +44,8 @@ extern "C" {
     pub fn state(this: &VideoEncoder) -> String;
     #[wasm_bindgen(method, catch)]
     pub fn close(this: &VideoEncoder) -> Result<(), JsValue>;
+    #[wasm_bindgen(static_method_of = VideoEncoder, catch, js_name = isConfigSupported)]
+    fn supports(config: &Object) -> Result<Promise, JsValue>;
 
     pub type VideoDecoder;
     #[wasm_bindgen(constructor, catch)]
@@ -53,6 +58,8 @@ extern "C" {
     pub fn state(this: &VideoDecoder) -> String;
     #[wasm_bindgen(method, catch)]
     pub fn close(this: &VideoDecoder) -> Result<(), JsValue>;
+    #[wasm_bindgen(static_method_of = VideoDecoder, catch, js_name = isConfigSupported)]
+    fn supports(config: &Object) -> Result<Promise, JsValue>;
 
     pub type EncodedVideoChunk;
     #[wasm_bindgen(constructor, catch)]
@@ -80,6 +87,91 @@ extern "C" {
         width: u32,
         height: u32,
     ) -> Result<(), JsValue>;
+}
+
+/// Of 8 bits, up to 4096 × 2304.
+fn codec_name(c: Codec) -> &'static str {
+    match c {
+        Codec::Av1 => "av01.0.12M.08",
+        Codec::Hevc => "hev1.1.6.L153.B0",
+        Codec::H264 => "avc1.640033",
+    }
+}
+
+/// How to decode it. H.264 and HEVC have start codes, for lack of a
+/// description.
+pub fn decoder_config(c: Codec) -> Object {
+    super::obj(&[
+        ("codec", codec_name(c).into()),
+        ("optimizeForLatency", true.into()),
+    ])
+}
+
+/// How to encode it, on the card if there is a choice. `hint`: what the
+/// pictures are.
+pub fn encoder_config(
+    (c, card): (Codec, bool),
+    size: (u32, u32),
+    (fps, bps): (u32, u32),
+    hint: &str,
+) -> Object {
+    let place = if card {
+        "prefer-hardware"
+    } else {
+        "no-preference"
+    };
+    let mut fields = vec![
+        ("codec", codec_name(c).into()),
+        ("width", size.0.into()),
+        ("height", size.1.into()),
+        ("bitrate", bps.into()),
+        ("framerate", fps.into()),
+        ("latencyMode", "realtime".into()),
+        ("contentHint", hint.into()),
+        ("hardwareAcceleration", place.into()),
+    ];
+    let start_codes = super::obj(&[("format", "annexb".into())]);
+    match c {
+        Codec::Av1 => {}
+        Codec::Hevc => fields.push(("hevc", start_codes.into())),
+        Codec::H264 => fields.push(("avc", start_codes.into())),
+    }
+    super::obj(&fields)
+}
+
+/// The answer to `isConfigSupported`; a browser that lacks it has none.
+async fn supported(answer: Result<Promise, JsValue>) -> bool {
+    let Ok(answer) = answer else { return false };
+    let answer = JsFuture::from(answer).await;
+    answer.is_ok_and(|a| super::get(&a, "supported").is_truthy())
+}
+
+/// The codecs that the browser decodes.
+pub async fn reads() -> Codecs {
+    let mut all = Vec::new();
+    for c in Codec::ALL {
+        if supported(VideoDecoder::supports(&decoder_config(c))).await {
+            all.push(c);
+        }
+    }
+    all.into_iter().collect()
+}
+
+/// The codecs that the browser encodes, with the card and at all.
+pub async fn means() -> Means {
+    let [mut card, mut any] = [Vec::new(), Vec::new()];
+    for c in Codec::ALL {
+        for (on_card, all) in [(true, &mut card), (false, &mut any)] {
+            let config = encoder_config((c, on_card), (1280, 720), (30, 1_500_000), "motion");
+            if supported(VideoEncoder::supports(&config)).await {
+                all.push(c);
+            }
+        }
+    }
+    Means {
+        card: card.into_iter().collect(),
+        processor: any.into_iter().collect(),
+    }
 }
 
 /// A picture, given back to the browser on drop: it has few of them, and a

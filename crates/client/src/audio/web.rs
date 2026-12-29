@@ -274,6 +274,7 @@ impl Inner {
             a.push(&Uint8Array::from(&f.sender[..]));
             a.push(&BigInt::from(f.counter));
             a.push(&Uint8Array::from(&f.payload[..]));
+            a.push(&f.sound.into());
         }
         let _ = worker.post_message(&msg("frames", &[("frames", a.into())]));
     }

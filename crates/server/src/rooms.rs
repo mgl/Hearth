@@ -209,7 +209,11 @@ impl Room {
     /// for (their queue was full).
     pub fn forward(&self, from_conn: u64, data: Bytes) -> (u64, u64) {
         let now = now_ms();
-        let video = MediaKind::of(&data) == Some(MediaKind::Video);
+        // the sound of a screen is part of its video, and of its rate
+        let video = matches!(
+            MediaKind::of(&data),
+            Some(MediaKind::Video | MediaKind::Sound)
+        );
         // one timestamped copy, shared by every member
         let data = Bytes::from(hearth_proto::media::stamp(now as u32, &data));
         let (mut sent, mut paced) = (0, 0);
@@ -655,9 +659,15 @@ mod tests {
         assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO], "C alone counts");
         let video = Bytes::from_static(&[MediaKind::Video as u8; 40]);
         let control = Bytes::from_static(&[MediaKind::Control as u8; 40]);
+        let sound = Bytes::from_static(&[MediaKind::Sound as u8; 40]);
         assert_eq!(r.forward(1, video), (1, 0));
+        assert_eq!(r.forward(1, sound), (1, 0));
+        assert_eq!(
+            r.members.read()[0].pace.talked_ms.load(Ordering::Relaxed),
+            0
+        );
         assert_eq!(r.forward(1, control.clone()), (2, 0));
-        for (p, kinds) in [(&pb, vec![3]), (&pc, vec![2, 3])] {
+        for (p, kinds) in [(&pb, vec![3]), (&pc, vec![2, 4, 3])] {
             for kind in kinds {
                 let d = p.recv_datagram().await.unwrap();
                 assert_eq!(hearth_proto::media::unstamp(&d).unwrap().1[0], kind);

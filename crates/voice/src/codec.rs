@@ -74,9 +74,18 @@ unsafe impl Send for Encoder {}
 impl Encoder {
     /// Mono VoIP encoder.
     pub fn new_voip(rate: i32) -> Result<Self> {
+        Self::new(rate, ffi::OPUS_APPLICATION_VOIP)
+    }
+
+    /// Mono encoder for any sound, music above all.
+    pub fn new_audio(rate: i32) -> Result<Self> {
+        Self::new(rate, ffi::OPUS_APPLICATION_AUDIO)
+    }
+
+    fn new(rate: i32, application: c_int) -> Result<Self> {
         let mut err = 0;
         // SAFETY: valid out-pointer; result checked for null.
-        let p = unsafe { ffi::opus_encoder_create(rate, 1, ffi::OPUS_APPLICATION_VOIP, &mut err) };
+        let p = unsafe { ffi::opus_encoder_create(rate, 1, application, &mut err) };
         check(err)?;
         NonNull::new(p).map(Self).ok_or(Error(ffi::OPUS_ALLOC_FAIL))
     }
