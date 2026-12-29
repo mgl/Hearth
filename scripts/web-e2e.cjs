@@ -27,7 +27,12 @@ const { chromium } = require('playwright');
       '--autoplay-policy=no-user-gesture-required',
     ],
   });
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 760 } });
+  // A browser lets the page in front write to the clipboard. A headless one asks
+  // for a key pressed in the last 5 s, too short for CI's software GPU.
+  const ctx = await browser.newContext({
+    viewport: { width: 1200, height: 760 },
+    permissions: ['clipboard-write'],
+  });
   await ctx.addInitScript(() => Object.defineProperty(window, 'devicePixelRatio', { get: () => 2 }));
   const shot = async (page, path) => {
     const cdp = await ctx.newCDPSession(page);
