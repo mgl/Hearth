@@ -10,7 +10,6 @@
 //! message it would move the session on, and be saved, each time.
 
 use super::*;
-use hearth_proto::MAX_SIGNAL;
 
 /// How long someone is shown after their last word. A clock further than
 /// that from ours says nothing we take.
@@ -330,9 +329,6 @@ impl Engine {
 
     /// A signal from the relay, which does not say whose it is.
     pub(super) fn signaled(&mut self, payload: &[u8]) {
-        if payload.len() > MAX_SIGNAL {
-            return;
-        }
         let mut keys = self.st.status_keys.iter();
         let Some((device, seal)) = keys.find(|(_, seal)| seal.matches(payload)) else {
             return;
@@ -783,6 +779,11 @@ mod tests {
             b.e.st.status_keys.contains_key(&from)
         };
         b.friend();
+        let blocked = random();
+        b.e.command(Command::Block(blocked));
+        assert!(!gives(&mut b, blocked));
+        let us = b.e.me();
+        assert!(!gives(&mut b, us));
         for _ in 0..KEYS_OF_STRANGERS {
             assert!(gives(&mut b, random()));
         }
