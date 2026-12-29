@@ -187,9 +187,29 @@ What the relay can still see:
 | Recipients, sizes (padded) and times of messages | **Yes** |
 | Who is in a call | No: anonymous connections, under names made for that call |
 | That a call takes place, how many are in it, when each one talks or shows a video, and how much it sends | **Yes** |
+| Who is online, and the status they write | No, but it can [guess](#who-is-online) |
 | Who uploads a blob | No: anonymous connection, paid with [tokens](#upload-tokens) |
 | Size of a blob | **Yes** |
 | IP addresses | **Yes**, like any server: the signed-in and the anonymous connection of a client share one |
+
+## Who is online
+
+Nobody is told that you are online unless you choose to. The status you write is
+a message like the others.
+
+- Each of your devices gives each device it tells a random key, in a message.
+  No contact can then pass for another, or for you.
+- Every four minutes, it sends each of them a **signal** sealed with that key:
+  online, not to be disturbed, or gone. All have the same length. The relay
+  hands it over at once or drops it, and stores nothing.
+- A signal carries its time, and counts only if it is later than the last one
+  and within ten minutes of the clock of who receives it: the relay cannot
+  replay old ones. It can hold them back, and so show someone as offline.
+
+What it costs: the relay sees an anonymous connection write to the same
+devices every few minutes, that is, to the people you share with. It
+learns who they are together, and may guess whose connection it is by its
+address. Leave the option off if this matters to you.
 
 ## Upload tokens
 

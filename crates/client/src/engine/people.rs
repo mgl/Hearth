@@ -1,5 +1,6 @@
 //! People: our contacts, those we block, and what we tell them of us.
 
+use super::status::clean_status;
 use super::*;
 
 impl Engine {
@@ -11,6 +12,7 @@ impl Engine {
             name: short(&id),
             announced: None,
             picture: None,
+            status: None,
             accepted,
             unread: 0,
             muted: false,
@@ -41,6 +43,7 @@ impl Engine {
         let name = contact.map_or_else(|| short(&id), |c| c.name.clone());
         self.st.blocked.insert(id, name);
         self.remove_contact(id);
+        self.forget_presence(&id);
         // in a group's voice channel, their next keys are dropped
         self.media.receiver.lock().remove_sender(&id);
         if let Some(c) = self.call.as_mut() {
@@ -87,13 +90,19 @@ impl Engine {
 
     pub(super) fn send_profile_if_needed(&mut self, peer: IdentityKey) {
         let (name, picture) = (self.st.display_name.clone(), self.st.picture.clone());
+        let status = self.st.status.clone();
         if !name.is_empty()
             && let Some(c) = self.st.contacts.get_mut(&peer)
             && c.accepted
             && !c.profile_sent
         {
             c.profile_sent = true;
-            self.send_direct(peer, DirectContent::Profile { name, picture }, None);
+            let profile = DirectContent::Profile {
+                name,
+                picture,
+                status,
+            };
+            self.send_direct(peer, profile, None);
         }
     }
 
@@ -154,6 +163,7 @@ impl Engine {
         from: IdentityKey,
         name: &str,
         picture: Option<Arc<Vec<u8>>>,
+        status: Option<Status>,
     ) {
         self.ensure_contact(from, false);
         let name = clean_name(name);
@@ -163,6 +173,7 @@ impl Engine {
             }
             c.announced = (!name.is_empty()).then_some(name);
             c.picture = picture.filter(|p| is_picture(p));
+            c.status = clean_status(status, now_millis());
         }
         self.send_profile_if_needed(from);
         self.emit_contact(&from);

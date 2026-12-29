@@ -81,7 +81,15 @@ impl HearthApp {
             Some(f) => avatar(&self.conv_title(&ConvId::Group(*g)), size)
                 .src(f.image.clone())
                 .into_any_element(),
-            None => icon(I::Users, size * 0.8, p.muted_fg).into_any_element(),
+            // as wide as a picture, for the names to line up
+            None => h_flex()
+                .flex_none()
+                .size(px(size))
+                .justify_center()
+                .rounded_full()
+                .bg(p.muted)
+                .child(icon(I::Users, (size * 0.5).round(), p.muted_fg))
+                .into_any_element(),
         }
     }
 

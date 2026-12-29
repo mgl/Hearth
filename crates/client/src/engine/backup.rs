@@ -52,6 +52,7 @@ impl Engine {
     /// Tell `from` again what they may have lost.
     pub(super) fn peer_restored(&mut self, from: IdentityKey) {
         let me = self.me();
+        self.give_presence_again(&from);
         let shared = |g: &&Group| g.accepted && g.state.members.contains(&from);
         let groups: Vec<_> = self.st.groups.values().filter(shared).cloned().collect();
         for g in groups {

@@ -48,6 +48,9 @@ impl Engine {
             Some(_) if let DirectContent::SenderKey(d) = &content => {
                 self.sender_key(device, d);
             }
+            Some(from) if let DirectContent::Presence { key, beat } = &content => {
+                self.presence_key(from, device, key, *beat);
+            }
             Some(from) if from == self.me() => {
                 if let DirectContent::Own(own) = content {
                     self.own(device, ts, own);
@@ -150,13 +153,26 @@ impl Engine {
             DirectContent::Change { id, change } => {
                 self.changed(ConvId::Direct(from), from, id, &change);
             }
-            DirectContent::Profile { name, picture } => self.peer_profile(from, &name, picture),
+            DirectContent::Profile {
+                name,
+                picture,
+                status,
+            } => self.peer_profile(from, &name, picture, status),
+            DirectContent::Status(status) => self.peer_status(from, status),
             DirectContent::Member {
                 group,
                 name,
                 picture,
+                status,
                 hello,
-            } => self.member(from, group, Person { name, picture }, hello),
+            } => {
+                let person = Person {
+                    name,
+                    picture,
+                    status,
+                };
+                self.member(from, group, person, hello)
+            }
             DirectContent::Devices => {} // the claim was enough
             DirectContent::Own(_) => {}  // it is not one of ours
             DirectContent::Restored => self.peer_restored(from),
@@ -166,7 +182,7 @@ impl Engine {
             DirectContent::Join { group, link } => self.asked_to_join(from, group, link),
             DirectContent::JoinRefused { group } => self.join_refused(from, group),
             // that of a device: see [`Engine::said`]
-            DirectContent::SenderKey(_) => {}
+            DirectContent::SenderKey(_) | DirectContent::Presence { .. } => {}
             DirectContent::CallInvite { call } => self.peer_calls(from, ts, call),
             DirectContent::CallCancel { call } => {
                 if self.ringing.get(&call).is_some_and(|(f, _)| *f == from) {

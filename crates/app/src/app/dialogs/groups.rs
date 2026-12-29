@@ -2,6 +2,7 @@
 //! administers it and its link. And what is chosen for any conversation.
 
 use super::*;
+use crate::app::status::two_lines;
 use gpui_component::checkbox::Checkbox;
 
 /// How long messages may be asked to live.
@@ -193,6 +194,12 @@ impl HearthApp {
             1 => "1 member".to_string(),
             count => format!("{count} members"),
         };
+        // we are in the list too
+        let there = |m: &&IdentityKey| self.presence_of(m) != Presence::Offline;
+        let members = match group.members.iter().filter(there).count() {
+            0 => members,
+            count => format!("{members} · {count} online"),
+        };
         dialog
             .title(
                 h_flex()
@@ -276,24 +283,22 @@ impl HearthApp {
 
     /// The members, and what we may do with each.
     fn member_list(&self, group: &GroupView, p: Pal) -> Stateful<Div> {
+        // those online first
+        let mut members = group.members.clone();
+        members.sort_by_key(|m| std::cmp::Reverse(self.presence_of(m)));
         v_flex()
             .id("members")
             .gap_0p5()
-            .children(group.members.iter().enumerate().map(|(i, &m)| {
+            .children(members.into_iter().enumerate().map(|(i, m)| {
+                let status = self.status_of(&m).map(str::to_string);
+                let name = div().child(self.name_of(&m));
                 let admin = group.admins.contains(&m);
                 h_flex()
                     .gap_3()
-                    .py_1()
-                    .child(self.face(&m, 32.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .child(self.name_of(&m)),
-                    )
-                    .when(admin, |d| d.child(small("Admin", p)))
+                    .h(px(44.))
+                    .child(self.present_face(&m, 32., p.popover, p))
+                    .child(messages::with_emojis(two_lines(name, status, p)))
+                    .when(admin, |d| d.child(small("Admin", p).pr_2()))
                     .when(m != self.me, |d| d.child(self.block_button(i, m)))
                     .when(overrules(&group.admins, &self.me, &m), |d| {
                         let promote = Button::new(("promote", i)).icon(I::Crown);

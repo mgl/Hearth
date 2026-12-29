@@ -131,6 +131,26 @@ pub async fn send(
     Ok(())
 }
 
+/// Hand `payload` to those of `to`, who are distinct, who are connected. One
+/// owner of each is enough: both know where they are.
+pub fn signal(shared: &Arc<Shared>, to: Vec<IdentityKey>, payload: &Bytes) {
+    let view = shared.cluster.view();
+    let mut by_node: HashMap<Node, Vec<IdentityKey>> = HashMap::new();
+    for who in to {
+        if let Some(node) = view.owners(&who).first() {
+            by_node.entry(*node).or_default().push(who);
+        }
+    }
+    for (node, to) in by_node {
+        if node == shared.cluster.here() {
+            owner::signal(shared, &to, payload);
+        } else if let Some(l) = shared.cluster.link(node.0) {
+            let payload = payload.clone();
+            l.offer(Event::Signal { to, payload });
+        }
+    }
+}
+
 /// Tell the owners that `session` is where its identity is now; what they
 /// hold for it.
 pub async fn sign_in(shared: &Arc<Shared>, session: &Session) -> Mailbox {

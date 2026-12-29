@@ -63,6 +63,7 @@ impl Engine {
                 tcp,
             } => {
                 self.connected = true;
+                self.share_presence_again();
                 self.over_tcp = tcp;
                 // those for the last connection
                 let held = self.saving.iter_mut().chain([&mut self.held]);
@@ -176,6 +177,7 @@ impl Engine {
                 self.dirty = true;
                 self.deliver(ts, payload.into());
             }
+            ServerMsg::Signal { payload } => self.signaled(&payload),
             ServerMsg::Sent { req } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     let o = self.st.outbox.remove(pos).unwrap();

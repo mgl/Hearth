@@ -97,6 +97,9 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let conv = ConvId::Direct(id);
+        let status = self.status_of(&id).map(str::to_string);
+        let status = status
+            .map(|s| messages::with_emojis(small(s, p).font_weight(FontWeight::NORMAL).truncate()));
         let announced = self.contacts.get(&id);
         let announced = announced.and_then(|c| c.announced_name.as_ref());
         let safety = safety_number(&self.me, &id);
@@ -117,13 +120,20 @@ impl HearthApp {
         let remove = part(remove.danger(), Command::RemoveContact(id));
         dialog
             .title(
-                h_flex().gap_3().child(self.face(&id, 32.)).child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.name_of(&id)),
-                ),
+                h_flex()
+                    .gap_3()
+                    .child(self.present_face(&id, 32., p.popover, p))
+                    .child(
+                        v_flex()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.name_of(&id)),
+                            )
+                            .children(status),
+                    ),
             )
             .body(
                 v_flex()

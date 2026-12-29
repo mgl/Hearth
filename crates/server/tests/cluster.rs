@@ -219,6 +219,29 @@ async fn clients_of_different_relays_reach_each_other() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_signal_reaches_clients_of_every_relay_once() {
+    let c = Cluster::new(3).await;
+    let mut people = Vec::new();
+    for i in 0..9 {
+        people.push(Peer::new(c.addr(i % 3)).await);
+    }
+    let gone = Identity::generate().public;
+    let to: Vec<_> = people.iter().map(|p| p.id.public).chain([gone]).collect();
+    let mut anon = Peer::anonymous(c.addr(0)).await;
+    let payload = b"online".to_vec();
+    anon.send(&ClientMsg::Signal { to, payload }).await;
+    for p in &mut people {
+        let payload = b"online"[..].into();
+        assert_eq!(p.next().await, ServerMsg::Signal { payload });
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for p in &mut people {
+        assert_eq!(p.sync().await, []);
+    }
+    assert_eq!(c.queued(), 0, "nothing is kept");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_identity_is_at_one_relay_at_a_time() {
     let c = Cluster::new(3).await;
     for _ in 0..4 {

@@ -433,6 +433,18 @@ pub enum Event {
         conn: u64,
         remaining: u32,
     },
+    /// To an owner: something for those of `to` who are connected, not kept
+    /// for the others.
+    Signal {
+        to: Vec<IdentityKey>,
+        payload: Bytes,
+    },
+    /// From an owner: the same, for the client at connection `conn`.
+    Signaled {
+        identity: IdentityKey,
+        conn: u64,
+        payload: Bytes,
+    },
 }
 
 #[cfg(test)]

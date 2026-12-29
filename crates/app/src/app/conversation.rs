@@ -82,14 +82,6 @@ impl HearthApp {
         }
     }
 
-    /// What the header says of a conversation under its name.
-    fn secrecy(&self, conv: &ConvId, start: String) -> String {
-        match self.lifetime_of(conv) {
-            Some(s) => format!("{start} · messages disappear after {}", fmt_lifetime(s)),
-            None => start,
-        }
-    }
-
     pub(super) fn open_messages(&self) -> Vec<MessageView> {
         let all = self.current.and_then(|c| self.history.get(&c));
         let here = |m: &&MessageView| m.channel.is_none() || m.channel == self.channel;
@@ -330,48 +322,78 @@ impl HearthApp {
     /// The bar above the messages: who or where, and what can be done there.
     fn render_header(&self, conv: ConvId, p: Pal, cx: &mut Context<Self>) -> Div {
         let request = self.is_request(conv);
+        let lifetime = self.lifetime_of(&conv);
+        let lifetime = lifetime.map(|s| format!("messages disappear after {}", fmt_lifetime(s)));
+        // under the name: who is there, then what they say
         let (face, title, about) = match conv {
-            ConvId::Direct(peer) => (
-                self.face(&peer, 34.).into_any_element(),
-                self.name_of(&peer),
-                match request {
-                    true => "Contact request".to_string(),
-                    false => self.secrecy(&conv, "End-to-end encrypted".into()),
-                },
-            ),
-            ConvId::Group(_) => (
-                icon(I::Hash, 20., p.muted_fg).into_any_element(),
-                self.channel.clone().unwrap_or_default(),
-                self.secrecy(
-                    &conv,
-                    format!("{} · end-to-end encrypted", self.conv_title(&conv)),
-                ),
-            ),
+            ConvId::Direct(peer) => {
+                let there = status::presence_name(self.presence_of(&peer));
+                let about = match request {
+                    true => vec![Some("Contact request".to_string())],
+                    false => vec![
+                        there.map(str::to_string),
+                        self.status_of(&peer).map(str::to_string),
+                        lifetime,
+                    ],
+                };
+                let face = self.present_face(&peer, 36., p.bg, p);
+                (face.into_any_element(), self.name_of(&peer), about)
+            }
+            ConvId::Group(g) => {
+                let count = self.groups.get(&g).map_or(0, |g| self.online_in(g).len());
+                let about = vec![
+                    Some(self.conv_title(&conv)),
+                    (count > 0).then(|| format!("{count} online")),
+                    lifetime,
+                ];
+                let face = icon(I::Hash, 20., p.muted_fg).into_any_element();
+                (face, self.channel.clone().unwrap_or_default(), about)
+            }
         };
+        let about: Vec<_> = about.into_iter().flatten().collect();
+        let about = match about.is_empty() {
+            true => "End-to-end encrypted".to_string(),
+            false => about.join(" · "),
+        };
+        let faces = match conv {
+            ConvId::Group(g) if !self.narrow => self.groups.get(&g),
+            _ => None,
+        };
+        let faces = faces.map(|g| self.online_faces(g, p, cx));
         h_flex()
             .min_w_0()
             .gap_3()
             .when(self.narrow, |d| d.child(self.list_button(cx)))
-            .child(face)
+            // the title starts where the text of the messages does
+            .child(h_flex().flex_none().w(px(40.)).justify_center().child(face))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(title),
-                    )
-                    .child(
                         h_flex()
-                            .gap_1()
-                            .text_xs()
-                            .text_color(p.muted_fg)
-                            .child(icon(I::Lock, 11., p.muted_fg))
-                            .child(div().min_w_0().truncate().child(about)),
-                    ),
+                            .gap_1p5()
+                            .line_height(px(20.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .id("encrypted")
+                                    .flex_none()
+                                    .child(icon(I::Lock, 12., p.muted_fg))
+                                    .tooltip(|window, cx| {
+                                        Tooltip::new("End-to-end encrypted").build(window, cx)
+                                    }),
+                            ),
+                    )
+                    .child(small(about, p).truncate().line_height(px(16.))),
             )
+            .children(faces)
             .children(self.call_button(conv, request))
             .child(self.info_button(conv, cx))
             .when(!request, |d| {

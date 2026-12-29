@@ -615,6 +615,7 @@ async fn who_is_new_in_a_group_learns_who_is_in_its_voice_channel() {
             group: g,
             name: "New".into(),
             picture: None,
+            status: None,
             hello: true,
         };
         b.e.direct(*OTHER, 0, hello);
