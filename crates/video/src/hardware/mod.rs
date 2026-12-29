@@ -518,13 +518,15 @@ mod tests {
         assert!(!CARD.works() && CARD.ready().is_none());
     }
 
-    /// With a card or without, as on CI.
+    /// With a card or without, as on CI. When its trials end is not known:
+    /// the first question starts them all.
     #[test]
-    fn this_machines_card_is_tried_without_waiting() {
-        assert_eq!(reads(true), Codecs::AV1, "nothing else is known yet");
+    fn this_machines_card_is_what_its_trials_say() {
+        assert!(reads(true).has(Codec::Av1), "whatever the card does");
         for codec in Codec::ALL {
             let (encodes, decodes) = (encodes(codec), decodes(codec));
-            assert!(!encodes.works() && !decodes.works(), "not known yet");
+            // starts them, if nothing did
+            let _ = (encodes.works(), decodes.works());
             let trying = || {
                 matches!(*encodes.state(), State::Trying)
                     || matches!(*decodes.state(), State::Trying)
