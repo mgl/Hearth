@@ -10,8 +10,10 @@ use hearth_crypto::prims::random;
 use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::*;
 use hearth_server::{Config, ServerHandle};
+use std::collections::BTreeSet;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 use tokio::runtime::Runtime;
 
@@ -23,10 +25,15 @@ struct Cluster {
 }
 
 /// A port free for both protocols, and that stays so: drawn below those the
-/// system gives to the connections of the other tests.
+/// system gives to the connections of the other tests, and never twice, since
+/// a relay may take its port long after this looked at it.
 fn free_port() -> u16 {
+    static GIVEN: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
     loop {
         let port = 10_000 + u16::from_be_bytes(random()) % 20_000;
+        if !GIVEN.lock().unwrap().insert(port) {
+            continue;
+        }
         let addr = ("127.0.0.1", port);
         if TcpListener::bind(addr).is_ok() && UdpSocket::bind(addr).is_ok() {
             return port;

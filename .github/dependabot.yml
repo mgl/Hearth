@@ -18,6 +18,12 @@ updates:
     groups:
       cargo:
         update-types: [minor, patch]
+    # 0.14 brings rind, a cryptography library published in October 2026 that
+    # has not been reviewed enough for a messenger. 0.13 works with the quinn
+    # we use; look at this again when rind is optional or has been audited.
+    ignore:
+      - dependency-name: web-transport-quinn
+        versions: [">=0.14"]
 
   # the Android app
   - package-ecosystem: gradle
