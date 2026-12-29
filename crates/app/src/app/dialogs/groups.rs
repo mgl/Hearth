@@ -264,7 +264,7 @@ impl HearthApp {
                         d.child(
                             Button::new(("remove-channel", i))
                                 .icon(I::Trash)
-                                .ghost()
+                                .quiet(p)
                                 .tooltip(t!("Remove this channel"))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     let modal = Modal::RemoveChannel(g, name.clone());
@@ -293,12 +293,12 @@ impl HearthApp {
                     .child(self.present_face(&m, 32., p.popover, p))
                     .child(messages::with_emojis(two_lines(name, status, p)))
                     .when(admin, |d| d.child(small(t!("Admin"), p).pr_2()))
-                    .when(m != self.me, |d| d.child(self.block_button(i, m)))
+                    .when(m != self.me, |d| d.child(self.block_button(i, m, p)))
                     .when(overrules(&group.admins, &self.me, &m), |d| {
                         let promote = Button::new(("promote", i)).icon(I::Crown);
                         let promote = match admin {
                             true => promote.primary().tooltip(t!("No longer admin")),
-                            false => promote.ghost().tooltip(t!("Make admin")),
+                            false => promote.quiet(p).tooltip(t!("Make admin")),
                         };
                         d.child(promote.on_click(self.sends(Command::SetGroupAdmin {
                             group: group.id,
@@ -308,7 +308,7 @@ impl HearthApp {
                         .child(
                             Button::new(("kick", i))
                                 .icon(I::UserMinus)
-                                .ghost()
+                                .quiet(p)
                                 .tooltip(t!("Remove from group"))
                                 .on_click(self.sends(Command::RemoveGroupMember {
                                     group: group.id,
@@ -319,14 +319,14 @@ impl HearthApp {
             }))
     }
 
-    fn block_button(&self, i: usize, id: IdentityKey) -> Button {
+    fn block_button(&self, i: usize, id: IdentityKey, p: Pal) -> Button {
         let b = Button::new(("block", i)).icon(I::Ban);
         if self.blocked.contains_key(&id) {
             let unblock = self.sends(Command::Unblock(id));
             b.danger().tooltip(t!("Unblock")).on_click(unblock)
         } else {
             let block = self.sends(Command::Block(id));
-            b.ghost().tooltip(t!("Block")).on_click(block)
+            b.quiet(p).tooltip(t!("Block")).on_click(block)
         }
     }
 

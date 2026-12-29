@@ -228,6 +228,11 @@ impl HearthApp {
         }
     }
 
+    /// Whether a message is being edited, rather than a new one written.
+    pub(super) fn editing(&self) -> bool {
+        matches!(self.composing, Some(Composing::Edit(_)))
+    }
+
     fn find(&self, id: MsgId) -> Option<&MessageView> {
         self.visible.iter().rev().find(|m| m.id == id)
     }
@@ -379,17 +384,24 @@ impl HearthApp {
                 .max_w(px(COLUMN_W))
                 .mx_auto()
                 .mb_1()
-                .px_8()
-                .gap_2()
+                // the icon and the text above those of the composer
+                .px(px(if self.narrow { 22. } else { 30. }))
+                .gap_1p5()
                 .text_xs()
                 .text_color(p.muted_fg)
-                .child(icon(what, 13., p.muted_fg))
+                .child(
+                    h_flex()
+                        .w(px(36.))
+                        .flex_none()
+                        .justify_center()
+                        .child(icon(what, 14., p.muted_fg)),
+                )
                 .child(div().flex_none().text_color(p.fg).child(title))
                 .child(div().flex_1().min_w_0().truncate().child(excerpt(m, &[])))
                 .child(
                     Button::new("stop-composing")
                         .icon(I::X)
-                        .ghost()
+                        .quiet(p)
                         .xsmall()
                         .tooltip(t!("Cancel (Esc)"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -488,10 +500,11 @@ impl HearthApp {
                 d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg)))
             });
         let row = h_flex()
-            .w_full()
             .items_start()
             .gap_3()
-            .px(px(if self.narrow { 12. } else { 20. }))
+            // what is lit under the pointer stays off the edges
+            .mx(px(if self.narrow { 4. } else { 8. }))
+            .px(px(if self.narrow { 8. } else { 12. }))
             .rounded(p.radius)
             .relative()
             .id(format!("message-{}", hex(&id)))
@@ -521,7 +534,9 @@ impl HearthApp {
                         .gap_0p5()
                         .child(
                             h_flex()
+                                .items_baseline()
                                 .gap_2()
+                                .line_height(px(22.))
                                 .child(
                                     div()
                                         .font_weight(FontWeight::SEMIBOLD)
@@ -580,7 +595,7 @@ impl HearthApp {
                     .child(
                         Button::new(format!("forget-{}", hex(&id)))
                             .icon(I::Trash)
-                            .ghost()
+                            .quiet(p)
                             .xsmall()
                             .tooltip(t!("Delete for me"))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
@@ -647,7 +662,7 @@ impl HearthApp {
     pub(super) fn emoji_button(&self, cx: &mut Context<Self>) -> Button {
         Button::new("emoji")
             .icon(I::FaceSlightlySmilingPlus)
-            .ghost()
+            .quiet(Pal::of(cx))
             .tooltip(t!("Emoji"))
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 this.open_picker(PickFor::Composer, ev.position(), window, cx)
@@ -730,14 +745,19 @@ impl HearthApp {
                 Button::new(format!("reaction-{}-{i}", hex(&m.id)))
                     .child(
                         h_flex()
-                            .gap_1()
+                            .gap_1p5()
                             .child(self::emoji(emoji))
                             .child(who.len().to_string()),
                     )
-                    .xsmall()
                     .outline()
+                    .h(px(26.))
+                    .px_2()
+                    .text_size(px(13.))
+                    .rounded(px(13.))
                     .selected(ours)
-                    .when(ours, |b| b.border_color(p.primary))
+                    .when(ours, |b| {
+                        b.border_color(p.primary).bg(p.primary.opacity(0.15))
+                    })
                     .tooltip(names.join(", "))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.react(&m, &what)))
             }))
@@ -751,8 +771,9 @@ impl HearthApp {
         let button = |name: &str, what: I, tip: Cow<'static, str>| {
             Button::new(format!("{name}-{}", hex(&id)))
                 .icon(what)
-                .ghost()
+                .quiet(p)
                 .small()
+                .size(px(28.))
                 .tooltip(tip)
         };
         let compose = |b: Button, what| {
@@ -823,7 +844,8 @@ impl HearthApp {
         h_flex()
             .absolute()
             .top(px(top))
-            .right(px(16.))
+            .right(px(8.))
+            .p_0p5()
             .rounded(p.radius)
             .border_1()
             .border_color(p.border)

@@ -547,7 +547,7 @@ fn file_card(
         .child(
             Button::new(SharedString::from(format!("save-{}", hex(&m.id))))
                 .icon(if moving { I::X } else { I::Download })
-                .ghost()
+                .quiet(p)
                 .tooltip(if moving { t!("Cancel") } else { t!("Save") })
                 .disabled(m.status == MessageStatus::Failed)
                 .on_click(

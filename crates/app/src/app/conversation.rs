@@ -382,7 +382,7 @@ impl HearthApp {
         h_flex()
             .min_w_0()
             .gap_3()
-            .when(self.narrow, |d| d.child(self.list_button(cx)))
+            .when(self.narrow, |d| d.child(self.list_button(p, cx)))
             // the title starts where the text of the messages does
             .child(h_flex().flex_none().w(px(40.)).justify_center().child(face))
             .child(
@@ -414,27 +414,32 @@ impl HearthApp {
                     .child(small(about, p).truncate().line_height(px(16.))),
             )
             .children(faces)
-            .children(self.call_button(conv, request))
-            .child(self.info_button(conv, cx))
-            .when(!request, |d| {
-                d.child(
-                    Button::new("conversation-menu")
-                        .icon(I::EllipsisVertical)
-                        .ghost()
-                        .tooltip(t!("More"))
-                        .dropdown_menu_with_anchor(
-                            Anchor::TopRight,
-                            self.conversation_menu(conv, cx),
-                        ),
-                )
-            })
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .children(self.call_button(conv, request, p))
+                    .child(self.info_button(conv, p, cx))
+                    .when(!request, |d| {
+                        d.child(
+                            Button::new("conversation-menu")
+                                .icon(I::EllipsisVertical)
+                                .quiet(p)
+                                .tooltip(t!("More"))
+                                .dropdown_menu_with_anchor(
+                                    Anchor::TopRight,
+                                    self.conversation_menu(conv, cx),
+                                ),
+                        )
+                    }),
+            )
     }
 
     /// Back to the conversations, in a narrow window.
-    pub(super) fn list_button(&self, cx: &mut Context<Self>) -> Button {
+    pub(super) fn list_button(&self, p: Pal, cx: &mut Context<Self>) -> Button {
         Button::new("conversations")
             .icon(I::ArrowLeft)
-            .ghost()
+            .quiet(p)
             .tooltip(t!("Conversations"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.listing = true;
@@ -444,13 +449,13 @@ impl HearthApp {
     }
 
     /// Call them, or join the voice channel of the group.
-    fn call_button(&self, conv: ConvId, request: bool) -> Option<Button> {
+    fn call_button(&self, conv: ConvId, request: bool, p: Pal) -> Option<Button> {
         let busy = self.call.is_some();
         match conv {
             ConvId::Direct(peer) => Some(
                 Button::new("call")
                     .icon(I::Phone)
-                    .ghost()
+                    .quiet(p)
                     .tooltip(t!("Voice call"))
                     .disabled(request || busy)
                     .on_click(self.sends(Command::StartCall(peer))),
@@ -460,7 +465,7 @@ impl HearthApp {
                 (!in_voice && !request).then(|| {
                     let join = Button::new("join-voice").icon(I::Headphones);
                     let join = match self.narrow {
-                        true => join.ghost().tooltip(t!("Join voice")),
+                        true => join.quiet(p).tooltip(t!("Join voice")),
                         false => join.label(t!("Join voice")).outline(),
                     };
                     join.disabled(busy)
@@ -470,14 +475,14 @@ impl HearthApp {
         }
     }
 
-    fn info_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
+    fn info_button(&self, conv: ConvId, p: Pal, cx: &mut Context<Self>) -> Button {
         let (id, icon, tip) = match conv {
             ConvId::Direct(_) => ("info", I::Info, t!("Details and verification")),
             ConvId::Group(_) => ("group-info", I::Users, t!("Members and settings")),
         };
         Button::new(id)
             .icon(icon)
-            .ghost()
+            .quiet(p)
             .tooltip_with_action(tip, &ConversationInfo, Some("HearthApp"))
             .on_click(
                 cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -499,48 +504,54 @@ impl HearthApp {
     fn render_composer(&self, conv: ConvId, p: Pal, cx: &mut Context<Self>) -> Div {
         let row = h_flex()
             .items_center()
-            .gap_2()
-            .pl_3()
-            .pr_2()
-            .py_1()
-            .min_h(px(52.))
+            .gap_1()
+            .px(px(9.))
+            .min_h(px(48.))
             .rounded(px(12.))
             .border_1()
             .border_color(p.border)
             .bg(p.card);
         let row = if self.is_request(conv) {
-            row.child(self.render_request(conv, p))
+            row.child(self.render_request(conv, p).pl_2())
         } else if let Some(r) = self.recording.filter(|r| r.conv == conv) {
-            row.child(self.render_recorder(r.ms, p))
+            row.child(self.render_recorder(r.ms, p).pl_2())
         } else {
             let view = cx.entity();
-            row.child(
-                Button::new("attach")
-                    .icon(I::Paperclip)
-                    .ghost()
-                    .tooltip(self.attach_tip())
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| this.attach(window, cx)),
+            // nothing to send yet
+            let empty = self.composer.read(cx).value().trim().is_empty() && !self.editing();
+            let send = Button::new("send").icon(I::SendHorizontal);
+            let send = match empty {
+                true => send.quiet(p),
+                false => send.primary(),
+            };
+            // beside the last line of a long message
+            row.items_end()
+                .py(px(9.))
+                .child(
+                    Button::new("attach")
+                        .icon(I::Paperclip)
+                        .quiet(p)
+                        .tooltip(self.attach_tip())
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, window, cx| this.attach(window, cx)),
+                        ),
+                )
+                // what is written lines up with the messages
+                .child(div().flex_1().min_w_0().ml(px(-4.)).my(px(-2.)).child(
+                    Textarea::new(&self.composer).appearance(false).on_paste(
+                        move |item, window, cx| {
+                            view.update(cx, |this, cx| this.paste(item, window, cx))
+                        },
                     ),
-            )
-            .child(div().flex_1().min_w_0().py_0p5().child(
-                Textarea::new(&self.composer).appearance(false).on_paste(
-                    move |item, window, cx| {
-                        view.update(cx, |this, cx| this.paste(item, window, cx))
-                    },
-                ),
-            ))
-            .child(self.emoji_button(cx))
-            .child(self.record_button(conv))
-            .child(
-                Button::new("send")
-                    .icon(I::SendHorizontal)
-                    .primary()
-                    .tooltip(t!("Send (Enter) · new line: Shift+Enter"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.send_composer(window, cx)
-                    })),
-            )
+                ))
+                .child(self.emoji_button(cx))
+                .child(self.record_button(conv, p))
+                .child(
+                    send.tooltip(t!("Send (Enter) · new line: Shift+Enter"))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.send_composer(window, cx)
+                        })),
+                )
         };
         let pad = px(if self.narrow { 12. } else { 20. });
         div()

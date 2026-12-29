@@ -137,7 +137,7 @@ impl RenderOnce for Body {
         }
         // the scroll bar goes in the margin of the dialog, and the ring
         // around a focused field needs room
-        div().mx(px(-16.)).my(px(-3.)).child(
+        div().mx(px(-16.)).mt(px(3.)).mb(px(3.)).child(
             v_flex()
                 .max_h((height - px(AROUND_BODY)).max(px(120.)))
                 .overflow_y_scrollbar()
@@ -314,7 +314,8 @@ impl HearthApp {
     /// Draw the open dialog.
     fn show_modal(&mut self, dialog: Dialog, cx: &mut Context<Self>) -> Dialog {
         let p = Pal::of(cx);
-        let dialog = dialog.w(px(480.));
+        // its title on the line of the button that closes it
+        let dialog = dialog.w(px(480.)).pt(px(10.));
         // put back below: drawing it needs the rest of the view
         let Some(modal) = self.modal.take() else {
             return dialog;

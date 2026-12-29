@@ -114,7 +114,7 @@ impl HearthApp {
                 section(t!("Direct messages"), p).child(
                     Button::new("add-contact")
                         .icon(I::Plus)
-                        .ghost()
+                        .quiet(p)
                         .small()
                         .tooltip_with_action(t!("Add contact"), &AddContact, Some("HearthApp"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -169,7 +169,7 @@ impl HearthApp {
             section(t!("Groups"), p).child(
                 Button::new("add-group")
                     .icon(I::Plus)
-                    .ghost()
+                    .quiet(p)
                     .small()
                     .tooltip_with_action(t!("New group"), &NewGroup, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -345,12 +345,12 @@ impl HearthApp {
     }
 
     /// Try again now, while offline.
-    pub(super) fn reconnect_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+    pub(super) fn reconnect_button(&self, p: Pal, cx: &mut Context<Self>) -> Option<Button> {
         let offline = matches!(self.conn, ConnState::Offline { .. }) && !self.removed;
         offline.then(|| {
             Button::new("reconnect")
                 .icon(I::RefreshCw)
-                .ghost()
+                .quiet(p)
                 .tooltip(t!("Reconnect"))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()))
         })
@@ -375,7 +375,7 @@ impl HearthApp {
             .border_t_1()
             .border_color(p.side_border)
             .child(div().flex_1().min_w_0().child(me))
-            .children(self.reconnect_button(cx))
+            .children(self.reconnect_button(p, cx))
             .child(
                 Button::new("do-not-disturb")
                     .icon(if self.alerts.do_not_disturb {
@@ -383,7 +383,7 @@ impl HearthApp {
                     } else {
                         I::Bell
                     })
-                    .ghost()
+                    .quiet(p)
                     .tooltip(if self.alerts.do_not_disturb {
                         t!("Do not disturb is on: no notifications, calls do not ring")
                     } else {
@@ -397,7 +397,7 @@ impl HearthApp {
             .child(
                 Button::new("copy-id")
                     .icon(I::Copy)
-                    .ghost()
+                    .quiet(p)
                     .tooltip(t!("Copy my invite link"))
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -408,7 +408,7 @@ impl HearthApp {
             .child(
                 Button::new("settings")
                     .icon(I::Settings)
-                    .ghost()
+                    .quiet(p)
                     .tooltip_with_action(t!("Settings"), &OpenSettings, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_settings(window, cx)

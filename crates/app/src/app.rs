@@ -12,7 +12,6 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt,
-    avatar::Avatar,
     button::{Button, ButtonVariants},
     h_flex,
     input::{Escape, Input, InputEvent, InputState, MoveUp, Textarea, TextareaState},

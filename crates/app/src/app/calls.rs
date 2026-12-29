@@ -225,16 +225,21 @@ impl HearthApp {
             true => (I::Video, t!("Turn the camera off")),
             false => (I::VideoOff, t!("Turn the camera on")),
         };
-        let camera = button("camera", icon)
-            .selected(call.camera)
+        // lit while others see it
+        let shown = |b: Button, on: bool| {
+            b.with_variant(match on {
+                true => ButtonVariant::Primary,
+                false => ButtonVariant::Secondary,
+            })
+        };
+        let camera = shown(button("camera", icon), call.camera)
             .tooltip_with_action(tip, &ToggleCamera, context)
             .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.toggle_camera()));
         let (icon, tip) = match call.screen {
             true => (I::ScreenShareOff, t!("Stop sharing the screen")),
             false => (I::ScreenShare, t!("Share the screen")),
         };
-        let screen = button("share-screen", icon)
-            .selected(call.screen)
+        let screen = shown(button("share-screen", icon), call.screen)
             .tooltip(tip)
             .on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_screen(window, cx)),

@@ -243,7 +243,7 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         // made by scripts/semibold-font.py
         Cow::Borrowed(include_bytes!("../assets/fonts/InterSemiBold.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/NotoSans-Regular.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../assets/fonts/FiraMono-Medium.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../assets/fonts/FiraMono-Regular.ttf").as_slice()),
     ]
 }
 

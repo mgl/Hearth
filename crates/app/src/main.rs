@@ -89,7 +89,8 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,hearth=info".into()),
+                // at start, gpui-component looks for a font that cannot exist
+                .unwrap_or_else(|_| "warn,hearth=info,gpui::text_system=error".into()),
         )
         .init();
     let launch = Launch::new(std::env::args().nth(1)).unwrap_or_else(|e| {

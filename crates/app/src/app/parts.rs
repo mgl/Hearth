@@ -206,25 +206,80 @@ pub(super) fn icon(name: I, size: f32, color: Hsla) -> Icon {
     Icon::new(name).size(px(size)).text_color(color)
 }
 
-/// Initials come from words that start with a letter or digit
-/// ("Alice (web)" -> "AW", not "A(").
-pub(super) fn avatar(name: &str, size: f32) -> Avatar {
-    let clean: String = name
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let clean = if clean.is_empty() {
-        name.to_string()
-    } else {
-        clean
-    };
-    Avatar::new()
-        .name(SharedString::from(clean))
-        .with_size(px(size))
+/// The first letters of the first `max` words that start with a letter or a
+/// digit ("Alice (web)" -> "AW", not "A(").
+fn initials(name: &str, max: usize) -> String {
+    let words = name.split(|c: char| !c.is_alphanumeric());
+    let first = words.filter_map(|w| w.chars().next());
+    let first: String = first.take(max).flat_map(char::to_uppercase).collect();
+    match first.is_empty() {
+        true => name.chars().take(1).collect(),
+        false => first,
+    }
 }
 
-/// Avatar with a ring that lights up while the person is speaking.
+/// The two ends of the gradient behind white initials, always the same for a
+/// name. The hues are at one lightness, where yellow would be olive.
+fn face_colors(name: &str) -> [Hsla; 2] {
+    // FNV-1a, whose low bits are the least mixed
+    let mix = |n: u32, b: u8| (n ^ u32::from(b)).wrapping_mul(0x0100_0193);
+    let hues = [25., 48., 150., 190., 235., 265., 300., 345.];
+    let hue = hues[(name.bytes().fold(0x811c_9dc5, mix) >> 16) as usize % hues.len()];
+    [0.57, 0.47].map(|lightness| gpui_component::oklch(lightness, 0.13, hue))
+}
+
+/// Initials in a circle, for who has no picture.
+pub(super) fn avatar(name: &str, size: f32) -> Div {
+    let [from, to] = face_colors(name);
+    let back = gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(from, 0.),
+        gpui::linear_color_stop(to, 1.),
+    );
+    // two letters cannot be read in a small one
+    let (max, part) = if size < 30. { (1, 0.5) } else { (2, 0.4) };
+    circle(size)
+        .bg(back)
+        .text_color(gpui::white())
+        .text_size(px((size * part).round()))
+        .line_height(gpui::relative(1.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(initials(name, max))
+}
+
+/// A picture in a circle.
+pub(super) fn portrait(picture: Arc<gpui::Image>, size: f32) -> Div {
+    circle(size).child(
+        gpui::img(picture)
+            .size_full()
+            .rounded_full()
+            .object_fit(gpui::ObjectFit::Cover),
+    )
+}
+
+fn circle(size: f32) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded_full()
+        .overflow_hidden()
+}
+
+pub(super) trait Quiet {
+    /// Stay behind the text, until the pointer is there.
+    fn quiet(self, p: Pal) -> Self;
+}
+
+impl Quiet for Button {
+    fn quiet(self, p: Pal) -> Self {
+        self.ghost().text_color(p.muted_fg)
+    }
+}
+
+/// A face with a ring that lights up while the person is speaking.
 pub(super) fn voice_ring(avatar: impl IntoElement, speaking: bool, p: Pal) -> Div {
     div()
         .flex_none()
@@ -313,10 +368,10 @@ pub(super) fn field(label: impl Into<SharedString>, body: impl IntoElement, p: P
 
 pub(super) fn section_title(label: impl AsRef<str>, p: Pal) -> Div {
     div()
-        .text_xs()
+        .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.muted_fg)
-        .child(label.as_ref().to_uppercase())
+        .text_color(p.fg)
+        .child(label.as_ref().to_string())
 }
 
 pub(super) fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
@@ -340,8 +395,38 @@ pub(super) fn small(text: impl Into<SharedString>, p: Pal) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{day_name, end_of_day, same_day};
+    use super::{day_name, end_of_day, face_colors, initials, same_day};
     use jiff::civil::date;
+
+    #[test]
+    fn initials_are_letters() {
+        for (name, max, letters) in [
+            ("Alice (web)", 2, "AW"),
+            ("élodie", 2, "É"),
+            ("Anna Maria Bell", 2, "AM"),
+            ("Anna Bell", 1, "A"),
+            ("🔥", 2, "🔥"),
+        ] {
+            assert_eq!(initials(name, max), letters);
+        }
+    }
+
+    #[test]
+    fn initials_can_be_read() {
+        for name in ["Alice", "Bob", "Carol", "Dave", "Erin", "Zoé", "Ж", "山田"] {
+            let of = |c: gpui::Rgba| {
+                let part = |v: f32| match v <= 0.04045 {
+                    true => v / 12.92,
+                    false => ((v + 0.055) / 1.055).powf(2.4),
+                };
+                0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b)
+            };
+            // where the letters are: the middle of the gradient
+            let [from, to] = face_colors(name).map(|c| of(c.into()));
+            let contrast = 1.05 / ((from + to) / 2. + 0.05);
+            assert!(contrast > 4.5, "{name}: {contrast}");
+        }
+    }
 
     #[test]
     fn a_day_ends_at_midnight() {
