@@ -8,7 +8,7 @@ mod slot;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as platform;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod camera;
 #[cfg(target_os = "macos")]
 mod macos;

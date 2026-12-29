@@ -5,8 +5,9 @@
 
 use super::super::decode::from_nv12;
 use super::super::{DecodeWith, OpenDecoder, Sequence};
-use super::{Started, name, sample, subtype, two, why};
+use super::{name, sample, subtype};
 use crate::Codec;
+use crate::foundation::{Started, two, why};
 use crate::picture::I420;
 use ::windows::Win32::Foundation::HMODULE;
 use ::windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;

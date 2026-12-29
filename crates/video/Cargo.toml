@@ -16,7 +16,7 @@ codec = ["dep:libaom-sys", "dep:rav1d"]
 hardware = ["codec", "dep:tracing", "dep:windows", "dep:objc2-core-foundation", "dep:objc2-core-media", "dep:objc2-core-video", "dep:objc2-video-toolbox"]
 ## Cameras and screens: PipeWire and the desktop portal on Linux, Media
 ## Foundation and Windows Graphics Capture, AVFoundation and ScreenCaptureKit.
-capture = ["dep:zune-jpeg", "dep:tracing", "dep:ashpd", "dep:futures-lite", "dep:pipewire", "dep:nokhwa", "dep:windows-capture", "dep:xcap", "dep:windows", "dep:windows-core", "dep:block2", "dep:dispatch2", "dep:objc2", "dep:objc2-core-media", "dep:objc2-foundation", "dep:objc2-screen-capture-kit"]
+capture = ["dep:zune-jpeg", "dep:tracing", "dep:ashpd", "dep:futures-lite", "dep:pipewire", "dep:windows-capture", "dep:xcap", "dep:windows", "dep:windows-core", "dep:block2", "dep:dispatch2", "dep:objc2", "dep:objc2-av-foundation", "dep:objc2-core-foundation", "dep:objc2-core-media", "dep:objc2-core-video", "dep:objc2-foundation", "dep:objc2-screen-capture-kit"]
 
 [dependencies]
 hearth-proto.workspace = true
@@ -46,7 +46,6 @@ futures-lite = { version = "2", optional = true }
 pipewire = { version = "0.10.1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-nokhwa = { version = "0.10.11", default-features = false, features = ["input-msmf"], optional = true }
 windows-capture = { version = "2.0.1", optional = true }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
@@ -60,13 +59,16 @@ windows-core = { version = "0.62.2", optional = true }
 block2 = { version = "0.6.2", optional = true }
 dispatch2 = { version = "0.3.1", optional = true }
 objc2 = { version = "0.6.5", optional = true }
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-media", "objc2-core-video",
+    "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureSession", "AVCaptureVideoDataOutput", "AVMediaFormat",
+], optional = true }
 objc2-foundation = { version = "0.3.2", optional = true }
 objc2-screen-capture-kit = { version = "0.3.2", optional = true }
 objc2-core-foundation = { version = "0.3.2", optional = true }
 objc2-core-media = { version = "0.3.2", optional = true }
 objc2-core-video = { version = "0.3.2", optional = true }
 objc2-video-toolbox = { version = "0.3.2", optional = true }
-nokhwa = { version = "0.10.11", default-features = false, features = ["input-avfoundation"], optional = true }
 xcap = { version = "0.11.0", default-features = false, optional = true }
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "linux")))'.dev-dependencies]
@@ -74,6 +76,13 @@ cpal = "0.18"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 cpal = { version = "0.18", features = ["pipewire"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tracing-subscriber.workspace = true
+
+[[example]]
+name = "camera"
+required-features = ["capture"]
 
 [[example]]
 name = "card"
