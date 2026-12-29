@@ -1,6 +1,11 @@
 //! Linux desktops all run PipeWire: it has the cameras, and the desktop
 //! portal hands a screen over through it once the user chose one.
 
+mod programs;
+mod sound;
+
+pub use sound::{Sound, sound};
+
 use super::{Device, Format, Layout, Raw, Screen, Slot};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::desktop::{ResponseError, Session};

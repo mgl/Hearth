@@ -14,6 +14,7 @@ def MediaKind.byte : MediaKind → U8
   | .Voice => 1#u8
   | .Video => 2#u8
   | .Control => 3#u8
+  | .Sound => 4#u8
 
 /-- The header on the wire: kind, epoch, sender, counter. -/
 def layout (h : MediaHeader) : List U8 :=
@@ -60,10 +61,12 @@ theorem of_spec (pkt : Slice U8) :
         first | exact iff_of_true rfl rfl | exact iff_of_false (by simp) (by decide)
     · simp only [WP.spec_ok]; intro k; rw [UScalar.eq_equiv_bv_eq]; cases k <;>
         first | exact iff_of_true rfl rfl | exact iff_of_false (by simp) (by decide)
-    · next h1 h2 h3 =>
+    · simp only [WP.spec_ok]; intro k; rw [UScalar.eq_equiv_bv_eq]; cases k <;>
+        first | exact iff_of_true rfl rfl | exact iff_of_false (by simp) (by decide)
+    · next h1 h2 h3 h4 =>
       simp only [WP.spec_ok]
-      rintro (_ | _ | _) <;> simp only [reduceCtorEq, false_iff, MediaKind.byte]
-      exacts [h1, h2, h3]
+      rintro (_ | _ | _ | _) <;> simp only [reduceCtorEq, false_iff, MediaKind.byte]
+      exacts [h1, h2, h3, h4]
 
 theorem header_len_spec : HEADER_LEN ⦃ (n : Usize) => n.val = 21 ⦄ := by
   unfold HEADER_LEN

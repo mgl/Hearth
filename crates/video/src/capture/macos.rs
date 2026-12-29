@@ -1,8 +1,11 @@
 //! Screens with ScreenCaptureKit.
 
+mod sound;
+
 pub use super::camera::cameras;
 use super::{Format, Screen, Slot, camera as cam};
 use crate::picture::{Order, Pixels};
+pub use sound::{Sound, sound};
 use std::sync::Arc;
 use std::thread;
 use xcap::{FrameBufferPool, Monitor, VideoRecorder, VideoRecorderOptions};

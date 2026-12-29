@@ -1,8 +1,11 @@
 //! Screens and windows with Windows Graphics Capture.
 
+mod sound;
+
 pub use super::camera::cameras;
 use super::{Format, Screen, Slot, camera as cam};
 use crate::picture::{Order, Pixels};
+pub use sound::{Sound, sound};
 use std::sync::Arc;
 use std::time::Duration;
 use windows_capture::capture::{CaptureControl, Context, GraphicsCaptureApiHandler};

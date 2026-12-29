@@ -8,8 +8,6 @@ What comes next. The [changelog](CHANGELOG.md) lists what is there.
   messages while it is open.
 - **Relays for many users**: how relays share their state and storage, tested
   under heavy load.
-- **Hardware video**: encoding and decoding on the graphics card in the desktop
-  app, and the sound of a shared screen.
 - **Independent audit** of the cryptography.
 - **Verification of the code.** The protocols are
   [proved in ProVerif](formal/README.md), and the media and record parsers, the

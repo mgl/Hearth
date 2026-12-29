@@ -77,6 +77,31 @@ async fn see(h: &ClientHandle, of: Shown, color: [u8; 3], count: usize, width: u
     }
 }
 
+/// The sound of a screen: a tone, whole.
+#[cfg(feature = "audio")]
+async fn hear(h: &ClientHandle, of: &ClientHandle) {
+    let mut mixer = hearth_voice::pipeline::Mixer::<u8>::new(|_| 5).unwrap();
+    let mut out = [0f32; hearth_voice::FRAME];
+    let mut heard = 0;
+    h.take_sound_frames();
+    let mut tick = tokio::time::interval(Duration::from_millis(20));
+    for _ in 0..1000 {
+        tick.tick().await;
+        for (from, counter, packet) in h.take_sound_frames() {
+            assert_eq!(from, of.me);
+            mixer.push(0, counter, packet);
+        }
+        mixer.mix(&mut out, false);
+        // that of a sine of 0.25
+        let loud = hearth_voice::pipeline::rms(&out);
+        heard += (0.15..0.2).contains(&loud) as u32;
+        if heard == 50 {
+            return;
+        }
+    }
+    panic!("{heard} frames of the screen's sound");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_group_sees_a_camera_and_a_screen() {
     let _ = tracing_subscriber::fmt()
@@ -147,6 +172,8 @@ async fn a_group_sees_a_camera_and_a_screen() {
     .await;
     see(&a, (Some(c.me), Source::Screen), SCREEN, 10, 1280).await;
     see(&b, (Some(c.me), Source::Camera), CAMERA, 5, 0).await;
+    #[cfg(feature = "audio")]
+    hear(&b, &c).await;
 
     // and what stops, or leaves, is gone
     c.send(Command::ShowScreen(None));

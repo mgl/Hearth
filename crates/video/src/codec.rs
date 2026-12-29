@@ -16,7 +16,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{NonNull, null};
 
 /// Largest picture decoded: 4K, and then some for other proportions.
-const MAX_PIXELS: u32 = 4096 * 2304;
+pub(crate) const MAX_PIXELS: u32 = 4096 * 2304;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Config {

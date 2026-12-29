@@ -1,8 +1,9 @@
 //! Call media encryption: AES-256-GCM per (sender, epoch) key, 64-bit counter
 //! nonces, sliding-window replay protection. Each participant generates its own
 //! random media key per epoch and sends it E2E to the other participants. Its
-//! voice and its video each have a key derived from that one, and their own
-//! counter: a voice packet's tells its place in time.
+//! voice, its video and the sound of its screen each have a key derived from
+//! that one, and their own counter: for a voice or a sound, it tells the place
+//! of a packet in time.
 //!
 //! All the participants hold that key, so it proves a packet comes from one of
 //! them, not from which. In a call of more than two, a packet also carries a
@@ -26,6 +27,8 @@ use std::collections::HashMap;
 enum Use {
     Voice,
     Video,
+    /// Of a shared screen.
+    Sound,
 }
 
 impl Use {
@@ -33,14 +36,19 @@ impl Use {
         match self {
             Use::Voice => b"hearth-media-v1",
             Use::Video => b"hearth-video-v1",
+            Use::Sound => b"hearth-sound-v1",
         }
     }
     fn allows(self, kind: MediaKind) -> bool {
-        (self == Use::Voice) == (kind == MediaKind::Voice)
+        self == match kind {
+            MediaKind::Voice => Use::Voice,
+            MediaKind::Video | MediaKind::Control => Use::Video,
+            MediaKind::Sound => Use::Sound,
+        }
     }
     fn window(self) -> u64 {
         match self {
-            Use::Voice => 128,
+            Use::Voice | Use::Sound => 128,
             Use::Video => 1024,
         }
     }
@@ -146,6 +154,11 @@ impl MediaSender {
         Self::with(me, epoch, key, Use::Video)
     }
 
+    /// The sender of the sound of our screen.
+    pub fn sound(me: &IdentityKey, epoch: u32, key: &OwnKey) -> Self {
+        Self::with(me, epoch, key, Use::Sound)
+    }
+
     fn with(me: &IdentityKey, epoch: u32, key: &OwnKey, of: Use) -> Self {
         let (tag, aead) = derive(me, epoch, &key.secret, of);
         Self {
@@ -172,7 +185,11 @@ impl MediaSender {
     /// Seal a packet holding `frames` 20 ms frames: the counter (and nonce)
     /// advances by that much, so receivers place it on the audio timeline.
     pub fn seal_frames(&mut self, frame: &[u8], frames: u64, out: &mut Vec<u8>) {
-        self.seal_kind(MediaKind::Voice, frame, frames, out)
+        let kind = match self.of {
+            Use::Sound => MediaKind::Sound,
+            _ => MediaKind::Voice,
+        };
+        self.seal_kind(kind, frame, frames, out)
     }
 
     /// Seal a packet of another kind, with a [`Self::video`] sender.
@@ -263,16 +280,16 @@ impl MediaReceiver {
         if key.proof.as_ref().is_some_and(|p| !p.valid()) {
             return;
         }
-        let [voice, video] =
-            [Use::Voice, Use::Video].map(|of| (of, derive(&sender, epoch, &key.secret, of)));
+        let keys = [Use::Voice, Use::Video, Use::Sound]
+            .map(|of| (of, derive(&sender, epoch, &key.secret, of)));
         // keep the two most recent epochs for a smooth key transition
-        let same = [voice.1.0, video.1.0];
+        let same = keys.each_ref().map(|(_, (tag, _))| *tag);
         self.keys.retain(|(t, e), k| {
             k.identity != sender
                 || (*e == epoch && same.contains(t))
                 || (*e != epoch && e.wrapping_add(1) >= epoch)
         });
-        for (of, (tag, aead)) in [voice, video] {
+        for (of, (tag, aead)) in keys {
             self.keys.entry((tag, epoch)).or_insert_with(|| RecvKey {
                 of,
                 identity: sender,
@@ -369,6 +386,8 @@ mod tests {
                 video.seal_as(kind, b"I resign", &mut p);
                 assert!(others[1].open(&p).is_err());
             }
+            MediaSender::sound(&alice, 1, &forged).seal(b"I resign", &mut p);
+            assert!(others[1].open(&p).is_err());
         }
         // nor change what Alice sent and keep its proofs
         let mut tx = MediaSender::new(&alice, 1, &key);
@@ -485,7 +504,7 @@ mod tests {
         });
         assert!(rx.open(&packets[0]).is_err());
         assert_eq!(rx.open(&packets[1]).unwrap().sender, member);
-        assert_eq!(rx.keys.len(), 2, "for voice and for video");
+        assert_eq!(rx.keys.len(), 3, "for voice, video and sound");
     }
 
     #[test]

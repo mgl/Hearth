@@ -258,7 +258,11 @@ In the browser, the key works while Hearth's tab is in front.
 **Show your camera or your screen**: click the camera or the screen button of
 the call bar, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> for the
 camera. For a screen, choose the whole screen or one window. Click again to
-stop. The sound of what you share is not sent.
+stop. From the desktop app, the others also hear what your other programs
+play: everything on Linux and macOS, and on Windows the program whose window
+you share, or everything with a whole screen. Turn it off with **Share the
+sound of your screen** in the settings. Wear a headset, or your microphone
+picks it up too.
 
 Everyone's videos appear above the conversation, yours too. Click one to see
 it large, and click it again to go back. The button in the corner hides the
@@ -365,6 +369,14 @@ and plugged in again. Three switches process your voice:
   music.
 - **Automatic gain** keeps your voice at a steady level, near or far from the
   microphone.
+
+Two more switches, in the desktop app, are about video:
+
+- **Hardware acceleration for video** has the graphics card encode and decode
+  large videos when it can, which spares the processor. On by default and
+  recommended: turn it off only if videos look broken.
+- **Share the sound of your screen** lets the others hear what your other
+  programs play while you share a screen.
 
 In a narrow window, Hearth shows either the list of conversations or the open
 one; the arrow at the top left goes back to the list.

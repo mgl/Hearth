@@ -22,17 +22,17 @@ pub use pictures::{Picture, Pictures, Shown};
 use crate::media::MediaShared;
 use crate::rt::{self, Instant};
 use bytes::Bytes;
-use hearth_crypto::media::MediaSender;
+use hearth_crypto::media::{MediaSender, OwnKey};
 use hearth_proto::IdentityKey;
-use hearth_proto::media::{MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN};
+use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN};
 use hearth_proto::rate::{MAX_VIDEO, MAX_WIRE, MIN_VIDEO, TRANSPORT_OVERHEAD_BYTES};
-use hearth_video::Source;
 use hearth_video::packet::{Control, Piece, split};
 use hearth_video::receive::{Ask, Frame, Receiver};
+use hearth_video::{Codec, Codecs, Source};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// How often packets leave, and lost ones are looked for.
@@ -47,6 +47,12 @@ const RESEND_EVERY: Duration = Duration::from_millis(40);
 /// Nor is a key frame made more often, whoever asks.
 const KEY_EVERY: Duration = Duration::from_millis(700);
 const SAY_EVERY: Duration = Duration::from_secs(1);
+/// The codecs we read are said this often to those who show something, and no
+/// more than so often when they send another.
+const READ_EVERY: Duration = Duration::from_secs(5);
+const READ_AGAIN: Duration = Duration::from_millis(200);
+/// What a member reads no longer counts once not said for this long.
+const READ_FOR: Duration = Duration::from_secs(16);
 /// A member who said nothing for this long shows nothing any more.
 const SILENT: Duration = Duration::from_secs(5);
 /// A video without a new picture for this long, though there are some, is
@@ -55,6 +61,11 @@ const STALLED: Duration = Duration::from_secs(3);
 /// Most video for a camera, and for a camera beside a screen.
 const CAMERA_BPS: u32 = 1_500_000;
 const CAMERA_BESIDE_BPS: u32 = 400_000;
+/// For the sound of a screen: an eighth of its rate, within these.
+const MIN_SOUND_BPS: u32 = 24_000;
+const MAX_SOUND_BPS: u32 = 64_000;
+/// Its packets per second, of 40 ms each.
+const SOUND_PACKETS: u32 = 25;
 /// Of a video's budget, what is not headers.
 const PAYLOAD_PCT: u32 = 88;
 
@@ -96,15 +107,24 @@ pub(crate) trait Decode: rt::MaybeSend {
 /// Makes a [`Decode`] for each video that starts.
 pub(crate) trait DecoderFactory: rt::MaybeSend + rt::MaybeSync {
     fn open(&self, of: IdentityKey, source: Source) -> Box<dyn Decode>;
+    /// The codecs it decodes, which may change.
+    fn reads(&self) -> Codecs;
 }
 
 /// Tells the engine that who shows what changed.
 pub(crate) type OnChange = Box<dyn Fn() + Send + Sync>;
 
+/// Seal under one of our keys.
+struct Senders {
+    video: MediaSender,
+    #[cfg_attr(not(all(native_audio, native_video)), allow(dead_code))]
+    sound: MediaSender,
+}
+
 #[derive(Default)]
 struct Outgoing {
-    sender: Option<MediaSender>,
-    next_sender: Option<(Instant, MediaSender)>,
+    sender: Option<Senders>,
+    next_sender: Option<(Instant, Senders)>,
     queue: VecDeque<Queued>,
     queued: usize,
     /// Bytes that may leave now.
@@ -164,6 +184,8 @@ struct Theirs {
 struct Incoming {
     videos: HashMap<(IdentityKey, Source), Theirs>,
     heard: HashMap<IdentityKey, Instant>,
+    /// The codecs that each decodes, and when they said so.
+    reads: HashMap<IdentityKey, (Codecs, Instant)>,
     decoders: Option<Arc<dyn DecoderFactory>>,
 }
 
@@ -180,7 +202,18 @@ pub struct Video {
     cap: AtomicU32,
     /// Bytes of proofs in each packet we send.
     proof_bytes: AtomicU32,
+    /// Whether the sound of our screen is to be heard with it.
+    pub sound_wanted: AtomicBool,
+    /// Bits per second for that sound, headers aside; 0 when there is none to
+    /// send.
+    sound_bps: AtomicU32,
+    /// Whether the graphics card may encode and decode.
+    pub card: Arc<AtomicBool>,
     said: Mutex<Said>,
+    /// The codecs that all who get our videos decode ([`Codecs::bits`]).
+    read_by_all: AtomicU8,
+    /// Those we were last said to decode.
+    we_read: Mutex<(Codecs, Said)>,
     on_change: Mutex<Option<OnChange>>,
     pub packets_sent: AtomicU64,
     pub packets_resent: AtomicU64,
@@ -218,7 +251,11 @@ impl Video {
         let mut i = self.incoming.lock();
         i.videos.clear();
         i.heard.clear();
+        i.reads.clear();
         drop(i);
+        self.read_by_all
+            .store(Codecs::AV1.bits(), Ordering::Relaxed);
+        *self.we_read.lock() = Default::default();
         self.budget.store(0, Ordering::Relaxed);
         self.cap.store(MAX_VIDEO, Ordering::Relaxed);
         *self.said.lock() = Said::default();
@@ -226,10 +263,14 @@ impl Video {
 
     /// Our new key, in use after `delay` like the voice's
     /// ([`MediaShared::set_sender`]).
-    pub fn set_sender(&self, me: IdentityKey, s: MediaSender, delay: Option<Duration>) {
+    pub fn set_key(&self, me: IdentityKey, epoch: u32, key: &OwnKey, delay: Option<Duration>) {
+        let s = Senders {
+            video: MediaSender::video(&me, epoch, key),
+            sound: MediaSender::sound(&me, epoch, key),
+        };
         *self.me.lock() = me;
         self.proof_bytes
-            .store(s.proof_bytes() as u32, Ordering::Relaxed);
+            .store(s.video.proof_bytes() as u32, Ordering::Relaxed);
         self.share_budget();
         let mut out = self.out.lock();
         match delay {
@@ -299,6 +340,7 @@ impl Video {
             }
             (false, false) => (0, 0),
         };
+        let screen = self.share_with_sound(screen);
         // the proofs of a group call come on top of a full packet
         let packet = (MAX_MEDIA_PACKET - MAX_PROOFS * PROOF_LEN) as u64;
         let packet = packet + TRANSPORT_OVERHEAD_BYTES as u64;
@@ -309,6 +351,58 @@ impl Video {
             if before == 0 && bps > 0 {
                 self.ours(s).key_wanted.store(true, Ordering::Relaxed);
             }
+        }
+    }
+
+    /// Of the screen's rate, what its sound leaves.
+    fn share_with_sound(&self, screen: u32) -> u32 {
+        let wanted = screen > 0 && self.sound_wanted.load(Ordering::Relaxed);
+        let bps = match wanted {
+            true => (screen / 8).clamp(MIN_SOUND_BPS, MAX_SOUND_BPS),
+            false => 0,
+        };
+        self.sound_bps.store(bps, Ordering::Relaxed);
+        let headers = HEADER_LEN as u32 + 16 + TRANSPORT_OVERHEAD_BYTES;
+        let headers = headers + self.proof_bytes.load(Ordering::Relaxed);
+        match wanted {
+            true => screen.saturating_sub(bps + headers * 8 * SOUND_PACKETS),
+            false => screen,
+        }
+    }
+
+    pub fn set_sound(&self, on: bool) {
+        self.sound_wanted.store(on, Ordering::Relaxed);
+        self.share_budget();
+    }
+
+    /// The rate for the encoder of our screen's sound, `None` when it is not
+    /// to be sent.
+    #[cfg_attr(not(all(native_audio, native_video)), allow(dead_code))]
+    pub fn sound_rate(&self) -> Option<u32> {
+        match self.sound_bps.load(Ordering::Relaxed) {
+            0 => None,
+            bps => Some(bps),
+        }
+    }
+
+    /// Send a packet of our screen's sound, of so many frames of 20 ms, ahead
+    /// of the pictures, whose rate it is part of.
+    #[cfg_attr(not(all(native_audio, native_video)), allow(dead_code))]
+    pub fn send_sound(&self, media: &MediaShared, opus: &[u8], frames: u64) {
+        let mut sealed = Vec::new();
+        {
+            let mut out = self.out.lock();
+            out.change_key(Instant::now());
+            let Some(s) = out.sender.as_mut() else {
+                return;
+            };
+            s.sound.seal_frames(opus, frames, &mut sealed);
+            out.allowance -= (sealed.len() + TRANSPORT_OVERHEAD_BYTES as usize) as f32;
+        }
+        let wire = sealed.len() as u64 + TRANSPORT_OVERHEAD_BYTES as u64;
+        if media.send_sealed(sealed.into(), self.queue_room()) {
+            self.packets_sent.fetch_add(1, Ordering::Relaxed);
+            self.bytes_sent.fetch_add(wire, Ordering::Relaxed);
         }
     }
 
@@ -355,8 +449,29 @@ impl Video {
         self.ours(s).key_wanted.load(Ordering::Relaxed)
     }
 
-    /// Seal an encoded frame, and queue it.
-    pub fn send(&self, source: Source, key: bool, time_ms: u32, data: Bytes) {
+    /// The codecs that all who get our videos decode. Until someone said it,
+    /// AV1.
+    pub fn read_by_all(&self) -> Codecs {
+        Codecs::from_bits(self.read_by_all.load(Ordering::Relaxed))
+    }
+
+    /// Work it out again, once someone said something else or left.
+    fn agree(&self, i: &Incoming) {
+        // whoever decodes nothing is no reason to encode for nobody
+        let all = i.reads.values().map(|(c, _)| *c);
+        let all = all.filter(|c| !c.is_empty()).reduce(Codecs::and);
+        let all = all.unwrap_or(Codecs::AV1).bits();
+        if self.read_by_all.swap(all, Ordering::Relaxed) != all {
+            // even for a screen that is still
+            for s in Source::ALL {
+                self.ours(s).key_wanted.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Seal an encoded frame, and queue it; `what`: its codec, and whether it
+    /// is a key frame.
+    pub fn send(&self, source: Source, what: (Codec, bool), time_ms: u32, data: Bytes) {
         if !self.shows(source) {
             return;
         }
@@ -370,9 +485,9 @@ impl Video {
         let number = self.ours(source).next.load(Ordering::Relaxed);
         let (mut plain, mut sealed) = (Vec::new(), Vec::new());
         let mut pieces = Vec::new();
-        for p in split(source, key, number, time_ms, data) {
+        for p in split(source, what, number, time_ms, data) {
             p.write(&mut plain);
-            sender.seal_as(MediaKind::Video, &plain, &mut sealed);
+            sender.video.seal_as(MediaKind::Video, &plain, &mut sealed);
             let packet = Bytes::copy_from_slice(&sealed);
             out.queued += packet.len();
             out.queue.push_back(Queued {
@@ -452,13 +567,15 @@ impl Video {
         let mut i = self.incoming.lock();
         i.videos.retain(|(id, _), _| id != who);
         i.heard.remove(who);
+        i.reads.remove(who);
+        self.agree(&i);
     }
 
     /// A packet of someone in the call, opened.
     pub fn on_packet(&self, from: IdentityKey, kind: MediaKind, body: Vec<u8>) {
         let now = Instant::now();
         match kind {
-            MediaKind::Voice => {}
+            MediaKind::Voice | MediaKind::Sound => {}
             MediaKind::Video => {
                 let Some(p) = Piece::parse(body.into()) else {
                     return;
@@ -484,6 +601,11 @@ impl Video {
                 }) if of == *self.me.lock() => self.resend(source, frame, &pieces),
                 Some(Control::Refresh { of, source }) if of == *self.me.lock() => {
                     self.ours(source).key_wanted.store(true, Ordering::Relaxed);
+                }
+                Some(Control::Decodes(codecs)) => {
+                    let mut i = self.incoming.lock();
+                    i.reads.insert(from, (codecs, now));
+                    self.agree(&i);
                 }
                 _ => {}
             },
@@ -511,14 +633,22 @@ impl Video {
         }
         drop(i);
         if changed {
+            // they have to know what we read
+            self.we_read.lock().1.changed = true;
             self.changed();
         }
     }
 
     fn decode_ready(&self, i: &mut Incoming, at: (IdentityKey, Source)) {
         let decoders = i.decoders.clone();
+        let reads = decoders.as_ref().map(|d| d.reads()).unwrap_or_default();
         let v = i.video(at);
         while let Some(f) = v.frames.take() {
+            if !reads.has(f.codec) {
+                self.we_read.lock().1.changed = true;
+                v.frames.start_over();
+                return;
+            }
             if v.decoder.is_none() {
                 v.decoder = decoders.as_ref().map(|d| d.open(at.0, at.1));
             }
@@ -543,6 +673,7 @@ impl Video {
     fn tick(&self, media: &MediaShared, now: Instant, dt: Duration, rtt: Duration) {
         self.pace(media, dt, now);
         self.look_after_incoming(media, now, rtt);
+        self.say_what_we_read(media, now);
         let shown = self.showing();
         let mut said = self.said.lock();
         // once more after the last video stopped, then nothing
@@ -562,6 +693,32 @@ impl Video {
                     at: Some(now),
                 };
             }
+        }
+    }
+
+    /// To those who show something.
+    fn say_what_we_read(&self, media: &MediaShared, now: Instant) {
+        let reads = {
+            let mut i = self.incoming.lock();
+            let before = i.reads.len();
+            i.reads.retain(|_, (_, t)| within(READ_FOR, *t, now));
+            if i.reads.len() != before {
+                self.agree(&i);
+            }
+            if !i.videos.values().any(|v| v.showing) {
+                return;
+            }
+            i.decoders.as_ref().map(|d| d.reads()).unwrap_or_default()
+        };
+        let mut told = self.we_read.lock();
+        let every = match told.1.changed {
+            true => READ_AGAIN,
+            false => READ_EVERY,
+        };
+        let due = told.0 != reads || told.1.at.is_none_or(|t| !within(every, t, now));
+        if due && self.say(media, &Control::Decodes(reads)) {
+            let at = Some(now);
+            *told = (reads, Said { changed: false, at });
         }
     }
 
@@ -653,13 +810,13 @@ impl Video {
             let Some(s) = out.sender.as_mut() else {
                 return false;
             };
-            s.seal_as(MediaKind::Control, &c.write(), &mut sealed);
+            s.video.seal_as(MediaKind::Control, &c.write(), &mut sealed);
         }
         media.send_sealed(sealed.into(), usize::MAX)
     }
 }
 
-/// What the others were told about our videos.
+/// What the others were told: our videos, or the codecs we read.
 #[derive(Default)]
 struct Said {
     /// Something else is true since.
@@ -696,7 +853,7 @@ pub(crate) async fn run(net: Arc<crate::net::Net>, media: Arc<MediaShared>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::net::{Net, Tap};
     use hearth_crypto::media::OwnKey;
@@ -723,9 +880,13 @@ mod tests {
         }
     }
 
-    struct Factory(Seen, Arc<AtomicBool>);
+    struct Factory(Seen, Arc<AtomicBool>, Arc<Mutex<Codecs>>);
 
     impl DecoderFactory for Factory {
+        fn reads(&self) -> Codecs {
+            *self.2.lock()
+        }
+
         fn open(&self, _: IdentityKey, source: Source) -> Box<dyn Decode> {
             Box::new(Notes {
                 seen: self.0.clone(),
@@ -735,12 +896,13 @@ mod tests {
         }
     }
 
-    struct Member {
+    pub(crate) struct Member {
         id: IdentityKey,
-        media: Arc<MediaShared>,
-        tap: Tap,
+        pub media: Arc<MediaShared>,
+        pub tap: Tap,
         seen: Seen,
         refuse: Arc<AtomicBool>,
+        reads: Arc<Mutex<Codecs>>,
         changes: Arc<AtomicUsize>,
         now: Instant,
     }
@@ -751,10 +913,11 @@ mod tests {
             let tap = net.tap();
             let media = MediaShared::new(Arc::new(net));
             let (seen, refuse, changes) = (Seen::default(), Arc::default(), Arc::default());
+            let reads = Arc::new(Mutex::new(Codecs::AV1));
             media.video.reset();
             let told: Arc<AtomicUsize> = Arc::clone(&changes);
             media.video.wire(
-                Arc::new(Factory(seen.clone(), Arc::clone(&refuse))),
+                Arc::new(Factory(seen.clone(), Arc::clone(&refuse), reads.clone())),
                 Box::new(move || {
                     told.fetch_add(1, Ordering::Relaxed);
                 }),
@@ -766,6 +929,7 @@ mod tests {
                 tap,
                 seen,
                 refuse,
+                reads,
                 changes,
                 now: Instant::now(),
             }
@@ -776,7 +940,8 @@ mod tests {
         }
 
         fn frame(&self, s: Source, key: bool, len: usize) {
-            self.video().send(s, key, 0, vec![1; len].into());
+            self.video()
+                .send(s, (Codec::Av1, key), 0, vec![1; len].into());
         }
 
         /// One tick, `ms` later: the packets that left.
@@ -787,7 +952,7 @@ mod tests {
             std::mem::take(&mut *self.tap.0.lock())
         }
 
-        fn get(&self, packets: &[Bytes]) {
+        pub fn get(&self, packets: &[Bytes]) {
             for p in packets {
                 self.media.on_datagram(stamp(0, p).into());
             }
@@ -799,12 +964,11 @@ mod tests {
     }
 
     /// Two members of a call, with each other's key.
-    fn pair() -> (Member, Member) {
+    pub(crate) fn pair() -> (Member, Member) {
         let (a, b) = (Member::new(), Member::new());
         for (from, to) in [(&a, &b), (&b, &a)] {
             let key = OwnKey::new(1);
-            let sender = MediaSender::video(&from.id, 1, &key);
-            from.video().set_sender(from.id, sender, None);
+            from.video().set_key(from.id, 1, &key, None);
             to.media
                 .receiver
                 .lock()
@@ -826,6 +990,90 @@ mod tests {
     const CAMERA: Source = Source::Camera;
     const SCREEN: Source = Source::Screen;
 
+    fn set(all: &[Codec]) -> Codecs {
+        all.iter().copied().collect()
+    }
+
+    #[test]
+    fn members_agree_on_what_all_of_them_read() {
+        let (mut a, mut b) = pair();
+        let all = set(&Codec::ALL);
+        *b.reads.lock() = all;
+        assert!(b.tick(50).is_empty(), "nobody shows anything");
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + 800_000);
+        b.get(&a.tick(5));
+        assert_eq!(a.video().read_by_all(), Codecs::AV1, "not known yet");
+        a.video().camera.key_wanted.store(false, Ordering::Relaxed);
+        let said = b.tick(5);
+        assert_eq!(kinds(&said), [MediaKind::Control], "at once");
+        a.get(&said);
+        assert_eq!(a.video().read_by_all(), all);
+        let key = |a: &Member| (a.video().camera.key_wanted).swap(false, Ordering::Relaxed);
+        assert!(key(&a), "in the new codec");
+        // when it changes, and now and then
+        b.get(&a.tick(1000));
+        assert!(b.tick(1000).is_empty());
+        *b.reads.lock() = set(&[Codec::Av1, Codec::H264]);
+        a.get(&b.tick(5));
+        assert_eq!(a.video().read_by_all(), set(&[Codec::Av1, Codec::H264]));
+        assert!(key(&a));
+        let before = b.now - READ_EVERY + Duration::from_millis(10);
+        b.video().we_read.lock().1.at = Some(before);
+        assert!(b.tick(9).is_empty());
+        let again = b.tick(1);
+        assert_eq!(kinds(&again), [MediaKind::Control]);
+        a.get(&again);
+        assert!(!key(&a), "it is the same");
+        // a third one, who reads nothing, then something else
+        let third = |c| {
+            let body = Control::Decodes(c).write();
+            a.video().on_packet([3; 32], MediaKind::Control, body);
+            a.video().read_by_all()
+        };
+        assert_eq!(third(Codecs::default()), set(&[Codec::Av1, Codec::H264]));
+        assert_eq!(third(set(&[Codec::Hevc, Codec::H264])), set(&[Codec::H264]));
+        assert!(key(&a));
+        a.video().remove(&[3; 32]);
+        assert_eq!(a.video().read_by_all(), set(&[Codec::Av1, Codec::H264]));
+        assert!(key(&a));
+        // b has gone without a word
+        a.now = Instant::now();
+        a.tick(15_000);
+        assert_eq!(a.video().read_by_all(), set(&[Codec::Av1, Codec::H264]));
+        a.tick(1100);
+        assert_eq!(a.video().read_by_all(), Codecs::AV1);
+        a.video().reset();
+        assert_eq!(a.video().read_by_all(), Codecs::AV1);
+    }
+
+    #[test]
+    fn a_frame_nobody_here_reads_is_answered() {
+        let (mut a, mut b) = pair();
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + 800_000);
+        b.get(&a.tick(5));
+        a.get(&b.tick(5));
+        let send = |a: &mut Member, codec| {
+            a.video().send(CAMERA, (codec, true), 0, vec![1; 9].into());
+            videos(&a.tick(50))
+        };
+        b.get(&send(&mut a, Codec::Hevc));
+        assert!(b.seen().is_empty());
+        assert!(!has_decodes(&mut b, &a, 100), "it was said just now");
+        assert!(has_decodes(&mut b, &a, 100));
+        b.get(&send(&mut a, Codec::Av1));
+        assert_eq!(b.seen(), [(CAMERA, 1, 9)]);
+    }
+
+    /// Whether `b` tells `a` what it reads.
+    fn has_decodes(b: &mut Member, a: &Member, ms: u64) -> bool {
+        let said = b.tick(ms);
+        a.video().incoming.lock().reads.clear();
+        a.get(&said);
+        !a.video().incoming.lock().reads.is_empty()
+    }
+
     #[test]
     fn a_burst_is_bounded_and_nothing_leaves_without_a_rate() {
         let (mut a, _) = pair();
@@ -842,6 +1090,59 @@ mod tests {
         let sent = len(&sent);
         assert!((14_000..17_000).contains(&sent), "{sent}");
         assert_eq!(a.video().waiting(), all - sent);
+    }
+
+    #[test]
+    fn the_sound_of_a_screen_takes_its_part_of_the_rate() {
+        let (a, _) = pair();
+        let v = a.video();
+        v.set_budget(MAX_WIRE + 1_000_000);
+        v.set_sound(true);
+        v.show(CAMERA, true);
+        assert_eq!(v.sound_rate(), None, "a camera has none");
+        assert_eq!(v.encoder_rate(CAMERA), Some(880_000));
+        v.show(CAMERA, false);
+        v.show(SCREEN, true);
+        // 64 kb/s, and 25 times per second the headers
+        let headers = (HEADER_LEN as u32 + 16 + TRANSPORT_OVERHEAD_BYTES) * 200;
+        let left = |rate, sound| (rate - sound - headers) / 100 * PAYLOAD_PCT;
+        for (rate, sound) in [(1_000_000, 64_000), (400_000, 50_000), (120_000, 24_000)] {
+            v.set_budget(MAX_WIRE + rate);
+            assert_eq!(v.sound_rate(), Some(sound));
+            let video = v.encoder_rate(SCREEN).unwrap();
+            assert!(video.abs_diff(left(rate, sound)) < 100, "{video}");
+        }
+        v.set_sound(false);
+        assert_eq!(v.sound_rate(), None);
+        assert_eq!(v.encoder_rate(SCREEN), Some(105_600));
+        v.set_sound(true);
+        v.set_budget(0);
+        assert_eq!(v.sound_rate(), None, "no room");
+    }
+
+    #[test]
+    fn the_sound_of_a_screen_goes_to_the_mixer_and_counts_as_sent() {
+        let (mut a, b) = pair();
+        a.video().show(SCREEN, true);
+        a.video().set_budget(MAX_WIRE + 1_000_000);
+        a.tick(20);
+        let before = a.video().bytes_sent.load(Ordering::Relaxed);
+        let allowed = a.video().out.lock().allowance;
+        a.video().send_sound(&a.media, b"opus", 2);
+        a.video().send_sound(&a.media, b"more", 2);
+        let sent = std::mem::take(&mut *a.tap.0.lock());
+        assert_eq!(kinds(&sent), [MediaKind::Sound; 2]);
+        let wire: usize = sent.iter().map(|p| p.len()).sum();
+        let wire = wire as u64 + 2 * TRANSPORT_OVERHEAD_BYTES as u64;
+        assert_eq!(a.video().bytes_sent.load(Ordering::Relaxed) - before, wire);
+        assert_eq!(a.video().packets_sent.load(Ordering::Relaxed), 2);
+        assert_eq!(allowed - a.video().out.lock().allowance, wire as f32);
+        b.get(&sent);
+        let inbox = b.media.inbox.lock();
+        let got: Vec<_> = (inbox.iter())
+            .map(|f| (f.sound, f.counter, &f.payload[..]))
+            .collect();
+        assert_eq!(got, [(true, 0, &b"opus"[..]), (true, 2, b"more")]);
     }
 
     #[test]
@@ -933,8 +1234,7 @@ mod tests {
         v.show(CAMERA, true);
         v.set_budget(MAX_WIRE + 1_000_000);
         let rate = |others| {
-            let s = MediaSender::video(&a.id, 2, &OwnKey::new(others));
-            v.set_sender(a.id, s, None);
+            v.set_key(a.id, 2, &OwnKey::new(others), None);
             v.encoder_rate(CAMERA).unwrap()
         };
         assert_eq!(rate(1), 880_000);
@@ -985,6 +1285,7 @@ mod tests {
         b.tick(5);
         a.frame(CAMERA, true, 100);
         b.get(&a.tick(5));
+        b.tick(1); // what it reads
         a.frame(CAMERA, false, 2700);
         let lost = videos(&a.tick(5));
         assert_eq!(lost.len(), 3);
@@ -1019,6 +1320,7 @@ mod tests {
         a.video().set_budget(MAX_WIRE + MAX_VIDEO);
         a.frame(CAMERA, true, 100);
         b.get(&a.tick(5));
+        b.tick(1); // what it reads
         a.frame(CAMERA, false, 100);
         a.tick(5); // lost
         a.frame(CAMERA, false, 100);
@@ -1043,6 +1345,7 @@ mod tests {
         assert!(!wanted(&a));
         a.frame(CAMERA, true, 100);
         b.get(&a.tick(5));
+        b.tick(1); // what it reads
         // the decoder fails: from there on, only a key frame will do
         b.refuse.store(true, Ordering::Relaxed);
         a.frame(CAMERA, false, 100);
@@ -1143,21 +1446,21 @@ mod tests {
                 .map(|(_, k)| u32::from_be_bytes(k.pieces[0].0[1..5].try_into().unwrap()))
         };
         assert_eq!(epoch(&a), None, "no key, nothing sent");
-        let sender = |e| MediaSender::video(&a.id, e, &OwnKey::new(1));
+        let key = |e, delay| a.video().set_key(a.id, e, &OwnKey::new(1), delay);
         let later = Some(Duration::from_secs(60));
-        a.video().set_sender(a.id, sender(1), later);
+        key(1, later);
         assert_eq!(epoch(&a), Some(1));
-        a.video().set_sender(a.id, sender(2), later);
+        key(2, later);
         assert_eq!(epoch(&a), Some(1));
         (a.video().out.lock().next_sender.as_mut().unwrap()).0 = Instant::now();
         assert_eq!(epoch(&a), Some(2));
         // even without a video
-        a.video().set_sender(a.id, sender(1), later);
+        key(3, later);
         (a.video().out.lock().next_sender.as_mut().unwrap()).0 = Instant::now();
         a.video()
             .tick(&a.media, Instant::now(), TICK, Duration::ZERO);
         assert!(a.video().out.lock().next_sender.is_none());
-        a.video().set_sender(a.id, sender(3), None);
+        key(3, None);
         assert_eq!(epoch(&a), Some(3));
         const { assert!(HEADER_LEN > 5) };
         a.video().reset();
@@ -1178,6 +1481,10 @@ mod tests {
 
     #[cfg(native_video)]
     impl DecoderFactory for Keys {
+        fn reads(&self) -> Codecs {
+            Codecs::AV1
+        }
+
         fn open(&self, _: IdentityKey, _: Source) -> Box<dyn Decode> {
             Box::new(Keys(self.0.clone()))
         }

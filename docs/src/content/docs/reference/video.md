@@ -4,12 +4,12 @@ description: How cameras and screens are captured, encoded, sent and shown in ca
 ---
 
 In any call, each member can show a camera and a screen (or a window) at the
-same time. Video is AV1, end-to-end encrypted like voice, and always comes
+same time. Video is end-to-end encrypted like voice, and always comes
 after it: a call that has no room for video keeps its sound.
 
 ```
-camera, screen ─▶ latest picture ─▶ AV1 encode ─▶ pieces ─▶ seal ─▶ datagrams, paced
-datagrams ─▶ open ─▶ frames back in order ─▶ AV1 decode ─▶ latest picture ─▶ window
+camera, screen ─▶ latest picture ─▶ encode ─▶ pieces ─▶ seal ─▶ datagrams, paced
+datagrams ─▶ open ─▶ frames back in order ─▶ decode ─▶ latest picture ─▶ window
 ```
 
 Nothing queues on the way. Between two stages there is at most one picture,
@@ -18,22 +18,79 @@ behind.
 
 ## Codec
 
-AV1 is free of royalties, looks good at the rates calls have, and has tools
-made for screens (palettes, copies within a picture), which keep text sharp.
+Each video takes the most efficient codec that everyone in the call decodes:
 
-- **Desktop**: libaom encodes, with the settings WebRTC uses for calls.
-  [rav1d](https://github.com/memorysafety/rav1d), the Rust port of dav1d,
+| | Encoded | Decoded |
+|---|---|---|
+| AV1 | by the graphics card, or by the processor | by everyone, but some browsers on Apple devices |
+| HEVC | by the graphics card | by the graphics card |
+| H.264 | by the graphics card | by the graphics card, and by browsers |
+
+Members say which ones they decode when someone shows something, when that
+changes, and every 5 s. The sender picks:
+
+1. A video large enough for the card (1280 × 720 at 30 per second, 1920 × 1080
+   at 15) takes AV1 if the card encodes it, otherwise HEVC. For the same
+   picture, HEVC takes about a third more bits than AV1, and H.264 twice as many.
+2. Without either, and for smaller videos, AV1 on the processor. It keeps text
+   sharp, with its tools made for screens (palettes, copies within a picture).
+   If the processor cannot follow, H.264 on the card takes over.
+3. When someone does not decode AV1, HEVC, or else H.264.
+
+When someone comes or leaves, the video goes on in another codec if it has to,
+from a key frame. A member whose graphics card stops decoding a codec says so,
+and gets another one.
+
+- **AV1 on the processor**: libaom encodes, with the settings WebRTC uses for
+  calls. [rav1d](https://github.com/memorysafety/rav1d), the Rust port of dav1d,
   decodes: what comes from others is better read by Rust. The last release of
   rav1d, 1.1.0, stops the program on some malformed frames, so Hearth uses
   `turbo-dom-rav1d`, the same code with that fixed. If the decoder panics on
-  a frame, that video ends and nothing else does. Both run on the processor.
-  Hearth does not use the graphics card's encoder yet. In a debug build run
-  with `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder
-  otherwise captures a backtrace per borrow, about a second per picture.
-- **Browser**: WebCodecs, in a worker of its own. The browser decides whether
-  the hardware does the work.
+  a frame, that video ends and nothing else does. In a debug build run with
+  `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder otherwise
+  captures a backtrace per borrow, about a second per picture.
+- **HEVC and H.264**: the app has no encoder or decoder of its own for them. It
+  only uses those of the system, on the graphics card, and reads the size and
+  the colors in their headers itself, in Rust.
+- **Browser**: WebCodecs, in a worker of its own. The browser says what it
+  encodes and decodes, and whether the hardware does the work.
 
 Pictures of more than 4096 × 2304 pixels are refused.
+
+### On the graphics card
+
+| | Encodes | Decodes |
+|---|---|---|
+| Windows | AV1, HEVC, H.264: Media Foundation, with the driver of the card | AV1, HEVC, H.264: Media Foundation and Direct3D 11. AV1 and HEVC take the *Video Extension* of Windows for them |
+| macOS | HEVC, H.264: VideoToolbox | HEVC, H.264, and AV1 on an M3 and later: VideoToolbox |
+| Linux | AV1, HEVC, H.264: NVENC, or VA-API | AV1, HEVC, H.264: NVDEC. HEVC, H.264: VA-API |
+
+AV1 is decoded by the card from 960 × 540, by the processor below.
+
+Drivers differ, and some make frames that nobody can read, so none is
+trusted:
+
+- The first video starts on the processor. Meanwhile, a thread of its own has
+  the card work on a few pictures. What it encodes must look like the
+  original once decoded, with key frames where they were asked for: AV1 is
+  decoded by rav1d, the others by the card, once it has decoded a sample made
+  with another encoder. AV1 decoded by the card must be, to the bit, what rav1d
+  makes.
+- At the first error of the encoder, another one goes on with a key frame, and
+  the card encodes that codec no more until the app starts again.
+- When the card fails to decode a video in AV1, rav1d takes that video over from
+  the next key frame.
+
+**Hardware acceleration for video**, in the settings, is on by default, and
+recommended. Without it, the processor does both, in AV1. A driver that
+decodes reads what other members of the call send, in C and in the process of
+the app; turned off, only Rust does. See [Security](../security/).
+
+To see what a card does, and how long it takes:
+
+```bash
+cargo run --release -p hearth-video --features hardware --example card
+```
 
 ## Size and rate
 
@@ -65,14 +122,15 @@ sends at most 4 Mb/s of video.
   that could not take video is tried again after 5 s, then 10, up to 80.
 - Packets leave every 5 ms at the budget's rate, not a frame at a time, so
   that voice never waits behind a large frame.
-- The relay reads the kind of each packet, voice or video, and nothing else.
+- The relay reads the kind of each packet (voice, video, sound of a screen),
+  and nothing else. The sound of a screen counts as video.
   Video may fill half of a member's queue at most. A member whose downlink
   has no room for video gets none, and does not lower what the others get.
   Otherwise the relay caps senders at what the slowest viewer can take.
 
 ## Losses
 
-An AV1 frame needs those before it. A receiver asks for the pieces it misses
+A frame needs those before it. A receiver asks for the pieces it misses
 15 ms after it sees the gap, then every 60 ms at most, and the sender has them
 at hand for 1.5 s. After 900 ms, or when the sender no longer has them, it
 makes a key frame, at most one every 700 ms whatever the number of viewers.
@@ -83,8 +141,8 @@ when its sender stops it or has been silent for 5 s.
 
 ## Encryption
 
-Each member's media key gives one key for voice and one for video, with their
-own counters. The header, with the kind of the packet, is authenticated. In a
+Each member's media key gives one key for voice, one for video and one for the
+sound of a screen, with their own counters. The header, with the kind of the packet, is authenticated. In a
 group call, each packet also proves to each viewer who sent it. A
 video packet is accepted up to 1024 packets late, once. See
 [Security](../security/).
@@ -98,7 +156,32 @@ video packet is accepted up to 1024 packets late, once. See
 | macOS | AVFoundation | The system's screen capture. macOS asks for the *Screen Recording* permission. |
 | Browser | `getUserMedia` | `getDisplayMedia`: the browser asks what to show |
 
-The sound of the shared screen is not sent.
+### The sound of a screen
+
+The desktop app sends what the computer plays along with a shared screen,
+unless **Share the sound of your screen** is off in the settings. It leaves its
+own sound out, since the others would hear their own voices come back:
+
+| | How | What is heard |
+|---|---|---|
+| Linux | PipeWire: the output of each other program is linked to a stream of Hearth's | All the other programs, even when a window is shared: the portal does not say whose it is |
+| Windows | The loopback of WASAPI for a process, on Windows 11 and on Windows 10 since version 2004 | All the other programs; for a window, its program alone |
+| macOS | ScreenCaptureKit, without the sound of the app | All the other programs |
+
+It is one channel of Opus, tuned for music, in packets of 40 ms. It takes an
+eighth of the screen's rate, from 24 to 64 kb/s, and nothing while nothing
+plays. Its packets have a kind and a key of their own. Who receives it mixes it
+with the voices, at the volume set for that member; it does not make them look
+like they speak.
+
+The browser plays this sound, but does not send any.
+
+To see what is heard of the other programs, while this one plays a tone that
+must not be:
+
+```bash
+cargo run -p hearth-video --features capture --example sound
+```
 
 ## Measured
 
@@ -119,7 +202,13 @@ cargo test --release -p hearth-client --test weak_network beside_a_camera -- --n
 
 ## Known limits
 
-- Capture on Windows and macOS compiles, and was never run on a real machine.
-- The desktop app encodes on the processor.
+- Capture on macOS compiles, and was never run on a real machine. On Windows,
+  cameras, screens and their sound were tried on one.
+- With speakers, the microphone of who shares a screen also picks up the sound
+  shared, and the echo canceller, which only knows the voices of the call,
+  leaves it in. A headset avoids it.
+- Of graphics cards, only an NVIDIA RTX 3080 on Windows was tried: HEVC and
+  H.264 both ways, and AV1 decoded. It encodes 1920 × 1080 in 5 ms per frame,
+  and decodes it in 2. On Linux, the processor decodes.
 - The sender makes one version of each video, at the rate of the slowest
   viewer that has room for it.

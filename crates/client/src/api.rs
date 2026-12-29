@@ -354,6 +354,12 @@ pub enum Command {
     /// Whether the desktop app looks for updates (`update`), saved with the
     /// profile.
     SetUpdates(bool),
+    /// Whether the desktop app may use the graphics card for video; applies
+    /// at once, and is saved with the profile.
+    SetGraphicsCard(bool),
+    /// Whether a screen we show is heard too (desktop); applies at once, and
+    /// is saved with the profile.
+    SetScreenSound(bool),
     /// Play the sound of a new message: the app knows if the user already
     /// sees it ([`Event::Alert`]).
     MessageSound,
@@ -802,6 +808,10 @@ pub struct Snapshot {
     pub push_to_talk: PushToTalk,
     /// Whether the desktop app looks for updates.
     pub updates: bool,
+    /// Whether the desktop app may use the graphics card for video.
+    pub graphics_card: bool,
+    /// Whether a screen we show is heard too (desktop).
+    pub screen_sound: bool,
     pub appearance: Appearance,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,

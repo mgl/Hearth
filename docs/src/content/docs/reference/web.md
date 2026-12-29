@@ -111,13 +111,13 @@ No audio goes through the page's thread.
 
 The page opens the camera (`getUserMedia`) and the screen
 (`getDisplayMedia`), and hands the track's pictures to a video worker, which
-encodes and decodes AV1 with WebCodecs. The client worker tells it the bit
+encodes and decodes with WebCodecs. The client worker tells it the bit
 rate, the size and the frame rate, encrypts what it makes, and gives it what
 the others send.
 
 <ol class="flow">
 	<li>Camera or screen</li>
-	<li>Video worker<br>AV1</li>
+	<li>Video worker<br>WebCodecs</li>
 	<li>Client worker<br>encryption</li>
 	<li>Relay</li>
 </ol>
@@ -135,7 +135,8 @@ See [Video](../video/) for the rest.
 | Storage | Files encrypted with AES-256-GCM, crash-safe writes, OS file lock | IndexedDB, same encryption, Web Locks against a second tab |
 | Execution | Multi-threaded Tokio runtime | Client core in a Web Worker, UI on the page thread |
 | Audio | cpal, AEC3, DeepFilterNet3, AGC2 | AudioWorklet, Chromium's processing |
-| Video | libaom and rav1d, on the processor | WebCodecs AV1 |
+| Video | libaom and rav1d, or the graphics card | WebCodecs |
+| Sound of a shared screen | Sent and played | Played |
 | Files | Native file dialogs, drag and drop, sealed cache on disk | The browser's file picker and downloads, memory cache only |
 
 ## Known limits

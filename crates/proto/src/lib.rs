@@ -36,9 +36,9 @@ pub type MemberId = [u8; 32];
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 11: the relay says how large a file may be, and a file can be in
-/// several blobs.
-pub const PROTOCOL_VERSION: u16 = 11;
+/// Version 12: a shared screen has its sound, and people in a call say which
+/// video codecs they read.
+pub const PROTOCOL_VERSION: u16 = 12;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
