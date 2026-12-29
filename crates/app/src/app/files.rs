@@ -110,6 +110,10 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Option<(ConvId, String, Option<MsgId>)> {
         let conv = self.current.filter(|c| !self.is_request(*c))?;
+        let caption = self.composer.read(cx).value();
+        if !fits(caption.trim(), MAX_MESSAGE, window, cx) {
+            return None;
+        }
         // the text being edited is another message's
         if matches!(self.composing, Some(Composing::Edit(_))) {
             self.stop_composing(window, cx);

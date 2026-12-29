@@ -84,6 +84,7 @@ impl Engine {
                 tcp,
             } => {
                 self.connected = true;
+                self.back_after(self.st.prekeys.age(now_millis()).unwrap_or(0));
                 self.share_presence_again();
                 self.over_tcp = tcp;
                 // those for the last connection
@@ -206,6 +207,7 @@ impl Engine {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     let o = self.st.outbox.remove(pos).unwrap();
                     self.dirty = true;
+                    self.taken(&o);
                     if let Some(h) = o.handshake {
                         let sessions = &mut self.st.sessions;
                         sessions.handshake_kept(&o.to[0], h, now_millis());
@@ -222,12 +224,9 @@ impl Engine {
                         // tried again by maintenance
                         ErrorCode::RateLimited => self.st.outbox[pos].sent = false,
                         _ => {
-                            self.st.outbox.remove(pos);
+                            let o = self.st.outbox.remove(pos).unwrap();
                             self.dirty = true;
-                            self.error(text!(
-                                "Message refused by the server (%{error})",
-                                error = format!("{code:?}")
-                            ));
+                            self.refused(o, code);
                             self.send_outbox();
                         }
                     }

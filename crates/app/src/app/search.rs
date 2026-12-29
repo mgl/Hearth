@@ -98,6 +98,12 @@ impl HearthApp {
             .is_some_and(|c| self.history.contains_key(&c) && !whole(c))
     }
 
+    /// Whether the open conversation had messages before those there.
+    pub(super) fn forgets(&self) -> bool {
+        let kept = self.current.and_then(|c| self.history.get(&c));
+        !self.has_older() && kept.is_some_and(|h| h.len() >= HISTORY_PER_CONV)
+    }
+
     pub(super) fn load_older(&mut self) {
         if let Some(conv) = self.current.filter(|_| self.has_older()) {
             self.whole.insert(conv);

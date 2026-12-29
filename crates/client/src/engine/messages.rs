@@ -5,9 +5,7 @@ use super::*;
 use crate::content::{Change, Message};
 use crate::seen;
 
-/// Different reactions a message may have, and how long one may be, in
-/// characters: an emoji can take several.
-pub(super) const MAX_REACTIONS: usize = 20;
+/// How long a reaction may be, in characters: an emoji can take several.
 const MAX_EMOJI: usize = 12;
 /// Letters that are emojis.
 const LETTERS: &str = "ℹⓂ🅰🅱🅾🅿";
@@ -20,7 +18,7 @@ const MAX_FOUND: usize = 100;
 fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
     match change {
         Change::Edit(body) => {
-            let body = clean(body, MAX_BODY, true);
+            let body = clean(body, MAX_MESSAGE, true);
             let allowed = m.from == from && (m.attachment.is_some() || !body.is_empty());
             if !allowed || m.body == body {
                 return false;
@@ -85,7 +83,7 @@ impl Engine {
         self.emit(Event::Found { text, messages });
     }
 
-    fn message(&mut self, conv: &ConvId, id: &MsgId) -> Option<&mut MessageView> {
+    pub(super) fn message(&mut self, conv: &ConvId, id: &MsgId) -> Option<&mut MessageView> {
         let h = self.st.history.get_mut(conv)?;
         h.iter_mut().rev().find(|m| m.id == *id)
     }
@@ -149,7 +147,10 @@ impl Engine {
         body: &str,
         reply: Option<MsgId>,
     ) {
-        let body = clean(body, MAX_BODY, true);
+        if !self.sendable(body) {
+            return;
+        }
+        let body = clean(body, MAX_MESSAGE, true);
         if body.is_empty() {
             return;
         }
@@ -214,7 +215,7 @@ impl Engine {
             conv,
             channel,
             from,
-            body: clean(&m.body, MAX_BODY, true),
+            body: clean(&m.body, MAX_MESSAGE, true),
             ts: m.ts.min(ts), // a clock ahead would keep it last
             outgoing: false,
             status: MessageStatus::Received,
@@ -355,10 +356,23 @@ impl Engine {
         };
         let ours = m.from == me && m.call.is_none();
         let unsent = m.status == MessageStatus::Failed;
+        let had = |e: &String| m.reactions.iter().any(|(r, _)| r == e);
+        let one_too_many = m.reactions.len() >= MAX_REACTIONS
+            && matches!(&change, Change::React { emoji, on: true } if !had(emoji));
+        if one_too_many {
+            self.error(text!(
+                "A message has at most %{max} different reactions.",
+                max = MAX_REACTIONS
+            ));
+            return;
+        }
+        if matches!(&change, Change::Edit(body) if !self.sendable(body)) {
+            return;
+        }
         // what is still being uploaded goes out as it is by then
         if let Some(u) = self.st.uploads.get_mut(&id) {
             match &change {
-                Change::Edit(body) => u.message.body = clean(body, MAX_BODY, true),
+                Change::Edit(body) => u.message.body = clean(body, MAX_MESSAGE, true),
                 Change::Delete => {}
                 Change::React { .. } => return,
             }

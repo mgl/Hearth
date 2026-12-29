@@ -53,6 +53,9 @@ impl HearthApp {
             }
             Some(Link::Contact(mut invite)) => {
                 let name = typed(&d.name, cx);
+                if !fits(&name, MAX_PERSON_NAME, window, cx) {
+                    return false;
+                }
                 if !name.is_empty() {
                     invite.name = name;
                 }

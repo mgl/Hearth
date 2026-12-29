@@ -93,10 +93,13 @@ impl PrekeyStore {
     }
 
     pub fn needs_rotation(&self, now: u64) -> bool {
-        self.signed
-            .get(&self.current_spk)
-            .map(|(_, _, t)| now.saturating_sub(*t) > SPK_ROTATION_MS)
-            .unwrap_or(true)
+        self.age(now).is_none_or(|age| age > SPK_ROTATION_MS)
+    }
+
+    /// For how long the present signed prekey has been in use, if there is one.
+    pub fn age(&self, now: u64) -> Option<u64> {
+        let (_, _, since) = self.signed.get(&self.current_spk)?;
+        Some(now.saturating_sub(*since))
     }
 
     /// The X25519 key of the present signed prekey. Its id does not name it:

@@ -58,7 +58,7 @@ mod voice_notes;
 use alerts::About;
 use calls::SPEAKING;
 use conversation::COLUMN_W;
-use dialogs::{Modal, ShownLink, fmt_lifetime, relay_example, relay_help};
+use dialogs::{Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
 use files::{FileSlot, PREVIEW_H};
 use messages::{Composing, Pasted};
@@ -85,9 +85,6 @@ actions!(
         Back
     ]
 );
-
-/// Longest message the composer accepts (the protocol caps payloads anyway).
-const MAX_MESSAGE_CHARS: usize = 8000;
 
 /// Narrower than that, the window shows the conversations or the open one.
 const NARROW: f32 = 720.;

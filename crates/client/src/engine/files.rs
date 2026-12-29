@@ -109,6 +109,9 @@ impl Engine {
     }
 
     fn send_file(&mut self, to: Sending, file: OutFile) {
+        if !self.sendable(&to.caption) {
+            return;
+        }
         if file.source.size() > self.max_file {
             return self.too_large(&file.name, self.max_file);
         }
@@ -127,7 +130,7 @@ impl Engine {
         let message = Message {
             reply: to.reply,
             lifetime: self.lifetime(&conv),
-            ..Message::text(id, now_millis(), clean(&to.caption, MAX_BODY, true))
+            ..Message::text(id, now_millis(), clean(&to.caption, MAX_MESSAGE, true))
         };
         self.show_outgoing(conv, channel.clone(), &message, Some(view.clone()));
         let outgoing = Outgoing {

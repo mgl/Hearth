@@ -37,6 +37,8 @@ pub(super) enum Row {
         folds: bool,
     },
     Nothing(SharedString),
+    /// No more requests come in.
+    Full,
     /// Those left out, and their unread messages.
     More {
         of: Section,
@@ -67,6 +69,7 @@ impl Row {
             Self::InVoice(..) => 30.,
             Self::Named(..) => 38.,
             Self::Found(_) => 54.,
+            Self::Full => 58.,
             Self::End => 8.,
         }
     }
@@ -178,6 +181,10 @@ impl HearthApp {
             let requests = self.requests();
             if !requests.is_empty() {
                 self.fold(Section::Requests, &requests, FEW_REQUESTS, &mut rows);
+                if requests.len() >= REQUESTS_MAX {
+                    // under the title
+                    rows.insert(1, Row::Full);
+                }
             }
             let accepted = self.contacts.values().filter(|c| c.accepted);
             let mut people: Vec<_> = accepted.collect();
@@ -288,6 +295,19 @@ impl HearthApp {
                 .text_sm()
                 .text_color(p.muted_fg)
                 .child(text.clone())
+                .into_any_element(),
+            Row::Full => h_flex()
+                .h_full()
+                .px_2()
+                .gap_2()
+                .text_xs()
+                .text_color(p.warning)
+                .child(icon(I::CircleAlert, 14., p.warning).flex_none())
+                .child(div().flex_1().min_w_0().child(t!(
+                    "%{max} requests are waiting: new ones are turned away until you \
+                     accept or refuse some.",
+                    max = REQUESTS_MAX
+                )))
                 .into_any_element(),
             Row::More { of, count, unread } => self
                 .render_more(*of, *count, *unread, p, cx)

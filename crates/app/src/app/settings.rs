@@ -422,7 +422,7 @@ impl HearthApp {
             // there is always one
             let name = self.display_name.clone();
             s.name.update(cx, |s, cx| s.set_value(name, window, cx));
-        } else if name != self.display_name {
+        } else if name != self.display_name && fits(&name, MAX_PERSON_NAME, window, cx) {
             self.client.send(Command::SetDisplayName(name));
         }
     }

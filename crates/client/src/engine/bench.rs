@@ -160,8 +160,8 @@ impl Bench {
             }
             for m in messages {
                 assert!(m.ts <= now_millis(), "no message from the future");
-                assert!(m.body.chars().count() <= MAX_BODY);
-                assert!(m.reactions.len() <= messages::MAX_REACTIONS);
+                assert!(m.body.chars().count() <= MAX_MESSAGE);
+                assert!(m.reactions.len() <= MAX_REACTIONS);
                 for (_, who) in &m.reactions {
                     let once: BTreeSet<_> = who.iter().collect();
                     assert!(!who.is_empty() && once.len() == who.len());

@@ -2,9 +2,6 @@
 
 use super::*;
 
-/// Longest status, in characters: the core cuts there.
-const MAX_STATUS: usize = 80;
-
 /// How long a status stays.
 #[derive(Clone, Copy, PartialEq)]
 enum Lasts {
@@ -44,8 +41,12 @@ impl HearthApp {
         self.open_modal(Modal::Status(StatusDialog { text, lasts }), window, cx);
     }
 
-    pub(super) fn apply_status(&self, d: &StatusDialog, cx: &App) {
-        let text: String = typed(&d.text, cx).chars().take(MAX_STATUS).collect();
+    /// Whether it could be: a long one is not cut.
+    pub(super) fn apply_status(&self, d: &StatusDialog, window: &mut Window, cx: &mut App) -> bool {
+        let text = typed(&d.text, cx);
+        if !fits(&text, MAX_STATUS, window, cx) {
+            return false;
+        }
         let now = jiff::Timestamp::now().as_millisecond() as u64;
         let until = match d.lasts {
             Lasts::Hours(h) => Some(now + h * 3_600_000),
@@ -54,6 +55,7 @@ impl HearthApp {
         };
         let status = (!text.is_empty()).then_some(Status { text, until });
         self.client.send(Command::SetStatus(status));
+        true
     }
 
     pub(super) fn status_dialog(

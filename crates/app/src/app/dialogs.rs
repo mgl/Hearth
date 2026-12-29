@@ -121,6 +121,33 @@ fn typed(field: &Entity<InputState>, cx: &App) -> String {
     field.read(cx).value().trim().to_string()
 }
 
+/// Whether `text` has at most `max` characters; says so if it has more.
+pub(super) fn fits(text: &str, max: usize, window: &mut Window, cx: &mut App) -> bool {
+    let count = text.chars().count();
+    if count > max {
+        let told = t!(
+            "Too long: %{n} characters, and at most %{max} fit.",
+            n = count,
+            max = max
+        );
+        window.push_notification(Notification::warning(told), cx);
+    }
+    count <= max
+}
+
+/// Whether a group can have `count` members; says so if not.
+fn members_fit(count: usize, window: &mut Window, cx: &mut App) -> bool {
+    if count > MAX_MEMBERS {
+        let told = t!(
+            "A group has at most %{max} members, and that would be %{n}.",
+            max = MAX_MEMBERS,
+            n = count
+        );
+        window.push_notification(Notification::warning(told), cx);
+    }
+    count <= MAX_MEMBERS
+}
+
 /// A dialog's explanation.
 fn note(text: impl Into<SharedString>, p: Pal) -> Div {
     div().text_sm().text_color(p.muted_fg).child(text.into())
@@ -252,6 +279,23 @@ impl HearthApp {
         close
     }
 
+    /// Do `command` with the name typed. Whether there was one, short enough.
+    fn with_name(
+        &self,
+        name: &Entity<InputState>,
+        max: usize,
+        window: &mut Window,
+        cx: &mut App,
+        command: impl FnOnce(String) -> Command,
+    ) -> bool {
+        let name = typed(name, cx);
+        let given = !name.is_empty() && fits(&name, max, window, cx);
+        if given {
+            self.client.send(command(name));
+        }
+        given
+    }
+
     /// Do what the dialog asks. Returns whether it is over.
     fn apply_modal(
         &mut self,
@@ -259,37 +303,39 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // a name to give: nothing happens without one
-        let named = |name: &Entity<InputState>, command: &dyn Fn(String) -> Command| {
-            let name = typed(name, cx);
-            let given = !name.is_empty();
-            if given {
-                self.client.send(command(name));
-            }
-            given
-        };
         match modal {
             Modal::AddContact(d) => return self.apply_add_contact(d, window, cx),
-            Modal::Setup(d) => return self.apply_setup(d, cx),
+            Modal::Setup(d) => return self.apply_setup(d, window, cx),
             Modal::Passphrase(d) => return self.apply_passphrase(d, cx),
-            Modal::Status(d) => self.apply_status(d, cx),
+            Modal::Status(d) => return self.apply_status(d, window, cx),
             Modal::CreateGroup(d) => {
-                return named(&d.name, &|name| Command::CreateGroup {
-                    name,
-                    members: d.selected.iter().copied().collect(),
+                if !members_fit(1 + d.selected.len(), window, cx) {
+                    return false;
+                }
+                return self.with_name(&d.name, MAX_GROUP_NAME, window, cx, |name| {
+                    Command::CreateGroup {
+                        name,
+                        members: d.selected.iter().copied().collect(),
+                    }
                 });
             }
             Modal::AddChannel { group, name } => {
                 let group = *group;
-                return named(name, &|name| Command::AddChannel { group, name });
+                return self.with_name(name, MAX_CHANNEL_NAME, window, cx, |name| {
+                    Command::AddChannel { group, name }
+                });
             }
             Modal::RenameGroup { group, name } => {
                 let group = *group;
-                return named(name, &|name| Command::RenameGroup { group, name });
+                return self.with_name(name, MAX_GROUP_NAME, window, cx, |name| {
+                    Command::RenameGroup { group, name }
+                });
             }
             Modal::RenameContact { id, name } => {
                 let id = *id;
-                return named(name, &|name| Command::RenameContact { id, name });
+                return self.with_name(name, MAX_PERSON_NAME, window, cx, |name| {
+                    Command::RenameContact { id, name }
+                });
             }
             Modal::Restore { backup, passphrase } => {
                 self.client.send(Command::Restore {
@@ -306,6 +352,10 @@ impl HearthApp {
             Modal::AddMembers {
                 group, selected, ..
             } => {
+                let there = self.groups.get(group).map_or(0, |g| g.members.len());
+                if !members_fit(there + selected.len(), window, cx) {
+                    return false;
+                }
                 if !selected.is_empty() {
                     self.client.send(Command::AddGroupMembers {
                         group: *group,

@@ -68,7 +68,7 @@ fn told_together(key: Option<ConvId>, n: u32, title: Text) -> (Text, Text) {
 }
 
 impl Engine {
-    fn name_of(&self, id: &IdentityKey) -> String {
+    pub(super) fn name_of(&self, id: &IdentityKey) -> String {
         let known = self.st.contacts.get(id);
         known.map_or_else(|| short(id), |c| c.name.clone())
     }
@@ -407,6 +407,17 @@ mod tests {
         }
         b.later();
         assert_eq!(b.alerts(), [alert("P7", "hello")]);
+
+        // one of them who goes on
+        b.later();
+        b.e.told.clear();
+        for id in &people[..6] {
+            b.text(*id, "hello");
+        }
+        b.text(people[5], "are you there?");
+        assert_eq!(b.alerts().len(), ALERTS_AT_ONCE);
+        b.later();
+        assert_eq!(b.alerts(), [alert("P5", "2 new messages")]);
     }
 
     #[tokio::test]

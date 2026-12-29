@@ -145,6 +145,23 @@ pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
     }
 }
 
+/// Above the oldest message, when there were others before it.
+fn forgotten_line(p: Pal) -> Div {
+    small(
+        t!(
+            "Older messages are gone: this device keeps the last %{max} of each conversation.",
+            max = HISTORY_PER_CONV
+        ),
+        p,
+    )
+    .w_full()
+    .max_w(px(COLUMN_W))
+    .mx_auto()
+    .px_5()
+    .pt_4()
+    .text_center()
+}
+
 /// The day of the messages below.
 fn day_line(ts: u64, p: Pal) -> Div {
     let line = || div().flex_1().h_px().bg(p.border);
@@ -258,14 +275,7 @@ impl HearthApp {
         if body.is_empty() && !captioned {
             return;
         }
-        if body.chars().count() > MAX_MESSAGE_CHARS {
-            window.push_notification(
-                Notification::warning(t!(
-                    "Message too long (at most %{max} characters).",
-                    max = MAX_MESSAGE_CHARS
-                )),
-                cx,
-            );
+        if !fits(&body, MAX_MESSAGE, window, cx) {
             return;
         }
         if let Some(Composing::Edit(id)) = self.composing {
@@ -442,6 +452,7 @@ impl HearthApp {
         };
         v_flex()
             .w_full()
+            .when(ix == 0 && self.forgets(), |d| d.child(forgotten_line(p)))
             .when(new_day, |d| d.child(day_line(ts, p)))
             .child(row)
             .into_any_element()

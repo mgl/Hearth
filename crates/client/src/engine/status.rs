@@ -27,8 +27,6 @@ const KEY_LASTS_MS: u64 = 604_800_000;
 /// Keys kept from devices of people we do not know, who may still turn out
 /// to be friends.
 const KEYS_OF_STRANGERS: usize = 1024;
-/// Longest status, in characters.
-const MAX_STATUS: usize = 80;
 
 /// What a device of someone last said.
 struct Heard {
