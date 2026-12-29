@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 use realfft::num_complex::Complex32;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use std::collections::VecDeque;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
 use tract_onnx::prelude::*;
 use tract_onnx::tract_core::internal::SimpleState;
 use tract_onnx::tract_hir::shapefactoid;
@@ -58,55 +58,72 @@ struct Plans {
     df_dec: Plan,
 }
 
-static PLANS: OnceLock<Result<Plans, String>> = OnceLock::new();
+/// The networks in use. They take about 40 MB: the last one who needs them
+/// gives the memory back.
+static PLANS: Mutex<Weak<Plans>> = Mutex::new(Weak::new());
 
-/// Parses and optimises the three networks (a few hundred ms), once per
-/// process. Call it early from a background thread so the first call does not
-/// wait for it.
-pub fn preload() -> Result<()> {
-    plans().map(|_| ())
+/// Keeps the networks in memory.
+pub struct Networks(Arc<Plans>);
+
+impl Networks {
+    /// Those already in memory.
+    pub(crate) fn loaded() -> Option<Self> {
+        let plans = match PLANS.try_lock() {
+            Ok(p) => p,
+            Err(TryLockError::Poisoned(p)) => p.into_inner(),
+            // on their way
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        plans.upgrade().map(Self)
+    }
+
+    /// Parses and optimises the three networks (a few hundred ms), unless
+    /// they are in memory.
+    pub fn load() -> Result<Self> {
+        let mut plans = PLANS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(p) = plans.upgrade() {
+            return Ok(Self(p));
+        }
+        let t = std::time::Instant::now();
+        let p = Arc::new(Plans::new()?);
+        tracing::debug!("DeepFilterNet3 ready in {:?}", t.elapsed());
+        *plans = Arc::downgrade(&p);
+        Ok(Self(p))
+    }
 }
 
-fn plans() -> Result<&'static Plans> {
-    PLANS
-        .get_or_init(|| {
-            let t = std::time::Instant::now();
-            let hidden = CONV_CH * NB_ERB / 4;
-            let p = (|| -> Result<Plans> {
-                let enc = load(ENC, |m, s| {
-                    m.with_input_fact(0, f32_fact(shapefactoid!(1, 1, s, NB_ERB)))?
-                        .with_input_fact(1, f32_fact(shapefactoid!(1, 2, s, NB_DF)))?
-                        .with_input_names(["feat_erb", "feat_spec"])?
-                        .with_outputs_by_name(["e0", "e1", "e2", "e3", "emb", "c0", "lsnr"])
-                })
-                .context("DeepFilterNet encoder")?;
-                let erb_dec = load(ERB_DEC, |m, s| {
-                    m.with_input_fact(0, f32_fact(shapefactoid!(1, s, hidden)))?
-                        .with_input_fact(1, f32_fact(shapefactoid!(1, CONV_CH, s, { NB_ERB / 4 })))?
-                        .with_input_fact(2, f32_fact(shapefactoid!(1, CONV_CH, s, { NB_ERB / 4 })))?
-                        .with_input_fact(3, f32_fact(shapefactoid!(1, CONV_CH, s, { NB_ERB / 2 })))?
-                        .with_input_fact(4, f32_fact(shapefactoid!(1, CONV_CH, s, NB_ERB)))?
-                        .with_input_names(["emb", "e3", "e2", "e1", "e0"])
-                })
-                .context("DeepFilterNet ERB decoder")?;
-                let df_dec = load(DF_DEC, |m, s| {
-                    m.with_input_fact(0, f32_fact(shapefactoid!(1, s, hidden)))?
-                        .with_input_fact(1, f32_fact(shapefactoid!(1, CONV_CH, s, NB_DF)))?
-                        .with_input_names(["emb", "c0"])?
-                        .with_outputs_by_name(["coefs"])
-                })
-                .context("DeepFilterNet DF decoder")?;
-                Ok(Plans {
-                    enc,
-                    erb_dec,
-                    df_dec,
-                })
-            })();
-            tracing::debug!("DeepFilterNet3 ready in {:?}", t.elapsed());
-            p.map_err(|e| format!("{e:#}"))
+impl Plans {
+    fn new() -> Result<Self> {
+        let hidden = CONV_CH * NB_ERB / 4;
+        let enc = load(ENC, |m, s| {
+            m.with_input_fact(0, f32_fact(shapefactoid!(1, 1, s, NB_ERB)))?
+                .with_input_fact(1, f32_fact(shapefactoid!(1, 2, s, NB_DF)))?
+                .with_input_names(["feat_erb", "feat_spec"])?
+                .with_outputs_by_name(["e0", "e1", "e2", "e3", "emb", "c0", "lsnr"])
         })
-        .as_ref()
-        .map_err(|e| anyhow::anyhow!("{e}"))
+        .context("DeepFilterNet encoder")?;
+        let erb_dec = load(ERB_DEC, |m, s| {
+            m.with_input_fact(0, f32_fact(shapefactoid!(1, s, hidden)))?
+                .with_input_fact(1, f32_fact(shapefactoid!(1, CONV_CH, s, { NB_ERB / 4 })))?
+                .with_input_fact(2, f32_fact(shapefactoid!(1, CONV_CH, s, { NB_ERB / 4 })))?
+                .with_input_fact(3, f32_fact(shapefactoid!(1, CONV_CH, s, { NB_ERB / 2 })))?
+                .with_input_fact(4, f32_fact(shapefactoid!(1, CONV_CH, s, NB_ERB)))?
+                .with_input_names(["emb", "e3", "e2", "e1", "e0"])
+        })
+        .context("DeepFilterNet ERB decoder")?;
+        let df_dec = load(DF_DEC, |m, s| {
+            m.with_input_fact(0, f32_fact(shapefactoid!(1, s, hidden)))?
+                .with_input_fact(1, f32_fact(shapefactoid!(1, CONV_CH, s, NB_DF)))?
+                .with_input_names(["emb", "c0"])?
+                .with_outputs_by_name(["coefs"])
+        })
+        .context("DeepFilterNet DF decoder")?;
+        Ok(Plans {
+            enc,
+            erb_dec,
+            df_dec,
+        })
+    }
 }
 
 pub struct Denoiser {
@@ -130,13 +147,13 @@ pub struct Denoiser {
     silent: usize,
     /// Local SNR estimate of the last frame, in dB.
     pub lsnr: f32,
+    _networks: Networks,
 }
 
 impl Denoiser {
-    /// A denoiser with fresh state. The networks are parsed and optimised
-    /// once per process (see [`preload`]); later calls are cheap.
-    pub fn new() -> Result<Self> {
-        let plans = plans()?;
+    /// A denoiser with fresh state.
+    pub fn new(networks: Networks) -> Result<Self> {
+        let plans = &networks.0;
         let enc = SimpleState::new(&plans.enc)?;
         let erb_dec = SimpleState::new(&plans.erb_dec)?;
         let df_dec = SimpleState::new(&plans.df_dec)?;
@@ -163,6 +180,7 @@ impl Denoiser {
             atten_lim: None,
             silent: 0,
             lsnr: 0.,
+            _networks: networks,
         })
     }
 
@@ -514,7 +532,7 @@ mod tests {
 
     #[test]
     fn attenuation_limit_in_db() {
-        let mut d = Denoiser::new().unwrap();
+        let mut d = Denoiser::new(Networks::load().unwrap()).unwrap();
         assert_eq!(d.atten_lim, None);
         d.set_attenuation_limit(Some(6.));
         let six = 10f32.powf(-0.3);
@@ -526,9 +544,14 @@ mod tests {
     }
 
     #[test]
-    fn preload_builds_the_networks() {
-        preload().unwrap();
-        assert!(matches!(PLANS.get(), Some(Ok(_))));
+    fn denoisers_share_the_networks() {
+        let a = Networks::load().unwrap();
+        let b = Networks::load().unwrap();
+        assert!(Arc::ptr_eq(&a.0, &b.0));
+        let d = Denoiser::new(a).unwrap();
+        drop(b);
+        let plans = Arc::downgrade(&d._networks.0);
+        assert!(plans.upgrade().is_some(), "kept by who uses them");
     }
 
     /// With a 0 dB limit the denoiser lets the input through, delayed by
@@ -536,7 +559,7 @@ mod tests {
     #[test]
     fn zero_db_limit_is_transparent() {
         let input = signal(20);
-        let mut d = Denoiser::new().unwrap();
+        let mut d = Denoiser::new(Networks::load().unwrap()).unwrap();
         d.set_attenuation_limit(Some(0.));
         let out = run(&mut d, &input);
         let flat: Vec<f32> = input.concat();
@@ -551,7 +574,7 @@ mod tests {
     fn attenuation_limit_mixes_linearly() {
         let input = signal(20);
         let with = |db: Option<f32>| {
-            let mut d = Denoiser::new().unwrap();
+            let mut d = Denoiser::new(Networks::load().unwrap()).unwrap();
             d.set_attenuation_limit(db);
             run(&mut d, &input)
         };
@@ -574,7 +597,7 @@ mod tests {
         let mut input = signal(10);
         input.extend(std::iter::repeat_n([0.; HOP], 6));
         input.extend(signal(10));
-        let mut d = Denoiser::new().unwrap();
+        let mut d = Denoiser::new(Networks::load().unwrap()).unwrap();
         d.set_attenuation_limit(Some(0.));
         let mut out = Vec::new();
         for (k, f) in input.iter().enumerate() {

@@ -5,7 +5,7 @@
 //! `cargo test --release -p hearth-dsp --test realtime -- --ignored --nocapture`.
 //! `HEARTH_BENCH_DIR=<dir>` writes `<dir>/dsp.json` for `scripts/perf-report.cjs`.
 
-use hearth_dsp::{CaptureProcessor, FRAME, RATE, Settings};
+use hearth_dsp::{CaptureProcessor, FRAME, Networks, RATE, Settings};
 use std::time::Instant;
 
 const FRAMES: usize = 3000; // 30 s
@@ -20,6 +20,7 @@ fn tone(frame: usize, f: f32, amp: f32, out: &mut [f32; FRAME]) {
 }
 
 fn cost(settings: Settings) -> (f64, f64) {
+    let _networks = Networks::load().unwrap();
     let mut p = CaptureProcessor::new(settings);
     let (mut far, mut mic) = ([0.0; FRAME], [0.0; FRAME]);
     let mut seed = 0x9E37_79B9_u32;

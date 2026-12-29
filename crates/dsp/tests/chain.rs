@@ -1,6 +1,6 @@
 //! Objective checks of the capture chain on synthetic signals.
 
-use hearth_dsp::{CaptureProcessor, DENOISE_DELAY, Denoiser, FRAME, Settings};
+use hearth_dsp::{CaptureProcessor, DENOISE_DELAY, Denoiser, FRAME, Networks, Settings};
 
 const SR: f32 = 48_000.;
 
@@ -46,7 +46,7 @@ fn db(x: &[f32]) -> f32 {
 }
 
 fn run_denoiser(x: &[f32]) -> Vec<f32> {
-    let mut d = Denoiser::new().unwrap();
+    let mut d = Denoiser::new(Networks::load().unwrap()).unwrap();
     let mut out = Vec::with_capacity(x.len());
     for c in x.as_chunks::<FRAME>().0 {
         let mut f = *c;
@@ -165,7 +165,7 @@ fn full_chain_runs_in_real_time() {
     let w = noise(n, 0.03, 42);
     let echo = echo_of(&far);
     let mic: Vec<f32> = (0..n).map(|i| near[i] + echo[i] + w[i]).collect();
-    hearth_dsp::preload().unwrap();
+    let _networks = Networks::load().unwrap();
     let mut p = CaptureProcessor::new(Settings::default());
     let t = std::time::Instant::now();
     let out = run_chain(&mut p, &far, &mic);
@@ -197,6 +197,7 @@ fn settings_change_between_frames() {
         "without suppression the noise should pass ({passed:.1} dB)"
     );
     // turned on mid-stream: it goes away
+    let _networks = Networks::load().unwrap();
     p.set_settings(Settings {
         noise_suppression: true,
         ..p.settings()
