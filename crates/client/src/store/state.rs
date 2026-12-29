@@ -5,7 +5,8 @@ use super::seal::Sealer;
 use crate::api::{
     AlertSettings, Appearance, AttachmentView, Callers, ConvAlerts, ConvId, DeviceChoice,
     HISTORY_OF_REQUEST, Inviters, MessageStatus, MessageView, MsgId, PickerSettings, Preferences,
-    Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay, Sharing, Status, VoiceSettings,
+    Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay, RelayNames, Sharing, Status,
+    VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -177,6 +178,7 @@ pub struct State {
     pub pending_group: VecDeque<PendingGroup>,
     pub pending_sealed: VecDeque<PendingSealed>,
     pub relay: Option<Relay>,
+    pub relay_names: RelayNames,
     pub seen: Seen,
     pub next_req: u32,
     pub voice: VoiceSettings,
@@ -306,6 +308,7 @@ impl State {
             pending_group: VecDeque::new(),
             pending_sealed: VecDeque::new(),
             relay: None,
+            relay_names: RelayNames::default(),
             seen: Seen::default(),
             next_req: 1,
             voice: VoiceSettings::default(),
@@ -673,7 +676,12 @@ impl State {
         let (addr, pins) = crate::net::parse_server(addr)?;
         match &mut self.relay {
             Some(r) if r.addr == addr && pins.is_empty() => {}
-            r => *r = Some(Relay { addr, pins }),
+            r => {
+                if r.as_ref().is_none_or(|r| r.addr != addr) {
+                    self.relay_names = RelayNames::default();
+                }
+                *r = Some(Relay { addr, pins });
+            }
         }
         Ok(self.relay.as_ref().expect("just set"))
     }

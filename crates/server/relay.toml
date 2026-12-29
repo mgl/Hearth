@@ -10,6 +10,11 @@
 # without closing a connection, except `listen`, `data`, `log.format`, [bucket]
 # and [cluster], which need a restart.
 
+# What the apps call this relay, at most 48 characters, for example
+# "Chess club". Empty: they show its address. People can give it another name
+# for themselves.
+name = ""
+
 # Address and port, over UDP (QUIC) and TCP (networks that block UDP).
 listen = "0.0.0.0:7443"
 

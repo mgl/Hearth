@@ -1,6 +1,9 @@
-//! The window's first content: it opens the profile, asks for the
-//! passphrase of a profile that has one, then gives way to the app.
+//! A relay's first content: it opens the profile, asks for the passphrase
+//! of a profile that has one, then gives way to the app.
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::app::Asked;
+use crate::app::{HearthApp, Start};
 use gpui::{
     AnyView, App, ClickEvent, Context, Div, Entity, FontWeight, SharedString, Subscription, Task,
     Window, div, prelude::*, px,
@@ -12,15 +15,17 @@ use gpui_component::{
     v_flex,
 };
 use gpui_kit_assets::IconName as I;
-use hearth_client::{ClientHandle, Locked};
+use hearth_client::{ClientHandle, Command, Locked, Together};
 use rust_i18n::t;
+use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Starts the client, with the passphrase if one was typed; errors as text.
-pub type Starter = Rc<dyn Fn(Option<String>, &mut App) -> Task<Result<ClientHandle, String>>>;
-/// Runs when the client has started, before the app shows: again if a backup
-/// takes the place of the profile.
-pub type OnStart = Box<dyn FnMut(&ClientHandle, &mut Window, &mut App)>;
+/// Starts the client of a profile ([`hearth_client::Profiles`]), with its
+/// passphrase if it is known; errors as text.
+pub type Starter = Rc<dyn Fn(&str, Option<String>, &mut App) -> Task<Result<ClientHandle, String>>>;
+/// Runs when the client of a profile has started, before the app shows:
+/// again if a backup takes the place of the profile.
+pub type OnStart = Rc<RefCell<dyn FnMut(&str, &ClientHandle, &mut App)>>;
 
 enum Stage {
     Opening,
@@ -31,72 +36,170 @@ enum Stage {
         _enter: Subscription,
     },
     Failed(SharedString),
-    Ready(AnyView),
+    Ready(Entity<HearthApp>),
+}
+
+/// What all the profiles are opened with.
+#[derive(Clone)]
+pub struct Opener {
+    pub start: Starter,
+    pub on_start: OnStart,
+    pub together: Together,
+    /// All the relays, for the settings.
+    pub relays: AnyView,
+    /// To try first (`HEARTH_PASSPHRASE`).
+    pub passphrase: Option<String>,
 }
 
 pub struct Boot {
-    start: Starter,
-    on_start: OnStart,
+    profile: String,
+    opener: Opener,
+    /// What a new profile starts with.
+    first: Vec<Command>,
+    shown: bool,
     stage: Stage,
 }
 
+/// The profile is open.
+pub struct Opened(pub Entity<HearthApp>);
+
+impl gpui::EventEmitter<Opened> for Boot {}
+
 impl Boot {
     pub fn new(
-        start: Starter,
-        on_start: OnStart,
-        passphrase: Option<String>,
+        profile: String,
+        opener: Opener,
+        first: Vec<Command>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut boot = Self {
-            start,
-            on_start,
+            profile,
+            opener,
+            first,
+            shown: false,
             stage: Stage::Opening,
         };
-        boot.open(passphrase, window, cx);
+        boot.open(None, window, cx);
         boot
     }
 
-    fn open(&mut self, passphrase: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let started = (self.start)(passphrase, cx);
+    pub fn app(&self) -> Option<&Entity<HearthApp>> {
+        match &self.stage {
+            Stage::Ready(app) => Some(app),
+            _ => None,
+        }
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    pub fn is_opening(&self) -> bool {
+        matches!(self.stage, Stage::Opening)
+    }
+
+    pub fn is_locked(&self) -> bool {
+        matches!(self.stage, Stage::Unlock { .. })
+    }
+
+    /// It takes the place of another relay on screen (see
+    /// [`HearthApp::come`]).
+    pub fn come(&mut self, listing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = true;
+        match &self.stage {
+            Stage::Ready(app) => app.update(cx, |app, cx| app.come(listing, window, cx)),
+            Stage::Unlock { input, .. } => input.update(cx, |s, cx| s.focus(window, cx)),
+            Stage::Opening | Stage::Failed(_) => {}
+        }
+    }
+
+    pub fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shown = false;
+        if let Stage::Ready(app) = &self.stage {
+            app.update(cx, |app, cx| app.go(window, cx));
+        }
+    }
+
+    /// Open the profile with the passphrase typed, or else with that of the
+    /// others.
+    fn open(&mut self, typed: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let was_typed = typed.is_some();
+        let passphrase = typed
+            .or_else(|| self.opener.together.passphrase())
+            .or_else(|| self.opener.passphrase.clone());
+        let started = (self.opener.start)(&self.profile, passphrase.clone(), cx);
         cx.spawn_in(window, async move |this, cx| {
             let started = started.await;
-            this.update_in(cx, |this, window, cx| this.started(started, window, cx))
+            this.update_in(cx, |this, window, cx| {
+                this.started(started, passphrase, was_typed, window, cx)
+            })
         })
         .detach();
+    }
+
+    /// Another profile opened: its passphrase may open this one.
+    pub fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Stage::Unlock { busy, .. } = &mut self.stage
+            && !*busy
+        {
+            *busy = true;
+            self.open(None, window, cx);
+            cx.notify();
+        }
     }
 
     fn started(
         &mut self,
         started: Result<ClientHandle, String>,
+        passphrase: Option<String>,
+        typed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.stage = match started {
             Ok(client) => {
-                (self.on_start)(&client, window, cx);
-                let app = cx.new(|cx| crate::app::HearthApp::new(client, window, cx));
+                let client = client.with(&self.opener.together);
+                (self.opener.on_start.borrow_mut())(&self.profile, &client, cx);
+                let start = Start {
+                    profile: self.profile.clone(),
+                    passphrase,
+                    shown: self.shown,
+                    given: !self.first.is_empty(),
+                    ready: false,
+                    relays: self.opener.relays.clone(),
+                };
+                for c in self.first.drain(..) {
+                    client.send(c);
+                }
+                let app = cx.new(|cx| HearthApp::new(client, start, window, cx));
                 #[cfg(not(target_arch = "wasm32"))]
-                cx.subscribe_in(&app, window, |this, _, _: &crate::app::Restored, w, cx| {
-                    this.stage = Stage::Opening;
-                    this.open(None, w, cx);
-                    cx.notify();
+                cx.subscribe_in(&app, window, |this, _, asked: &Asked, w, cx| {
+                    if let Asked::Restored = asked {
+                        this.stage = Stage::Opening;
+                        this.open(None, w, cx);
+                        cx.notify();
+                    }
                 })
                 .detach();
-                Stage::Ready(app.into())
+                cx.emit(Opened(app.clone()));
+                Stage::Ready(app)
             }
             Err(e) => match Locked::of(&e) {
                 Some(locked) => {
-                    let wrong = locked == Locked::WrongPassphrase;
+                    let wrong = typed && locked == Locked::WrongPassphrase;
                     let input = match std::mem::replace(&mut self.stage, Stage::Opening) {
                         Stage::Unlock { input, .. } => input,
                         _ => passphrase_input(window, cx),
                     };
+                    let shown = self.shown;
                     input.update(cx, |s, cx| {
                         if wrong {
                             s.set_value("", window, cx);
                         }
-                        s.focus(window, cx);
+                        if shown {
+                            s.focus(window, cx);
+                        }
                     });
                     let enter = cx.subscribe_in(&input, window, |this, _, ev, window, cx| {
                         if let InputEvent::PressEnter { .. } = ev {

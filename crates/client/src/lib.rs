@@ -20,10 +20,12 @@ mod media;
 pub mod mentions;
 mod net;
 mod picture;
+mod profiles;
 mod rt;
 mod seen;
 mod store;
 mod text;
+mod together;
 mod transfer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod update;
@@ -54,8 +56,10 @@ pub use hearth_crypto::{identity_to_string, parse_identity};
 pub use hearth_proto::{IdentityKey, now_millis};
 pub use hearth_video::Source;
 pub use picture::make_picture;
+pub use profiles::{MAX_RELAYS, Profiles};
 pub use store::Locked;
 pub use text::Text;
+pub use together::{Settings, Together};
 pub use video::{Picture, Pictures, Shown};
 
 use anyhow::Result;
@@ -73,6 +77,8 @@ pub struct ClientHandle {
     pub events: async_channel::Receiver<Event>,
     pub me: IdentityKey,
     backend: Backend,
+    /// The other clients of the app.
+    together: Together,
 }
 
 /// Where the client core runs.
@@ -132,7 +138,35 @@ pub struct MediaStats {
 
 impl ClientHandle {
     pub fn send(&self, c: Command) {
+        self.together.tell(&c, &self.cmd);
         let _ = self.cmd.send(c);
+    }
+
+    /// Make it one of the clients of an app: what it is then asked for may
+    /// concern the others.
+    pub fn with(mut self, together: &Together) -> Self {
+        together.join(&self.cmd);
+        self.together = together.clone();
+        self
+    }
+
+    /// The settings of all the clients, now that this one is ready
+    /// ([`Event::Ready`]): its own if it is the first. `passphrase` is the one
+    /// it was started with.
+    pub fn settle(&self, ready: &Snapshot, passphrase: Option<String>) -> Settings {
+        // given to a profile that has none, it opens it too
+        let passphrase = passphrase.filter(|_| ready.passphrase);
+        self.together.opened(passphrase, &self.cmd);
+        self.together.settle(ready.into(), &self.cmd)
+    }
+
+    /// Do `c` without a word to the others.
+    pub fn send_alone(&self, c: Command) {
+        let _ = self.cmd.send(c);
+    }
+
+    pub fn together(&self) -> &Together {
+        &self.together
     }
 
     /// Shut the client down and wait, at most `limit`, until it has saved its
@@ -143,6 +177,7 @@ impl ClientHandle {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn stop(&self, limit: std::time::Duration) -> bool {
         self.send(Command::Shutdown);
+        self.together.leave(&self.cmd);
         let Backend::Local { stopped, .. } = &self.backend;
         stopped.wait(limit)
     }
@@ -308,6 +343,7 @@ fn assemble(
             cmd: cmd_tx,
             events: events_rx,
             me,
+            together: Together::default(),
             backend: Backend::Local {
                 media,
                 net,

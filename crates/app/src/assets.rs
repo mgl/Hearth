@@ -11,7 +11,9 @@ gpui_kit_assets::icon_assets!(
     [
         AppWindow,
         ArchiveRestore,
+        ArrowDown,
         ArrowLeft,
+        ArrowUp,
         AtSign,
         AudioLines,
         Bell,
@@ -67,6 +69,7 @@ gpui_kit_assets::icon_assets!(
         ScreenShareOff,
         Search,
         SendHorizontal,
+        Server,
         Settings,
         ShieldCheck,
         SignalHigh,

@@ -101,7 +101,7 @@ web-sys = { version = "0.3", features = [
     "Window", "Navigator", "ReadableStream", "ReadableStreamDefaultReader",
     "WritableStream", "WritableStreamDefaultWriter", "EventTarget",
     "IdbFactory", "IdbDatabase", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction",
-    "IdbTransactionMode", "IdbObjectStore", "DomStringList",
+    "IdbTransactionMode", "IdbObjectStore", "IdbKeyRange", "DomStringList",
     "MediaDevices", "MediaStream", "MediaStreamTrack", "MediaStreamConstraints",
     "AudioContext", "AudioContextOptions", "BaseAudioContext", "AudioNode",
     "AudioDestinationNode", "AudioWorklet", "Worklet", "AudioWorkletNode",

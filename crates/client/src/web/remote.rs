@@ -46,6 +46,11 @@ impl Bridge {
         let _ = self.worker.post_message(&msg("reconnect", &[]));
     }
 
+    pub(crate) fn terminate(&self) {
+        self.audio.borrow_mut().clear();
+        self.worker.terminate();
+    }
+
     pub(crate) fn pictures(&self) -> std::sync::Arc<crate::Pictures> {
         self.video.pictures.clone()
     }
@@ -60,6 +65,26 @@ impl Bridge {
         }
     }
 
+    /// The browser end-to-end test reads them.
+    fn log_sound(&self) {
+        let devices = self.devices.borrow();
+        let name = |d: &Option<crate::api::AudioDevice>| {
+            d.as_ref().map_or("default".to_string(), |d| d.name.clone())
+        };
+        tracing::debug!(
+            "audio: devices: microphone {}, speakers {}",
+            name(&devices.input),
+            name(&devices.output)
+        );
+        let voice = self.voice.get();
+        tracing::debug!(
+            "audio: voice settings: echo cancellation {}, noise suppression {}, gain control {}",
+            voice.echo_cancellation,
+            voice.noise_suppression,
+            voice.auto_gain
+        );
+    }
+
     fn on_message(self: &Rc<Self>, data: JsValue) {
         match kind(&data).as_str() {
             "ev" => match decode::<Event>(&get(&data, "b")) {
@@ -68,27 +93,16 @@ impl Bridge {
                         Event::Ready(s) => {
                             self.voice.set(s.voice);
                             *self.devices.borrow_mut() = s.devices.clone();
-                            let name = |d: &Option<crate::api::AudioDevice>| {
-                                d.as_ref().map_or("default".to_string(), |d| d.name.clone())
-                            };
-                            tracing::debug!(
-                                "audio: devices: microphone {}, speakers {}",
-                                name(&s.devices.input),
-                                name(&s.devices.output)
-                            );
-                            tracing::debug!(
-                                "audio: voice settings: echo cancellation {}, noise suppression {}, gain control {}",
-                                s.voice.echo_cancellation,
-                                s.voice.noise_suppression,
-                                s.voice.auto_gain
-                            );
+                            self.log_sound();
                         }
                         Event::VoiceSettings(v) if *v != self.voice.get() => {
                             self.voice.set(*v);
+                            self.log_sound();
                             self.reopen_mics();
                         }
                         Event::DeviceChoice(d) if *d != *self.devices.borrow() => {
                             let old = self.devices.replace(d.clone());
+                            self.log_sound();
                             if old.input != d.input {
                                 self.reopen_mics();
                             }
@@ -440,6 +454,18 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
         cmd: cmd_tx,
         events: events_rx,
         me,
+        together: crate::Together::default(),
         backend: Backend::Remote(bridge),
     })
+}
+
+impl crate::ClientHandle {
+    /// Stop at once, wherever the client is with its work: for a profile to
+    /// erase.
+    pub fn terminate(&self) {
+        self.together.leave(&self.cmd);
+        if let crate::Backend::Remote(b) = &self.backend {
+            b.terminate();
+        }
+    }
 }

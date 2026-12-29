@@ -160,7 +160,7 @@ impl HearthApp {
                 s.focus(window, cx);
             }
         });
-        if !writable && self.settings.is_none() {
+        if !writable && self.settings.is_none() && self.start.shown {
             window.focus(&self.focus, cx);
         }
         if conv.is_some() {

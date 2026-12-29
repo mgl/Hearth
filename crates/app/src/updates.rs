@@ -29,7 +29,10 @@ impl HearthApp {
             let mut retry = RETRY;
             // not before the first settings are saved: they say if it may
             while let Ok((on, proxy)) = this.read_with(cx, |this, _| {
-                (this.updates && this.is_set_up(), this.proxy.clone())
+                // this relay may not be the one where they were changed
+                let s = this.client().together().settings();
+                let on = s.as_ref().is_some_and(|s| s.updates) && this.is_set_up();
+                (on, s.map(|s| s.proxy).unwrap_or_default())
             }) {
                 // off, or no name yet: soon, as that may change
                 let mut wait = if on { DAY } else { RETRY };
@@ -45,7 +48,12 @@ impl HearthApp {
                                 told.clone_from(&found);
                                 let _ = this.update_in(cx, |this, window, cx| {
                                     // turned off meanwhile
-                                    if !this.updates {
+                                    if !this
+                                        .client()
+                                        .together()
+                                        .settings()
+                                        .is_some_and(|s| s.updates)
+                                    {
                                         update::forget();
                                     } else if let Some(found) = found {
                                         window.push_notification(notice(&found), cx);

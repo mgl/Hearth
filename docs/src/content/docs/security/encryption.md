@@ -126,6 +126,9 @@ most 12 KiB, and refused if they are not JPEG images of that size.
   sealed again under the new key. A stored key is written before the state it
   opens, in a file of its own, and the one it replaces is deleted after, so
   the state always opens whenever the save stops.
+- Each of your [relays](../../use/relays/) has a profile of its own, sealed the same
+  way. The app keeps the passphrase in memory while it runs, to open and seal all of
+  them with it. Whoever reads the disk sees how many there are, not which relays.
 - The messages of each conversation are in a file of their own, sealed under
   a random key that only the state holds. Whoever reads the disk without the
   key of the state sees how many conversations there are, their sizes and

@@ -55,15 +55,20 @@ impl HearthApp {
             .into_any_element(),
         ];
         rows.extend(restore);
+        // the rest is not the same on each relay
+        let here = |title: Cow<'static, str>| match self.client.together().several() {
+            true => section_title(format!("{title} · {}", self.relay_title()), p),
+            false => section_title(title, p),
+        };
         v_flex()
             .gap_4()
             .child(card(rows, p))
             .child(self.lock_card(p, cx))
-            .child(section_title(t!("Who can reach me"), p))
+            .child(here(t!("Who can reach me")))
             .child(self.reach_card(p, cx))
-            .child(section_title(t!("Status"), p))
+            .child(here(t!("Status")))
             .child(self.sharing_card(p, cx))
-            .child(section_title(t!("Blocked people"), p))
+            .child(here(t!("Blocked people")))
             .child(self.blocked_people(p))
     }
 
@@ -343,10 +348,10 @@ impl HearthApp {
                 "lock-after",
                 choices,
                 self.lock.after,
-                |this, after, window, cx| {
+                |this, after, _, cx| {
                     this.lock.after = after;
                     this.client.send(Command::SetAutoLock(after));
-                    this.count_idle(window, cx);
+                    cx.emit(Asked::LockChanged);
                     cx.notify();
                 },
                 cx,

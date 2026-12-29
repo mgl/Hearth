@@ -24,6 +24,7 @@ impl Engine {
             self.devices_kept = None;
             self.st.sessions.repeat_handshakes(u64::MAX);
             self.emit(Event::Relay(r.clone()));
+            self.emit(Event::RelayNames(self.st.relay_names.clone()));
             self.dirty = true;
             self.max_file = MAX_FILE;
             self.st.last_there = 0;
@@ -41,6 +42,26 @@ impl Engine {
         if from != 0 && from < gone {
             self.emit(Event::Away { from, to: gone });
         }
+    }
+
+    /// What the relay calls itself may change at each connection.
+    fn relay_says_its_name(&mut self, name: &str) {
+        let name = clean(name, MAX_RELAY_NAME, false);
+        if name != self.st.relay_names.announced {
+            self.st.relay_names.announced = name;
+            self.relay_named();
+        }
+    }
+
+    /// The user calls the relay so, or with an empty name as it says.
+    pub(super) fn rename_relay(&mut self, name: &str) {
+        self.st.relay_names.chosen = clean(name, MAX_RELAY_NAME, false);
+        self.relay_named();
+    }
+
+    fn relay_named(&mut self) {
+        self.dirty = true;
+        self.emit(Event::RelayNames(self.st.relay_names.clone()));
     }
 
     /// From time to time while connected, in case the app is killed.
@@ -118,10 +139,12 @@ impl Engine {
                 pass,
                 max_file,
                 keep_messages,
+                name,
                 tcp,
             } => {
                 self.connected = true;
                 self.back_after(keep_messages, now_millis());
+                self.relay_says_its_name(&name);
                 self.share_presence_again();
                 self.over_tcp = tcp;
                 // those for the last connection

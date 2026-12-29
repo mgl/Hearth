@@ -4,8 +4,8 @@
 
 use crate::store::{MAX_QUEUE_BYTES, MAX_QUEUE_MSGS};
 use anyhow::{Context, Result, bail, ensure};
-use hearth_proto::MAX_ROOM_SIZE;
 use hearth_proto::rate::{MAX_VIDEO, MIN_VIDEO};
+use hearth_proto::{MAX_RELAY_NAME, MAX_ROOM_SIZE};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,8 @@ pub const DEFAULTS: &str = include_str!("../relay.toml");
 /// The settings; `relay.toml` documents them.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Config {
+    /// Told to the apps; empty: none.
+    pub name: String,
     pub listen: SocketAddr,
     /// `None`: in memory only.
     #[serde(deserialize_with = "path")]
@@ -141,7 +143,12 @@ impl Default for Config {
 
 impl Config {
     fn check(settings: Table) -> Result<Self> {
-        let c: Self = settings.try_into()?;
+        let mut c: Self = settings.try_into()?;
+        c.name = c.name.trim().into();
+        ensure!(
+            c.name.chars().count() <= MAX_RELAY_NAME && !c.name.contains(char::is_control),
+            "name is over 48 characters, or on several lines"
+        );
         let m = &c.messages;
         ensure!(
             m.keep >= Duration::from_secs(3600),
@@ -401,6 +408,7 @@ mod tests {
         assert_eq!(
             c,
             Config {
+                name: String::new(),
                 listen: "0.0.0.0:7443".parse().unwrap(),
                 data: Some("hearth-server-data".into()),
                 connections: Connections {
@@ -479,6 +487,15 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_has_a_name_of_at_most_48_characters() {
+        let name = |n: usize| read("", &[("HEARTH_NAME", &"é".repeat(n))], &[]);
+        assert_eq!(name(48).unwrap().name.chars().count(), 48);
+        assert!(name(49).is_err());
+        let c = read("name = \" Chez Zoé \"", &[], &[]).unwrap();
+        assert_eq!(c.name, "Chez Zoé");
+    }
+
+    #[test]
     fn each_source_wins_over_the_one_before() {
         let file = "data = \"\"\n[connections]\nmax = 1\nper_ip = 1\n[files]\nkeep = \"1 day\"";
         let env = [
@@ -533,6 +550,7 @@ mod tests {
                 "[files]\nmax = 1",
                 "unknown setting `files.max`, not one of: ",
             ),
+            ("name = \"a\\nb\"", "name is over 48"),
             ("file = 1", "unknown setting `file`"),
             ("files = 1", "`files` is a section"),
             ("listen", "TOML parse error at line 1"),

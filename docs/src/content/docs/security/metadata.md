@@ -44,6 +44,14 @@ above, so the relay never sees their headers:
   addresses and times can still guess that they belong together; sending
   through a different network path (Tor, a VPN) would prevent that.
 
+## Several relays
+
+The app has [another identity](../../use/relays/#one-identity-for-each-relay), with
+keys of its own, on each relay, and nothing it sends to one names the other. Two
+relays that compare what they log can still guess that a person is on both, by
+the IP address and by the times of connection. Through the same proxy or VPN as
+many others, the address says less.
+
 ## Upload tokens
 
 The relay limits what each identity uploads in a day, without knowing which

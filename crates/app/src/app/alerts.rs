@@ -1,5 +1,4 @@
-//! What tells the user something happened: notifications of the system, and
-//! the count in the window's title.
+//! What tells the user something happened: notifications of the system.
 
 use super::*;
 use gpui::{SystemNotification, SystemNotificationAction, SystemNotificationResponse};
@@ -37,12 +36,17 @@ impl HearthApp {
         };
         tracing::debug!("ui: notification");
         let n = SystemNotification {
-            tag: tag.to_string().into(),
+            tag: self.tag(tag),
             title: title.into(),
             body: body.into(),
             actions,
         };
         crate::notify::show(n, cx);
+    }
+
+    /// Of a notification: the relay, then its place. See [`Relays`].
+    fn tag(&self, place: usize) -> SharedString {
+        format!("{}-{place}", self.start.profile).into()
     }
 
     pub(super) fn notify_call(
@@ -77,12 +81,14 @@ impl HearthApp {
 
     pub(super) fn dismiss(&self, about: impl Fn(&About) -> bool, cx: &App) {
         if let Some(i) = self.notified.iter().position(about) {
-            crate::notify::dismiss(&i.to_string(), cx);
+            crate::notify::dismiss(&self.tag(i), cx);
         }
     }
 
+    /// The user clicked the notification at that place.
     pub(super) fn on_notification(
         &mut self,
+        place: usize,
         r: SystemNotificationResponse,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -91,7 +97,7 @@ impl HearthApp {
             window.activate_window();
             return;
         }
-        let about = r.tag.parse().ok().and_then(|i: usize| self.notified.get(i));
+        let about = self.notified.get(place);
         let Some(about) = about.cloned() else { return };
         match about {
             About::Call(call) if r.action_id.as_deref() == Some("decline") => {
@@ -115,6 +121,7 @@ impl HearthApp {
                 }
             }
         }
+        cx.emit(Asked::Show);
         window.activate_window();
     }
 
@@ -129,23 +136,17 @@ impl HearthApp {
         }
     }
 
-    /// Unread messages in the window's title, muted conversations aside. A
+    /// Unread messages, muted conversations aside. A
     /// request counts for one: a stranger does not choose what we see there.
-    pub(super) fn show_badge(&mut self, window: &mut Window) {
+    pub(super) fn unread(&self) -> u32 {
         let of = |accepted, unread: u32| if accepted { unread } else { unread.min(1) };
         let contacts = self.contacts.values();
         let contacts = contacts.map(|c| (c.muted, of(c.accepted, c.unread)));
         let groups = self.groups.values();
         let groups = groups.map(|g| (g.muted, of(g.accepted, g.unread)));
-        let n = contacts
+        contacts
             .chain(groups)
             .filter_map(|(muted, n)| (!muted).then_some(n))
-            .sum();
-        if std::mem::replace(&mut self.badge, n) != n {
-            window.set_window_title(&match n {
-                0 => "Hearth".into(),
-                n => format!("({n}) Hearth"),
-            });
-        }
+            .sum()
     }
 }

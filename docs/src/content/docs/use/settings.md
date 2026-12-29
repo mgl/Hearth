@@ -16,9 +16,11 @@ description: Every part of the settings, and every keyboard shortcut.
 | **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, the folder of saved files, how many messages each conversation keeps |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk, the quality of your videos |
 | **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume |
-| **Connection** | the relay you use, how long it keeps your messages, and the proxy to reach it |
+| **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |
 
-What you change applies at once, to the call in progress too.
+What you change applies at once, to the call in progress too. With
+[several relays](../relays/), the first two parts, who sees when you are online and
+the backup are for the one on screen, and the rest is for all of them.
 
 **Microphone** and **Speakers** are the devices for calls, or the system's
 default. Hearth switches back on its own when a device you chose is unplugged
@@ -72,6 +74,7 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> | send / new line (can be changed in the settings) |
 | <kbd>↑</kbd> in an empty composer | edit your last message |
 | <kbd>Esc</kbd> | stop replying, editing or searching; go back in the settings |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | go to another [relay](../relays/) |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | search |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | mute or unmute your microphone, in a call |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | stop hearing the call, or hear it again |

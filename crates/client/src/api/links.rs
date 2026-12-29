@@ -135,6 +135,14 @@ impl Link {
         GroupInvite::parse(s).map(Link::Group).or_else(contact)
     }
 
+    /// The relay where those it is about are.
+    pub fn relay(&self) -> Option<&Relay> {
+        match self {
+            Link::Contact(i) => i.relay.as_ref(),
+            Link::Group(i) => i.relay.as_ref(),
+        }
+    }
+
     pub fn open(self) -> Command {
         match self {
             Link::Contact(i) => Command::AcceptInvite(i),
@@ -291,6 +299,9 @@ mod tests {
             "{link}"
         );
         assert_eq!(Invite::parse(&format!(" {link}\n")), Some(full.clone()));
+        assert_eq!(Link::parse(&link).unwrap().relay(), full.relay.as_ref());
+        assert_eq!(Relay::parse(&relay.to_string()), full.relay);
+        assert_eq!(Relay::parse("no port"), None);
         let bare = Invite {
             id,
             name: String::new(),
@@ -361,7 +372,9 @@ mod tests {
             GroupInvite::parse(&format!(" {link}\n")),
             Some(full.clone())
         );
-        assert_eq!(Link::parse(&link), Some(Link::Group(full.clone())));
+        let parsed = Link::parse(&link).unwrap();
+        assert_eq!(parsed.relay(), full.relay.as_ref());
+        assert_eq!(parsed, Link::Group(full.clone()));
         let crowd = GroupInvite {
             admins: (0..9).map(|_| id()).collect(),
             relay: None,

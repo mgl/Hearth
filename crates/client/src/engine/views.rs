@@ -74,6 +74,7 @@ impl Engine {
             turned_away: self.people_away(),
             auto_lock: self.st.auto_lock,
             relay: self.st.relay.clone(),
+            relay_names: self.st.relay_names.clone(),
             voice: self.st.voice,
             push_to_talk: self.st.push_to_talk.clone(),
             updates: self.st.updates,

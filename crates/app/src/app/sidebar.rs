@@ -121,9 +121,20 @@ impl HearthApp {
             .bg(p.side)
             .border_r_1()
             .border_color(p.side_border)
-            .child(match self.titled {
-                true => div().h_3(),
-                false => h_flex()
+            .child(match (self.titled, &self.relay) {
+                (_, Some(_)) => h_flex()
+                    .h(scaled(if self.titled { 48. } else { 56. }))
+                    .flex_none()
+                    .px_4()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.side_fg)
+                            .child(self.relay_title()),
+                    ),
+                (true, None) => div().h_3(),
+                (false, None) => h_flex()
                     .h(scaled(56.))
                     .flex_none()
                     .px_4()
@@ -626,6 +637,21 @@ impl HearthApp {
             .hover(move |s| s.bg(hover))
             .text_sm()
             .text_color(if speaking { p.side_fg } else { p.muted_fg })
+    }
+
+    /// What to call the relay: its name, or else its address.
+    pub(super) fn relay_title(&self) -> SharedString {
+        let host = |r: &Relay| {
+            r.addr
+                .rsplit_once(':')
+                .map_or("", |(host, _)| host)
+                .to_string()
+        };
+        match (self.relay_names.shown(), &self.relay) {
+            (Some(name), _) => name.to_string().into(),
+            (None, Some(relay)) => host(relay).into(),
+            (None, None) => t!("No relay set").into(),
+        }
     }
 
     /// How the connection is, and its color.

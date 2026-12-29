@@ -435,30 +435,36 @@ impl HearthApp {
 
     fn save_relay(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = &self.settings {
-            self.use_relay(s.relay.read(cx).value().trim());
+            let relay = s.relay.read(cx).value().trim().to_string();
+            self.use_relay(&relay, cx);
         }
         cx.notify();
     }
 
     /// Use the relay typed: its address, or the invite of a friend, for their
     /// relay and to add them or join their group.
-    pub(super) fn use_relay(&self, relay: &str) {
+    pub(super) fn use_relay(&self, relay: &str, cx: &mut Context<Self>) {
         let current = self.relay.as_ref().map(|r| &r.addr);
-        let link = Link::parse(relay);
-        let theirs = match &link {
-            Some(Link::Contact(i)) => i.relay.as_ref(),
-            Some(Link::Group(i)) => i.relay.as_ref(),
-            None => None,
-        };
-        if let Some(theirs) = theirs {
-            if current != Some(&theirs.addr) {
+        let link = Link::parse(relay).filter(|l| l.relay().is_some());
+        if let Some(link) = link {
+            if self.is_elsewhere(&link) {
+                cx.emit(Asked::Follow(link));
+                return;
+            }
+            if let Some(theirs) = link.relay().filter(|_| current.is_none()) {
                 self.client
                     .send(Command::SetRelay(theirs.clone().portable().to_string()));
             }
-            self.client.send(link.unwrap().open());
+            self.client.send(link.open());
         } else if !relay.is_empty() && current.is_none_or(|c| c != relay) {
             self.client.send(Command::SetRelay(relay.to_string()));
         }
+    }
+
+    /// Whether a link leads to another relay than ours.
+    pub(super) fn is_elsewhere(&self, link: &Link) -> bool {
+        let other = |ours: &Relay| link.relay().is_some_and(|r| r.addr != ours.addr);
+        self.relay.as_ref().is_some_and(other)
     }
 
     fn list_devices(&self) {
@@ -966,7 +972,11 @@ impl HearthApp {
             rows.push(wide(t!("Relay"), relay_help(), relay, p).into_any_element());
         }
         rows.extend(self.mailbox_row(p));
-        let connection = v_flex().gap_4().child(card(rows, p));
+        let connection = v_flex()
+            .gap_4()
+            .child(card(rows, p))
+            .child(section_title(t!("My relays"), p))
+            .child(self.start.relays.clone());
         // the browser has its own proxy
         if cfg!(target_arch = "wasm32") {
             return connection;

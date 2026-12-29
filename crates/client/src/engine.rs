@@ -648,6 +648,7 @@ impl Engine {
                 self.error(text!("This device was removed from your identity."));
             }
             Command::SetRelay(addr) => self.set_relay(&addr),
+            Command::RenameRelay(name) => self.rename_relay(&name),
             Command::AcceptInvite(Invite { id, name, relay }) => {
                 self.use_relay_of(relay, "This contact");
                 // as a command: our other devices add them too

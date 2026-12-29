@@ -1,7 +1,7 @@
 //! The window around the app: its title bar, in the app's colors, in the
 //! place of the system's.
 
-use crate::{assets, boot::Boot};
+use crate::{app::Relays, assets};
 use gpui::{Context, Decorations, Entity, MouseButton, Window, deferred, div, img, prelude::*, px};
 use gpui_component::{ActiveTheme, TitleBar, h_flex, v_flex};
 
@@ -10,11 +10,11 @@ use gpui_component::{ActiveTheme, TitleBar, h_flex, v_flex};
 pub(crate) const ABOVE_DIALOGS: usize = usize::MAX;
 
 pub struct Frame {
-    content: Entity<Boot>,
+    content: Entity<Relays>,
 }
 
 impl Frame {
-    pub fn new(content: Entity<Boot>) -> Self {
+    pub fn new(content: Entity<Relays>) -> Self {
         Self { content }
     }
 }

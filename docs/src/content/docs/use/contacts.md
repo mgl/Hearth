@@ -52,8 +52,7 @@ name. Your friend pastes it:
 
 With the fingerprint, their app accepts your relay only with that
 certificate, from the first connection. If they already use another relay,
-Hearth adds you and warns them: you cannot reach each other until you use
-the same relay.
+Hearth offers to [add yours](../relays/) beside it.
 
 On the desktop, clicking the link opens it in Hearth, which starts if it is
 not running. The packages register `hearth://` links: the macOS app on its

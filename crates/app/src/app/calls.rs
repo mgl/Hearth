@@ -85,6 +85,9 @@ impl HearthApp {
                 Command::DeclineCall(call)
             });
             self.call_answered(call, cx);
+            if yes {
+                cx.emit(Asked::Show);
+            }
             cx.notify();
         }
     }

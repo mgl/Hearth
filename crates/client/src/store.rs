@@ -14,11 +14,11 @@
 //! save), Web Locks API against a second tab.
 
 #[cfg(target_arch = "wasm32")]
-mod browser;
+pub(crate) mod browser;
 #[cfg(not(target_arch = "wasm32"))]
-mod cut;
+pub(crate) mod cut;
 #[cfg(not(target_arch = "wasm32"))]
-mod disk;
+pub(crate) mod disk;
 mod history;
 mod seal;
 mod state;

@@ -96,6 +96,12 @@ impl Relay {
         }
         self
     }
+
+    /// What [`Command::SetRelay`] takes, or none if it is no address.
+    pub fn parse(s: &str) -> Option<Self> {
+        let (addr, pins) = crate::net::parse_server(s).ok()?;
+        Some(Self { addr, pins })
+    }
 }
 
 /// `host:port#pin,pin`, as [`Command::SetRelay`] takes it.
@@ -106,6 +112,23 @@ impl std::fmt::Display for Relay {
             true => f.write_str(&self.addr),
             false => write!(f, "{}#{}", self.addr, pins.join(",")),
         }
+    }
+}
+
+/// The names of the relay; empty when there is none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayNames {
+    /// What it says (untrusted, display only).
+    pub announced: String,
+    /// What the user prefers.
+    pub chosen: String,
+}
+
+impl RelayNames {
+    /// The one to show, if there is one.
+    pub fn shown(&self) -> Option<&str> {
+        let mut names = [&self.chosen, &self.announced].into_iter();
+        names.find(|n| !n.is_empty()).map(String::as_str)
     }
 }
 
@@ -168,6 +191,9 @@ pub enum Command {
     /// the profile: answered by [`Event::Relay`], or [`Event::Error`] for an
     /// address that does not parse.
     SetRelay(String),
+    /// Call the relay so, for this device only; an empty name goes back to
+    /// the one it announces. Answered by [`Event::RelayNames`].
+    RenameRelay(String),
     /// Add the contact an invite names and, for a profile without a relay,
     /// use theirs. With another relay than theirs, the contact is added and
     /// an [`Event::Error`] says that they cannot be reached from it.
@@ -1162,6 +1188,7 @@ pub struct Snapshot {
     pub auto_lock: Option<u16>,
     /// `None` until one is set.
     pub relay: Option<Relay>,
+    pub relay_names: RelayNames,
     pub voice: VoiceSettings,
     pub push_to_talk: PushToTalk,
     /// Whether the desktop app looks for updates.
@@ -1208,6 +1235,8 @@ pub enum Event {
     Connection(ConnState),
     /// The relay now in use, or the certificate it was pinned to.
     Relay(Relay),
+    /// After a change, of the relay or of a name.
+    RelayNames(RelayNames),
     Profile {
         display_name: String,
         picture: Option<Arc<Vec<u8>>>,

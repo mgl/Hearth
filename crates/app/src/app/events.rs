@@ -23,7 +23,6 @@ impl HearthApp {
         for e in events {
             self.on_event(e, window, cx);
         }
-        self.show_badge(window);
         match shown {
             Shown::Sidebar => self.panes.draw_sidebar(cx),
             Shown::Main => self.panes.draw_main(cx),
@@ -53,7 +52,12 @@ impl HearthApp {
             Event::Ready(s) => self.on_ready(*s, window, cx),
             Event::Connection(c) => {
                 match &c {
-                    ConnState::Connected { .. } => self.trouble = None,
+                    ConnState::Connected { .. } => {
+                        if !matches!(self.conn, ConnState::Connected { .. }) {
+                            tracing::debug!("ui: online");
+                        }
+                        self.trouble = None;
+                    }
                     ConnState::Offline { reason, .. } => self.trouble = Some(reason.into()),
                     ConnState::Connecting { .. } => {}
                 }
@@ -67,9 +71,13 @@ impl HearthApp {
                 self.faces.set_me(picture);
             }
             Event::Relay(r) => self.relay = Some(r),
+            Event::RelayNames(n) => self.relay_names = n,
             Event::Passphrase(on) => {
                 self.passphrase = on;
-                self.count_idle(window, cx);
+                cx.emit(Asked::LockChanged);
+                if !self.start.shown {
+                    return; // the one on screen says it for all
+                }
                 tracing::debug!("ui: passphrase {}", if on { "set" } else { "removed" });
                 window.push_notification(
                     Notification::success(if on {
@@ -98,7 +106,7 @@ impl HearthApp {
             Event::Restored => {
                 self.close_modal(window, cx);
                 #[cfg(not(target_arch = "wasm32"))]
-                cx.emit(Restored);
+                cx.emit(Asked::Restored);
                 #[cfg(target_arch = "wasm32")]
                 crate::web::reload();
             }
@@ -220,14 +228,27 @@ impl HearthApp {
 
             // what they say is not for whoever passes by
             e @ (Event::Notice(_) | Event::Error(_)) if self.lock.on() => self.lock.hold(e),
-            Event::Notice(s) => window.push_notification(Notification::info(say(&s)), cx),
-            Event::Error(s) => window.push_notification(Notification::error(say(&s)), cx),
+            Event::Notice(s) => self.tell(Notification::info(say(&s)), window, cx),
+            Event::Error(s) => self.tell(Notification::error(say(&s)), window, cx),
         }
+    }
+
+    /// Show what the core says, with the name of the relay unless it is the
+    /// one on screen.
+    fn tell(&self, said: Notification, window: &mut Window, cx: &mut App) {
+        let said = match self.start.shown {
+            true => said,
+            false => said.title(self.relay_title()),
+        };
+        window.push_notification(said, cx);
     }
 
     /// The whole state, once the profile is open.
     fn on_ready(&mut self, s: Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        let passphrase = self.start.passphrase.take();
+        let settings = self.client.settle(&s, passphrase);
         self.display_name = s.display_name;
+        self.relay_names = s.relay_names;
         self.contacts = s.contacts.into_iter().map(|c| (c.id, c)).collect();
         self.groups = s.groups.into_iter().map(|g| (g.id, g)).collect();
         self.blocked = s.blocked.into_iter().collect();
@@ -245,17 +266,9 @@ impl HearthApp {
         if let Some((_, conv, channel)) = latest {
             self.show(Some(conv), channel, window, cx);
         }
-        self.voice = s.voice;
-        self.push_to_talk = s.push_to_talk;
         self.faces.set_me(s.picture);
         self.contacts.values().for_each(|c| self.faces.contact(c));
         self.groups.values().for_each(|g| self.faces.group(g));
-        self.devices = s.devices;
-        self.proxy = s.proxy;
-        self.alerts = s.alerts;
-        self.preferences = s.preferences;
-        self.apply_preferences(window, cx);
-        self.picker_settings = s.picker;
         self.saying = s.status;
         self.sharing = s.sharing;
         self.privacy = s.privacy;
@@ -263,23 +276,73 @@ impl HearthApp {
         self.volumes = s.volumes.into_iter().collect();
         self.relay = s.relay;
         self.passphrase = s.passphrase;
-        self.lock.after = s.auto_lock;
-        self.count_idle(window, cx);
         self.own_devices = s.own_devices;
         self.removed = s.removed;
+        crate::theme::saved(settings.appearance, window, cx);
+        crate::i18n::saved(settings.language.clone());
+        self.use_settings(settings, window, cx);
+        self.ask_name(window, cx);
+        self.start.ready = true;
+        cx.emit(Asked::Ready);
+        tracing::debug!("ui: ready");
+    }
+
+    /// The settings of all the relays, which may have changed while another
+    /// one was on screen.
+    fn use_settings(
+        &mut self,
+        s: hearth_client::Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.voice = s.voice;
+        self.push_to_talk = s.push_to_talk;
+        self.devices = s.devices;
+        self.proxy = s.proxy;
+        self.alerts = s.alerts;
+        self.preferences = s.preferences;
+        self.picker_settings = s.picker;
         self.updates = s.updates;
+        self.lock.after = s.auto_lock;
         self.graphics_card = s.graphics_card;
         self.screen_sound = s.screen_sound;
-        crate::theme::saved(s.appearance, window, cx);
-        if crate::i18n::saved(s.language) {
-            self.language_changed(window, cx);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        self.look_for_updates(window, cx);
-        if !self.is_set_up() {
+        self.apply_preferences(window, cx);
+        self.language_changed(window, cx);
+    }
+
+    /// The first questions, if they are not answered yet.
+    fn ask_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.start.shown && !self.start.given && !self.is_set_up() {
             self.open_setup(window, cx);
         }
-        tracing::debug!("ui: ready");
+    }
+
+    /// This relay takes the place of another on screen, with its
+    /// conversations first where there is room for one thing.
+    pub(crate) fn come(&mut self, listing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.start.shown = true;
+        if let Some(s) = self.client.together().settings() {
+            self.use_settings(s, window, cx);
+        }
+        let some = !self.contacts.is_empty() || !self.groups.is_empty();
+        self.listing = listing && self.narrow && some;
+        match self.current {
+            Some(conv) if !self.narrow && !self.is_request(conv) => {
+                self.composer.update(cx, |s, cx| s.focus(window, cx))
+            }
+            _ => window.focus(&self.focus, cx),
+        }
+        self.mark_read(window, cx);
+        self.ask_name(window, cx);
+        cx.notify();
+    }
+
+    /// Another relay takes its place: it goes on without being seen.
+    pub(crate) fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_settings(window, cx);
+        self.talk(Held::Here, false);
+        (self.picking, self.hovered) = (None, None);
+        self.start.shown = false;
     }
 
     fn on_contact(&mut self, c: ContactView, window: &mut Window, cx: &mut Context<Self>) {
@@ -346,7 +409,6 @@ impl HearthApp {
             self.levels.clear();
             self.quality = None;
             self.talk(Held::Here, false);
-            self.lock.used();
         }
         let error = |c: &Option<CallView>| c.as_ref().and_then(|c| c.audio_error.clone());
         if let Some(e) = error(&c).filter(|e| error(&self.call).as_ref() != Some(e)) {

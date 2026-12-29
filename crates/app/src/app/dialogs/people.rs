@@ -37,7 +37,17 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        match Link::parse(&d.id.read(cx).value()) {
+        let link = Link::parse(&d.id.read(cx).value());
+        // nobody there is reached from here
+        if let Some(mut link) = link.clone().filter(|l| self.is_elsewhere(l)) {
+            let name = typed(&d.name, cx);
+            if let (Link::Contact(i), false) = (&mut link, name.is_empty()) {
+                i.name = name;
+            }
+            cx.emit(Asked::Follow(link));
+            return true;
+        }
+        match link {
             Some(Link::Group(invite)) => {
                 let conv = ConvId::Group(invite.group);
                 let known = self.groups.get(&invite.group);
