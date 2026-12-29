@@ -87,7 +87,9 @@ Also run what matches your change:
 - **`unsafe` stays rare**: the libopus FFI, the wasm C library shims, and a
   few lock-free buffer paths. Each block says why it is sound.
 - **Dependencies** must pass `cargo deny check`: allowed licenses, no
-  advisories, crates.io sources only.
+  advisories (unmaintained crates included), crates.io sources only. Prefer
+  crates that are maintained and widely used; if one is young or little used,
+  pin it and say in the pull request why nothing better exists.
 
 ## Commits and pull requests
 

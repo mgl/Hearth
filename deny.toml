@@ -4,11 +4,20 @@
 all-features = true
 
 [advisories]
-# every RustSec advisory fails the build, unmaintained crates included;
+# every RustSec advisory fails the build, unmaintained crates included, even
+# those that only our dependencies use (not cargo-deny's default);
 # exceptions go here, each with the reason it does not apply
 version = 2
 yanked = "deny"
-ignore = []
+unmaintained = "all"
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste: a macro, run at build time only; gpui-component, nokhwa and rav1d use it" },
+    { id = "RUSTSEC-2026-0374", reason = "basic-toml: read at build time only, by askama (uniffi)" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: GPUI reads fonts with it, those of the app and of the system, never those of others" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: now part of zbus 6, by the same author; GPUI (accesskit, ashpd) still uses zbus 5" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: as zvariant" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: as zvariant" },
+]
 
 [licenses]
 version = 2
