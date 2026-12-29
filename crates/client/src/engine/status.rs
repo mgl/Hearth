@@ -23,8 +23,8 @@ const CHECKED: Duration = Duration::from_secs(30);
 /// would not carry more.
 const AT_ONCE: usize = 4;
 const AT_ONCE_IN_CALL: usize = 1;
-/// A key serves that long.
-const KEY_LASTS_MS: u64 = 7 * 24 * 3600 * 1000;
+/// A key serves that long: a week.
+const KEY_LASTS_MS: u64 = 604_800_000;
 /// Keys kept from devices of people we do not know, who may still turn out
 /// to be friends.
 const KEYS_OF_STRANGERS: usize = 1024;

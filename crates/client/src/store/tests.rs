@@ -1,7 +1,7 @@
 use super::cut;
 use super::seal::argon2_key;
 use super::*;
-use crate::api::{AttachmentView, ConvId, MessageStatus, MessageView};
+use crate::api::{AttachmentView, Audience, ConvId, MessageStatus, MessageView, Status};
 use crate::content::{FileRef, GroupState, Message, Part};
 use crate::group::{Group, GroupEdit};
 use hearth_crypto::prims::random;
@@ -499,6 +499,8 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     st.entered = Some([1; 16]);
     st.uploads.insert([1; 16], outgoing());
     st.saves.insert([1; 16], (A, "b".into()));
+    let key = SharedSeal::status(&[1; 32]);
+    st.status_given.insert([1; 32], (key, 1));
     let backup = st.backup("pass").unwrap();
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
@@ -509,6 +511,7 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     assert_eq!([A, B].map(|c| st.history[&c].len()), [1, 1]);
     let gone = st.in_voice.is_empty() && st.entered.is_none();
     assert!(gone, "that was true at the time");
+    assert!(st.status_given.is_empty(), "it gives new ones");
     // this device goes on with them
     assert!(st.uploads.is_empty() && st.saves.is_empty());
     s.save(&mut st).unwrap();
@@ -623,6 +626,9 @@ fn a_device_takes_the_whole_copy() {
     st.people.insert(other.me, Person { devices });
     st.display_name = "Ada".into();
     st.picture = Some(Arc::new(vec![1]));
+    let text = "Away".into();
+    st.status = Some(Status { text, until: None });
+    st.sharing.with = Audience::Groups;
     st.device_names.insert(other.me, "Laptop".into());
     st.blocked.insert(other.me, "Eve".into());
     group(&mut st, "a");
@@ -648,11 +654,17 @@ fn a_device_takes_the_whole_copy() {
     new.entered = Some([2; 16]);
     new.uploads.insert([1; 16], outgoing());
     new.saves.insert([1; 16], (A, "b".into()));
+    let key = SharedSeal::status(&[1; 32]);
+    new.status_given.insert(other.me, (key.clone(), 1));
+    new.status_keys.insert(other.me, key);
     new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
+    assert!(new.status.is_some() && new.sharing == st.sharing);
     assert!(new.copy() == st.copy());
     assert!(new.root.is_none() && new.entered.is_none());
     assert!(new.list_sent.is_empty(), "nobody knows the new list");
     assert!(new.uploads.is_empty() && new.saves.is_empty());
+    let keys = (new.status_given.len(), new.status_keys.len());
+    assert_eq!(keys, (0, 0), "those of the identity it had");
 }
 
 #[test]
