@@ -1,6 +1,6 @@
 ---
 title: Size a relay
-description: What a Hearth relay needs for thousands of people, measured; how it stores and synchronises, and how to measure your own machine.
+description: What a relay needs for thousands of people, measured, and how to measure your own.
 ---
 
 One relay on a small machine serves thousands of people.
@@ -11,7 +11,7 @@ One relay on a small machine serves thousands of people.
 |---|---|
 | **Memory** | 300 MiB, and 80 KiB per connection. An app holds two: one signed in, one anonymous. |
 | **Processor** | One core for each 100,000 voice packets sent per second (500 calls of five people, one of them talking), or each 5,000 messages per second. |
-| **Files** | What people send in `files.keep` (30 days): 20 MB a day each is 600 MB per person, twice that over all with several relays. Beyond one disk, use [a bucket](../deploy/#files-in-a-bucket). |
+| **Files** | What people send in `files.keep` (30 days): 20 MB a day each is 600 MB per person, twice that over all with several relays. Beyond one disk, use [a bucket](../bucket/). |
 | **Disk space** | `files.storage`, `messages.storage` and a quarter more, and 13 KB per person for their keys. |
 | **Disk speed** | An SSD: the relay answers a sender once the message is on disk. Those that arrive together share a write. |
 | **Network** | Of voice and video, what each talker sends, times the listeners. |
@@ -59,7 +59,7 @@ half of it. The clients speak the real protocol over QUIC, without encrypting.
 
 ## When to run several relays
 
-Run [several relays](../deploy/#several-relays) for one of two reasons:
+Run [several relays](../cluster/) for one of two reasons:
 
 - **So that the service goes on** when a machine stops or is updated. Take
   three.
@@ -79,7 +79,7 @@ follows the number of relays, up to 32.
 - Each relay has an embedded store ([fjall](https://github.com/fjall-rs/fjall)).
   What a message costs does not depend on how many wait.
 
-[Architecture](../../reference/architecture/#what-the-relay-stores) has the
+[Architecture](../../internals/relay/#what-the-relay-stores) has the
 details.
 
 ## Measure your own

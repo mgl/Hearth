@@ -1,0 +1,98 @@
+---
+title: Profile and contacts
+description: Your identity, invite links, contacts, requests, blocking and safety numbers.
+---
+
+## Your profile
+
+The first time Hearth starts, it creates your identity on this device and
+asks for your name and a relay. You can change your name and add a picture in
+the settings (<kbd>Ctrl</kbd>+<kbd>,</kbd>). Both are only sent, encrypted, to
+your contacts and to the members of your groups.
+
+The **relay** is the server that carries your encrypted messages and calls:
+`host:port`, for example `relay.example.org:7443`. You and your contacts must
+use the same one. If a friend sent you an invite link, paste it in the relay
+field: Hearth takes their relay and adds them as a contact. Otherwise
+[run your own](../../relay/deploy/). Change it in the settings; the browser version
+uses the relay of the page it was opened from.
+
+Your **ID** is how people reach you: a base58 string derived from your public
+key. It is not secret.
+
+There is no account, and nobody asks who you are. Your identity is the private
+key in your profile folder. If you lose it, only a
+[backup](../devices/#back-up-and-move-your-profile) brings it back.
+
+| System | Profile folder |
+|---|---|
+| Linux | `~/.local/share/hearth` |
+| macOS | `~/Library/Application Support/hearth` |
+| Windows | `%LOCALAPPDATA%\hearth` |
+| Browser | the site's storage (IndexedDB) |
+
+**Passphrase**: without one, anyone who can read the folder can open your
+profile. Set it in **Settings › Privacy and security**: Hearth then asks for it
+at each start. Nobody can recover a forgotten passphrase. On the desktop,
+`HEARTH_PASSPHRASE` gives it without the prompt.
+
+## Invite a friend
+
+Click **Copy my invite link**, next to your name at the bottom left, and send
+the link to your friend any way you like. It looks like
+`hearth://add/7Hq3…?relay=relay.example.org:7443&pin=…&name=Alice` and holds
+your ID, your relay, the fingerprint of the relay's certificate and your
+name. Your friend pastes it:
+
+- on first launch, in the relay field: they join your relay and have you as
+  a contact in one step;
+- later, in **Add contact** (<kbd>Ctrl</kbd>+<kbd>N</kbd>), which also takes
+  a bare ID and [links to groups](../groups/#invite-with-a-link).
+
+With the fingerprint, their app accepts your relay only with that
+certificate, from the first connection. If they already use another relay,
+Hearth adds you and warns them: you cannot reach each other until you use
+the same relay.
+
+On the desktop, clicking the link opens it in Hearth, which starts if it is
+not running. The packages register `hearth://` links: the macOS app on its
+first launch, the Windows app at each start, and `install.sh` on Linux
+(through `xdg-mime`). The link can also be given as the app's argument:
+`hearth 'hearth://add/…'`. Each profile runs in one app at a time: a second
+launch hands its link to the open app and exits.
+
+## Contacts
+
+**Add a contact**: <kbd>Ctrl</kbd>+<kbd>N</kbd>, paste their ID, and give them
+a name. That name is yours alone; the contact's own name appears next to it
+once they accept.
+
+When someone who is not in your contacts writes to you, or adds you to a
+group, it waits under **Requests**, at the top of the sidebar:
+
+- **Accept** makes them a contact, or joins the group.
+- **Refuse** deletes the conversation, or leaves the group. They can ask
+  again.
+- **Block** also drops whatever they send from then on.
+
+Until you accept, they cannot call you, the pictures they send are not
+downloaded, and the name they announce is shown with a **(?)**. At most 100 requests
+wait at once: those of new strangers are dropped until you answer some.
+
+**Block someone**: in their details (<kbd>Ctrl</kbd>+<kbd>I</kbd>), or in the
+list of a group's members. You receive nothing from them any more: no
+messages, calls or invitations, and in the groups you share, neither what
+they write nor their voice. They are not told, and still receive what you
+write in those groups. **Settings › Privacy and security** lists them and
+unblocks them; adding them as a contact does too. Your app does the blocking:
+the relay cannot tell who writes to you, and knows nothing of your list.
+
+To remove a contact, open the conversation's details (<kbd>Ctrl</kbd>+<kbd>I</kbd>)
+and choose **Remove contact**.
+
+## Verify a contact
+
+Each conversation has a 60-digit **safety number**, shown in the details
+(<kbd>Ctrl</kbd>+<kbd>I</kbd>). You and your contact see the same number only
+if nobody, the relay included, has put their own keys between you. Compare it
+in person, or over a call where you recognize each other's voice.

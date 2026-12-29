@@ -45,9 +45,9 @@ const narrow = { alt, widths: [400, 800], sizes: '20rem', loading: 'lazy' } as c
 	h1 {
 		max-width: 14ch;
 		color: var(--sl-color-white);
-		font-size: clamp(2.6rem, 7.5vw, 5rem);
+		font-size: clamp(2.6rem, 7.5vw, 5.25rem);
 		font-weight: 700;
-		letter-spacing: -0.035em;
+		letter-spacing: -0.045em;
 		line-height: 1.02;
 		text-wrap: balance;
 	}
@@ -59,6 +59,12 @@ const narrow = { alt, widths: [400, 800], sizes: '20rem', loading: 'lazy' } as c
 	}
 	.home-hero :global(.command) {
 		max-width: 43rem;
+	}
+	.actions :global(.sl-link-button.primary) {
+		border-color: transparent;
+		background: var(--hearth-flame);
+		color: #17100d;
+		font-weight: 600;
 	}
 	.actions {
 		display: flex;

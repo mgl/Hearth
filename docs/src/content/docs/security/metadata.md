@@ -1,0 +1,84 @@
+---
+title: Metadata
+description: "What the relay is not told, and how: sealed envelopes, anonymous connections and upload tokens."
+---
+
+The relay has to know where a message goes. It is not told who sends it, and what
+it sees is [listed here](../overview/#what-the-relay-sees).
+
+## Sealed envelopes
+
+Every message the relay carries is sealed a second time, around the layers
+above, so the relay never sees their headers:
+
+- **The first messages of a session** are sealed to the recipient's signed
+  prekey, with X25519 and ML-KEM-768 together. The public key of the sender and
+  its signature of the handshake are inside, with the Double Ratchet header
+  (ratchet key and counters). Signed prekeys are replaced every week, and the
+  old ones forgotten after three: whoever steals the keys of a device later
+  does not learn who had written to it.
+- **The next ones**, as soon as the recipient has answered or the relay has
+  stored a first one, are sealed under a key that both derived from the
+  session.
+- **Group messages** are sealed under a key derived from the group's secret,
+  which only members hold. The group id, the sender and the chain counters
+  are inside. An 8-byte keyed hint, different for every envelope, lets the
+  recipient find the group or the session without trying each key; the relay
+  cannot link two envelopes by it.
+  When a member leaves, is removed, or takes a device off their list, an
+  administrator draws a new group secret, which the member who left, or the
+  device, does not get: it can neither open the
+  group's later envelopes nor find its calls. Members keep the last
+  two secrets to open envelopes sent before they heard of the change.
+- All look like random bytes: the relay cannot tell a direct message from a
+  group message, except by the number of recipients. Sizes do tell the first
+  messages of a session (10 kB, which other messages may have too) and a
+  half of an ML-KEM exchange (1 kB more).
+- The relay does not tell a recipient who sent a message, and does not keep
+  the sender of a queued message: what it stores on disk is recipients,
+  sizes, times and ciphertext.
+- Clients send over a second, **anonymous connection**, which carries no
+  identity: the relay learns recipients, not the sender. They also fetch
+  prekey bundles (who is about to write to whom), upload and download files
+  and make calls over it. Both connections come from the same address, so a relay that records
+  addresses and times can still guess that they belong together; sending
+  through a different network path (Tor, a VPN) would prevent that.
+
+## Upload tokens
+
+The relay limits what each identity uploads in a day, without knowing which
+uploads are whose:
+
+- A signed-in client asks for tokens worth 1 MiB each, by sending blinded
+  random numbers. The relay counts them against the identity and evaluates
+  them with its key: a verifiable oblivious pseudorandom function
+  ([RFC 9497](https://www.rfc-editor.org/rfc/rfc9497), over ristretto255),
+  as in Privacy Pass.
+- The client unblinds the answers and spends the tokens over its anonymous
+  connection. The relay checks that it made each one, and that it was not
+  spent before, but cannot tell to whom it gave it.
+- A relay could mark a client by using a key of its own for it. So clients
+  ask for the key over the anonymous connection, and check the proof that
+  their tokens were made with that same key.
+- The key changes every day at midnight UTC, and tokens with it.
+
+Clients ask for 128 tokens at a time, and those who send files fill up in the
+background when they connect: most uploads do not follow a request for tokens.
+The first one does, and so do those of more than 128 MB, which ask for more as
+they go.
+
+## Several relays
+
+[Relays that make one service](../../relay/cluster/) are as
+untrusted as one: they pass each other what any of them could see, over
+encrypted links, and nothing more. Together they still see that a client's
+signed-in and anonymous connections, which may be with different relays, come
+from the same address. Whoever has their secret can pass for one of them, to
+clients and to the other relays: that is, do what a malicious relay can, not
+read anything.
+
+## Telemetry
+
+The relay's OpenTelemetry metrics are aggregate counts only: no identity, room,
+address or per-user message size is ever an attribute.
+[deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md#observability) lists every metric.

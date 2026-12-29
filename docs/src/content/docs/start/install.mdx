@@ -1,0 +1,98 @@
+---
+title: Install the app
+description: Install Hearth on Windows, Linux or macOS, and keep it up to date.
+sidebar:
+  label: Install
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+:::note[No release yet]
+The packages below come with the first release. Until then,
+[build from source](../../contribute/build/).
+:::
+
+<Tabs syncKey="os">
+<TabItem label="Windows" icon="seti:windows">
+
+On Windows 11, run
+[Hearth-Setup.exe](https://github.com/mgl/hearth/releases/latest/download/Hearth-Setup.exe)
+and click *Install*. Hearth opens when it is done.
+
+Windows may say that it does not know the publisher, because the installer is
+not signed: choose *More info*, then *Run anyway*.
+
+</TabItem>
+<TabItem label="Linux" icon="linux">
+
+```bash
+curl -fsSL https://github.com/mgl/hearth/releases/latest/download/get-hearth.sh | sh
+```
+
+It installs Hearth for you alone, in `~/.local` (another place: `PREFIX`),
+without administrator rights.
+
+The [latest release](https://github.com/mgl/hearth/releases/latest) also has a
+`.deb` and a `.rpm`: `sudo apt install ./hearth-*.deb` or
+`sudo dnf install ./hearth-*.rpm`.
+
+Hearth needs Wayland, Vulkan, PipeWire or ALSA, and glibc 2.39 (Debian 13,
+Ubuntu 24.04, Fedora 40 or later).
+
+</TabItem>
+<TabItem label="macOS" icon="apple">
+
+On macOS 27, with Apple silicon:
+
+```bash
+curl -fsSL https://github.com/mgl/hearth/releases/latest/download/get-hearth.sh | sh
+```
+
+It installs Hearth in *Applications*, without administrator rights.
+
+There is also a disk image,
+[Hearth.dmg](https://github.com/mgl/hearth/releases/latest/download/Hearth.dmg):
+drag Hearth to *Applications*. The app is not notarized, so macOS blocks it the
+first time: allow it in *System Settings*, *Privacy & Security*.
+
+</TabItem>
+</Tabs>
+
+Hearth also runs [in a browser](../../relay/browser/), and there is
+[a prototype for Android](../../contribute/build/#android-app).
+
+## First start
+
+Hearth asks for your name and a relay, the same one as your contacts. Paste a
+friend's invite link, or type an address such as `relay.example.org:7443`. If
+nobody has a relay yet, [run one](../../relay/deploy/).
+
+The relay's certificate is pinned at the first connection. To pin it up front,
+add its SHA-256 hash: `host:port#<sha256>`. Invite links have it already.
+
+## Updates
+
+Hearth looks for a new version once a day, downloads it while you use the app,
+and installs it the next time it starts, or at once with *Restart now*. It
+accepts only files signed by the project. A version that fails to start twice
+gives its place back to the one before.
+
+With the `.deb` or the `.rpm`, Hearth tells you about new versions, and you
+install the new package.
+
+Looking for updates shows your IP address to GitHub: you can turn it off in the
+settings.
+
+## Environment variables
+
+The address of a relay can also be given on the command line
+(`hearth relay.example.org:7443`).
+
+| Variable | Meaning |
+|---|---|
+| `HEARTH_SERVER` | relay address (as the argument; replaces the saved one) |
+| `HEARTH_DATA` | [profile folder](../../use/contacts/#your-profile); uninstalling keeps it |
+| `HEARTH_PASSPHRASE` | passphrase of the profile, instead of typing it at start |
+| `HEARTH_NO_AUDIO` | no audio devices |
+| `HEARTH_LANG` | language of the interface: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN` (default: that of the system) |
+| `HEARTH_THEME` | `light` or `dark`, whatever the settings say |

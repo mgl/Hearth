@@ -1,0 +1,136 @@
+---
+title: Encryption
+description: How messages, groups, calls, files and the profile are encrypted.
+---
+
+## Identities
+
+An ID is the hash of two public keys, Ed25519 and ML-DSA-44. A signature is one
+of each, and both must be right ([post-quantum](../post-quantum/)).
+
+## Direct messages
+
+A handshake derived from PQXDH starts a session, then the Double Ratchet changes
+the key at every message.
+
+- **PQXDH** is X3DH (signed prekey and one-time prekeys) with an ML-KEM-768 key
+  next to the signed prekey, under the same signature. Where X3DH proves who
+  starts a session with X25519 identity keys, Hearth signs the handshake: see
+  [what differs from Signal](../post-quantum/#what-differs-from-signal).
+- **The Double Ratchet** uses AES-256-GCM and padding to 64 bytes. A forged or
+  corrupted message never changes the state. Skipped keys are capped (against
+  denial of service), replays are detected, and both sides may start at once.
+
+## Groups
+
+Each member has a hash chain (Sender Keys), sent to the others over the direct
+sessions.
+
+- **Who writes**: all members have the chain, so each message also carries a
+  proof for each reader: 16 bytes of HMAC-SHA256, under a key that only the
+  writer and that reader have. No member can pass for another.
+- **Who reads**: keys change whenever someone leaves or is removed, who then
+  reads nothing more. A newcomer cannot read the past.
+- **Who decides**: only the group's [administrators](#group-administrators)
+  change it.
+
+## Calls
+
+Each participant has a media key, sent end to end only to those entitled to it:
+the contact, or the group's members. A malicious relay cannot slip in a
+listener.
+
+- **Who listens**: whoever is given your key is shown in the call, even if their
+  app keeps its own key back to listen unnoticed: they stay *connecting*.
+- **When keys change**: whenever someone joins or leaves. The previous key is
+  erased 10 s after the new one arrives.
+- **Each frame** is encrypted with AES-256-GCM, with a counter-based nonce and a
+  128-packet anti-replay window.
+- **Who talks**: everyone in a call has that key, so it does not tell who made a
+  packet. In a call of more than two, each packet of voice or video carries a
+  proof for each of the others: 4 bytes of an HMAC-SHA256 of the packet, with a
+  key that only the sender and that one have. A participant who makes a packet in
+  the name of another passes with one chance in 2³² per packet sent.
+
+## Files and pictures
+
+Each file gets a random 256-bit key and is sealed in 64 KiB AES-256-GCM chunks.
+
+- The nonce holds the chunk index and the associated data the chunk count, so the
+  relay cannot reorder, swap, drop or append chunks.
+- The relay stores only the sealed blob. The key, the blob id, the name, the type
+  and the image dimensions travel inside the end-to-end encrypted message that
+  announces the file.
+- Received names lose their directories and their control and bidirectional
+  characters.
+- The desktop caches files sealed with their own key, next to the encrypted
+  state.
+
+## Group administrators
+
+The relay knows nothing of groups, so each member works out by itself the result
+of changes that two administrators make at once.
+
+- The state of a group lists its administrators, oldest first, each with the
+  number of changes they made. Of two states, members take the one where the
+  oldest administrator who differs made more changes. This is a total order:
+  whatever the order of arrival, everyone ends with the same state, and an old
+  one never comes back. An administrator whose change lost makes it again on
+  top of the state that won.
+- Two devices of one administrator may count the same: a hash of the states
+  then decides, and the device whose change lost makes it again. If one of
+  them made more changes while the other was offline, those of the other are
+  lost.
+- Members take a state only from an administrator of the one they have, and
+  one that takes the role from none of those before them. One who was removed,
+  or lost the role, changes nothing any more.
+- Nothing proves the number of changes. A malicious administrator can claim one
+  that an older one did not make, in which that one leaves the role, and
+  members take it. Another administrator can name them again.
+- Any administrator can add members, and remove those who are not older
+  administrators.
+  Name only people you trust with that.
+
+### Invite links
+
+A link holds a random 128-bit secret, which every member's copy of
+the group's state has, and the IDs of up to three administrators. Whoever
+joins sends the secret to these, over a direct session; the first one online adds
+them. The relay sees neither the link nor what is asked. A link is as good as
+an invitation to anyone who reads it, until an administrator replaces or
+removes it; removing a member, or a device of one, replaces it.
+
+### Pictures and names
+
+Those of the members travel over the direct sessions. A picture
+is made on the device that chose it: scaled down to 128 pixels and encoded
+again, which leaves out where and when it was taken. Those received are at
+most 12 KiB, and refused if they are not JPEG images of that size.
+
+## Authentication to the relay
+
+- **Desktop**: a signature over a TLS exporter (channel binding), so
+  it can be neither replayed nor relayed. The relay's certificate is pinned on
+  first use (TOFU), or explicitly with `host:port#fingerprint`.
+- **Browser**: browsers expose no TLS exporter. The client signs a fresh nonce
+  from the relay, bound to the certificate hashes it accepted (or to the host
+  name under the Web PKI), so a malicious relay cannot reuse the signature with
+  another relay.
+
+## At rest
+
+- The client state is encrypted with AES-256-GCM, under a key derived with
+  Argon2id (64 MiB, 3 passes) from a passphrase the app asks for at start,
+  or, without one, under a random key stored beside the state. A
+  passphrase can be set, changed or removed in the settings: the state is
+  sealed again under the new key. A stored key is written before the state it
+  opens, in a file of its own, and the one it replaces is deleted after, so
+  the state always opens whenever the save stops.
+- The messages of each conversation are in a file of their own, sealed under
+  a random key that only the state holds. Whoever reads the disk without the
+  key of the state sees how many conversations there are, their sizes and
+  when each last changed, but not whose they are.
+- **Desktop**: writes are atomic (fsync then rename). An exclusive lock
+  stops two instances from making the ratchets diverge.
+- **Browser**: IndexedDB (state and key in one transaction per save) and a
+  Web Locks lock that refuses a second tab on the same profile.
