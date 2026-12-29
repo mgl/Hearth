@@ -230,6 +230,7 @@ impl HearthApp {
         self.devices = s.devices;
         self.proxy = s.proxy;
         self.alerts = s.alerts;
+        self.picker_settings = s.picker;
         self.volumes = s.volumes.into_iter().collect();
         self.relay = s.relay;
         self.passphrase = s.passphrase;

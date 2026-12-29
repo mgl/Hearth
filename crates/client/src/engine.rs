@@ -757,6 +757,10 @@ impl Engine {
                 self.dirty = true;
             }
             Command::SetProxy(p) => self.set_proxy(p),
+            Command::SetPicker(p) => {
+                self.st.picker = p;
+                self.dirty = true;
+            }
             Command::ListAudioDevices => crate::audio::list_devices(self.events.clone()),
             Command::SetAudioDevices(d) => self.set_devices(d),
             Command::ShowCamera(on) => {

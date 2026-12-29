@@ -4,7 +4,7 @@ use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
     AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, MessageStatus, MessageView,
-    MsgId, ProxySettings, PushToTalk, Relay, VoiceSettings,
+    MsgId, PickerSettings, ProxySettings, PushToTalk, Relay, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -154,6 +154,7 @@ pub struct State {
     pub screen_sound: bool,
     pub appearance: Appearance,
     pub proxy: ProxySettings,
+    pub picker: PickerSettings,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// How loud people are in calls, in percent, when not 100.
@@ -259,6 +260,7 @@ impl State {
             screen_sound: true,
             appearance: Appearance::default(),
             proxy: ProxySettings::default(),
+            picker: PickerSettings::default(),
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
             volumes: HashMap::new(),
