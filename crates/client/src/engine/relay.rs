@@ -7,6 +7,11 @@ pub(super) const MIN_ONE_TIME: u32 = 40;
 
 pub(super) const ONE_TIME_BATCH: usize = 100;
 
+/// Messages that the relay has not answered yet. It reads in order, and 60 a
+/// second once it had 300: what cannot wait, such as entering a call, comes
+/// after these at most, however many are left to send.
+pub(super) const SENDS_AT_ONCE: usize = 64;
+
 impl Engine {
     /// Connect to the profile's relay, which just changed.
     pub(super) fn relay_changed(&mut self) {
@@ -167,7 +172,8 @@ impl Engine {
         self.send_outbox();
     }
 
-    /// Send what this connection has not carried yet and is saved.
+    /// Send what this connection has not carried yet and is saved, a part at a
+    /// time.
     pub(super) fn send_outbox(&mut self) {
         if !self.anon_connected {
             return;
@@ -177,7 +183,9 @@ impl Engine {
             held.any(|h| h.outbox.contains(&r))
         };
         let ready = |o: &&mut OutboxItem| !o.sent && !unsaved(o.req);
-        for o in self.st.outbox.iter_mut().filter(ready) {
+        let unanswered = self.st.outbox.iter().filter(|o| o.sent).count();
+        let room = SENDS_AT_ONCE.saturating_sub(unanswered);
+        for o in self.st.outbox.iter_mut().filter(ready).take(room) {
             o.sent = self.anon.send(ClientMsg::Send {
                 req: o.req,
                 to: o.to.clone(),
@@ -205,6 +213,7 @@ impl Engine {
                     if let Some((conv, id)) = o.msg {
                         self.set_status(conv, id, MessageStatus::Sent);
                     }
+                    self.send_outbox();
                 }
             }
             ServerMsg::Error { req, code } => {
@@ -219,6 +228,7 @@ impl Engine {
                                 "Message refused by the server (%{error})",
                                 error = format!("{code:?}")
                             ));
+                            self.send_outbox();
                         }
                     }
                 } else if code == ErrorCode::RoomFull {
