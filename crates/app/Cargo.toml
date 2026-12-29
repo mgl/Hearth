@@ -71,3 +71,6 @@ log = "0.4"
 winresource = "0.1.34"
 
 # Desktop packages (Linux tarball, macOS .app, Windows zip): scripts/package-desktop.sh
+
+[lints]
+workspace = true

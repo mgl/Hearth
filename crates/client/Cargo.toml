@@ -128,5 +128,9 @@ name = "micro"
 harness = false
 
 [lints.rust]
+unsafe_code = "deny"
 # set by cargo-fuzz (fuzz/)
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

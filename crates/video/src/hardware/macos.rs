@@ -1,6 +1,8 @@
 //! VideoToolbox. Every Mac encodes and decodes H.264 and HEVC; those with an
 //! M3 and later decode AV1, and none encodes it.
 
+#![expect(unsafe_code, reason = "calls VideoToolbox")]
+
 mod encode;
 
 pub use encode::encoders;

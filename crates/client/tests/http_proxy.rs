@@ -3,6 +3,8 @@
 //! proxy `HTTPS_PROXY` names, or that of its settings, signing in to it with
 //! NTLM, then message as usual. Alone in its binary: it sets that variable for the whole process.
 
+#![expect(unsafe_code, reason = "sets an environment variable")]
+
 use hearth_client::*;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

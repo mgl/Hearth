@@ -44,6 +44,7 @@ pub fn tune(stream: &tokio::net::TcpStream) {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let _ = sock.set_tcp_notsent_lowat(KERNEL_UNSENT);
     #[cfg(target_os = "macos")]
+    #[expect(unsafe_code, reason = "an option that socket2 does not have")]
     {
         use std::os::fd::AsRawFd;
         // <netinet/tcp.h>, not exported by libc for Apple targets

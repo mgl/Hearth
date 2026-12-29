@@ -294,6 +294,7 @@ fn replace_app(zip: &Path, app: &Path) -> Result<()> {
 /// Exchange the folders `new` and `app` in one step, so that a crash leaves
 /// one or the other.
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "a system call without a safe version")]
 fn swap(new: &Path, app: &Path) -> Result<()> {
     use std::os::unix::ffi::OsStrExt;
     ensure!(new.is_dir(), "no app in the update");

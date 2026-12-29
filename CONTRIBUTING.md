@@ -84,8 +84,11 @@ Also run what matches your change:
   metadata than it needs to route. Metrics carry aggregate counts only.
 - **Every limit is explicit.** Sizes, queue depths and connection counts are
   bounded, and an error says which limit was hit.
-- **`unsafe` stays rare**: the libopus FFI, the wasm C library shims, and a
-  few lock-free buffer paths. Each block says why it is sound.
+- **`unsafe` only where Rust calls C or the system.** The compiler refuses it
+  everywhere else: a crate forbids it with `[lints] workspace = true`, and
+  `proto`, `voice`, `video` and `client` deny it except in the modules marked
+  `#![expect(unsafe_code, reason = "…")]`. A `// SAFETY:` comment says why
+  each block is sound.
 - **Dependencies** must pass `cargo deny check`: allowed licenses, no
   advisories (unmaintained crates included), crates.io sources only. Prefer
   crates that are maintained and widely used; if one is young or little used,

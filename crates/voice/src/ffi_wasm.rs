@@ -26,6 +26,7 @@ pub struct OpusDRED {
     _p: [u8; 0],
 }
 
+// SAFETY: the signatures are those of opus.h and of `csrc/shim.c`.
 unsafe extern "C" {
     pub fn opus_strerror(error: c_int) -> *const c_char;
     pub fn opus_get_version_string() -> *const c_char;

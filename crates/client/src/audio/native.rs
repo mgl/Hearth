@@ -393,23 +393,9 @@ fn mixer_thread(
             }
             let r = mixer.recovered;
             media.set_recovered(r.fec, r.dred, r.concealed);
-            if let Ok(mut chunk) = prod.write_chunk_uninit(FRAME) {
-                let (a, b) = chunk.as_mut_slices();
-                for (dst, src) in a.iter_mut().chain(b.iter_mut()).zip(mix.iter()) {
-                    dst.write(*src);
-                }
-                // SAFETY: every slot of the chunk was written just above.
-                unsafe { chunk.commit_all() };
-            }
+            let _ = prod.push_entire_slice(&mix);
             // the echo canceller's reference (dropped if the encoder stalls)
-            if let Ok(mut chunk) = far.write_chunk_uninit(FRAME) {
-                let (a, b) = chunk.as_mut_slices();
-                for (dst, src) in a.iter_mut().chain(b.iter_mut()).zip(mix.iter()) {
-                    dst.write(*src);
-                }
-                // SAFETY: every slot of the chunk was written just above.
-                unsafe { chunk.commit_all() };
-            }
+            let _ = far.push_entire_slice(&mix);
             queued_ms.store((queued * 1000 / RATE as usize) as u32, Ordering::Relaxed);
             continue;
         }

@@ -2,6 +2,8 @@
 //! announces when they say to look for it (WPAD). A proxy set by hand is
 //! read elsewhere (`Matcher::from_system`).
 
+#![expect(unsafe_code, reason = "calls WinHTTP")]
+
 use super::Found;
 use anyhow::{Result, bail};
 use std::ffi::c_void;

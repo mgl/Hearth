@@ -70,3 +70,6 @@ url = "2"
 serde_json = "1"
 # in-memory metrics exporter for the telemetry tests
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "testing"] }
+
+[lints]
+workspace = true

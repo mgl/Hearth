@@ -2,6 +2,8 @@
 //! has no libc: the allocator (backed by Rust's) and the transcendental math
 //! (from `libm`). `memcpy` and friends come from Rust's compiler-builtins.
 
+#![expect(unsafe_code, reason = "the C library of libopus")]
+
 use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, realloc as re};
 use std::ffi::c_void;
 
@@ -13,6 +15,10 @@ fn layout(size: usize) -> Option<Layout> {
     Layout::from_size_align(size.checked_add(HEADER)?, ALIGN).ok()
 }
 
+/// Writes the header of a block, and gives what follows it.
+///
+/// # Safety
+/// `base` is null, or a new block of `layout(size)`.
 unsafe fn finish(base: *mut u8, size: usize) -> *mut c_void {
     if base.is_null() {
         return std::ptr::null_mut();
@@ -25,7 +31,7 @@ unsafe fn finish(base: *mut u8, size: usize) -> *mut c_void {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
+pub extern "C" fn malloc(size: usize) -> *mut c_void {
     match layout(size) {
         // SAFETY: non-zero size layout.
         Some(l) => unsafe { finish(alloc(l), size) },
@@ -34,7 +40,7 @@ pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn calloc(n: usize, size: usize) -> *mut c_void {
+pub extern "C" fn calloc(n: usize, size: usize) -> *mut c_void {
     let Some(total) = n.checked_mul(size) else {
         return std::ptr::null_mut();
     };
@@ -45,6 +51,8 @@ pub unsafe extern "C" fn calloc(n: usize, size: usize) -> *mut c_void {
     }
 }
 
+/// # Safety
+/// `p` is null, or a live block of this allocator.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn free(p: *mut c_void) {
     if p.is_null() {
@@ -58,11 +66,12 @@ pub unsafe extern "C" fn free(p: *mut c_void) {
     }
 }
 
+/// # Safety
+/// `p` is null, or a live block of this allocator.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn realloc(p: *mut c_void, size: usize) -> *mut c_void {
     if p.is_null() {
-        // SAFETY: plain allocation.
-        return unsafe { malloc(size) };
+        return malloc(size);
     }
     let Some(new) = layout(size) else {
         return std::ptr::null_mut();
@@ -105,11 +114,13 @@ math! {
     fmodf(x, y) -> f32; fmod(x, y) -> f64;
 }
 
+/// # Safety
+/// Both are C strings, which end with a zero.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn strcmp(a: *const u8, b: *const u8) -> i32 {
     let mut i = 0;
     loop {
-        // SAFETY: both are NUL-terminated C strings.
+        // SAFETY: neither string has ended before `i`.
         let (x, y) = unsafe { (*a.add(i), *b.add(i)) };
         if x != y || x == 0 {
             return x as i32 - y as i32;

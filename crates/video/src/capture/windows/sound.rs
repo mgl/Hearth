@@ -2,6 +2,8 @@
 //! of one program, or all but that of one: Windows 11, and Windows 10 since
 //! version 2004.
 
+#![expect(unsafe_code, reason = "calls WASAPI")]
+
 use crate::capture::Listener;
 use std::mem::{ManuallyDrop, size_of};
 use std::slice;

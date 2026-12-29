@@ -1,6 +1,8 @@
 //! Signing in to a proxy as the Windows user (SSPI), without a password:
 //! Kerberos when the domain knows the proxy, else NTLM.
 
+#![expect(unsafe_code, reason = "calls SSPI")]
+
 use anyhow::{Result, bail};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::SEC_I_CONTINUE_NEEDED;

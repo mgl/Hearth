@@ -21,3 +21,6 @@ sha2 = "0.11"
 
 [dev-dependencies]
 hound = "3.5"
+
+[lints]
+workspace = true

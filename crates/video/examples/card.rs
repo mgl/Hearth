@@ -100,6 +100,7 @@ impl Times {
 
 /// How long the processor worked for this program, on all cores.
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "calls Windows")]
 fn processor() -> Duration {
     #[link(name = "kernel32")]
     unsafe extern "system" {

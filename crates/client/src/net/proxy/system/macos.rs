@@ -1,6 +1,8 @@
 //! CFNetwork: the script the network settings name. A proxy set by hand is
 //! read elsewhere (`Matcher::from_system`).
 
+#![expect(unsafe_code, reason = "calls CFNetwork")]
+
 use super::Found;
 use anyhow::{Context, Result, bail};
 use objc2_cf_network::*;
@@ -72,6 +74,9 @@ pub fn run_script(script: Option<&str>, url: &str) -> Result<Vec<String>> {
 }
 
 /// Keeps the answer of a script, and stops waiting for it.
+///
+/// # Safety
+/// Called by the run loop of [`run_script`], with its `answer` as `info`.
 unsafe extern "C-unwind" fn answered(
     info: NonNull<c_void>,
     proxies: NonNull<CFArray>,
