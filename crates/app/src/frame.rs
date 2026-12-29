@@ -7,7 +7,7 @@ use gpui_component::{ActiveTheme, TitleBar, h_flex, v_flex};
 
 /// Above the dialogs, which cover the window: it can be moved and closed
 /// while one is open.
-const ABOVE_DIALOGS: usize = usize::MAX;
+pub(crate) const ABOVE_DIALOGS: usize = usize::MAX;
 
 pub struct Frame {
     content: Entity<Boot>,

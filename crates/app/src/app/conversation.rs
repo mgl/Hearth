@@ -39,6 +39,17 @@ impl HearthApp {
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + use<> {
         let (view, client) = (cx.entity(), self.client.clone());
         let (muted, pinned) = (self.is_muted(&conv), self.is_pinned(&conv));
+        // to call, or to go to the voice channel
+        let call = match conv {
+            ConvId::Direct(who) => {
+                let call = self.can_call(&who).then_some(Command::StartCall(who));
+                call.map(|c| (I::Phone, t!("Voice call"), c))
+            }
+            ConvId::Group(g) => {
+                let join = self.call.is_none().then_some(Command::JoinVoice(g));
+                join.map(|c| (I::Headphones, t!("Join voice"), c))
+            }
+        };
         move |menu, _, _| {
             let item =
                 |icon, label: Cow<'static, str>| PopupMenuItem::new(label).icon(Icon::new(icon));
@@ -54,23 +65,41 @@ impl HearthApp {
                 false => item(I::BellOff, t!("Mute notifications")),
                 true => item(I::Bell, t!("Unmute notifications")),
             };
-            let (view, details) = (view.clone(), item(I::Info, t!("Details")));
-            menu.item(sends(
-                pin,
-                Command::PinConv {
-                    conv,
-                    pinned: !pinned,
-                },
-            ))
-            .item(sends(
-                mute,
-                Command::MuteConv {
-                    conv,
-                    muted: !muted,
-                },
-            ))
-            .separator()
-            .item(details.on_click(move |_, window, cx| {
+            let menu = match call.clone() {
+                Some((icon, label, call)) => menu.item(sends(item(icon, label), call)).separator(),
+                None => menu,
+            };
+            let rename = match conv {
+                ConvId::Direct(who) => {
+                    let (view, item) = (view.clone(), item(I::Pencil, t!("Rename…")));
+                    Some(item.on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.open_rename_contact(who, window, cx))
+                    }))
+                }
+                ConvId::Group(_) => None,
+            };
+            let (view, details) = match conv {
+                ConvId::Direct(_) => (view.clone(), item(I::User, t!("Profile"))),
+                ConvId::Group(_) => (view.clone(), item(I::Users, t!("Members and settings"))),
+            };
+            let menu = menu
+                .item(sends(
+                    pin,
+                    Command::PinConv {
+                        conv,
+                        pinned: !pinned,
+                    },
+                ))
+                .item(sends(
+                    mute,
+                    Command::MuteConv {
+                        conv,
+                        muted: !muted,
+                    },
+                ))
+                .separator();
+            let menu = rename.into_iter().fold(menu, PopupMenu::item);
+            menu.item(details.on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| this.open_info(conv, window, cx))
             }))
         }
@@ -121,6 +150,10 @@ impl HearthApp {
         self.channel = channel;
         self.marked = None;
         self.arrived = None;
+        // they were about the messages that leave
+        self.reacting = None;
+        self.close_picker(window, cx);
+        self.close_viewer(window, cx);
         if let Some(ConvId::Group(g)) = conv {
             self.collapsed.remove(&g);
         }
@@ -356,6 +389,7 @@ impl HearthApp {
                     ],
                 };
                 let face = self.present_face(&peer, 36., p.bg, p);
+                let face = self.person("header-face", peer, face, cx);
                 (face.into_any_element(), self.name_of(&peer), about)
             }
             ConvId::Group(g) => {
@@ -395,10 +429,18 @@ impl HearthApp {
                             .line_height(px(20.))
                             .child(
                                 div()
+                                    .id("title")
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
+                                    .cursor_pointer()
+                                    .hover(|s| s.underline())
+                                    .child(title)
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            this.open_info(conv, window, cx)
+                                        },
+                                    )),
                             )
                             .child(
                                 div()

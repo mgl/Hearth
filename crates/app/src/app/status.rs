@@ -63,13 +63,19 @@ impl HearthApp {
     pub(super) fn online_faces(&self, group: &GroupView, p: Pal, cx: &mut Context<Self>) -> Div {
         let online = self.online_in(group);
         let conv = ConvId::Group(group.id);
-        let faces = online.iter().take(FACES).enumerate().map(|(i, id)| {
-            let tip = self.name_and_status(id);
-            div()
-                .id(("online", i))
-                .child(self.present_face(id, 28., p.bg, p))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        });
+        let faces: Vec<_> = online
+            .iter()
+            .take(FACES)
+            .enumerate()
+            .map(|(i, id)| {
+                let tip = self.name_and_status(id);
+                self.person(("online", i), *id, self.present_face(id, 28., p.bg, p), cx)
+                    // it would go over the menu
+                    .when(self.menu.is_none(), |d| {
+                        d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    })
+            })
+            .collect();
         let more = online.len().saturating_sub(FACES);
         h_flex().flex_none().when(!online.is_empty(), |d| {
             d.child(

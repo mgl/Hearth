@@ -307,15 +307,19 @@ impl HearthApp {
             .children(group.voice.iter().map(|m| {
                 let speaking = self.level_of(m) > SPEAKING;
                 let name = self.name_of(m);
-                h_flex()
+                let hover = p.side_active.opacity(0.6);
+                let who = h_flex()
                     .gap_2()
                     // the face lines up with the names of the channels
                     .pl(px(30.))
                     .h(px(30.))
+                    .child(self.voice_face(m, 22., speaking, p))
+                    .child(div().min_w_0().truncate().child(name));
+                self.person(format!("in-voice-{}-{}", hex(&g), hex(m)), *m, who, cx)
+                    .rounded(p.radius)
+                    .hover(move |s| s.bg(hover))
                     .text_sm()
                     .text_color(if speaking { p.side_fg } else { p.muted_fg })
-                    .child(self.voice_face(m, 22., speaking, p))
-                    .child(div().truncate().child(name))
             }))
     }
 

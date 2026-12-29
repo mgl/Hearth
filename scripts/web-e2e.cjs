@@ -154,7 +154,45 @@ const { chromium } = require('playwright');
   await waitLog(/ui: picture shown/, "the peer's picture", at);
   await shot(page, `${out}/web-chat.png`); // with the peer's picture inline
 
-  // Emojis: look for one by name, and take the first.
+  // The peer's picture on its own, who they are, their message selected and
+  // copied, and what a right click on it offers.
+  at = mark();
+  await click(540, 528);
+  await waitLog(/ui: picture open/, 'the picture to open', at);
+  await page.waitForTimeout(500);
+  await shot(page, `${out}/web-viewer.png`);
+  await press('Escape');
+  await waitLog(/ui: picture closed/, 'the picture to close', at);
+  at = mark();
+  await click(375, 353); // their name
+  await waitLog(/ui: dialog open/, "the peer's profile", at);
+  await page.waitForTimeout(500);
+  await shot(page, `${out}/web-profile.png`);
+  await press('Escape');
+  await page.waitForTimeout(1000);
+  at = mark();
+  await page.mouse.move(362, 379);
+  await page.mouse.down();
+  await page.mouse.move(450, 379, { steps: 5 });
+  await page.mouse.move(560, 379, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  await press('Control+c');
+  await waitLog(/ui: copied/, 'the selected text to be copied', at);
+  at = mark();
+  await page.mouse.click(500, 379, { button: 'right' });
+  await waitLog(/ui: menu/, 'the menu of a message', at);
+  await page.waitForTimeout(300);
+  await shot(page, `${out}/web-menu.png`);
+  await press('Escape');
+
+  // Emojis: a click beside them closes them. Look for one by name, and take
+  // the first.
+  at = mark();
+  await click(1068, 709);
+  await waitLog(/ui: emoji picker/, 'the emoji picker', at);
+  await click(600, 200);
+  await waitLog(/ui: emoji picker closed/, 'the emoji picker to close', at);
   at = mark();
   await click(1068, 709); // left of the microphone
   await waitLog(/ui: emoji picker/, 'the emoji picker', at);

@@ -39,6 +39,10 @@ pub(super) enum Modal {
         group: GroupId,
         name: Entity<InputState>,
     },
+    RenameContact {
+        id: IdentityKey,
+        name: Entity<InputState>,
+    },
     /// Remove a channel, for everyone.
     RemoveChannel(GroupId, String),
     /// The first questions: a name and a relay.
@@ -71,7 +75,9 @@ impl Modal {
         match self {
             Self::AddContact(d) => Some(&d.id),
             Self::CreateGroup(d) => Some(&d.name),
-            Self::AddChannel { name, .. } | Self::RenameGroup { name, .. } => Some(name),
+            Self::AddChannel { name, .. }
+            | Self::RenameGroup { name, .. }
+            | Self::RenameContact { name, .. } => Some(name),
             Self::Setup(d) => Some(&d.name),
             Self::Restore { passphrase, .. } => Some(passphrase),
             Self::Passphrase(d) => Some(&d.new[0]),
@@ -275,6 +281,10 @@ impl HearthApp {
                 let group = *group;
                 return named(name, &|name| Command::RenameGroup { group, name });
             }
+            Modal::RenameContact { id, name } => {
+                let id = *id;
+                return named(name, &|name| Command::RenameContact { id, name });
+            }
             Modal::Restore { backup, passphrase } => {
                 self.client.send(Command::Restore {
                     backup: backup.clone(),
@@ -333,6 +343,10 @@ impl HearthApp {
             Modal::RenameGroup { name, .. } => dialog
                 .title(t!("Rename the group"))
                 .body(field(t!("Group name"), Input::new(name), p))
+                .footer(self.footer(Some(t!("Rename")), cx)),
+            Modal::RenameContact { name, .. } => dialog
+                .title(t!("Rename the contact"))
+                .body(field(t!("Name (only you see it)"), Input::new(name), p))
                 .footer(self.footer(Some(t!("Rename")), cx)),
             Modal::RemoveChannel(_, name) => dialog
                 .title(t!("Remove #%{channel}?", channel = name))

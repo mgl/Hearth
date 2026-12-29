@@ -1,6 +1,7 @@
 //! Dialogs about people: add one, who a contact is.
 
 use super::*;
+use crate::app::{menus, status};
 
 /// The link or the ID of someone, or the link of a group.
 pub(in crate::app) struct AddContactDialog {
@@ -91,6 +92,144 @@ impl HearthApp {
             .footer(self.footer(Some(t!("Add")), cx))
     }
 
+    /// Who someone is: ourselves are in the settings.
+    pub(in crate::app) fn open_profile(
+        &mut self,
+        who: IdentityKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if who == self.me {
+            self.close_modal(window, cx);
+            self.open_settings(window, cx);
+        } else {
+            self.open_modal(Modal::ContactInfo(who), window, cx);
+        }
+    }
+
+    pub(in crate::app) fn open_rename_contact(
+        &mut self,
+        id: IdentityKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = Self::text_input(t!("Display name"), Some(self.name_of(&id)), window, cx);
+        self.open_modal(Modal::RenameContact { id, name }, window, cx);
+    }
+
+    /// Go to the conversation with someone, who becomes a contact if they
+    /// were none.
+    pub(in crate::app) fn write_to(
+        &mut self,
+        id: IdentityKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.contacts.contains_key(&id) {
+            let name = self.own_name(&id).unwrap_or_else(|| short(&id));
+            self.client.send(Command::AddContact { id, name });
+        }
+        self.close_modal(window, cx);
+        self.select(Some(ConvId::Direct(id)), None, window, cx);
+    }
+
+    pub(in crate::app) fn can_call(&self, id: &IdentityKey) -> bool {
+        let known = self.contacts.get(id).is_some_and(|c| c.accepted);
+        known && self.call.is_none() && !self.blocked.contains_key(id)
+    }
+
+    /// Someone's face and name, and what one does most with them.
+    fn profile_card(&self, id: IdentityKey, p: Pal, cx: &mut Context<Self>) -> Div {
+        let status = self.status_of(&id).map(str::to_string);
+        let there = status::presence_name(self.presence_of(&id));
+        let blocked = self.blocked.contains_key(&id);
+        let contact = self.contacts.get(&id);
+        let about = match contact {
+            _ if blocked => Some(t!("Blocked")),
+            Some(c) if !c.accepted => Some(t!("Contact request")),
+            None => Some(t!("Not one of your contacts")),
+            Some(_) => there,
+        };
+        let write = Button::new("write").icon(I::MessageCircle).primary();
+        let write = write.label(t!("Send a message")).on_click(
+            cx.listener(move |this, _: &ClickEvent, window, cx| this.write_to(id, window, cx)),
+        );
+        let call = Button::new("call-contact").icon(I::Phone).outline();
+        let call = call
+            .label(t!("Voice call"))
+            .disabled(!self.can_call(&id))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.client.send(Command::StartCall(id));
+                this.close_modal(window, cx);
+            }));
+        let rename = Button::new("rename-contact").icon(I::Pencil).quiet(p);
+        let rename = rename.small().tooltip(t!("Rename…")).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| this.open_rename_contact(id, window, cx),
+        ));
+        v_flex()
+            .gap_4()
+            .child(
+                h_flex()
+                    .gap_4()
+                    .child(self.present_face(&id, 72., p.popover, p))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                h_flex()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_lg()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(self.name_of(&id)),
+                                    )
+                                    .children(contact.is_some().then_some(rename)),
+                            )
+                            .children(about.map(|a| small(a, p)))
+                            .children(
+                                status.map(|s| {
+                                    messages::with_emojis(div().text_sm().pt_1().child(s))
+                                }),
+                            ),
+                    ),
+            )
+            .when(!blocked, |d| {
+                let known = contact.is_some();
+                let buttons = h_flex().flex_wrap().gap_2().child(write);
+                d.child(buttons.children(known.then_some(call)))
+            })
+    }
+
+    /// The groups we share with someone; a click goes there.
+    fn common_groups(&self, id: IdentityKey, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
+        let groups = self.groups.values();
+        let mut common = groups
+            .filter(|g| g.accepted && g.members.contains(&id))
+            .peekable();
+        common.peek()?;
+        let rows = common.map(|g| {
+            let (conv, channel) = (ConvId::Group(g.id), g.channels.first().cloned());
+            nav_row(format!("common-{}", hex(&g.id)), false, p)
+                .child(self.group_face(&g.id, 24., p))
+                .child(div().flex_1().min_w_0().truncate().child(g.name.clone()))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.close_modal(window, cx);
+                    this.select(Some(conv), channel.clone(), window, cx);
+                }))
+        });
+        let rows = v_flex()
+            .id("common-groups")
+            .max_h(px(160.))
+            .overflow_y_scroll()
+            .mx(px(-8.))
+            .children(rows);
+        Some(field(t!("Groups in common"), rows, p))
+    }
+
     pub(super) fn contact_dialog(
         &self,
         dialog: Dialog,
@@ -99,11 +238,11 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let conv = ConvId::Direct(id);
-        let status = self.status_of(&id).map(str::to_string);
-        let status = status
-            .map(|s| messages::with_emojis(small(s, p).font_weight(FontWeight::NORMAL).truncate()));
         let announced = self.contacts.get(&id);
-        let announced = announced.and_then(|c| c.announced_name.as_ref());
+        let announced = announced.and_then(|c| {
+            let name = c.announced_name.as_ref()?;
+            (*name != c.name).then_some(name)
+        });
         let safety = safety_number(&self.me, &id);
         let blocks = safety.split_whitespace().map(str::to_string);
         let blocks = blocks.map(|b| div().text_center().child(b));
@@ -114,38 +253,46 @@ impl HearthApp {
                 this.close_modal(window, cx);
             }))
         };
-        let block = Button::new("block-contact").label(t!("Block")).icon(I::Ban);
-        let block = part(block.outline(), Command::Block(id));
+        let block = Button::new("block-contact").icon(I::Ban).outline();
+        let block = match self.blocked.contains_key(&id) {
+            true => part(block.label(t!("Unblock")), Command::Unblock(id)),
+            false => part(block.label(t!("Block")), Command::Block(id)),
+        };
         let remove = Button::new("remove-contact")
             .label(t!("Remove contact"))
             .icon(I::Trash);
         let remove = part(remove.danger(), Command::RemoveContact(id));
+        let known = self.contacts.contains_key(&id);
+        let own_id = identity_to_string(&id);
+        let copied = own_id.clone();
+        let copy_id = Button::new("copy-their-id")
+            .icon(I::Copy)
+            .outline()
+            .tooltip(t!("Copy the ID"))
+            .on_click(move |_, window, cx| {
+                menus::copy(copied.clone(), cx);
+                window.push_notification(Notification::success(t!("ID copied.")), cx);
+            });
         dialog
-            .title(
-                h_flex()
-                    .gap_3()
-                    .child(self.present_face(&id, 32., p.popover, p))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(self.name_of(&id)),
-                            )
-                            .children(status),
-                    ),
-            )
+            .title(t!("Profile"))
             .body(
                 v_flex()
                     .gap_4()
+                    .child(self.profile_card(id, p, cx))
                     .children(
                         announced
                             .map(|n| note(t!("Introduces themselves as “%{name}”", name = n), p)),
                     )
-                    .child(field(t!("ID"), mono_box(identity_to_string(&id), p), p))
-                    .when(!self.is_request(conv), |d| {
+                    .children(self.common_groups(id, p, cx))
+                    .child(field(
+                        t!("ID"),
+                        h_flex()
+                            .gap_2()
+                            .child(mono_box(own_id, p).flex_1().min_w_0())
+                            .child(copy_id),
+                        p,
+                    ))
+                    .when(known && !self.is_request(conv), |d| {
                         d.child(self.lifetime_field(conv, true, p))
                     })
                     .child(field(
@@ -182,9 +329,9 @@ impl HearthApp {
                         h_flex()
                             .flex_wrap()
                             .gap_2()
-                            .child(self.clear_button(conv, cx))
+                            .when(known, |d| d.child(self.clear_button(conv, cx)))
                             .child(block)
-                            .child(remove),
+                            .when(known, |d| d.child(remove)),
                     ),
             )
             .footer(self.footer(None, cx))

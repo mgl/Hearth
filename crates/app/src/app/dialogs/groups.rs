@@ -220,7 +220,7 @@ impl HearthApp {
                     .child(
                         v_flex()
                             .child(titled(members, add_members))
-                            .child(self.member_list(group, p)),
+                            .child(self.member_list(group, p, cx)),
                     )
                     .child(
                         v_flex()
@@ -276,7 +276,7 @@ impl HearthApp {
     }
 
     /// The members, and what we may do with each.
-    fn member_list(&self, group: &GroupView, p: Pal) -> Stateful<Div> {
+    fn member_list(&self, group: &GroupView, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
         // those online first
         let mut members = group.members.clone();
         members.sort_by_key(|m| std::cmp::Reverse(self.presence_of(m)));
@@ -286,12 +286,15 @@ impl HearthApp {
             .children(members.into_iter().enumerate().map(|(i, m)| {
                 let status = self.status_of(&m).map(str::to_string);
                 let name = div().child(self.name_of(&m));
+                let who = h_flex()
+                    .gap_3()
+                    .child(self.present_face(&m, 32., p.popover, p))
+                    .child(messages::with_emojis(two_lines(name, status, p)));
                 let admin = group.admins.contains(&m);
                 h_flex()
                     .gap_3()
                     .h(px(44.))
-                    .child(self.present_face(&m, 32., p.popover, p))
-                    .child(messages::with_emojis(two_lines(name, status, p)))
+                    .child(self.person(("member", i), m, who, cx).flex_1().min_w_0())
                     .when(admin, |d| d.child(small(t!("Admin"), p).pr_2()))
                     .when(m != self.me, |d| d.child(self.block_button(i, m, p)))
                     .when(overrules(&group.admins, &self.me, &m), |d| {

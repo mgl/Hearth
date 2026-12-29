@@ -3643,6 +3643,7 @@ dependencies = [
  "futures-util",
  "global-hotkey",
  "gpui",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",

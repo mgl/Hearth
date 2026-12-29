@@ -2,8 +2,9 @@
 //! react to it, edit it, delete it.
 
 use super::picker::PickFor;
+use super::text::Words;
 use super::*;
-use gpui::{Anchor, ClipboardEntry, HighlightStyle, InteractiveText, StyledText, UnderlineStyle};
+use gpui::{Anchor, ClipboardEntry, HighlightStyle, MouseButton, MouseDownEvent, UnderlineStyle};
 use gpui_component::popover::Popover;
 use std::ops::Range;
 
@@ -318,7 +319,7 @@ impl HearthApp {
     }
 
     /// Answer or edit a message in the composer.
-    fn compose(&mut self, what: Composing, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn compose(&mut self, what: Composing, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_composing(window, cx);
         if let Composing::Edit(id) = what {
             let Some(body) = self.find(id).map(|m| m.body.clone()) else {
@@ -475,7 +476,7 @@ impl HearthApp {
                         d.child(
                             div()
                                 .text_color(if pending { p.muted_fg } else { p.fg })
-                                .child(self.render_text(&m, cx)),
+                                .child(self.render_text(ix, &m, cx)),
                         )
                     })
                     .children(attachment)
@@ -517,6 +518,7 @@ impl HearthApp {
                 this.panes.draw_main(cx);
             }))
             .when(self.marked == Some(m.id), |d| d.bg(p.warning.opacity(0.12)))
+            .on_mouse_down(MouseButton::Right, Self::shows_menu(id, cx))
             .hover(move |s| s.bg(hover));
         let row = if grouped {
             row.py_0p5()
@@ -526,7 +528,12 @@ impl HearthApp {
             let name = self.name_of(&m.from);
             row.pt_3()
                 .pb_0p5()
-                .child(div().pt_0p5().child(self.face(&m.from, 40.)))
+                .child(div().pt_0p5().child(self.person(
+                    format!("face-{}", hex(&id)),
+                    m.from,
+                    self.face(&m.from, 40.),
+                    cx,
+                )))
                 .child(
                     v_flex()
                         .flex_1()
@@ -538,10 +545,10 @@ impl HearthApp {
                                 .gap_2()
                                 .line_height(px(22.))
                                 .child(
-                                    div()
+                                    self.person(format!("name-{}", hex(&id)), m.from, name, cx)
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.fg)
-                                        .child(name),
+                                        .hover(|s| s.underline()),
                                 )
                                 .child(small(fmt_clock(m.ts), p)),
                         )
@@ -576,6 +583,7 @@ impl HearthApp {
         h_flex()
             .id(format!("call-{}", hex(&id)))
             .group(MESSAGE)
+            .on_mouse_down(MouseButton::Right, Self::shows_menu(id, cx))
             .px_5()
             .py_1p5()
             .gap_3()
@@ -605,8 +613,47 @@ impl HearthApp {
             )
     }
 
-    /// A message's text, whose links open.
-    fn render_text(&self, m: &MessageView, cx: &mut Context<Self>) -> AnyElement {
+    /// What a right click on a message does.
+    fn shows_menu(
+        id: MsgId,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+            this.open_message_menu(id, e.position, window, cx)
+        })
+    }
+
+    /// Follow a link of a message.
+    pub(super) fn open_link(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match Link::parse(link) {
+            Some(invite) => self.open_add_contact(Some(invite), window, cx),
+            None if link.starts_with("hearth") => {}
+            None => cx.open_url(link),
+        }
+    }
+
+    pub(super) fn delete_message(
+        &mut self,
+        m: &MessageView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (conv, id) = (m.conv, m.id);
+        if m.outgoing && m.call.is_none() {
+            self.open_modal(Modal::DeleteMessage(conv, id), window, cx);
+        } else {
+            self.client.send(Command::DeleteMessage { conv, id });
+        }
+    }
+
+    /// The text of the message at `ix`, whose links open.
+    fn render_text(&self, ix: usize, m: &MessageView, cx: &mut Context<Self>) -> Words {
+        let words = Words::new(
+            format!("text-{}", hex(&m.id)),
+            m.body.clone(),
+            ix,
+            self.aimed.clone(),
+        );
         let links = links(&m.body);
         let mut named = self.mentions_in(&m.body);
         named.retain(|(r, _)| !links.iter().any(|l| l.contains(&r.start)));
@@ -616,7 +663,7 @@ impl HearthApp {
             !styled.into_iter().any(|s| s.contains(&r.start))
         });
         if links.is_empty() && named.is_empty() && colored.is_empty() {
-            return m.body.clone().into_any_element();
+            return words;
         }
         let warning = cx.theme().warning;
         let named = named.into_iter().map(|(r, us)| {
@@ -639,23 +686,15 @@ impl HearthApp {
         // a font is for a whole run: each of these is one
         styles.extend((colored.iter()).map(|(r, _)| (r.clone(), HighlightStyle::default())));
         styles.sort_by_key(|(r, _)| r.start);
-        let text = StyledText::new(m.body.clone())
-            .with_highlights(styles)
-            .with_font_family_overrides(colored);
-        let urls: Vec<_> = links
-            .iter()
-            .map(|l| m.body[l.clone()].to_string())
-            .collect();
         let view = cx.entity();
-        InteractiveText::new(format!("text-{}", hex(&m.id)), text)
-            .on_click(links, move |i, window, cx| match Link::parse(&urls[i]) {
-                Some(invite) => view.update(cx, |this, cx| {
-                    this.open_add_contact(Some(invite), window, cx)
-                }),
-                None if urls[i].starts_with("hearth") => {}
-                None => cx.open_url(&urls[i]),
+        words
+            .styled(|text| {
+                text.with_highlights(styles)
+                    .with_font_family_overrides(colored)
             })
-            .into_any_element()
+            .links(links, move |link, window, cx| {
+                view.update(cx, |this, cx| this.open_link(link, window, cx))
+            })
     }
 
     /// Picks an emoji for the composer.
@@ -820,27 +859,22 @@ impl HearthApp {
             });
         let copy = (!m.body.is_empty()).then(|| {
             let body = m.body.clone();
-            button("copy", I::Copy, t!("Copy the text")).on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
-            })
+            button("copy", I::Copy, t!("Copy the text"))
+                .on_click(move |_, _, cx| menus::copy(body.clone(), cx))
         });
-        let delete = button(
-            "delete",
-            I::Trash,
-            if outgoing {
-                t!("Delete")
-            } else {
-                t!("Delete for me")
-            },
-        )
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            let (conv, id) = (m.conv, m.id);
-            if m.outgoing {
-                this.open_modal(Modal::DeleteMessage(conv, id), window, cx);
-            } else {
-                this.client.send(Command::DeleteMessage { conv, id });
-            }
-        }));
+        let delete =
+            button(
+                "delete",
+                I::Trash,
+                if outgoing {
+                    t!("Delete")
+                } else {
+                    t!("Delete for me")
+                },
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.delete_message(&m, window, cx)
+            }));
         h_flex()
             .absolute()
             .top(px(top))

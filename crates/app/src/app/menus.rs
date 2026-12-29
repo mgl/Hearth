@@ -1,0 +1,289 @@
+//! What a right click offers: on a message, on someone.
+
+use super::picker::PickFor;
+use super::*;
+use crate::frame::ABOVE_DIALOGS;
+use gpui::{MouseButton, MouseDownEvent, Point, anchored, deferred};
+use gpui_base::TextSelection;
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
+
+/// The menu on screen.
+pub(super) struct Opened {
+    menu: Entity<PopupMenu>,
+    at: Point<Pixels>,
+    _closed: Subscription,
+}
+
+pub(super) fn item(what: I, label: impl Into<SharedString>) -> PopupMenuItem {
+    PopupMenuItem::new(label).icon(Icon::new(what))
+}
+
+fn copies(item: PopupMenuItem, text: impl Into<String>) -> PopupMenuItem {
+    let text = text.into();
+    item.on_click(move |_, _, cx| copy(text.clone(), cx))
+}
+
+pub(super) fn copy(text: String, cx: &mut App) {
+    tracing::debug!("ui: copied");
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+}
+
+/// Items one after the other, in groups set apart by a line.
+type Groups = Vec<Vec<PopupMenuItem>>;
+
+fn fill(menu: PopupMenu, groups: Groups) -> PopupMenu {
+    let groups = groups.into_iter().filter(|g| !g.is_empty()).enumerate();
+    groups.fold(menu.min_w(px(200.)), |menu, (i, group)| {
+        let menu = if i > 0 { menu.separator() } else { menu };
+        group.into_iter().fold(menu, PopupMenu::item)
+    })
+}
+
+impl HearthApp {
+    /// An item that acts on the app.
+    pub(super) fn acts(
+        item: PopupMenuItem,
+        act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> PopupMenuItem {
+        let view = cx.entity();
+        item.on_click(move |_, window, cx| view.update(cx, |this, cx| act(this, window, cx)))
+    }
+
+    fn sends_item(&self, item: PopupMenuItem, command: Command) -> PopupMenuItem {
+        item.on_click(self.sends(command))
+    }
+
+    /// Show a menu at `at`, once the click is over: the menu takes the focus.
+    fn open_menu(
+        &mut self,
+        at: Point<Pixels>,
+        groups: Groups,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if groups.iter().all(Vec::is_empty) {
+            return;
+        }
+        cx.defer_in(window, move |this, window, cx| {
+            let back = window.focused(cx).unwrap_or(this.focus.clone());
+            let menu = PopupMenu::build(window, cx, |menu, _, _| {
+                fill(menu.action_context(back), groups)
+            });
+            window.focus(&gpui::Focusable::focus_handle(menu.read(cx), cx), cx);
+            let closed = cx.subscribe(&menu, |this, menu, _: &gpui::DismissEvent, cx| {
+                this.menu.take_if(|m| m.menu == menu);
+                cx.notify();
+            });
+            this.menu = Some(Opened {
+                menu,
+                at,
+                _closed: closed,
+            });
+            tracing::debug!("ui: menu");
+            cx.notify();
+        });
+    }
+
+    /// Over the dialogs too: it may be about someone in one.
+    pub(super) fn render_menu(&self, window: &Window) -> Option<impl IntoElement + use<>> {
+        let opened = self.menu.as_ref()?;
+        // what is behind stays where it is
+        let behind = div()
+            .w(window.viewport_size().width)
+            .h(window.viewport_size().height)
+            .on_scroll(|_, _, cx| cx.stop_propagation());
+        let menu = anchored()
+            .position(opened.at)
+            .snap_to_window_with_margin(px(8.))
+            .child(opened.menu.clone());
+        let behind = anchored().position(Point::default()).child(behind);
+        Some(
+            div()
+                .child(deferred(behind).with_priority(ABOVE_DIALOGS - 2))
+                .child(deferred(menu).with_priority(ABOVE_DIALOGS - 1)),
+        )
+    }
+
+    /// Someone's face or name: a click shows who they are, a right click what
+    /// can be done.
+    pub(super) fn person(
+        &self,
+        id: impl Into<ElementId>,
+        who: IdentityKey,
+        shown: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        self.person_menu(div().id(id).cursor_pointer().child(shown), who, cx)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_profile(who, window, cx);
+            }))
+    }
+
+    /// `e` with the menu of someone.
+    pub(super) fn person_menu<E: InteractiveElement>(
+        &self,
+        e: E,
+        who: IdentityKey,
+        cx: &mut Context<Self>,
+    ) -> E {
+        e.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                let groups = this.about_person(who, cx);
+                this.open_menu(e.position, groups, window, cx);
+            }),
+        )
+    }
+
+    fn about_person(&self, who: IdentityKey, cx: &mut Context<Self>) -> Groups {
+        let profile = Self::acts(
+            item(I::User, t!("Profile")),
+            move |this, window, cx| this.open_profile(who, window, cx),
+            cx,
+        );
+        let id = identity_to_string(&who);
+        if who == self.me {
+            let id = copies(item(I::Copy, t!("Copy my ID")), id);
+            return vec![vec![profile], vec![id]];
+        }
+        let blocked = self.blocked.contains_key(&who);
+        let mut first = vec![profile];
+        if !blocked {
+            first.push(Self::acts(
+                item(I::MessageCircle, t!("Send a message")),
+                move |this, window, cx| this.write_to(who, window, cx),
+                cx,
+            ));
+        }
+        if self.can_call(&who) {
+            let call = item(I::Phone, t!("Voice call"));
+            first.push(self.sends_item(call, Command::StartCall(who)));
+        }
+        if let Some(name) = self.mentioned_as(&who) {
+            first.push(Self::acts(
+                item(I::AtSign, t!("Mention")),
+                move |this, window, cx| this.mention_name(&name, window, cx),
+                cx,
+            ));
+        }
+        let mut second = Vec::new();
+        if self.contacts.contains_key(&who) {
+            second.push(Self::acts(
+                item(I::Pencil, t!("Rename…")),
+                move |this, window, cx| this.open_rename_contact(who, window, cx),
+                cx,
+            ));
+        }
+        second.push(copies(item(I::Copy, t!("Copy the ID")), id));
+        let block = match blocked {
+            true => self.sends_item(item(I::Ban, t!("Unblock")), Command::Unblock(who)),
+            false => self.sends_item(item(I::Ban, t!("Block")).danger(), Command::Block(who)),
+        };
+        vec![first, second, vec![block]]
+    }
+
+    /// The menu of a message, at `at`.
+    pub(super) fn open_message_menu(
+        &mut self,
+        id: MsgId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(m) = self.visible.iter().rev().find(|m| m.id == id).cloned() else {
+            return;
+        };
+        // seen on its own, a picture is only looked at, copied or saved
+        let acts = !self.is_request(m.conv) && self.viewer.is_none();
+        let answered = acts && m.call.is_none();
+        // only if it was on a link: another was elsewhere
+        let link = self.aimed.borrow_mut().take();
+        let link = link.filter(|(was, _)| *was == at).map(|(_, link)| link);
+        let mut links = Vec::new();
+        if let Some(link) = link {
+            let opened = link.clone();
+            links.push(Self::acts(
+                item(I::ExternalLink, t!("Open the link")),
+                move |this, window, cx| this.open_link(&opened, window, cx),
+                cx,
+            ));
+            links.push(copies(item(I::Link, t!("Copy the link")), link));
+        }
+        let mut file = Vec::new();
+        if self.picture_of(&m.id).is_some() {
+            if self.viewed().is_none() {
+                file.push(Self::acts(
+                    item(I::ZoomIn, t!("View")),
+                    move |this, window, cx| this.open_viewer(id, window, cx),
+                    cx,
+                ));
+            }
+            // a browser takes no picture from us
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.copies_picture(&id) {
+                file.push(Self::acts(
+                    item(I::Image, t!("Copy the picture")),
+                    move |this, _, cx| this.copy_picture(&id, cx),
+                    cx,
+                ));
+            }
+        }
+        if m.attachment.is_some() && m.status != MessageStatus::Failed {
+            let saved = m.clone();
+            file.push(Self::acts(
+                item(I::Download, t!("Save as…")),
+                move |this, window, cx| this.save(&saved, window, cx),
+                cx,
+            ));
+        }
+        let selected = TextSelection::selected_text(window, cx);
+        let mut texts = Vec::new();
+        if !selected.is_empty() {
+            texts.push(copies(item(I::Copy, t!("Copy the selection")), selected));
+        }
+        if !m.body.is_empty() {
+            texts.push(copies(item(I::Copy, t!("Copy the text")), m.body.clone()));
+        }
+        let mut answers = Vec::new();
+        if answered {
+            answers.push(Self::acts(
+                item(I::Reply, t!("Reply")),
+                move |this, window, cx| this.compose(Composing::Reply(id), window, cx),
+                cx,
+            ));
+            let to = m.clone();
+            answers.push(Self::acts(
+                item(I::FaceSlightlySmilingPlus, t!("React")),
+                move |this, window, cx| {
+                    let what = PickFor::Reaction(Box::new(to.clone()));
+                    this.open_picker(what, at, window, cx)
+                },
+                cx,
+            ));
+            if m.outgoing {
+                answers.push(Self::acts(
+                    item(I::Pencil, t!("Edit")),
+                    move |this, window, cx| this.compose(Composing::Edit(id), window, cx),
+                    cx,
+                ));
+            }
+        }
+        let mut delete = Vec::new();
+        if acts {
+            let label = match m.outgoing && m.call.is_none() {
+                true => t!("Delete"),
+                false => t!("Delete for me"),
+            };
+            delete.push(Self::acts(
+                item(I::Trash, label).danger(),
+                move |this, window, cx| this.delete_message(&m, window, cx),
+                cx,
+            ));
+        }
+        let groups = vec![links, file, texts, answers, delete];
+        self.open_menu(at, groups, window, cx);
+    }
+}

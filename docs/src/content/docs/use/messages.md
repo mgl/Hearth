@@ -10,7 +10,8 @@ Type in the composer and press <kbd>Enter</kbd> to send;
 
 The button beside the field has every emoji, by category or by name:
 <kbd>Enter</kbd> takes the first one found, and <kbd>Shift</kbd>+click picks
-several. The hand at the bottom sets the skin tone.
+several. The hand at the bottom sets the skin tone. <kbd>Esc</kbd> or a click
+beside closes it.
 
 Messages to someone who is offline wait on the relay, encrypted, until they
 connect. If you are offline yourself, Hearth says so at the top of the
@@ -19,7 +20,10 @@ could not be sent is marked **Not sent**.
 
 ## React, reply, edit, delete
 
-Point at a message to react to it, reply to it or copy its text. A reply
+Point at a message to react to it, reply to it or copy its text; a right click
+on it offers the same, and more on a link, a picture or a file. Drag over the
+text of one or several messages to select it, then copy it with
+<kbd>Ctrl</kbd>+<kbd>C</kbd> (<kbd>Cmd</kbd>+<kbd>C</kbd> on macOS). A reply
 shows the message it answers: click that to go to it. Click a reaction to
 add yours, or to take it back.
 
@@ -59,13 +63,15 @@ relay never sees what you look for.
 
 Click the paperclip left of the composer, or drop files on the conversation
 (desktop). They are encrypted on your device before they leave it. Images show
-inline.
+inline: click one to see it on its own, zoom with the wheel, drag to move it,
+and go to the next with the arrows.
 
 A file can be as large as your relay allows: 5 GB, unless its owner chose
 otherwise. The paperclip says how much. The relay keeps files for 30 days by
 default, and less if it runs out of space.
 
-To keep a file, click **Save**: the desktop app asks where, the browser puts
+To keep a file, click **Save**, or **Save as…** after a right click on a
+picture: the desktop app asks where, the browser puts
 it in your downloads. The cross on a file stops its transfer.
 
 Transfers go on by themselves after a disconnection. In the desktop app, they

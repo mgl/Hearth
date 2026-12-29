@@ -280,7 +280,10 @@ impl HearthApp {
             }))
             .trigger(
                 Button::new(format!("in-call-{}", hex(&id)))
-                    .child(avatar.when(percent == 0 || !connected, |d| d.opacity(0.4)))
+                    .child(
+                        self.person_menu(avatar, id, cx)
+                            .when(percent == 0 || !connected, |d| d.opacity(0.4)),
+                    )
                     .ghost()
                     .compact()
                     .tooltip(tip),

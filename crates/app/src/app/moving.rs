@@ -58,6 +58,21 @@ impl Moving {
         })
     }
 
+    /// The same, played in another size.
+    pub(super) fn at(&self, size: (u32, u32)) -> Self {
+        let film = Film {
+            size,
+            ..self.film.clone()
+        };
+        Self {
+            film,
+            frame: None,
+            unseen: 0,
+            playing: None,
+            broken: false,
+        }
+    }
+
     /// It cannot be read.
     pub(super) fn broken(&self) -> bool {
         self.broken

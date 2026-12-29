@@ -258,6 +258,7 @@ impl HearthApp {
         if self.settings.is_some() {
             return;
         }
+        self.close_viewer(window, cx);
         let name = Self::text_input(t!("Your name"), Some(self.display_name.clone()), window, cx);
         let relay = self.relay.as_ref().map(|r| r.addr.clone());
         let relay = Self::text_input(relay_example(), relay, window, cx);

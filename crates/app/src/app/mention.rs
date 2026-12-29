@@ -53,6 +53,32 @@ impl HearthApp {
         all
     }
 
+    /// What to write to name a member of the open group.
+    pub(super) fn mentioned_as(&self, who: &IdentityKey) -> Option<String> {
+        let ConvId::Group(g) = self.current.filter(|c| !self.is_request(*c))? else {
+            return None;
+        };
+        let member = self.groups.get(&g)?.members.contains(who);
+        self.contacts
+            .get(who)
+            .filter(|_| member)?
+            .announced_name
+            .clone()
+    }
+
+    /// Name someone where the cursor is.
+    pub(super) fn mention_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_modal(window, cx); // that of the group, maybe
+        self.composer.update(cx, |s, cx| {
+            let before = &s.value()[..s.cursor()];
+            let apart = before.is_empty() || before.ends_with(char::is_whitespace);
+            let space = if apart { "" } else { " " };
+            s.insert(format!("{space}@{name} "), window, cx);
+            s.focus(window, cx);
+        });
+        self.mention = None;
+    }
+
     /// The `@` being typed and the names that would complete it.
     fn offer(&self, cx: &App) -> Option<(Range<usize>, Vec<String>)> {
         self.mention?;
