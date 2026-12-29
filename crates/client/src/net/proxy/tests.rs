@@ -56,6 +56,27 @@ fn takes_http_proxies_for_the_relay() {
     assert!(!exempts("other", RELAY));
 }
 
+#[tokio::test]
+async fn the_settings_decide() {
+    let mut p = ProxySettings {
+        mode: ProxyMode::Off,
+        address: " http://proxy.corp:3128/".into(),
+        user: String::new(),
+        password: "unused".into(),
+    };
+    assert_eq!(Route::find(&p, RELAY).await, [Route::Direct]);
+    p.mode = ProxyMode::Manual;
+    let via = |login| [Route::Proxy(at("proxy.corp:3128", login))];
+    assert_eq!(Route::find(&p, RELAY).await, via(session()));
+    p.user = "CORP\\Aladdin".into();
+    p.password = "open s:same".into();
+    let login = login("CORP\\Aladdin", "open s:same");
+    assert_eq!(Route::find(&p, RELAY).await, via(login));
+    // rather nothing than direct
+    p.address = "socks5://proxy:1080".into();
+    assert_eq!(Route::find(&p, RELAY).await, []);
+}
+
 #[test]
 fn the_environment_comes_before_the_system() {
     let settled =
@@ -197,9 +218,12 @@ async fn refused_credentials_are_not_sent_again() {
     )
     .await;
     let e = p.tunnel(RELAY).await.unwrap_err().to_string();
-    assert!(e.ends_with("refused our credentials"), "{e}");
+    assert!(e.ends_with("refused this user name and password"), "{e}");
     let e = p.tunnel(RELAY).await.unwrap_err().to_string();
-    assert!(e.ends_with("refused our credentials recently"), "{e}");
+    assert!(
+        e.ends_with("refused this user name and password a moment ago"),
+        "{e}"
+    );
     // others are, and so are these later
     let other = at(&p.addr, login("u", "right"));
     hello(other.tunnel(RELAY).await.unwrap()).await;

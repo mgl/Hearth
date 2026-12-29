@@ -41,7 +41,7 @@ The usual weak networks run in CI with limits: see
 | **Narrow link** | Down to 6 kb/s of Opus in 120 ms packets, 12 kb/s on the wire. Connecting gets more time after each timeout. |
 | **Blocked UDP** | TLS over TCP on the same port; a WebSocket in the browser. |
 | **Web-only firewall** | [Put the relay on port 443](../../guides/deploy/#restrictive-networks). |
-| **HTTP proxy** | A tunnel through the system's proxy, with PAC, basic authentication, and NTLM or Kerberos on Windows. |
+| **HTTP proxy** | A tunnel through the system's proxy or the one of the settings, with PAC, basic authentication, and NTLM or Kerberos on Windows. |
 | **No call possible** | [Voice messages](../../guides/user-guide/#voice-messages), which wait for the network. |
 
 ## Where it stops

@@ -15,6 +15,7 @@
 mod fetch;
 mod install;
 
+use crate::api::ProxySettings;
 use anyhow::{Context, Result, ensure};
 use fetch::{download, get};
 use hearth_crypto::prims::sha256;
@@ -139,14 +140,14 @@ pub fn works() {
     }
 }
 
-/// Look for a newer release, and download it if this app can install it.
-/// Blocks.
-pub fn look() -> Result<Option<Found>> {
+/// Look for a newer release, and download it if this app can install it,
+/// through `proxy`. Blocks.
+pub fn look(proxy: &ProxySettings) -> Result<Option<Found>> {
     let (Some(dir), Some(text)) = (DIR.get(), KEY) else {
         return Ok(None);
     };
     let key = parse_identity(text).context("HEARTH_UPDATE_KEY")?;
-    look_at(RELEASES, dir, &key, VERSION, install::obstacle())
+    look_at(RELEASES, dir, &key, VERSION, install::obstacle(), proxy)
 }
 
 fn look_at(
@@ -155,8 +156,9 @@ fn look_at(
     key: &IdentityKey,
     current: &str,
     obstacle: Option<&'static str>,
+    proxy: &ProxySettings,
 ) -> Result<Option<Found>> {
-    let Some(update) = check(base, key, current)? else {
+    let Some(update) = check(base, key, current, proxy)? else {
         return Ok(None);
     };
     let obstacle = obstacle.or_else(|| {
@@ -166,7 +168,7 @@ fn look_at(
     if let Some(why) = obstacle {
         return Ok(Some(Found::ByHand(update.version, why)));
     }
-    update.download(base, dir)?;
+    update.download(base, dir, proxy)?;
     Ok(Some(Found::Ready(update.version)))
 }
 
@@ -178,11 +180,16 @@ pub fn forget() {
 }
 
 /// The latest release, when it is newer than `current`.
-fn check(base: &str, key: &IdentityKey, current: &str) -> Result<Option<Update>> {
+fn check(
+    base: &str,
+    key: &IdentityKey,
+    current: &str,
+    proxy: &ProxySettings,
+) -> Result<Option<Update>> {
     let latest = format!("{base}/latest/download");
-    let list = get(&format!("{latest}/{LIST}"), MAX_LIST)?;
+    let list = get(&format!("{latest}/{LIST}"), MAX_LIST, proxy)?;
     let signature = format!("{latest}/{SIGNATURE}");
-    let signature = get(&signature, release::MAX_SIGNATURE as u64)?;
+    let signature = get(&signature, release::MAX_SIGNATURE as u64, proxy)?;
     let update = signed(list, signature, key)?;
     let newer = version(&update.version) > version(current);
     Ok(newer.then_some(update))
@@ -266,7 +273,7 @@ impl Update {
 
     /// Download the update to `dir`, unless it is there. A download that
     /// stopped goes on where it was.
-    fn download(&self, base: &str, dir: &Path) -> Result<()> {
+    fn download(&self, base: &str, dir: &Path, proxy: &ProxySettings) -> Result<()> {
         let (path, name) = (dir.join(&self.file), format!("{}.part", self.file));
         let part = dir.join(&name);
         std::fs::create_dir_all(dir)?;
@@ -275,7 +282,7 @@ impl Update {
             // by its version: `latest` may be another one by now
             let url = format!("{base}/download/v{}/{}", self.version, self.file);
             if !self.is_in(&part) {
-                download(&url, &part, MAX_FILE)?;
+                download(&url, &part, MAX_FILE, proxy)?;
             }
             if !self.is_in(&part) {
                 std::fs::remove_file(&part)?;
@@ -399,7 +406,14 @@ mod tests {
     }
 
     fn look_from(site: &Site, dir: &Path, key: &Key) -> Result<Option<Found>> {
-        look_at(&site.url, dir, &key.public, "0.1.0", None)
+        look_at(
+            &site.url,
+            dir,
+            &key.public,
+            "0.1.0",
+            None,
+            &ProxySettings::default(),
+        )
     }
 
     #[test]
@@ -407,7 +421,7 @@ mod tests {
         let key = Key::generate();
         let at = site(release(&key));
         for (current, newer) in [("0.1.9", true), ("0.2.0", false), ("0.10.0", false)] {
-            let found = check(&at.url, &key.public, current).unwrap();
+            let found = check(&at.url, &key.public, current, &ProxySettings::default()).unwrap();
             assert_eq!(found.is_some(), newer, "{current}");
         }
         let dir = folder("ready");
@@ -480,7 +494,17 @@ mod tests {
         let key = Key::generate();
         let at = site(release(&key));
         let dir = folder("by-hand");
-        let look = |obstacle| look_at(&at.url, &dir, &key.public, "0.1.0", obstacle).unwrap();
+        let look = |obstacle| {
+            look_at(
+                &at.url,
+                &dir,
+                &key.public,
+                "0.1.0",
+                obstacle,
+                &ProxySettings::default(),
+            )
+            .unwrap()
+        };
         let by_hand = |why| Some(Found::ByHand("0.2.0".into(), why));
         assert_eq!(look(Some("a package")), by_hand("a package"));
         std::fs::create_dir_all(&dir).unwrap();
@@ -496,7 +520,15 @@ mod tests {
     #[test]
     fn only_what_the_key_signed_is_accepted() {
         let key = Key::generate();
-        let refused = |files| check(&site(files).url, &key.public, "0.1.0").unwrap_err();
+        let refused = |files| {
+            check(
+                &site(files).url,
+                &key.public,
+                "0.1.0",
+                &ProxySettings::default(),
+            )
+            .unwrap_err()
+        };
         assert!(
             refused(release(&Key::generate()))
                 .to_string()
@@ -514,8 +546,8 @@ mod tests {
     fn a_file_over_the_limit_is_refused_not_cut() {
         let at = site(HashMap::from([("ten".into(), vec![b'0'; 10])]));
         let ten = format!("{}/ten", at.url);
-        assert_eq!(get(&ten, 10).unwrap().len(), 10);
-        get(&ten, 9).unwrap_err();
+        assert_eq!(get(&ten, 10, &ProxySettings::default()).unwrap().len(), 10);
+        get(&ten, 9, &ProxySettings::default()).unwrap_err();
         let file = std::env::temp_dir().join(format!("hearth-ten-{}", std::process::id()));
         for (left, max, fits) in [
             ("", 10, true),
@@ -524,7 +556,11 @@ mod tests {
             ("0000", 9, false),
         ] {
             std::fs::write(&file, left).unwrap();
-            assert_eq!(download(&ten, &file, max).is_ok(), fits, "{left} {max}");
+            assert_eq!(
+                download(&ten, &file, max, &ProxySettings::default()).is_ok(),
+                fits,
+                "{left} {max}"
+            );
             let len = std::fs::metadata(&file).unwrap().len();
             assert!(len <= max && (!fits || len == 10), "{left} {max}: {len}");
         }

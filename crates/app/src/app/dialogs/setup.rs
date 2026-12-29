@@ -1,6 +1,7 @@
 //! The first launch: a name, a relay, or the profile one already has.
 
 use super::*;
+use crate::app::proxy::ProxyForm;
 
 pub(in crate::app) const RELAY_EXAMPLE: &str = "relay.example.org:7443, or an invite link";
 pub(in crate::app) const RELAY_HELP: &str = "The server that carries your encrypted messages and calls. \
@@ -12,7 +13,14 @@ const ASKS_RELAY: bool = cfg!(not(target_arch = "wasm32"));
 pub(in crate::app) struct SetupDialog {
     pub(super) name: Entity<InputState>,
     relay: Entity<InputState>,
+    /// Shown when asked for.
+    proxy: Option<Entity<ProxyForm>>,
     error: Option<&'static str>,
+}
+
+/// Go through the proxy typed, if any. Returns whether it can be used.
+fn use_proxy(form: Option<&Entity<ProxyForm>>, cx: &mut Context<HearthApp>) -> bool {
+    form.is_none_or(|form| form.update(cx, |form, cx| form.apply(cx)))
 }
 
 impl HearthApp {
@@ -22,6 +30,7 @@ impl HearthApp {
         let dialog = SetupDialog {
             name: Self::text_input("Your name", name, window, cx),
             relay: Self::text_input(RELAY_EXAMPLE, relay, window, cx),
+            proxy: None,
             error: None,
         };
         self.open_modal(Modal::Setup(dialog), window, cx);
@@ -39,11 +48,23 @@ impl HearthApp {
         if d.error.is_some() {
             return false;
         }
+        // first: the relay is then not reached another way
+        if !use_proxy(d.proxy.as_ref(), cx) {
+            return false;
+        }
         if name != self.display_name {
             self.client.send(Command::SetDisplayName(name));
         }
         self.use_relay(&relay);
         true
+    }
+
+    fn show_proxy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = self.proxy_form(false, window, cx);
+        if let Some(Modal::Setup(d)) = &mut self.modal {
+            d.proxy = Some(form);
+        }
+        cx.notify();
     }
 
     pub(super) fn setup_dialog(
@@ -53,11 +74,14 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Dialog {
-        let relay = d.relay.clone();
+        let (relay, form) = (d.relay.clone(), d.proxy.clone());
         let link = Button::new("setup-join")
             .label("Link to my other device")
             .outline()
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if !use_proxy(form.as_ref(), cx) {
+                    return;
+                }
                 // both devices use the same relay
                 this.use_relay(&typed(&relay, cx));
                 this.open_join(window, cx)
@@ -66,6 +90,11 @@ impl HearthApp {
             .label("Restore a backup")
             .outline()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)));
+        let proxy = Button::new("setup-proxy")
+            .label("Set a proxy…")
+            .link()
+            .small()
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_proxy(window, cx)));
         dialog
             .title("Welcome to Hearth")
             .body(
@@ -84,6 +113,10 @@ impl HearthApp {
                         v.child(field("Relay", relay, p))
                     })
                     .children(refusal(d.error, p))
+                    .when(ASKS_RELAY, |v| match &d.proxy {
+                        Some(form) => v.child(field("Proxy", form.clone(), p)),
+                        None => v.child(h_flex().child(proxy)),
+                    })
                     .when(self.is_new(), |v| {
                         v.child(div().h_px().bg(p.border)).child(field(
                             "Already on Hearth?",

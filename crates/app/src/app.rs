@@ -40,6 +40,7 @@ mod moving;
 mod names;
 mod panes;
 mod parts;
+mod proxy;
 mod search;
 mod settings;
 mod sidebar;
@@ -154,6 +155,7 @@ pub struct HearthApp {
     graphics_card: bool,
     screen_sound: bool,
     devices: DeviceChoice,
+    pub(crate) proxy: ProxySettings,
     alerts: AlertSettings,
     /// How loud people are in calls, in percent, when not 100.
     volumes: HashMap<IdentityKey, u8>,
@@ -166,6 +168,8 @@ pub struct HearthApp {
     /// What can be shown, once known, in the dialog that asks.
     screens: Option<Vec<ScreenView>>,
     conn: ConnState,
+    /// Why the last attempt to connect failed, until one works.
+    trouble: Option<SharedString>,
     contacts: BTreeMap<IdentityKey, ContactView>,
     blocked: BTreeMap<IdentityKey, String>,
     groups: BTreeMap<GroupId, GroupView>,
@@ -332,6 +336,7 @@ impl HearthApp {
             graphics_card: true,
             screen_sound: true,
             devices: DeviceChoice::default(),
+            proxy: ProxySettings::default(),
             alerts: AlertSettings::default(),
             volumes: HashMap::new(),
             volume: None,
@@ -339,6 +344,7 @@ impl HearthApp {
             badge: 0,
             screens: None,
             conn: ConnState::Connecting { attempt: 0 },
+            trouble: None,
             contacts: BTreeMap::new(),
             blocked: BTreeMap::new(),
             groups: BTreeMap::new(),

@@ -18,7 +18,8 @@ The first release. Hearth has:
   with its sound, push-to-talk, echo cancellation and neural noise suppression.
   Video takes the best codec that everyone in the call reads (AV1, HEVC or
   H.264), on the graphics card when it can. They hold on slow and lossy
-  networks, and without UDP. Everyone who can hear a call is shown in it.
+  networks, without UDP, and through an HTTP proxy, that of the system or
+  another. Everyone who can hear a call is shown in it.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender

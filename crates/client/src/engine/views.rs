@@ -65,6 +65,7 @@ impl Engine {
             graphics_card: self.st.graphics_card,
             screen_sound: self.st.screen_sound,
             appearance: self.st.appearance,
+            proxy: self.st.proxy.clone(),
             devices: self.st.devices.clone(),
             alerts: self.st.alerts,
             volumes: self.st.volumes.iter().map(|(id, v)| (*id, *v)).collect(),

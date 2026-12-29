@@ -47,7 +47,7 @@ enum Answer {
 pub(super) struct Linking {
     code: LinkCode,
     /// Signed in as the address of the code.
-    net: Arc<Net>,
+    pub(super) net: Arc<Net>,
     started: Instant,
     /// The one device that uses it, and where it reads.
     device: Option<(Device, IdentityKey)>,
@@ -84,7 +84,7 @@ impl Engine {
             Ok(a) => Arc::new(a),
             Err(e) => return self.error(format!("Could not make a code: {e}")),
         };
-        let net = Arc::new(Net::default());
+        let net = Arc::new(Net::new(self.st.proxy.clone()));
         net.set_target(relay, Some(address));
         let (tx, mut rx) = mpsc::unbounded_channel();
         net::spawn(net.clone(), tx, Arc::new(|_| {}));
