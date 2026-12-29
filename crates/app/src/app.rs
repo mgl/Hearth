@@ -37,6 +37,7 @@ mod faces;
 mod files;
 mod invites;
 mod keys;
+mod lock;
 mod mention;
 mod menus;
 mod messages;
@@ -47,6 +48,7 @@ mod panes;
 mod parts;
 mod picker;
 mod preferences;
+mod privacy;
 mod proxy;
 mod search;
 mod settings;
@@ -63,6 +65,7 @@ use conversation::COLUMN_W;
 use dialogs::{Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
 use files::{FileSlot, PREVIEW_H};
+use lock::Lock;
 use messages::{Composing, Pasted};
 use panes::Panes;
 use parts::*;
@@ -84,6 +87,7 @@ actions!(
         ToggleDeafen,
         ToggleCamera,
         CopySelection,
+        LockNow,
         Back
     ]
 );
@@ -129,6 +133,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k!("shift-d"), ToggleDeafen, Some("HearthApp")),
         KeyBinding::new(k!("shift-e"), ToggleCamera, Some("HearthApp")),
         KeyBinding::new(k!("c"), CopySelection, Some("HearthApp")),
+        KeyBinding::new(k!("l"), LockNow, Some("HearthApp")),
         KeyBinding::new("escape", Back, Some("HearthSettings")),
     ]);
 }
@@ -191,6 +196,10 @@ pub struct HearthApp {
     /// What we say of ourselves, and who sees when we are online.
     saying: Option<Status>,
     sharing: Sharing,
+    /// Who may reach us, and how many people that turned away.
+    privacy: Privacy,
+    turned_away: u32,
+    lock: Lock,
     collapsed: BTreeSet<GroupId>,
     nav: sidebar::Nav,
     history: HashMap<ConvId, Vec<MessageView>>,
@@ -344,6 +353,7 @@ impl HearthApp {
                 cx.notify();
             }
         });
+        let keys = cx.observe_keystrokes(|this, _, window, cx| this.seen(window, cx));
         fit_notices(window, cx);
         let panes = Panes::new(&search, &composer, cx);
         let list = ListState::new(0, ListAlignment::Bottom, px(800.));
@@ -390,6 +400,9 @@ impl HearthApp {
             online: HashMap::new(),
             saying: None,
             sharing: Sharing::default(),
+            privacy: Privacy::default(),
+            turned_away: 0,
+            lock: Lock::default(),
             collapsed: BTreeSet::new(),
             nav: sidebar::Nav::default(),
             history: HashMap::new(),
@@ -432,7 +445,7 @@ impl HearthApp {
             saving: HashMap::new(),
             save_when_ready: HashSet::new(),
             focus,
-            _subs: vec![sub, searching, active, resized],
+            _subs: vec![sub, searching, active, resized, keys],
         }
     }
 
@@ -465,7 +478,7 @@ impl HearthApp {
 
     /// Whether the open conversation is on screen.
     fn reads(&self) -> bool {
-        self.settings.is_none() && !(self.narrow && self.lists())
+        self.settings.is_none() && !self.lock.on() && !(self.narrow && self.lists())
     }
 
     /// Beside the sidebar: the videos of the call and the conversation.
@@ -484,6 +497,9 @@ impl HearthApp {
 impl Render for HearthApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
+        if let Some(screen) = self.render_lock(cx) {
+            return screen;
+        }
         let picker = self.render_picker(window, cx);
         let menu = self.render_menu(window);
         let viewer = self.render_viewer(window, cx);
@@ -563,6 +579,7 @@ impl Render for HearthApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleCamera, _, _| this.toggle_camera()))
+            .on_action(cx.listener(|this, _: &LockNow, window, cx| this.lock_now(window, cx)))
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 this.shutdown();
                 cx.quit();
@@ -571,8 +588,10 @@ impl Render for HearthApp {
             .bg(p.bg)
             .text_color(p.fg)
             .children(viewer)
+            .child(self.watch(cx))
             .children(picker)
             .children(menu)
             .children(incoming)
+            .into_any_element()
     }
 }

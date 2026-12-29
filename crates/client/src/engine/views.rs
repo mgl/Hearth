@@ -18,6 +18,7 @@ impl Engine {
             pinned: c.pinned,
             lifetime: c.lifetime,
             left_out: self.left_out_of(&ConvId::Direct(*id)),
+            calls: c.calls,
         })
     }
 
@@ -69,6 +70,9 @@ impl Engine {
             picture: self.st.picture.clone(),
             status: self.st.status.clone(),
             sharing: self.st.sharing,
+            privacy: self.st.privacy,
+            turned_away: self.people_away(),
+            auto_lock: self.st.auto_lock,
             relay: self.st.relay.clone(),
             voice: self.st.voice,
             push_to_talk: self.st.push_to_talk.clone(),

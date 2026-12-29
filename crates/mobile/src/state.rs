@@ -316,6 +316,7 @@ mod tests {
             alerts: ConvAlerts::default(),
             pinned: false,
             lifetime: None,
+            calls: false,
         }
     }
 

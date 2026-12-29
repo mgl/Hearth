@@ -206,12 +206,15 @@ impl HearthApp {
                 let known = self.contacts.get(&by).is_some_and(|c| c.accepted);
                 (
                     by,
-                    match known {
-                        true => t!(
+                    match (known, self.privacy.groups) {
+                        (true, Inviters::Ask) => {
+                            t!("%{name} invites you to this group.", name = name)
+                        }
+                        (true, _) => t!(
                             "%{name} added you to many groups: accept this one to enter it.",
                             name = name
                         ),
-                        false => t!(
+                        (false, _) => t!(
                             "%{name}, who is not one of your contacts, invites you to this group.",
                             name = name
                         ),
@@ -262,6 +265,31 @@ impl HearthApp {
                 .child(text.flex_1())
                 .child(answers.flex_none())
         }
+    }
+
+    /// A contact we never heard of may take no requests: nothing tells us, so
+    /// that they do not have to.
+    fn render_unanswered(&self, conv: ConvId, p: Pal) -> Option<Div> {
+        let ConvId::Direct(id) = conv else {
+            return None;
+        };
+        let contact = self.contacts.get(&id).filter(|c| c.accepted)?;
+        let mut messages = self.visible.iter();
+        let heard = contact.announced_name.is_some() || messages.any(|m| !m.outgoing);
+        (!heard).then(|| {
+            let text = t!(
+                "%{name} has not answered yet. If they take no requests, your messages do not \
+                 reach them: ask them to add you too.",
+                name = contact.name
+            );
+            h_flex()
+                .gap_2()
+                .items_start()
+                .px_5()
+                .pb_2()
+                .child(icon(I::Info, 14., p.muted_fg))
+                .child(small(text, p).flex_1().min_w_0())
+        })
     }
 
     pub(super) fn render_conversation(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
@@ -339,6 +367,7 @@ impl HearthApp {
                 }
             }))
             .children(self.render_left_out(conv, p))
+            .children(self.render_unanswered(conv, p))
             .children(self.render_composing(p, cx))
             .children(self.render_mentions(p, cx))
             .child(self.render_composer(conv, p, cx))

@@ -67,6 +67,28 @@ background when they connect: most uploads do not follow a request for tokens.
 The first one does, and so do those of more than 128 MB, which ask for more as
 they go.
 
+## Who can reach someone
+
+Someone can refuse requests from strangers, being added to groups, or calls
+from some contacts
+([user guide](../../use/contacts/#who-can-reach-you)). Their app applies
+the choice: the relay is not told, and still delivers what is dropped.
+
+Those refused learn as little as possible, but never believe that all went well:
+
+- **A stranger** gets no answer. Their app says, of any contact who never
+  answered, that they may take no requests. So a refusal looks like an absence.
+- **A contact who may not call** gets no refusal: sent at once, it would tell that
+  the app runs, even to those from whom one hides being online. They read "No
+  answer" after 45 seconds, as when nobody is there.
+- **A contact who adds someone to a group** they refuse is told by their app.
+  Otherwise they would show among its members, who would write to them in vain.
+  This tells the contact that the app runs, as joining would. The administrator
+  then draws a new secret for the group, since the one refused had it.
+
+Whoever refuses sees how many people were turned away (up to 1,000), and the calls
+that did not ring as missed.
+
 ## Who is online
 
 Nobody is told that you are online unless you choose to. The status you write is

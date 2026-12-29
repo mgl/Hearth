@@ -130,6 +130,10 @@ most 12 KiB, and refused if they are not JPEG images of that size.
   a random key that only the state holds. Whoever reads the disk without the
   key of the state sees how many conversations there are, their sizes and
   when each last changed, but not whose they are.
+- **The lock** of a running app asks for the same passphrase, and hides what it
+  shows and what notifications say. The app goes on behind it, so its keys stay in
+  memory: the lock stops someone at the screen, not someone who can read the memory
+  of the computer. Quit Hearth for that.
 - **Desktop**: writes are atomic (fsync then rename). An exclusive lock
   stops two instances from making the ratchets diverge.
 - **Browser**: IndexedDB (state and key in one transaction per save) and a

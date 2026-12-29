@@ -73,6 +73,11 @@ impl Sealer {
         self.kdf == 1
     }
 
+    /// Whether `passphrase` is the one that protects the profile.
+    pub fn opens_with(&self, passphrase: &str) -> bool {
+        self.has_passphrase() && argon2_key(passphrase, &self.salt).is_ok_and(|k| k == self.key)
+    }
+
     /// Names the key: each has another.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn salt(&self) -> &[u8; 16] {

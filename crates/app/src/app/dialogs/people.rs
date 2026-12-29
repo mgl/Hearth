@@ -297,6 +297,7 @@ impl HearthApp {
                     ))
                     .when(known && !self.is_request(conv), |d| {
                         d.child(self.lifetime_field(conv, true, p))
+                            .children(self.may_call(id, p, cx))
                     })
                     .child(field(
                         t!("Safety number"),

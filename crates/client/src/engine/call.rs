@@ -440,6 +440,12 @@ impl Engine {
         if !self.takes(conv, from, guard::CALL_COST, ts) {
             return;
         }
+        if !self.st.rings_for(&from) {
+            // they are told nothing: a refusal at once would say that we are
+            // there
+            self.log_call(from, &call, ts, false, CallEnd::Missed);
+            return;
+        }
         // they gave up on the one before
         let before = self.ringing.iter().find(|(_, (f, _))| *f == from);
         if let Some(before) = before.map(|(c, _)| *c).filter(|c| *c != call) {
@@ -524,7 +530,9 @@ impl Engine {
             && c.phase == CallPhase::Outgoing
             && c.started.elapsed() > RING_TIMEOUT
         {
-            self.emit(Event::Notice(text!("No answer.")));
+            self.emit(Event::Notice(text!(
+                "No answer. They may be away, or not be taking calls."
+            )));
             self.end_call();
         }
     }

@@ -394,6 +394,10 @@ mod tests {
         b.knows(person(1));
         b.befriends_id(person(1));
         b.invited(person(1));
+        // those of others do not count
+        let other = b.invited(random());
+        b.e.command(Command::Accept(ConvId::Group(other)));
+        assert!(b.e.st.groups[&other].accepted);
         for _ in 0..GROUPS_OF_CONTACT {
             let g = b.invited(*PEER);
             assert!(b.e.st.groups[&g].accepted);

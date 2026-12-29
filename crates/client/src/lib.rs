@@ -51,7 +51,7 @@ pub use group::Person;
 pub use hearth_crypto::safety::safety_number;
 pub use hearth_crypto::sender_key::GroupId;
 pub use hearth_crypto::{identity_to_string, parse_identity};
-pub use hearth_proto::IdentityKey;
+pub use hearth_proto::{IdentityKey, now_millis};
 pub use hearth_video::Source;
 pub use picture::make_picture;
 pub use store::Locked;

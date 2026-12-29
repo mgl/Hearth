@@ -20,6 +20,8 @@ The first release. Hearth has:
   picture.
 - **Statuses**: a few words beside your name, and who is online among your
   contacts and in your groups. Showing when you are online is off by default.
+- **Privacy choices**: who can send you a request, add you to a group or call
+  you, and a lock that asks for the passphrase again when you are away.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing

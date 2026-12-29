@@ -349,6 +349,22 @@ pub enum Command {
     SetStatus(Option<Status>),
     /// Who sees whether we are online. With nobody, we see nobody either.
     SetSharing(Sharing),
+    /// Who may reach us, and how.
+    SetPrivacy(Privacy),
+    /// Whether a contact may call us, when only some do ([`Callers::Chosen`]).
+    LetCall {
+        id: IdentityKey,
+        on: bool,
+    },
+    /// Lock the app after so many minutes without the user, saved with the
+    /// profile. The app counts them, and sends [`Command::Lock`].
+    SetAutoLock(Option<u16>),
+    /// Ask for the passphrase before anything shows again, if there is one:
+    /// answered by [`Event::Lock`]. Messages still arrive, and their alerts
+    /// tell nothing of them.
+    Lock,
+    /// Answered by [`Event::Lock`].
+    Unlock(Passphrase),
     /// Whether a conversation comes before the others.
     PinConv {
         conv: ConvId,
@@ -519,6 +535,56 @@ pub struct Sharing {
     pub invisible: bool,
 }
 
+/// Who may reach us, and how. Shared by our devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Privacy {
+    /// Whether those who are not our contacts may write to us, and wait for
+    /// an answer. Without it, what they send is dropped.
+    pub requests: bool,
+    pub groups: Inviters,
+    pub calls: Callers,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            requests: true,
+            groups: Inviters::default(),
+            calls: Callers::default(),
+        }
+    }
+}
+
+/// Who may add us to a group. The link of a group is another way in, which we
+/// take ourselves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Inviters {
+    /// Our contacts, at once; the others ask, if they may
+    /// ([`Privacy::requests`]).
+    #[default]
+    Contacts,
+    /// Everyone asks, our contacts too.
+    Ask,
+    Nobody,
+}
+
+/// Whose calls ring. Those of our other contacts show as missed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Callers {
+    #[default]
+    Contacts,
+    /// Those with [`ContactView::calls`].
+    Chosen,
+}
+
+/// How [`Command::Lock`] or [`Command::Unlock`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LockState {
+    Open,
+    Locked,
+    WrongPassphrase,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactView {
     pub id: IdentityKey,
@@ -541,6 +607,8 @@ pub struct ContactView {
     /// Messages, changes and calls of theirs that were dropped: too many came
     /// at once.
     pub left_out: u32,
+    /// Whether they may call us when only some do ([`Callers::Chosen`]).
+    pub calls: bool,
 }
 
 /// Messages kept of a stranger, or of a group we have not accepted.
@@ -1087,6 +1155,11 @@ pub struct Snapshot {
     pub picture: Option<Arc<Vec<u8>>>,
     pub status: Option<Status>,
     pub sharing: Sharing,
+    pub privacy: Privacy,
+    /// See [`Event::TurnedAway`].
+    pub turned_away: u32,
+    /// Minutes ([`Command::SetAutoLock`]).
+    pub auto_lock: Option<u16>,
     /// `None` until one is set.
     pub relay: Option<Relay>,
     pub voice: VoiceSettings,
@@ -1142,6 +1215,11 @@ pub enum Event {
     /// Our own, after a change.
     Status(Option<Status>),
     Sharing(Sharing),
+    Privacy(Privacy),
+    /// How many people our choice of [`Privacy`] turned away since it last
+    /// changed.
+    TurnedAway(u32),
+    Lock(LockState),
     /// Someone is there, or no longer: nobody is until this says so.
     Presence {
         id: IdentityKey,

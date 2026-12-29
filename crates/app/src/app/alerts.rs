@@ -59,6 +59,12 @@ impl HearthApp {
         if !self.alerts.enabled {
             return;
         }
+        if self.lock.on() {
+            // who calls is not for whoever passes by
+            let about = About::Call(call);
+            self.notify(about, "Hearth", t!("Incoming call"), Vec::new(), cx);
+            return;
+        }
         let actions = [("answer", t!("Answer")), ("decline", t!("Decline"))]
             .map(|(id, label)| SystemNotificationAction {
                 id: id.into(),
@@ -81,6 +87,10 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.lock.on() {
+            window.activate_window();
+            return;
+        }
         let about = r.tag.parse().ok().and_then(|i: usize| self.notified.get(i));
         let Some(about) = about.cloned() else { return };
         match about {

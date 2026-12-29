@@ -2,11 +2,11 @@
 //! passphrase of a profile that has one, then gives way to the app.
 
 use gpui::{
-    AnyView, App, ClickEvent, Context, Entity, FontWeight, SharedString, Subscription, Task,
+    AnyView, App, ClickEvent, Context, Div, Entity, FontWeight, SharedString, Subscription, Task,
     Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme, Icon, Sizable,
+    ActiveTheme, Icon,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
     v_flex,
@@ -90,11 +90,7 @@ impl Boot {
                     let wrong = locked == Locked::WrongPassphrase;
                     let input = match std::mem::replace(&mut self.stage, Stage::Opening) {
                         Stage::Unlock { input, .. } => input,
-                        _ => cx.new(|cx| {
-                            InputState::new(window, cx)
-                                .masked(true)
-                                .placeholder(t!("Passphrase"))
-                        }),
+                        _ => passphrase_input(window, cx),
                     };
                     input.update(cx, |s, cx| {
                         if wrong {
@@ -142,7 +138,7 @@ impl Boot {
 impl Render for Boot {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme();
-        let (bg, fg, muted_fg, danger) = (t.background, t.foreground, t.muted_foreground, t.danger);
+        let (bg, muted_fg) = (t.background, t.muted_foreground);
         let screen = v_flex()
             .size_full()
             .items_center()
@@ -156,47 +152,79 @@ impl Render for Boot {
             Stage::Failed(e) => screen.child(e.clone()),
             Stage::Unlock {
                 input, wrong, busy, ..
-            } => screen.child(
-                v_flex()
-                    .w(px(360.))
-                    .gap_4()
-                    .child(Icon::new(I::Lock).size(px(28.)).text_color(fg))
-                    .child(
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .child(t!("Hearth is locked")),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .child(t!("Type the passphrase of this profile to open it.")),
-                            ),
-                    )
-                    .child(Input::new(input).mask_toggle())
-                    .when(*wrong, |d| {
-                        d.child(
-                            div()
-                                .text_sm()
-                                .text_color(danger)
-                                .child(t!("Wrong passphrase.")),
-                        )
-                    })
-                    .child(
-                        Button::new("unlock")
-                            .label(t!("Unlock"))
-                            .primary()
-                            .small()
-                            .loading(*busy)
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.unlock(window, cx)
-                            })),
-                    ),
+            } => lock_screen(
+                (input, *wrong, *busy),
+                None,
+                cx.listener(|this, _: &ClickEvent, window, cx| this.unlock(window, cx)),
+                cx,
             ),
         }
     }
+}
+
+/// Asks for the passphrase, in place of everything: what was typed, whether
+/// the last one was wrong, and whether this one is being tried.
+pub(crate) fn lock_screen(
+    (input, wrong, busy): (&Entity<InputState>, bool, bool),
+    note: Option<SharedString>,
+    unlock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let t = cx.theme();
+    v_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .px_4()
+        .bg(t.background)
+        .text_color(t.muted_foreground)
+        .child(
+            v_flex()
+                .w_full()
+                .max_w(px(360.))
+                .gap_4()
+                .child(Icon::new(I::Lock).size(px(28.)).text_color(t.foreground))
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.foreground)
+                                .child(t!("Hearth is locked")),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .child(t!("Type the passphrase of this profile to open it.")),
+                        ),
+                )
+                .children(note.map(|n| div().text_sm().text_color(t.foreground).child(n)))
+                .child(Input::new(input).mask_toggle())
+                .when(wrong, |d| {
+                    d.child(
+                        div()
+                            .text_sm()
+                            .text_color(t.danger)
+                            .child(t!("Wrong passphrase.")),
+                    )
+                })
+                .child(
+                    Button::new("unlock")
+                        .label(t!("Unlock"))
+                        .primary()
+                        .loading(busy)
+                        .on_click(unlock),
+                ),
+        )
+}
+
+/// Where the passphrase is typed.
+pub(crate) fn passphrase_input(window: &mut Window, cx: &mut App) -> Entity<InputState> {
+    cx.new(|cx| {
+        InputState::new(window, cx)
+            .masked(true)
+            .placeholder(t!("Passphrase"))
+    })
 }

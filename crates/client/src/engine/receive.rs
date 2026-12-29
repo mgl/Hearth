@@ -158,7 +158,7 @@ impl Engine {
 
     /// `c` arrives from a device of `from`.
     pub(super) fn direct(&mut self, from: IdentityKey, ts: u64, c: DirectContent) {
-        if from == self.me() {
+        if from == self.me() || self.turn_away(from, &c) {
             return;
         }
         if self.st.ignores(&from, &c) {
@@ -202,6 +202,7 @@ impl Engine {
             DirectContent::Lifetime(secs) => self.peer_lifetime(from, secs),
             DirectContent::GroupState(state) => self.group_state(from, state),
             DirectContent::GroupLeave { group } => self.left_group(from, group),
+            DirectContent::NotJoining { group } => self.not_joining(from, group),
             DirectContent::Join { group, link } => self.asked_to_join(from, group, link),
             DirectContent::JoinRefused { group } => self.join_refused(from, group),
             // that of a device: see [`Engine::said`]

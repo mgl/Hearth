@@ -303,6 +303,11 @@ pub enum DirectContent {
         group: GroupId,
         joined: bool,
     },
+    /// We were added to this group by a contact, and let nobody do so: we are
+    /// not in it.
+    NotJoining {
+        group: GroupId,
+    },
 }
 
 /// Whether a device is online, all of the same length once encoded.

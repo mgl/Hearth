@@ -169,7 +169,7 @@ impl Engine {
         burst.shown.retain(|at| in_a_row(at.elapsed()));
         if burst.held.is_empty() && burst.shown.len() < ALERTS_AT_ONCE {
             burst.shown.push(Instant::now());
-            self.emit(Event::Alert(a));
+            self.emit(Event::Alert(self.discreet(key, a)));
             return;
         }
         let before = burst.held.iter().position(|(k, ..)| *k == key);
@@ -200,7 +200,7 @@ impl Engine {
         } else if n > 1 {
             (a.title, a.body) = told_together(last, n, a.title);
         }
-        self.emit(Event::Alert(a));
+        self.emit(Event::Alert(self.discreet(last, a)));
     }
 
     /// The messages of a conversation were read, or raise no alert any more.
@@ -444,6 +444,17 @@ mod tests {
         assert_eq!(b.alerts().len(), ALERTS_AT_ONCE);
         b.later();
         assert_eq!(b.alerts(), [alert("P5", "2 new messages")]);
+
+        // nor does this one say who, while the app is locked
+        b.later();
+        b.e.told.clear();
+        b.e.locked = true;
+        for id in &people[..6] {
+            b.text(*id, "hello");
+        }
+        assert_eq!(b.alerts().len(), ALERTS_AT_ONCE);
+        b.later();
+        assert_eq!(b.alerts(), [alert("Hearth", "New message")]);
     }
 
     #[tokio::test]

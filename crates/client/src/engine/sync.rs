@@ -240,6 +240,8 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
         SetPicture(_) => (7, ConvId::Direct([0; 32])),
         SetStatus(_) => (8, ConvId::Direct([0; 32])),
         SetSharing(_) => (9, ConvId::Direct([0; 32])),
+        SetPrivacy(_) => (10, ConvId::Direct([0; 32])),
+        LetCall { id, .. } => (11, ConvId::Direct(*id)),
         _ => return None,
     })
 }
@@ -257,6 +259,7 @@ fn passed_on(c: &DirectContent) -> bool {
             | Member { .. }
             | GroupState(_)
             | GroupLeave { .. }
+            | NotJoining { .. }
     )
 }
 

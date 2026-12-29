@@ -50,6 +50,7 @@ mod messages;
 mod notes;
 mod notices;
 mod people;
+mod privacy;
 mod receive;
 mod relay;
 mod send;
@@ -251,6 +252,8 @@ pub struct Engine {
     talk: Talk,
     floods: Floods,
     notices: Notices,
+    /// The user has to type the passphrase again: alerts tell nothing.
+    locked: bool,
 }
 
 /// A person's name, as it is shown.
@@ -363,6 +366,7 @@ impl Engine {
             talk: Talk::default(),
             floods: Floods::default(),
             notices: Notices::default(),
+            locked: false,
         }
     }
 
@@ -664,6 +668,14 @@ impl Engine {
             Command::SetPicture(p) => self.set_picture(p),
             Command::SetStatus(s) => self.say_status(s),
             Command::SetSharing(s) => self.set_sharing(s),
+            Command::SetPrivacy(p) => self.set_privacy(p),
+            Command::LetCall { id, on } => self.let_call(id, on),
+            Command::SetAutoLock(minutes) => {
+                self.st.auto_lock = minutes;
+                self.dirty = true;
+            }
+            Command::Lock => self.lock(),
+            Command::Unlock(p) => self.unlock(&p),
             Command::AddContact { id, name } => self.add_contact(id, &name),
             Command::RenameContact { id, name } => self.rename_contact(id, &name),
             Command::RemoveContact(id) => self.remove_contact(id),

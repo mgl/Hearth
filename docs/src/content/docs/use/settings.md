@@ -11,7 +11,7 @@ description: Every part of the settings, and every keyboard shortcut.
 |---|---|
 | **Profile** | your name, your status, your picture (cropped to a square and made small on your device) and your ID |
 | **Devices** | the devices that share your identity |
-| **Privacy and security** | who sees when you are online, passphrase, backup, blocked people |
+| **Privacy and security** | passphrase, lock, backup, who can reach you, who sees when you are online, blocked people |
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser; the size of texts, a 12-hour clock, fewer animations |
 | **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, the folder of saved files, how many messages each conversation keeps |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk, the quality of your videos |
@@ -46,6 +46,23 @@ Two more switches, in the desktop app, are about video:
 In a narrow window, Hearth shows either the list of conversations or the open
 one; the arrow at the top left goes back to the list.
 
+## Lock Hearth
+
+With a passphrase, Hearth can lock while it runs: **Settings › Privacy and
+security**, **Lock when I am away**, after 1, 5 or 15 minutes, or an hour,
+without the mouse or the keyboard in its window. Off by default.
+<kbd>Ctrl</kbd>+<kbd>L</kbd> locks it at once.
+
+While it is locked:
+
+- messages and files still arrive, and calls ring: unlock to answer;
+- notifications say that there is a message, not from whom nor what it says;
+- the passphrase opens it again.
+
+It does not lock during a call, nor while a voice message plays or is recorded.
+Each device has its own setting. The lock keeps people away from your screen; see
+[what it does not do](../../security/encryption/#at-rest).
+
 ## Keyboard shortcuts
 
 On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
@@ -64,4 +81,5 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | new group |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | conversation details: safety number, members |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | settings |
+| <kbd>Ctrl</kbd>+<kbd>L</kbd> | lock Hearth, if it has a passphrase |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | quit |

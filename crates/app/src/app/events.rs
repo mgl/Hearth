@@ -48,7 +48,7 @@ impl HearthApp {
         }
     }
 
-    fn on_event(&mut self, e: Event, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_event(&mut self, e: Event, window: &mut Window, cx: &mut Context<Self>) {
         match e {
             Event::Ready(s) => self.on_ready(*s, window, cx),
             Event::Connection(c) => {
@@ -69,6 +69,7 @@ impl HearthApp {
             Event::Relay(r) => self.relay = Some(r),
             Event::Passphrase(on) => {
                 self.passphrase = on;
+                self.count_idle(window, cx);
                 tracing::debug!("ui: passphrase {}", if on { "set" } else { "removed" });
                 window.push_notification(
                     Notification::success(if on {
@@ -151,6 +152,9 @@ impl HearthApp {
             Event::AlertSettings(a) => self.alerts = a,
             Event::Status(s) => self.saying = s,
             Event::Sharing(s) => self.sharing = s,
+            Event::Privacy(p) => self.privacy = p,
+            Event::TurnedAway(n) => self.turned_away = n,
+            Event::Lock(state) => self.lock_changed(state, window, cx),
             Event::Presence { id, presence } => {
                 tracing::debug!("ui: presence {presence:?}");
                 self.online.insert(id, presence);
@@ -214,6 +218,8 @@ impl HearthApp {
                 self.playing = p;
             }
 
+            // what they say is not for whoever passes by
+            e @ (Event::Notice(_) | Event::Error(_)) if self.lock.on() => self.lock.hold(e),
             Event::Notice(s) => window.push_notification(Notification::info(say(&s)), cx),
             Event::Error(s) => window.push_notification(Notification::error(say(&s)), cx),
         }
@@ -252,9 +258,13 @@ impl HearthApp {
         self.picker_settings = s.picker;
         self.saying = s.status;
         self.sharing = s.sharing;
+        self.privacy = s.privacy;
+        self.turned_away = s.turned_away;
         self.volumes = s.volumes.into_iter().collect();
         self.relay = s.relay;
         self.passphrase = s.passphrase;
+        self.lock.after = s.auto_lock;
+        self.count_idle(window, cx);
         self.own_devices = s.own_devices;
         self.removed = s.removed;
         self.updates = s.updates;
@@ -336,6 +346,7 @@ impl HearthApp {
             self.levels.clear();
             self.quality = None;
             self.talk(Held::Here, false);
+            self.lock.used();
         }
         let error = |c: &Option<CallView>| c.as_ref().and_then(|c| c.audio_error.clone());
         if let Some(e) = error(&c).filter(|e| error(&self.call).as_ref() != Some(e)) {
