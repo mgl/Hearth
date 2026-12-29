@@ -43,7 +43,8 @@ hearth-client = { path = "../client" }
 gpui_platform = { version = "0.3", features = ["wayland"] }
 jiff = "1"
 tracing-subscriber.workspace = true
-mimalloc.workspace = true
+# Linux: huge pages would hold memory that nothing uses
+mimalloc = { workspace = true, features = ["no_thp"] }
 
 # push-to-talk while another app has the focus
 [target.'cfg(target_os = "linux")'.dependencies]
