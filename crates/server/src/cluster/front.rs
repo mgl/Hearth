@@ -742,6 +742,7 @@ mod tests {
             let who = owned_by(&relays[0], owners);
             let s = s.of(who);
             here.sessions.open(&s);
+            s.catch_up(vec![]).await.unwrap();
             let keys = (0..stock as u32).map(otk).collect();
             let upload = move |s: &mut Share| s.upload_one_time(&who, keys);
             here.store.with(&who, upload).await.unwrap();

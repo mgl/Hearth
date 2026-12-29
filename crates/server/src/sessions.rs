@@ -34,6 +34,10 @@ pub enum Delivered {
 
 #[derive(Default)]
 struct Inbox {
+    /// The client was welcomed: it takes nothing else first.
+    greeted: bool,
+    /// What it has to know then of its one-time prekeys.
+    low: Option<u32>,
     /// Messages that arrive while those of the queue are being sent, which
     /// go first. `None`: they are sent at once.
     held: Option<Vec<Queued>>,
@@ -120,11 +124,16 @@ impl Session {
         Some(r)
     }
 
-    /// Send what the queue held at sign-in, then what came meanwhile.
+    /// Once the client is welcomed: send what the queue held at sign-in, then
+    /// what came meanwhile.
     pub async fn catch_up(&self, mut pending: Vec<Queued>) -> anyhow::Result<()> {
         {
             // what arrived meanwhile may be in the queue too
             let mut inbox = self.inbox.lock();
+            inbox.greeted = true;
+            if let Some(remaining) = inbox.low.take() {
+                let _ = self.tx.try_send(ServerMsg::OneTimeLow { remaining });
+            }
             let held = inbox.held.replace(Vec::new()).unwrap_or_default();
             let early: HashSet<u64> = held.iter().map(|m| m.id).collect();
             let mut queued = HashSet::new();
@@ -185,12 +194,20 @@ impl Session {
     }
 
     pub fn one_time_low(&self, remaining: u32) {
-        let _ = self.tx.try_send(ServerMsg::OneTimeLow { remaining });
+        let mut inbox = self.inbox.lock();
+        if inbox.greeted {
+            let _ = self.tx.try_send(ServerMsg::OneTimeLow { remaining });
+        } else {
+            inbox.low = Some(remaining);
+        }
     }
 
-    /// Send what is not kept: lost if the client does not read.
+    /// Send what is not kept: lost if the client is not welcomed yet, or does
+    /// not read.
     pub fn signal(&self, payload: Bytes) {
-        let _ = self.tx.try_send(ServerMsg::Signal { payload });
+        if self.inbox.lock().greeted {
+            let _ = self.tx.try_send(ServerMsg::Signal { payload });
+        }
     }
 }
 
@@ -305,6 +322,24 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn nothing_comes_before_the_welcome() {
+        let (s, mut rx) = session(10, false);
+        let signal = |n| ServerMsg::Signal {
+            payload: vec![n].into(),
+        };
+        s.signal(vec![1].into());
+        s.one_time_low(5);
+        s.one_time_low(4);
+        assert!(rx.try_recv().is_err());
+        s.catch_up(vec![]).await.unwrap();
+        let low = ServerMsg::OneTimeLow { remaining: 4 };
+        assert_eq!(rx.try_recv(), Ok(low), "the last count");
+        assert!(rx.try_recv().is_err(), "the signal is lost");
+        s.signal(vec![2].into());
+        assert_eq!(rx.try_recv(), Ok(signal(2)));
+    }
+
+    #[tokio::test]
     async fn a_message_from_both_owners_is_sent_once() {
         let (s, mut rx) = session(10, true);
         s.catch_up(vec![]).await.unwrap();
@@ -374,6 +409,7 @@ pub(crate) mod tests {
         assert_eq!(old_rx.recv().await, Some(ServerMsg::Replaced));
         assert_eq!(all.deliver(&who, 1, message(1)), None);
         all.close(&old);
+        new.catch_up(vec![]).await.unwrap();
         all.one_time_low(&who, 1, 4);
         all.one_time_low(&who, 2, 5);
         let low = ServerMsg::OneTimeLow { remaining: 5 };
