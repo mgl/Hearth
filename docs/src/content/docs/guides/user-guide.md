@@ -97,6 +97,10 @@ and choose **Remove contact**.
 Type in the composer and press <kbd>Enter</kbd> to send;
 <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line.
 
+The button beside the field has every emoji, by category or by name:
+<kbd>Enter</kbd> takes the first one found, and <kbd>Shift</kbd>+click picks
+several. The hand at the bottom sets the skin tone.
+
 Messages to someone who is offline wait on the relay, encrypted, until they
 connect. If you are offline yourself, Hearth says so at the top of the
 conversation and sends your messages when you reconnect; a message that

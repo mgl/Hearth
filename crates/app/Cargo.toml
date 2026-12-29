@@ -19,6 +19,9 @@ hearth-client = { path = "../client", default-features = false }
 gpui = "0.3"
 gpui-component = "1"
 gpui-kit-assets = "1"
+# names, categories and skin tones, for the picker
+emojis = "0.9"
+unicode-segmentation = "1"
 anyhow.workspace = true
 tracing.workspace = true
 async-channel.workspace = true

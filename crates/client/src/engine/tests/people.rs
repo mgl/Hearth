@@ -338,3 +338,17 @@ async fn the_proxy_is_kept_but_not_in_a_backup() {
     assert!(d.e.restore(&backup, "pass"));
     assert_eq!(d.e.st.proxy, proxy);
 }
+
+#[tokio::test]
+async fn what_emojis_are_picked_with_is_kept() {
+    let mut b = Bench::new("picker");
+    assert_eq!(b.e.snapshot().picker, PickerSettings::default());
+    b.changed();
+    let picker = PickerSettings {
+        recent: vec!["🔥".into()],
+        tone: 3,
+    };
+    b.e.command(Command::SetPicker(picker.clone()));
+    assert!(b.changed());
+    assert_eq!(b.e.snapshot().picker, picker);
+}
