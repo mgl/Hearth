@@ -23,6 +23,8 @@ pub(super) struct Notes {
     pub(super) ring: Ring,
     /// The last of the app's sounds, until it is over.
     pub(super) sound: Option<Sound>,
+    /// When it should have been over for long.
+    pub(super) sound_until: Option<Instant>,
 }
 
 impl Notes {
