@@ -97,6 +97,8 @@ class AppTest {
         picture("3-conversation")
 
         compose.waitUntil("the conversation to be read", 10_000) {
+            // `home` changes on the main thread, which only runs when asked to
+            compose.waitForIdle()
             session.home!!.conversations.all { it.unread == 0u }
         }
         compose.onNodeWithContentDescription("Back").performClick()

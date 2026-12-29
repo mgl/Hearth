@@ -55,7 +55,9 @@ import java.util.Date
 fun ConversationScreen(session: Session, c: Conversation, place: Place, connection: Connection) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val seen = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    LaunchedEffect(c.id, c.unread, seen) {
+    // `at` too: a message that comes while the ones before it are marked as read
+    // can leave the count as it was
+    LaunchedEffect(c.id, c.unread, c.at, seen) {
         if (seen && c.unread > 0u) session.read(c.id)
     }
     var reply by remember(place) { mutableStateOf<Message?>(null) }
