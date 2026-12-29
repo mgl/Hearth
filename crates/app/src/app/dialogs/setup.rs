@@ -14,8 +14,8 @@ pub(in crate::app) fn relay_help() -> Cow<'static, str> {
     )
 }
 
-/// The browser uses the relay of the page it was served from.
-const ASKS_RELAY: bool = cfg!(not(target_arch = "wasm32"));
+/// The browser has its own.
+const ASKS_PROXY: bool = cfg!(not(target_arch = "wasm32"));
 
 pub(in crate::app) struct SetupDialog {
     pub(super) name: Entity<InputState>,
@@ -112,7 +112,7 @@ impl HearthApp {
                         p,
                     ))
                     .child(field(t!("Display name"), Input::new(&d.name), p))
-                    .when(ASKS_RELAY, |v| {
+                    .when(crate::asks_relay(), |v| {
                         let relay = v_flex()
                             .gap_1()
                             .child(Input::new(&d.relay))
@@ -120,7 +120,7 @@ impl HearthApp {
                         v.child(field(t!("Relay"), relay, p))
                     })
                     .children(refusal(d.error.clone(), p))
-                    .when(ASKS_RELAY, |v| match &d.proxy {
+                    .when(ASKS_PROXY, |v| match &d.proxy {
                         Some(form) => v.child(field(t!("Proxy"), form.clone(), p)),
                         None => v.child(h_flex().child(proxy)),
                     })

@@ -1,6 +1,7 @@
 //! Browser entry point. The page URL configures the client:
 //! `?relay=host:port&pins=<sha256 hex>,<sha256 hex>&profile=<name>[&lang=<tag>][&audio=0][&debug=1]`.
 //! Without `pins`, the relay must present a Web PKI certificate for `host`.
+//! Without `relay`, it is the one the page names, or the one the person types.
 
 use gpui::{App, Task, WindowOptions};
 use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
@@ -21,32 +22,38 @@ fn meta(window: &web_sys::Window, name: &str) -> Option<String> {
         .query_selector(&format!("meta[name=\"{name}\"]"))
         .ok()??
         .get_attribute("content")
-        .filter(|c| !c.is_empty())
+}
+
+/// The relay this page is for: the URL's `?relay=`, else the one the page
+/// names (`hearth-web serve --relay`), else this host. `None` when the page
+/// names an empty one: it serves people of any relay, who type theirs.
+pub fn relay() -> Option<String> {
+    let given = query("relay").filter(|r| !r.is_empty());
+    let window = web_sys::window()?;
+    match given.or_else(|| meta(&window, "hearth-relay")) {
+        Some(relay) => Some(relay).filter(|r| !r.is_empty()),
+        None => {
+            let host = window.location().hostname().unwrap_or_default();
+            Some(format!("{host}:7443"))
+        }
+    }
 }
 
 fn config() -> Result<ClientConfig, String> {
     let window = web_sys::window().ok_or("no window")?;
     let search = window.location().search().map_err(|_| "no location")?;
     let params = web_sys::UrlSearchParams::new_with_str(&search).map_err(|_| "bad query")?;
-    // the URL's ?relay=, else the one the server named in the page
-    // (`hearth-web serve --relay`), else this host
-    let relay = params
-        .get("relay")
-        .or_else(|| meta(&window, "hearth-relay"))
-        .unwrap_or_else(|| {
-            let host = window.location().hostname().unwrap_or_default();
-            format!("{host}:7443")
-        });
-    let server = match params.get("pins").filter(|p| !p.is_empty()) {
+    let pins = params.get("pins").filter(|p| !p.is_empty());
+    let server = relay().map(|relay| match pins {
         Some(pins) => format!("{relay}#{pins}"),
         None => relay,
-    };
+    });
     let profile = params
         .get("profile")
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "default".into());
     Ok(ClientConfig {
-        server: Some(server),
+        server,
         data_dir: profile.into(),
         passphrase: None,
         // `?audio=0`: calls without microphone or sound (text only)

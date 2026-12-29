@@ -3,7 +3,11 @@
 import init from './pkg/hearth_app.js';
 
 const boot = document.getElementById('boot')!;
-if (!('WebTransport' in window)) {
+if (window.top !== window) {
+  // a page around this one could have its buttons clicked unseen; a host
+  // that sends headers says so with `frame-ancestors`
+  boot.textContent = 'Hearth does not run inside another page.';
+} else if (!('WebTransport' in window)) {
   boot.textContent = 'This browser does not support WebTransport.';
 } else {
   try {

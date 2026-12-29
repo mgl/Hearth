@@ -442,7 +442,8 @@ impl HearthApp {
         };
         if let Some(theirs) = theirs {
             if current != Some(&theirs.addr) {
-                self.client.send(Command::SetRelay(theirs.to_string()));
+                self.client
+                    .send(Command::SetRelay(theirs.clone().portable().to_string()));
             }
             self.client.send(link.unwrap().open());
         } else if !relay.is_empty() && current.is_none_or(|c| c != relay) {
@@ -1041,8 +1042,7 @@ impl HearthApp {
         let trouble = self.trouble.clone().map(|t| small(t, p));
         let status = v_flex().gap_1().child(status).children(trouble);
         let mut rows = vec![status.into_any_element()];
-        // the browser uses the relay of the page it was served from
-        if cfg!(not(target_arch = "wasm32")) {
+        if crate::asks_relay() {
             let typed = s.relay.read(cx).value().trim().to_string();
             let new = !typed.is_empty() && self.relay.as_ref().is_none_or(|r| r.addr != typed);
             let relay = h_flex()

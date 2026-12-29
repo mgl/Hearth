@@ -28,7 +28,8 @@ The first release. Hearth has:
   computers. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
-- **Apps** for Windows, macOS and Linux, and for Chromium browsers, in English,
+- **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
+  that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
   Spanish. A light and a dark theme, sounds for calls and messages, a title
   bar in the app's colors, and one pane at a time in a narrow window.

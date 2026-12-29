@@ -73,7 +73,10 @@ target/debug/hearth-server --listen 127.0.0.1:7545 --data "$out/relay-ws" \
 target/debug/examples/webpeer 127.0.0.1:7545 "$out/peer-ws" >"$out/peer-ws.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do grep -q "webpeer id" "$out/peer-ws.log" && break; sleep 0.1; done
 peer_ws=$(sed -n 's/^webpeer id //p' "$out/peer-ws.log")
-node scripts/web-e2e-ws.cjs http://127.0.0.1:8089 7545 "$peer_ws" "$out"
+# under a path, by a server that knows nothing of Hearth
+scripts/web-pages.sh "$out/pages/Hearth/app"
+python3 -m http.server --bind 127.0.0.1 --directory "$out/pages" 8088 >"$out/pages.log" 2>&1 & pids+=($!)
+node scripts/web-e2e-ws.cjs http://127.0.0.1:8088/Hearth/app 7545 "$peer_ws" "$out"
 for _ in $(seq 100); do grep -q "webpeer got: Hello over a WebSocket" "$out/peer-ws.log" && break; sleep 0.1; done
 if ! grep -q "webpeer got: Hello over a WebSocket" "$out/peer-ws.log"; then
   echo "FAIL: the native peer received nothing over the WebSocket fallback" >&2

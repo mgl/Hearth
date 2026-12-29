@@ -103,7 +103,8 @@ pnpm build    # static site in docs/dist/
 ```
 
 Pages are Markdown files in `docs/src/content/docs/`. Every push to `main`
-that touches `docs/` publishes the site to GitHub Pages.
+that touches `docs/` publishes the site to GitHub Pages. The browser client
+in `app/` follows when the CI of a push to `main` ends.
 
 ## Contribute
 

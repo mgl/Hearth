@@ -293,7 +293,7 @@ impl Engine {
     pub(super) fn use_relay_of(&mut self, theirs: Option<Relay>, who: &str) {
         match (theirs, &self.st.relay) {
             (Some(theirs), None) => {
-                self.st.relay = Some(theirs);
+                self.st.relay = Some(theirs.portable());
                 self.relay_changed();
             }
             (Some(theirs), Some(mine)) if theirs.addr != mine.addr => {

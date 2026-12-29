@@ -6,6 +6,17 @@ description: "Serve Hearth to browsers: hosting, URL parameters and certificates
 The browser client runs in recent Chromium browsers. It needs HTTPS, since
 browsers only allow the microphone in a secure context.
 
+## Hosted for you
+
+[mgl.github.io/Hearth/app](https://mgl.github.io/Hearth/app/) is the browser
+client of the latest `main`, for any relay with a
+[certificate for browsers](#relay-certificates-for-browsers). It asks for
+the relay at the first start.
+
+GitHub serves the code of that page but sees nothing of your conversations:
+they go to your relay, and your identity stays in the browser's storage. To
+depend on nobody for the code, host the page yourself.
+
 ## Hosting
 
 ```bash
@@ -23,6 +34,11 @@ visit:
 | Caddy | `file_server { precompressed br gzip }` |
 | nginx | `brotli_static on; gzip_static on;` |
 
+For a host that only serves files, `scripts/web-pages.sh <folder>` makes a copy
+that asks for the relay, like the page above; `scripts/web-pages.sh <folder>
+relay.example.org:7443` makes one for a single relay. The policy of the page
+(CSP) is in the page itself.
+
 The whole client is 9 MB compressed. At 20 Mb/s with 40 ms of latency, the first
 draw comes after 3.1 s.
 
@@ -33,7 +49,7 @@ default relay into the page, so users do not have to type it.
 
 | Parameter | Effect |
 |---|---|
-| `relay=host:port` | Relay to connect to. Default: the relay named by `hearth-web serve --relay`, else this page's host on port 7443. Browsers use the relay's UDP port with WebTransport (ALPN `h3`), or its TCP port with a WebSocket when UDP is blocked; desktop clients use the same port with ALPN `hearth/1`. |
+| `relay=host:port` | Relay to connect to. Default: the relay the page names, or the one typed at the first start if it names an empty one, else this page's host on port 7443. Browsers use the relay's UDP port with WebTransport (ALPN `h3`), or its TCP port with a WebSocket when UDP is blocked; desktop clients use the same port with ALPN `hearth/1`. |
 | `pins=hash,hash` | SHA-256 hashes of the relay's browser certificates, for relays without a CA certificate (see below). |
 | `profile=name` | Profile to open (default `default`); each profile is a separate identity in the browser's storage. |
 | `audio=0` | No microphone or speaker: text only. |

@@ -4,23 +4,13 @@
 use super::*;
 
 impl HearthApp {
-    /// Our relay, for a link. The browser leaves its pins out: they are the
-    /// short-lived certificate hashes of the page, not the relay's own.
-    fn shared_relay(&self) -> Option<Relay> {
-        let mut relay = self.relay.clone()?;
-        if cfg!(target_arch = "wasm32") {
-            relay.pins.clear();
-        }
-        Some(relay)
-    }
-
     /// The link a friend pastes to add us and, if they have no relay yet, to
     /// join ours.
     fn invite_link(&self) -> String {
         Invite {
             id: self.me,
             name: self.display_name.clone(),
-            relay: self.shared_relay(),
+            relay: self.relay.clone().map(Relay::portable),
         }
         .link()
     }
@@ -32,7 +22,7 @@ impl HearthApp {
             link: group.link?,
             name: group.name.clone(),
             admins: group.admins.clone(),
-            relay: self.shared_relay(),
+            relay: self.relay.clone().map(Relay::portable),
         };
         Some(invite.link())
     }
