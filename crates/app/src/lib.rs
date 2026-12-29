@@ -37,6 +37,15 @@ pub fn init(language: Option<String>, cx: &mut App) {
     app::bind_keys(cx);
 }
 
+/// Whether the person chooses the relay. In a browser, the page can be that of
+/// one relay.
+fn asks_relay() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return web::relay().is_none();
+    #[cfg(not(target_arch = "wasm32"))]
+    true
+}
+
 /// Content of the main window: opens the profile with `start`, asking for
 /// its passphrase when `passphrase` does not open it, runs `on_start`, then
 /// shows the app.

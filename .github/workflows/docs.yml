@@ -1,14 +1,20 @@
 name: Docs
 
 # Builds the Starlight site in docs/ on pull requests that touch it, and
-# publishes it to GitHub Pages (https://mgl.github.io/Hearth/) from main.
+# publishes it to GitHub Pages (https://mgl.github.io/Hearth/) from main, with
+# the browser app in app/. The app is the one that the CI last built and tested
+# on main, so this also runs after each CI there.
 # Needs Settings > Pages > Source: GitHub Actions.
 on:
   push:
     branches: [main]
-    paths: ["docs/**", ".github/workflows/docs.yml"]
+    paths: ["docs/**", ".github/workflows/docs.yml", "scripts/web-pages.sh"]
   pull_request:
-    paths: ["docs/**", ".github/workflows/docs.yml"]
+    paths: ["docs/**", ".github/workflows/docs.yml", "scripts/web-pages.sh"]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -21,7 +27,13 @@ permissions:
 jobs:
   build:
     name: Build
+    # a fork can have a branch named main too
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # the browser build, from a run of the CI
+      actions: read
     defaults:
       run:
         working-directory: docs
@@ -41,6 +53,32 @@ jobs:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # whatever became of the other jobs of its run: the browser build is
+      # only there once its own tests have passed
+      - name: Find the latest browser build of main
+        id: app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=web-dist&per_page=100" --jq '
+            [.artifacts[] | select(.expired | not) | .workflow_run
+              | select(.head_branch == "main" and .head_repository_id == .repository_id)
+              | .id] | max // empty')
+          [[ -n $id ]] || { echo "::error::no browser build left: run the CI on main"; exit 1; }
+          echo "run-id=$id" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist
+          path: target/dist
+          run-id: ${{ steps.app.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Browser app
+        working-directory: .
+        env:
+          RELAY: ${{ vars.HEARTH_WEB_RELAY }}
+        run: |
+          tar -xzf target/dist/hearth-web-client-*.tar.gz --strip-components=1 -C web
+          scripts/web-pages.sh docs/dist/app "$RELAY"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: docs/dist

@@ -66,6 +66,18 @@ pub struct Relay {
     pub pins: Vec<[u8; 32]>,
 }
 
+impl Relay {
+    /// As one app hands it to another. A browser pins short-lived
+    /// certificates, and the other apps the relay's own: neither can use the
+    /// hashes of the other.
+    pub fn portable(mut self) -> Self {
+        if cfg!(target_arch = "wasm32") {
+            self.pins.clear();
+        }
+        self
+    }
+}
+
 /// `host:port#pin,pin`, as [`Command::SetRelay`] takes it.
 impl std::fmt::Display for Relay {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

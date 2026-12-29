@@ -454,6 +454,15 @@ mod tests {
     }
 
     #[test]
+    fn the_page_has_the_policy_too() {
+        let page = include_str!("../../../web/index.html");
+        let policy = CSP.strip_suffix("; frame-ancestors 'none'").unwrap();
+        assert!(page.contains(&format!(
+            r#"<meta http-equiv="Content-Security-Policy" content="{policy}">"#
+        )));
+    }
+
+    #[test]
     fn relay_must_look_like_an_address() {
         assert!(with_relay(b"<head></head>", "relay.example.org:7443#ab12,cd34").is_ok());
         assert!(with_relay(b"<head></head>", "\"><script>").is_err());

@@ -1,5 +1,6 @@
-// Browser end-to-end check of the WebSocket fallback, driven by
-// scripts/web-e2e.sh: the relay has a CA certificate for localhost (trusted
+// Browser end-to-end check of the page as GitHub Pages serves it, and of the
+// WebSocket fallback, driven by scripts/web-e2e.sh. The page names no relay:
+// it is typed at the first start, and kept. The relay has a CA certificate for localhost (trusted
 // here by ignoring certificate errors) and the browser reaches it through a
 // forwarder that passes TCP only, as on a network that blocks UDP. The page
 // must fall back to a WebSocket, then message the native peer.
@@ -16,7 +17,7 @@ const net = require('net');
     b.on('error', () => a.destroy());
   });
   await new Promise((r) => fwd.listen(0, '127.0.0.1', r));
-  const url = `${base}/?relay=localhost:${fwd.address().port}&profile=ws&debug=1`;
+  const url = `${base}/?profile=ws&debug=1`;
 
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1200, height: 760 } });
@@ -53,10 +54,23 @@ const net = require('net');
   await page.goto(url);
   await waitLog(/ui: dialog open/, 'the first-run dialog', 0, 60000);
   await type('Carol (web, UDP blocked)');
+  await press('Tab');
+  await type(`localhost:${fwd.address().port}`);
+  await settle();
+  await page.screenshot({ path: `${out}/web-pages-setup.png` });
   let at = log.length;
   await press('Enter');
   await waitLog(/ui: dialog done/, 'the first-run dialog to close', at);
   await waitLog(/connected over a WebSocket/, 'the WebSocket fallback');
+  // the first save follows the last change
+  await page.waitForTimeout(3000);
+  at = log.length;
+  await page.reload();
+  await waitLog(/connected over a WebSocket/, 'the relay typed before the reload', at, 60000);
+  if (log.slice(at).some((l) => /ui: dialog open/.test(l))) {
+    console.error('the first-run dialog came back after a reload');
+    process.exit(1);
+  }
   at = log.length;
   await press('Control+n');
   await waitLog(/ui: dialog open/, 'the add-contact dialog', at);

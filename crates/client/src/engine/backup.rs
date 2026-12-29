@@ -16,6 +16,7 @@ impl Engine {
             Ok(mut st) => {
                 // that of the network we are on
                 st.proxy = std::mem::take(&mut self.st.proxy);
+                st.relay = st.relay.map(Relay::portable);
                 self.st = st;
                 true
             }
