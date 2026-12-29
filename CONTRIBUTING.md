@@ -108,16 +108,70 @@ Also run what matches your change:
 - The `prek` workflow checks every commit of a pull request and its title,
   which becomes the commit subject when the pull request is squash merged.
 - Keep pull requests focused, and describe how you tested them.
-- Update [CHANGELOG.md](CHANGELOG.md) under **Unreleased** for any change a
-  user or an operator would notice.
+- Update the [changelog](#changelog) for any change a user or an operator
+  would notice.
+
+## Changelog
+
+[CHANGELOG.md](CHANGELOG.md) follows
+[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/). It is written
+for the people who use Hearth or run a relay, not copied from the commits.
+
+- Add your entry under **Unreleased**, in one of `Added`, `Changed`,
+  `Deprecated`, `Removed`, `Fixed` or `Security`. A kind without entries is
+  left out.
+- Start the entry of a breaking change with `- **Breaking:**`, and say what to
+  do about it. Everything under `Removed` counts as breaking.
+- Until the first release, there is nothing to change or to break: Unreleased
+  only describes what Hearth has, under `Added`.
+- A `feat`, `fix` or `perf` pull request, or one marked `!`, must change
+  Unreleased. If nobody would notice it, write why on a line of the
+  description instead: `Changelog: none, only the tests change`.
+
+## Versions
+
+Hearth follows [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html). The app,
+the relay, the images and the Helm chart share one version. It covers what
+people and other programs rely on:
+
+- the protocol between the apps and the relay, and between the apps;
+- the data they keep: profiles, backups, the relay's folder and bucket;
+- the options of the relay, the values of the Helm chart, and the names of the
+  metrics.
+
+The Rust crates are not published: their functions are not covered.
+
+| What changed since the last version | From 1.0.0 | Before 1.0.0 |
+| --- | --- | --- |
+| Something breaks | 1.4.2 → 2.0.0 | 0.4.2 → 0.5.0 |
+| Something is added or deprecated | 1.4.2 → 1.5.0 | 0.4.2 → 0.4.3 |
+| Only fixes | 1.4.2 → 1.4.3 | 0.4.2 → 0.4.3 |
+
+`PROTOCOL_VERSION` is a separate number, that the apps and the relay compare
+when they connect: they refuse each other when it differs. Changing it is
+therefore always breaking. Several protocol changes can go into one release,
+which moves the version once.
+
+`scripts/changelog.py` checks all of this, in the git hooks, on each pull
+request and before a release.
 
 ## Releases
 
 1. Set the new version in `Cargo.toml` (`workspace.package.version`) and in
    `deploy/helm/hearth/Chart.yaml` (both `version` and `appVersion`).
 2. Run `cargo check` to update `Cargo.lock`.
-3. In `CHANGELOG.md`, move **Unreleased** to a section for the new version
-   with today's date.
+3. In `CHANGELOG.md`, move what is under **Unreleased** to a new section,
+   `## [0.2.0] - 2027-01-31`, and update the links at the end of the file:
+
+   ```markdown
+   [Unreleased]: https://github.com/mgl/hearth/compare/v0.2.0...HEAD
+   [0.2.0]: https://github.com/mgl/hearth/compare/v0.1.0...v0.2.0
+   [0.1.0]: https://github.com/mgl/hearth/releases/tag/v0.1.0
+   ```
+
+   `scripts/changelog.py release 0.2.0` says if the number is not the one that
+   the changes ask for. A version withdrawn later keeps its section, with
+   `[YANKED]` after the date.
 4. Open a pull request with these changes, and merge it.
 5. Try the release without publishing anything: *Actions*, *Release*, *Run
    workflow*. The files it would publish are in the run's `dry-run` artifact.
@@ -129,8 +183,8 @@ Also run what matches your change:
    ```
 
 The [release workflow](.github/workflows/release.yml) first checks that the
-tag matches both versions, that the changelog has a section for it and that
-the update key is there. It runs the full CI, then publishes:
+tag matches both versions, that the changelog has a section for it, that the
+number follows from the changes and that the update key is there. It runs the full CI, then publishes:
 
 - the desktop packages for Linux, Windows and macOS;
 - the relay binaries and the browser client archive;

@@ -2,7 +2,8 @@ name: prek
 
 # The checks of .pre-commit-config.yaml, on every change (documentation included): file
 # hygiene on the whole tree, and Conventional Commits on the commit messages
-# of a pull request and on its title (the subject of a squash merge).
+# of a pull request and on its title (the subject of a squash merge). Then what
+# a pull request adds to the changelog (scripts/changelog.py).
 on:
   push:
     branches: [main]
@@ -32,6 +33,24 @@ jobs:
           prek-version: 0.6.1
           # rustfmt runs in the lint job of ci.yml, with the pinned toolchain
           extra-args: --all-files --skip cargo-fmt
+
+  changelog:
+    name: Changelog and SemVer
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # the merge with main, whose first parent is main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Tests of the check
+        run: python3 scripts/changelog_test.py
+      - name: What this pull request changes
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/changelog.py pull-request HEAD^1
 
   commits:
     name: Conventional Commits

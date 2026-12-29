@@ -6,6 +6,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
 The first release. Hearth has:
 
 - **Conversations** between two people, and groups with text channels, several

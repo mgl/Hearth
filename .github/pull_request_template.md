@@ -14,6 +14,6 @@ It becomes the commit subject on main when the pull request is squash-merged.
 
 ## Checklist
 
-- [ ] `CHANGELOG.md` updated under **Unreleased** (if a user or an operator would notice)
+- [ ] `CHANGELOG.md` updated under **Unreleased**, or a line `Changelog: none, <why>` here (required for `feat`, `fix`, `perf` and `!`)
 - [ ] Docs updated (if behavior, options or the protocol changed)
 - [ ] Breaking change marked with `!` (wire format, stored state, relay options)
