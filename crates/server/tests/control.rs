@@ -195,24 +195,18 @@ async fn acknowledged_messages_are_not_delivered_again() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_burst_of_requests_is_rate_limited() {
+async fn a_burst_of_requests_is_answered_in_full_but_slowly() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
-    // 300 requests at once, then 60 a second: 400 pings cannot all pass
+    // 300 at once, then 60 a second
+    let start = std::time::Instant::now();
     for t in 0..400 {
         a.send(&ClientMsg::Ping { t }).await;
     }
-    let (mut pongs, mut limited) = (0, 0);
-    while pongs + limited < 400 {
-        match a.next().await {
-            ServerMsg::Pong { .. } => pongs += 1,
-            m if error(ErrorCode::RateLimited)(&m) => limited += 1,
-            m => panic!("{m:?}"),
-        }
+    for t in 0..400 {
+        assert_eq!(a.next().await, ServerMsg::Pong { t });
     }
-    assert!(
-        limited > 0 && pongs >= 300,
-        "{pongs} pongs, {limited} limited"
-    );
+    let took = start.elapsed();
+    assert!(took >= std::time::Duration::from_secs(1), "{took:?}");
     server.shutdown().await;
 }
