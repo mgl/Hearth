@@ -688,10 +688,10 @@ mod tests {
         let mut w = Writer::default();
         w.bits(16, 0x4201).bits(4, 0).bits(3, 3).bits(1, 1);
         w.bits(64, 0x0160_0000_0000_0000).bits(32, 0x5A);
-        // the first says its profile and its level, the second its level, the
-        // last its profile
-        w.bits(16, 0b11_01_10 << 10);
-        for _ in 0..96 + 8 + 88 {
+        // the first says its profile and its level, the second nothing, the
+        // last its level
+        w.bits(16, 0b11_00_01 << 10);
+        for _ in 0..96 + 8 {
             w.bits(1, 1);
         }
         w.numbers(&[0, 1, 1280, 720]);
