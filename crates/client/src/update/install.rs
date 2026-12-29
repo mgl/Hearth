@@ -8,6 +8,7 @@
 
 use super::{REFUSED, Update, VERSION, clean, ready};
 use crate::store::write_over;
+use crate::text::{Text, text};
 use anyhow::{Context, Result, ensure};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -166,22 +167,22 @@ fn place() -> Result<PathBuf> {
 }
 
 /// Why this app cannot install an update itself, in words for the user.
-pub fn obstacle() -> Option<&'static str> {
-    const PACKAGE: &str = "Install it as you installed Hearth.";
+pub fn obstacle() -> Option<Text> {
+    let package = || text!("Install it as you installed Hearth.");
     let Ok(place) = place() else {
-        return Some(PACKAGE);
+        return Some(package());
     };
     if cfg!(windows) {
         // the installer's own folder
         let installed = place.with_file_name("unins000.exe").exists();
-        return (!installed).then_some(PACKAGE);
+        return (!installed).then(package);
     }
     if cfg!(target_os = "macos") {
         // from the archive or the disk image, macOS runs a copy elsewhere
         return (!writable(&place))
-            .then_some("Move Hearth to the Applications folder: it can then update itself.");
+            .then(|| text!("Move Hearth to the Applications folder: it can then update itself."));
     }
-    (!ours(&place)).then_some(PACKAGE)
+    (!ours(&place)).then(package)
 }
 
 /// Whether the script of the archive put the Linux app at `place`, where this

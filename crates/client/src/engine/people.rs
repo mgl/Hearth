@@ -123,7 +123,7 @@ impl Engine {
 
     pub(super) fn add_contact(&mut self, id: IdentityKey, name: &str) {
         if id == self.me() {
-            self.error("That is your own ID.");
+            self.error(text!("That is your own ID."));
             return;
         }
         self.ensure_contact(id, true);
@@ -191,7 +191,7 @@ impl Engine {
 
     pub(super) fn set_picture(&mut self, p: Option<Vec<u8>>) {
         if p.as_ref().is_some_and(|p| !is_picture(p)) {
-            self.error("This picture cannot be used.");
+            self.error(text!("This picture cannot be used."));
             return;
         }
         self.st.picture = p.map(Arc::new);

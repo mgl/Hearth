@@ -38,15 +38,17 @@ impl Notes {
 impl Engine {
     /// The sound devices for voice messages: the call's during one, else
     /// opened on demand.
-    pub(super) fn note_audio(&mut self, mic: bool) -> Result<&AudioEngine, String> {
+    pub(super) fn note_audio(&mut self, mic: bool) -> Result<&AudioEngine, Text> {
         if !AudioEngine::VOICE_MESSAGES {
-            return Err(crate::audio::NO_VOICE_MESSAGES.into());
+            return Err(text!(
+                "Voice messages are not available in this version yet."
+            ));
         }
         if let Some(c) = &self.call {
             return c
                 .audio
                 .as_ref()
-                .ok_or_else(|| "Sound is not working.".into());
+                .ok_or_else(|| text!("Sound is not working."));
         }
         if mic && !self.notes.mic {
             self.notes.audio = None; // opened to play: reopened with the microphone
@@ -73,7 +75,7 @@ impl Engine {
 
     pub(super) fn record_voice(&mut self, conv: ConvId, channel: Option<String>) {
         if self.call.is_some() {
-            self.error("End the call to record a voice message.");
+            self.error(text!("End the call to record a voice message."));
             return;
         }
         if self.notes.recording.is_some() {
@@ -82,7 +84,7 @@ impl Engine {
         self.stop_voice();
         let started = self
             .note_audio(true)
-            .and_then(|a| a.start_recording().map_err(|e| format!("{e:#}")));
+            .and_then(|a| a.start_recording().map_err(|e| format!("{e:#}").into()));
         match started {
             Ok(()) => {
                 self.notes.recording = Some((conv, channel));
@@ -116,7 +118,7 @@ impl Engine {
         };
         match r {
             Ok(Some((data, ms))) if ms >= MIN_VOICE_MS => self.send_voice(conv, channel, data, ms),
-            Err(e) => self.error(format!("Could not record: {e}")),
+            Err(e) => self.error(text!("Could not record: %{error}", error = e)),
             _ => {}
         }
         self.release_note_audio();

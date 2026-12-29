@@ -4,6 +4,7 @@
 //! client core; every update arrives as an event.
 
 use crate::hotkey::Hotkey;
+use crate::i18n::{counted, decimal};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
     FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels, SharedString,
@@ -23,6 +24,8 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as I;
 use hearth_client::*;
+use rust_i18n::t;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -51,7 +54,7 @@ mod voice_notes;
 use alerts::About;
 use calls::SPEAKING;
 use conversation::COLUMN_W;
-use dialogs::{Modal, RELAY_EXAMPLE, RELAY_HELP, ShownLink, fmt_lifetime};
+use dialogs::{Modal, ShownLink, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
 use files::{FileSlot, PREVIEW_H};
 use messages::{Composing, Pasted};
@@ -244,7 +247,7 @@ impl HearthApp {
             TextareaState::new(window, cx)
                 .auto_grow(1, 10)
                 .submit_on_enter(true)
-                .placeholder("Select a conversation")
+                .placeholder(t!("Select a conversation"))
         });
         let sub = cx.subscribe_in(
             &composer,
@@ -255,7 +258,7 @@ impl HearthApp {
                 _ => {}
             },
         );
-        let search = Self::text_input("Search", None, window, cx);
+        let search = Self::text_input(t!("Search"), None, window, cx);
         let searching = cx.subscribe_in(&search, window, |this, _, ev, window, cx| match ev {
             InputEvent::Change => this.search_changed(cx),
             InputEvent::PressEnter { .. } => this.open_first(window, cx),

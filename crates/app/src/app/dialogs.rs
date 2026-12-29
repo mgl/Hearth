@@ -19,7 +19,7 @@ pub(super) use groups::fmt_lifetime;
 use people::AddContactDialog;
 use profile::PassphraseDialog;
 use setup::SetupDialog;
-pub(super) use setup::{RELAY_EXAMPLE, RELAY_HELP};
+pub(super) use setup::{relay_example, relay_help};
 
 /// The open dialog, and what was typed or chosen in it.
 pub(super) enum Modal {
@@ -110,7 +110,7 @@ fn note(text: impl Into<SharedString>, p: Pal) -> Div {
 }
 
 /// Why what was typed is refused.
-fn refusal(error: Option<&'static str>, p: Pal) -> Option<Div> {
+fn refusal(error: Option<SharedString>, p: Pal) -> Option<Div> {
     error.map(|e| div().text_sm().text_color(p.danger).child(e))
 }
 
@@ -153,12 +153,12 @@ impl DialogExt for Dialog {
 
 impl HearthApp {
     pub(super) fn text_input(
-        placeholder: &str,
+        placeholder: impl Into<SharedString>,
         value: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<InputState> {
-        let placeholder = placeholder.to_string();
+        let placeholder = placeholder.into();
         cx.new(|cx| {
             let s = InputState::new(window, cx).placeholder(placeholder);
             match value {
@@ -320,23 +320,23 @@ impl HearthApp {
                 self.add_members_dialog(dialog, group, selected, p, cx)
             }
             Modal::AddChannel { name, .. } => dialog
-                .title("New channel")
-                .body(field("Channel name", Input::new(name), p))
-                .footer(self.footer(Some("Create"), cx)),
+                .title(t!("New channel"))
+                .body(field(t!("Channel name"), Input::new(name), p))
+                .footer(self.footer(Some(t!("Create")), cx)),
             Modal::RenameGroup { name, .. } => dialog
-                .title("Rename the group")
-                .body(field("Group name", Input::new(name), p))
-                .footer(self.footer(Some("Rename"), cx)),
+                .title(t!("Rename the group"))
+                .body(field(t!("Group name"), Input::new(name), p))
+                .footer(self.footer(Some(t!("Rename")), cx)),
             Modal::RemoveChannel(_, name) => dialog
-                .title(format!("Remove #{name}?"))
+                .title(t!("Remove #%{channel}?", channel = name))
                 .body(note(
-                    "Its messages go with it, for every member of the group.",
+                    t!("Its messages go with it, for every member of the group."),
                     p,
                 ))
-                .footer(self.danger_footer("Remove", cx)),
+                .footer(self.danger_footer(t!("Remove"), cx)),
             Modal::Setup(d) => self.setup_dialog(dialog, d, p, cx),
             Modal::ShareScreen => dialog
-                .title("Share a screen or a window")
+                .title(t!("Share a screen or a window"))
                 .body(
                     v_flex()
                         .gap_3()
@@ -347,33 +347,34 @@ impl HearthApp {
             Modal::Restore { passphrase, .. } => self.restore_dialog(dialog, passphrase, p, cx),
             Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),
             Modal::RemoveDevice(_, name) => dialog
-                .title("Remove this device?")
-                .body(div().text_sm().child(format!(
-                    "“{name}” gets nothing more and stays offline. What it had received stays on \
-                     it. To use it again, start it with a new profile and link it again."
+                .title(t!("Remove this device?"))
+                .body(div().text_sm().child(t!(
+                    "“%{name}” gets nothing more and stays offline. What it had received stays on \
+                     it. To use it again, start it with a new profile and link it again.",
+                    name = name
                 )))
-                .footer(self.danger_footer("Remove", cx)),
+                .footer(self.danger_footer(t!("Remove"), cx)),
             Modal::Join(fields) => self.join_dialog(dialog, fields, p, cx),
             Modal::ContactInfo(id) => self.contact_dialog(dialog, *id, p, cx),
             Modal::GroupInfo(g) => self.group_dialog(dialog, *g, p, cx),
             Modal::DeleteMessage(..) => dialog
-                .title("Delete this message?")
+                .title(t!("Delete this message?"))
                 .body(note(
-                    "It goes from everyone's conversation. Those who have read it may have kept a \
-                     copy.",
+                    t!("It goes from everyone's conversation. Those who have read it may have kept a \
+                     copy."),
                     p,
                 ))
-                .footer(self.danger_footer("Delete", cx)),
+                .footer(self.danger_footer(t!("Delete"), cx)),
             Modal::ClearHistory(conv) => dialog
-                .title("Clear this conversation?")
+                .title(t!("Clear this conversation?"))
                 .body(note(
-                    format!(
-                        "Every message with {} goes from this device, and only from it.",
-                        self.conv_title(conv)
+                    t!(
+                        "Every message with %{name} goes from this device, and only from it.",
+                        name = self.conv_title(conv)
                     ),
                     p,
                 ))
-                .footer(self.danger_footer("Clear", cx)),
+                .footer(self.danger_footer(t!("Clear"), cx)),
             Modal::Paste(pasted) => self.paste_dialog(dialog, pasted, cx),
         };
         self.modal = Some(modal);
@@ -383,7 +384,7 @@ impl HearthApp {
     fn paste_dialog(&self, dialog: Dialog, pasted: &Pasted, cx: &mut Context<Self>) -> Dialog {
         let (title, what) = match pasted {
             Pasted::Image(i) => (
-                "Send this picture?".to_string(),
+                SharedString::from(t!("Send this picture?")),
                 gpui::img(i.clone())
                     .max_w_full()
                     .max_h(px(PREVIEW_H))
@@ -393,10 +394,8 @@ impl HearthApp {
             Pasted::Files(paths) => {
                 let names = paths.iter().filter_map(|p| p.file_name());
                 let names = names.map(|n| n.to_string_lossy().into_owned());
-                let title = match paths.len() {
-                    1 => "Send this file?".into(),
-                    n => format!("Send these {n} files?"),
-                };
+                let n = paths.len() as u64;
+                let title = counted("Send this file?", "Send these %{count} files?", n);
                 let list = v_flex()
                     .id("pasted")
                     .max_h(px(PREVIEW_H))
@@ -409,11 +408,11 @@ impl HearthApp {
         dialog
             .title(title)
             .body(what)
-            .footer(self.footer(Some("Send"), cx))
+            .footer(self.footer(Some(t!("Send")), cx))
     }
 
     /// The buttons of a dialog: `accept` applies it, if there is something to.
-    fn footer(&self, accept: Option<&'static str>, cx: &mut Context<Self>) -> DialogFooter {
+    fn footer(&self, accept: Option<Cow<'static, str>>, cx: &mut Context<Self>) -> DialogFooter {
         self.footer_after(None, accept, cx)
     }
 
@@ -421,11 +420,15 @@ impl HearthApp {
     fn footer_after(
         &self,
         first: Option<Button>,
-        accept: Option<&'static str>,
+        accept: Option<Cow<'static, str>>,
         cx: &mut Context<Self>,
     ) -> DialogFooter {
         // Enter does what was asked for
-        let cancel = if accept.is_some() { "Cancel" } else { "Close" };
+        let cancel = if accept.is_some() {
+            t!("Cancel")
+        } else {
+            t!("Close")
+        };
         let cancel = Self::cancel_button(cancel, cx).tab_index(accept.is_some().into());
         DialogFooter::new()
             .children(first)
@@ -434,20 +437,20 @@ impl HearthApp {
     }
 
     /// The buttons of a dialog that destroys something: Enter does not.
-    fn danger_footer(&self, accept: &'static str, cx: &mut Context<Self>) -> DialogFooter {
+    fn danger_footer(&self, accept: Cow<'static, str>, cx: &mut Context<Self>) -> DialogFooter {
         DialogFooter::new()
-            .child(Self::cancel_button("Cancel", cx))
+            .child(Self::cancel_button(t!("Cancel"), cx))
             .child(Self::accept_button(accept, cx).danger())
     }
 
-    fn cancel_button(label: &'static str, cx: &mut Context<Self>) -> Button {
+    fn cancel_button(label: Cow<'static, str>, cx: &mut Context<Self>) -> Button {
         Button::new("dlg-cancel")
             .label(label)
             .outline()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.close_modal(window, cx)))
     }
 
-    fn accept_button(label: &'static str, cx: &mut Context<Self>) -> Button {
+    fn accept_button(label: Cow<'static, str>, cx: &mut Context<Self>) -> Button {
         Button::new("dlg-ok").label(label).on_click(cx.listener(
             |this, _: &ClickEvent, window, cx| {
                 if this.submit_modal(window, cx) {

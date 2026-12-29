@@ -92,7 +92,7 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let picked = Self::pick_file("Choose", cx);
+        let picked = Self::pick_file(t!("Choose"), cx);
         cx.spawn_in(window, async move |this, cx| {
             let made = match picked.await {
                 Ok(Some(image)) => {
@@ -108,7 +108,7 @@ impl HearthApp {
                     this.client.send(set_picture(group, Some(picture)));
                 }
                 Err(e) => window.push_notification(
-                    Notification::error(format!("Could not use this picture: {e}")),
+                    Notification::error(t!("Could not use this picture: %{error}", error = e)),
                     cx,
                 ),
             });
@@ -127,9 +127,9 @@ impl HearthApp {
             .child(
                 Button::new("picture-pick")
                     .label(if has {
-                        "Change picture…"
+                        t!("Change picture…")
                     } else {
-                        "Add a picture…"
+                        t!("Add a picture…")
                     })
                     .icon(I::Image)
                     .outline()
@@ -142,7 +142,7 @@ impl HearthApp {
                     Button::new("picture-remove")
                         .icon(I::Trash)
                         .ghost()
-                        .tooltip("Remove the picture")
+                        .tooltip(t!("Remove the picture"))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
                             this.client.send(set_picture(group, None))
                         })),

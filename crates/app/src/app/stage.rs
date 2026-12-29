@@ -189,9 +189,9 @@ impl HearthApp {
                             .icon(if whole { I::Minimize } else { I::Maximize })
                             .small()
                             .tooltip(if whole {
-                                "Show the conversation"
+                                t!("Show the conversation")
                             } else {
-                                "Hide the conversation"
+                                t!("Hide the conversation")
                             })
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.stage.whole = !this.stage.whole;
@@ -206,9 +206,9 @@ impl HearthApp {
         let (who, source) = of;
         let name = match (who, source) {
             (Some(id), Source::Camera) => self.name_of(&id),
-            (Some(id), Source::Screen) => format!("{} · Screen", self.name_of(&id)),
-            (None, Source::Camera) => "You".into(),
-            (None, Source::Screen) => "Your screen".into(),
+            (Some(id), Source::Screen) => t!("%{name} · Screen", name = self.name_of(&id)).into(),
+            (None, Source::Camera) => t!("You").into(),
+            (None, Source::Screen) => t!("Your screen").into(),
         };
         let id = who.map_or("me".into(), |id| hex(&id));
         let speaking =
@@ -217,9 +217,9 @@ impl HearthApp {
         let white = gpui::white();
         // what to say in place of a picture, or over the last one
         let note = match (&picture, of) {
-            _ if stalled => Some("Paused: the connection is too weak"),
-            (_, (None, Source::Screen)) => Some("You are sharing your screen"),
-            (None, _) => Some("Starting…"),
+            _ if stalled => Some(t!("Paused: the connection is too weak")),
+            (_, (None, Source::Screen)) => Some(t!("You are sharing your screen")),
+            (None, _) => Some(t!("Starting…")),
             _ => None,
         };
         div()
@@ -292,7 +292,7 @@ impl HearthApp {
     /// Whether what the programs play goes with the screen.
     pub(super) fn sound_switch(&self, cx: &mut Context<Self>) -> Switch {
         Switch::new("share-sound")
-            .label("Share the sound too")
+            .label(SharedString::from(t!("Share the sound too")))
             .checked(self.screen_sound)
             .on_click(cx.listener(|this, on: &bool, _, cx| {
                 this.share_sound(*on);
@@ -309,10 +309,10 @@ impl HearthApp {
             .overflow_y_scroll()
             .gap_1();
         let Some(screens) = &self.screens else {
-            return list.text_sm().text_color(p.muted_fg).child("Looking…");
+            return list.text_sm().text_color(p.muted_fg).child(t!("Looking…"));
         };
         if screens.is_empty() {
-            return list.text_sm().child("There is nothing to share.");
+            return list.text_sm().child(t!("There is nothing to share."));
         }
         list.children(screens.iter().enumerate().map(|(i, s)| {
             let id = s.id.clone();

@@ -310,7 +310,7 @@ impl Engine {
             self.send_direct(p, DirectContent::CallKey { call, epoch, key }, None);
         }
         if direct_ended {
-            self.emit(Event::Notice("Call ended.".into()));
+            self.emit(Event::Notice(text!("Call ended.")));
             self.end_call();
             return;
         }
@@ -440,7 +440,7 @@ impl Engine {
         let ours = |c: &Call| c.id == call && c.conv == ConvId::Direct(from);
         if self.call.as_ref().is_some_and(ours) {
             self.log_call(from, &call, now_millis(), true, CallEnd::Declined);
-            self.emit(Event::Notice("Call declined.".into()));
+            self.emit(Event::Notice(text!("Call declined.")));
             self.end_call();
         }
     }
@@ -493,7 +493,7 @@ impl Engine {
             && c.phase == CallPhase::Outgoing
             && c.started.elapsed() > RING_TIMEOUT
         {
-            self.emit(Event::Notice("No answer.".into()));
+            self.emit(Event::Notice(text!("No answer.")));
             self.end_call();
         }
     }
@@ -563,11 +563,10 @@ impl Engine {
             return;
         }
         if let Some(e) = error {
-            let what = match source {
-                Source::Camera => "Camera",
-                Source::Screen => "Screen sharing",
-            };
-            self.error(format!("{what}: {e}"));
+            self.error(match source {
+                Source::Camera => text!("The camera stopped: %{error}", error = e),
+                Source::Screen => text!("Screen sharing stopped: %{error}", error = e),
+            });
         }
         self.emit_call();
     }

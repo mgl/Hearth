@@ -22,6 +22,7 @@ pub use devices::list_devices;
 use crate::api::{AudioDevice, DeviceChoice, Event, VoiceSettings};
 use crate::engine::Internal;
 use crate::media::MediaShared;
+use crate::text::text;
 use anyhow::{Result, anyhow};
 use hearth_proto::IdentityKey;
 use hearth_voice::note::{self, NoteEncoder, Player};
@@ -121,7 +122,7 @@ impl AudioEngine {
                     Err(e) => {
                         tracing::warn!("voice message: {e}");
                         let _ = events
-                            .try_send(Event::Error("This voice message cannot be played.".into()));
+                            .try_send(Event::Error(text!("This voice message cannot be played.")));
                         Playback::Idle
                     }
                 };

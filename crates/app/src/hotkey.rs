@@ -28,6 +28,7 @@ mod imp {
     use async_channel::Sender;
     use futures_util::{StreamExt, stream};
     use gpui::{App, AppContext, Keystroke, Task};
+    use rust_i18n::t;
 
     /// The key is listened to until this is dropped.
     pub struct Hotkey(#[expect(dead_code, reason = "stops when dropped")] Task<()>);
@@ -84,7 +85,7 @@ mod imp {
             portal.receive_deactivated().await?.map(|_| false),
         );
         let session = portal.create_session(Default::default()).await?;
-        let key = NewShortcut::new("push-to-talk", "Hold to talk").preferred_trigger(trigger);
+        let key = NewShortcut::new("push-to-talk", &*t!("Hold to talk")).preferred_trigger(trigger);
         portal
             .bind_shortcuts(&session, &[key], None, Default::default())
             .await?

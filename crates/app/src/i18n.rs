@@ -7,6 +7,8 @@
 //! languages and the code hold the same texts.
 
 use gpui::SharedString;
+use hearth_client::Text;
+use std::sync::Mutex;
 
 /// The languages of the interface, by their own name, with the tag of their
 /// file in `locales/`.
@@ -23,11 +25,47 @@ pub const LANGUAGES: [(&str, &str); 10] = [
     ("zh-CN", "简体中文"),
 ];
 
-/// Chooses the language: `forced` if Hearth speaks it, else the first that
-/// the user prefers.
+/// The language that the settings ask for, `None` being that of the system.
+#[derive(Clone, Copy)]
+struct Chosen {
+    tag: Option<&'static str>,
+    /// By `HEARTH_LANG` or the page's address, whatever the profile says.
+    forced: bool,
+}
+
+static CHOSEN: Mutex<Chosen> = Mutex::new(Chosen {
+    tag: None,
+    forced: false,
+});
+
+/// Starts with `forced`, if Hearth speaks it, or as the system is.
 pub fn init(forced: Option<String>) {
     rust_i18n::extend!(gpui_component);
-    let tag = choose(forced.into_iter().chain(sys_locale::get_locales()));
+    let tag = forced.and_then(|f| spoken([f]));
+    CHOSEN.lock().unwrap().forced = tag.is_some();
+    choose(tag);
+}
+
+/// What the profile says, once it is open; tells whether it changes the
+/// language.
+pub fn saved(tag: Option<String>) -> bool {
+    let before = rust_i18n::locale().to_string();
+    if !CHOSEN.lock().unwrap().forced {
+        choose(tag.and_then(|t| spoken([t])));
+    }
+    *before != *rust_i18n::locale()
+}
+
+/// What the user picked.
+pub fn chosen() -> Option<&'static str> {
+    CHOSEN.lock().unwrap().tag
+}
+
+/// What the user picks.
+pub fn choose(tag: Option<&'static str>) {
+    CHOSEN.lock().unwrap().tag = tag;
+    let tag = tag.or_else(|| spoken(sys_locale::get_locales()));
+    let tag = tag.unwrap_or("en");
     rust_i18n::set_locale(tag);
     #[cfg(target_arch = "wasm32")]
     if let Some(page) = web_sys::window()
@@ -41,7 +79,7 @@ pub fn init(forced: Option<String>) {
 
 /// The first of the wanted languages (BCP 47 tags, best first) that Hearth
 /// speaks, whatever the region: Hearth has one variant of each.
-fn choose(wanted: impl IntoIterator<Item = String>) -> &'static str {
+fn spoken(wanted: impl IntoIterator<Item = String>) -> Option<&'static str> {
     let base = |tag: &str| {
         let end = tag.find(['-', '_', '.', '@']).unwrap_or(tag.len());
         tag[..end].to_ascii_lowercase()
@@ -49,7 +87,13 @@ fn choose(wanted: impl IntoIterator<Item = String>) -> &'static str {
     wanted
         .into_iter()
         .find_map(|w| LANGUAGES.iter().find(|(tag, _)| base(tag) == base(&w)))
-        .map_or("en", |(tag, _)| tag)
+        .map(|(tag, _)| *tag)
+}
+
+/// A language by its own name.
+pub fn name(tag: &str) -> &'static str {
+    let known = LANGUAGES.iter().find(|(t, _)| *t == tag);
+    known.map_or("English", |(_, name)| name)
 }
 
 /// The form of a text that goes with `n` in a language: a CLDR plural
@@ -72,9 +116,30 @@ fn category(tag: &str, n: u64) -> &'static str {
 /// A text with a number: `one` and `other` are the English forms, and
 /// `other` is the key of the forms in the other languages. `%{count}` is the
 /// number.
-#[allow(dead_code, reason = "used once the texts are extracted")]
 pub fn counted(one: &'static str, other: &'static str, n: u64) -> SharedString {
     counted_in(&rust_i18n::locale(), one, other, n)
+}
+
+/// A text of the core, in the language.
+pub fn say(text: &Text) -> SharedString {
+    let tag = rust_i18n::locale();
+    let key = match &text.count {
+        Some((n, _)) => format!("{}.{}", text.key, category(&tag, *n)),
+        None => text.key.clone(),
+    };
+    match crate::_rust_i18n_try_translate(&tag, &key) {
+        Some(t) => text.fill(&t).into(),
+        None => text.to_string().into(),
+    }
+}
+
+/// A number with `digits` decimals, after a comma where people write one.
+pub fn decimal(n: f64, digits: usize) -> String {
+    let written = format!("{n:.digits$}");
+    match &*rust_i18n::locale() {
+        "en" | "ja" | "ko" | "zh-CN" => written,
+        _ => written.replace('.', ","),
+    }
 }
 
 fn counted_in(tag: &str, one: &'static str, other: &'static str, n: u64) -> SharedString {
@@ -91,7 +156,7 @@ mod tests {
     use std::path::Path;
 
     fn chosen(wanted: &[&str]) -> &'static str {
-        choose(wanted.iter().map(|w| w.to_string()))
+        spoken(wanted.iter().map(|w| w.to_string())).unwrap_or("en")
     }
 
     #[test]
@@ -141,19 +206,21 @@ mod tests {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
                     files(&path, found);
-                } else if !path.ends_with("i18n.rs") {
-                    found.push(std::fs::read_to_string(path).unwrap());
+                } else if !path.ends_with("i18n.rs") && !path.ends_with("text.rs") {
+                    // on Windows, Git may end the lines with \r\n
+                    let source = std::fs::read_to_string(path).unwrap();
+                    found.push(source.replace("\r\n", "\n"));
                 }
             }
         }
         let mut sources = Vec::new();
-        files(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
-            &mut sources,
-        );
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        files(&here.join("src"), &mut sources);
+        // the core's own: text!(…) and Text::counted(…)
+        files(&here.join("../client/src"), &mut sources);
         let mut texts = BTreeMap::new();
         for source in &sources {
-            for (call, number) in [("t!(", false), ("counted(", true)] {
+            for (call, number) in [("t!(", false), ("text!(", false), ("counted(", true)] {
                 for (at, _) in source.match_indices(call) {
                     // not `print!(`
                     if source[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
@@ -223,10 +290,16 @@ mod tests {
             for (key, text) in &wanted {
                 match crate::_rust_i18n_try_translate(tag, key) {
                     None => wrong.push(format!("{tag}: missing: {key}")),
-                    Some(t) if names(&t) != names(text) => {
-                        wrong.push(format!("{tag}: not the names of the English: {key}"));
+                    Some(t) => {
+                        let (said, mut wanted) = (names(&t), names(text));
+                        // "Send this file?" says the number, where 21 has another form
+                        if key.ends_with(".one") && category(tag, 21) != "one" {
+                            wanted.retain(|n| *n != "count" || said.contains(n));
+                        }
+                        if said != wanted {
+                            wrong.push(format!("{tag}: not the names of the English: {key}"));
+                        }
                     }
-                    Some(_) => {}
                 }
             }
             let messages =

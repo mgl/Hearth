@@ -155,6 +155,7 @@ pub struct State {
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
+    pub language: Option<String>,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// How loud people are in calls, in percent, when not 100.
@@ -261,6 +262,7 @@ impl State {
             appearance: Appearance::default(),
             proxy: ProxySettings::default(),
             picker: PickerSettings::default(),
+            language: None,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
             volumes: HashMap::new(),

@@ -299,13 +299,18 @@ async fn settings_are_saved_when_they_change() {
 }
 
 #[tokio::test]
-async fn the_theme_is_kept() {
+async fn the_theme_and_the_language_are_kept() {
     let mut b = Bench::new("theme");
     assert_eq!(b.e.snapshot().appearance, Appearance::System);
     b.changed();
     b.e.command(Command::SetAppearance(Appearance::Dark));
     assert!(b.changed());
     assert_eq!(b.e.snapshot().appearance, Appearance::Dark);
+    assert_eq!(b.e.snapshot().language, None);
+    b.changed();
+    b.e.command(Command::SetLanguage(Some("fr".into())));
+    assert!(b.changed());
+    assert_eq!(b.e.snapshot().language.as_deref(), Some("fr"));
 }
 
 #[tokio::test]

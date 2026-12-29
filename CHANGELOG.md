@@ -28,11 +28,12 @@ The first release. Hearth has:
   computers. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
-- **Apps** for Windows, macOS and Linux, and for Chromium browsers. A light and
-  a dark theme, sounds for calls and messages, a title bar in the app's
-  colors, and one pane at a time in a narrow window.
-  An Android prototype, to build from source, reads and writes messages while
-  it is open.
+- **Apps** for Windows, macOS and Linux, and for Chromium browsers, in English,
+  Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
+  Spanish. A light and a dark theme, sounds for calls and messages, a title
+  bar in the app's colors, and one pane at a time in a narrow window.
+  An Android prototype, in English and to build from source, reads and writes
+  messages while it is open.
 - **Installation in one step**: one click on Windows, a disk image or one
   command on macOS, one command or a package on Linux.
 - **Updates that install themselves**: signed, downloaded in the background,

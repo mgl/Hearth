@@ -394,7 +394,7 @@ fn failed(events: &[Event]) -> bool {
 fn noticed(events: &[Event], what: &str) -> bool {
     events
         .iter()
-        .any(|e| matches!(e, Event::Notice(n) if n == what))
+        .any(|e| matches!(e, Event::Notice(n) if n.to_string() == what))
 }
 
 fn profiles(sent: &[DirectContent]) -> usize {

@@ -37,7 +37,7 @@ impl Engine {
         handshake: Option<[u8; 32]>,
     ) {
         if !payload_fits(payload.len()) {
-            self.error("Message too large.");
+            self.error(text!("Message too large."));
             return;
         }
         for to in to.chunks(MAX_RECIPIENTS) {
@@ -103,7 +103,7 @@ impl Engine {
         let handshake = self.st.sessions.handshake(&device).filter(|_| !ephemeral);
         match self.st.sessions.seal(&device, &plain) {
             Ok(sealed) => self.enqueue_with(vec![device], sealed, msg, ephemeral, handshake),
-            Err(e) => self.error(format!("Could not encrypt: {e}")),
+            Err(e) => self.error(text!("Could not encrypt: %{error}", error = e)),
         }
     }
 

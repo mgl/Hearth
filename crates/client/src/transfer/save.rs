@@ -6,6 +6,7 @@ use super::{Backoff, Net, PART, Progress, disk, download, hex};
 use crate::api::MsgId;
 use crate::content::FileRef;
 use crate::rt;
+use crate::text::{Text, text};
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -42,18 +43,18 @@ impl Partial {
     async fn with(
         &self,
         f: impl FnOnce(&File) -> io::Result<()> + Send + 'static,
-    ) -> Result<(), String> {
+    ) -> Result<(), Text> {
         let file = self.0.clone();
         let done = rt::blocking(move || f(&file)).await;
-        done.map_err(|e| format!("The file cannot be saved: {e}."))
+        done.map_err(|e| text!("The file cannot be saved: %{error}.", error = e))
     }
 
-    pub async fn write(&self, data: Vec<u8>) -> Result<(), String> {
+    pub async fn write(&self, data: Vec<u8>) -> Result<(), Text> {
         self.with(move |mut f| f.write_all(&data)).await
     }
 
     /// Have what was written survive a power cut.
-    pub async fn sync(&self) -> Result<(), String> {
+    pub async fn sync(&self) -> Result<(), Text> {
         self.with(File::sync_all).await
     }
 }
@@ -72,14 +73,14 @@ pub async fn save(
     to: PathBuf,
     id: MsgId,
     progress: &mut Progress,
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let part = partial(&to, &id);
     let filled = fill(net, cache, origin, part.clone(), progress).await;
     let done = rt::blocking(move || {
         filled?;
         std::fs::rename(&part, &to)
             .inspect_err(|_| drop(std::fs::remove_file(&part)))
-            .map_err(|e| format!("The file cannot be saved: {e}."))
+            .map_err(|e| text!("The file cannot be saved: %{error}.", error = e))
     });
     done.await
 }
@@ -90,7 +91,7 @@ async fn fill(
     origin: Origin,
     path: PathBuf,
     progress: &mut Progress,
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let origin = match origin {
         Origin::Relay(f) => match disk::read(cache, f.clone()).await {
             Some(data) => Origin::Here(Source::Memory(Arc::new(data))),
@@ -100,7 +101,8 @@ async fn fill(
     };
     let (again, at) = (matches!(origin, Origin::Relay(_)), path.clone());
     let open = rt::blocking(move || Partial::open(&at, again)).await;
-    let (file, parts) = open.map_err(|e| format!("The file cannot be saved: {e}."))?;
+    let (file, parts) =
+        open.map_err(|e| text!("The file cannot be saved: %{error}.", error = e))?;
     let filled = match &origin {
         Origin::Relay(f) => {
             // the user waits for it as long as it takes
@@ -124,7 +126,7 @@ async fn fill(
     filled
 }
 
-async fn copy(source: &Source, to: &Partial, progress: &mut Progress) -> Result<(), String> {
+async fn copy(source: &Source, to: &Partial, progress: &mut Progress) -> Result<(), Text> {
     let (size, step) = (source.size(), 1 << 20);
     let mut done = 0;
     while done < size {

@@ -71,18 +71,21 @@ impl Engine {
     pub(super) fn link_device(&mut self) {
         self.stop_linking();
         let Some(relay) = &self.st.relay else {
-            return self.error("Choose a relay first: devices meet there.");
+            return self.error(text!("Choose a relay first: devices meet there."));
         };
         if self.st.root.is_none() {
-            return self.error("Only your main device can add another.");
+            return self.error(text!("Only your main device can add another."));
         }
         if self.st.own_devices.keys().count() >= MAX_DEVICES {
-            return self.error(format!("An identity has at most {MAX_DEVICES} devices."));
+            return self.error(text!(
+                "An identity has at most %{max} devices.",
+                max = MAX_DEVICES
+            ));
         }
         let code = LinkCode::generate();
         let address = match code.address() {
             Ok(a) => Arc::new(a),
-            Err(e) => return self.error(format!("Could not make a code: {e}")),
+            Err(e) => return self.error(text!("Could not make a code: %{error}", error = e)),
         };
         let net = Arc::new(Net::new(self.st.proxy.clone()));
         net.set_target(relay, Some(address));
@@ -134,7 +137,7 @@ impl Engine {
         let linking = self.linking.as_ref().map(|l| &l.started);
         let joining = self.joining.as_ref().filter(|j| j.copying.is_none());
         if linking.is_some_and(old) || joining.map(|j| &j.started).is_some_and(old) {
-            self.error("The code has expired.");
+            self.error(text!("The code has expired."));
             self.cancel_linking();
         }
     }
@@ -210,13 +213,16 @@ impl Engine {
         key: IdentityKey,
         to: IdentityKey,
         code: &LinkCode,
-        result: Result<FileRef, String>,
+        result: Result<FileRef, Text>,
     ) {
         match result {
             Ok(file) => self.answer(code, to, &Answer::Profile(file)),
             Err(e) => {
                 self.answer(code, to, &Answer::Refused);
-                self.error(format!("The new device could not be added: {e}"));
+                self.error(text!(
+                    "The new device could not be added: %{error}",
+                    error = e
+                ));
                 self.remove_device(key);
             }
         }
@@ -225,7 +231,7 @@ impl Engine {
 
     pub(super) fn remove_device(&mut self, key: IdentityKey) {
         if key == self.id.public {
-            return self.error("Your main device cannot be removed.");
+            return self.error(text!("Your main device cannot be removed."));
         }
         let me = self.me();
         let mut all = self.st.own_devices.devices().to_vec();
@@ -240,7 +246,7 @@ impl Engine {
     /// Our devices are now `all`: sign it and tell everyone.
     fn sign_devices(&mut self, all: Vec<Device>) -> bool {
         let Some(root) = &self.st.root else {
-            self.error("Only your main device can do that.");
+            self.error(text!("Only your main device can do that."));
             return false;
         };
         // later than any other, even one signed since a backup
@@ -256,7 +262,10 @@ impl Engine {
                 true
             }
             Err(e) => {
-                self.error(format!("Could not sign the list of your devices: {e}"));
+                self.error(text!(
+                    "Could not sign the list of your devices: %{error}",
+                    error = e
+                ));
                 false
             }
         }
@@ -319,13 +328,15 @@ impl Engine {
 
     pub(super) fn join_identity(&mut self, code: &str, name: String) {
         if !self.st.is_new() {
-            return self.error("Only a new profile can join another: this one has contacts.");
+            return self.error(text!(
+                "Only a new profile can join another: this one has contacts."
+            ));
         }
         if self.st.relay.is_none() {
-            return self.error("Choose the relay of your other device first.");
+            return self.error(text!("Choose the relay of your other device first."));
         }
         let Some(code) = LinkCode::parse(code) else {
-            return self.error("This is not a code: check what you typed.");
+            return self.error(text!("This is not a code: check what you typed."));
         };
         self.joining = Some(Joining {
             code,
@@ -370,7 +381,7 @@ impl Engine {
                 self.emit(Event::Linking(LinkStep::Copying));
             }
             Ok(Answer::Refused) => {
-                self.error("Your other device did not accept this one.");
+                self.error(text!("Your other device did not accept this one."));
                 self.cancel_linking();
             }
             _ => {}
@@ -380,7 +391,7 @@ impl Engine {
 
     /// Take the profile of our main device in place of this one, which then
     /// has to stop: [`Engine::run`] sees that `joined` is set.
-    pub(super) fn copy_taken(&mut self, copy: Result<Vec<u8>, String>) {
+    pub(super) fn copy_taken(&mut self, copy: Result<Vec<u8>, Text>) {
         let Some(root) = self.joining.as_ref().and_then(|j| j.root) else {
             return;
         };
@@ -391,7 +402,7 @@ impl Engine {
         };
         let copy = copy.and_then(|c| {
             let copy = decode::<ProfileCopy>(&c).ok().filter(ours);
-            copy.ok_or_else(|| "it is damaged.".to_string())
+            copy.ok_or_else(|| "it is damaged.".to_string().into())
         });
         match copy {
             Ok(c) if self.st.is_new() => {
@@ -401,11 +412,13 @@ impl Engine {
                 self.joined = true;
             }
             Ok(_) => {
-                self.error("This profile has contacts since: it cannot join another.");
+                self.error(text!(
+                    "This profile has contacts since: it cannot join another."
+                ));
                 self.cancel_linking();
             }
             Err(e) => {
-                self.error(format!("Could not copy your profile: {e}"));
+                self.error(text!("Could not copy your profile: %{error}", error = e));
                 self.cancel_linking();
             }
         }
@@ -563,7 +576,11 @@ mod tests {
 
         let (main, mut new, _) = asking("other").await;
         let other = Bench::new("other-copy");
-        for copy in [Ok(other.e.st.copy()), Ok(vec![1]), Err("gone".to_string())] {
+        for copy in [
+            Ok(other.e.st.copy()),
+            Ok(vec![1]),
+            Err("gone".to_string().into()),
+        ] {
             let root = Some(main.e.me());
             let code = LinkCode::generate();
             new.e.joining = Some(Joining {
@@ -676,7 +693,7 @@ mod tests {
         let (mut main, mut new, code) = asking("fails").await;
         main.e.command(Command::ConfirmDevice);
         let version = main.e.st.own_devices.version();
-        let full = Err("full".to_string());
+        let full = Err("full".to_string().into());
         let (device, to) = (joined(&main, &new), new.device());
         main.e.copy_given(device, to, &code, full);
         assert_eq!(main.e.own_devices().len(), 1);

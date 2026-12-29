@@ -31,6 +31,7 @@ use crate::content::{FileRef, Part};
 use crate::engine::Internal;
 use crate::net::Net;
 use crate::rt::{self, Clock, Instant, Scoped};
+use crate::text::{Text, text};
 use crate::wallet::{Short, Wallet};
 use hearth_crypto::file::{CHUNK, FileCipher, chunk_range, sealed_size};
 use hearth_crypto::prims::random;
@@ -234,9 +235,9 @@ impl Backoff {
         self.progress = Clock::now();
     }
 
-    async fn wait(&mut self) -> Result<(), String> {
+    async fn wait(&mut self) -> Result<(), Text> {
         if !self.patient && self.progress.elapsed() > GIVE_UP {
-            return Err("The relay is unreachable.".into());
+            return Err(text!("The relay is unreachable."));
         }
         let ms = (500u64 << self.tries.min(5)).min(10_000);
         self.tries += 1;
@@ -321,11 +322,11 @@ impl Drop for Window<'_> {
     }
 }
 
-fn refusal(code: ErrorCode) -> Option<String> {
+fn refusal(code: ErrorCode) -> Option<Text> {
     match code {
-        ErrorCode::TooLarge => Some("The file is too large for this relay.".into()),
+        ErrorCode::TooLarge => Some(text!("The file is too large for this relay.")),
         ErrorCode::QuotaExceeded => {
-            Some("The relay's storage for files is full; try later.".into())
+            Some(text!("The relay's storage for files is full; try later."))
         }
         _ => None,
     }
@@ -344,7 +345,7 @@ async fn upload(
     mut parts: Vec<Part>,
     progress: &mut Progress,
     sent: impl Fn(&Part),
-) -> Result<Vec<Part>, String> {
+) -> Result<Vec<Part>, Text> {
     // one that goes on after a restart also waits for the network
     let mut backoff = Backoff::new(file.on_disk.is_some());
     for n in parts.len()..part_count(file.source.size()) {
@@ -365,7 +366,7 @@ async fn upload_part(
     n: usize,
     backoff: &mut Backoff,
     progress: &mut Progress,
-) -> Result<Part, String> {
+) -> Result<Part, Text> {
     let (size, start) = (source.size(), n as u64 * PART);
     let net = &*wallet.anon;
     'create: loop {
@@ -378,7 +379,7 @@ async fn upload_part(
         let tokens = match wallet.take(blob_tokens(size_sealed)).await {
             Ok(tokens) => tokens,
             Err(Short::Today) => {
-                return Err("You sent as much as this relay allows in a day.".into());
+                return Err(text!("You sent as much as this relay allows in a day."));
             }
             Err(Short::Now) => {
                 backoff.wait().await?;
@@ -478,7 +479,7 @@ async fn download(
     to: &mut Sink<'_>,
     backoff: &mut Backoff,
     progress: &mut Progress,
-) -> Result<(), String> {
+) -> Result<(), Text> {
     let Part { blob, key } = &f.parts[n];
     let (cipher, len) = cipher(key, f.size, n);
     let count = cipher.chunks();
@@ -507,7 +508,7 @@ async fn download(
                         .open(index, &data)
                         .ok()
                         .filter(|p| p.len() == range.len())
-                        .ok_or("The file is damaged.")?;
+                        .ok_or_else(|| text!("The file is damaged."))?;
                     match to {
                         Sink::Memory(out) => out.extend_from_slice(&plain),
                         Sink::Disk(file) => file.write(plain).await?,
@@ -522,7 +523,7 @@ async fn download(
                 Reply::Ok(ServerMsg::Error {
                     code: ErrorCode::NotFound,
                     ..
-                }) => return Err("The file is no longer on the relay.".into()),
+                }) => return Err(text!("The file is no longer on the relay.")),
                 _ => break,
             }
         }
@@ -532,7 +533,7 @@ async fn download(
 }
 
 /// Download and open a file, in memory.
-async fn fetch(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec<u8>, String> {
+async fn fetch(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec<u8>, Text> {
     let mut out = Vec::with_capacity(f.size as usize);
     let mut backoff = Backoff::new(false);
     for n in 0..f.parts.len() {
@@ -543,7 +544,7 @@ async fn fetch(net: &Net, f: &FileRef, progress: &mut Progress) -> Result<Vec<u8
 }
 
 /// Seal `data` for another of our devices and leave it on the relay.
-pub async fn give(wallet: &Wallet, data: Vec<u8>) -> Result<FileRef, String> {
+pub async fn give(wallet: &Wallet, data: Vec<u8>) -> Result<FileRef, Text> {
     let (size, file) = (data.len() as u64, OutFile::from_bytes("", data));
     let mut progress = Progress::untold(size);
     let parts = upload(wallet, &file, Vec::new(), &mut progress, |_| {}).await?;
@@ -558,9 +559,9 @@ pub async fn give(wallet: &Wallet, data: Vec<u8>) -> Result<FileRef, String> {
 }
 
 /// Fetch what another of our devices left ([`give`]).
-pub async fn take(net: &Net, f: &FileRef) -> Result<Vec<u8>, String> {
+pub async fn take(net: &Net, f: &FileRef) -> Result<Vec<u8>, Text> {
     if f.size > MAX_IN_MEMORY || f.parts.len() != part_count(f.size) {
-        return Err("it is too large.".into());
+        return Err("it is too large.".to_string().into());
     }
     fetch(net, f, &mut Progress::untold(f.size)).await
 }
@@ -995,11 +996,11 @@ mod tests {
         Wallet::new(net.clone(), net.clone(), Arc::default())
     }
 
-    async fn send(net: &Arc<Net>) -> (Result<Vec<Part>, String>, Vec<u64>) {
+    async fn send(net: &Arc<Net>) -> (Result<Vec<Part>, Text>, Vec<u64>) {
         send_with(&wallet(net)).await
     }
 
-    async fn send_with(wallet: &Wallet) -> (Result<Vec<Part>, String>, Vec<u64>) {
+    async fn send_with(wallet: &Wallet) -> (Result<Vec<Part>, Text>, Vec<u64>) {
         let (mut p, rx) = progress();
         p.total = SIZE as u64;
         let file = OutFile::from_bytes("f", content());
@@ -1024,7 +1025,7 @@ mod tests {
         }
     }
 
-    async fn get(net: &Net, parts: &[Part]) -> Result<Vec<u8>, String> {
+    async fn get(net: &Net, parts: &[Part]) -> Result<Vec<u8>, Text> {
         fetch(net, &file(parts.to_vec(), SIZE), &mut progress().0).await
     }
 
@@ -1086,7 +1087,13 @@ mod tests {
         let max = MAX_IN_MEMORY;
         for (size, says) in [(max, "no longer"), (max + 1, "too large")] {
             (left.size, left.parts) = (size, vec![MISSING; 2]);
-            assert!(take(&net, &left).await.unwrap_err().contains(says));
+            assert!(
+                take(&net, &left)
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains(says)
+            );
         }
     }
 
@@ -1124,12 +1131,18 @@ mod tests {
                 create_errors: [code].into(),
                 ..Default::default()
             });
-            assert!(send(&net).await.0.unwrap_err().contains(says), "{code:?}");
+            assert!(
+                send(&net).await.0.unwrap_err().to_string().contains(says),
+                "{code:?}"
+            );
             let (net, _) = relay(Relay {
                 put_error: Some((1, code)),
                 ..Default::default()
             });
-            assert!(send(&net).await.0.unwrap_err().contains(says), "{code:?}");
+            assert!(
+                send(&net).await.0.unwrap_err().to_string().contains(says),
+                "{code:?}"
+            );
         }
     }
 
@@ -1159,7 +1172,7 @@ mod tests {
         wallet.stock_up().await;
         assert_eq!(wallet.take(TOKEN_BATCH).await.unwrap().len(), TOKEN_BATCH);
         r.lock().unwrap().exhausted = true;
-        let refused = send_with(&wallet).await.0.unwrap_err();
+        let refused = send_with(&wallet).await.0.unwrap_err().to_string();
         assert!(refused.contains("in a day"), "{refused}");
     }
 
@@ -1192,7 +1205,13 @@ mod tests {
         r.lock().unwrap().get_error = Some(ErrorCode::RateLimited);
         assert_eq!(get(&net, &blob).await.unwrap(), content());
         r.lock().unwrap().get_error = Some(ErrorCode::NotFound);
-        assert!(get(&net, &blob).await.unwrap_err().contains("no longer"));
+        assert!(
+            get(&net, &blob)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("no longer")
+        );
         assert!(get(&net, &[MISSING]).await.is_err());
     }
 
@@ -1279,13 +1298,13 @@ mod tests {
         // nothing is left of one that cannot come
         r.lock().unwrap().blobs.clear();
         let saved = save::save(&net, None, Origin::Relay(f), to, id, &mut p).await;
-        assert!(saved.unwrap_err().contains("no longer") && !part.exists());
+        assert!(saved.unwrap_err().to_string().contains("no longer") && !part.exists());
 
         // another content is not mixed with what was sent
         std::fs::write(&from, &data[1..]).unwrap();
         let other = upload(&wallet, &out, Vec::new(), &mut p, |_| {}).await;
-        assert!(other.unwrap_err().contains("changed"));
-        let other = OutFile::again(was).await.err().unwrap();
+        assert!(other.unwrap_err().to_string().contains("changed"));
+        let other = OutFile::again(was).await.err().unwrap().to_string();
         assert!(other.contains("changed"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1332,7 +1351,7 @@ mod tests {
             assert_eq!(matches!(out.source, Source::Memory(_)), at_once);
         }
         for path in [dir.join("missing"), dir.clone()] {
-            let e = OutFile::at(path).await.err().unwrap();
+            let e = OutFile::at(path).await.err().unwrap().to_string();
             assert!(e.starts_with("Could not read"), "{e}");
         }
         std::fs::remove_dir_all(&dir).unwrap();

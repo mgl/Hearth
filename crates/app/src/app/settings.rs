@@ -3,6 +3,7 @@
 
 use super::proxy::ProxyForm;
 use super::*;
+use crate::i18n::LANGUAGES;
 use gpui_component::{
     searchable_list::SearchableListItem,
     select::{Select, SelectEvent, SelectState},
@@ -48,16 +49,16 @@ impl Part {
         Self::About,
     ];
 
-    fn title(self) -> &'static str {
+    fn title(self) -> Cow<'static, str> {
         match self {
-            Self::Profile => "Profile",
-            Self::Devices => "Devices",
-            Self::Privacy => "Privacy and security",
-            Self::Appearance => "Appearance",
-            Self::Calls => "Voice and video",
-            Self::Notifications => "Notifications",
-            Self::Connection => "Connection",
-            Self::About => "About",
+            Self::Profile => t!("Profile"),
+            Self::Devices => t!("Devices"),
+            Self::Privacy => t!("Privacy and security"),
+            Self::Appearance => t!("Appearance"),
+            Self::Calls => t!("Voice and video"),
+            Self::Notifications => t!("Notifications"),
+            Self::Connection => t!("Connection"),
+            Self::About => t!("About"),
         }
     }
 
@@ -85,12 +86,30 @@ pub(super) struct Settings {
     speakers: Entity<DeviceSelect>,
     camera: Entity<DeviceSelect>,
     proxy: Entity<ProxyForm>,
+    language: Entity<SelectState<Vec<LanguageItem>>>,
     /// What the lists show, to redraw them only when something was plugged
     /// or unplugged.
     sound: Option<(Vec<AudioDevice>, Vec<AudioDevice>)>,
     cameras: Option<Vec<AudioDevice>>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
+}
+
+/// An entry of the list of languages; `None` is that of the system.
+#[derive(Clone)]
+struct LanguageItem(Option<&'static str>);
+
+impl SearchableListItem for LanguageItem {
+    type Value = Option<&'static str>;
+    fn title(&self) -> SharedString {
+        match self.0 {
+            Some(tag) => crate::i18n::name(tag).into(),
+            None => t!("System").into(),
+        }
+    }
+    fn value(&self) -> &Self::Value {
+        &self.0
+    }
 }
 
 /// An entry of a list of devices; `None` is the system default.
@@ -116,7 +135,7 @@ type DeviceSelect = SelectState<Vec<DeviceItem>>;
 /// plugged in right now.
 fn device_items(list: &[AudioDevice], chosen: Option<&AudioDevice>) -> Vec<DeviceItem> {
     let mut items = vec![DeviceItem {
-        title: "System default".into(),
+        title: t!("System default").into(),
         value: None,
     }];
     items.extend(list.iter().map(|d| DeviceItem {
@@ -127,7 +146,7 @@ fn device_items(list: &[AudioDevice], chosen: Option<&AudioDevice>) -> Vec<Devic
         && !list.contains(c)
     {
         items.push(DeviceItem {
-            title: format!("{} (absent)", c.name).into(),
+            title: t!("%{name} (absent)", name = c.name).into(),
             value: Some(c.clone()),
         });
     }
@@ -163,10 +182,11 @@ fn card(rows: impl IntoIterator<Item = AnyElement>, p: Pal) -> Div {
 /// what changes it.
 fn row(
     title: impl Into<SharedString>,
-    help: &'static str,
+    help: impl Into<SharedString>,
     control: impl IntoElement,
     p: Pal,
 ) -> Div {
+    let help = help.into();
     h_flex()
         .flex_wrap()
         .gap_x_4()
@@ -189,7 +209,13 @@ fn row(
 }
 
 /// A field across the whole card.
-fn wide(title: &str, help: &'static str, control: impl IntoElement, p: Pal) -> Div {
+fn wide(
+    title: impl Into<SharedString>,
+    help: impl Into<SharedString>,
+    control: impl IntoElement,
+    p: Pal,
+) -> Div {
+    let help = help.into();
     field(title, control, p).when(!help.is_empty(), |d| d.child(small(help, p)))
 }
 
@@ -229,9 +255,9 @@ impl HearthApp {
         if self.settings.is_some() {
             return;
         }
-        let name = Self::text_input("Your name", Some(self.display_name.clone()), window, cx);
+        let name = Self::text_input(t!("Your name"), Some(self.display_name.clone()), window, cx);
         let relay = self.relay.as_ref().map(|r| r.addr.clone());
-        let relay = Self::text_input(RELAY_EXAMPLE, relay, window, cx);
+        let relay = Self::text_input(relay_example(), relay, window, cx);
         let [mic, speakers, camera] = [
             &self.devices.input,
             &self.devices.output,
@@ -246,7 +272,28 @@ impl HearthApp {
                 s
             })
         });
+        let language = cx.new(|cx| {
+            let languages = LANGUAGES.map(|(tag, _)| LanguageItem(Some(tag)));
+            let items = [LanguageItem(None)].into_iter().chain(languages).collect();
+            let mut s = SelectState::new(items, None, window, cx);
+            s.set_selected_value(&crate::i18n::chosen(), window, cx);
+            s
+        });
         let mut subs = vec![
+            cx.subscribe_in(&language, window, |this, _, e, window, cx| {
+                let SelectEvent::<Vec<LanguageItem>>::Confirm(Some(tag)) = e else {
+                    return;
+                };
+                this.client
+                    .send(Command::SetLanguage(tag.map(String::from)));
+                crate::i18n::choose(*tag);
+                // the settings are made again, in the language
+                cx.defer_in(window, |this, window, cx| {
+                    this.settings = None;
+                    this.open_settings_at(Some(Part::Appearance), window, cx);
+                    this.language_changed(window, cx);
+                });
+            }),
             cx.subscribe_in(&name, window, |this, _, e, window, cx| match e {
                 InputEvent::PressEnter { .. } | InputEvent::Blur => this.save_name(window, cx),
                 _ => {}
@@ -284,6 +331,7 @@ impl HearthApp {
             speakers,
             camera,
             proxy,
+            language,
             sound: None,
             cameras: None,
             focus,
@@ -477,7 +525,7 @@ impl HearthApp {
     pub(super) fn option(
         &self,
         id: &'static str,
-        (title, help): (&'static str, &'static str),
+        (title, help): (Cow<'static, str>, Cow<'static, str>),
         on: bool,
         set: impl Fn(&mut Self, bool) + 'static,
         p: Pal,
@@ -486,7 +534,7 @@ impl HearthApp {
         // the switch stays beside its text, however narrow
         h_flex()
             .gap_4()
-            .child(row(title, help, div(), p).flex_1().min_w_0())
+            .child(row(title.clone(), help, div(), p).flex_1().min_w_0())
             .child(
                 Switch::new(id)
                     .checked(on)
@@ -519,7 +567,7 @@ impl HearthApp {
     }
 
     /// The bar above the parts, or above the one shown.
-    fn settings_bar(&self, title: &'static str, p: Pal, cx: &mut Context<Self>) -> Div {
+    fn settings_bar(&self, title: Cow<'static, str>, p: Pal, cx: &mut Context<Self>) -> Div {
         h_flex()
             .flex_none()
             .h(px(56.))
@@ -530,7 +578,7 @@ impl HearthApp {
                     .icon(I::ArrowLeft)
                     .ghost()
                     .small()
-                    .tooltip("Back (Esc)")
+                    .tooltip(t!("Back (Esc)"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.settings_back(window, cx)
                     })),
@@ -565,7 +613,7 @@ impl HearthApp {
                 true => d.w_full(),
                 false => d.w(px(PARTS_W)).border_r_1().border_color(p.side_border),
             })
-            .child(self.settings_bar("Settings", p, cx))
+            .child(self.settings_bar(t!("Settings"), p, cx))
             .child(
                 v_flex()
                     .id("parts")
@@ -584,7 +632,7 @@ impl HearthApp {
             Part::Profile => self.profile_part(s, p, cx),
             Part::Devices => card([self.devices_part(p, cx).into_any_element()], p),
             Part::Privacy => self.privacy_part(p, cx),
-            Part::Appearance => self.appearance_part(p, cx),
+            Part::Appearance => self.appearance_part(s, p, cx),
             Part::Calls => self.calls_part(s, p, cx),
             Part::Notifications => self.notifications_part(p, cx),
             Part::Connection => self.connection_part(s, p, cx),
@@ -644,15 +692,15 @@ impl HearthApp {
                 Button::new("copy-my-id")
                     .icon(I::Copy)
                     .outline()
-                    .tooltip("Copy my ID")
+                    .tooltip(t!("Copy my ID"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(this.me_str.to_string()));
-                        window.push_notification(Notification::success("ID copied."), cx);
+                        window.push_notification(Notification::success(t!("ID copied.")), cx);
                     })),
             );
         let invite = Button::new("copy-my-invite")
             .icon(I::Link)
-            .label("Copy")
+            .label(t!("Copy"))
             .outline()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx)));
         v_flex()
@@ -661,8 +709,8 @@ impl HearthApp {
                 [
                     picture.into_any_element(),
                     wide(
-                        "Display name",
-                        "What your contacts and the members of your groups see.",
+                        t!("Display name"),
+                        t!("What your contacts and the members of your groups see."),
                         Input::new(&s.name),
                         p,
                     )
@@ -673,13 +721,13 @@ impl HearthApp {
             .child(card(
                 [
                     row(
-                        "Invite link",
-                        "Send it to a friend: it adds you, and brings them to your relay.",
+                        t!("Invite link"),
+                        t!("Send it to a friend: it adds you, and brings them to your relay."),
                         invite,
                         p,
                     )
                     .into_any_element(),
-                    wide("Your ID", "", id, p).into_any_element(),
+                    wide(t!("Your ID"), "", id, p).into_any_element(),
                 ],
                 p,
             ))
@@ -688,22 +736,22 @@ impl HearthApp {
     fn privacy_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let button = |id, label| Button::new(id).label(label).outline();
         let passphrase = match self.passphrase {
-            true => button("passphrase-open", "Change…"),
-            false => button("passphrase-open", "Set…"),
+            true => button("passphrase-open", t!("Change…")),
+            false => button("passphrase-open", t!("Set…")),
         }
         .on_click(
             cx.listener(|this, _: &ClickEvent, window, cx| this.open_passphrase(false, window, cx)),
         );
-        let backup = button("backup-open", "Back up…").on_click(
+        let backup = button("backup-open", t!("Back up…")).on_click(
             cx.listener(|this, _: &ClickEvent, window, cx| this.open_passphrase(true, window, cx)),
         );
         let restore = self.is_new().then(|| {
-            let restore = button("restore-open", "Restore…").on_click(
+            let restore = button("restore-open", t!("Restore…")).on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
             );
             row(
-                "Restore a backup",
-                "Its profile takes the place of this new one.",
+                t!("Restore a backup"),
+                t!("Its profile takes the place of this new one."),
                 restore,
                 p,
             )
@@ -712,19 +760,19 @@ impl HearthApp {
         let mut rows =
             vec![
             row(
-                "Passphrase",
+                t!("Passphrase"),
                 match self.passphrase {
-                    true => "Hearth asks for it at each start.",
-                    false => "Without one, anyone who can read this device's files can open your \
-                              profile.",
+                    true => t!("Hearth asks for it at each start."),
+                    false => t!("Without one, anyone who can read this device's files can open your \
+                              profile."),
                 },
                 passphrase,
                 p,
             )
             .into_any_element(),
             row(
-                "Backup",
-                "A file with your identity, contacts and messages, in case you lose this device.",
+                t!("Backup"),
+                t!("A file with your identity, contacts and messages, in case you lose this device."),
                 backup,
                 p,
             )
@@ -734,15 +782,15 @@ impl HearthApp {
         v_flex()
             .gap_4()
             .child(card(rows, p))
-            .child(section_title("Blocked people", p))
+            .child(section_title(t!("Blocked people"), p))
             .child(self.blocked_people(p))
     }
 
     /// Everyone blocked, to unblock.
     fn blocked_people(&self, p: Pal) -> Div {
-        let help = "You receive nothing from them, in your groups either. They are not told.";
+        let help = t!("You receive nothing from them, in your groups either. They are not told.");
         let none = self.blocked.is_empty();
-        let help = small(if none { "Nobody is blocked." } else { help }, p);
+        let help = small(if none { t!("Nobody is blocked.") } else { help }, p);
         let people = self.blocked.iter().enumerate().map(|(i, (id, name))| {
             h_flex()
                 .gap_3()
@@ -757,7 +805,7 @@ impl HearthApp {
                 )
                 .child(
                     Button::new(("unblock", i))
-                        .label("Unblock")
+                        .label(t!("Unblock"))
                         .outline()
                         .small()
                         .on_click(self.sends(Command::Unblock(*id))),
@@ -767,12 +815,12 @@ impl HearthApp {
         card([help.into_any_element()].into_iter().chain(people), p)
     }
 
-    fn appearance_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+    fn appearance_part(&self, s: &Settings, p: Pal, cx: &mut Context<Self>) -> Div {
         let now = crate::theme::chosen(cx);
         let choices = [
-            (Appearance::System, "System", &[false, true][..]),
-            (Appearance::Light, "Light", &[false]),
-            (Appearance::Dark, "Dark", &[true]),
+            (Appearance::System, t!("System"), &[false, true][..]),
+            (Appearance::Light, t!("Light"), &[false]),
+            (Appearance::Dark, t!("Dark"), &[true]),
         ];
         let tiles = choices.map(|(what, label, looks)| {
             let chosen = now == what;
@@ -813,11 +861,21 @@ impl HearthApp {
                 }))
         });
         let theme = h_flex().w_full().gap_3().children(tiles);
-        card([wide("Theme", "", theme, p).into_any_element()], p)
+        let language = div()
+            .w(px(260.))
+            .max_w_full()
+            .child(Select::new(&s.language).menu_max_h(px(360.)));
+        card(
+            [
+                wide(t!("Theme"), "", theme, p).into_any_element(),
+                row(t!("Language"), "", language, p).into_any_element(),
+            ],
+            p,
+        )
     }
 
     fn calls_part(&self, s: &Settings, p: Pal, cx: &mut Context<Self>) -> Div {
-        let list = |title: &'static str, list: &Entity<DeviceSelect>| {
+        let list = |title: Cow<'static, str>, list: &Entity<DeviceSelect>| {
             let list = div().w(px(260.)).max_w_full().child({
                 // what a device is called can be long
                 let select = Select::new(list);
@@ -840,8 +898,10 @@ impl HearthApp {
             voice(
                 "voice-echo",
                 (
-                    "Echo cancellation",
-                    "Removes your speakers' sound from the microphone. Not needed with a headset.",
+                    t!("Echo cancellation"),
+                    t!(
+                        "Removes your speakers' sound from the microphone. Not needed with a headset."
+                    ),
                 ),
                 self.voice.echo_cancellation,
                 |v, on| v.echo_cancellation = on,
@@ -849,8 +909,8 @@ impl HearthApp {
             voice(
                 "voice-noise",
                 (
-                    "Noise suppression",
-                    "Neural denoising: keyboard, fans, street. Turn off to share music.",
+                    t!("Noise suppression"),
+                    t!("Neural denoising: keyboard, fans, street. Turn off to share music."),
                 ),
                 self.voice.noise_suppression,
                 |v, on| v.noise_suppression = on,
@@ -858,8 +918,8 @@ impl HearthApp {
             voice(
                 "voice-gain",
                 (
-                    "Automatic gain",
-                    "Keeps your voice at a steady level, near or far from the microphone.",
+                    t!("Automatic gain"),
+                    t!("Keeps your voice at a steady level, near or far from the microphone."),
                 ),
                 self.voice.auto_gain,
                 |v, on| v.auto_gain = on,
@@ -869,32 +929,34 @@ impl HearthApp {
             .gap_4()
             .child(card(
                 [
-                    list("Microphone", &s.mic),
-                    list("Speakers", &s.speakers),
-                    list("Camera", &s.camera),
+                    list(t!("Microphone"), &s.mic),
+                    list(t!("Speakers"), &s.speakers),
+                    list(t!("Camera"), &s.camera),
                 ],
                 p,
             ))
             .child(card(sound, p))
             .child(card([self.talk_setting(p, cx).into_any_element()], p))
             .when(DESKTOP, |d| d.child(self.video_card(p, cx)))
-            .child(small("Also applies to the current call.", p))
+            .child(small(t!("Also applies to the current call."), p))
     }
 
     /// What videos may use, and what goes with a screen.
     fn video_card(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let card_text = (
-            "Hardware acceleration for video (recommended)",
-            "The graphics card encodes and decodes videos when it can, which spares the \
-             processor. Turn off only if videos look broken.",
+            t!("Hardware acceleration for video (recommended)"),
+            t!(
+                "The graphics card encodes and decodes videos when it can, which spares the \
+                 processor. Turn off only if videos look broken."
+            ),
         );
         let use_card = |this: &mut Self, on| {
             this.graphics_card = on;
             this.client.send(Command::SetGraphicsCard(on));
         };
         let sound_text = (
-            "Share the sound of your screen",
-            "With a screen you share, the others also hear what your other programs play.",
+            t!("Share the sound of your screen"),
+            t!("With a screen you share, the others also hear what your other programs play."),
         );
         let rows = [
             self.option(
@@ -929,21 +991,27 @@ impl HearthApp {
         let rows = [
             alerts(
                 "alert-quiet",
-                ("Do not disturb", "No notifications, and calls do not ring."),
+                (
+                    t!("Do not disturb"),
+                    t!("No notifications, and calls do not ring."),
+                ),
                 self.alerts.do_not_disturb,
                 |a, on| a.do_not_disturb = on,
             ),
             alerts(
                 "alert-preview",
-                ("Show messages", "Off, notifications only say who wrote."),
+                (
+                    t!("Show messages"),
+                    t!("Off, notifications only say who wrote."),
+                ),
                 self.alerts.preview,
                 |a, on| a.preview = on,
             ),
             alerts(
                 "alert-sound",
                 (
-                    "Sound of messages",
-                    "Heard when someone writes and you are not reading them.",
+                    t!("Sound of messages"),
+                    t!("Heard when someone writes and you are not reading them."),
                 ),
                 self.alerts.message_sound,
                 |a, on| a.message_sound = on,
@@ -951,8 +1019,8 @@ impl HearthApp {
             alerts(
                 "call-sounds",
                 (
-                    "Sounds of calls",
-                    "Heard when you call or hang up, and when someone joins or leaves.",
+                    t!("Sounds of calls"),
+                    t!("Heard when you call or hang up, and when someone joins or leaves."),
                 ),
                 self.alerts.call_sounds,
                 |a, on| a.call_sounds = on,
@@ -982,12 +1050,12 @@ impl HearthApp {
                 .child(div().flex_1().min_w_0().child(Input::new(&s.relay)))
                 .child(
                     Button::new("relay-use")
-                        .label("Connect")
+                        .label(t!("Connect"))
                         .primary()
                         .disabled(!new)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_relay(cx))),
                 );
-            rows.push(wide("Relay", RELAY_HELP, relay, p).into_any_element());
+            rows.push(wide(t!("Relay"), relay_help(), relay, p).into_any_element());
         }
         let connection = v_flex().gap_4().child(card(rows, p));
         // the browser has its own proxy
@@ -995,7 +1063,7 @@ impl HearthApp {
             return connection;
         }
         connection
-            .child(section_title("Proxy", p))
+            .child(section_title(t!("Proxy"), p))
             .child(card([s.proxy.clone().into_any_element()], p))
     }
 
@@ -1004,9 +1072,10 @@ impl HearthApp {
         let mut rows = vec![
             h_flex()
                 .gap_3()
-                .child(gpui::img(crate::assets::LOGO).size(px(32.)))
+                .child(gpui::img(crate::assets::LOGO).size(px(32.)).flex_none())
                 .child(
                     v_flex()
+                        .min_w_0()
                         .child(
                             div()
                                 .text_sm()
@@ -1014,7 +1083,7 @@ impl HearthApp {
                                 .text_color(p.fg)
                                 .child(version),
                         )
-                        .child(small("Messages and calls encrypted end to end.", p)),
+                        .child(small(t!("Messages and calls encrypted end to end."), p)),
                 )
                 .into_any_element(),
         ];
@@ -1028,9 +1097,11 @@ impl HearthApp {
                 }
             };
             let text = (
-                "Keep Hearth up to date",
-                "Downloads new versions, and installs them when Hearth starts. Asks GitHub once \
-                 a day, which shows it your IP address, or that of your proxy.",
+                t!("Keep Hearth up to date"),
+                t!(
+                    "Downloads new versions, and installs them when Hearth starts. Asks GitHub \
+                     once a day, which shows it your IP address, or that of your proxy."
+                ),
             );
             let updates = self.option("updates", text, self.updates, set, p, cx);
             rows.push(updates.into_any_element());

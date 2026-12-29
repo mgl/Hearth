@@ -26,7 +26,7 @@ pub(super) enum FileSlot {
     },
     /// Where the user wanted it.
     Saved,
-    Failed(String),
+    Failed(Text),
 }
 
 /// A picture of the conversation.
@@ -145,13 +145,13 @@ impl HearthApp {
     }
 
     /// What the button that sends files says.
-    pub(super) fn attach_tip(&self) -> String {
+    pub(super) fn attach_tip(&self) -> Cow<'static, str> {
         let max = self.max_file.map(|max| match cfg!(target_arch = "wasm32") {
             true => max.min(MAX_IN_MEMORY),
             false => max,
         });
-        max.map_or("Send files".into(), |max| {
-            format!("Send files (up to {})", fmt_size(max))
+        max.map_or(t!("Send files"), |max| {
+            t!("Send files (up to %{size})", size = fmt_size(max))
         })
     }
 
@@ -165,7 +165,7 @@ impl HearthApp {
                 files: true,
                 directories: false,
                 multiple: true,
-                prompt: Some("Send".into()),
+                prompt: Some(t!("Send").into()),
             });
             cx.spawn_in(window, async move |this, cx| {
                 if let Ok(Ok(Some(paths))) = rx.await {
@@ -186,7 +186,7 @@ impl HearthApp {
                 let _ = this.update_in(cx, |this, window, cx| match picked {
                     Ok(files) => this.send_files(files, window, cx),
                     Err(e) => window.push_notification(
-                        Notification::error(format!("Could not open the files: {e}")),
+                        Notification::error(t!("Could not open the files: %{error}", error = e)),
                         cx,
                     ),
                 });
@@ -198,7 +198,7 @@ impl HearthApp {
     /// Have the user choose a file, and read it. In the browser, call this in
     /// a click handler.
     pub(super) fn pick_file(
-        #[cfg_attr(target_arch = "wasm32", allow(unused))] prompt: &'static str,
+        #[cfg_attr(target_arch = "wasm32", allow(unused))] prompt: Cow<'static, str>,
         #[cfg_attr(target_arch = "wasm32", allow(unused))] cx: &mut Context<Self>,
     ) -> impl Future<Output = Result<Option<Vec<u8>>, String>> + use<> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -360,7 +360,7 @@ impl HearthApp {
                 if let Err(e) = written {
                     let _ = this.update_in(cx, |_, window, cx| {
                         window.push_notification(
-                            Notification::error(format!("Could not save the file: {e}")),
+                            Notification::error(t!("Could not save the file: %{error}", error = e)),
                             cx,
                         )
                     });
@@ -371,7 +371,7 @@ impl HearthApp {
         #[cfg(target_arch = "wasm32")]
         if let Err(e) = crate::web::download(name, &data, mime) {
             window.push_notification(
-                Notification::error(format!("Could not save the file: {e}")),
+                Notification::error(t!("Could not save the file: %{error}", error = e)),
                 cx,
             );
         }
@@ -444,7 +444,11 @@ fn picture(
     cx: &mut Context<HearthApp>,
 ) -> AnyElement {
     let msg = m.clone();
-    let tip = format!("{} · {} · click to save", a.name, fmt_size(a.size));
+    let tip = SharedString::from(t!(
+        "%{name} · %{size} · click to save",
+        name = a.name,
+        size = fmt_size(a.size)
+    ));
     let broken = move || {
         div()
             .size_full()
@@ -485,16 +489,19 @@ fn file_card(
         Some(FileSlot::Transfer { done, total }) if done < total => {
             moving = true;
             let pct = percent(*done, *total);
-            let verb = if m.outgoing && m.status == MessageStatus::Pending {
-                "Uploading"
-            } else {
-                "Downloading"
+            let size = fmt_size(a.size);
+            let how = match m.outgoing && m.status == MessageStatus::Pending {
+                true => t!("%{size} · Uploading %{pct}%", size = size, pct = pct),
+                false => t!("%{size} · Downloading %{pct}%", size = size, pct = pct),
             };
-            (format!("{} · {verb} {pct}%", fmt_size(a.size)), p.muted_fg)
+            (how.into(), p.muted_fg)
         }
-        Some(FileSlot::Failed(r)) => (r.clone(), p.danger),
-        Some(FileSlot::Saved) => (format!("{} · Saved", fmt_size(a.size)), p.muted_fg),
-        _ => (fmt_size(a.size), p.muted_fg),
+        Some(FileSlot::Failed(r)) => (crate::i18n::say(r), p.danger),
+        Some(FileSlot::Saved) => (
+            t!("%{size} · Saved", size = fmt_size(a.size)).into(),
+            p.muted_fg,
+        ),
+        _ => (fmt_size(a.size).into(), p.muted_fg),
     };
     let msg = m.clone();
     h_flex()
@@ -541,7 +548,7 @@ fn file_card(
             Button::new(SharedString::from(format!("save-{}", hex(&m.id))))
                 .icon(if moving { I::X } else { I::Download })
                 .ghost()
-                .tooltip(if moving { "Cancel" } else { "Save" })
+                .tooltip(if moving { t!("Cancel") } else { t!("Save") })
                 .disabled(m.status == MessageStatus::Failed)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, window, cx| match moving {

@@ -6,7 +6,7 @@ impl HearthApp {
     pub(super) fn name_of(&self, id: &IdentityKey) -> String {
         if *id == self.me {
             return if self.display_name.is_empty() {
-                "Me".into()
+                t!("Me").into()
             } else {
                 self.display_name.clone()
             };

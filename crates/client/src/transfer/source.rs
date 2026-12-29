@@ -2,6 +2,7 @@
 
 use super::sniff;
 use crate::rt;
+use crate::text::{Text, text};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -31,7 +32,7 @@ impl Source {
     }
 
     /// The `len` bytes from `offset`.
-    pub async fn read(&self, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+    pub async fn read(&self, offset: u64, len: usize) -> Result<Vec<u8>, Text> {
         match self {
             Self::Memory(data) => Ok(data[offset as usize..][..len].to_vec()),
             Self::Disk { file, .. } => {
@@ -43,7 +44,7 @@ impl Source {
                     Ok(data)
                 };
                 let read: io::Result<_> = rt::blocking(read).await;
-                read.map_err(|e| format!("The file cannot be read: {e}."))
+                read.map_err(|e| text!("The file cannot be read: %{error}.", error = e))
             }
         }
     }
@@ -76,12 +77,12 @@ impl OnDisk {
 
     /// Whether it is still the same. What a file becomes while it is sent
     /// must not be mixed with what it was.
-    pub async fn unchanged(&self) -> Result<(), String> {
+    pub async fn unchanged(&self) -> Result<(), Text> {
         let was = self.clone();
         match rt::blocking(move || Self::of(Path::new(&was.path))).await {
             Ok(now) if now.as_ref() == Some(self) => Ok(()),
-            Ok(_) => Err("The file changed while it was being sent.".into()),
-            Err(e) => Err(format!("The file cannot be read: {e}.")),
+            Ok(_) => Err(text!("The file changed while it was being sent.")),
+            Err(e) => Err(text!("The file cannot be read: %{error}.", error = e)),
         }
     }
 }
@@ -132,19 +133,19 @@ impl OutFile {
     }
 
     /// The file at `path`, or why it cannot be read.
-    pub async fn at(path: PathBuf) -> Result<Self, String> {
+    pub async fn at(path: PathBuf) -> Result<Self, Text> {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let failed = format!("Could not read {}", super::clean_name(&name));
+        let name = super::clean_name(&name);
         let open = rt::blocking(move || Self::open(&path)).await;
-        open.map_err(|e| format!("{failed}: {e}."))
+        open.map_err(|e| text!("Could not read %{name}: %{error}.", name = name, error = e))
     }
 
     /// The file that was being sent, if it is still the same.
-    pub async fn again(was: OnDisk) -> Result<Self, String> {
+    pub async fn again(was: OnDisk) -> Result<Self, Text> {
         let out = Self::at(PathBuf::from(&was.path)).await?;
         match out.on_disk.as_ref() == Some(&was) {
             true => Ok(out),
-            false => Err("The file changed while it was being sent.".into()),
+            false => Err(text!("The file changed while it was being sent.")),
         }
     }
 }

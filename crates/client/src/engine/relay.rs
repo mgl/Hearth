@@ -26,7 +26,7 @@ impl Engine {
     /// Reach the relay this way from now on.
     pub(super) fn set_proxy(&mut self, proxy: ProxySettings) {
         if proxy.mode == ProxyMode::Manual && proxy.server().is_none() {
-            return self.error("This is not the address of an HTTP proxy.");
+            return self.error(text!("This is not the address of an HTTP proxy."));
         }
         if proxy == self.st.proxy {
             return;
@@ -213,11 +213,14 @@ impl Engine {
                         _ => {
                             self.st.outbox.remove(pos);
                             self.dirty = true;
-                            self.error(format!("Message refused by the server ({code:?})"));
+                            self.error(text!(
+                                "Message refused by the server (%{error})",
+                                error = format!("{code:?}")
+                            ));
                         }
                     }
                 } else if code == ErrorCode::RoomFull {
-                    self.error("The voice channel is full.");
+                    self.error(text!("The voice channel is full."));
                     self.leave_call();
                 }
             }
@@ -278,7 +281,10 @@ impl Engine {
     pub(super) fn set_relay(&mut self, addr: &str) {
         match self.st.use_relay(addr) {
             Ok(_) => self.relay_changed(),
-            Err(e) => self.error(format!("relay: {e:#}")),
+            Err(e) => self.error(text!(
+                "This relay cannot be used: %{error}",
+                error = format!("{e:#}")
+            )),
         }
     }
 
@@ -291,10 +297,12 @@ impl Engine {
                 self.relay_changed();
             }
             (Some(theirs), Some(mine)) if theirs.addr != mine.addr => {
-                self.error(format!(
-                    "{who} uses the relay {}, and you use {}: you cannot reach each other \
-                     until you use the same one (Settings).",
-                    theirs.addr, mine.addr
+                self.error(text!(
+                    "%{who} uses the relay %{theirs}, and you use %{mine}: you cannot reach \
+                     each other until you use the same one (Settings).",
+                    who = who,
+                    theirs = theirs.addr,
+                    mine = mine.addr,
                 ));
             }
             _ => {}
@@ -315,7 +323,11 @@ impl Engine {
                     self.send_to_device(peer, p.content, p.msg);
                 }
             }
-            Err(e) => self.error(format!("Invalid keys for {}: {e}", short(&peer))),
+            Err(e) => self.error(text!(
+                "Invalid keys for %{who}: %{error}",
+                who = short(&peer),
+                error = e
+            )),
         }
     }
 }

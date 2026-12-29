@@ -9,45 +9,46 @@ pub(super) const SPEAKING: f32 = 0.08;
 /// How good the link is; the details under the pointer.
 fn render_quality(q: CallQuality, p: Pal) -> Stateful<Div> {
     let (signal, color, label) = match q.grade() {
-        QualityGrade::Good => (I::SignalHigh, p.success, "Good"),
-        QualityGrade::Fair => (I::SignalMedium, p.warning, "Fair"),
-        QualityGrade::Poor => (I::SignalLow, p.danger, "Poor"),
+        QualityGrade::Good => (I::SignalHigh, p.success, t!("Good quality")),
+        QualityGrade::Fair => (I::SignalMedium, p.warning, t!("Fair quality")),
+        QualityGrade::Poor => (I::SignalLow, p.danger, t!("Poor quality")),
     };
     div()
         .id("call-quality")
         .child(icon(signal, 14., color))
         .tooltip(move |window, cx| {
-            let lines = quality_details(&q, label);
+            let lines = quality_details(&q, &label);
             Tooltip::element(move |_, _| v_flex().gap_0p5().children(lines.clone()))
                 .build(window, cx)
         })
 }
 
 /// Tooltip of the call quality indicator.
-fn quality_details(q: &CallQuality, label: &str) -> Vec<String> {
+fn quality_details(q: &CallQuality, label: &str) -> Vec<SharedString> {
     let mut lines = vec![
-        format!("{label} quality"),
-        format!(
-            "Sending: {} kb/s, {} ms packets",
-            q.bitrate / 1000,
-            q.packet_ms
-        ),
+        label.to_string().into(),
+        t!(
+            "Sending: %{rate} kb/s, %{ms} ms packets",
+            rate = q.bitrate / 1000,
+            ms = q.packet_ms
+        )
+        .into(),
     ];
     if let Some(rtt) = q.rtt_ms {
-        lines.push(format!("Round trip: {rtt} ms"));
+        lines.push(t!("Round trip: %{ms} ms", ms = rtt).into());
     }
-    lines.push(format!(
-        "Received loss: {} %, concealed audio: {} %",
-        q.loss_pct, q.concealed_pct
-    ));
+    let loss = t!(
+        "Received loss: %{loss} %, concealed audio: %{concealed} %",
+        loss = q.loss_pct,
+        concealed = q.concealed_pct
+    );
+    lines.push(loss.into());
     if q.downlink_queue_ms >= 50 {
-        lines.push(format!(
-            "Congested downlink: {} ms queued",
-            q.downlink_queue_ms
-        ));
+        let late = q.downlink_queue_ms;
+        lines.push(t!("Congested downlink: %{ms} ms queued", ms = late).into());
     }
     if q.video_bps > 0 {
-        lines.push(format!("Video: {} kb/s", q.video_bps / 1000));
+        lines.push(t!("Video: %{rate} kb/s", rate = q.video_bps / 1000).into());
     }
     if q.capped {
         lines.push("Bitrate lowered for a participant on a slow connection".into());
@@ -65,12 +66,12 @@ fn heard(call: &CallView) -> bool {
     call.participants.len() > call.connecting.len()
 }
 
-fn call_status(call: &CallView, p: Pal) -> (&'static str, Hsla) {
+fn call_status(call: &CallView, p: Pal) -> (Cow<'static, str>, Hsla) {
     match call.phase {
-        CallPhase::Outgoing => ("Calling…", p.warning),
-        CallPhase::Active if call.participants.is_empty() => ("Waiting", p.warning),
-        CallPhase::Active if !heard(call) => ("Connecting…", p.warning),
-        CallPhase::Active => ("Connected", p.success),
+        CallPhase::Outgoing => (t!("Calling…"), p.warning),
+        CallPhase::Active if call.participants.is_empty() => (t!("Waiting"), p.warning),
+        CallPhase::Active if !heard(call) => (t!("Connecting…"), p.warning),
+        CallPhase::Active => (t!("Connected"), p.success),
     }
 }
 
@@ -107,7 +108,7 @@ impl HearthApp {
     pub(super) fn render_call_panel(&self, call: &CallView, p: Pal, cx: &mut Context<Self>) -> Div {
         let title = self.conv_title(&call.conv);
         let title = match &call.conv {
-            ConvId::Group(_) => format!("{title} · Voice"),
+            ConvId::Group(_) => t!("%{group} · Voice", group = title).into(),
             ConvId::Direct(_) => title,
         };
         let alone = call.participants.is_empty();
@@ -151,10 +152,10 @@ impl HearthApp {
             })
             .when(self.push_to_talk.on, |d| {
                 d.child(match self.talking.any() {
-                    true => small("You are heard", p).text_color(p.success),
+                    true => small(t!("You are heard"), p).text_color(p.success),
                     false => {
                         let key = key_name(&self.push_to_talk.key);
-                        small(format!("Hold {key} to talk"), p)
+                        small(t!("Hold %{key} to talk", key = key), p)
                     }
                 })
             })
@@ -207,30 +208,30 @@ impl HearthApp {
             })
         };
         let (icon, tip) = match call.muted {
-            true => (I::MicOff, "Unmute"),
-            false => (I::Mic, "Mute"),
+            true => (I::MicOff, t!("Unmute")),
+            false => (I::Mic, t!("Mute")),
         };
         let mute = cut(button("mute", icon), call.muted)
             .tooltip_with_action(tip, &ToggleMute, context)
             .on_click(self.sends(Command::SetMuted(!call.muted)));
         let (icon, tip) = match call.deafened {
-            true => (I::HeadphoneOff, "Undeafen"),
-            false => (I::Headphones, "Deafen"),
+            true => (I::HeadphoneOff, t!("Undeafen")),
+            false => (I::Headphones, t!("Deafen")),
         };
         let deafen = cut(button("deafen", icon), call.deafened)
             .tooltip_with_action(tip, &ToggleDeafen, context)
             .on_click(self.sends(Command::SetDeafened(!call.deafened)));
         let (icon, tip) = match call.camera {
-            true => (I::Video, "Turn the camera off"),
-            false => (I::VideoOff, "Turn the camera on"),
+            true => (I::Video, t!("Turn the camera off")),
+            false => (I::VideoOff, t!("Turn the camera on")),
         };
         let camera = button("camera", icon)
             .selected(call.camera)
             .tooltip_with_action(tip, &ToggleCamera, context)
             .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.toggle_camera()));
         let (icon, tip) = match call.screen {
-            true => (I::ScreenShareOff, "Stop sharing the screen"),
-            false => (I::ScreenShare, "Share the screen"),
+            true => (I::ScreenShareOff, t!("Stop sharing the screen")),
+            false => (I::ScreenShare, t!("Share the screen")),
         };
         let screen = button("share-screen", icon)
             .selected(call.screen)
@@ -240,7 +241,7 @@ impl HearthApp {
             );
         let hangup = button("hangup", I::PhoneOff)
             .danger()
-            .tooltip("Hang up")
+            .tooltip(t!("Hang up"))
             .on_click(self.sends(Command::LeaveCall));
         h_flex()
             .gap_1()
@@ -259,7 +260,7 @@ impl HearthApp {
         let name = self.name_of(&id);
         let tip = match connected {
             true => name.clone(),
-            false => format!("{name}: connecting, can already hear you"),
+            false => t!("%{name}: connecting, can already hear you", name = name).into(),
         };
         let percent = self.volumes.get(&id).copied().unwrap_or(100);
         let slider = self.volume.as_ref().filter(|(of, _)| *of == id);
@@ -362,14 +363,14 @@ impl HearthApp {
                                     .text_xs()
                                     .text_color(p.muted_fg)
                                     .child(icon(I::PhoneIncoming, 12., p.muted_fg))
-                                    .child("Incoming call"),
+                                    .child(t!("Incoming call")),
                             ),
                     )
                     .child(
                         Button::new("decline")
                             .icon(I::PhoneOff)
                             .danger()
-                            .tooltip("Decline")
+                            .tooltip(t!("Decline"))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.answer(call, false, cx)
                             })),
@@ -378,7 +379,7 @@ impl HearthApp {
                         Button::new("accept")
                             .icon(I::Phone)
                             .success()
-                            .tooltip("Answer")
+                            .tooltip(t!("Answer"))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.answer(call, true, cx)
                             })),

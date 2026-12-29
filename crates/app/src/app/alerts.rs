@@ -15,8 +15,8 @@ impl HearthApp {
     pub(super) fn notify(
         &mut self,
         about: About,
-        title: String,
-        body: String,
+        title: impl Into<SharedString>,
+        body: impl Into<SharedString>,
         actions: Vec<SystemNotificationAction>,
         cx: &App,
     ) {
@@ -56,14 +56,14 @@ impl HearthApp {
             return;
         }
         window.request_attention();
-        let actions = [("answer", "Answer"), ("decline", "Decline")]
+        let actions = [("answer", t!("Answer")), ("decline", t!("Decline"))]
             .map(|(id, label)| SystemNotificationAction {
                 id: id.into(),
                 label: label.into(),
             })
             .to_vec();
         let (about, name) = (About::Call(call), self.name_of(from));
-        self.notify(about, name, "Incoming call".into(), actions, cx);
+        self.notify(about, name, t!("Incoming call"), actions, cx);
     }
 
     pub(super) fn dismiss(&self, about: impl Fn(&About) -> bool, cx: &App) {

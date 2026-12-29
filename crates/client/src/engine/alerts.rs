@@ -66,18 +66,18 @@ impl Engine {
             return;
         }
         let body = match &m.attachment {
-            _ if m.call.is_some() => "Missed call".into(),
-            _ if asks => "Wants to talk to you.".into(),
-            _ if !self.st.alerts.preview => "New message".into(),
-            Some(a) if a.is_voice() => "Voice message".into(),
-            Some(a) if m.body.is_empty() => a.name.clone(),
-            _ => m.body.chars().take(ALERT_TEXT).collect(),
+            _ if m.call.is_some() => text!("Missed call"),
+            _ if asks => text!("Wants to talk to you."),
+            _ if !self.st.alerts.preview => text!("New message"),
+            Some(a) if a.is_voice() => text!("Voice message"),
+            Some(a) if m.body.is_empty() => a.name.clone().into(),
+            _ => m.body.chars().take(ALERT_TEXT).collect::<String>().into(),
         };
         let key = (!asks).then_some(m.conv);
         let alert = Alert {
             conv: m.conv,
             channel: m.channel.clone(),
-            title,
+            title: title.into(),
             body,
         };
         self.alert(key, alert);
@@ -89,8 +89,8 @@ impl Engine {
             let alert = Alert {
                 conv: ConvId::Group(*g),
                 channel: None,
-                title: self.name_of(from),
-                body: format!("Invites you to “{}”.", gr.state.name),
+                title: self.name_of(from).into(),
+                body: text!("Invites you to “%{group}”.", group = gr.state.name),
             };
             self.alert(None, alert);
         }
@@ -126,8 +126,13 @@ impl Engine {
         for (key, (n, mut a)) in due {
             match key {
                 _ if n == 1 => {}
-                Some(_) => a.body = format!("{n} new messages"),
-                None => (a.title, a.body) = ("Hearth".into(), format!("{n} new requests")),
+                Some(_) => {
+                    a.body = Text::counted("1 new message", "%{count} new messages", n.into());
+                }
+                None => {
+                    a.title = "Hearth".to_string().into();
+                    a.body = Text::counted("1 new request", "%{count} new requests", n.into());
+                }
             }
             self.alert(key, a);
         }
@@ -197,7 +202,7 @@ mod tests {
         fn alerts(&mut self) -> Vec<(String, String)> {
             std::iter::from_fn(|| self.events.try_recv().ok())
                 .filter_map(|e| match e {
-                    Event::Alert(a) => Some((a.title, a.body)),
+                    Event::Alert(a) => Some((a.title.to_string(), a.body.to_string())),
                     _ => None,
                 })
                 .collect()

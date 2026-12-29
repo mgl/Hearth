@@ -15,7 +15,7 @@ pub(super) struct ProxyForm {
     address: Entity<InputState>,
     user: Entity<InputState>,
     password: Entity<InputState>,
-    error: Option<&'static str>,
+    error: Option<SharedString>,
     /// Whether it has its own button to use what is typed; the dialog around it
     /// does it otherwise.
     button: bool,
@@ -35,7 +35,7 @@ impl ProxyForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut field = |value: &str, example: &'static str, masked| {
+        let mut field = |value: &str, example: Cow<'static, str>, masked| {
             let value = value.to_string();
             cx.new(|cx| {
                 InputState::new(window, cx)
@@ -44,9 +44,9 @@ impl ProxyForm {
                     .default_value(value)
             })
         };
-        let address = field(&saved.address, ADDRESS, false);
-        let user = field(&saved.user, "If the proxy asks for one", false);
-        let password = field(&saved.password, "", true);
+        let address = field(&saved.address, ADDRESS.into(), false);
+        let user = field(&saved.user, t!("If the proxy asks for one"), false);
+        let password = field(&saved.password, "".into(), true);
         let subs = [&address, &user, &password].map(|f| {
             cx.subscribe(f, |this, _, e, cx| match e {
                 InputEvent::PressEnter { .. } => {
@@ -94,7 +94,7 @@ impl ProxyForm {
         let typed = self.typed(cx);
         cx.notify();
         if typed.mode == ProxyMode::Manual && typed.server().is_none() {
-            self.error = Some("Type the address of an HTTP proxy and its port.");
+            self.error = Some(t!("Type the address of an HTTP proxy and its port.").into());
             return false;
         }
         self.error = None;
@@ -112,23 +112,31 @@ impl Render for ProxyForm {
         let p = Pal::of(cx);
         let help = match self.mode {
             ProxyMode::System => {
-                "Hearth connects directly when it can, or else through the proxy set on this \
-                 computer."
+                t!(
+                    "Hearth connects directly when it can, or else through the proxy set on this \
+                     computer."
+                )
             }
-            ProxyMode::Off => "Hearth connects directly, even if this computer has a proxy.",
+            ProxyMode::Off => t!("Hearth connects directly, even if this computer has a proxy."),
             ProxyMode::Manual => {
-                "Everything goes through this proxy. Calls may lag more than with a direct \
-                 connection."
+                t!(
+                    "Everything goes through this proxy. Calls may lag more than with a direct \
+                     connection."
+                )
             }
         };
         let modes = [
-            (ProxyMode::System, "proxy-system", "Same as this computer"),
-            (ProxyMode::Off, "proxy-off", "No proxy"),
-            (ProxyMode::Manual, "proxy-manual", "Another proxy"),
+            (
+                ProxyMode::System,
+                "proxy-system",
+                t!("Same as this computer"),
+            ),
+            (ProxyMode::Off, "proxy-off", t!("No proxy")),
+            (ProxyMode::Manual, "proxy-manual", t!("Another proxy")),
         ];
         let modes = modes.map(|(mode, id, label)| {
             Radio::new(id)
-                .label(label)
+                .label(SharedString::from(label))
                 .checked(self.mode == mode)
                 .on_click(cx.listener(move |this, _: &bool, _, cx| this.choose(mode, cx)))
         });
@@ -139,7 +147,7 @@ impl Render for ProxyForm {
             .child(small(help, p))
             .when(self.mode == ProxyMode::Manual, |d| {
                 let apply = Button::new("proxy-use")
-                    .label("Use this proxy")
+                    .label(t!("Use this proxy"))
                     .primary()
                     .disabled(self.typed(cx) == self.saved)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -147,21 +155,20 @@ impl Render for ProxyForm {
                     }));
                 let error = self
                     .error
+                    .clone()
                     .map(|e| div().text_sm().text_color(p.danger).child(e));
-                d.child(field("Address", Input::new(&self.address), p).children(error))
-                    .child(field("User name", Input::new(&self.user), p).child(small(
-                        "For a Windows account, type its domain too: DOMAIN\\name.",
-                        p,
-                    )))
+                d.child(field(t!("Address"), Input::new(&self.address), p).children(error))
+                    .child(
+                        field(t!("User name"), Input::new(&self.user), p).child(small(
+                            t!("For a Windows account, type its domain too: DOMAIN\\name."),
+                            p,
+                        )),
+                    )
                     .child(field(
-                        "Password",
+                        t!("Password"),
                         Input::new(&self.password).mask_toggle(),
                         p,
                     ))
-                    .children(
-                        self.error
-                            .map(|e| div().text_sm().text_color(p.danger).child(e)),
-                    )
                     .when(self.button, |d| d.child(h_flex().child(apply)))
             })
     }

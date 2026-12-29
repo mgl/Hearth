@@ -61,28 +61,32 @@ impl HearthApp {
             }))
             .peekable();
         rows.peek()?;
-        Some(v_flex().child(section("Requests", p)).children(rows.map(
-            |(conv, name, channel, unread)| {
-                let id = match conv {
-                    ConvId::Direct(id) => hex(&id),
-                    ConvId::Group(id) => hex(&id),
-                };
-                nav_row(
-                    ElementId::Name(format!("r-{id}").into()),
-                    self.current == Some(conv),
-                    p,
-                )
-                .child(match conv {
-                    ConvId::Direct(id) => self.face(&id, 26.).into_any_element(),
-                    ConvId::Group(g) => self.group_face(&g, 26., p),
-                })
-                .child(div().flex_1().min_w_0().truncate().child(name))
-                .when(unread > 0, |d| d.child(count_pill(unread, p)))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.select(Some(conv), channel.clone(), window, cx);
-                }))
-            },
-        )))
+        Some(
+            v_flex()
+                .child(section(t!("Requests"), p))
+                .children(rows.map(|(conv, name, channel, unread)| {
+                    let id = match conv {
+                        ConvId::Direct(id) => hex(&id),
+                        ConvId::Group(id) => hex(&id),
+                    };
+                    nav_row(
+                        ElementId::Name(format!("r-{id}").into()),
+                        self.current == Some(conv),
+                        p,
+                    )
+                    .child(match conv {
+                        ConvId::Direct(id) => self.face(&id, 26.).into_any_element(),
+                        ConvId::Group(g) => self.group_face(&g, 26., p),
+                    })
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .when(unread > 0, |d| d.child(count_pill(unread, p)))
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.select(Some(conv), channel.clone(), window, cx);
+                        },
+                    ))
+                })),
+        )
     }
 
     fn render_dm_section(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
@@ -103,12 +107,12 @@ impl HearthApp {
         let current = self.current;
         v_flex()
             .child(
-                section("Direct messages", p).child(
+                section(t!("Direct messages"), p).child(
                     Button::new("add-contact")
                         .icon(I::Plus)
                         .ghost()
                         .small()
-                        .tooltip_with_action("Add contact", &AddContact, Some("HearthApp"))
+                        .tooltip_with_action(t!("Add contact"), &AddContact, Some("HearthApp"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.open_add_contact(None, window, cx)
                         })),
@@ -121,7 +125,7 @@ impl HearthApp {
                         .py_1()
                         .text_sm()
                         .text_color(p.muted_fg)
-                        .child("No contacts yet."),
+                        .child(t!("No contacts yet.")),
                 )
             })
             .children(contacts.into_iter().map(|c| {
@@ -156,12 +160,12 @@ impl HearthApp {
         let mut groups: Vec<&GroupView> = accepted.collect();
         groups.sort_by_key(|g| !g.pinned);
         let mut col = v_flex().child(
-            section("Groups", p).child(
+            section(t!("Groups"), p).child(
                 Button::new("add-group")
                     .icon(I::Plus)
                     .ghost()
                     .small()
-                    .tooltip_with_action("New group", &NewGroup, Some("HearthApp"))
+                    .tooltip_with_action(t!("New group"), &NewGroup, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_new_group(window, cx)
                     })),
@@ -174,7 +178,7 @@ impl HearthApp {
                     .py_1()
                     .text_sm()
                     .text_color(p.muted_fg)
-                    .child("No groups."),
+                    .child(t!("No groups.")),
             );
         }
         for g in groups {
@@ -278,7 +282,7 @@ impl HearthApp {
                         p.success
                     },
                 ))
-                .child(div().flex_1().child("Voice"))
+                .child(div().flex_1().child(t!("Voice")))
                 .when(!group.voice.is_empty(), |d| {
                     d.child(
                         div()
@@ -306,23 +310,23 @@ impl HearthApp {
     /// How the connection is, and its color.
     pub(super) fn status(&self, p: Pal) -> (Hsla, String) {
         match &self.conn {
-            _ if self.removed => (p.danger, "Offline · removed".to_string()),
+            _ if self.removed => (p.danger, t!("Offline · removed").into()),
             ConnState::Connected { rtt_ms, tcp: false } => {
-                (p.success, format!("Online · {rtt_ms} ms"))
+                (p.success, t!("Online · %{ms} ms", ms = rtt_ms).into())
             }
             // UDP blocked: it works, but say why calls may lag
             ConnState::Connected { rtt_ms, tcp: true } => {
-                (p.success, format!("Online · {rtt_ms} ms · TCP"))
+                (p.success, t!("Online · %{ms} ms · TCP", ms = rtt_ms).into())
             }
             ConnState::Connecting { .. } if self.relay.is_none() => {
-                (p.warning, "No relay set".to_string())
+                (p.warning, t!("No relay set").into())
             }
-            ConnState::Connecting { .. } => (p.warning, "Connecting…".to_string()),
+            ConnState::Connecting { .. } => (p.warning, t!("Connecting…").into()),
             ConnState::Offline { retry_in_ms, .. } => (
                 p.danger,
                 match retry_in_ms {
-                    Some(ms) => format!("Offline · retrying in {} s", ms.div_ceil(1000)),
-                    None => "In use on another device".to_string(),
+                    Some(ms) => t!("Offline · retrying in %{n} s", n = ms.div_ceil(1000)).into(),
+                    None => t!("In use on another device").into(),
                 },
             ),
         }
@@ -335,7 +339,7 @@ impl HearthApp {
             Button::new("reconnect")
                 .icon(I::RefreshCw)
                 .ghost()
-                .tooltip("Reconnect")
+                .tooltip(t!("Reconnect"))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()))
         })
     }
@@ -395,9 +399,9 @@ impl HearthApp {
                     })
                     .ghost()
                     .tooltip(if self.alerts.do_not_disturb {
-                        "Do not disturb is on: no notifications, calls do not ring"
+                        t!("Do not disturb is on: no notifications, calls do not ring")
                     } else {
-                        "Do not disturb"
+                        t!("Do not disturb")
                     })
                     .on_click(self.sends(Command::SetAlerts(AlertSettings {
                         do_not_disturb: !self.alerts.do_not_disturb,
@@ -408,7 +412,7 @@ impl HearthApp {
                 Button::new("copy-id")
                     .icon(I::Copy)
                     .ghost()
-                    .tooltip("Copy my invite link")
+                    .tooltip(t!("Copy my invite link"))
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.copy_invite(window, cx)
@@ -419,7 +423,7 @@ impl HearthApp {
                 Button::new("settings")
                     .icon(I::Settings)
                     .ghost()
-                    .tooltip_with_action("Settings", &OpenSettings, Some("HearthApp"))
+                    .tooltip_with_action(t!("Settings"), &OpenSettings, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_settings(window, cx)
                     })),

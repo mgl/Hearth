@@ -40,7 +40,7 @@ impl HearthApp {
     pub(super) fn copy_invite(&self, window: &mut Window, cx: &mut App) {
         cx.write_to_clipboard(ClipboardItem::new_string(self.invite_link()));
         window.push_notification(
-            Notification::success("Invite link copied: send it to a friend."),
+            Notification::success(t!("Invite link copied: send it to a friend.")),
             cx,
         );
     }
@@ -76,17 +76,17 @@ impl HearthApp {
                     .child(
                         v_flex()
                             .gap_2()
-                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child("Welcome to Hearth"))
+                            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t!("Welcome to Hearth")))
                             .child(div().text_sm().text_color(p.muted_fg).child(
-                                "No account, no email: your identity is a key generated on this device. \
-                                 Messages, channels and calls are end-to-end encrypted.",
+                                t!("No account, no email: your identity is a key generated on this device. \
+                                 Messages, channels and calls are end-to-end encrypted."),
                             )),
                     )
                     .when(!self.is_set_up(), |d| {
                         d.child(
                             h_flex().child(
                                 Button::new("setup")
-                                    .label("Choose your name and relay")
+                                    .label(t!("Choose your name and relay"))
                                     .primary()
                                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                         this.open_setup(window, cx)
@@ -95,7 +95,7 @@ impl HearthApp {
                         )
                     })
                     .child(field(
-                        "Invite a friend",
+                        t!("Invite a friend"),
                         v_flex()
                             .gap_1()
                             .child(
@@ -106,13 +106,13 @@ impl HearthApp {
                                         Button::new("copy-me")
                                             .icon(I::Copy)
                                             .outline()
-                                            .tooltip("Copy my invite link")
+                                            .tooltip(t!("Copy my invite link"))
                                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx))),
                                     ),
                             )
                             .child(div().text_xs().text_color(p.muted_fg).child(
-                                "Send this link to a friend. Pasted in Hearth, it adds you as a contact and, \
-                                 on their first launch, joins your relay.",
+                                t!("Send this link to a friend. Pasted in Hearth, it adds you as a contact and, \
+                                 on their first launch, joins your relay."),
                             )),
                         p,
                     ))
@@ -120,17 +120,17 @@ impl HearthApp {
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(Button::new("add-first").icon(I::UserPlus).label("Add contact").primary().on_click(
+                            .child(Button::new("add-first").icon(I::UserPlus).label(t!("Add contact")).primary().on_click(
                                 cx.listener(|this, _: &ClickEvent, window, cx| this.open_add_contact(None, window, cx)),
                             ))
-                            .child(Button::new("group-first").icon(I::Users).label("Create group").outline().on_click(
+                            .child(Button::new("group-first").icon(I::Users).label(t!("Create group")).outline().on_click(
                                 cx.listener(|this, _: &ClickEvent, window, cx| this.open_new_group(window, cx)),
                             ))
                             .when(self.is_new(), |d| {
-                                d.child(Button::new("restore-first").icon(I::ArchiveRestore).label("Restore a backup").outline().on_click(
+                                d.child(Button::new("restore-first").icon(I::ArchiveRestore).label(t!("Restore a backup")).outline().on_click(
                                     cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
                                 ))
-                                .child(Button::new("join-first").icon(I::KeyRound).label("Link to my other device").outline().on_click(
+                                .child(Button::new("join-first").icon(I::KeyRound).label(t!("Link to my other device")).outline().on_click(
                                     cx.listener(|this, _: &ClickEvent, window, cx| this.open_join(window, cx)),
                                 ))
                             }),

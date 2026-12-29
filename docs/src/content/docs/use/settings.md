@@ -12,7 +12,7 @@ description: Every part of the settings, and every keyboard shortcut.
 | **Profile** | your name, your picture (cropped to a square and made small on your device) and your ID |
 | **Devices** | the devices that share your identity |
 | **Privacy and security** | passphrase, backup, blocked people |
-| **Appearance** | light, dark, or the theme of the system |
+| **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk |
 | **Notifications** | do not disturb, what notifications show, sounds |
 | **Connection** | the relay you use, and the proxy to reach it |

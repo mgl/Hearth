@@ -210,7 +210,7 @@ async fn an_invite_joins_its_relay_and_adds_the_contact() {
     pinned(&carol).await;
     carol.send(Command::AcceptInvite(Invite::parse(&link).unwrap()));
     let said = wait(&carol, "an error", |e| match e {
-        Event::Error(m) => Some(m.clone()),
+        Event::Error(m) => Some(m.to_string()),
         Event::Relay(r) => panic!("moved to {r}"),
         _ => None,
     })
