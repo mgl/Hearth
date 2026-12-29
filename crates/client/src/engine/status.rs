@@ -825,13 +825,24 @@ mod tests {
         ann.e.command(Command::SetDisplayName("Ann".into()));
         relay(&mut [&mut ann, &mut bob]).await;
         assert_eq!(shown(&bob), train);
+        // the groups that the interface is told of
+        let told = |bob: &Bench| {
+            let events = std::iter::from_fn(|| bob.events.try_recv().ok());
+            let group = |e| match e {
+                Event::Group(g) => Some(g.id),
+                _ => None,
+            };
+            events.filter_map(group).collect::<Vec<_>>()
+        };
+        told(&bob);
         for b in [&mut ann, &mut bob] {
             b.e.maintenance(soon - 1);
         }
-        assert_eq!(shown(&bob), train);
+        assert_eq!((shown(&bob), told(&bob)), (train, vec![]));
         for b in [&mut ann, &mut bob] {
             b.e.maintenance(soon);
         }
+        assert_eq!(told(&bob), [g]);
         assert_eq!((shown(&bob), ann.e.snapshot().status), (None, None));
         assert!(ann.envelopes().await.is_empty(), "everyone knew");
 
