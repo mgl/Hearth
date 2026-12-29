@@ -170,7 +170,9 @@ impl Proxy {
 
     fn at(uri: &http::Uri) -> Option<Self> {
         let (None | Some("http"), Some(host)) = (uri.scheme_str(), uri.host()) else {
-            tracing::warn!("net: ignoring the proxy {uri}: only http:// proxies tunnel");
+            // not all of it: it may hold a password
+            let scheme = uri.scheme_str().unwrap_or("nothing");
+            tracing::warn!("net: ignoring a proxy in {scheme}: only http:// proxies tunnel");
             return None;
         };
         Some(Self {

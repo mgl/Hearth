@@ -48,6 +48,7 @@ async fn refusals_and_gauges_are_exported() {
             ("connection_limit", 77),
             ("queued_messages", 0),
             ("blobs", 0),
+            ("storage.failing", 0),
             ("cluster.relays", 1),
             ("cluster.reachable", 1),
             ("blob.stored_bytes", 0),
@@ -58,6 +59,17 @@ async fn refusals_and_gauges_are_exported() {
         ] {
             let now = metrics.now(&format!("hearth.relay.{gauge}"));
             assert_eq!(now, [(String::new(), value)], "{gauge}");
+        }
+        assert_eq!(metrics.now("hearth.relay.certificate.expires"), []);
+        let uptime = metrics.now("process.uptime")[0].1;
+        assert!((0..30).contains(&uptime), "{uptime}");
+        #[cfg(target_os = "linux")]
+        for (gauge, least) in [
+            ("process.memory.usage", 1 << 20),
+            ("process.open_file_descriptor.count", 3),
+        ] {
+            let now = metrics.now(gauge);
+            assert!(now[0].1 > least, "{gauge}: {now:?}");
         }
         server.shutdown().await;
     })

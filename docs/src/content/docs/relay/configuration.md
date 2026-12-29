@@ -55,7 +55,7 @@ hearth-server --config relay.toml
 | `bucket.endpoint`, `.name`, `.region`, `.key`, `.secret` | | [an S3 bucket](../bucket/) for the files |
 | `cluster.nodes`, `.node`, `.secret` | | [several relays](../cluster/) that make one service |
 | `cluster.copy_files_after` | `5 minutes` | how long a relay is gone before its files are copied to another |
-| `log.level` | `info` | a level, or one per module: `info,quinn=warn` |
+| `log.level` | `info` | a level, or one per module: `info,quinn=warn`; `debug` shows the addresses of clients |
 | `log.format` | `text` | `text` or `json` |
 
 ## Environment and command line

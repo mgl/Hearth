@@ -114,6 +114,7 @@ copy_files_after = "5 minutes"
 
 [log]
 # error, warn, info, debug or trace; or per module: "info,quinn=warn".
+# debug and trace show the addresses of clients.
 level = "info"
 # "text", or "json" for log collectors.
 format = "text"

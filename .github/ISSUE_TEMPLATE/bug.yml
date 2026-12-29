@@ -33,5 +33,8 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Remove identities, addresses and anything private first.
+      description: >-
+        In the desktop app, Settings > About > Show the file. It has no message,
+        contact or key, but can name your relay, devices and folders: remove
+        what you want to keep to yourself.
       render: text

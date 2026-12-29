@@ -84,8 +84,15 @@ The relay exports metrics and traces over OTLP/gRPC when
 `OTEL_EXPORTER_OTLP_ENDPOINT` is set (the standard `OTEL_*` variables apply,
 for example `OTEL_METRIC_EXPORT_INTERVAL` and `OTEL_EXPORTER_OTLP_HEADERS`).
 Metrics carry aggregate counts only: no identity, room, address or message
-size of a single user is ever an attribute. Logs go to stdout, as JSON in the
-images (`HEARTH_LOG_FORMAT=json`).
+size of a single user is ever an attribute. A trace is one connection: how it
+came (QUIC, TCP...), when it opened and when it closed, not whose it was.
+
+Logs go to stdout, as JSON in the images (`HEARTH_LOG_FORMAT=json`), one object
+per line, crashes included. Without a collector they are enough to follow a
+relay: every hour a `status` line has its connections, calls, waiting messages
+and files, and a warning comes when it reaches 90 % of a limit, or when its
+certificate has less than 2 days left. At `info` they name no client; `debug`
+shows addresses.
 
 | Metric (Prometheus name) | Type | Labels |
 |---|---|---|
@@ -104,6 +111,12 @@ images (`HEARTH_LOG_FORMAT=json`).
 | `hearth_relay_blob_bytes_total` | counter | `direction` (`upload`, `download`) |
 | `hearth_relay_blobs`, `hearth_relay_blob_stored_bytes` | gauge | |
 | `hearth_relay_blob_storage_limit_bytes` | gauge | |
+| `hearth_relay_request_duration_seconds` | histogram | `request` (`send`, `fetch_bundle`, `get_tokens`, `create_file`, `join_call`...) |
+| `hearth_relay_storage_duration_seconds` | histogram | `operation` (`sync` and `file` on the disk, `bucket_read`, `bucket_write`), `result` (`ok`, `failed`) |
+| `hearth_relay_storage_failing` | gauge | 1 while the disk refuses what the relay stores |
+| `hearth_relay_certificate_expires_seconds` | gauge | Unix time; only with a certificate of yours for browsers |
+| `hearth_relay_logged_total` | counter | `level` (`warn`, `error`) |
+| `process_uptime_seconds`, `process_memory_usage_bytes`, `process_open_file_descriptor_count` | gauge | the last two on Linux |
 | `hearth_relay_cluster_relays`, `hearth_relay_cluster_reachable` | gauge | relays there should be, and those this one reaches |
 
 `job` is the service name (`hearth-relay`) and `instance` the pod or
@@ -112,13 +125,17 @@ container name.
 **Dashboard.** Overview (connections, call rooms, people in calls, queued
 messages, media rate and drop ratio), connections by transport, handshakes
 and rejections, rooms, media forwarding and drops by reason, message
-delivery and throughput, refusals, and pod CPU and memory when cAdvisor
+delivery and throughput, refusals, how long requests and storage take, warnings
+and errors logged, memory, and pod CPU and memory when cAdvisor
 metrics are available. With the chart, `grafana.dashboards.enabled=true`
 creates a ConfigMap that Grafana's dashboard sidecar loads; otherwise import
 the JSON file.
 
 **Alerts.** `HearthRelayAbsent` (no relay reports), `HearthRelayStoppedReporting`,
-`HearthRelayUnreachable` (a relay of several does not reach the others),
+`HearthRelayRestarts` (more than twice in an hour), `HearthRelayStorageFailing`
+(the disk refuses), `HearthRelayStorageSlow`, `HearthRelayBucketFailing`,
+`HearthRelayCertificateExpires` (in 2 days), `HearthRelayErrors` (any error
+logged), `HearthRelayUnreachable` (a relay of several does not reach the others),
 `HearthRelayFull` (clients turned away at the connection limit),
 `HearthRelayConnectionsNearLimit` (over 90 %),
 `HearthRelayMessageStorageNearLimit` (over 80 %), `HearthRelayHandshakeFailures`

@@ -399,6 +399,22 @@ impl Retry {
     }
 }
 
+/// Why there is no connection, as last logged: a relay out of reach is tried
+/// again for hours, for the same reason.
+#[derive(Default)]
+struct Logged(String);
+
+impl Logged {
+    /// Whether to log this one.
+    fn differs(&mut self, reason: &str) -> bool {
+        let differs = self.0 != reason;
+        if differs {
+            self.0 = reason.into();
+        }
+        differs
+    }
+}
+
 pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: DatagramSink) {
     rt::spawn(async move {
         #[cfg(not(target_arch = "wasm32"))]
@@ -408,6 +424,7 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
         let mut connector = Connector::default();
         let mut retry = Retry::default();
         let mut deadline = Deadline::default();
+        let mut logged = Logged::default();
         while !net.is_stopped() && !events.is_closed() {
             let Some(cfg) = net.target.lock().clone() else {
                 net.wake.notified().await;
@@ -417,6 +434,11 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
                 attempt: retry.attempt,
             });
             let started = rt::Instant::now();
+            // each client has one of each
+            let which = match cfg.identity {
+                Some(_) => "signed-in connection",
+                None => "anonymous connection",
+            };
             let connected = tokio::select! {
                 c = rt::timeout(deadline.get(), connector.connect(&cfg)) => c,
                 () = net.rerouted.notified() => Ok(Err(anyhow!("proxy changed"))),
@@ -424,6 +446,9 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
             let reason = match connected {
                 Ok(Ok(c)) => {
                     deadline.connected();
+                    let took = started.elapsed().as_millis();
+                    tracing::info!("net: {which} to {}: up after {took} ms", cfg.server);
+                    logged = Logged::default();
                     drive(&net, &cfg, c, &events, &dgram).await
                 }
                 Ok(Err(e)) => format!("{e:#}"),
@@ -432,6 +457,9 @@ pub fn spawn(net: Arc<Net>, events: mpsc::UnboundedSender<NetEvent>, dgram: Data
                     "connection timed out".into()
                 }
             };
+            if logged.differs(&reason) {
+                tracing::info!("net: {which} to {}: down: {reason}", cfg.server);
+            }
             *net.out.lock() = None;
             *net.live.write() = None;
             net.pending.lock().clear();
@@ -748,6 +776,13 @@ mod tests {
         let long = short + Duration::from_millis(1);
         assert_eq!(r.after(long, 0), 250, "after a session that held");
         assert_eq!(r.after(short, 0), 500);
+    }
+
+    #[test]
+    fn a_reason_is_logged_again_once_there_was_another() {
+        let mut logged = Logged::default();
+        let said = ["a", "a", "b", "a", "a"].map(|r| logged.differs(r));
+        assert_eq!(said, [true, false, true, true, false]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

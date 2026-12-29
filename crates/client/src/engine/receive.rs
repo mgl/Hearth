@@ -70,7 +70,7 @@ impl Engine {
                 self.direct(from, ts, content);
             }
             None => {
-                tracing::debug!("a device of nobody: {}", short(&device));
+                tracing::debug!("a message from a device of nobody");
                 self.st.sessions.forget(&device);
             }
         }

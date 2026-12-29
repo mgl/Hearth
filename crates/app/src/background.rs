@@ -125,7 +125,7 @@ fn open(token: Option<String>, cx: &mut App) {
                     }
                 }
                 Err(e) => {
-                    eprintln!("Hearth: could not open the window: {e:#}");
+                    tracing::error!("could not open the window: {e:#}");
                     std::process::exit(1);
                 }
             }
@@ -443,7 +443,7 @@ impl Away {
         match Link::parse(&link) {
             Some(link) => self.left.links.push(link),
             None if link.is_empty() => {}
-            None => tracing::warn!("not a valid invite link: {link}"),
+            None => tracing::warn!("not a valid invite link"),
         }
         cx.defer(|cx| open(None, cx));
     }

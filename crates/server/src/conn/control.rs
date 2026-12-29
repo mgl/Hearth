@@ -19,6 +19,7 @@ use hearth_proto::*;
 use opentelemetry::KeyValue;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::io::AsyncRead;
 use tokio::sync::mpsc;
 
@@ -95,20 +96,30 @@ impl<'a> Control<'a> {
                 // large group. It is not read meanwhile, which slows it down.
                 self.frames.take_when_ready(1.0).await;
             }
-            match (msg, me) {
-                (
-                    ClientMsg::Hello { .. }
-                    | ClientMsg::WebHello { .. }
-                    | ClientMsg::Challenge
-                    | ClientMsg::Anonymous { .. },
-                    _,
-                ) => bail!("duplicate hello"),
-                (ClientMsg::Ping { t }, _) => self.reply(ServerMsg::Pong { t })?,
-                (msg, Some(me)) => self.signed_in(me, msg).await?,
-                (msg, None) => self.anonymous(msg).await?,
+            let (kind, started) = (timed(&msg), Instant::now());
+            self.handle(me, msg).await?;
+            if let Some(kind) = kind {
+                let kind = KeyValue::new("request", kind);
+                let took = started.elapsed().as_secs_f64();
+                METRICS.request_time.record(took, &[kind]);
             }
         }
         Ok(())
+    }
+
+    async fn handle(&mut self, me: Option<&Session>, msg: ClientMsg) -> Result<()> {
+        match (msg, me) {
+            (
+                ClientMsg::Hello { .. }
+                | ClientMsg::WebHello { .. }
+                | ClientMsg::Challenge
+                | ClientMsg::Anonymous { .. },
+                _,
+            ) => bail!("duplicate hello"),
+            (ClientMsg::Ping { t }, _) => self.reply(ServerMsg::Pong { t }),
+            (msg, Some(me)) => self.signed_in(me, msg).await,
+            (msg, None) => self.anonymous(msg).await,
+        }
     }
 
     async fn signed_in(&mut self, me: &Session, msg: ClientMsg) -> Result<()> {
@@ -349,6 +360,34 @@ pub(super) fn answer(
 fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> Result<()> {
     tx.try_send(m).map_err(|_| anyhow!("outbox full"))
 }
+/// What the metrics call a request whose time says how the relay does: not
+/// those that wait for the client's own rate, nor those done later.
+fn timed(msg: &ClientMsg) -> Option<&'static str> {
+    Some(match msg {
+        ClientMsg::Send { .. } => "send",
+        ClientMsg::FetchBundle { .. } => "fetch_bundle",
+        ClientMsg::PublishBundle { .. } => "publish_bundle",
+        ClientMsg::UploadOneTime { .. } => "upload_one_time",
+        ClientMsg::GetTokens { .. } => "get_tokens",
+        ClientMsg::PutRecord { .. } => "put_record",
+        ClientMsg::GetRecord { .. } => "get_record",
+        ClientMsg::BlobCreate { .. } => "create_file",
+        ClientMsg::JoinRoom { .. } => "join_call",
+        ClientMsg::Hello { .. }
+        | ClientMsg::WebHello { .. }
+        | ClientMsg::Challenge
+        | ClientMsg::Anonymous { .. }
+        | ClientMsg::Ping { .. }
+        | ClientMsg::Ack { .. }
+        | ClientMsg::Signal { .. }
+        | ClientMsg::GetTokenKey { .. }
+        | ClientMsg::BlobPut { .. }
+        | ClientMsg::BlobGet { .. }
+        | ClientMsg::LeaveRoom
+        | ClientMsg::DownlinkBudget { .. } => return None,
+    })
+}
+
 fn distinct(to: Vec<Recipient>) -> Vec<Recipient> {
     let mut seen = HashSet::with_capacity(to.len());
     to.into_iter().filter(|r| seen.insert(r.who)).collect()

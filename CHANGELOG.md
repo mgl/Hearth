@@ -66,7 +66,10 @@ The first release. Hearth has:
 - **Updates that install themselves**: signed, downloaded in the background,
   and put in place at the next start. A version that fails to start twice
   gives its place back to the one before.
+- **A log file** in the desktop app, to find out what went wrong. It holds
+  nothing of what you write, to whom, or your keys, and is sent to nobody.
 - **A relay** configured by one file, that runs alone or with others as one
   service, with metrics, alerts, a dashboard, container images and a Helm chart.
+  Its log alone says how it does, and warns before a limit is reached.
   It keeps files on its disk or in an S3 bucket, for as long as you choose, and
   messages too.

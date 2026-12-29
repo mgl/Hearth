@@ -17,6 +17,8 @@ mod engine;
 mod group;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod instance;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod logs;
 mod media;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod memory;

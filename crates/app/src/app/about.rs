@@ -17,7 +17,9 @@ impl HearthApp {
             .child(card(self.updates_rows(p, cx), p))
             .child(section_title(t!("Help"), p))
             .child(card(
-                links(help(), p).chain([details_row(p, cx).into_any_element()]),
+                links(help(), p)
+                    .chain([details_row(p, cx).into_any_element()])
+                    .chain(self.log_rows(p, cx)),
                 p,
             ))
             .child(section_title(t!("The project"), p))
@@ -60,6 +62,41 @@ impl HearthApp {
         let keep = self.option_in("updates", text, self.updates, set, p, cx);
         let state = self.updates.then(|| update_state(p).into_any_element());
         state.into_iter().chain([keep.into_any_element()]).collect()
+    }
+}
+
+impl HearthApp {
+    /// The browser has them in its console.
+    #[cfg(target_arch = "wasm32")]
+    fn log_rows(&self, _: Pal, _: &mut Context<Self>) -> Vec<AnyElement> {
+        Vec::new()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn log_rows(&self, p: Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use hearth_client::logs;
+        let Some(file) = logs::file() else {
+            return Vec::new();
+        };
+        let show = Button::new("show-log")
+            .label(t!("Show the file"))
+            .small()
+            .on_click(move |_, _, cx| cx.reveal_path(&file));
+        let help = t!(
+            "What Hearth did and what went wrong, to show to someone who helps you. It can name \
+             your relay and your devices, never a message, a contact or a key. It stays on this \
+             computer."
+        );
+        let text = (
+            t!("Detailed log"),
+            t!("Turn it on, then do again what fails. Until you quit Hearth."),
+        );
+        let set = |_: &mut Self, on| logs::set_detailed(on);
+        let detailed = self.option("detailed-log", text, logs::detailed(), set, p, cx);
+        vec![
+            row(t!("Log file"), help, show, p).into_any_element(),
+            detailed.into_any_element(),
+        ]
     }
 }
 

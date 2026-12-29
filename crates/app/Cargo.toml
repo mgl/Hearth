@@ -42,7 +42,6 @@ hearth-client = { path = "../client" }
 # Linux: Wayland only (no X11 backend compiled in)
 gpui_platform = { version = "0.3", features = ["wayland"] }
 jiff = "1"
-tracing-subscriber.workspace = true
 # Linux: huge pages would hold memory that nothing uses
 mimalloc = { workspace = true, features = ["no_thp"] }
 # the icon near the clock

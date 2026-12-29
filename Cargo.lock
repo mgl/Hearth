@@ -3527,7 +3527,6 @@ dependencies = [
  "rust-i18n",
  "sys-locale",
  "tracing",
- "tracing-subscriber",
  "tray-icon",
  "unicode-segmentation",
  "wasm-bindgen",
@@ -3721,6 +3720,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "web-transport-quinn",
+ "x509-parser",
 ]
 
 [[package]]
@@ -6149,6 +6149,7 @@ dependencies = [
  "js-sys",
  "pin-project-lite",
  "thiserror 2.0.27",
+ "tracing",
 ]
 
 [[package]]

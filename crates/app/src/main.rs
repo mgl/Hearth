@@ -5,8 +5,8 @@ use gpui::{
 };
 use gpui_component::TitleBar;
 use hearth_client::{
-    Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, instance, memory,
-    update,
+    Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, instance, logs,
+    memory, update,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -86,13 +86,7 @@ fn main() {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                // at start, gpui-component looks for a font that cannot exist
-                .unwrap_or_else(|_| "warn,hearth=info,gpui::text_system=error".into()),
-        )
-        .init();
+    logs::start();
     let launch = Launch::new(std::env::args().nth(1)).unwrap_or_else(|e| {
         eprintln!("Hearth: {e}");
         std::process::exit(2);
@@ -101,6 +95,7 @@ fn main() {
     if instance::forward(&launch.cfg.data_dir, &launch.message) {
         return;
     }
+    logs::keep(&launch.cfg.data_dir);
     // Not when an invite link was opened: it would be lost.
     if update::start(&launch.cfg.data_dir, launch.message.is_empty()) {
         return;
@@ -258,7 +253,7 @@ fn stop_at_the_end(clients: Clients, cx: &mut App) {
         let end = Instant::now() + LAST_SAVE;
         for c in clients.borrow().values() {
             if !c.stop(end.saturating_duration_since(Instant::now())) {
-                eprintln!("Hearth: a client did not stop within 3 s");
+                tracing::error!("a client did not stop within 3 s");
             }
         }
         if HEALTHY.load(Ordering::Relaxed) {

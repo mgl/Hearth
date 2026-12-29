@@ -5,6 +5,7 @@
 //! file from its id, and deletes the days that are over.
 
 use crate::config;
+use crate::telemetry::stored;
 use anyhow::{Context, Result, bail, ensure};
 use bytes::Bytes;
 use hearth_proto::BlobId;
@@ -75,6 +76,13 @@ impl Bucket {
 
     /// Store the content of `file` as `id`. Again is fine.
     pub async fn put(&self, id: &BlobId, file: &Path) -> Result<()> {
+        let started = std::time::Instant::now();
+        let sent = self.send(id, file).await;
+        stored("bucket_write", started, sent.is_ok());
+        sent
+    }
+
+    async fn send(&self, id: &BlobId, file: &Path) -> Result<()> {
         let file = tokio::fs::File::open(file).await?;
         let size = file.metadata().await?.len();
         let name = name(id);
@@ -109,6 +117,23 @@ impl Bucket {
         if let Some(block) = known(&mut self.blocks.lock()) {
             return Ok(Some(block));
         }
+        let started = std::time::Instant::now();
+        let read = self.read(key).await;
+        stored("bucket_read", started, read.is_ok());
+        let Some(block) = read? else {
+            return Ok(None);
+        };
+        let mut blocks = self.blocks.lock();
+        if known(&mut blocks).is_none() {
+            blocks.push_back((key, block.clone()));
+            if blocks.len() > BLOCKS {
+                blocks.pop_front();
+            }
+        }
+        Ok(Some(block))
+    }
+
+    async fn read(&self, key: (BlobId, usize)) -> Result<Option<Bytes>> {
         let (id, first) = (name(&key.0), key.1 * BLOCK);
         let action = self.s3.get_object(Some(&self.credentials), &id);
         let range = format!("bytes={first}-{}", first + BLOCK - 1);
@@ -123,13 +148,6 @@ impl Bucket {
             _ => return Err(refused(got).await),
         };
         ensure!(block.len() <= BLOCK, "more than was asked for");
-        let mut blocks = self.blocks.lock();
-        if known(&mut blocks).is_none() {
-            blocks.push_back((key, block.clone()));
-            if blocks.len() > BLOCKS {
-                blocks.pop_front();
-            }
-        }
         Ok(Some(block))
     }
 

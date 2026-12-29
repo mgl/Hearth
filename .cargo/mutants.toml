@@ -212,6 +212,8 @@ exclude_re = [
     "client/src/adapt\\.rs:.* delete ! in run$",
     # no test can tell what the system does with the memory it gets back
     "client/src/memory\\.rs:.* replace trim with",
+    # diagnostics only: the log says once that the system gives no connection
+    "delete ! in accept_tcp$",
     # how often the log repeats that a relay cannot be reached
     "replace != with == in keep",
 ]

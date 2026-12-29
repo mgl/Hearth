@@ -201,7 +201,7 @@ impl Relays {
                     match Link::parse(&link) {
                         Some(link) => this.follow(link, window, cx),
                         None if link.is_empty() => {}
-                        None => tracing::warn!("not a valid invite link: {link}"),
+                        None => tracing::warn!("not a valid invite link"),
                     }
                     window.activate_window();
                 });

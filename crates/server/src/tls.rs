@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use x509_parser::prelude::{FromDer, X509Certificate};
 
 /// Rotation period of the browser certificates.
 const SLOT_SECS: i64 = 6 * 86_400;
@@ -153,6 +154,8 @@ enum Web {
     Pki {
         cert: Arc<CertifiedKey>,
         hosts: Vec<String>,
+        /// As a Unix time.
+        expires: Option<u64>,
     },
     Auto(AutoState),
 }
@@ -273,9 +276,12 @@ impl Certs {
         let mut web = self.web.write();
         *web = match (&*web, new) {
             (Web::Auto(_), None) => return Ok(false),
-            (Web::Pki { cert, hosts }, Some(Web::Pki { cert: c, hosts: h }))
-                if cert.cert == c.cert && *hosts == h =>
-            {
+            (
+                Web::Pki { cert, hosts, .. },
+                Some(Web::Pki {
+                    cert: c, hosts: h, ..
+                }),
+            ) if cert.cert == c.cert && *hosts == h => {
                 return Ok(false);
             }
             (_, Some(new)) => new,
@@ -315,6 +321,15 @@ impl Certs {
         }
     }
 
+    /// When the operator's certificate expires, as a Unix time. The relay's own
+    /// are always good.
+    pub fn expires(&self) -> Option<u64> {
+        match &*self.web.read() {
+            Web::Auto(_) => None,
+            Web::Pki { expires, .. } => *expires,
+        }
+    }
+
     /// Does a browser's binding designate this relay?
     pub fn binding_ok(&self, binding: &WebBinding) -> bool {
         match (&*self.web.read(), binding) {
@@ -340,7 +355,10 @@ fn pki(provider: &CryptoProvider, browsers: &Browsers) -> Result<Option<Web>> {
     ensure!(!chain.is_empty(), "no certificate in {}", cert.display());
     let key = PrivateKeyDer::from_pem_file(key)
         .with_context(|| format!("browsers.key {}", key.display()))?;
+    let expires = X509Certificate::from_der(&chain[0]).ok();
+    let expires = expires.and_then(|(_, c)| c.validity().not_after.timestamp().try_into().ok());
     Ok(Some(Web::Pki {
+        expires,
         cert: certified(provider, chain, key)?,
         hosts: browsers.hosts.clone(),
     }))
@@ -761,10 +779,9 @@ mod tests {
         let dir = temp_dir("pki");
         std::fs::create_dir_all(&dir).unwrap();
         let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
-        let cert = rcgen::CertificateParams::new(vec!["chat.example.org".into()])
-            .unwrap()
-            .self_signed(&key)
-            .unwrap();
+        let mut params = rcgen::CertificateParams::new(vec!["chat.example.org".into()]).unwrap();
+        params.not_after = time::OffsetDateTime::from_unix_timestamp(2_000_000_000).unwrap();
+        let cert = params.self_signed(&key).unwrap();
         std::fs::write(dir.join("cert.pem"), cert.pem()).unwrap();
         std::fs::write(dir.join("key.pem"), key.serialize_pem()).unwrap();
         let browsers = Browsers {
@@ -774,6 +791,9 @@ mod tests {
         };
         let certs = Certs::new(None, &browsers, None).unwrap();
         assert!(certs.web_hashes().is_empty());
+        assert_eq!(certs.expires(), Some(2_000_000_000));
+        let own = Certs::new(None, &Browsers::default(), None).unwrap();
+        assert_eq!(own.expires(), None);
         assert!(certs.binding_ok(&WebBinding::Host("chat.example.org".into())));
         assert!(certs.binding_ok(&WebBinding::Host("CHAT.example.org".into())));
         assert!(!certs.binding_ok(&WebBinding::Host("example.org".into())));

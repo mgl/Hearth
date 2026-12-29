@@ -84,7 +84,10 @@ async fn main() -> anyhow::Result<()> {
         print!("{settings}");
         return Ok(());
     }
+    // like the rest of the log: in its format, and counted
+    std::panic::set_hook(Box::new(|info| tracing::error!("{info}")));
     let (filter, log_level) = tracing_subscriber::reload::Layer::new(config.log.filter()?);
+    let format = config.log.format;
     let fmt = match config.log.format {
         LogFormat::Text => tracing_subscriber::fmt::layer().boxed(),
         LogFormat::Json => tracing_subscriber::fmt::layer().json().boxed(),
@@ -95,12 +98,17 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(feature = "otel")]
     let otel_layer = otel
         .as_ref()
-        .map(|o| tracing_opentelemetry::layer().with_tracer(o.tracer()));
+        .map(|o| tracing_opentelemetry::layer().with_tracer(o.tracer()))
+        // what the libraries say may name addresses, and the export has its own
+        .with_filter(tracing_subscriber::filter::filter_fn(|m| {
+            m.target().starts_with("hearth")
+        }));
     #[cfg(not(feature = "otel"))]
     let otel_layer = None::<tracing_subscriber::layer::Identity>;
     tracing_subscriber::registry()
         .with(filter)
         .with(fmt)
+        .with(hearth_server::CountProblems)
         .with(otel_layer)
         .init();
     #[cfg(feature = "otel")]
@@ -108,15 +116,8 @@ async fn main() -> anyhow::Result<()> {
         tracing::info!("exporting traces and metrics over OTLP");
     }
     let server = hearth_server::start(config.clone()).await?;
-    println!("hearth-server listening on {}", server.addr);
-    println!(
-        "certificate fingerprint (SHA-256): {}",
-        hearth_server::cert_fingerprint(&server.cert_der)
-    );
-    let web = server.web_hashes();
-    if !web.is_empty() {
-        let list: Vec<String> = web.iter().map(|h| hearth_server::hex(h)).collect();
-        println!("browser certificate hashes: {}", list.join(","));
+    if format == LogFormat::Text {
+        introduce(&server);
     }
     tokio::select! {
         () = shutdown_signal() => {}
@@ -129,6 +130,21 @@ async fn main() -> anyhow::Result<()> {
         o.shutdown();
     }
     Ok(())
+}
+
+/// What clients need, whatever the level of the log. Not among lines of JSON,
+/// which hold it too.
+fn introduce(server: &hearth_server::ServerHandle) {
+    println!("hearth-server listening on {}", server.addr);
+    println!(
+        "certificate fingerprint (SHA-256): {}",
+        hearth_server::cert_fingerprint(&server.cert_der)
+    );
+    let web = server.web_hashes();
+    if !web.is_empty() {
+        let list: Vec<String> = web.iter().map(|h| hearth_server::hex(h)).collect();
+        println!("browser certificate hashes: {}", list.join(","));
+    }
 }
 
 /// Apply the configuration again whenever it, or a certificate file, changes.
