@@ -34,6 +34,7 @@ use anyhow::{Context, Result};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
@@ -141,7 +142,12 @@ impl ServerHandle {
     /// Graceful shutdown: close connections, persist state, and give the
     /// port back. Once this returns, the UDP and TCP sockets are closed and
     /// a relay can start again on the same port.
-    pub async fn shutdown(self) {
+    #[inline(never)]
+    pub fn shutdown(self) -> Boxed<()> {
+        Box::pin(self.close())
+    }
+
+    async fn close(self) {
         let ServerHandle {
             endpoint,
             shared,
@@ -183,7 +189,19 @@ impl ServerHandle {
     }
 }
 
-pub async fn start(config: Config) -> Result<ServerHandle> {
+/// What [`start`] and [`ServerHandle::shutdown`] return.
+///
+/// An `async fn` is compiled again in every crate that awaits it, with all it
+/// runs: the whole relay, 50 s for each test program. Boxed in a function that
+/// is not inlined, it is compiled once, here.
+pub type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+#[inline(never)]
+pub fn start(config: Config) -> Boxed<Result<ServerHandle>> {
+    Box::pin(run(config))
+}
+
+async fn run(config: Config) -> Result<ServerHandle> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let cluster = cluster::Cluster::new(&config.cluster)?;
     let secret = cluster.secret().cloned();

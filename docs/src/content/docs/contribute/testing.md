@@ -29,7 +29,7 @@ fuzzing also run every week, for longer.
 ## Running the tests
 
 ```bash
-cargo test --workspace --features hearth-server/otel -- --skip voice_over_weak_networks
+cargo test --workspace --tests --features hearth-server/otel -- --skip voice_over_weak_networks
 ```
 
 `voice_over_weak_networks` takes a minute; see [Weak networks](../benchmarks/#weak-networks).

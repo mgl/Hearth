@@ -42,6 +42,11 @@ Then start a relay and connect the app to it:
 ./target/release/hearth 127.0.0.1:7443
 ```
 
+To change the code and try it again, build with `cargo build --profile ci`
+(into `target/ci`). It skips the link-time optimization of a release, which
+starts over at each change: 1 minute instead of 7 on 4 cores. The first build
+takes as long either way.
+
 To look around first, `scripts/demo.sh` (Linux and macOS) builds both and opens
 the app with a few friends who write and talk by themselves. It keeps nothing.
 
