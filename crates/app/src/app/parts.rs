@@ -3,6 +3,7 @@
 
 use super::*;
 use gpui::{Animation, AnimationExt, ease_out_quint};
+use std::cell::RefCell;
 use std::time::Duration;
 
 /// A voice message's length or position: `m:ss`, to the nearest second.
@@ -74,11 +75,26 @@ pub(super) fn short(id: &IdentityKey) -> String {
     identity_to_string(id).chars().take(8).collect()
 }
 
+/// Our time zone, asked once a minute: each message drawn needs it, and a
+/// browser takes long to tell.
+fn time_zone(now: jiff::Timestamp) -> jiff::tz::TimeZone {
+    use jiff::tz::TimeZone;
+    thread_local! {
+        static LAST: RefCell<Option<(i64, TimeZone)>> = const { RefCell::new(None) };
+    }
+    let minute = now.as_second().div_euclid(60);
+    LAST.with_borrow_mut(|last| match last {
+        Some((at, tz)) if *at == minute => tz.clone(),
+        _ => last.insert((minute, TimeZone::system())).1.clone(),
+    })
+}
+
 /// A time here, and today's date.
 fn local(ts: u64) -> Option<(jiff::ZonedDateTime, jiff::civil::Date)> {
-    let tz = jiff::tz::TimeZone::system();
+    let now = jiff::Timestamp::now();
+    let tz = time_zone(now);
     let t = jiff::Timestamp::from_millisecond(ts as i64).ok()?;
-    let today = jiff::Timestamp::now().to_zoned_datetime(tz.clone()).date();
+    let today = now.to_zoned_datetime(tz.clone()).date();
     Some((t.to_zoned_datetime(tz), today))
 }
 
