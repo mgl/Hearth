@@ -246,6 +246,7 @@ impl Job {
             let terms = Terms {
                 read: video.read_by_all(),
                 card: video.card.load(Ordering::Relaxed),
+                slow: ladder.processor_too_slow(),
             };
             let Encoded::Frame(frame) = encoding.encode(picture, config, terms, key)? else {
                 // the processor goes on, with a key frame
@@ -254,10 +255,7 @@ impl Job {
             };
             let made = frame.as_ref().map(|(data, (_, key))| (data.len(), *key));
             timing.made(now, format.fps, fresh, made);
-            fresh = ladder.encoded(now.elapsed());
-            if fresh {
-                encoding.too_slow();
-            }
+            fresh = ladder.encoded(now.elapsed(), encoding.on_card(), now);
             if let Some((data, what)) = frame {
                 let time = started.elapsed().as_millis() as u32;
                 self.unless_stopped(|| video.send(self.source, what, time, data.into()));

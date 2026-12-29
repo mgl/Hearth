@@ -46,6 +46,8 @@ pub struct Terms {
     pub read: Codecs,
     /// Whether it may be on the card.
     pub card: bool,
+    /// Whether the processor was too slow for a format.
+    pub slow: bool,
 }
 
 /// What became of a picture.
@@ -66,8 +68,6 @@ pub struct Encoding {
     card: Box<dyn Fn(Codec) -> Option<Open>>,
     give_up: GiveUp,
     encoder: Option<(Encoder, Made)>,
-    /// The processor was too slow for a format.
-    slow: bool,
 }
 
 impl Encoding {
@@ -83,7 +83,6 @@ impl Encoding {
             card: Box::new(card),
             give_up: Box::new(give_up),
             encoder: None,
-            slow: false,
         }
     }
 
@@ -96,7 +95,7 @@ impl Encoding {
         terms: Terms,
         key: bool,
     ) -> Result<Encoded, String> {
-        let load = Load::of((c.width, c.height), c.fps, self.slow);
+        let load = Load::of((c.width, c.height), c.fps, terms.slow);
         // it is tried once there is something for it only
         let wanted = terms.card && (load != Load::Light || !terms.read.has(Codec::Av1));
         let works = |c: &Codec| wanted && terms.read.has(*c) && (self.card)(*c).is_some();
@@ -146,12 +145,9 @@ impl Encoding {
         encoder.encode(p, c.bps, key)
     }
 
-    /// The last format took too long to encode: from now on, the card is
-    /// worth it for any, unless it was the card.
-    pub fn too_slow(&mut self) {
-        if let Some((Encoder::Processor(_), _)) = self.encoder {
-            self.slow = true;
-        }
+    /// Whether the last frame was made by the card.
+    pub fn on_card(&self) -> bool {
+        matches!(self.encoder, Some((Encoder::Card(_), _)))
     }
 }
 
@@ -248,7 +244,8 @@ mod tests {
 
     fn terms(card: bool) -> Terms {
         let read = Codec::ALL.into_iter().collect();
-        Terms { read, card }
+        let slow = false;
+        Terms { read, card, slow }
     }
 
     /// Whether it was a key frame, and made by the card.
@@ -258,7 +255,7 @@ mod tests {
             panic!("no frame");
         };
         assert_eq!(codec, Codec::Av1);
-        (key, matches!(e.encoder, Some((Encoder::Card(_), _))))
+        (key, e.on_card())
     }
 
     #[test]
@@ -283,12 +280,17 @@ mod tests {
     #[test]
     fn the_card_takes_all_once_the_processor_was_too_slow() {
         let (mut e, _) = encoding();
-        go(&mut e, LARGE, true, false);
-        e.too_slow();
-        assert!(!go(&mut e, SMALL, true, false).1, "it was the card");
-        e.too_slow();
-        assert_eq!(go(&mut e, SMALL, true, false), (true, true));
-        assert!(!go(&mut e, SMALL, false, false).1);
+        let mut on_card = |card, slow| {
+            let terms = Terms {
+                slow,
+                ..terms(card)
+            };
+            e.encode(&grey(SMALL), SMALL, terms, false).unwrap();
+            e.on_card()
+        };
+        assert!(!on_card(true, false));
+        assert!(on_card(true, true));
+        assert!(!on_card(false, true));
     }
 
     #[test]
@@ -311,7 +313,8 @@ mod tests {
         let (mut e, _) = with_card(&[Codec::Hevc]);
         let mut go = |read: &[Codec], c, card| {
             let read = read.iter().copied().collect();
-            let made = e.encode(&grey(c), c, Terms { read, card }, false);
+            let slow = false;
+            let made = e.encode(&grey(c), c, Terms { read, card, slow }, false);
             match made.unwrap() {
                 Encoded::Frame(Some((_, what))) => what,
                 _ => panic!("no frame"),

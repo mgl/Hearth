@@ -237,7 +237,7 @@ struct State {
     began: Instant,
     /// The pictures in the encoder: their time, when they got there, and the
     /// codec.
-    started: VecDeque<(f64, Instant, Codec)>,
+    started: VecDeque<(f64, Instant, (Codec, bool))>,
     stats: Stats,
 }
 
@@ -370,15 +370,16 @@ impl Sending {
         match r {
             Ok(true) => {}
             Ok(false) => {
-                let late = msg("late", &[("source", name(self.source).into())]);
-                to_client(&late, &Array::new());
+                let card = self.state.borrow().config.is_some_and(|c| c.card);
+                let fields = [("source", name(self.source).into()), ("card", card.into())];
+                to_client(&msg("late", &fields), &Array::new());
             }
             Err(e) => self.fail(e),
         }
     }
 
     fn output(&self, chunk: &EncodedVideoChunk) {
-        let codec = self.state.borrow_mut().done(chunk.timestamp());
+        let (codec, card) = self.state.borrow_mut().done(chunk.timestamp());
         let data = Uint8Array::new_with_length(chunk.byte_length());
         if let Err(e) = chunk.copy_to(&data) {
             return self.fail(e);
@@ -388,6 +389,7 @@ impl Sending {
             ("source", name(self.source).into()),
             ("key", (chunk.kind() == "key").into()),
             ("codec", (codec as u8).into()),
+            ("card", card.into()),
             ("data", data.into()),
         ];
         to_client(&msg("chunk", &fields), &Array::of1(&buffer));
@@ -482,7 +484,7 @@ impl State {
         }
         let how = obj(&[("keyFrame", self.key.into())]);
         encoder.encode(&picture, &how)?;
-        self.started.push_back((time, now, codec));
+        self.started.push_back((time, now, (codec, card)));
         self.stats.encoded += 1;
         self.timing.made(now, go.fps, self.fresh, None);
         self.fresh = false;
@@ -490,15 +492,16 @@ impl State {
         Ok(true)
     }
 
-    /// The encoder made a frame of the picture of this time: in which codec.
-    fn done(&mut self, time: f64) -> Codec {
+    /// The encoder made a frame of the picture of this time: in which codec,
+    /// and whether on the card.
+    fn done(&mut self, time: f64) -> (Codec, bool) {
         self.stats.done += 1;
-        let mut codec = self.config.map_or(Codec::Av1, |c| c.codec);
+        let mut made = (self.config).map_or((Codec::Av1, false), |c| (c.codec, c.card));
         while let Some((_, since, of)) = self.started.pop_front_if(|(t, ..)| *t <= time) {
             self.stats.slowest = self.stats.slowest.max(since.elapsed().as_millis());
-            codec = of;
+            made = of;
         }
-        codec
+        made
     }
 
     /// The encoder failed: do without it, unless it was the last resort.

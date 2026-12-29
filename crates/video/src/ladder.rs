@@ -49,12 +49,33 @@ fn steps(source: Source) -> &'static Steps {
 const UP_AFTER: Duration = Duration::from_secs(4);
 /// Frames over which the encoder is timed.
 const TIMED: u32 = 30;
+/// A step that took too long to encode is tried again after this long, then
+/// twice as long each time that it does again, up to `LONGEST_AWAY`.
+const AWAY: Duration = Duration::from_secs(30);
+const LONGEST_AWAY: Duration = Duration::from_secs(480);
+
+/// A step that took too long to encode.
+#[derive(Clone, Copy)]
+struct Away {
+    until: Instant,
+    lasting: Duration,
+}
+
+/// What the processor showed it can do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Processor {
+    Fine,
+    TooSlow,
+    /// It was too slow, and the card took over.
+    Relieved,
+}
 
 pub struct Ladder {
     source: Source,
     at: usize,
-    /// The highest step this machine encodes in time.
-    top: usize,
+    /// The steps this machine did not encode in time.
+    away: [Option<Away>; 4],
+    processor: Processor,
     up_since: Option<Instant>,
     /// Frames encoded at this step, and the time they took.
     timed: (u32, Duration),
@@ -65,7 +86,8 @@ impl Ladder {
         let mut l = Self {
             source,
             at: 0,
-            top: 3,
+            away: [None; 4],
+            processor: Processor::Fine,
             up_since: None,
             timed: Default::default(),
         };
@@ -79,11 +101,13 @@ impl Ladder {
 
     fn fitting(&self, bps: u32) -> usize {
         let fits = |(min, _): &(u32, Format)| *min <= bps;
-        steps(self.source)
-            .iter()
-            .rposition(fits)
-            .unwrap_or(0)
-            .min(self.top)
+        steps(self.source).iter().rposition(fits).unwrap_or(0)
+    }
+
+    /// The highest step below those to stay away from.
+    fn top(&self, now: Instant) -> usize {
+        let away = |a: &Option<Away>| a.is_some_and(|a| now < a.until);
+        self.away.iter().position(away).map_or(3, |at| at - 1)
     }
 
     fn move_to(&mut self, at: usize) -> bool {
@@ -102,7 +126,7 @@ impl Ladder {
         if fits < self.at {
             return self.move_to(fits);
         }
-        if self.fitting(bps / 6 * 5) <= self.at {
+        if self.fitting(bps / 6 * 5).min(self.top(now)) <= self.at {
             self.up_since = None;
             return false;
         }
@@ -110,9 +134,21 @@ impl Ladder {
         now.duration_since(since) >= UP_AFTER && self.move_to(self.at + 1)
     }
 
-    /// A frame took `spent` to encode: whether the format changes, because
-    /// they take most of the time there is.
-    pub fn encoded(&mut self, spent: Duration) -> bool {
+    /// Whether the processor was too slow for a format: from then on, the card
+    /// is worth it for any.
+    pub fn processor_too_slow(&self) -> bool {
+        self.processor != Processor::Fine
+    }
+
+    /// A frame took `spent` to encode, on the card or on the processor:
+    /// whether the format changes, because they take most of the time there is.
+    pub fn encoded(&mut self, spent: Duration, card: bool, now: Instant) -> bool {
+        if card && self.processor == Processor::TooSlow {
+            // what the processor could not do says nothing of the card
+            self.processor = Processor::Relieved;
+            self.away = [None; 4];
+            self.timed = Default::default();
+        }
         self.timed.0 += 1;
         self.timed.1 += spent;
         if self.timed.0 < TIMED {
@@ -122,8 +158,22 @@ impl Ladder {
         if total * self.format().fps / n < Duration::from_millis(700) || self.at == 0 {
             return false;
         }
-        self.top = self.at - 1;
-        self.move_to(self.top)
+        if !card && self.processor == Processor::Fine {
+            self.processor = Processor::TooSlow;
+        }
+        self.stay_away(now);
+        self.move_to(self.at - 1)
+    }
+
+    fn stay_away(&mut self, now: Instant) {
+        let lasting = match self.away[self.at] {
+            // it went well for as long as it was avoided
+            Some(a) if now >= a.until + a.lasting => AWAY,
+            Some(a) => (a.lasting * 2).min(LONGEST_AWAY),
+            None => AWAY,
+        };
+        let until = now + lasting;
+        self.away[self.at] = Some(Away { until, lasting });
     }
 }
 
@@ -157,26 +207,92 @@ mod tests {
         );
     }
 
+    /// Encodes `TIMED` frames, each in so many µs: how many changed the format.
+    fn run(l: &mut Ladder, us: u64, card: bool, now: Instant) -> usize {
+        (0..TIMED)
+            .filter(|_| l.encoded(Duration::from_micros(us), card, now))
+            .count()
+    }
+
+    /// Seconds from `from` until the format changes, with a good rate.
+    fn up_after(l: &mut Ladder, from: Instant) -> Option<u64> {
+        (0..1000).find(|s| l.rate(4_000_000, from + Duration::from_secs(*s)))
+    }
+
     #[test]
-    fn a_slow_machine_gets_a_smaller_picture_for_good() {
+    fn a_slow_machine_gets_a_smaller_picture() {
         let t = Instant::now();
         let mut l = Ladder::new(Source::Camera, 4_000_000);
         // 30 frames per second: 23.3 ms each is 70 %
-        let run = |l: &mut Ladder, us: u64| {
-            (0..TIMED)
-                .filter(|_| l.encoded(Duration::from_micros(us)))
-                .count()
-        };
-        assert_eq!(run(&mut l, 23_000), 0);
+        assert_eq!(run(&mut l, 23_000, false, t), 0);
+        assert!(!l.processor_too_slow());
         // exactly 70 % is too much
-        assert!((1..TIMED).all(|_| !l.encoded(Duration::from_millis(23))));
-        assert!(l.encoded(Duration::from_millis(33)));
-        let mut other = Ladder::new(Source::Camera, 4_000_000);
-        assert_eq!(run(&mut other, 24_000), 1, "once in {TIMED} frames");
+        assert!((1..TIMED).all(|_| !l.encoded(Duration::from_millis(23), false, t)));
+        assert!(l.encoded(Duration::from_millis(33), false, t));
+        assert!(l.processor_too_slow());
         assert_eq!(l.format().height, 540);
-        assert!(!l.rate(4_000_000, t));
-        assert!(!l.rate(4_000_000, t + Duration::from_secs(60)));
+        let mut other = Ladder::new(Source::Camera, 4_000_000);
+        let changes = run(&mut other, 24_000, false, t);
+        assert_eq!(changes, 1, "once in {TIMED} frames");
         let mut l = Ladder::new(Source::Camera, 0);
-        assert_eq!(run(&mut l, 500_000), 0, "nothing smaller");
+        assert_eq!(run(&mut l, 500_000, false, t), 0, "nothing smaller");
+    }
+
+    #[test]
+    fn a_step_too_slow_is_tried_again_less_and_less_often() {
+        let mut now = Instant::now();
+        let mut l = Ladder::new(Source::Camera, 4_000_000);
+        for away in [30, 60, 120, 240, 480, 480] {
+            assert_eq!(run(&mut l, 30_000, false, now), 1);
+            assert_eq!(l.format().height, 540);
+            // then as long as for any step up
+            assert_eq!(up_after(&mut l, now), Some(away + 4));
+            now += Duration::from_secs(away + 4);
+            assert_eq!(l.format().height, 720);
+        }
+        // it goes well for long enough: the next time is a first one
+        now += Duration::from_secs(480);
+        assert_eq!(run(&mut l, 30_000, false, now), 1);
+        assert_eq!(up_after(&mut l, now), Some(34));
+    }
+
+    #[test]
+    fn nothing_above_a_step_too_slow_is_tried() {
+        let t = Instant::now();
+        let secs = |s: u64| t + Duration::from_secs(s);
+        let mut l = Ladder::new(Source::Camera, 4_000_000);
+        run(&mut l, 30_000, false, t);
+        run(&mut l, 30_000, false, secs(20));
+        assert_eq!(l.format().height, 360);
+        // 720p may be tried from 30 s on, but 540p only from 50 s on
+        assert_eq!(up_after(&mut l, secs(20)), Some(34));
+        assert_eq!(l.format().height, 540);
+        assert_eq!(up_after(&mut l, secs(54)), Some(4));
+        assert_eq!(l.format().height, 720);
+    }
+
+    #[test]
+    fn the_card_starts_afresh_after_the_processor() {
+        let t = Instant::now();
+        let mut l = Ladder::new(Source::Camera, 4_000_000);
+        run(&mut l, 30_000, false, t);
+        run(&mut l, 30_000, false, t);
+        assert_eq!(l.format().height, 360);
+        assert_eq!(run(&mut l, 1_000, true, t), 0);
+        assert!(l.processor_too_slow(), "the card goes on");
+        assert_eq!(up_after(&mut l, t), Some(4));
+        assert_eq!(up_after(&mut l, t), Some(4));
+        assert_eq!(l.format().height, 720);
+        // what the card cannot do counts as well
+        assert_eq!(run(&mut l, 30_000, true, t), 1);
+        assert_eq!(run(&mut l, 1_000, true, t), 0);
+        assert_eq!(up_after(&mut l, t), Some(34));
+    }
+
+    #[test]
+    fn a_slow_card_says_nothing_of_the_processor() {
+        let mut l = Ladder::new(Source::Camera, 4_000_000);
+        assert_eq!(run(&mut l, 30_000, true, Instant::now()), 1);
+        assert!(!l.processor_too_slow());
     }
 }

@@ -62,8 +62,6 @@ struct Core {
     /// pictures come.
     runs: [Cell<Option<(u32, bool)>>; 2],
     ladders: [RefCell<Option<Ladder>>; 2],
-    /// The browser was too slow for a format of each.
-    slow: [Cell<bool>; 2],
     next: Cell<u32>,
     pacing: Cell<bool>,
     started: Instant,
@@ -126,7 +124,6 @@ impl Core {
         }
         self.runs[s as usize].set(Some((run, true)));
         self.ladders[s as usize].take();
-        self.slow[s as usize].set(false);
         self.media.video.show(s, true);
         if !self.pacing.replace(true) {
             let this = self.clone();
@@ -160,20 +157,20 @@ impl Core {
                     ("fps", f.fps.into()),
                     ("key", video.take_key_wanted(s).into()),
                     ("read", video.read_by_all().bits().into()),
-                    ("slow", self.slow[s as usize].get().into()),
+                    ("slow", ladder.processor_too_slow().into()),
                 ]);
             }
             WORKER.with(|w| w.post(msg("go", &fields), Array::new()));
         }
     }
 
-    fn timed(&self, s: Source, late: bool) {
+    /// A frame came, or was late, from the card or not.
+    fn timed(&self, s: Source, late: bool, m: &JsValue) {
         if let Some(l) = &mut *self.ladders[s as usize].borrow_mut() {
             let interval = Duration::from_secs(1) / l.format().fps;
-            let smaller = l.encoded(if late { interval } else { Duration::ZERO });
-            if smaller {
-                self.slow[s as usize].set(true);
-            }
+            let spent = if late { interval } else { Duration::ZERO };
+            let card = get(m, "card").is_truthy();
+            l.encoded(spent, card, Instant::now());
         }
     }
 
@@ -185,9 +182,9 @@ impl Core {
                 let time = self.started.elapsed().as_millis() as u32;
                 let codec = codec(m).unwrap_or(Codec::Av1);
                 self.media.video.send(s, (codec, key), time, data.into());
-                self.timed(s, false);
+                self.timed(s, false, m);
             }
-            ("late", Some(s)) => self.timed(s, true),
+            ("late", Some(s)) => self.timed(s, true, m),
             ("broken", Some(s)) => {
                 // the others have to send something else
                 if let Some(c) = codec(m).filter(|c| *c != Codec::Av1) {
@@ -246,7 +243,6 @@ impl Devices {
             internal,
             runs: Default::default(),
             ladders: Default::default(),
-            slow: Default::default(),
             next: Cell::new(0),
             pacing: Cell::new(false),
             started: Instant::now(),

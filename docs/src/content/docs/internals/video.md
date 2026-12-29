@@ -114,8 +114,11 @@ The bit rate decides the size and the frame rate:
 | 900 kb/s | 1280 × 720, 30 | 1.8 Mb/s | 2560 × 1440, 24 |
 
 A step down is taken at once. A step up waits for 4 s of comfortable rate,
-since each change costs a key frame. A machine too slow for a step stays
-below it. A screen that stops changing is sent again a few times, so that
+since each change costs a key frame. A machine that spends 70 % of
+the time between two frames or more encoding them, over 30 frames, goes a step
+down. It tries that step again after 30 s, then twice as long each time it is
+still too slow, up to 8 min. When the graphics card takes over from a slow
+processor, the size goes up again without that wait. A screen that stops changing is sent again a few times, so that
 what was encoded in haste gets sharp.
 
 A camera takes at most 1.5 Mb/s, or 400 kb/s next to a screen, and a member
