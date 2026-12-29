@@ -17,6 +17,7 @@ description: Every part of the settings, and every keyboard shortcut.
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk, the quality of your videos |
 | **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume |
 | **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |
+| **About** | the version, whether there is a newer one, and where to report a problem |
 
 What you change applies at once, to the call in progress too. With
 [several relays](../relays/), the first two parts and who sees when you are

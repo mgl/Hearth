@@ -10,12 +10,6 @@ use gpui_component::{
     switch::Switch,
 };
 
-/// Whether this build looks for updates.
-#[cfg(not(target_arch = "wasm32"))]
-const UPDATES: bool = hearth_client::update::ENABLED;
-#[cfg(target_arch = "wasm32")]
-const UPDATES: bool = false;
-
 /// The browser decides for itself what the graphics card does, and does not
 /// share the sound of a screen.
 const DESKTOP: bool = cfg!(not(target_arch = "wasm32"));
@@ -1003,48 +997,6 @@ impl HearthApp {
         connection
             .child(section_title(t!("Proxy"), p))
             .child(card([s.proxy.clone().into_any_element()], p))
-    }
-
-    fn about_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
-        let version = format!("Hearth {}", env!("CARGO_PKG_VERSION"));
-        let mut rows = vec![
-            h_flex()
-                .gap_3()
-                .child(gpui::img(crate::assets::LOGO).size(px(32.)).flex_none())
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.fg)
-                                .child(version),
-                        )
-                        .child(small(t!("Messages and calls encrypted end to end."), p)),
-                )
-                .into_any_element(),
-        ];
-        if UPDATES {
-            let set = |this: &mut Self, on| {
-                this.updates = on;
-                this.client.send(Command::SetUpdates(on));
-                #[cfg(not(target_arch = "wasm32"))]
-                if !on {
-                    crate::updates::forget();
-                }
-            };
-            let text = (
-                t!("Keep Hearth up to date"),
-                t!(
-                    "Downloads new versions, and installs them when Hearth starts. Asks GitHub \
-                     once a day, which shows it your IP address, or that of your proxy."
-                ),
-            );
-            let updates = self.option("updates", text, self.updates, set, p, cx);
-            rows.push(updates.into_any_element());
-        }
-        card(rows, p)
     }
 }
 
