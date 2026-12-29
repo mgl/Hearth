@@ -9,9 +9,9 @@ description: Every part of the settings, and every keyboard shortcut.
 
 | Part | |
 |---|---|
-| **Profile** | your name, your picture (cropped to a square and made small on your device) and your ID |
+| **Profile** | your name, your status, your picture (cropped to a square and made small on your device) and your ID |
 | **Devices** | the devices that share your identity |
-| **Privacy and security** | passphrase, backup, blocked people |
+| **Privacy and security** | who sees when you are online, passphrase, backup, blocked people |
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk |
 | **Notifications** | do not disturb, what notifications show, sounds |

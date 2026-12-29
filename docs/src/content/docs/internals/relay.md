@@ -65,6 +65,8 @@ as the only owner of everything.
   `Sent`. The recipient's relay told both owners where it is: each pushes the
   message, and the relay passes on the first copy. The acknowledgement goes to
   both.
+- **Signals** go to the first owner of each recipient, which passes them on to
+  the relay the recipient is connected to, or drops them.
 - **Prekeys.** Both owners have the bundle. One-time prekeys are with the first
   one only, so that none is handed out twice, even by relays that lost sight
   of each other; meanwhile sessions start without one.

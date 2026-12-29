@@ -35,6 +35,7 @@ The cryptography has not been independently audited. Read the
 | Recipients, sizes (padded) and times of messages | **Yes** |
 | Who is in a call | No: anonymous connections, under names made for that call |
 | That a call takes place, how many are in it, when each one talks or shows a video, and how much it sends | **Yes** |
+| Who is online, and the status they write | No, but it can [guess](../metadata/#who-is-online) |
 | Who uploads a blob | No: anonymous connection, paid with [tokens](../metadata/#upload-tokens) |
 | Size of a blob | **Yes** |
 | IP addresses | **Yes**, like any server: the signed-in and the anonymous connection of a client share one |

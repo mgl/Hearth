@@ -66,6 +66,9 @@ relay refuses anything on the wrong one (`BadRequest`).
    ones. A recipient acknowledges with `Ack`, and only then does the relay
    drop it. The relay says that a message is sent once it is
    [on disk](../relay/#what-survives-a-crash).
+6. A `Signal` carries up to 1 KiB to those connected now. The relay neither
+   stores nor confirms it, and drops it when a connection is busy. It tells
+   [who is online](../../security/metadata/#who-is-online).
 
 ## Files
 

@@ -5,6 +5,8 @@ use super::*;
 use gpui_component::menu::ContextMenuExt;
 
 pub(super) const SIDEBAR_W: f32 = 288.;
+/// Height of a row with a face, for one line of text or two.
+const FACE_ROW: f32 = 44.;
 
 impl HearthApp {
     pub(super) fn render_sidebar(&self, p: Pal, cx: &mut Context<Self>) -> Div {
@@ -74,9 +76,11 @@ impl HearthApp {
                         self.current == Some(conv),
                         p,
                     )
+                    .h(px(FACE_ROW))
+                    .gap_3()
                     .child(match conv {
-                        ConvId::Direct(id) => self.face(&id, 26.).into_any_element(),
-                        ConvId::Group(g) => self.group_face(&g, 26., p),
+                        ConvId::Direct(id) => self.face(&id, 32.).into_any_element(),
+                        ConvId::Group(g) => self.group_face(&g, 32., p),
                     })
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .when(unread > 0, |d| d.child(count_pill(unread, p)))
@@ -131,20 +135,22 @@ impl HearthApp {
             .children(contacts.into_iter().map(|c| {
                 let id = c.id;
                 let selected = current == Some(ConvId::Direct(id));
+                let around = if selected { p.side_active } else { p.side };
                 nav_row(
                     ElementId::Name(format!("c-{}", hex(&id)).into()),
                     selected,
                     p,
                 )
-                .child(self.face(&id, 26.))
-                .child(
+                .h(px(FACE_ROW))
+                .gap_3()
+                .child(self.present_face(&id, 32., around, p))
+                .child(status::two_lines(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
                         .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .child(c.name.clone()),
-                )
+                    c.status.as_ref().map(|s| s.text.clone()),
+                    p,
+                ))
                 .when(c.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
                 .when(c.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
                 .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
@@ -191,6 +197,7 @@ impl HearthApp {
         let g = group.id;
         let open = !self.collapsed.contains(&g);
         let hover = p.side_active.opacity(0.6);
+        let online = self.online_in(group).len();
         v_flex()
             .child(
                 h_flex()
@@ -223,6 +230,10 @@ impl HearthApp {
                             .truncate()
                             .child(group.name.clone()),
                     )
+                    .when(online > 0, |d| {
+                        let count = small(online.to_string(), p);
+                        d.child(h_flex().gap_1().child(dot(p.success, 7.)).child(count))
+                    })
                     .when(group.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
                     .when(group.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
                     .when(!open && group.unread > 0, |d| {
@@ -298,7 +309,8 @@ impl HearthApp {
                 let name = self.name_of(m);
                 h_flex()
                     .gap_2()
-                    .pl_6()
+                    // the face lines up with the names of the channels
+                    .pl(px(30.))
                     .h(px(30.))
                     .text_sm()
                     .text_color(if speaking { p.side_fg } else { p.muted_fg })
@@ -346,49 +358,23 @@ impl HearthApp {
 
     fn render_user_panel(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let (color, status) = self.status(p);
-        let name = self.name_of(&self.me);
         let speaking = self.level_of(&self.me) > SPEAKING;
+        let face = self.face(&self.me, 32.);
+        let face = status::marked(face, 32., p.card, |width| Some(dot(color, width)));
+        let face = voice_ring(face, speaking, p);
+        let about = self.own_state().unwrap_or(status);
+        let me = self.status_button(face, about, p, cx);
         h_flex()
             .h(px(64.))
             .flex_none()
             .bg(p.card)
-            .px_3()
-            .gap_2()
+            // the face lines up with those above
+            .pl_2()
+            .pr(px(10.))
+            .gap_1()
             .border_t_1()
             .border_color(p.side_border)
-            .child(
-                div()
-                    .relative()
-                    .child(self.voice_face(&self.me, 34., speaking, p))
-                    .child(
-                        dot(color, 10.)
-                            .absolute()
-                            .bottom_0()
-                            .right_0()
-                            .border_2()
-                            .border_color(p.side),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.side_fg)
-                            .truncate()
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.muted_fg)
-                            .truncate()
-                            .child(status),
-                    ),
-            )
+            .child(div().flex_1().min_w_0().child(me))
             .children(self.reconnect_button(cx))
             .child(
                 Button::new("do-not-disturb")

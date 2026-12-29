@@ -24,6 +24,7 @@ use zeroize::Zeroize;
 
 const FIRST_INFO: &[u8] = b"hearth-seal-first-v2";
 const GROUP: &[u8] = b"hearth-seal-group-v2";
+const STATUS: &[u8] = b"hearth-seal-status-v1";
 const SESSION: &[u8] = b"hearth-seal-session-v2";
 const TAG: usize = 16;
 const NONCE: usize = 12;
@@ -93,6 +94,11 @@ pub struct SharedSeal {
 impl SharedSeal {
     pub fn group(secret: &[u8; 32]) -> Self {
         Self::new(secret, GROUP)
+    }
+
+    /// With a key that one device gave another, for its status alone.
+    pub fn status(secret: &[u8; 32]) -> Self {
+        Self::new(secret, STATUS)
     }
 
     pub(crate) fn session(secret: &[u8; 32]) -> Self {
