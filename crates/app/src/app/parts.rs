@@ -87,6 +87,13 @@ pub(super) fn fmt_clock(ts: u64) -> String {
     local(ts).map_or_else(String::new, |(t, _)| t.strftime("%H:%M").to_string())
 }
 
+/// When the day of `ts` ends here.
+pub(super) fn end_of_day(ts: u64) -> Option<u64> {
+    let (t, _) = local(ts)?;
+    let next = t.tomorrow().and_then(|t| t.start_of_day()).ok()?;
+    u64::try_from(next.timestamp().as_millisecond()).ok()
+}
+
 /// The time, with its date unless it is today.
 pub(super) fn fmt_time(ts: u64) -> String {
     let Some((t, today)) = local(ts) else {
@@ -218,7 +225,7 @@ pub(super) fn avatar(name: &str, size: f32) -> Avatar {
 }
 
 /// Avatar with a ring that lights up while the person is speaking.
-pub(super) fn voice_ring(avatar: Avatar, speaking: bool, p: Pal) -> Div {
+pub(super) fn voice_ring(avatar: impl IntoElement, speaking: bool, p: Pal) -> Div {
     div()
         .flex_none()
         .rounded_full()
@@ -257,13 +264,19 @@ pub(super) fn dot(color: Hsla, size: f32) -> Div {
 }
 
 pub(super) fn section(label: impl Into<SharedString>, p: Pal) -> Div {
-    h_flex().px_2().pt_4().pb_1().justify_between().child(
-        div()
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.muted_fg)
-            .child(label.into()),
-    )
+    h_flex()
+        .pl_2()
+        .pr(px(6.))
+        .pt_4()
+        .pb_1()
+        .justify_between()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.muted_fg)
+                .child(label.into()),
+        )
 }
 
 pub(super) fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> Stateful<Div> {
@@ -327,8 +340,15 @@ pub(super) fn small(text: impl Into<SharedString>, p: Pal) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::day_name;
+    use super::{day_name, end_of_day, same_day};
     use jiff::civil::date;
+
+    #[test]
+    fn a_day_ends_at_midnight() {
+        let ts = 1_767_225_600_000;
+        let end = end_of_day(ts).unwrap();
+        assert!(end > ts && same_day(ts, end - 1) && !same_day(ts, end));
+    }
 
     #[test]
     fn days_have_a_name() {

@@ -238,6 +238,8 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
         // of nobody: there is one name
         SetDisplayName(_) => (6, ConvId::Direct([0; 32])),
         SetPicture(_) => (7, ConvId::Direct([0; 32])),
+        SetStatus(_) => (8, ConvId::Direct([0; 32])),
+        SetSharing(_) => (9, ConvId::Direct([0; 32])),
         _ => return None,
     })
 }
@@ -251,6 +253,7 @@ fn passed_on(c: &DirectContent) -> bool {
             | Change { .. }
             | Lifetime(_)
             | Profile { .. }
+            | Status(_)
             | Member { .. }
             | GroupState(_)
             | GroupLeave { .. }
@@ -450,15 +453,21 @@ mod tests {
         main.e.command(Command::SetDisplayName("Alice".into()));
         let pinned = true;
         main.e.command(Command::PinConv { conv, pinned });
+        let away = Some(Status {
+            text: "Away".into(),
+            until: None,
+        });
+        main.e.command(Command::SetStatus(away.clone()));
         let sent = main.envelopes().await;
         let to_bob = sent.iter().filter(|(to, _)| to == &[bob.device()]).count();
-        assert_eq!(to_bob, 1, "our name");
+        assert_eq!(to_bob, 2, "our name and status");
         for (to, payload) in sent {
             if to == [second.device()] {
                 second.e.deliver(0, payload);
             }
         }
         assert_eq!(second.e.st.display_name, "Alice");
+        assert_eq!(second.e.st.status, away);
         assert!(second.e.st.contacts[&id].pinned);
         assert!(second.envelopes().await.is_empty(), "an echo tells nobody");
         assert!(!second.e.mirroring);

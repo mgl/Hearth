@@ -6,6 +6,7 @@ use super::{Delivery, Event, Holds, Lacks, Mailbox, Reply, Request};
 use crate::Shared;
 use crate::sessions::Delivered;
 use crate::store::{Added, OTK_LOW_WATERMARK, Queued, Share};
+use bytes::Bytes;
 use hearth_crypto::token::Grant;
 use hearth_proto::{ErrorCode, IdentityKey, now_millis};
 use std::collections::HashSet;
@@ -37,6 +38,18 @@ impl Attached {
             message,
         };
         l.push(event).then_some(Delivered::Sent)
+    }
+
+    fn signal(&self, shared: &Shared, identity: IdentityKey, payload: Bytes) {
+        let conn = self.conn;
+        match &self.link {
+            Some(l) => l.offer(Event::Signaled {
+                identity,
+                conn,
+                payload,
+            }),
+            None => shared.sessions.signal(&identity, conn, payload),
+        }
     }
 
     fn replaced(&self, shared: &Shared, identity: IdentityKey) {
@@ -262,6 +275,16 @@ async fn enqueue(
     let ended = shared.store.enqueue(messages, push).await?;
     shared.store.synced().await?;
     Ok(ended)
+}
+
+/// Hand `payload` to those of `to` who are connected, and forget it.
+pub fn signal(shared: &Shared, to: &[IdentityKey], payload: &Bytes) {
+    let attached = shared.attached.lock();
+    for who in to {
+        if let Some(a) = attached.get(who) {
+            a.signal(shared, *who, payload.clone());
+        }
+    }
 }
 
 /// `new` is where `identity` is now. `None` if it signed in elsewhere since.

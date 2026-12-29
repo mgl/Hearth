@@ -24,6 +24,12 @@ updates:
     ignore:
       - dependency-name: web-transport-quinn
         versions: [">=0.14"]
+      # The version GPUI uses, along with audio and screen capture: a newer one
+      # here would only build the Windows bindings twice. Moves with GPUI.
+      - dependency-name: windows
+        versions: [">=0.63"]
+      - dependency-name: windows-core
+        versions: [">=0.63"]
 
   # the Android app
   - package-ecosystem: gradle

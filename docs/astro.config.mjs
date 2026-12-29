@@ -48,7 +48,7 @@ export default defineConfig({
 						'use/messages',
 						'use/groups',
 						'use/calls',
-						'use/notifications',
+						'use/status',
 						'use/devices',
 						'use/settings',
 						'use/proxies',

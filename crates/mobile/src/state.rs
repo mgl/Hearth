@@ -308,6 +308,7 @@ mod tests {
             name: name.into(),
             announced_name: None,
             picture: Some(Arc::new(vec![7])),
+            status: None,
             accepted: true,
             unread: 0,
             muted: false,
@@ -545,7 +546,14 @@ mod tests {
         let says = |n, name: &str| {
             let name = name.into();
             let picture = None;
-            (key(n), Person { name, picture })
+            (
+                key(n),
+                Person {
+                    name,
+                    picture,
+                    status: None,
+                },
+            )
         };
         s.apply(Event::Group(group(
             key(2),

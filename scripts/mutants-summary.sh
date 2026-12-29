@@ -4,7 +4,8 @@
 set -euo pipefail
 dir=${1:-mutants.out}
 [[ -d $dir ]] || { echo "No mutation results."; exit 0; }
-count() { [[ -f $dir/$1.txt ]] && grep -c . "$dir/$1.txt" || echo 0; }
+# grep prints 0 by itself, and fails, when there is nothing to count
+count() { cat "$dir/$1.txt" 2>/dev/null | grep -c . || true; }
 echo "### Mutation testing"
 echo
 echo "| Caught | Missed | Timeout | Unviable |"

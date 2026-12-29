@@ -67,6 +67,25 @@ background when they connect: most uploads do not follow a request for tokens.
 The first one does, and so do those of more than 128 MB, which ask for more as
 they go.
 
+## Who is online
+
+Nobody is told that you are online unless you choose to. The status you write is
+a message like the others.
+
+- Each of your devices gives each device it tells a random key, in a message.
+  No contact can then pass for another, or for you.
+- Every four minutes, it sends each of them a **signal** sealed with that key:
+  online, not to be disturbed, or gone. All have the same length. The relay
+  hands it over at once or drops it, and stores nothing.
+- A signal carries its time, and counts only if it is later than the last one
+  and within ten minutes of the clock of who receives it: the relay cannot
+  replay old ones. It can hold them back, and so show someone as offline.
+
+What it costs: the relay sees an anonymous connection write to the same
+devices every few minutes, that is, to the people you share with. It
+learns who they are together, and may guess whose connection it is by its
+address. Leave the option off if this matters to you.
+
 ## Several relays
 
 [Relays that make one service](../../relay/cluster/) are as
