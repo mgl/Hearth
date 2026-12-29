@@ -33,6 +33,9 @@ The first release. Hearth has:
   computers. The relay is not told who sends a message, who
   uploads a file, or who is in a call. The protocols are proved in ProVerif, and
   parts of the code in Lean.
+- **Protection against abuse**: limits for each network on the relay, a mailbox
+  that strangers cannot fill, and an app that neither a flood nor a message made
+  to crash it stops.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and

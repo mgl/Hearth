@@ -1007,7 +1007,9 @@ mod tests {
     #[test]
     fn a_link_with_a_long_tail_is_found_at_once() {
         let text = format!("http://a.b/(x){}", ")".repeat(1_000_000));
-        assert_eq!(links(&text), [0.."http://a.b/(x)".len()]);
+        let found = links(&text);
+        assert_eq!(found.len(), 1);
+        assert_eq!(&text[found[0].clone()], "http://a.b/(x)");
     }
 
     #[test]

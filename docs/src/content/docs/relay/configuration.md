@@ -35,12 +35,14 @@ hearth-server --config relay.toml
 | `data` | `hearth-server-data` | folder of the TLS identity, queues and files; empty: in memory only |
 | `connections.max` | 50 000 | open connections, all clients together |
 | `connections.per_ip` | 32 | open connections from one address |
+| `connections.new_per_ip` | 100 | new people from one address per day; an IPv6 /64 counts as one address |
 | `messages.storage` | `4 GiB` | space for the messages that wait for people who are away, all together; beyond it, they are refused |
 | `files.max_size` | `5 GB` | largest file (at most 64 GiB); the apps learn it when they connect, and refuse larger ones |
 | `files.storage` | `50 GiB` | space for all files; once it is full, the oldest go early |
 | `files.keep` | `30 days` | how long a file waits for its recipients |
 | `files.keep_at_least` | `3 days` | how long it stays even when the space is full; when no file is that old, new ones are refused |
 | `files.daily_upload` | `10 GiB` | what one identity may upload per day; each file counts in whole MiB |
+| `files.daily_upload_per_ip` | `30 GiB` | what one address may upload per day, all its people together |
 | `files.rate` | `32 MiB` | how much of files goes through one connection per second, so that calls keep their share; for new connections |
 | `browsers.certificate`, `.key`, `.hosts` | | a CA certificate for browsers (below) |
 | `bucket.endpoint`, `.name`, `.region`, `.key`, `.secret` | | [an S3 bucket](../bucket/) for the files |

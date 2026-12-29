@@ -25,7 +25,8 @@ counter for each person with something waiting.
 - `messages.storage` (4 GiB) is the space for all the messages that wait. Once
   it is full, messages to people who are away are refused, and their senders
   see an error. One person's queue is at most 10,000 messages or 64 MB.
-- `connections.per_ip` (32) is low for an office behind one address.
+- `connections.per_ip` (32), `connections.new_per_ip` (100 a day) and
+  `files.daily_upload_per_ip` (30 GiB) are low for an office behind one address.
 
 ### System limits
 

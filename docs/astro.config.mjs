@@ -73,6 +73,7 @@ export default defineConfig({
 						'security/metadata',
 						'security/post-quantum',
 						'security/proofs',
+						'security/abuse',
 						'security/limits',
 					],
 				},

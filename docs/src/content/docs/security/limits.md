@@ -57,6 +57,11 @@ known; to report anything else, see
   Rust and runs in the app. **Hardware acceleration for video**, in the settings,
   turns that off.
 
+## Floods
+
+- An attack from many networks at once can delay the requests of strangers
+  ([what stays possible](../abuse/#what-stays-possible)).
+
 ## A quantum computer
 
 What one could still do is against the service, and not against what people say
