@@ -8,6 +8,10 @@ use std::ops::Range;
 /// Names offered at once.
 const OFFERED: usize = 6;
 
+/// A message with more `@` than this names nobody: looking for each name at each
+/// of them takes time.
+const MENTIONS_MAX: usize = 100;
+
 /// The `@` being typed at `cursor`, and what follows it.
 fn typed(text: &str, cursor: usize) -> Option<Range<usize>> {
     let at = text[..cursor].rfind('@')?;
@@ -48,7 +52,8 @@ impl HearthApp {
 
     /// Where a message names someone of its group, and whether it is us.
     pub(super) fn mentions_in(&self, body: &str) -> Vec<(Range<usize>, bool)> {
-        if !body.contains('@') || !matches!(self.current, Some(ConvId::Group(_))) {
+        let signs = body.matches('@').count();
+        if !(1..=MENTIONS_MAX).contains(&signs) || !matches!(self.current, Some(ConvId::Group(_))) {
             return Vec::new();
         }
         let us = mentions(body, &self.display_name).into_iter();

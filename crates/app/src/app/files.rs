@@ -29,6 +29,10 @@ pub(super) enum FileSlot {
     Failed(Text),
 }
 
+/// Largest picture that shows: 64 megapixels take 256 MiB.
+const STILL_PIXELS: usize = 64 << 20;
+const STILL_SIDE: usize = 16_384;
+
 /// A picture of the conversation.
 pub(super) enum Picture {
     Still(Arc<gpui::Image>),
@@ -42,9 +46,19 @@ impl Picture {
         let size = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
         Some(match Moving::new(format, data, size) {
             Some(moving) => Self::Moving(cx.new(|_| moving)),
+            None if !fits(data) => return None,
             None => Self::Still(Arc::new(gpui::Image::from_bytes(format, data.to_vec()))),
         })
     }
+}
+
+/// Whether a picture can be decoded without taking all the memory: a small
+/// file can hold a huge one, whatever size its message says.
+fn fits(data: &[u8]) -> bool {
+    imagesize::blob_size(data).is_ok_and(|s| {
+        let pixels = s.width.saturating_mul(s.height);
+        s.width.max(s.height) <= STILL_SIDE && (1..=STILL_PIXELS).contains(&pixels)
+    })
 }
 
 pub(super) fn image_format(mime: &str) -> Option<gpui::ImageFormat> {
@@ -587,4 +601,25 @@ fn file_card(
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_too_large_to_decode_does_not_show() {
+        let bmp = |w: u32, h: u32| {
+            let mut data = b"BM".to_vec();
+            data.resize(14, 0);
+            data.extend([40, w, h].map(u32::to_le_bytes).concat());
+            data.resize(54, 0);
+            data
+        };
+        assert!(fits(&bmp(8192, 8192)));
+        assert!(!fits(&bmp(8193, 8192)));
+        assert!(!fits(&bmp(16_385, 1)));
+        assert!(!fits(&bmp(0, 5)));
+        assert!(!fits(b"not a picture"));
+    }
 }

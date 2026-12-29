@@ -194,6 +194,8 @@ pub struct HearthApp {
     visible: Vec<MessageView>,
     /// Conversations asked for in full ([`Command::LoadHistory`]).
     whole: HashSet<ConvId>,
+    /// Long messages shown to their end.
+    unfolded: HashSet<MsgId>,
     /// The message we went to, by a search or an answer.
     marked: Option<MsgId>,
     search: Entity<InputState>,
@@ -380,6 +382,7 @@ impl HearthApp {
             channel: None,
             visible: Vec::new(),
             whole: HashSet::new(),
+            unfolded: HashSet::new(),
             marked: None,
             search,
             found: Vec::new(),
