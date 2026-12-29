@@ -115,6 +115,7 @@ exclude_re = [
     # diagnostics only: what the log says of videos
     "Stats::decoded",
     "replace \\+= with .= in decode$",
+    "Connector::log_udp",
     "in (Adapter::log_video|log_voice|or_none|or_dash)$",
     "replace (Adapter::log_video|log_voice|or_none|or_dash) ",
     "replace \\|\\| with && in Adapter::report",

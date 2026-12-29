@@ -215,11 +215,16 @@ impl Connector {
             }
         }
         let udp = !over_tcp(&opened);
+        self.log_udp(udp);
+        self.udp = Some(udp);
+        Ok(opened)
+    }
+
+    /// Says once that UDP does not pass.
+    fn log_udp(&self, udp: bool) {
         if !udp && self.udp != Some(false) {
             tracing::info!("net: no answer over UDP, connected over TCP");
         }
-        self.udp = Some(udp);
-        Ok(opened)
     }
 
     fn open_quic(
@@ -525,7 +530,14 @@ mod tests {
         let mut connector = Connector::default();
         let opened = connector.open(&cfg).await.unwrap();
         assert!(matches!(opened.0, NativeLink::Tcp(_)));
-        assert_eq!(connector.udp, Some(false), "TCP starts at once from now on");
+        assert_eq!(connector.udp, Some(false));
+        let start = std::time::Instant::now();
+        connector.open(&cfg).await.unwrap();
+        let took = start.elapsed();
+        assert!(
+            took < TCP_DELAY.min(QUIC_AGAIN),
+            "TCP starts at once: {took:?}"
+        );
         relay.shutdown().await;
     }
 

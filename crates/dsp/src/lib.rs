@@ -335,9 +335,11 @@ mod tests {
         assert!(p.stats().snr_db.is_none());
 
         go.send(()).unwrap();
-        while p.denoiser.get().is_none() {
+        let ready = (0..6000).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+            p.denoiser.get().is_some()
+        });
+        assert!(ready, "loaded");
         p.capture(&mut frame, true).unwrap();
         assert!(p.stats().snr_db.is_some());
     }
