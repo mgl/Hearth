@@ -62,6 +62,11 @@ pub(super) fn clean_status(s: Option<Status>, now: u64) -> Option<Status> {
     (!text.is_empty() && !over).then_some(Status { text, ..s })
 }
 
+/// Whether a key given at `at` still serves.
+fn serves(at: u64, now: u64) -> bool {
+    now.saturating_sub(at) < KEY_LASTS_MS
+}
+
 impl Engine {
     // ------------------------------------------------ what people say
 
@@ -254,8 +259,7 @@ impl Engine {
         };
         let given = self.st.status_given.get(&d);
         let leaving = beat.presence == Presence::Offline;
-        let good = |at: u64| leaving || now.saturating_sub(at) < KEY_LASTS_MS;
-        let given = given.filter(|(_, at)| good(*at));
+        let given = given.filter(|(_, at)| leaving || serves(*at, now));
         if let Some((seal, _)) = given {
             let Ok(plain) = encode(&beat) else { return };
             let payload = seal.seal(&plain);
@@ -464,7 +468,8 @@ mod tests {
         loop {
             let mut sent = Vec::new();
             for b in all.iter_mut() {
-                while !b.e.statuses.due.is_empty() && b.e.connected {
+                // each time tells one of them at least
+                for _ in 0..b.e.statuses.due.len() {
                     b.e.tell_some();
                 }
                 sent.extend(b.relay_asked().await);
@@ -587,7 +592,10 @@ mod tests {
             assert_eq!(relay(&mut [&mut ann, &mut bob]).await, 2);
             assert_eq!(ann.sees(&bob), Presence::Online);
         }
-        assert_eq!(relay(&mut [&mut ann, &mut bob]).await, 0);
+        for b in [&mut ann, &mut bob] {
+            b.wait(Duration::ZERO);
+        }
+        assert_eq!(relay(&mut [&mut ann, &mut bob]).await, 0, "not yet");
         ann.presences();
         ann.wait(LASTS - Duration::from_secs(1));
         assert_eq!(ann.sees(&bob), Presence::Online);
@@ -618,9 +626,14 @@ mod tests {
             assert!(ann.relay_asked().await.is_empty(), "no relay");
             ann.e.connected = true;
             relay(&mut [&mut ann, &mut bob]).await;
-            ann.wait(CHECKED);
+            ann.wait(CHECKED - Duration::from_secs(1));
+            assert_eq!(ann.sees(&bob), Presence::Online, "not known yet");
+            ann.wait(Duration::from_secs(1));
             assert_eq!(ann.sees(&bob) == Presence::Online, there);
         }
+        ann.e.connected = false;
+        ann.e.go_offline();
+        assert!(ann.relay_asked().await.is_empty(), "no relay to tell");
     }
 
     #[tokio::test]
@@ -742,6 +755,13 @@ mod tests {
         assert!(!bob.e.st.status_given.contains_key(&gone[0]));
     }
 
+    #[test]
+    fn a_key_serves_for_a_week() {
+        assert!(serves(5, 5) && serves(5, 4), "a clock may go back");
+        assert!(serves(5, 5 + KEY_LASTS_MS - 1));
+        assert!(!serves(5, 5 + KEY_LASTS_MS));
+    }
+
     #[tokio::test]
     async fn a_key_is_given_again_when_it_is_old_or_lost() {
         let (mut ann, mut bob) = friends("keys").await;
@@ -779,6 +799,8 @@ mod tests {
             b.e.st.status_keys.contains_key(&from)
         };
         b.friend();
+        let (name, members) = ("Club".into(), vec![*PEER]);
+        b.e.command(Command::CreateGroup { name, members });
         let blocked = random();
         b.e.command(Command::Block(blocked));
         assert!(!gives(&mut b, blocked));
@@ -788,6 +810,7 @@ mod tests {
             assert!(gives(&mut b, random()));
         }
         assert!(b.presences().is_empty(), "strangers are not shown");
+        assert!(b.e.statuses.heard.is_empty());
         assert!(!gives(&mut b, random()));
         assert!(gives(&mut b, *PEER), "a friend");
     }
