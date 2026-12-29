@@ -67,6 +67,7 @@ impl Engine {
             appearance: self.st.appearance,
             proxy: self.st.proxy.clone(),
             picker: self.st.picker.clone(),
+            language: self.st.language.clone(),
             devices: self.st.devices.clone(),
             alerts: self.st.alerts,
             volumes: self.st.volumes.iter().map(|(id, v)| (*id, *v)).collect(),

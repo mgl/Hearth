@@ -179,8 +179,8 @@ impl HearthApp {
             .child(self.option(
                 "push-to-talk",
                 (
-                    "Push to talk",
-                    "In a call, your microphone is heard only while you hold a key.",
+                    t!("Push to talk"),
+                    t!("In a call, your microphone is heard only while you hold a key."),
                 ),
                 talk.on,
                 |this, on| {
@@ -198,7 +198,7 @@ impl HearthApp {
                         .child(
                             Button::new("talk-key")
                                 .label(match choosing {
-                                    true => "Press a key…".into(),
+                                    true => t!("Press a key…").into(),
                                     false => key_name(&talk.key),
                                 })
                                 .outline()
@@ -212,9 +212,9 @@ impl HearthApp {
                                 .min_w_0()
                                 .text_xs()
                                 .text_color(p.muted_fg)
-                                .child(
-                                    "A function key, Insert or Pause, or any key with Ctrl or Alt.",
-                                ),
+                                .child(t!(
+                                    "A function key, Insert or Pause, or any key with Ctrl or Alt."
+                                )),
                         ),
                 )
             })

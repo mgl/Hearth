@@ -381,17 +381,17 @@ fn open(w: Wanted) -> Result<(Streams, Vec<Watched>)> {
         false => None,
     };
     let (output, missing) = open_device(&host, w.devices.output.as_ref(), false)?;
-    let mut chosen = vec![("Audio output", w.devices.output, missing, false)];
+    let mut chosen = vec![(w.devices.output, missing, false)];
     if let Some((_, missing)) = &input {
-        chosen.push(("Microphone", w.devices.input, missing.clone(), true));
+        chosen.push((w.devices.input, missing.clone(), true));
     }
     let mut watched = Vec::new();
-    for (what, device, missing, input) in chosen {
+    for (device, missing, input) in chosen {
         if let Some(name) = &missing {
             tracing::warn!("audio: {name} not found, using the default device");
-            let _ = w.events.try_send(Event::Notice(format!(
-                "{what} “{name}” not found: using the default device."
-            )));
+            let _ = w
+                .events
+                .try_send(Event::Notice(crate::audio::missing(name, input)));
         }
         if let Some(device) = device {
             watched.push(Watched {
@@ -474,9 +474,7 @@ fn watch(mut watched: Vec<Watched>, events: &async_channel::Sender<Event>, reope
             continue;
         };
         if back {
-            let _ = events.try_send(Event::Notice(format!(
-                "“{name}” is back: the call uses it again."
-            )));
+            let _ = events.try_send(Event::Notice(crate::audio::back(&name)));
         }
         let why = if back { "is back" } else { "was unplugged" };
         reopen.fire(&format!("{name} {why}"));

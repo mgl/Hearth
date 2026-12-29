@@ -6,6 +6,7 @@
 //! - browser: an AudioWorklet for the sound card and a Web Worker running the
 //!   wasm codec, so the page's thread only seals and sends.
 
+use crate::text::{Text, text};
 use hearth_proto::IdentityKey;
 
 #[cfg(native_audio)]
@@ -29,7 +30,25 @@ mod disabled;
 pub use disabled::{AudioEngine, list_devices};
 
 /// Why voice messages cannot be recorded or played here.
-pub(crate) const NO_VOICE_MESSAGES: &str = "Voice messages are not available in this version yet.";
+/// The chosen device is not there.
+#[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
+pub(crate) fn missing(name: &str, input: bool) -> Text {
+    match input {
+        true => text!(
+            "The microphone “%{name}” is not there: using the default one.",
+            name = name
+        ),
+        false => text!(
+            "The speakers “%{name}” are not there: using the default ones.",
+            name = name
+        ),
+    }
+}
+
+#[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
+pub(crate) fn back(name: &str) -> Text {
+    text!("“%{name}” is back: the call uses it again.", name = name)
+}
 
 /// UI meter values (0..1) from smoothed RMS levels: every talker, then the
 /// microphone (`None`).

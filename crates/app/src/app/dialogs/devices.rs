@@ -47,12 +47,12 @@ fn qr_code(qr: Arc<QrCode>) -> impl IntoElement {
 }
 
 /// What the main device calls this one unless the user says otherwise.
-fn default_name() -> &'static str {
+fn default_name() -> Cow<'static, str> {
     match std::env::consts::OS {
-        "windows" => "Windows computer",
-        "macos" => "Mac",
-        "linux" => "Linux computer",
-        _ => "Browser",
+        "windows" => t!("Windows computer"),
+        "macos" => "Mac".into(),
+        "linux" => t!("Linux computer"),
+        _ => t!("Browser"),
     }
 }
 
@@ -65,7 +65,7 @@ impl HearthApp {
     pub(in crate::app) fn open_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let code = Self::text_input("XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-X", None, window, cx);
         let name = Some(default_name().to_string());
-        let name = Self::text_input("Laptop", name, window, cx);
+        let name = Self::text_input(t!("Laptop"), name, window, cx);
         self.open_modal(Modal::Join([code, name]), window, cx);
     }
 
@@ -103,15 +103,15 @@ impl HearthApp {
         let main = self.is_main();
         let devices = self.own_devices.iter().enumerate().map(|(i, d)| {
             let name = match (&*d.name, d.main) {
-                ("", true) => "Main device",
-                ("", false) => "Device",
-                (name, _) => name,
+                ("", true) => t!("Main device"),
+                ("", false) => t!("Device"),
+                (name, _) => Cow::Owned(name.to_string()),
             };
             let role = match (d.main, d.this) {
-                (true, true) => "Adds and removes the others · this device",
-                (true, false) => "Adds and removes the others",
-                (false, true) => "This device",
-                (false, false) => "Linked device",
+                (true, true) => t!("Adds and removes the others · this device"),
+                (true, false) => t!("Adds and removes the others"),
+                (false, true) => t!("This device"),
+                (false, false) => t!("Linked device"),
             };
             let (key, shown) = (d.key, SharedString::from(name.to_string()));
             h_flex()
@@ -128,7 +128,7 @@ impl HearthApp {
                 .when(main && !d.this, |row| {
                     row.child(
                         Button::new(("remove-device", i))
-                            .label("Remove")
+                            .label(t!("Remove"))
                             .danger()
                             .outline()
                             .small()
@@ -143,9 +143,11 @@ impl HearthApp {
             LinkStep::Code(code) => v_flex()
                 .gap_2()
                 .child(note(
-                    "On a phone, scan this with Hearth. On a computer, start Hearth with the \
-                     same relay, choose “Link to my other device” and type the code. It serves \
-                     once, for ten minutes. Show it to nobody.",
+                    t!(
+                        "On a phone, scan this with Hearth. On a computer, start Hearth with the \
+                         same relay, choose “Link to my other device” and type the code. It serves \
+                         once, for ten minutes. Show it to nobody."
+                    ),
                     p,
                 ))
                 .children(self.device_link.as_ref().map(|l| qr_code(l.qr.clone())))
@@ -158,7 +160,7 @@ impl HearthApp {
                             Button::new("copy-code")
                                 .icon(I::Copy)
                                 .outline()
-                                .tooltip("Copy the code")
+                                .tooltip(t!("Copy the code"))
                                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
                                 })),
@@ -168,58 +170,60 @@ impl HearthApp {
                             Button::new("copy-link")
                                 .icon(I::Link)
                                 .outline()
-                                .tooltip("Copy the link, for a phone without a camera")
+                                .tooltip(t!("Copy the link, for a phone without a camera"))
                                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(link.clone()))
                                 }))
                         }))
                 }),
-            LinkStep::Confirm { name } => {
-                let name = if name.is_empty() { "A device" } else { name };
-                v_flex()
-                    .gap_3()
-                    .child(note(
-                        format!(
-                            "“{name}” typed the code. Add it only if it is yours: it gets your \
-                             contacts, groups and messages, and writes in your name."
+            LinkStep::Confirm { name } => v_flex()
+                .gap_3()
+                .child(note(
+                    t!(
+                        "“%{name}” typed the code. Add it only if it is yours: it gets your \
+                             contacts, groups and messages, and writes in your name.",
+                        name = name
+                    ),
+                    p,
+                ))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("device-add")
+                                .label(t!("Add it"))
+                                .primary()
+                                .on_click(self.sends(Command::ConfirmDevice)),
+                        )
+                        .child(
+                            Button::new("device-refuse")
+                                .label(t!("Refuse"))
+                                .outline()
+                                .on_click(self.sends(Command::CancelLinking)),
                         ),
-                        p,
-                    ))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                Button::new("device-add")
-                                    .label("Add it")
-                                    .primary()
-                                    .on_click(self.sends(Command::ConfirmDevice)),
-                            )
-                            .child(
-                                Button::new("device-refuse")
-                                    .label("Refuse")
-                                    .outline()
-                                    .on_click(self.sends(Command::CancelLinking)),
-                            ),
-                    )
+                ),
+            LinkStep::Copying => {
+                v_flex().child(note(t!("Copying your profile to the new device…"), p))
             }
-            LinkStep::Copying => v_flex().child(note("Copying your profile to the new device…", p)),
             LinkStep::Idle | LinkStep::Waiting if main => h_flex().child(
                 Button::new("device-link")
                     .icon(I::Plus)
-                    .label("Add a device")
+                    .label(t!("Add a device"))
                     .outline()
                     .on_click(self.sends(Command::LinkDevice)),
             ),
             LinkStep::Idle | LinkStep::Waiting => v_flex().child(note(
-                "Devices are added and removed from your main device.",
+                t!("Devices are added and removed from your main device."),
                 p,
             )),
         };
         v_flex()
             .gap_4()
             .child(note(
-                "Your messages come to all of them. One that you remove gets nothing more, and \
-                 keeps what it has.",
+                t!(
+                    "Your messages come to all of them. One that you remove gets nothing more, and \
+                 keeps what it has."
+                ),
                 p,
             ))
             .child(v_flex().gap_3().children(devices))
@@ -235,23 +239,25 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let text = match self.linking {
-            LinkStep::Waiting => "Now accept this device on the other one.",
-            LinkStep::Copying => "Copying your profile…",
+            LinkStep::Waiting => t!("Now accept this device on the other one."),
+            LinkStep::Copying => t!("Copying your profile…"),
             _ => {
-                "On the device you already use, open Settings, Devices, then “Add a device”. It \
+                t!(
+                    "On the device you already use, open Settings, Devices, then “Add a device”. It \
                  shows a code to type here. Both have to use the same relay."
+                )
             }
         };
         let idle = self.linking == LinkStep::Idle;
         dialog
-            .title("Link to my other device")
+            .title(t!("Link to my other device"))
             .body(v_flex().gap_4().child(note(text, p)).when(idle, |d| {
-                d.child(field("Code", Input::new(code), p)).child(field(
-                    "Name of this device",
+                d.child(field(t!("Code"), Input::new(code), p)).child(field(
+                    t!("Name of this device"),
                     Input::new(name),
                     p,
                 ))
             }))
-            .footer(self.footer(idle.then_some("Link"), cx))
+            .footer(self.footer(idle.then_some(t!("Link")), cx))
     }
 }

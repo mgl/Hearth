@@ -3,9 +3,16 @@
 use super::*;
 use crate::app::proxy::ProxyForm;
 
-pub(in crate::app) const RELAY_EXAMPLE: &str = "relay.example.org:7443, or an invite link";
-pub(in crate::app) const RELAY_HELP: &str = "The server that carries your encrypted messages and calls. \
-    Use the same one as your contacts: ask the friend who invited you, or run your own.";
+pub(in crate::app) fn relay_example() -> Cow<'static, str> {
+    t!("relay.example.org:7443, or an invite link")
+}
+
+pub(in crate::app) fn relay_help() -> Cow<'static, str> {
+    t!(
+        "The server that carries your encrypted messages and calls. Use the same one as your \
+         contacts: ask the friend who invited you, or run your own."
+    )
+}
 
 /// The browser uses the relay of the page it was served from.
 const ASKS_RELAY: bool = cfg!(not(target_arch = "wasm32"));
@@ -15,7 +22,7 @@ pub(in crate::app) struct SetupDialog {
     relay: Entity<InputState>,
     /// Shown when asked for.
     proxy: Option<Entity<ProxyForm>>,
-    error: Option<&'static str>,
+    error: Option<SharedString>,
 }
 
 /// Go through the proxy typed, if any. Returns whether it can be used.
@@ -28,8 +35,8 @@ impl HearthApp {
         let relay = self.relay.as_ref().map(|r| r.addr.clone());
         let name = Some(self.display_name.clone());
         let dialog = SetupDialog {
-            name: Self::text_input("Your name", name, window, cx),
-            relay: Self::text_input(RELAY_EXAMPLE, relay, window, cx),
+            name: Self::text_input(t!("Your name"), name, window, cx),
+            relay: Self::text_input(relay_example(), relay, window, cx),
             proxy: None,
             error: None,
         };
@@ -39,9 +46,9 @@ impl HearthApp {
     pub(super) fn apply_setup(&mut self, d: &mut SetupDialog, cx: &mut Context<Self>) -> bool {
         let (name, relay) = (typed(&d.name, cx), typed(&d.relay, cx));
         d.error = if name.is_empty() {
-            Some("Type the name your friends will see.")
+            Some(t!("Type the name your friends will see.").into())
         } else if relay.is_empty() && self.relay.is_none() {
-            Some("Type the address of a relay, or paste the link a friend sent you.")
+            Some(t!("Type the address of a relay, or paste the link a friend sent you.").into())
         } else {
             None
         };
@@ -76,7 +83,7 @@ impl HearthApp {
     ) -> Dialog {
         let (relay, form) = (d.relay.clone(), d.proxy.clone());
         let link = Button::new("setup-join")
-            .label("Link to my other device")
+            .label(t!("Link to my other device"))
             .outline()
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 if !use_proxy(form.as_ref(), cx) {
@@ -87,44 +94,44 @@ impl HearthApp {
                 this.open_join(window, cx)
             }));
         let restore = Button::new("setup-restore")
-            .label("Restore a backup")
+            .label(t!("Restore a backup"))
             .outline()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)));
         let proxy = Button::new("setup-proxy")
-            .label("Set a proxy…")
+            .label(t!("Set a proxy…"))
             .link()
             .small()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_proxy(window, cx)));
         dialog
-            .title("Welcome to Hearth")
+            .title(t!("Welcome to Hearth"))
             .body(
                 v_flex()
                     .gap_4()
                     .child(note(
-                        "No account, no email: your identity is a key made on this device.",
+                        t!("No account, no email: your identity is a key made on this device."),
                         p,
                     ))
-                    .child(field("Display name", Input::new(&d.name), p))
+                    .child(field(t!("Display name"), Input::new(&d.name), p))
                     .when(ASKS_RELAY, |v| {
                         let relay = v_flex()
                             .gap_1()
                             .child(Input::new(&d.relay))
-                            .child(small(RELAY_HELP, p));
-                        v.child(field("Relay", relay, p))
+                            .child(small(relay_help(), p));
+                        v.child(field(t!("Relay"), relay, p))
                     })
-                    .children(refusal(d.error, p))
+                    .children(refusal(d.error.clone(), p))
                     .when(ASKS_RELAY, |v| match &d.proxy {
-                        Some(form) => v.child(field("Proxy", form.clone(), p)),
+                        Some(form) => v.child(field(t!("Proxy"), form.clone(), p)),
                         None => v.child(h_flex().child(proxy)),
                     })
                     .when(self.is_new(), |v| {
                         v.child(div().h_px().bg(p.border)).child(field(
-                            "Already on Hearth?",
+                            t!("Already on Hearth?"),
                             h_flex().flex_wrap().gap_2().child(link).child(restore),
                             p,
                         ))
                     }),
             )
-            .footer(DialogFooter::new().child(Self::accept_button("Start", cx).primary()))
+            .footer(DialogFooter::new().child(Self::accept_button(t!("Start"), cx).primary()))
     }
 }

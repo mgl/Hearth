@@ -40,7 +40,7 @@ fn reasons(b: &mut Bench) -> Vec<String> {
     let events = b.told().into_iter();
     events
         .filter_map(|e| match e {
-            Event::FileFailed { reason, .. } => Some(reason),
+            Event::FileFailed { reason, .. } => Some(reason.to_string()),
             _ => None,
         })
         .collect()
@@ -82,7 +82,7 @@ async fn the_state_has_the_parts_that_left_unless_they_are_too_old() {
     assert!(u.parts.is_empty(), "the relay may not have it any more");
     assert!(u.started > started);
     // it changed, or went
-    b.e.reopened(id, Err("gone".into()));
+    b.e.reopened(id, Err("gone".to_string().into()));
     assert_eq!(reasons(&mut b), ["gone"]);
     assert!(b.e.st.uploads.is_empty() && b.e.uploads.is_empty());
 }
@@ -237,17 +237,20 @@ async fn what_ends_leaves_the_state() {
     assert_eq!(reasons(&mut b), ["This file is not available."]);
     assert!(b.e.saves.is_empty() && b.e.st.saves.is_empty());
     b.e.st.files.insert(id, file(1));
-    for (result, reason) in [(Ok(()), None), (Err("full".into()), Some("full"))] {
+    for (result, reason) in [
+        (Ok(()), None),
+        (Err("full".to_string().into()), Some("full")),
+    ] {
         b.e.save_file(conv, id, to.clone());
         b.e.dirty = false;
         b.e.internal(Internal::FileSaved { conv, id, result });
         assert!(b.e.dirty && b.e.saves.is_empty() && b.e.st.saves.is_empty());
         let events = b.told();
         let why = events.iter().find_map(|e| match e {
-            Event::FileFailed { reason, .. } => Some(reason.as_str()),
+            Event::FileFailed { reason, .. } => Some(reason.to_string()),
             _ => None,
         });
-        assert_eq!(why, reason);
+        assert_eq!(why.as_deref(), reason);
         let saved = events.iter().any(|e| matches!(e, Event::FileSaved { .. }));
         assert_eq!(saved, reason.is_none());
     }

@@ -158,7 +158,7 @@ impl HearthApp {
                 None => self.conv_title(&m.conv),
             };
             let from = if m.outgoing {
-                "You".into()
+                t!("You").into()
             } else {
                 self.name_of(&m.from)
             };
@@ -197,11 +197,13 @@ impl HearthApp {
                             .py_3()
                             .text_sm()
                             .text_color(p.muted_fg)
-                            .child("Nothing found."),
+                            .child(t!("Nothing found.")),
                     )
                 })
                 .children(named)
-                .when(!self.found.is_empty(), |d| d.child(section("Messages", p)))
+                .when(!self.found.is_empty(), |d| {
+                    d.child(section(t!("Messages"), p))
+                })
                 .children(messages),
         )
     }

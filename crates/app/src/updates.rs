@@ -2,9 +2,11 @@
 //! one, and tells that it is ready.
 
 use crate::app::HearthApp;
+use crate::i18n::say;
 use gpui::*;
 use gpui_component::{WindowExt, button::Button, notification::Notification};
 use hearth_client::update::{self, Found};
+use rust_i18n::t;
 use std::time::{Duration, SystemTime};
 
 const DAY: Duration = Duration::from_secs(24 * 3600);
@@ -74,12 +76,20 @@ impl HearthApp {
 fn notice(found: &Found) -> Notification {
     let (text, label) = match found {
         Found::Ready(version) => (
-            format!("Hearth {version} is ready, and installs at the next start."),
-            "Restart now",
+            t!(
+                "Hearth %{version} is ready, and installs at the next start.",
+                version = version
+            ),
+            t!("Restart now"),
         ),
-        Found::ByHand(version, why) => {
-            (format!("Hearth {version} is available. {why}"), "Download")
-        }
+        Found::ByHand(version, why) => (
+            t!(
+                "Hearth %{version} is available. %{why}",
+                version = version,
+                why = say(why)
+            ),
+            t!("Download"),
+        ),
     };
     let ready = matches!(found, Found::Ready(_));
     Notification::info(text)
@@ -88,7 +98,7 @@ fn notice(found: &Found) -> Notification {
         .autohide(false)
         .action(move |_, _, cx| {
             Button::new("update")
-                .label(label)
+                .label(label.clone())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.dismiss(window, cx);
                     if ready {

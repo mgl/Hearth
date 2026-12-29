@@ -84,9 +84,14 @@ fn emoji_grid(
 /// How long a call was: `42 s`, `3 min`, `1 h 05`.
 fn fmt_length(secs: u32) -> String {
     match secs {
-        0..60 => format!("{secs} s"),
-        60..3600 => format!("{} min", secs / 60),
-        _ => format!("{} h {:02}", secs / 3600, secs / 60 % 60),
+        0..60 => t!("%{n} s", n = secs).into(),
+        60..3600 => t!("%{n} min", n = secs / 60).into(),
+        _ => t!(
+            "%{h} h %{min}",
+            h = secs / 3600,
+            min = format!("{:02}", secs / 60 % 60)
+        )
+        .into(),
     }
 }
 
@@ -133,7 +138,7 @@ pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
     let line = m.body.lines().find(holds).or(m.body.lines().next());
     match (&m.attachment, line) {
         (_, Some(line)) => line.chars().take(200).collect(),
-        (Some(a), None) if a.is_voice() => "Voice message".into(),
+        (Some(a), None) if a.is_voice() => t!("Voice message").into(),
         (Some(a), None) => a.name.clone(),
         (None, None) => String::new(),
     }
@@ -249,8 +254,9 @@ impl HearthApp {
         }
         if body.chars().count() > MAX_MESSAGE_CHARS {
             window.push_notification(
-                Notification::warning(format!(
-                    "Message too long (at most {MAX_MESSAGE_CHARS} characters)."
+                Notification::warning(t!(
+                    "Message too long (at most %{max} characters).",
+                    max = MAX_MESSAGE_CHARS
                 )),
                 cx,
             );
@@ -357,14 +363,14 @@ impl HearthApp {
 
     /// Above the composer: what is being answered or edited.
     pub(super) fn render_composing(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
-        let (what, title, id) = match self.composing? {
-            Composing::Reply(id) => (I::Reply, "Replying to", id),
-            Composing::Edit(id) => (I::Pencil, "Editing", id),
+        let (what, id) = match self.composing? {
+            Composing::Reply(id) => (I::Reply, id),
+            Composing::Edit(id) => (I::Pencil, id),
         };
         let m = self.find(id)?;
         let title = match self.composing? {
-            Composing::Reply(_) => format!("{title} {}", self.name_of(&m.from)),
-            Composing::Edit(_) => title.into(),
+            Composing::Reply(_) => t!("Replying to %{name}", name = self.name_of(&m.from)),
+            Composing::Edit(_) => t!("Editing"),
         };
         Some(
             h_flex()
@@ -385,7 +391,7 @@ impl HearthApp {
                         .icon(I::X)
                         .ghost()
                         .xsmall()
-                        .tooltip("Cancel (Esc)")
+                        .tooltip(t!("Cancel (Esc)"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.stop_composing(window, cx)
                         })),
@@ -462,7 +468,7 @@ impl HearthApp {
                     })
                     .children(attachment)
                     .when(m.edited, |d| {
-                        d.child(div().text_xs().text_color(p.muted_fg).child("Edited"))
+                        d.child(div().text_xs().text_color(p.muted_fg).child(t!("Edited")))
                     })
                     .when(!m.reactions.is_empty(), |d| {
                         d.child(self.render_reactions(&m, p, cx))
@@ -474,7 +480,7 @@ impl HearthApp {
                                 .text_xs()
                                 .text_color(p.danger)
                                 .child(icon(I::CircleAlert, 12., p.danger))
-                                .child("Not sent"),
+                                .child(t!("Not sent")),
                         )
                     }),
             )
@@ -543,11 +549,13 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let (what, color) = match (end, m.outgoing) {
-            (CallEnd::Missed, false) => ("Missed call".into(), p.danger),
-            (CallEnd::Missed, true) => ("Call, no answer".into(), p.muted_fg),
-            (CallEnd::Declined, false) => ("Call, which you declined".into(), p.muted_fg),
-            (CallEnd::Declined, true) => ("Call, declined".into(), p.muted_fg),
-            (CallEnd::Ended { secs }, _) => (format!("Call, {}", fmt_length(secs)), p.muted_fg),
+            (CallEnd::Missed, false) => (t!("Missed call"), p.danger),
+            (CallEnd::Missed, true) => (t!("Call, no answer"), p.muted_fg),
+            (CallEnd::Declined, false) => (t!("Call, which you declined"), p.muted_fg),
+            (CallEnd::Declined, true) => (t!("Call, declined"), p.muted_fg),
+            (CallEnd::Ended { secs }, _) => {
+                (t!("Call, %{time}", time = fmt_length(secs)), p.muted_fg)
+            }
         };
         let (conv, id) = (m.conv, m.id);
         h_flex()
@@ -574,7 +582,7 @@ impl HearthApp {
                             .icon(I::Trash)
                             .ghost()
                             .xsmall()
-                            .tooltip("Delete for me")
+                            .tooltip(t!("Delete for me"))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
                                 this.client.send(Command::DeleteMessage { conv, id })
                             })),
@@ -640,7 +648,7 @@ impl HearthApp {
         Button::new("emoji")
             .icon(I::FaceSlightlySmilingPlus)
             .ghost()
-            .tooltip("Emoji")
+            .tooltip(t!("Emoji"))
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 this.open_picker(PickFor::Composer, ev.position(), window, cx)
             }))
@@ -689,10 +697,10 @@ impl HearthApp {
             return if self.has_older() {
                 quote
                     .cursor_pointer()
-                    .child("An older message")
+                    .child(t!("An older message"))
                     .on_click(go)
             } else {
-                quote.child("A message no longer here")
+                quote.child(t!("A message no longer here"))
             }
             .into_any_element();
         };
@@ -740,7 +748,7 @@ impl HearthApp {
     fn render_actions(&self, m: MessageView, grouped: bool, p: Pal, cx: &mut Context<Self>) -> Div {
         let top = if grouped { -14. } else { 4. };
         let (id, outgoing) = (m.id, m.outgoing);
-        let button = |name: &str, what: I, tip: &'static str| {
+        let button = |name: &str, what: I, tip: Cow<'static, str>| {
             Button::new(format!("{name}-{}", hex(&id)))
                 .icon(what)
                 .ghost()
@@ -760,7 +768,11 @@ impl HearthApp {
                 this.reacting = open.then_some(id);
                 cx.notify();
             }))
-            .trigger(button("add-reaction", I::FaceSlightlySmilingPlus, "React"))
+            .trigger(button(
+                "add-reaction",
+                I::FaceSlightlySmilingPlus,
+                t!("React"),
+            ))
             .content(move |_, _, _| {
                 let (view, m) = (view.clone(), picked.clone());
                 let (more, all) = (view.clone(), m.clone());
@@ -773,7 +785,7 @@ impl HearthApp {
                 })
                 .child(
                     Button::new("more-emojis")
-                        .label("All emojis")
+                        .label(t!("All emojis"))
                         .ghost()
                         .small()
                         .on_click(move |ev, window, cx| {
@@ -787,14 +799,18 @@ impl HearthApp {
             });
         let copy = (!m.body.is_empty()).then(|| {
             let body = m.body.clone();
-            button("copy", I::Copy, "Copy the text").on_click(move |_, _, cx| {
+            button("copy", I::Copy, t!("Copy the text")).on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
             })
         });
         let delete = button(
             "delete",
             I::Trash,
-            if outgoing { "Delete" } else { "Delete for me" },
+            if outgoing {
+                t!("Delete")
+            } else {
+                t!("Delete for me")
+            },
         )
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             let (conv, id) = (m.conv, m.id);
@@ -815,13 +831,13 @@ impl HearthApp {
             .shadow_sm()
             .child(reactions)
             .child(compose(
-                button("reply", I::Reply, "Reply"),
+                button("reply", I::Reply, t!("Reply")),
                 Composing::Reply(id),
             ))
             .children(copy)
             .when(outgoing, |d| {
                 d.child(compose(
-                    button("edit", I::Pencil, "Edit"),
+                    button("edit", I::Pencil, t!("Edit")),
                     Composing::Edit(id),
                 ))
             })

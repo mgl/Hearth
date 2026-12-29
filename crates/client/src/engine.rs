@@ -11,6 +11,7 @@ use crate::net::{Net, NetEvent};
 use crate::picture::is_picture;
 use crate::rt::{self, Instant};
 use crate::store::*;
+use crate::text::{Text, text};
 use crate::transfer::{self, MemoryCache, OutFile};
 use crate::video::{self, Pictures, What};
 use crate::wallet::Wallet;
@@ -82,10 +83,10 @@ pub enum Internal {
         key: IdentityKey,
         to: IdentityKey,
         code: LinkCode,
-        result: Result<FileRef, String>,
+        result: Result<FileRef, Text>,
     },
     /// The copy of our main device's profile, on a new one.
-    CopyTaken(Result<Vec<u8>, String>),
+    CopyTaken(Result<Vec<u8>, Text>),
     /// The record of a person.
     Devices(IdentityKey, Option<Vec<u8>>),
     /// The relay has this version of the list of our devices.
@@ -118,32 +119,32 @@ pub enum Internal {
     /// A file to send was opened, or could not be.
     Opened {
         to: Sending,
-        file: Result<OutFile, String>,
+        file: Result<OutFile, Text>,
     },
     /// The same, for one that a restart stopped.
     Reopened {
         id: MsgId,
-        file: Result<OutFile, String>,
+        file: Result<OutFile, Text>,
     },
     /// The relay has the next part of a file.
     PartSent { id: MsgId, part: Part },
     /// An upload ended.
     Uploaded {
         id: MsgId,
-        result: Result<Vec<Part>, String>,
+        result: Result<Vec<Part>, Text>,
     },
     /// A file was saved where the user wanted it.
     FileSaved {
         conv: ConvId,
         id: MsgId,
-        result: Result<(), String>,
+        result: Result<(), Text>,
     },
     /// A file was read from the cache or downloaded.
     Fetched {
         conv: ConvId,
         id: MsgId,
         blob: BlobId,
-        result: Result<Vec<u8>, String>,
+        result: Result<Vec<u8>, Text>,
         from_disk: bool,
     },
 }
@@ -362,7 +363,7 @@ impl Engine {
         let _ = self.events.try_send(e);
     }
 
-    fn error(&self, s: impl Into<String>) {
+    fn error(&self, s: impl Into<Text>) {
         self.emit(Event::Error(s.into()));
     }
 
@@ -474,7 +475,7 @@ impl Engine {
     fn not_saved(&mut self, e: &str) {
         self.dirty = true;
         self.save_again = Some(Instant::now() + SAVE_AGAIN);
-        self.error(format!("Could not save: {e}"));
+        self.error(text!("Could not save: %{error}", error = e));
     }
 
     /// The state that `held` waited for is saved.
@@ -512,7 +513,10 @@ impl Engine {
                 self.dirty = true;
                 self.emit(Event::Passphrase(self.storage.sealer.has_passphrase()));
             }
-            Err(e) => self.error(format!("Could not change the passphrase: {e:#}")),
+            Err(e) => self.error(text!(
+                "Could not change the passphrase: %{error}",
+                error = format!("{e:#}")
+            )),
         }
     }
 
@@ -611,7 +615,7 @@ impl Engine {
             Command::JoinIdentity { code, name } => self.join_identity(&code, name),
             Command::RemoveDevice(key) => self.remove_device(key),
             Command::SetRelay(_) if self.st.removed => {
-                self.error("This device was removed from your identity.");
+                self.error(text!("This device was removed from your identity."));
             }
             Command::SetRelay(addr) => self.set_relay(&addr),
             Command::AcceptInvite(Invite { id, name, relay }) => {
@@ -621,7 +625,10 @@ impl Engine {
             }
             Command::Backup(p) => match self.st.backup(&p.0) {
                 Ok(b) => self.emit(Event::Backup(b)),
-                Err(e) => self.error(format!("Could not back up: {e:#}")),
+                Err(e) => self.error(text!(
+                    "Could not back up: %{error}",
+                    error = format!("{e:#}")
+                )),
             },
             Command::SetPassphrase(p) => self.set_passphrase(p),
             Command::SetDisplayName(n) => {
@@ -750,6 +757,10 @@ impl Engine {
             Command::SetGraphicsCard(on) => {
                 self.st.graphics_card = on;
                 self.media.video.card.store(on, Ordering::Relaxed);
+                self.dirty = true;
+            }
+            Command::SetLanguage(l) => {
+                self.st.language = l;
                 self.dirty = true;
             }
             Command::SetAppearance(a) => {

@@ -3,6 +3,8 @@
 use super::video_host::{self, VideoHost};
 use super::{Slot, audio_host, decode, encode, get, js_err, kind, msg, start_worker};
 use crate::api::{DeviceChoice, VoiceSettings};
+use crate::audio;
+use crate::text::Text;
 use crate::{Backend, ClientConfig, ClientHandle, Command, Event, IdentityKey};
 use anyhow::{Result, anyhow};
 use js_sys::{Array, Uint8Array};
@@ -129,7 +131,7 @@ impl Bridge {
         }
     }
 
-    fn notice(&self, s: String) {
+    fn notice(&self, s: Text) {
         let _ = self.events.try_send(Event::Notice(s));
     }
 
@@ -152,11 +154,8 @@ impl Bridge {
         match r {
             Ok(id) => id,
             Err(name) => {
-                let what = if input { "Microphone" } else { "Audio output" };
                 tracing::warn!("audio: {name} not found, using the default device");
-                self.notice(format!(
-                    "{what} “{name}” not found: using the default device."
-                ));
+                self.notice(audio::missing(&name, input));
                 None
             }
         }
@@ -223,10 +222,8 @@ impl Bridge {
             let ended = this.audio.borrow().values().any(|l| l.mic_ended());
             if mic == Some(in_fallback) || ended {
                 if mic == Some(true) {
-                    this.notice(format!(
-                        "“{}” is back: the call uses it again.",
-                        want_in.as_ref().map_or("", |d| d.name.as_str())
-                    ));
+                    let name = want_in.as_ref().map_or("", |d| d.name.as_str());
+                    this.notice(audio::back(name));
                 }
                 tracing::info!("audio: microphone plugged or unplugged, reopening it");
                 this.reopen_mics();
@@ -234,10 +231,8 @@ impl Bridge {
             let out = present(&want_out, &outputs);
             if out == Some(out_fallback) {
                 if out == Some(true) {
-                    this.notice(format!(
-                        "“{}” is back: the call uses it again.",
-                        want_out.as_ref().map_or("", |d| d.name.as_str())
-                    ));
+                    let name = want_out.as_ref().map_or("", |d| d.name.as_str());
+                    this.notice(audio::back(name));
                 }
                 this.set_outputs();
             }
@@ -386,7 +381,7 @@ pub async fn start_remote(cfg: ClientConfig, debug: bool) -> Result<ClientHandle
                     let _ = tx.send(Err(m));
                 }
                 None => {
-                    let _ = b.events.try_send(Event::Error(m));
+                    let _ = b.events.try_send(Event::Error(m.into()));
                 }
             }
         }

@@ -92,7 +92,10 @@ impl State {
                 self.history.remove(&conv)?;
                 return Some(messages(&conv));
             }
-            Event::Error(text) => return Some(Change::Error { text }),
+            Event::Error(e) => {
+                let text = e.to_string();
+                return Some(Change::Error { text });
+            }
             _ => return None,
         }
         Some(Change::Home)
@@ -429,7 +432,7 @@ mod tests {
         }
         let text = "wrong code".to_string();
         let error = Change::Error { text: text.clone() };
-        assert_eq!(s.apply(Event::Error(text)), Some(error));
+        assert_eq!(s.apply(Event::Error(text.into())), Some(error));
     }
 
     #[test]

@@ -40,20 +40,21 @@ impl HearthApp {
         let (view, client) = (cx.entity(), self.client.clone());
         let (muted, pinned) = (self.is_muted(&conv), self.is_pinned(&conv));
         move |menu, _, _| {
-            let item = |icon, label: &'static str| PopupMenuItem::new(label).icon(Icon::new(icon));
+            let item =
+                |icon, label: Cow<'static, str>| PopupMenuItem::new(label).icon(Icon::new(icon));
             let sends = |item: PopupMenuItem, command: Command| {
                 let client = client.clone();
                 item.on_click(move |_, _, _| client.send(command.clone()))
             };
             let pin = match pinned {
-                false => item(I::Pin, "Pin to the top"),
-                true => item(I::PinOff, "Unpin"),
+                false => item(I::Pin, t!("Pin to the top")),
+                true => item(I::PinOff, t!("Unpin")),
             };
             let mute = match muted {
-                false => item(I::BellOff, "Mute"),
-                true => item(I::Bell, "Unmute"),
+                false => item(I::BellOff, t!("Mute notifications")),
+                true => item(I::Bell, t!("Unmute notifications")),
             };
-            let (view, details) = (view.clone(), item(I::Info, "Details"));
+            let (view, details) = (view.clone(), item(I::Info, t!("Details")));
             menu.item(sends(
                 pin,
                 Command::PinConv {
@@ -85,7 +86,12 @@ impl HearthApp {
     /// What the header says of a conversation under its name.
     fn secrecy(&self, conv: &ConvId, start: String) -> String {
         match self.lifetime_of(conv) {
-            Some(s) => format!("{start} · messages disappear after {}", fmt_lifetime(s)),
+            Some(s) => t!(
+                "%{about} · messages disappear after %{time}",
+                about = start,
+                time = fmt_lifetime(s)
+            )
+            .into(),
             None => start,
         }
     }
@@ -135,11 +141,7 @@ impl HearthApp {
         if self.visible.is_empty() {
             self.load_older();
         }
-        let placeholder = match (&conv, &self.channel) {
-            (Some(ConvId::Direct(p)), _) => format!("Message {}", self.name_of(p)),
-            (Some(ConvId::Group(_)), Some(ch)) => format!("Message #{ch}"),
-            _ => "Select a conversation".into(),
-        };
+        let placeholder = self.composer_hint();
         let writable = conv.is_some_and(|c| !self.is_request(c)) && self.reads();
         self.composer.update(cx, |s, cx| {
             s.set_placeholder(placeholder, window, cx);
@@ -157,14 +159,33 @@ impl HearthApp {
         cx.notify();
     }
 
+    /// What the composer says while it is empty.
+    fn composer_hint(&self) -> Cow<'static, str> {
+        match (&self.current, &self.channel) {
+            (Some(ConvId::Direct(p)), _) => t!("Message %{name}", name = self.name_of(p)),
+            (Some(ConvId::Group(_)), Some(ch)) => t!("Message #%{channel}", channel = ch),
+            _ => t!("Select a conversation"),
+        }
+    }
+
+    /// The fields that stay write their hints again.
+    pub(super) fn language_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hint = self.composer_hint();
+        self.composer
+            .update(cx, |s, cx| s.set_placeholder(hint, window, cx));
+        self.search
+            .update(cx, |s, cx| s.set_placeholder(t!("Search"), window, cx));
+        window.refresh();
+    }
+
     /// What a stranger's conversation has in place of the composer.
     fn render_request(&self, conv: ConvId, p: Pal) -> Div {
         let (from, text, refuse) = match conv {
             ConvId::Direct(id) => (
                 id,
-                format!(
-                    "{} is not one of your contacts. Accept to answer, and to let them call you.",
-                    self.name_of(&id)
+                t!(
+                    "%{name} is not one of your contacts. Accept to answer, and to let them call you.",
+                    name = self.name_of(&id)
                 ),
                 Command::RemoveContact(id),
             ),
@@ -172,9 +193,9 @@ impl HearthApp {
                 let by = self.groups.get(&g).map_or([0; 32], |g| g.by);
                 (
                     by,
-                    format!(
-                        "{}, who is not one of your contacts, invites you to this group.",
-                        self.name_of(&by)
+                    t!(
+                        "%{name}, who is not one of your contacts, invites you to this group.",
+                        name = self.name_of(&by)
                     ),
                     Command::LeaveGroup(g),
                 )
@@ -186,15 +207,15 @@ impl HearthApp {
             .justify_end()
             .gap_2()
             .child(answer(
-                Button::new("block").label("Block").ghost(),
+                Button::new("block").label(t!("Block")).ghost(),
                 Command::Block(from),
             ))
             .child(answer(
-                Button::new("refuse").label("Refuse").outline(),
+                Button::new("refuse").label(t!("Refuse")).outline(),
                 refuse,
             ))
             .child(answer(
-                Button::new("accept").label("Accept").primary(),
+                Button::new("accept").label(t!("Accept")).primary(),
                 Command::Accept(conv),
             ));
         if self.narrow {
@@ -257,7 +278,9 @@ impl HearthApp {
                         .text_xs()
                         .text_color(p.fg)
                         .child(icon(I::WifiOff, 13., p.warning))
-                        .child("Offline: your messages will be sent when you reconnect."),
+                        .child(t!(
+                            "Offline: your messages will be sent when you reconnect."
+                        )),
                 )
             })
             .when(self.visible.is_empty() && !self.is_request(conv), |d| {
@@ -297,16 +320,16 @@ impl HearthApp {
         let (face, text) = match conv {
             ConvId::Direct(peer) => (
                 self.face(&peer, 72.).into_any_element(),
-                format!(
-                    "This is the start of your conversation with {}.",
-                    self.name_of(&peer)
+                t!(
+                    "This is the start of your conversation with %{name}.",
+                    name = self.name_of(&peer)
                 ),
             ),
             ConvId::Group(_) => (
                 icon(I::Hash, 40., p.muted_fg).into_any_element(),
-                format!(
-                    "This is the start of #{}.",
-                    self.channel.clone().unwrap_or_default()
+                t!(
+                    "This is the start of #%{channel}.",
+                    channel = self.channel.clone().unwrap_or_default()
                 ),
             ),
         };
@@ -335,8 +358,8 @@ impl HearthApp {
                 self.face(&peer, 34.).into_any_element(),
                 self.name_of(&peer),
                 match request {
-                    true => "Contact request".to_string(),
-                    false => self.secrecy(&conv, "End-to-end encrypted".into()),
+                    true => t!("Contact request").into(),
+                    false => self.secrecy(&conv, t!("End-to-end encrypted").into()),
                 },
             ),
             ConvId::Group(_) => (
@@ -344,7 +367,11 @@ impl HearthApp {
                 self.channel.clone().unwrap_or_default(),
                 self.secrecy(
                     &conv,
-                    format!("{} · end-to-end encrypted", self.conv_title(&conv)),
+                    t!(
+                        "%{group} · end-to-end encrypted",
+                        group = self.conv_title(&conv)
+                    )
+                    .into(),
                 ),
             ),
         };
@@ -379,7 +406,7 @@ impl HearthApp {
                     Button::new("conversation-menu")
                         .icon(I::EllipsisVertical)
                         .ghost()
-                        .tooltip("More")
+                        .tooltip(t!("More"))
                         .dropdown_menu_with_anchor(
                             Anchor::TopRight,
                             self.conversation_menu(conv, cx),
@@ -393,7 +420,7 @@ impl HearthApp {
         Button::new("conversations")
             .icon(I::ArrowLeft)
             .ghost()
-            .tooltip("Conversations")
+            .tooltip(t!("Conversations"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.listing = true;
                 window.focus(&this.focus, cx);
@@ -409,7 +436,7 @@ impl HearthApp {
                 Button::new("call")
                     .icon(I::Phone)
                     .ghost()
-                    .tooltip("Voice call")
+                    .tooltip(t!("Voice call"))
                     .disabled(request || busy)
                     .on_click(self.sends(Command::StartCall(peer))),
             ),
@@ -418,8 +445,8 @@ impl HearthApp {
                 (!in_voice && !request).then(|| {
                     let join = Button::new("join-voice").icon(I::Headphones);
                     let join = match self.narrow {
-                        true => join.ghost().tooltip("Join voice"),
-                        false => join.label("Join voice").outline(),
+                        true => join.ghost().tooltip(t!("Join voice")),
+                        false => join.label(t!("Join voice")).outline(),
                     };
                     join.disabled(busy)
                         .on_click(self.sends(Command::JoinVoice(g)))
@@ -430,8 +457,8 @@ impl HearthApp {
 
     fn info_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
         let (id, icon, tip) = match conv {
-            ConvId::Direct(_) => ("info", I::Info, "Details and verification"),
-            ConvId::Group(_) => ("group-info", I::Users, "Members and settings"),
+            ConvId::Direct(_) => ("info", I::Info, t!("Details and verification")),
+            ConvId::Group(_) => ("group-info", I::Users, t!("Members and settings")),
         };
         Button::new(id)
             .icon(icon)
@@ -494,7 +521,7 @@ impl HearthApp {
                 Button::new("send")
                     .icon(I::SendHorizontal)
                     .primary()
-                    .tooltip("Send (Enter) · new line: Shift+Enter")
+                    .tooltip(t!("Send (Enter) · new line: Shift+Enter"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.send_composer(window, cx)
                     })),

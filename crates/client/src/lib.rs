@@ -22,6 +22,7 @@ mod picture;
 mod rt;
 mod seen;
 mod store;
+mod text;
 mod transfer;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod update;
@@ -53,6 +54,7 @@ pub use hearth_proto::IdentityKey;
 pub use hearth_video::Source;
 pub use picture::make_picture;
 pub use store::Locked;
+pub use text::Text;
 pub use video::{Picture, Pictures, Shown};
 
 use anyhow::Result;

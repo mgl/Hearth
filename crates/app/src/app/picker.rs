@@ -47,18 +47,19 @@ static ALL: LazyLock<Vec<&'static Emoji>> = LazyLock::new(|| {
         .collect()
 });
 
-fn title(group: Group) -> (&'static str, &'static str) {
-    match group {
-        Group::SmileysAndEmotion => ("😀", "Smileys and emotions"),
-        Group::PeopleAndBody => ("👋", "People"),
-        Group::AnimalsAndNature => ("🐻", "Animals and nature"),
-        Group::FoodAndDrink => ("🍔", "Food and drink"),
-        Group::TravelAndPlaces => ("🚗", "Travel and places"),
-        Group::Activities => ("⚽", "Activities"),
-        Group::Objects => ("💡", "Objects"),
-        Group::Symbols => ("💠", "Symbols"),
-        Group::Flags => ("🏁", "Flags"),
-    }
+fn title(group: Group) -> (&'static str, SharedString) {
+    let (icon, name) = match group {
+        Group::SmileysAndEmotion => ("😀", t!("Smileys and emotions")),
+        Group::PeopleAndBody => ("👋", t!("People")),
+        Group::AnimalsAndNature => ("🐻", t!("Animals and nature")),
+        Group::FoodAndDrink => ("🍔", t!("Food and drink")),
+        Group::TravelAndPlaces => ("🚗", t!("Travel and places")),
+        Group::Activities => ("⚽", t!("Activities")),
+        Group::Objects => ("💡", t!("Objects")),
+        Group::Symbols => ("💠", t!("Symbols")),
+        Group::Flags => ("🏁", t!("Flags")),
+    };
+    (icon, name.into())
 }
 
 /// How well a name matches `words`, all in lower case: the lowest is the best,
@@ -115,7 +116,7 @@ fn used(recent: &mut Vec<String>, emoji: &str) {
 /// A line of the list; they all have the same height.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Line {
-    Title(&'static str),
+    Title(SharedString),
     /// Which of the emojis shown.
     Emojis(Range<usize>),
 }
@@ -126,7 +127,7 @@ struct Shown {
     emojis: Vec<&'static Emoji>,
     lines: Vec<Line>,
     /// The categories: an emoji for each, its name and its first line.
-    categories: Vec<(&'static str, &'static str, usize)>,
+    categories: Vec<(&'static str, SharedString, usize)>,
 }
 
 impl Shown {
@@ -134,7 +135,7 @@ impl Shown {
     fn all(recent: &[String]) -> Self {
         let mut shown = Self::default();
         let recent = recent.iter().filter_map(|r| emojis::get(r));
-        shown.add(("🕘", "Used last"), recent.collect());
+        shown.add(("🕘", t!("Used last").into()), recent.collect());
         for group in Group::iter() {
             let of = ALL.iter().copied().filter(|e| e.group() == group);
             shown.add(title(group), of.collect());
@@ -148,9 +149,9 @@ impl Shown {
         shown
     }
 
-    fn add(&mut self, (icon, name): (&'static str, &'static str), emojis: Vec<&'static Emoji>) {
+    fn add(&mut self, (icon, name): (&'static str, SharedString), emojis: Vec<&'static Emoji>) {
         if !emojis.is_empty() {
-            self.categories.push((icon, name, self.lines.len()));
+            self.categories.push((icon, name.clone(), self.lines.len()));
             self.lines.push(Line::Title(name));
             self.add_emojis(emojis);
         }
@@ -197,7 +198,7 @@ impl EventEmitter<PickerEvent> for Picker {}
 
 impl Picker {
     fn new(settings: PickerSettings, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search emojis"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Search emojis")));
         search.update(cx, |s, cx| s.focus(window, cx));
         let typed = cx.subscribe_in(&search, window, |this, _, ev, window, cx| match ev {
             InputEvent::Change => this.look(cx),
@@ -260,7 +261,8 @@ impl Picker {
             .px(px(PAD))
             .pb_1()
             .justify_between()
-            .children(categories.map(|(i, &(icon, name, line))| {
+            .children(categories.map(|(i, (icon, name, line))| {
+                let (icon, name, line) = (*icon, name.clone(), *line);
                 div()
                     .id(("category", i))
                     .size(px(30.))
@@ -272,7 +274,7 @@ impl Picker {
                     .opacity(if current == Some(i) { 1. } else { 0.6 })
                     .when(current == Some(i), |d| d.bg(p.muted))
                     .hover(move |s| s.bg(p.muted).opacity(1.))
-                    .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
+                    .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
                     .child(messages::emoji(icon))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.scroll.scroll_to_item_strict(line, ScrollStrategy::Top);
@@ -289,7 +291,7 @@ impl Picker {
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.muted_fg)
-                    .child(*name);
+                    .child(name.clone());
             }
             Line::Emojis(range) => range.clone(),
         };
@@ -374,7 +376,9 @@ impl Picker {
             )
             .child(
                 tone_button("tones", self.settings.tone)
-                    .tooltip(|window, cx| Tooltip::new("Skin tone").build(window, cx))
+                    .tooltip(|window, cx| {
+                        Tooltip::new(SharedString::from(t!("Skin tone"))).build(window, cx)
+                    })
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.tones = true;
                         cx.notify();
@@ -426,7 +430,7 @@ impl Render for Picker {
                     .p_4()
                     .text_sm()
                     .text_color(p.muted_fg)
-                    .child("No emoji has this name.")
+                    .child(SharedString::from(t!("No emoji has this name.")))
                     .into_any_element(),
                 false => lines
                     .track_scroll(&self.scroll)
@@ -626,9 +630,9 @@ mod tests {
         let recent = ["🔥".into(), "not an emoji".into(), "👍🏿".into()];
         let shown = Shown::all(&recent);
         assert_eq!(shown.categories.len(), 10);
-        assert_eq!(shown.lines[0], Line::Title("Used last"));
+        assert_eq!(shown.lines[0], Line::Title("Used last".into()));
         assert_eq!(shown.lines[1], Line::Emojis(0..2));
-        assert_eq!(shown.lines[2], Line::Title("Smileys and emotions"));
+        assert_eq!(shown.lines[2], Line::Title("Smileys and emotions".into()));
         assert_eq!(shown.lines[3], Line::Emojis(2..2 + COLUMNS));
         assert_eq!(shown.emojis.len(), ALL.len() + 2);
         assert_eq!(shown.category_at(1), Some(0));

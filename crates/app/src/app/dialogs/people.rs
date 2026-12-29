@@ -6,7 +6,7 @@ use super::*;
 pub(in crate::app) struct AddContactDialog {
     pub(super) id: Entity<InputState>,
     name: Entity<InputState>,
-    error: Option<&'static str>,
+    error: Option<SharedString>,
 }
 
 impl HearthApp {
@@ -23,8 +23,8 @@ impl HearthApp {
             None => (None, None),
         };
         let dialog = AddContactDialog {
-            id: Self::text_input("hearth://add/… or 7Hq3…", link, window, cx),
-            name: Self::text_input("Display name", name, window, cx),
+            id: Self::text_input(t!("hearth://add/… or 7Hq3…"), link, window, cx),
+            name: Self::text_input(t!("Display name"), name, window, cx),
             error: None,
         };
         self.open_modal(Modal::AddContact(dialog), window, cx);
@@ -47,7 +47,7 @@ impl HearthApp {
                 }
             }
             Some(Link::Contact(invite)) if invite.id == self.me => {
-                d.error = Some("That is your own ID.");
+                d.error = Some(t!("That is your own ID.").into());
                 return false;
             }
             Some(Link::Contact(mut invite)) => {
@@ -60,7 +60,7 @@ impl HearthApp {
                 self.select(Some(conv), None, window, cx);
             }
             None => {
-                d.error = Some("This is neither an invite link nor an ID.");
+                d.error = Some(t!("This is neither an invite link nor an ID.").into());
                 return false;
             }
         }
@@ -74,19 +74,21 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Dialog {
-        let help = "Paste the link or the ID your contact sent you. A link to a group asks its \
-                    administrators to let you in.";
+        let help = t!(
+            "Paste the link or the ID your contact sent you. A link to a group asks its \
+                    administrators to let you in."
+        );
         dialog
-            .title("Add a contact or join a group")
+            .title(t!("Add a contact or join a group"))
             .body(
                 v_flex()
                     .gap_4()
                     .child(note(help, p))
-                    .child(field("Invite link or ID", Input::new(&d.id), p))
-                    .child(field("Name (only you see it)", Input::new(&d.name), p))
-                    .children(refusal(d.error, p)),
+                    .child(field(t!("Invite link or ID"), Input::new(&d.id), p))
+                    .child(field(t!("Name (only you see it)"), Input::new(&d.name), p))
+                    .children(refusal(d.error.clone(), p)),
             )
-            .footer(self.footer(Some("Add"), cx))
+            .footer(self.footer(Some(t!("Add")), cx))
     }
 
     pub(super) fn contact_dialog(
@@ -109,10 +111,10 @@ impl HearthApp {
                 this.close_modal(window, cx);
             }))
         };
-        let block = Button::new("block-contact").label("Block").icon(I::Ban);
+        let block = Button::new("block-contact").label(t!("Block")).icon(I::Ban);
         let block = part(block.outline(), Command::Block(id));
         let remove = Button::new("remove-contact")
-            .label("Remove contact")
+            .label(t!("Remove contact"))
             .icon(I::Trash);
         let remove = part(remove.danger(), Command::RemoveContact(id));
         dialog
@@ -128,13 +130,16 @@ impl HearthApp {
             .body(
                 v_flex()
                     .gap_4()
-                    .children(announced.map(|n| note(format!("Introduces themselves as “{n}”"), p)))
-                    .child(field("ID", mono_box(identity_to_string(&id), p), p))
+                    .children(
+                        announced
+                            .map(|n| note(t!("Introduces themselves as “%{name}”", name = n), p)),
+                    )
+                    .child(field(t!("ID"), mono_box(identity_to_string(&id), p), p))
                     .when(!self.is_request(conv), |d| {
                         d.child(self.lifetime_field(conv, true, p))
                     })
                     .child(field(
-                        "Safety number",
+                        t!("Safety number"),
                         div()
                             .p_3()
                             .rounded(p.radius)
@@ -157,10 +162,10 @@ impl HearthApp {
                             .text_xs()
                             .text_color(p.muted_fg)
                             .child(icon(I::ShieldCheck, 14., p.muted_fg))
-                            .child(div().flex_1().min_w_0().child(
+                            .child(div().flex_1().min_w_0().child(t!(
                                 "Compare this number with your contact, out loud or in person. If \
-                                 it matches on both sides, nobody is in the middle.",
-                            )),
+                                 it matches on both sides, nobody is in the middle."
+                            ))),
                     )
                     .child(div().h_px().bg(p.border))
                     .child(

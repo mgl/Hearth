@@ -5,18 +5,15 @@ use super::*;
 use gpui_component::checkbox::Checkbox;
 
 /// How long messages may be asked to live.
-const LIFETIMES: [(Option<u32>, &str); 5] = [
-    (None, "Never"),
-    (Some(3600), "1 hour"),
-    (Some(24 * 3600), "1 day"),
-    (Some(7 * 24 * 3600), "1 week"),
-    (Some(30 * 24 * 3600), "30 days"),
-];
+const LIFETIMES: [Option<u32>; 5] = [None, Some(3600), Some(DAY), Some(7 * DAY), Some(30 * DAY)];
+const DAY: u32 = 24 * 3600;
 
 /// Another version of Hearth may offer others.
-pub(in crate::app) fn fmt_lifetime(secs: u32) -> String {
-    let known = LIFETIMES.iter().find(|(s, _)| *s == Some(secs));
-    known.map_or_else(|| format!("{} hours", secs / 3600), |(_, l)| (*l).into())
+pub(in crate::app) fn fmt_lifetime(secs: u32) -> SharedString {
+    match secs % DAY {
+        0 => counted("1 day", "%{count} days", (secs / DAY).into()),
+        _ => counted("1 hour", "%{count} hours", (secs / 3600).into()),
+    }
 }
 
 pub(in crate::app) struct NewGroupDialog {
@@ -34,20 +31,20 @@ fn overrules(admins: &[IdentityKey], me: &IdentityKey, id: &IdentityKey) -> bool
 impl HearthApp {
     pub(in crate::app) fn open_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = NewGroupDialog {
-            name: Self::text_input("Group name", None, window, cx),
+            name: Self::text_input(t!("Group name"), None, window, cx),
             selected: BTreeSet::new(),
         };
         self.open_modal(Modal::CreateGroup(dialog), window, cx);
     }
 
     fn open_new_channel(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
-        let name = Self::text_input("new-channel", None, window, cx);
+        let name = Self::text_input(t!("new-channel"), None, window, cx);
         self.open_modal(Modal::AddChannel { group, name }, window, cx);
     }
 
     fn open_rename_group(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.groups.get(&group).map(|g| g.name.clone());
-        let name = Self::text_input("Group name", name, window, cx);
+        let name = Self::text_input(t!("Group name"), name, window, cx);
         self.open_modal(Modal::RenameGroup { group, name }, window, cx);
     }
 
@@ -60,14 +57,14 @@ impl HearthApp {
     ) -> Dialog {
         let picker = self.contact_picker(&d.selected, &[], p, cx);
         dialog
-            .title("New group")
+            .title(t!("New group"))
             .body(
                 v_flex()
                     .gap_4()
-                    .child(field("Name", Input::new(&d.name), p))
-                    .child(field("Members", picker, p)),
+                    .child(field(t!("Name"), Input::new(&d.name), p))
+                    .child(field(t!("Members"), picker, p)),
             )
-            .footer(self.footer(Some("Create"), cx))
+            .footer(self.footer(Some(t!("Create")), cx))
     }
 
     pub(super) fn add_members_dialog(
@@ -80,9 +77,9 @@ impl HearthApp {
     ) -> Dialog {
         let members = self.groups.get(group).map_or(&[][..], |g| &g.members);
         dialog
-            .title("Add members")
+            .title(t!("Add members"))
             .body(self.contact_picker(selected, members, p, cx))
-            .footer(self.footer(Some("Add"), cx))
+            .footer(self.footer(Some(t!("Add")), cx))
     }
 
     /// Our contacts to choose from, but `exclude`.
@@ -103,7 +100,7 @@ impl HearthApp {
             .overflow_y_scroll()
             .gap_1()
             .when(contacts.peek().is_none(), |d| {
-                d.child(note("No contacts available.", p))
+                d.child(note(t!("No contacts available."), p))
             })
             .children(contacts.map(|c| {
                 let id = c.id;
@@ -139,22 +136,22 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let Some(group) = self.groups.get(&g) else {
-            return dialog.title("Group");
+            return dialog.title(t!("Group"));
         };
         let conv = ConvId::Group(g);
         let admin = group.admins.contains(&self.me);
         let link = self.group_link(group);
         // a title, and what can be added under it
-        let titled = |title: &str, add: Option<Button>| {
+        let titled = |title: SharedString, add: Option<Button>| {
             h_flex()
                 .min_h(px(32.))
                 .gap_2()
-                .child(section_title(title, p).flex_1().min_w_0())
+                .child(section_title(&title, p).flex_1().min_w_0())
                 .children(add)
         };
         let new_channel = admin.then(|| {
             Button::new("add-channel")
-                .label("New channel")
+                .label(t!("New channel"))
                 .icon(I::Plus)
                 .ghost()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -163,7 +160,7 @@ impl HearthApp {
         });
         let add_members = admin.then(|| {
             Button::new("add-members")
-                .label("Add")
+                .label(t!("Add"))
                 .icon(I::UserPlus)
                 .ghost()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -174,7 +171,7 @@ impl HearthApp {
         });
         let rename = admin.then(|| {
             Button::new("rename-group")
-                .label("Rename")
+                .label(t!("Rename"))
                 .icon(I::Pencil)
                 .outline()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -182,17 +179,14 @@ impl HearthApp {
                 }))
         });
         let leave = Button::new("leave-group")
-            .label("Leave the group")
+            .label(t!("Leave the group"))
             .icon(I::LogOut)
             .danger()
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.client.send(Command::LeaveGroup(g));
                 this.close_modal(window, cx);
             }));
-        let members = match group.members.len() {
-            1 => "1 member".to_string(),
-            count => format!("{count} members"),
-        };
+        let members = counted("1 member", "%{count} members", group.members.len() as u64);
         dialog
             .title(
                 h_flex()
@@ -218,12 +212,12 @@ impl HearthApp {
                     })
                     .child(
                         v_flex()
-                            .child(titled(&members, add_members))
+                            .child(titled(members, add_members))
                             .child(self.member_list(group, p)),
                     )
                     .child(
                         v_flex()
-                            .child(titled("Channels", new_channel))
+                            .child(titled(t!("Channels").into(), new_channel))
                             .child(self.channel_list(group, admin, p, cx)),
                     )
                     .child(self.lifetime_field(conv, admin, p))
@@ -264,7 +258,7 @@ impl HearthApp {
                             Button::new(("remove-channel", i))
                                 .icon(I::Trash)
                                 .ghost()
-                                .tooltip("Remove this channel")
+                                .tooltip(t!("Remove this channel"))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     let modal = Modal::RemoveChannel(g, name.clone());
                                     this.open_modal(modal, window, cx)
@@ -293,13 +287,13 @@ impl HearthApp {
                             .text_sm()
                             .child(self.name_of(&m)),
                     )
-                    .when(admin, |d| d.child(small("Admin", p)))
+                    .when(admin, |d| d.child(small(t!("Admin"), p)))
                     .when(m != self.me, |d| d.child(self.block_button(i, m)))
                     .when(overrules(&group.admins, &self.me, &m), |d| {
                         let promote = Button::new(("promote", i)).icon(I::Crown);
                         let promote = match admin {
-                            true => promote.primary().tooltip("No longer admin"),
-                            false => promote.ghost().tooltip("Make admin"),
+                            true => promote.primary().tooltip(t!("No longer admin")),
+                            false => promote.ghost().tooltip(t!("Make admin")),
                         };
                         d.child(promote.on_click(self.sends(Command::SetGroupAdmin {
                             group: group.id,
@@ -310,7 +304,7 @@ impl HearthApp {
                             Button::new(("kick", i))
                                 .icon(I::UserMinus)
                                 .ghost()
-                                .tooltip("Remove from group")
+                                .tooltip(t!("Remove from group"))
                                 .on_click(self.sends(Command::RemoveGroupMember {
                                     group: group.id,
                                     member: m,
@@ -324,10 +318,10 @@ impl HearthApp {
         let b = Button::new(("block", i)).icon(I::Ban);
         if self.blocked.contains_key(&id) {
             let unblock = self.sends(Command::Unblock(id));
-            b.danger().tooltip("Unblock").on_click(unblock)
+            b.danger().tooltip(t!("Unblock")).on_click(unblock)
         } else {
             let block = self.sends(Command::Block(id));
-            b.ghost().tooltip("Block").on_click(block)
+            b.ghost().tooltip(t!("Block")).on_click(block)
         }
     }
 
@@ -347,9 +341,9 @@ impl HearthApp {
         };
         let Some(link) = link else {
             let make = Button::new("link-make")
-                .label("Create a link")
+                .label(t!("Create a link"))
                 .icon(I::Link);
-            return field("Invite link", h_flex().child(set(make, true)), p);
+            return field(t!("Invite link"), h_flex().child(set(make, true)), p);
         };
         let copied = link.clone();
         let row = h_flex()
@@ -359,22 +353,27 @@ impl HearthApp {
                 Button::new("link-copy")
                     .icon(I::Copy)
                     .outline()
-                    .tooltip("Copy the link")
+                    .tooltip(t!("Copy the link"))
                     .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                        window.push_notification(Notification::success("Link copied."), cx);
+                        window.push_notification(Notification::success(t!("Link copied.")), cx);
                     })),
             )
             .when(is_admin, |d| {
                 let new = Button::new("link-new").icon(I::RefreshCw);
                 let off = Button::new("link-off").icon(I::Trash);
-                d.child(set(new.tooltip("New link: this one stops working"), true))
-                    .child(set(off.tooltip("Remove the link"), false))
+                d.child(set(
+                    new.tooltip(t!("New link: this one stops working")),
+                    true,
+                ))
+                .child(set(off.tooltip(t!("Remove the link")), false))
             });
-        let help = "Whoever has this link can join, once an admin is online. Removing someone \
-                    from the group changes it.";
+        let help = t!(
+            "Whoever has this link can join, once an admin is online. Removing someone \
+                    from the group changes it."
+        );
         field(
-            "Invite link",
+            t!("Invite link"),
             v_flex().gap_1().child(row).child(small(help, p)),
             p,
         )
@@ -383,7 +382,8 @@ impl HearthApp {
     /// How long the messages of a conversation live, to choose if we may.
     pub(super) fn lifetime_field(&self, conv: ConvId, ours: bool, p: Pal) -> Div {
         let now = self.lifetime_of(&conv);
-        let choices = LIFETIMES.map(|(secs, label)| {
+        let choices = LIFETIMES.map(|secs| {
+            let label = secs.map_or_else(|| t!("Never").into(), fmt_lifetime);
             let b = Button::new(("lifetime", secs.unwrap_or(0) as usize)).label(label);
             let b = if secs == now {
                 b.primary()
@@ -394,13 +394,13 @@ impl HearthApp {
                 .on_click(self.sends(Command::SetLifetime { conv, secs }))
         });
         let choices = h_flex().flex_wrap().gap_1().children(choices);
-        field("New messages disappear after", choices, p)
+        field(t!("New messages disappear after"), choices, p)
     }
 
     pub(super) fn clear_button(&self, conv: ConvId, cx: &mut Context<Self>) -> Button {
         Button::new("clear-history")
             .icon(I::Eraser)
-            .label("Clear the conversation")
+            .label(t!("Clear the conversation"))
             .outline()
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.open_modal(Modal::ClearHistory(conv), window, cx)

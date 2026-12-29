@@ -42,7 +42,7 @@ impl Engine {
             return false;
         };
         if gr.state.rank(&me).is_none() {
-            self.error("Only an administrator can change the group.");
+            self.error(text!("Only an administrator can change the group."));
             return false;
         }
         let before = gr.state.clone();
@@ -99,7 +99,7 @@ impl Engine {
 
     pub(super) fn set_group_picture(&mut self, g: GroupId, picture: Option<Vec<u8>>) {
         if picture.as_ref().is_some_and(|p| !is_picture(p)) {
-            self.error("This picture cannot be used.");
+            self.error(text!("This picture cannot be used."));
             return;
         }
         self.edit_group(g, GroupEdit::Picture(picture.map(Arc::new)));
@@ -120,7 +120,9 @@ impl Engine {
             return;
         };
         if !gr.state.overrules(&me, &member) {
-            self.error("Only an administrator named before them can remove them.");
+            self.error(text!(
+                "Only an administrator named before them can remove them."
+            ));
             return;
         }
         if self.edit_group(g, GroupEdit::Remove(member)) {
@@ -231,7 +233,10 @@ impl Engine {
         }
         if !gr.state.members.contains(&me) {
             let name = before.name;
-            self.emit(Event::Notice(format!("You were removed from “{name}”.")));
+            self.emit(Event::Notice(text!(
+                "You were removed from “%{group}”.",
+                group = name
+            )));
             self.drop_group(&g);
             return;
         }
@@ -261,7 +266,7 @@ impl Engine {
         self.use_relay_of(invite.relay, "This group");
         let (group, link) = (invite.group, invite.link);
         if self.st.groups.get(&group).is_some_and(|g| g.accepted) {
-            self.emit(Event::Notice("You are in this group already.".into()));
+            self.emit(Event::Notice(text!("You are in this group already.")));
             return;
         }
         let admins: BTreeSet<_> = invite.admins.into_iter().filter(|a| *a != me).collect();
@@ -271,10 +276,15 @@ impl Engine {
         self.st.joining.insert(group, admins);
         self.dirty = true;
         let name = clean(&invite.name, MAX_NAME, false);
-        let name = if name.is_empty() { "the group" } else { &name };
-        self.emit(Event::Notice(format!(
-            "Asked to join {name}. It appears here once one of its administrators is online."
-        )));
+        self.emit(Event::Notice(match name.is_empty() {
+            true => text!(
+                "Asked to join the group. It appears here once one of its administrators is online."
+            ),
+            false => text!(
+                "Asked to join %{group}. It appears here once one of its administrators is online.",
+                group = name
+            ),
+        }));
     }
 
     /// `from` has a link to a group of ours.
@@ -304,7 +314,9 @@ impl Engine {
             self.dirty = true;
             if asked.is_empty() {
                 self.st.joining.remove(&group);
-                self.error("This link to a group no longer works. Ask for a new one.");
+                self.error(text!(
+                    "This link to a group no longer works. Ask for a new one."
+                ));
             }
         }
     }

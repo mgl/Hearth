@@ -1,6 +1,7 @@
 //! What the client core tells: every event changes the view here.
 
 use super::*;
+use crate::i18n::say;
 
 /// Where an event shows.
 #[derive(Clone, Copy, PartialEq)]
@@ -71,9 +72,9 @@ impl HearthApp {
                 tracing::debug!("ui: passphrase {}", if on { "set" } else { "removed" });
                 window.push_notification(
                     Notification::success(if on {
-                        "Passphrase set: Hearth asks for it at each start."
+                        t!("Passphrase set: Hearth asks for it at each start.")
                     } else {
-                        "Passphrase removed."
+                        t!("Passphrase removed.")
                     }),
                     cx,
                 );
@@ -87,7 +88,9 @@ impl HearthApp {
             Event::Removed => {
                 self.removed = true;
                 window.push_notification(
-                    Notification::warning("Your main device removed this one: it stays offline."),
+                    Notification::warning(t!(
+                        "Your main device removed this one: it stays offline."
+                    )),
                     cx,
                 );
             }
@@ -142,7 +145,7 @@ impl HearthApp {
                 }
                 if !window.is_window_active() {
                     let about = About::Conv(a.conv, a.channel);
-                    self.notify(about, a.title, a.body, Vec::new(), cx);
+                    self.notify(about, say(&a.title), say(&a.body), Vec::new(), cx);
                 }
             }
             Event::AlertSettings(a) => self.alerts = a,
@@ -177,7 +180,7 @@ impl HearthApp {
             }
             Event::FileFailed { id, reason, .. } => {
                 if self.save_when_ready.remove(&id) {
-                    window.push_notification(Notification::error(reason.clone()), cx);
+                    window.push_notification(Notification::error(say(&reason)), cx);
                 }
                 self.files.insert(id, FileSlot::Failed(reason));
                 self.remeasure(id);
@@ -198,8 +201,8 @@ impl HearthApp {
                 self.playing = p;
             }
 
-            Event::Notice(s) => window.push_notification(Notification::info(s), cx),
-            Event::Error(s) => window.push_notification(Notification::error(s), cx),
+            Event::Notice(s) => window.push_notification(Notification::info(say(&s)), cx),
+            Event::Error(s) => window.push_notification(Notification::error(say(&s)), cx),
         }
     }
 
@@ -240,6 +243,9 @@ impl HearthApp {
         self.graphics_card = s.graphics_card;
         self.screen_sound = s.screen_sound;
         crate::theme::saved(s.appearance, window, cx);
+        if crate::i18n::saved(s.language) {
+            self.language_changed(window, cx);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.look_for_updates(window, cx);
         if !self.is_set_up() {
@@ -315,7 +321,7 @@ impl HearthApp {
         }
         let error = |c: &Option<CallView>| c.as_ref().and_then(|c| c.audio_error.clone());
         if let Some(e) = error(&c).filter(|e| error(&self.call).as_ref() != Some(e)) {
-            let e = format!("Audio unavailable: {e}");
+            let e = t!("Audio unavailable: %{error}", error = e);
             window.push_notification(Notification::error(e), cx);
         }
         self.set_call(c, window);

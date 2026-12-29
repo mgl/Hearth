@@ -498,7 +498,7 @@ fn list(
             Ok(e) => events.try_send(e),
             Err(e) => {
                 tracing::warn!("{e}");
-                events.try_send(Event::Error(e))
+                events.try_send(Event::Error(e.into()))
             }
         };
     };
@@ -560,7 +560,7 @@ mod tests {
         let found = told(Ok(Event::Cameras(Vec::new())));
         assert!(matches!(found, Event::Cameras(_)));
         let refused = told(Err("no portal".into()));
-        assert!(matches!(refused, Event::Error(e) if e == "no portal"));
+        assert!(matches!(refused, Event::Error(e) if e.to_string() == "no portal"));
     }
 
     #[test]

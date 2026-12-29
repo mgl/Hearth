@@ -311,7 +311,7 @@ async fn files_end_to_end() {
         reply: None,
     });
     wait(&a, "size error", |e| match e {
-        Event::Error(s) if s.contains("too large") => Some(()),
+        Event::Error(s) if s.to_string().contains("too large") => Some(()),
         _ => None,
     })
     .await;
@@ -418,7 +418,7 @@ async fn voice_messages_end_to_end() {
             .await
         }
     };
-    assert!(error.contains("sound devices"), "{error}");
+    assert!(error.to_string().contains("sound devices"), "{error}");
 
     // no recording without a microphone
     b.h.send(Command::RecordVoice {
@@ -430,12 +430,12 @@ async fn voice_messages_end_to_end() {
         _ => None,
     })
     .await;
-    assert!(error.contains("sound devices"), "{error}");
+    assert!(error.to_string().contains("sound devices"), "{error}");
 }
 
 async fn failed(p: &Peer) -> String {
     wait(p, "a failure", |e| match e {
-        Event::FileFailed { reason, .. } => Some(reason.clone()),
+        Event::FileFailed { reason, .. } => Some(reason.to_string()),
         _ => None,
     })
     .await
@@ -495,7 +495,7 @@ async fn a_large_file_survives_a_restart_on_both_sides() {
         reply: None,
     });
     let not_a_file = wait(&a, "an error", |e| match e {
-        Event::Error(e) => Some(e.clone()),
+        Event::Error(e) => Some(e.to_string()),
         _ => None,
     });
     assert!(not_a_file.await.contains("not a file"));
@@ -587,7 +587,7 @@ async fn the_relay_sets_the_largest_file() {
     };
     let large = send(40_000_001);
     let error = wait(&a, "an error", |e| match e {
-        Event::Error(e) => Some(e.clone()),
+        Event::Error(e) => Some(e.to_string()),
         _ => None,
     });
     let error = error.await;

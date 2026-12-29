@@ -12,13 +12,13 @@ impl HearthApp {
         };
         let done = (ms as f32 / total.max(1) as f32).clamp(0., 1.);
         let failed = match self.files.get(&m.id) {
-            Some(FileSlot::Failed(r)) => Some(r.clone()),
+            Some(FileSlot::Failed(r)) => Some(crate::i18n::say(r)),
             _ => None,
         };
         let label = match (&failed, playing) {
             (Some(r), _) => r.clone(),
-            (None, Some(_)) => format!("{} / {}", fmt_ms(ms), fmt_ms(total)),
-            (None, None) => fmt_ms(total),
+            (None, Some(_)) => format!("{} / {}", fmt_ms(ms), fmt_ms(total)).into(),
+            (None, None) => fmt_ms(total).into(),
         };
         h_flex()
             .w(px(300.))
@@ -39,7 +39,11 @@ impl HearthApp {
                         I::Play
                     })
                     .ghost()
-                    .tooltip(if playing.is_some() { "Stop" } else { "Play" })
+                    .tooltip(if playing.is_some() {
+                        t!("Stop")
+                    } else {
+                        t!("Play")
+                    })
                     .disabled(m.status == MessageStatus::Failed)
                     .on_click(self.sends(match playing {
                         Some(_) => Command::StopVoice,
@@ -79,9 +83,9 @@ impl HearthApp {
             .icon(I::Mic)
             .ghost()
             .tooltip(if self.call.is_some() {
-                "No voice messages during a call"
+                t!("No voice messages during a call")
             } else {
-                "Record a voice message"
+                t!("Record a voice message")
             })
             .disabled(busy)
             .on_click(self.sends(Command::RecordVoice {
@@ -102,20 +106,20 @@ impl HearthApp {
                     .flex_1()
                     .text_sm()
                     .text_color(p.fg)
-                    .child(format!("Recording {}", fmt_ms(ms))),
+                    .child(t!("Recording %{time}", time = fmt_ms(ms))),
             )
             .child(
                 Button::new("voice-drop")
                     .icon(I::Trash)
                     .ghost()
-                    .tooltip("Drop")
+                    .tooltip(t!("Drop"))
                     .on_click(self.sends(Command::StopRecording { send: false })),
             )
             .child(
                 Button::new("voice-send")
                     .icon(I::SendHorizontal)
                     .primary()
-                    .tooltip("Send the voice message")
+                    .tooltip(t!("Send the voice message"))
                     .on_click(self.sends(Command::StopRecording { send: true })),
             )
     }

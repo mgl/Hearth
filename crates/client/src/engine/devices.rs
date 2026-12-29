@@ -175,7 +175,11 @@ impl Engine {
         match open_record(&person, &data) {
             Ok((list, _)) if person == self.me() => self.own_devices_learnt(list),
             Ok((_, devices)) => self.learn(devices),
-            Err(e) => self.error(format!("Invalid devices for {}: {e}", short(&person))),
+            Err(e) => self.error(text!(
+                "Invalid devices for %{who}: %{error}",
+                who = short(&person),
+                error = e
+            )),
         }
     }
 
@@ -197,7 +201,7 @@ impl Engine {
         };
         let record = match root.record(&self.st.own_devices) {
             Ok(r) => r,
-            Err(e) => return self.error(format!("Could not sign our devices: {e}")),
+            Err(e) => return self.error(text!("Could not sign our devices: %{error}", error = e)),
         };
         let (version, costs) = (record.version, self.devices_cost);
         let (wallet, tx, me) = (self.wallet.clone(), self.internal_tx.clone(), self.me());

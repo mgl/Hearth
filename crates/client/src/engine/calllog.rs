@@ -121,7 +121,7 @@ mod tests {
         b.peer_says(now, DirectContent::CallCancel { call: given_up });
         assert_eq!(b.log(), (vec![(false, CallEnd::Missed)], 1));
         let told = std::iter::from_fn(|| b.events.try_recv().ok())
-            .filter(|e| matches!(e, Event::Alert(a) if a.body == "Missed call"));
+            .filter(|e| matches!(e, Event::Alert(a) if a.body.to_string() == "Missed call"));
         assert_eq!(told.count(), 1);
 
         b.peer_says(now, DirectContent::CallInvite { call: expired });

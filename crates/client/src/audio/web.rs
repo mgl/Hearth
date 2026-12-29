@@ -13,6 +13,7 @@
 use crate::api::{DeviceChoice, Event};
 use crate::engine::Internal;
 use crate::media::MediaShared;
+use crate::text::text;
 use crate::web::{Slot, get, kind, msg, post_ui};
 use anyhow::Result;
 use hearth_proto::IdentityKey;
@@ -359,7 +360,7 @@ impl Inner {
                 self.playing.set(0);
                 let _ = self
                     .events
-                    .try_send(Event::Error("This voice message cannot be played.".into()));
+                    .try_send(Event::Error(text!("This voice message cannot be played.")));
             }
             Some("ready") => {
                 let v = get(&data, "version").as_string().unwrap_or_default();

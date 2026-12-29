@@ -7,7 +7,9 @@ impl Engine {
     /// then has to stop.
     pub(super) fn restore(&mut self, backup: &[u8], passphrase: &str) -> bool {
         if !self.st.is_new() {
-            self.error("Only a new profile can take a backup: this one has contacts.");
+            self.error(text!(
+                "Only a new profile can take a backup: this one has contacts."
+            ));
             return false;
         }
         match self.storage.restore(backup, passphrase) {
@@ -18,7 +20,10 @@ impl Engine {
                 true
             }
             Err(e) => {
-                self.error(format!("Could not open the backup: {e:#}."));
+                self.error(text!(
+                    "Could not open the backup: %{error}.",
+                    error = format!("{e:#}")
+                ));
                 false
             }
         }

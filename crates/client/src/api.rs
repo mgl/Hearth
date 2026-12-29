@@ -2,6 +2,7 @@
 
 mod links;
 
+use crate::text::Text;
 use links::hex;
 pub use links::{DeviceLink, GroupInvite, Invite, Link};
 
@@ -369,6 +370,8 @@ pub enum Command {
     /// profile. Desktop only: browsers have their own.
     SetProxy(ProxySettings),
     SetPicker(PickerSettings),
+    /// The language of the interface (BCP 47); `None` follows the system.
+    SetLanguage(Option<String>),
     /// Enumerate microphones and speakers; answered by [`Event::AudioDevices`].
     ListAudioDevices,
     /// Microphone and speakers to use; applies at once, including to a call
@@ -811,8 +814,8 @@ pub struct Alert {
     /// Where the message is, in a group.
     pub channel: Option<String>,
     /// Who, and in which group.
-    pub title: String,
-    pub body: String,
+    pub title: Text,
+    pub body: Text,
 }
 
 /// A sound device, or a camera. `id` is stable across restarts where the platform allows
@@ -882,6 +885,8 @@ pub struct Snapshot {
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
+    /// `None` follows the system.
+    pub language: Option<String>,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     /// Those not at 100 % ([`Command::SetVolume`]).
@@ -1011,7 +1016,7 @@ pub enum Event {
     FileFailed {
         conv: ConvId,
         id: MsgId,
-        reason: String,
+        reason: Text,
     },
     /// The voice message being recorded, a few times a second; `None` once
     /// it is sent or dropped.
@@ -1019,8 +1024,8 @@ pub enum Event {
     /// The voice message being played, a few times a second; `None` when it
     /// ends or stops.
     Playing(Option<PlayingView>),
-    Notice(String),
-    Error(String),
+    Notice(Text),
+    Error(Text),
 }
 
 #[cfg(test)]

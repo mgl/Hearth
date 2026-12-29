@@ -13,10 +13,10 @@ pub(super) fn fmt_ms(ms: u32) -> String {
 
 pub(super) fn fmt_size(n: u64) -> String {
     match n {
-        0..1_000 => format!("{n} B"),
-        1_000..1_000_000 => format!("{:.1} KB", n as f64 / 1e3),
-        1_000_000..1_000_000_000 => format!("{:.1} MB", n as f64 / 1e6),
-        _ => format!("{:.2} GB", n as f64 / 1e9),
+        0..1_000 => t!("%{n} B", n = n).into(),
+        1_000..1_000_000 => t!("%{n} KB", n = decimal(n as f64 / 1e3, 1)).into(),
+        1_000_000..1_000_000_000 => t!("%{n} MB", n = decimal(n as f64 / 1e6, 1)).into(),
+        _ => t!("%{n} GB", n = decimal(n as f64 / 1e9, 2)).into(),
     }
 }
 
@@ -92,12 +92,14 @@ pub(super) fn fmt_time(ts: u64) -> String {
     let Some((t, today)) = local(ts) else {
         return String::new();
     };
-    let format = match t.date() {
-        d if d == today => "%H:%M",
-        d if d.year() == today.year() => "%b %-d, %H:%M",
-        _ => "%b %-d, %Y, %H:%M",
-    };
-    t.strftime(format).to_string()
+    let time = t.strftime("%H:%M");
+    match t.date() {
+        d if d == today => time.to_string(),
+        d => {
+            let date = date_name(d, &month_name(d.month(), true), today);
+            t!("%{date}, %{time}", date = date, time = time).into()
+        }
+    }
 }
 
 /// The day, as it separates messages.
@@ -107,10 +109,68 @@ pub(super) fn fmt_day(ts: u64) -> String {
 
 fn day_name(day: jiff::civil::Date, today: jiff::civil::Date) -> String {
     match day {
-        _ if day == today => "Today".into(),
-        _ if day.tomorrow().is_ok_and(|d| d == today) => "Yesterday".into(),
-        _ if day.year() == today.year() => day.strftime("%A, %B %-d").to_string(),
-        _ => day.strftime("%A, %B %-d, %Y").to_string(),
+        _ if day == today => t!("Today").into(),
+        _ if day.tomorrow().is_ok_and(|d| d == today) => t!("Yesterday").into(),
+        _ => {
+            let date = date_name(day, &month_name(day.month(), false), today);
+            t!(
+                "%{weekday}, %{date}",
+                weekday = weekday_name(day),
+                date = date
+            )
+            .into()
+        }
+    }
+}
+
+/// A day, with its year unless it is this one.
+fn date_name(day: jiff::civil::Date, month: &str, today: jiff::civil::Date) -> String {
+    let (d, y) = (day.day(), day.year());
+    match y == today.year() {
+        true => t!("%{month} %{day}", month = month, day = d).into(),
+        false => t!("%{month} %{day}, %{year}", month = month, day = d, year = y).into(),
+    }
+}
+
+fn weekday_name(day: jiff::civil::Date) -> Cow<'static, str> {
+    use jiff::civil::Weekday as W;
+    match day.weekday() {
+        W::Monday => t!("Monday"),
+        W::Tuesday => t!("Tuesday"),
+        W::Wednesday => t!("Wednesday"),
+        W::Thursday => t!("Thursday"),
+        W::Friday => t!("Friday"),
+        W::Saturday => t!("Saturday"),
+        W::Sunday => t!("Sunday"),
+    }
+}
+
+/// A month, as it is written beside a day: some languages decline it.
+fn month_name(month: i8, short: bool) -> Cow<'static, str> {
+    match (month, short) {
+        (1, false) => t!("January"),
+        (2, false) => t!("February"),
+        (3, false) => t!("March"),
+        (4, false) => t!("April"),
+        (5, _) => t!("May"),
+        (6, false) => t!("June"),
+        (7, false) => t!("July"),
+        (8, false) => t!("August"),
+        (9, false) => t!("September"),
+        (10, false) => t!("October"),
+        (11, false) => t!("November"),
+        (12, false) => t!("December"),
+        (1, _) => t!("Jan"),
+        (2, _) => t!("Feb"),
+        (3, _) => t!("Mar"),
+        (4, _) => t!("Apr"),
+        (6, _) => t!("Jun"),
+        (7, _) => t!("Jul"),
+        (8, _) => t!("Aug"),
+        (9, _) => t!("Sep"),
+        (10, _) => t!("Oct"),
+        (11, _) => t!("Nov"),
+        _ => t!("Dec"),
     }
 }
 
@@ -196,13 +256,13 @@ pub(super) fn dot(color: Hsla, size: f32) -> Div {
     div().flex_none().size(px(size)).rounded_full().bg(color)
 }
 
-pub(super) fn section(label: &str, p: Pal) -> Div {
+pub(super) fn section(label: impl Into<SharedString>, p: Pal) -> Div {
     h_flex().px_2().pt_4().pb_1().justify_between().child(
         div()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.muted_fg)
-            .child(label.to_string()),
+            .child(label.into()),
     )
 }
 
@@ -225,7 +285,7 @@ pub(super) fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> State
         })
 }
 
-pub(super) fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
+pub(super) fn field(label: impl Into<SharedString>, body: impl IntoElement, p: Pal) -> Div {
     v_flex()
         .gap_1p5()
         .child(
@@ -233,17 +293,17 @@ pub(super) fn field(label: &str, body: impl IntoElement, p: Pal) -> Div {
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.fg)
-                .child(label.to_string()),
+                .child(label.into()),
         )
         .child(body)
 }
 
-pub(super) fn section_title(label: &str, p: Pal) -> Div {
+pub(super) fn section_title(label: impl AsRef<str>, p: Pal) -> Div {
     div()
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.muted_fg)
-        .child(label.to_uppercase())
+        .child(label.as_ref().to_uppercase())
 }
 
 pub(super) fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {

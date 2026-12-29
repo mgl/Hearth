@@ -86,7 +86,7 @@ impl Engine {
         });
     }
 
-    pub(super) fn opened(&mut self, to: Sending, file: Result<OutFile, String>) {
+    pub(super) fn opened(&mut self, to: Sending, file: Result<OutFile, Text>) {
         match file {
             Ok(file) => self.send_file(to, file),
             Err(e) => self.error(e),
@@ -101,7 +101,11 @@ impl Engine {
     }
 
     fn too_large(&self, name: &str, max: u64) {
-        self.error(format!("{name} is too large (at most {}).", size(max)));
+        self.error(text!(
+            "%{name} is too large (at most %{max}).",
+            name = name,
+            max = size(max)
+        ));
     }
 
     fn send_file(&mut self, to: Sending, file: OutFile) {
@@ -155,7 +159,7 @@ impl Engine {
         self.uploads.insert(id, Upload { source, _task });
     }
 
-    pub(super) fn reopened(&mut self, id: MsgId, file: Result<OutFile, String>) {
+    pub(super) fn reopened(&mut self, id: MsgId, file: Result<OutFile, Text>) {
         match file {
             Ok(file) => self.start_upload(id, file),
             Err(e) => self.uploaded(id, Err(e)),
@@ -195,12 +199,12 @@ impl Engine {
         let uploads = self.st.uploads.iter();
         let larger = uploads.filter(|(_, u)| u.view.size > max);
         for id in larger.map(|(id, _)| *id).collect::<Vec<_>>() {
-            let reason = format!("This relay takes files of at most {}.", size(max));
+            let reason = text!("This relay takes files of at most %{max}.", max = size(max));
             self.uploaded(id, Err(reason));
         }
     }
 
-    pub(super) fn uploaded(&mut self, id: MsgId, result: Result<Vec<Part>, String>) {
+    pub(super) fn uploaded(&mut self, id: MsgId, result: Result<Vec<Part>, Text>) {
         let source = self.uploads.remove(&id).map(|u| u.source);
         let Some(u) = self.st.uploads.remove(&id) else {
             return;
@@ -254,13 +258,13 @@ impl Engine {
                     self.emit(Event::File { conv, id, data });
                 }
                 Source::Disk { .. } => {
-                    self.fetch_failed(conv, id, "This file is being sent.".into());
+                    self.fetch_failed(conv, id, text!("This file is being sent."));
                 }
             }
             return;
         }
         let Some(file) = self.st.files.get(&id).cloned() else {
-            self.fetch_failed(conv, id, "This file is not available.".into());
+            self.fetch_failed(conv, id, text!("This file is not available."));
             return;
         };
         if let Some(data) = self.files.get(&file.id()) {
@@ -269,8 +273,8 @@ impl Engine {
             return;
         }
         if file.size > MAX_IN_MEMORY {
-            let reason = "Too large for a browser: open it in the app.";
-            self.fetch_failed(conv, id, reason.into());
+            let reason = text!("Too large for a browser: open it in the app.");
+            self.fetch_failed(conv, id, reason);
             return;
         }
         if self.downloads.contains_key(&id) {
@@ -285,7 +289,7 @@ impl Engine {
         &mut self,
         (conv, id): (ConvId, MsgId),
         blob: BlobId,
-        result: Result<Vec<u8>, String>,
+        result: Result<Vec<u8>, Text>,
         from_disk: bool,
     ) {
         self.downloads.remove(&id);
@@ -308,7 +312,7 @@ impl Engine {
         self.emit(Event::File { conv, id, data });
     }
 
-    fn fetch_failed(&mut self, conv: ConvId, id: MsgId, reason: String) {
+    fn fetch_failed(&mut self, conv: ConvId, id: MsgId, reason: Text) {
         if self.notes.fetching == Some((conv, id)) {
             self.notes.fetching = None;
             self.emit(Event::Playing(None));
@@ -336,7 +340,7 @@ impl Engine {
             },
             (None, None) => {
                 self.st.saves.remove(&id);
-                self.fetch_failed(conv, id, "This file is not available.".into());
+                self.fetch_failed(conv, id, text!("This file is not available."));
                 return;
             }
         };
@@ -344,7 +348,7 @@ impl Engine {
         self.saves.insert(id, Saving { conv, to, _task });
     }
 
-    pub(super) fn file_saved(&mut self, conv: ConvId, id: MsgId, result: Result<(), String>) {
+    pub(super) fn file_saved(&mut self, conv: ConvId, id: MsgId, result: Result<(), Text>) {
         self.saves.remove(&id);
         self.st.saves.remove(&id);
         self.dirty = true;
@@ -375,7 +379,7 @@ impl Engine {
     }
 
     pub(super) fn cancel_file(&mut self, conv: ConvId, id: MsgId) {
-        let reason = String::from("Cancelled.");
+        let reason = text!("Cancelled.");
         if self.st.uploads.contains_key(&id) {
             self.uploaded(id, Err(reason));
         } else if self.stop_saving(id) {

@@ -16,6 +16,7 @@ mod fetch;
 mod install;
 
 use crate::api::ProxySettings;
+use crate::text::{Text, text};
 use anyhow::{Context, Result, ensure};
 use fetch::{download, get};
 use hearth_crypto::prims::sha256;
@@ -69,7 +70,7 @@ pub enum Found {
     /// This version is downloaded: the next start installs it.
     Ready(String),
     /// This version is for the user to install, and why.
-    ByHand(String, &'static str),
+    ByHand(String, Text),
 }
 
 /// The key, unless it is empty: what the release workflow gives when the
@@ -155,7 +156,7 @@ fn look_at(
     dir: &Path,
     key: &IdentityKey,
     current: &str,
-    obstacle: Option<&'static str>,
+    obstacle: Option<Text>,
     proxy: &ProxySettings,
 ) -> Result<Option<Found>> {
     let Some(update) = check(base, key, current, proxy)? else {
@@ -163,7 +164,7 @@ fn look_at(
     };
     let obstacle = obstacle.or_else(|| {
         let failed = refused(dir).as_ref() == Some(&update.version);
-        failed.then_some("It could not be installed on this computer.")
+        failed.then(|| text!("It could not be installed on this computer."))
     });
     if let Some(why) = obstacle {
         return Ok(Some(Found::ByHand(update.version, why)));
@@ -505,8 +506,9 @@ mod tests {
             )
             .unwrap()
         };
+        let package = Text::from("a package".to_string());
         let by_hand = |why| Some(Found::ByHand("0.2.0".into(), why));
-        assert_eq!(look(Some("a package")), by_hand("a package"));
+        assert_eq!(look(Some(package.clone())), by_hand(package));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(REFUSED), "0.2.0").unwrap();
         assert!(matches!(look(None), Some(Found::ByHand(..))));
