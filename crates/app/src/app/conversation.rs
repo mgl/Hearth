@@ -17,13 +17,6 @@ impl HearthApp {
         }
     }
 
-    fn is_muted(&self, conv: &ConvId) -> bool {
-        match conv {
-            ConvId::Direct(p) => self.contacts.get(p).is_some_and(|c| c.muted),
-            ConvId::Group(g) => self.groups.get(g).is_some_and(|g| g.muted),
-        }
-    }
-
     fn is_pinned(&self, conv: &ConvId) -> bool {
         match conv {
             ConvId::Direct(p) => self.contacts.get(p).is_some_and(|c| c.pinned),
@@ -39,7 +32,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + use<> {
         let (view, client) = (cx.entity(), self.client.clone());
-        let (muted, pinned) = (self.is_muted(&conv), self.is_pinned(&conv));
+        let (alerts, pinned) = (self.alerts_menu(conv), self.is_pinned(&conv));
         // to call, or to go to the voice channel
         let call = match conv {
             ConvId::Direct(who) => {
@@ -51,7 +44,7 @@ impl HearthApp {
                 join.map(|c| (I::Headphones, t!("Join voice"), c))
             }
         };
-        move |menu, _, _| {
+        move |menu, window, cx| {
             let item =
                 |icon, label: Cow<'static, str>| PopupMenuItem::new(label).icon(Icon::new(icon));
             let sends = |item: PopupMenuItem, command: Command| {
@@ -61,10 +54,6 @@ impl HearthApp {
             let pin = match pinned {
                 false => item(I::Pin, t!("Pin to the top")),
                 true => item(I::PinOff, t!("Unpin")),
-            };
-            let mute = match muted {
-                false => item(I::BellOff, t!("Mute notifications")),
-                true => item(I::Bell, t!("Unmute notifications")),
             };
             let menu = match call.clone() {
                 Some((icon, label, call)) => menu.item(sends(item(icon, label), call)).separator(),
@@ -91,13 +80,13 @@ impl HearthApp {
                         pinned: !pinned,
                     },
                 ))
-                .item(sends(
-                    mute,
-                    Command::MuteConv {
-                        conv,
-                        muted: !muted,
-                    },
-                ))
+                .submenu_with_icon(
+                    Some(Icon::new(I::Bell)),
+                    t!("Notifications"),
+                    window,
+                    cx,
+                    alerts.clone(),
+                )
                 .separator();
             let menu = rename.into_iter().fold(menu, PopupMenu::item);
             menu.item(details.on_click(move |_, window, cx| {

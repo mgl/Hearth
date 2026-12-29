@@ -39,9 +39,12 @@ The first release. Hearth has:
   that strangers cannot fill, and an app that neither a flood nor a message made
   to crash it stops. Whoever sends or misses a message that a limit stopped is
   told.
+- **Notifications** for all messages, only those that mention you, or none: in
+  general for contacts and for groups, and for one conversation. `@everyone`
+  names a whole group, and each member decides whether it counts.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
-  notifications and their volume, quality of videos.
+  volume of notifications, quality of videos.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and

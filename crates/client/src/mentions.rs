@@ -23,6 +23,10 @@ pub fn mentions(body: &str, name: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// What names everyone in a group, in every language: what is sent is what
+/// the others read.
+pub const EVERYONE: &str = "everyone";
+
 #[cfg(test)]
 mod tests {
     use super::*;

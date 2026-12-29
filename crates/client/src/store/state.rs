@@ -3,9 +3,9 @@
 use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
-    AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, HISTORY_OF_REQUEST,
-    MessageStatus, MessageView, MsgId, PickerSettings, Preferences, ProxySettings, PushToTalk,
-    REQUESTS_MAX, Relay, Sharing, Status, VoiceSettings,
+    AlertSettings, Appearance, AttachmentView, ConvAlerts, ConvId, DeviceChoice,
+    HISTORY_OF_REQUEST, MessageStatus, MessageView, MsgId, PickerSettings, Preferences,
+    ProxySettings, PushToTalk, REQUESTS_MAX, Relay, Sharing, Status, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -48,7 +48,7 @@ pub struct Contact {
     pub status: Option<Status>,
     pub accepted: bool,
     pub unread: u32,
-    pub muted: bool,
+    pub alerts: ConvAlerts,
     pub pinned: bool,
     /// Seconds after which our messages with them disappear.
     pub lifetime: Option<u32>,

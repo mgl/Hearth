@@ -2,7 +2,8 @@
 //! system notifications, and the ringtone.
 
 use super::*;
-use crate::api::{Alert, AlertSettings};
+use crate::api::{Alert, AlertSettings, ConvAlerts, Tell};
+use crate::mentions::{EVERYONE, mentions};
 
 /// Least time between two alerts of a conversation: the messages in between
 /// make one. It doubles until the user reads them, up to [`ALERT_GAP_MAX`].
@@ -73,9 +74,19 @@ impl Engine {
         known.map_or_else(|| short(id), |c| c.name.clone())
     }
 
-    /// Whether a message names us.
-    fn mentioned(&self, m: &MessageView) -> bool {
-        !crate::mentions::mentions(&m.body, &self.st.display_name).is_empty()
+    pub(super) fn tells(&self, conv: &ConvId, own: &ConvAlerts) -> Tell {
+        self.st.alerts.tells(conv, own)
+    }
+
+    /// Whether a group's message that names us, or not, makes an alert.
+    fn tells_of(&self, m: &MessageView, own: &ConvAlerts) -> bool {
+        let names = |who| !mentions(&m.body, who).is_empty();
+        let everyone = own.everyone.unwrap_or(self.st.alerts.everyone);
+        match self.tells(&m.conv, own) {
+            Tell::All => true,
+            Tell::Mentions => names(&self.st.display_name) || (everyone && names(EVERYONE)),
+            Tell::Nothing => false,
+        }
     }
 
     /// Tell of a message that just arrived. Of a stranger's, only that they
@@ -84,14 +95,11 @@ impl Engine {
         let mut name = self.name_of(&m.from);
         let (title, asks) = match &m.conv {
             ConvId::Direct(p) => match self.st.contacts.get(p) {
-                Some(c) if !c.muted => (name, !c.accepted),
+                Some(c) if self.tells_of(m, &c.alerts) => (name, !c.accepted),
                 _ => return,
             },
             ConvId::Group(g) => match self.st.groups.get(g) {
-                Some(g)
-                    if g.accepted
-                        && (!g.muted && !self.st.alerts.only_mentions || self.mentioned(m)) =>
-                {
+                Some(g) if g.accepted && self.tells_of(m, &g.alerts) => {
                     let says = g.people.get(&m.from).filter(|p| !p.name.is_empty());
                     if let Some(p) = says.filter(|_| !self.st.contacts.contains_key(&m.from)) {
                         name = format!("{} (?)", p.name); // no one vouches for it
@@ -124,7 +132,8 @@ impl Engine {
 
     /// Tell of a stranger's invitation to a group.
     pub(super) fn alert_invitation(&mut self, from: &IdentityKey, g: &GroupId) {
-        if let Some(gr) = self.st.groups.get(g).filter(|g| !g.accepted) {
+        let wanted = self.st.alerts.groups != Tell::Nothing;
+        if let Some(gr) = self.st.groups.get(g).filter(|g| wanted && !g.accepted) {
             let alert = Alert {
                 conv: ConvId::Group(*g),
                 channel: None,
@@ -136,7 +145,7 @@ impl Engine {
     }
 
     fn alert(&mut self, key: Option<ConvId>, count: u32, a: Alert) {
-        if self.st.alerts.do_not_disturb {
+        if !self.st.alerts.enabled || self.st.alerts.do_not_disturb {
             return;
         }
         let gap = match self.told.get_mut(&key) {
@@ -220,23 +229,32 @@ impl Engine {
 
     pub(super) fn set_alerts(&mut self, a: AlertSettings) {
         if a != self.st.alerts {
-            self.st.alerts = a;
+            let was = std::mem::replace(&mut self.st.alerts, a);
             self.dirty = true;
             self.told.clear();
             self.burst = Burst::default();
             self.ring();
             self.share_presence();
+            if (was.contacts, was.groups) != (a.contacts, a.groups) {
+                self.emit_muted();
+            }
         }
         self.emit(Event::AlertSettings(a));
     }
 
-    pub(super) fn mute_conv(&mut self, conv: ConvId, muted: bool) {
+    /// The general settings changed, and with them what the views say.
+    fn emit_muted(&self) {
+        self.st.contacts.keys().for_each(|p| self.emit_contact(p));
+        self.st.groups.keys().for_each(|g| self.emit_group(g));
+    }
+
+    pub(super) fn set_conv_alerts(&mut self, conv: ConvId, alerts: ConvAlerts) {
         let was = match &conv {
-            ConvId::Direct(p) => self.st.contacts.get_mut(p).map(|c| &mut c.muted),
-            ConvId::Group(g) => self.st.groups.get_mut(g).map(|g| &mut g.muted),
+            ConvId::Direct(p) => self.st.contacts.get_mut(p).map(|c| &mut c.alerts),
+            ConvId::Group(g) => self.st.groups.get_mut(g).map(|g| &mut g.alerts),
         };
         let Some(was) = was else { return };
-        *was = muted;
+        *was = alerts;
         self.forget_alerts(&conv);
         self.dirty = true;
         self.emit_conv(&conv);
@@ -318,6 +336,14 @@ mod tests {
         (title.into(), body.into())
     }
 
+    fn tell(conv: ConvId, messages: Tell) -> Command {
+        let alerts = ConvAlerts {
+            messages: Some(messages),
+            everyone: None,
+        };
+        Command::SetConvAlerts { conv, alerts }
+    }
+
     #[tokio::test]
     async fn messages_close_together_make_one_alert() {
         let mut b = Bench::new("alerts");
@@ -356,15 +382,11 @@ mod tests {
         // read, muted or removed meanwhile
         for stop in [
             Command::MarkRead(*DIRECT),
-            Command::MuteConv {
-                conv: *DIRECT,
-                muted: true,
-            },
+            tell(*DIRECT, Tell::Nothing),
             Command::RemoveContact(*PEER),
         ] {
             b.friend();
-            let (conv, muted) = (*DIRECT, false);
-            b.e.command(Command::MuteConv { conv, muted });
+            b.e.command(tell(*DIRECT, Tell::All));
             b.text(*PEER, "one");
             b.text(*PEER, "two");
             assert_eq!(b.alerts().len(), 1);
@@ -467,15 +489,11 @@ mod tests {
     async fn nothing_is_told_of_a_muted_conversation_or_when_not_to_be_disturbed() {
         let mut b = Bench::new("muted");
         b.friend();
-        let mute = |muted| Command::MuteConv {
-            conv: *DIRECT,
-            muted,
-        };
-        b.e.command(mute(true));
+        b.e.command(tell(*DIRECT, Tell::Nothing));
         b.text(*PEER, "one");
         assert_eq!(b.alerts(), []);
         assert_eq!(b.e.st.contacts[&*PEER].unread, 1, "still counted");
-        b.e.command(mute(false));
+        b.e.command(tell(*DIRECT, Tell::All));
         b.text(*PEER, "two");
         assert_eq!(b.alerts().len(), 1);
 
@@ -505,19 +523,115 @@ mod tests {
         b.knows(*PEER);
         b.e.sender_key(*PEER, &key.distribution(g, &b.e.me()));
         b.e.st.display_name = "Zoe".into();
-        for (muted, body) in [(false, "hello"), (true, "hello"), (true, "hi @zoe")] {
-            let conv = ConvId::Group(g);
-            b.e.command(Command::MuteConv { conv, muted });
-            assert_eq!(b.e.group_view(&g).unwrap().muted, muted);
-            let text = GroupContent::Message {
-                channel: "general".into(),
-                message: Message::text(random(), 0, body.into()),
+        let conv = ConvId::Group(g);
+        let mut told =
+            |general: Tell, own: Option<Tell>, everyone: (bool, Option<bool>), body: &str| {
+                b.e.burst = Burst::default(); // not too many in a row
+                b.e.command(Command::SetAlerts(AlertSettings {
+                    groups: general,
+                    everyone: everyone.0,
+                    ..AlertSettings::default()
+                }));
+                let alerts = ConvAlerts {
+                    messages: own,
+                    everyone: everyone.1,
+                };
+                b.e.command(Command::SetConvAlerts { conv, alerts });
+                let view = b.e.group_view(&g).unwrap();
+                assert_eq!(view.alerts, alerts);
+                assert_eq!(view.muted, own.unwrap_or(general) != Tell::All);
+                let text = GroupContent::Message {
+                    channel: "general".into(),
+                    message: Message::text(random(), 0, body.into()),
+                };
+                let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
+                b.e.group_message(m, 0);
+                let all = b.alerts();
+                assert!(all.is_empty() || all == [alert("Ann · Club", body)]);
+                !all.is_empty()
             };
-            let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
-            b.e.group_message(m, 0);
-            let told = (!muted || body != "hello").then(|| alert("Ann · Club", body));
-            assert_eq!(b.alerts(), Vec::from_iter(told));
+        use Tell::*;
+        let yes = (true, None);
+        for (tell, plain, named) in [
+            (All, true, true),
+            (Mentions, false, true),
+            (Nothing, false, false),
+        ] {
+            // by the general settings, or by its own whatever they say
+            for (general, own) in [(tell, None), (All, Some(tell)), (Nothing, Some(tell))] {
+                assert_eq!(
+                    told(general, own, yes, "hello"),
+                    plain,
+                    "{general:?} {own:?}"
+                );
+                assert_eq!(told(general, own, yes, "hi @zoe"), named);
+                assert_eq!(told(general, own, yes, "hi @Everyone!"), named);
+            }
         }
+        for (general, own, counts) in [
+            (true, None, true),
+            (false, None, false),
+            (false, Some(true), true),
+            (true, Some(false), false),
+        ] {
+            let everyone = (general, own);
+            assert_eq!(told(Mentions, None, everyone, "@everyone"), counts);
+            assert!(told(Mentions, None, everyone, "@zoe"));
+            assert!(
+                told(All, None, everyone, "@everyone"),
+                "a message like others"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn alerts_can_be_for_some_contacts_only() {
+        let mut b = Bench::new("some-contacts");
+        b.friend();
+        let quiet = AlertSettings {
+            contacts: Tell::Nothing,
+            groups: Tell::Nothing,
+            ..AlertSettings::default()
+        };
+        assert!(!b.e.contact_view(&PEER).unwrap().muted);
+        while b.events.try_recv().is_ok() {}
+        b.e.command(Command::SetAlerts(quiet));
+        let views: Vec<_> = std::iter::from_fn(|| b.events.try_recv().ok())
+            .filter_map(|e| match e {
+                Event::Contact(c) => Some(c.muted),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(views, [true], "the views follow the general settings");
+        b.text(*PEER, "one");
+        let (stranger, me) = (random(), b.e.me());
+        b.text(stranger, "hello");
+        let invitation = GroupState::new("Club".into(), stranger, vec![stranger, me]);
+        b.e.direct(stranger, 0, DirectContent::GroupState(invitation));
+        assert_eq!(b.alerts(), []);
+        // there is nobody else to name in a conversation with one person
+        for told in [Tell::All, Tell::Mentions] {
+            b.e.command(tell(*DIRECT, told));
+            assert!(!b.e.contact_view(&PEER).unwrap().muted);
+            b.text(*PEER, "two");
+            assert_eq!(b.alerts(), [alert("Ann", "two")]);
+        }
+    }
+
+    #[tokio::test]
+    async fn without_alerts_calls_still_ring() {
+        let mut b = Bench::new("no-alerts");
+        b.friend();
+        b.e.command(Command::SetAlerts(AlertSettings {
+            enabled: false,
+            ..AlertSettings::default()
+        }));
+        b.text(*PEER, "one");
+        assert_eq!(b.alerts(), []);
+        let call = random();
+        b.e.direct(*PEER, now_millis(), DirectContent::CallInvite { call });
+        // there are no sound devices here: it tried
+        assert_eq!(b.e.notes.ring, Ring::Failed);
     }
 
     #[tokio::test]
@@ -573,35 +687,6 @@ mod tests {
         }
         b.later();
         assert_eq!(b.alerts(), [alert("Hearth", "3 new requests")]);
-    }
-
-    #[tokio::test]
-    async fn in_groups_mentions_may_be_all_that_is_told() {
-        let mut b = Bench::new("mentions-only");
-        b.friend();
-        b.e.command(Command::SetDisplayName("Zoe".into()));
-        let id = random();
-        let state = GroupState {
-            id,
-            ..GroupState::new("team".into(), *PEER, vec![*PEER, b.e.me()])
-        };
-        let group = Group::new(state, *PEER, true);
-        b.e.st.groups.insert(id, group);
-        let say = |b: &mut Bench, body: &str| {
-            let m = Message::text(random(), 0, body.into());
-            b.e.incoming(ConvId::Group(id), None, *PEER, 0, m);
-            b.later();
-            b.alerts().len()
-        };
-        assert_eq!(say(&mut b, "hello"), 1);
-        b.e.set_alerts(AlertSettings {
-            only_mentions: true,
-            ..AlertSettings::default()
-        });
-        assert_eq!(say(&mut b, "hello"), 0);
-        assert_eq!(say(&mut b, "hello @Zoe"), 1);
-        b.text(*PEER, "to you alone");
-        assert_eq!(b.alerts().len(), 1);
     }
 
     #[tokio::test]

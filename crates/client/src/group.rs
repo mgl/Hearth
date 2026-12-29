@@ -4,8 +4,7 @@
 //! states replaces the other is [`GroupState::follows`]'s to say.
 
 use crate::admins;
-use crate::api::Status;
-use crate::api::{MAX_CHANNELS, MAX_MEMBERS};
+use crate::api::{ConvAlerts, MAX_CHANNELS, MAX_MEMBERS, Status};
 use crate::content::GroupState;
 use hearth_crypto::prims::random;
 use hearth_proto::IdentityKey;
@@ -134,7 +133,7 @@ pub struct Group {
     /// Who told us of it.
     pub by: IdentityKey,
     pub unread: u32,
-    pub muted: bool,
+    pub alerts: ConvAlerts,
     pub pinned: bool,
     /// The secrets the group had before its last changes, newest first: they
     /// still open envelopes sealed by members who had not heard of a change.
@@ -156,7 +155,7 @@ impl Group {
             accepted,
             by,
             unread: 0,
-            muted: false,
+            alerts: ConvAlerts::default(),
             pinned: false,
             old_secrets: Vec::new(),
             people: BTreeMap::new(),

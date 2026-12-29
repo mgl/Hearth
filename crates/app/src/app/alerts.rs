@@ -56,6 +56,9 @@ impl HearthApp {
             return;
         }
         window.request_attention();
+        if !self.alerts.enabled {
+            return;
+        }
         let actions = [("answer", t!("Answer")), ("decline", t!("Decline"))]
             .map(|(id, label)| SystemNotificationAction {
                 id: id.into(),

@@ -338,12 +338,12 @@ pub enum Command {
     },
     LeaveGroup(GroupId),
     MarkRead(ConvId),
-    /// Whether a conversation's messages raise no [`Event::Alert`], but those
-    /// of a group that name us; they are still counted as unread, and its
-    /// calls still ring.
-    MuteConv {
+    /// Which messages of a conversation raise an [`Event::Alert`], where the
+    /// general settings do not suit it. All are still counted as unread, and
+    /// its calls still ring.
+    SetConvAlerts {
         conv: ConvId,
-        muted: bool,
+        alerts: ConvAlerts,
     },
     /// What we say of ourselves, beside our name.
     SetStatus(Option<Status>),
@@ -532,7 +532,9 @@ pub struct ContactView {
     /// Added explicitly by the user (vs. someone who messaged us first).
     pub accepted: bool,
     pub unread: u32,
+    /// Not all its messages make an alert, by `alerts` or the general settings.
     pub muted: bool,
+    pub alerts: ConvAlerts,
     pub pinned: bool,
     /// Seconds after which its new messages disappear.
     pub lifetime: Option<u32>,
@@ -563,7 +565,9 @@ pub struct GroupView {
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
     pub unread: u32,
+    /// Not all its messages make an alert, by `alerts` or the general settings.
     pub muted: bool,
+    pub alerts: ConvAlerts,
     pub pinned: bool,
     /// Seconds after which its new messages disappear.
     pub lifetime: Option<u32>,
@@ -933,9 +937,37 @@ impl Default for Preferences {
     }
 }
 
+/// Which messages make an alert.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tell {
+    #[default]
+    All,
+    /// In a group, those that name us. Nobody has to be named in a
+    /// conversation with one person: all of them there.
+    Mentions,
+    Nothing,
+}
+
+/// What the user chose for one conversation. The rest is as in
+/// [`AlertSettings`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConvAlerts {
+    pub messages: Option<Tell>,
+    /// In a group.
+    pub everyone: Option<bool>,
+}
+
 /// How the user is told of what happens while they look elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSettings {
+    /// Off, no alert at all. Calls still ring.
+    pub enabled: bool,
+    /// Of contacts, and of strangers who write.
+    pub contacts: Tell,
+    /// Of groups, and of invitations to one.
+    pub groups: Tell,
+    /// Whether `@everyone` names us too.
+    pub everyone: bool,
     /// No alert, and calls do not ring.
     pub do_not_disturb: bool,
     /// Alerts show the text of messages.
@@ -947,8 +979,6 @@ pub struct AlertSettings {
     pub call_sounds: bool,
     /// Calls ring; they show in any case.
     pub ring: bool,
-    /// In groups, only the messages that name us raise an alert.
-    pub only_mentions: bool,
     /// Of all these sounds, in percent.
     pub volume: u8,
 }
@@ -963,13 +993,29 @@ impl AlertSettings {
 impl Default for AlertSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
+            contacts: Tell::All,
+            groups: Tell::All,
+            everyone: true,
             do_not_disturb: false,
             preview: true,
             message_sound: true,
             call_sounds: true,
             ring: true,
-            only_mentions: false,
             volume: 100,
+        }
+    }
+}
+
+impl AlertSettings {
+    /// Which messages of `conv` make an alert.
+    pub fn tells(&self, conv: &ConvId, own: &ConvAlerts) -> Tell {
+        match conv {
+            ConvId::Direct(_) => match own.messages.unwrap_or(self.contacts) {
+                Tell::Mentions => Tell::All,
+                tell => tell,
+            },
+            ConvId::Group(_) => own.messages.unwrap_or(self.groups),
         }
     }
 }

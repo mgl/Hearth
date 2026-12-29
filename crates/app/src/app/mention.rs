@@ -2,7 +2,7 @@
 
 use super::*;
 use gpui_component::input::{Enter, IndentInline, MoveDown, MoveUp};
-use hearth_client::mentions::mentions;
+use hearth_client::mentions::{EVERYONE, mentions};
 use std::ops::Range;
 
 /// Names offered at once.
@@ -19,13 +19,17 @@ fn typed(text: &str, cursor: usize) -> Option<Range<usize>> {
     (!inside && !text[at..cursor].contains('\n')).then_some(at..cursor)
 }
 
-/// Those of `names` that `query` begins, in any case.
+/// Those of `names` that `query` begins, in any case, then everyone: a
+/// hasty Enter names one person at most.
 fn offered(mut names: Vec<String>, query: &str) -> Vec<String> {
     let query = query.to_lowercase();
     names.retain(|n| n.to_lowercase().starts_with(&query));
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup();
     names.truncate(OFFERED);
+    if EVERYONE.starts_with(&query) {
+        names.push(EVERYONE.into());
+    }
     names
 }
 
@@ -56,7 +60,8 @@ impl HearthApp {
         if !(1..=MENTIONS_MAX).contains(&signs) || !matches!(self.current, Some(ConvId::Group(_))) {
             return Vec::new();
         }
-        let us = mentions(body, &self.display_name).into_iter();
+        let us = [&self.display_name, EVERYONE];
+        let us = us.into_iter().flat_map(|name| mentions(body, name));
         let mut all: Vec<_> = us.map(|r| (r, true)).collect();
         for name in self.member_names() {
             all.extend(mentions(body, &name).into_iter().map(|r| (r, false)));
@@ -99,6 +104,9 @@ impl HearthApp {
         let composer = self.composer.read(cx);
         let text = composer.value();
         let range = typed(&text, composer.cursor())?;
+        if !matches!(self.current, Some(ConvId::Group(_))) {
+            return None;
+        }
         let names = offered(self.member_names(), &text[range.start + 1..range.end]);
         (!names.is_empty()).then_some((range, names))
     }
@@ -172,8 +180,15 @@ impl HearthApp {
                 .border_color(p.border)
                 .children(names.into_iter().enumerate().map(|(ix, name)| {
                     nav_row(("mention", ix), ix == selected, p)
-                        .child(avatar(&name, 22.))
-                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .map(|d| match name == EVERYONE {
+                            true => d
+                                .child(div().w(px(22.)).child(icon(I::Users, 18., p.muted_fg)))
+                                .child(div().flex_none().child(name))
+                                .child(small(t!("Everyone in the group"), p).truncate()),
+                            false => d
+                                .child(avatar(&name, 22.))
+                                .child(div().flex_1().min_w_0().truncate().child(name)),
+                        })
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.complete_mention(Some(ix), window, cx);
                         }))
@@ -204,7 +219,10 @@ mod tests {
         }
         let names = || ["Bob", "ann", "Ann Lee", "ann"].map(String::from).to_vec();
         assert_eq!(offered(names(), "AN"), ["ann", "Ann Lee"]);
-        assert_eq!(offered(names(), ""), ["ann", "Ann Lee", "Bob"]);
+        assert_eq!(offered(names(), ""), ["ann", "Ann Lee", "Bob", EVERYONE]);
+        assert_eq!(offered(names(), "Ev"), [EVERYONE]);
         assert!(offered(names(), "Lee").is_empty());
+        let many = (0..20).map(|n| format!("Ann {n}")).collect();
+        assert_eq!(offered(many, "").len(), OFFERED + 1);
     }
 }

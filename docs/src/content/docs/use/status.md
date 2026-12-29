@@ -31,8 +31,8 @@ calls as system notifications. Click one to open the conversation, or
 buttons). Messages that come close together make one notification, and they
 get rarer until you read them. The window's title counts what is unread.
 
-- **Mute a conversation**: in its **⋮** menu, or with a right click on its
-  name. Its messages are still counted next to it, and its calls still ring.
+- **Turn notifications off**: in **Settings › Notifications**. Messages make no
+  sound either; calls still ring.
 - **Do not disturb**: the bell at the bottom of the sidebar. No
   notifications, and calls do not ring; they still show in the window.
 - **Hide what messages say**: turn off **Settings › Notifications › Show
@@ -40,6 +40,29 @@ get rarer until you read them. The window's title counts what is unread.
 - **Sounds**: a message you are not reading makes a short one, and so do
   calling, hanging up, and someone who joins or leaves a call. Each kind has
   its switch in **Settings › Notifications**.
+
+### Choose which messages notify you
+
+**Settings › Notifications** has a choice for your contacts, all messages or
+nothing, and one for your groups:
+
+- **All messages**;
+- **Mentions only**: those that
+  [name you](../messages/#name-someone-in-a-group), and those that name
+  `@everyone` unless you turn that off;
+- **Nothing**, not even when someone names you.
+
+One conversation can differ: open its **⋮** menu, or right-click its name, then
+**Notifications**. A group has its own choice for `@everyone` there too. An icon
+beside the name shows that a conversation differs, and the settings list them
+all.
+
+To hear from a few people only, choose **Nothing** for contacts and groups, then
+**All messages** in the menu of each conversation that matters.
+
+Messages that do not notify you are still counted beside the conversation, and
+its calls still ring. With **Nothing** for contacts or groups, new requests or
+invitations do not notify you either: they wait in the sidebar.
 
 In the browser, Hearth asks for the permission to show notifications when you
 send your first message, and shows them while its tab is open.

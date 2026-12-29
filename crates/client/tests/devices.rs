@@ -160,8 +160,12 @@ async fn a_device_joins_an_identity_and_leaves_it() {
         hears(&bob, &main, &text).await;
         hears(&new, &main, &text).await;
     }
-    let (conv, muted) = (to_bob, true);
-    new.send(Command::MuteConv { conv, muted });
+    let alerts = ConvAlerts {
+        messages: Some(Tell::Nothing),
+        everyone: None,
+    };
+    let conv = to_bob;
+    new.send(Command::SetConvAlerts { conv, alerts });
     wait(&main, "the setting", |e| match e {
         Event::Contact(c) => c.muted.then_some(()),
         _ => None,

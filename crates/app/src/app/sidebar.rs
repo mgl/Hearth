@@ -491,7 +491,7 @@ impl HearthApp {
             p,
         ))
         .when(c.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
-        .when(c.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
+        .children(self.alerts_mark(&ConvId::Direct(id), p))
         .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.select(Some(ConvId::Direct(id)), None, window, cx);
@@ -551,7 +551,7 @@ impl HearthApp {
                 d.child(count(dot(p.success, 7.).into_any_element(), online))
             })
             .when(group.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
-            .when(group.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
+            .children(self.alerts_mark(&ConvId::Group(g), p))
             .when(group.unread > 0, |d| d.child(count_pill(group.unread, p)))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if !this.collapsed.remove(&g) {

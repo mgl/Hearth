@@ -670,7 +670,7 @@ impl Engine {
             Command::Accept(conv) => self.accept(conv),
             Command::Block(id) => self.block(id),
             Command::Unblock(id) => self.unblock(&id),
-            Command::MuteConv { conv, muted } => self.mute_conv(conv, muted),
+            Command::SetConvAlerts { conv, alerts } => self.set_conv_alerts(conv, alerts),
             Command::PinConv { conv, pinned } => self.pin_conv(conv, pinned),
             Command::SetLifetime { conv, secs } => self.set_lifetime(conv, secs),
             Command::LeftOutSeen(conv) => self.left_out_seen(conv),

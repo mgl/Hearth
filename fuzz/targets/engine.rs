@@ -8,7 +8,8 @@ use hearth_client::fuzz::{
     Part,
 };
 use hearth_client::{
-    Audience, Command, ConvId, GroupId, GroupInvite, IdentityKey, Presence, Sharing, Status,
+    Audience, Command, ConvAlerts, ConvId, GroupId, GroupInvite, IdentityKey, Presence, Sharing,
+    Status, Tell,
 };
 use hearth_crypto::media::{MediaKey, ProofKey};
 use hearth_crypto::sender_key::OwnSenderKey;
@@ -353,7 +354,13 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                             conv,
                             secs: on.then_some(b.into()),
                         },
-                        0 => Command::MuteConv { conv, muted: on },
+                        0 => Command::SetConvAlerts {
+                            conv,
+                            alerts: ConvAlerts {
+                                messages: on.then_some(Tell::Mentions),
+                                everyone: (b % 2 == 0).then_some(on),
+                            },
+                        },
                         1 => Command::PinConv { conv, pinned: on },
                         _ => Command::ClearHistory(conv),
                     });

@@ -15,7 +15,7 @@ description: Every part of the settings, and every keyboard shortcut.
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser; the size of texts, a 12-hour clock, fewer animations |
 | **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, the folder of saved files, how many messages each conversation keeps |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk, the quality of your videos |
-| **Notifications** | do not disturb, what notifications show, only mentions in groups, whether calls ring, sounds and their volume |
+| **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume |
 | **Connection** | the relay you use, how long it keeps your messages, and the proxy to reach it |
 
 What you change applies at once, to the call in progress too.

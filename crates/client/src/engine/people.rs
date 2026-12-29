@@ -15,7 +15,7 @@ impl Engine {
             status: None,
             accepted,
             unread: 0,
-            muted: false,
+            alerts: ConvAlerts::default(),
             pinned: false,
             lifetime: None,
             profile_sent: false,

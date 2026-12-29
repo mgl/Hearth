@@ -49,7 +49,9 @@ kept a copy. Someone else's message is deleted for you only.
 
 Type `@`, then choose with the arrows and <kbd>Enter</kbd>, or click. The
 names are those people gave themselves, and those of your contacts only.
-Someone you name is told of it even if they muted the group.
+Someone you name is told of it even if only mentions notify them. `@everyone`
+names all the members: each decides whether it
+[notifies them](../status/#choose-which-messages-notify-you).
 
 ## Pin or clear a conversation
 

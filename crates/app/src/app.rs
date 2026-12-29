@@ -42,6 +42,7 @@ mod menus;
 mod messages;
 mod moving;
 mod names;
+mod notifications;
 mod panes;
 mod parts;
 mod picker;
