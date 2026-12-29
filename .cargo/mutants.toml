@@ -160,8 +160,6 @@ exclude_re = [
     "replace > with < in GroupState::follows",
     # what a power cut leaves of a file being saved, which no test can tell
     "replace Partial::sync ",
-    # saves are asynchronous in the browser only
-    "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
     # signing in as the Windows user, not compiled elsewhere (tested there)
     "delete match arm Login::Session in Proxy::method",
     # called by the fuzz target only
@@ -192,6 +190,9 @@ exclude_re = [
     # messages sent already go again without end: a test fails, but others
     # that wait for silence never finish, and it counts as a timeout
     "replace && with \\|\\| in Engine::send_outbox",
+    # a transfer waits for itself: a test fails, but others wait for its end
+    # for ever, and it counts as a timeout
+    "replace match guard self\\.q\\.is_empty\\(\\) with true in Window<'a>::room",
     # where a test cuts a write in two does not matter
     "replace / with % in write_private$",
     # the sizes of buffers, in memory and of the socket: only speed

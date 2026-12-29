@@ -73,6 +73,8 @@ The client state is encrypted with AES-256-GCM:
 - Nothing leaves before the state that produced it is saved: messages, prekeys,
   acknowledgements. When a save fails, they wait, and it is tried again every
   5 s.
+- A save is written apart: on a slow disk, the engine goes on, and what changes
+  meanwhile is for the next save.
 - On the desktop, a write goes to a temporary file, then fsync and rename. A
   lock keeps a second instance away.
 - The messages are in pages of 128 at most (`history/`), each of one

@@ -1,6 +1,7 @@
 //! What a client asks for on its control stream.
 
 use super::CurrentRoom;
+use super::files::{Chunk, Files};
 use crate::Shared;
 use crate::cluster::front;
 use crate::limits::*;
@@ -44,13 +45,12 @@ pub(super) struct Control<'a> {
     /// Attachment chunks, written after what waits in `tx`.
     bulk_tx: &'a mpsc::Sender<ServerMsg>,
     room: &'a CurrentRoom,
+    /// From the first request for a chunk on.
+    files: Option<Files>,
     /// Paces the requests.
     frames: TokenBucket,
     /// Paces the messages sent, by their size for each recipient.
     bytes: TokenBucket,
-    /// Paces the attachments, up and down together: requests wait rather than
-    /// fail.
-    blob_bytes: TokenBucket,
 }
 
 impl<'a> Control<'a> {
@@ -62,7 +62,6 @@ impl<'a> Control<'a> {
         bulk_tx: &'a mpsc::Sender<ServerMsg>,
         room: &'a CurrentRoom,
     ) -> Self {
-        let files = shared.blobs.limits.read().rate as f64;
         Self {
             shared,
             conn,
@@ -70,9 +69,9 @@ impl<'a> Control<'a> {
             tx,
             bulk_tx,
             room,
+            files: None,
             frames: TokenBucket::new(CONTROL_RATE.0, CONTROL_RATE.1),
             bytes: TokenBucket::new(BYTES_RATE.0, BYTES_RATE.1),
-            blob_bytes: TokenBucket::new(files, files),
         }
     }
 
@@ -211,26 +210,16 @@ impl<'a> Control<'a> {
                 index,
                 data,
             } => {
-                let len = data.len().min(BLOB_CHUNK);
-                self.blob_bytes.take_when_ready(len.max(1024) as f64).await;
-                let stored = front::put_blob(self.shared, blob, index, data).await;
-                if stored.is_ok() {
-                    count_blob_bytes(len, "upload");
-                }
-                self.answer(req, stored.map(|()| ServerMsg::BlobStored { req }))
+                let put = Chunk::Put {
+                    req,
+                    blob,
+                    index,
+                    data,
+                };
+                self.files().ask(put).await
             }
             ClientMsg::BlobGet { req, blob, index } => {
-                self.blob_bytes.take_when_ready(BLOB_CHUNK as f64).await;
-                match front::get_blob(self.shared, blob, index).await {
-                    Ok(data) => {
-                        count_blob_bytes(data.len(), "download");
-                        // waits while the reader is slow: backpressure on
-                        // this connection only
-                        self.bulk_tx.send(ServerMsg::BlobData { req, data }).await?;
-                        Ok(())
-                    }
-                    Err(code) => self.refuse(req, code),
-                }
+                self.files().ask(Chunk::Get { req, blob, index }).await
             }
             ClientMsg::JoinRoom { room, member, seat } => self.join(room, member, seat),
             ClientMsg::LeaveRoom => {
@@ -325,25 +314,43 @@ impl<'a> Control<'a> {
         }
     }
 
-    /// `answer`, or why the request `req` is refused.
-    fn answer(&self, req: u32, answer: Result<ServerMsg, ErrorCode>) -> Result<()> {
-        match answer {
-            Ok(m) => self.reply(m),
-            Err(code) => self.refuse(req, code),
-        }
+    fn files(&mut self) -> &Files {
+        self.files.get_or_insert_with(|| {
+            let (tx, bulk_tx) = (self.tx.clone(), self.bulk_tx.clone());
+            Files::start(self.shared.clone(), tx, bulk_tx)
+        })
+    }
+
+    fn answer(&self, req: u32, result: Result<ServerMsg, ErrorCode>) -> Result<()> {
+        answer(self.tx, req, result)
     }
 
     fn refuse(&self, req: u32, code: ErrorCode) -> Result<()> {
-        let label = KeyValue::new("code", format!("{code:?}"));
-        METRICS.refusals.add(1, &[label]);
-        self.reply(ServerMsg::Error { req, code })
+        answer(self.tx, req, Err(code))
     }
 
     fn reply(&self, m: ServerMsg) -> Result<()> {
-        self.tx.try_send(m).map_err(|_| anyhow!("outbox full"))
+        reply(self.tx, m)
     }
 }
 
+/// Send `result`, or why the request `req` is refused.
+pub(super) fn answer(
+    tx: &mpsc::Sender<ServerMsg>,
+    req: u32,
+    result: Result<ServerMsg, ErrorCode>,
+) -> Result<()> {
+    let m = result.unwrap_or_else(|code| {
+        let label = KeyValue::new("code", format!("{code:?}"));
+        METRICS.refusals.add(1, &[label]);
+        ServerMsg::Error { req, code }
+    });
+    reply(tx, m)
+}
+
+fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> Result<()> {
+    tx.try_send(m).map_err(|_| anyhow!("outbox full"))
+}
 fn distinct(to: Vec<Recipient>) -> Vec<Recipient> {
     let mut seen = HashSet::with_capacity(to.len());
     to.into_iter().filter(|r| seen.insert(r.who)).collect()
@@ -352,9 +359,4 @@ fn distinct(to: Vec<Recipient>) -> Vec<Recipient> {
 /// What `payload` takes, with a copy for each recipient.
 fn cost(to: &[Recipient], payload: &[u8]) -> u64 {
     to.len() as u64 * (payload.len() as u64 + MESSAGE_COST)
-}
-
-fn count_blob_bytes(bytes: usize, direction: &'static str) {
-    let direction = KeyValue::new("direction", direction);
-    METRICS.blob_bytes.add(bytes as u64, &[direction]);
 }

@@ -7,6 +7,9 @@ use anyhow::{Context, bail};
 use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::sync::oneshot;
+use zeroize::Zeroizing;
 
 pub struct Storage {
     dir: PathBuf,
@@ -15,7 +18,35 @@ pub struct Storage {
     pages: Pages,
     /// The key files do not match the sealer yet: the next save fixes it.
     key_changed: bool,
-    _lock: File,
+    /// The save under way: the pages that go with its state, and how it ends.
+    saving: Option<(Pages, oneshot::Receiver<Written>)>,
+    lock: Arc<File>,
+    /// How long the disk takes.
+    #[cfg(test)]
+    pub(crate) slow: std::time::Duration,
+}
+
+/// What a save writes. It holds the lock of the profile, as it may go on
+/// after the [`Storage`] is gone.
+struct Write {
+    dir: PathBuf,
+    state: Vec<u8>,
+    new: Vec<(PageId, Vec<u8>)>,
+    old: Vec<PageId>,
+    /// The key of the state, if it has a file.
+    key: Option<(PathBuf, Zeroizing<[u8; 32]>)>,
+    key_changed: bool,
+    _lock: Arc<File>,
+    #[cfg(test)]
+    slow: std::time::Duration,
+}
+
+/// What a save left on the disk.
+struct Written {
+    /// The new state is there. It may be so though the save failed.
+    state: bool,
+    /// The key files are still to be put right.
+    key_changed: bool,
 }
 
 pub(crate) fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -68,16 +99,19 @@ fn key_file(dir: &Path, salt: &[u8; 16]) -> PathBuf {
     dir.join(format!("state-{}.key", hex(salt)))
 }
 
-/// Remove the keys that `sealer`, which sealed the state on disk, does not
-/// use.
-fn remove_old_keys(dir: &Path, sealer: &Sealer) -> std::io::Result<()> {
-    let used = sealer.stored_key().map(|_| key_file(dir, sealer.salt()));
+/// The file of the key of `sealer`, if it has one.
+fn key_of(dir: &Path, sealer: &Sealer) -> Option<PathBuf> {
+    sealer.stored_key().map(|_| key_file(dir, sealer.salt()))
+}
+
+/// Remove the keys but `used`, that of the state on disk.
+fn remove_old_keys(dir: &Path, used: Option<&Path>) -> std::io::Result<()> {
     for f in std::fs::read_dir(dir)? {
         let f = f?;
         let name = f.file_name();
         let name = name.to_string_lossy();
         let key = name.starts_with("state-") && name.ends_with(".key");
-        if key && Some(f.path()) != used {
+        if key && Some(&*f.path()) != used {
             cut::step()?;
             std::fs::remove_file(f.path())?;
         }
@@ -127,14 +161,17 @@ impl Storage {
             let (sealer, mut pages, mut st) = Sealer::open(&bytes, passphrase, key)?;
             read_pages(dir, &mut pages, &mut st)?;
             // left by a save that did not finish
-            let key_changed = remove_old_keys(dir, &sealer).is_err();
+            let key_changed = remove_old_keys(dir, key_of(dir, &sealer).as_deref()).is_err();
             Ok((
                 Storage {
                     dir: dir.to_path_buf(),
                     sealer,
                     pages,
                     key_changed,
-                    _lock: lock,
+                    saving: None,
+                    lock: Arc::new(lock),
+                    #[cfg(test)]
+                    slow: Default::default(),
                 },
                 st,
             ))
@@ -145,7 +182,10 @@ impl Storage {
                 sealer: Sealer::create(passphrase)?,
                 pages: Pages::default(),
                 key_changed: true,
-                _lock: lock,
+                saving: None,
+                lock: Arc::new(lock),
+                #[cfg(test)]
+                slow: Default::default(),
             };
             s.save(&mut st)?;
             Ok((s, st))
@@ -177,44 +217,127 @@ impl Storage {
         Some(self.dir.join("files"))
     }
 
-    /// Save what changed since the last save. A new random key is written
-    /// before the state it opens, beside the last one, which is removed
-    /// after: whatever stops the save, the state on disk still opens. A key that cannot be removed fails the save (the next one
-    /// tries again): left next to the state, it would open it without the
-    /// passphrase.
+    /// Save what changed since the last save.
     pub fn save(&mut self, st: &mut State) -> Result<()> {
+        let (write, pages) = self.prepare(st)?;
+        let (written, result) = write.run();
+        self.end(pages, written);
+        result
+    }
+
+    /// The same without waiting for the disk, which may take seconds; the end
+    /// is reported as `Internal::Saved`, to pass on to
+    /// [`Storage::save_ended`]. The next save must wait for it.
+    pub fn persist(
+        &mut self,
+        st: &mut State,
+        notify: &tokio::sync::mpsc::UnboundedSender<crate::engine::Internal>,
+    ) -> Persist {
+        let (write, pages) = match self.prepare(st) {
+            Ok(w) => w,
+            Err(e) => return Persist::Failed(e),
+        };
+        let (tx, rx) = oneshot::channel();
+        self.saving = Some((pages, rx));
+        let run = tokio::task::spawn_blocking(move || {
+            let (written, result) = write.run();
+            let _ = tx.send(written);
+            result.map_err(|e| format!("{e:#}"))
+        });
+        let notify = notify.clone();
+        tokio::spawn(async move {
+            let result = run.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = notify.send(crate::engine::Internal::Saved(result));
+        });
+        Persist::Pending
+    }
+
+    pub fn save_ended(&mut self, _ok: bool) {
+        if let Some((pages, mut written)) = self.saving.take() {
+            let nothing = Written {
+                state: false,
+                key_changed: true,
+            };
+            self.end(pages, written.try_recv().unwrap_or(nothing));
+        }
+    }
+
+    fn prepare(&mut self, st: &mut State) -> Result<(Write, Pages)> {
         let (state, changes) = self.sealer.save(&self.pages, st)?;
-        if let Err(e) = self.write(&state, &changes.new) {
+        let key = self.sealer.stored_key().map(|k| Zeroizing::new(*k));
+        let write = Write {
+            dir: self.dir.clone(),
+            state,
+            new: changes.new,
+            old: changes.old,
+            key: key_of(&self.dir, &self.sealer).zip(key),
+            // it may change again before the end
+            key_changed: std::mem::take(&mut self.key_changed),
+            _lock: self.lock.clone(),
+            #[cfg(test)]
+            slow: self.slow,
+        };
+        Ok((write, changes.pages))
+    }
+
+    fn end(&mut self, pages: Pages, written: Written) {
+        if written.state {
+            self.pages = pages;
+        }
+        self.key_changed |= written.key_changed;
+    }
+}
+
+impl Write {
+    /// A new random key is written before the state it opens, beside the last
+    /// one, which is removed after: whatever stops the save, the state on
+    /// disk still opens. A key that cannot be removed fails the save (the
+    /// next one tries again): left next to the state, it would open it
+    /// without the passphrase.
+    fn run(self) -> (Written, Result<()>) {
+        #[cfg(test)]
+        std::thread::sleep(self.slow);
+        let mut written = Written {
+            state: false,
+            key_changed: self.key_changed,
+        };
+        if let Err(e) = self.write() {
             // the state on disk lists none of them
-            self.remove_pages(changes.new.iter().map(|(id, _)| id));
-            return Err(e);
+            self.remove_pages(self.new.iter().map(|(id, _)| id));
+            return (written, Err(e));
         }
-        self.pages = changes.pages;
-        // for good, before what the state replaced goes
-        sync_dir(&self.dir)?;
-        self.remove_pages(&changes.old);
-        if self.key_changed {
-            remove_old_keys(&self.dir, &self.sealer)
-                .context("could not remove the old state key")?;
-        }
-        self.key_changed = false;
-        Ok(())
+        written.state = true;
+        let result = self.clean();
+        written.key_changed &= result.is_err();
+        (written, result)
     }
 
     /// Write the new pages, then the sealed state in place of the last.
-    fn write(&self, state: &[u8], new: &[(PageId, Vec<u8>)]) -> Result<()> {
-        for (id, sealed) in new {
+    fn write(&self) -> Result<()> {
+        for (id, sealed) in &self.new {
             write_private(&page_file(&self.dir, id), sealed)?;
         }
         // next to nothing when no page is new
         sync_dir(&self.dir.join("history"))?;
         if self.key_changed
-            && let Some(k) = self.sealer.stored_key()
+            && let Some((file, key)) = &self.key
         {
-            replace(&key_file(&self.dir, self.sealer.salt()), k)?;
+            replace(file, &key[..])?;
             sync_dir(&self.dir)?;
         }
-        Ok(replace(&self.dir.join("state.hearth"), state)?)
+        Ok(replace(&self.dir.join("state.hearth"), &self.state)?)
+    }
+
+    /// Remove what the new state replaced.
+    fn clean(&self) -> Result<()> {
+        // for good, before
+        sync_dir(&self.dir)?;
+        self.remove_pages(&self.old);
+        if self.key_changed {
+            let used = self.key.as_ref().map(|(file, _)| &**file);
+            remove_old_keys(&self.dir, used).context("could not remove the old state key")?;
+        }
+        Ok(())
     }
 
     /// One that cannot be removed now is at the next start.
@@ -223,16 +346,4 @@ impl Storage {
             let _ = cut::step().and_then(|()| std::fs::remove_file(page_file(&self.dir, id)));
         }
     }
-
-    /// Save what changed (synchronously, off the async workers' budget).
-    pub fn persist(
-        &mut self,
-        st: &mut State,
-        _notify: &tokio::sync::mpsc::UnboundedSender<crate::engine::Internal>,
-    ) -> Persist {
-        Persist::Done(tokio::task::block_in_place(|| self.save(st)))
-    }
-
-    /// Only saves that are [`Persist::Pending`] end later.
-    pub fn save_ended(&mut self, _ok: bool) {}
 }

@@ -247,14 +247,15 @@ impl HearthApp {
                 multiple: false,
                 prompt: Some(prompt.into()),
             });
+            // the disk may be slow, or on the network
+            let background = cx.background_executor().clone();
             async move {
-                match rx.await {
-                    Ok(Ok(Some(paths))) => {
-                        let read = paths.first().map(std::fs::read).transpose();
-                        read.map_err(|e| e.to_string())
-                    }
-                    _ => Ok(None),
-                }
+                let Ok(Ok(Some(paths))) = rx.await else {
+                    return Ok(None);
+                };
+                let read = move || paths.first().map(std::fs::read).transpose();
+                let read = background.spawn(async move { read() }).await;
+                read.map_err(|e| e.to_string())
             }
         }
         #[cfg(target_arch = "wasm32")]

@@ -19,6 +19,8 @@ pub struct Bench {
     /// What the anonymous session was asked to send.
     pub(crate) anon_out: mpsc::UnboundedReceiver<ClientMsg>,
     pub(crate) events: async_channel::Receiver<Event>,
+    #[cfg(test)]
+    pub(crate) internal: mpsc::UnboundedReceiver<Internal>,
     pub(crate) dir: std::path::PathBuf,
 }
 
@@ -32,7 +34,7 @@ impl Bench {
         let (net, anon) = (Arc::new(net), Arc::new(anon));
         let media = MediaShared::new(anon.clone());
         let (events_tx, events) = async_channel::unbounded();
-        let (internal, _) = mpsc::unbounded_channel();
+        let (internal, _told) = mpsc::unbounded_channel();
         let mut b = Self {
             e: Engine::new(
                 st,
@@ -49,6 +51,8 @@ impl Bench {
             out,
             anon_out,
             events,
+            #[cfg(test)]
+            internal: _told,
             dir,
         };
         // the relay is there unless told otherwise
@@ -61,6 +65,18 @@ impl Bench {
     pub(crate) fn saved(&mut self) {
         let held = std::mem::take(&mut self.e.held);
         self.e.release(held);
+    }
+
+    /// Save what changed, and wait for the disk.
+    #[cfg(test)]
+    pub(crate) async fn flush(&mut self) {
+        self.e.flush();
+        while self.e.saving.is_some() {
+            let i = self.internal.recv().await.unwrap();
+            if matches!(i, Internal::Saved(_)) {
+                self.e.internal(i);
+            }
+        }
     }
 
     /// We know that `person` has these devices, as of this `version`.

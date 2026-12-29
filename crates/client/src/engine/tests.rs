@@ -148,27 +148,26 @@ async fn nothing_leaves_before_the_state_it_comes_from_is_saved() {
     // the disk is full: here a directory takes the place of the file
     let tmp = b.dir.join("state.hearth.tmp");
     std::fs::create_dir(&tmp).unwrap();
-    b.e.flush();
+    b.flush().await;
     assert!(failed(&b.told()));
     assert_eq!(left(&mut b), (vec![], vec![]));
     // it is not tried again at once
     std::fs::remove_dir(&tmp).unwrap();
-    b.e.flush();
+    b.flush().await;
     assert_eq!(left(&mut b), (vec![], vec![]));
     assert!(b.e.dirty && b.told().is_empty());
     b.e.save_again = Some(Instant::now());
-    b.e.flush();
+    b.flush().await;
     let (out, anon) = left(&mut b);
     let [ClientMsg::Ack { ids }, ClientMsg::PublishBundle { .. }] = &out[..] else {
         panic!("{out:?}");
     };
     assert_eq!((&ids[..], payloads(anon)), (&[7][..], vec![1]));
     assert!(!b.e.dirty);
-    b.e.flush();
+    b.flush().await;
     assert_eq!(left(&mut b), (vec![], vec![]), "once");
 }
 
-/// As in the browser.
 #[tokio::test]
 async fn what_changes_during_a_save_waits_for_the_next() {
     let mut b = Bench::new("saving");
@@ -191,6 +190,60 @@ async fn what_changes_during_a_save_waits_for_the_next() {
     assert_eq!(payloads(anon), [1, 2]);
     b.saved();
     assert_eq!(payloads(left(&mut b).1), [3]);
+}
+
+/// A disk that takes a second holds back what is to be sent, not the rest.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_disk_does_not_hold_the_engine() {
+    let mut b = Bench::new("slow");
+    let slow = Duration::from_secs(1);
+    b.e.storage.slow = slow;
+    b.e.connected = true;
+    b.e.enqueue(vec![*PEER], vec![1], None, false);
+    let write = |b: &mut Bench, id| {
+        let m = Message::text([id; 16], 1, String::new());
+        b.e.direct(*PEER, 1, DirectContent::Message(m));
+    };
+    write(&mut b, 1);
+    let start = Instant::now();
+    b.e.flush();
+    // meanwhile
+    write(&mut b, 2);
+    b.e.command(Command::SetDisplayName("alice".into()));
+    b.e.storage.set_passphrase(Some("a new one")).unwrap();
+    b.e.flush();
+    assert!(start.elapsed() < slow);
+    assert_eq!(left(&mut b).1, []);
+    b.flush().await;
+    assert!(start.elapsed() >= slow);
+    assert_eq!(payloads(left(&mut b).1), [1]);
+    assert!(b.e.dirty, "the name is for the next save");
+    // the last one waits for the one under way, then has it all
+    let (tx, mut internal) = mpsc::unbounded_channel();
+    b.e.internal_tx = tx;
+    b.e.flush();
+    b.e.command(Command::SetDisplayName("bob".into()));
+    for _ in 0..5 {
+        // other news do not count
+        b.e.internal_tx.send(Internal::DevicesNotKept).unwrap();
+    }
+    b.e.last_save(&mut internal).await;
+    assert!(b.e.saving.is_none() && !b.e.dirty);
+    let dir = b.dir.clone();
+    let copy = dir.with_extension("copy");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(dir.join("state.hearth"), copy.join("state.hearth")).unwrap();
+    let (_s, st) = Storage::open(&copy, Some("a new one"), 0).unwrap();
+    assert_eq!(st.display_name, "bob");
+    let pages = std::fs::read_dir(dir.join("history")).unwrap().count();
+    assert_eq!(
+        pages, 2,
+        "messages and ids, without those of the first save"
+    );
+    let keys = std::fs::read_dir(&dir).unwrap().flatten();
+    let key = |f: &std::fs::DirEntry| f.file_name().to_string_lossy().ends_with(".key");
+    assert_eq!(keys.filter(key).count(), 0, "the passphrase replaces it");
+    std::fs::remove_dir_all(copy).unwrap();
 }
 
 #[tokio::test]

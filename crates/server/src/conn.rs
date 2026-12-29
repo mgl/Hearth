@@ -2,6 +2,7 @@
 
 mod auth;
 mod control;
+mod files;
 
 use crate::Shared;
 use crate::cluster::{self, front};

@@ -25,6 +25,7 @@ mod wt;
 
 use crate::api::ProxySettings;
 use crate::rt::{self, MaybeSend, MaybeSync};
+use crate::transfer::Pace;
 use anyhow::{Context, Result, anyhow};
 use bytes::Bytes;
 use hearth_crypto::Identity;
@@ -123,6 +124,9 @@ pub struct Net {
     /// Ping every second rather than every [`PING_EVERY`] (during calls,
     /// where the transport has no RTT of its own to offer).
     fast_ping: std::sync::atomic::AtomicBool,
+    /// Of the chunks of files, each way.
+    pub uploads: Pace,
+    pub downloads: Pace,
 }
 
 impl Net {
@@ -499,6 +503,8 @@ async fn drive<S: Link>(
         rt::spawn(ping(net.clone(), tx.clone())),
     ];
 
+    net.uploads.reconnected();
+    net.downloads.reconnected();
     *net.out.lock() = Some(tx);
     let _ = events.send(NetEvent::Pins);
     let _ = events.send(NetEvent::Connected {

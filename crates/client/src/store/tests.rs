@@ -206,6 +206,10 @@ fn a_passphrase_is_set_changed_and_removed() {
     std::fs::write(key, [0u8; 32]).unwrap();
     save(&mut s, &mut st);
     assert_eq!(keys(&dir).len(), 0);
+    // done: the next saves do not look for keys
+    std::fs::write(key, [0u8; 32]).unwrap();
+    save(&mut s, &mut st);
+    assert_eq!(keys(&dir).len(), 1);
     std::fs::remove_dir_all(dir).ok();
 }
 

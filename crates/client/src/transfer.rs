@@ -4,8 +4,8 @@
 //! with [`FileCipher`] under a fresh random key and uploaded as an opaque
 //! blob; the keys, the blob ids and what the UI shows (name, type, size,
 //! image dimensions) travel in the end-to-end encrypted message that
-//! announces the file. Up to [`MAX_WINDOW`] chunk
-//! requests are in flight at once, fewer on a slow network. A dropped connection resumes where the
+//! announces the file. Several chunk requests
+//! are in flight at once, fewer on a slow network ([`Pace`]). A dropped connection resumes where the
 //! relay stopped acknowledging; a part the relay forgot (restart without a
 //! data directory, idle timeout) starts over. Both ways, files go over the
 //! anonymous session; tokens pay for uploads ([`Wallet`]).
@@ -18,10 +18,13 @@
 
 pub mod disk;
 mod memory;
+mod pace;
 mod save;
 mod source;
 
 pub use memory::MemoryCache;
+pub use pace::Pace;
+use pace::Room;
 use save::Partial;
 pub use save::{Origin, partial};
 pub use source::{OnDisk, OutFile, Source};
@@ -43,15 +46,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 
-/// Chunk requests in flight per transfer, at first and at most: 512 KiB, up to
-/// 2 MiB, which fill 32 MiB per second at a round trip of 60 ms.
-const WINDOW: usize = 8;
-const MAX_WINDOW: usize = 32;
-/// There are more of them while answers come within this...
-const FAST: Duration = Duration::from_millis(250);
-/// ...and fewer when they take longer than this: the network is full, and the
-/// messages sent meanwhile wait behind them.
-const SLOW: Duration = Duration::from_millis(500);
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// A transfer that makes no progress for this long fails.
 const GIVE_UP: Duration = Duration::from_secs(600);
@@ -237,11 +231,19 @@ impl Backoff {
     }
 }
 
-/// Requests in flight, in the order they were sent.
+/// Requests of a transfer in flight, in the order they were sent.
 struct Window<'a> {
     net: &'a Net,
-    q: VecDeque<(u32, u32, Instant, oneshot::Receiver<ServerMsg>)>,
-    size: usize,
+    pace: &'a Pace,
+    q: VecDeque<Asked>,
+}
+
+struct Asked {
+    index: u32,
+    req: u32,
+    sent: Instant,
+    room: Room,
+    answer: oneshot::Receiver<ServerMsg>,
 }
 
 enum Reply {
@@ -251,58 +253,55 @@ enum Reply {
 }
 
 impl<'a> Window<'a> {
-    fn new(net: &'a Net) -> Self {
-        Self {
-            net,
-            q: VecDeque::new(),
-            size: WINDOW,
-        }
+    fn new(net: &'a Net, pace: &'a Pace) -> Self {
+        let q = VecDeque::new();
+        Self { net, pace, q }
     }
 
-    fn full(&self) -> bool {
-        self.q.len() >= self.size
-    }
-
-    /// An answer came after that long.
-    fn resize(&mut self, took: Duration) {
-        if took <= FAST {
-            self.size = MAX_WINDOW.min(self.size + 1);
-        } else if took >= SLOW {
-            self.size = WINDOW.max(self.size - 1);
+    /// Room for one more request. Without any in flight, waits for that of
+    /// the other transfers.
+    async fn room(&self) -> Option<Room> {
+        match self.pace.try_take() {
+            None if self.q.is_empty() => Some(self.pace.take().await),
+            room => room,
         }
     }
 
     /// Send a request for chunk `index`; false when offline.
-    fn push(&mut self, index: u32, msg: impl FnOnce(u32) -> ClientMsg) -> bool {
+    fn push(&mut self, room: Room, index: u32, msg: impl FnOnce(u32) -> ClientMsg) -> bool {
         let req = next_req();
-        match self.net.begin(req, msg(req)) {
-            Some(rx) => {
-                self.q.push_back((index, req, Instant::now(), rx));
-                true
-            }
-            None => false,
-        }
+        let Some(answer) = self.net.begin(req, msg(req)) else {
+            return false;
+        };
+        self.q.push_back(Asked {
+            index,
+            req,
+            sent: Instant::now(),
+            room,
+            answer,
+        });
+        true
     }
 
     /// The reply to the oldest request, with its chunk index.
     async fn next(&mut self) -> Option<(u32, Reply)> {
-        let (index, req, sent, rx) = self.q.pop_front()?;
-        let r = match rt::timeout(RESPONSE_TIMEOUT, rx).await {
+        let asked = self.q.pop_front()?;
+        let r = match rt::timeout(RESPONSE_TIMEOUT, asked.answer).await {
             Ok(Ok(m)) => {
-                self.resize(sent.elapsed());
+                self.pace.answered(asked.room, asked.sent.elapsed());
                 Reply::Ok(m)
             }
             _ => {
-                self.net.forget(req);
+                self.net.forget(asked.req);
                 Reply::Retry
             }
         };
-        Some((index, r))
+        Some((asked.index, r))
     }
 
     fn clear(&mut self) {
-        for (_, req, ..) in self.q.drain(..) {
-            self.net.forget(req);
+        for asked in self.q.drain(..) {
+            self.net.forget(asked.req);
         }
     }
 }
@@ -405,10 +404,12 @@ async fn upload_part(
         // the chunks from `acked` on, sealed once and sent as often as needed
         let mut sealed = VecDeque::new();
         loop {
-            let mut w = Window::new(net);
+            let mut w = Window::new(net, &net.uploads);
             let mut next = acked;
             let restart = loop {
-                while !w.full() && next < count {
+                while next < count
+                    && let Some(room) = w.room().await
+                {
                     let at = (next - acked) as usize;
                     if at == sealed.len() {
                         let range = chunk_range(len, next);
@@ -416,7 +417,7 @@ async fn upload_part(
                         sealed.push_back(cipher.seal(next, &plain.await?));
                     }
                     let data = sealed[at].clone();
-                    if !w.push(next, |req| ClientMsg::BlobPut {
+                    if !w.push(room, next, |req| ClientMsg::BlobPut {
                         req,
                         blob,
                         index: next,
@@ -478,11 +479,13 @@ async fn download(
     let count = cipher.chunks();
     let mut got = 0u32;
     loop {
-        let mut w = Window::new(net);
+        let mut w = Window::new(net, &net.downloads);
         let mut next = got;
         loop {
-            while !w.full() && next < count {
-                if !w.push(next, |req| ClientMsg::BlobGet {
+            while next < count
+                && let Some(room) = w.room().await
+            {
+                if !w.push(room, next, |req| ClientMsg::BlobGet {
                     req,
                     blob: *blob,
                     index: next,
@@ -981,7 +984,7 @@ mod tests {
         key: [9; 32],
     };
     /// Twice the largest window's worth of chunks, and a bit.
-    const SIZE: usize = 2 * MAX_WINDOW * hearth_proto::BLOB_CHUNK + 1000;
+    const SIZE: usize = 2 * pace::MOST * hearth_proto::BLOB_CHUNK + 1000;
     /// What it costs: 4 MiB, and a bit.
     const TOKENS: usize = 5;
 
@@ -1038,38 +1041,39 @@ mod tests {
         );
         assert_eq!(get(&net, &blob).await.unwrap(), content());
         let r = r.lock().unwrap();
-        assert_eq!(r.window, MAX_WINDOW, "it grew, and no further");
+        assert_eq!(r.window, pace::MOST, "it grew, and no further");
         assert_eq!(r.beyond, 0, "no chunk past the end asked for");
         assert_eq!(net.in_flight(), 0);
     }
 
     #[test]
-    fn the_window_follows_the_network() {
-        let (net, _sent) = Net::fake();
-        let mut w = Window::new(&net);
-        let mut after = |ms, times| {
-            (0..times).for_each(|_| w.resize(Duration::from_millis(ms)));
-            w.size
-        };
-        assert_eq!(after(250, 1), 9);
-        assert_eq!(after(251, 5), 9, "neither fast nor slow");
-        assert_eq!(after(499, 5), 9);
-        assert_eq!(after(20, 100), 32);
-        assert_eq!(after(500, 1), 31);
-        assert_eq!(after(900, 100), 8);
-    }
-
-    #[test]
     fn requests_given_up_on_are_forgotten() {
         let (net, _sent) = Net::fake();
-        let mut w = Window::new(&net);
+        let mut w = Window::new(&net, &net.downloads);
         for index in 0..2 {
             let blob = [1; 16];
-            assert!(w.push(index, |req| ClientMsg::BlobGet { req, blob, index }));
+            let room = net.downloads.try_take().unwrap();
+            assert!(w.push(room, index, |req| ClientMsg::BlobGet { req, blob, index }));
         }
         assert_eq!(net.in_flight(), 2);
         drop(w);
         assert_eq!(net.in_flight(), 0, "no answer is waited for any more");
+    }
+
+    /// Several transfers at once: one with nothing on its way waits for its
+    /// turn, another goes on with what it has.
+    #[tokio::test(start_paused = true)]
+    async fn transfers_share_the_room() {
+        let (net, _sent) = Net::fake();
+        let mut w = Window::new(&net, &net.downloads);
+        let first = w.room().await.unwrap();
+        let _others: Vec<_> = std::iter::from_fn(|| net.downloads.try_take()).collect();
+        let second = Duration::from_secs(1);
+        assert!(rt::timeout(second, w.room()).await.is_err(), "it waits");
+        let (blob, index) = ([1; 16], 0);
+        assert!(w.push(first, index, |req| ClientMsg::BlobGet { req, blob, index }));
+        let more = rt::timeout(second, w.room()).await;
+        assert!(more.expect("it does not wait").is_none());
     }
 
     #[tokio::test(start_paused = true)]
@@ -1093,7 +1097,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_upload_the_relay_forgot_starts_over() {
         let (net, r) = relay(Relay {
-            put_error: Some((WINDOW as u32 + 2, ErrorCode::NotFound)),
+            put_error: Some((10, ErrorCode::NotFound)),
             ..Default::default()
         });
         let blob = send(&net).await.0.unwrap();

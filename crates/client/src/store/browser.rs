@@ -257,7 +257,7 @@ impl Storage {
     ) -> Persist {
         let (data, changes) = match self.sealer.save(&self.pages, st) {
             Ok(s) => s,
-            Err(e) => return Persist::Done(Err(e)),
+            Err(e) => return Persist::Failed(e),
         };
         self.saving = changes.pages.clone();
         let (db, profile, notify) = (self.db.clone(), self.profile.clone(), notify.clone());

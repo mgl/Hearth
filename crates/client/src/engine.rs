@@ -74,6 +74,8 @@ const SAVE_EVERY: Duration = Duration::from_millis(150);
 const SAVE_AGAIN: Duration = Duration::from_secs(5);
 /// The relay takes no more in one frame.
 const ACKS_AT_ONCE: usize = 10_000;
+/// How long the end waits for a save.
+const LAST_SAVE: Duration = Duration::from_secs(if cfg!(target_arch = "wasm32") { 3 } else { 60 });
 const RING_TIMEOUT: Duration = Duration::from_secs(45);
 const EPHEMERAL_TTL_MS: u64 = 60_000;
 /// How long we count on the relay to keep the handshake of a session, which
@@ -101,8 +103,7 @@ pub enum Internal {
     DevicesKept(u64),
     /// The relay does not have our devices: tell it again.
     DevicesNotKept,
-    /// An asynchronous state write finished (browser storage).
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    /// The save under way ended.
     Saved(Result<(), String>),
     /// Audio failed after the call started (browser: permission, devices,
     /// codec load), or only partly works (no microphone).
@@ -201,7 +202,7 @@ pub struct Engine {
     dirty: bool,
     /// What to send once the present state is saved.
     held: Held,
-    /// What to send once the asynchronous save in flight ends.
+    /// What to send once the save under way ends.
     saving: Option<Held>,
     /// When the last save started, and how long it took.
     saved_at: Instant,
@@ -432,23 +433,32 @@ impl Engine {
         self.go_offline();
         self.stop_linking();
         self.dirty = true;
-        // final save, waiting for an asynchronous one if needed
-        for _ in 0..3 {
-            self.save_again = None;
-            self.flush();
-            if self.saving.is_none() {
-                break;
-            }
-            match rt::timeout(Duration::from_secs(3), internal_rx.recv()).await {
-                Ok(Some(i)) => self.internal(i),
-                _ => break,
-            }
-        }
+        self.last_save(&mut internal_rx).await;
         tokio::join!(self.net.shutdown(), self.anon.shutdown());
         let events = self.events.clone();
         drop(self); // and its lock on the profile
         if restored {
             let _ = events.try_send(Event::Restored);
+        }
+    }
+
+    /// Save the state as it is in the end, after the save under way if any.
+    async fn last_save(&mut self, internal_rx: &mut mpsc::UnboundedReceiver<Internal>) {
+        // some more when one fails
+        for _ in 0..3 {
+            self.save_again = None;
+            self.flush();
+            let deadline = Instant::now() + LAST_SAVE;
+            while self.saving.is_some() {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match rt::timeout(left, internal_rx.recv()).await {
+                    Ok(Some(i)) => self.internal(i),
+                    _ => return tracing::error!("the last save does not end"),
+                }
+            }
+            if !self.dirty {
+                return;
+            }
         }
     }
 
@@ -468,11 +478,7 @@ impl Engine {
         if self.dirty {
             self.saved_at = Instant::now();
             match self.storage.persist(&mut self.st, &self.internal_tx) {
-                Persist::Done(Ok(())) => {
-                    self.dirty = false;
-                    self.save_took = self.saved_at.elapsed();
-                }
-                Persist::Done(Err(e)) => return self.not_saved(&format!("{e:#}")),
+                Persist::Failed(e) => return self.not_saved(&format!("{e:#}")),
                 Persist::Pending => {
                     self.dirty = false;
                     self.saving = Some(std::mem::take(&mut self.held));
@@ -506,7 +512,7 @@ impl Engine {
         self.send_outbox();
     }
 
-    /// An asynchronous save ended.
+    /// The save under way ended.
     fn saved(&mut self, r: Result<(), String>) {
         self.storage.save_ended(r.is_ok());
         self.save_took = self.saved_at.elapsed();
