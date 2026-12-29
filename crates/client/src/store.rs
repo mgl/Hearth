@@ -35,7 +35,7 @@ pub use browser::Storage;
 #[cfg(not(target_arch = "wasm32"))]
 pub use disk::Storage;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use disk::{replace as write_over, write_private};
+pub(crate) use disk::{in_use, replace as write_over, write_private};
 
 /// Outcome of [`Storage::persist`].
 pub enum Persist {

@@ -101,6 +101,11 @@ fn read_pages(dir: &Path, pages: &mut Pages, st: &mut State) -> Result<()> {
     Ok(())
 }
 
+/// Whether an app has opened the profile in `dir`.
+pub fn in_use(dir: &Path) -> bool {
+    File::open(dir.join("lock")).is_ok_and(|lock| lock.try_lock().is_err())
+}
+
 impl Storage {
     /// Open (or create) the data directory, take the instance lock and load the state.
     pub fn open(dir: &Path, passphrase: Option<&str>, now: u64) -> Result<(Storage, State)> {

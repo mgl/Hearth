@@ -4,8 +4,8 @@
 //! The running app listens on a loopback port and writes `<port> <token>` to
 //! `instance` in the profile directory, which only its user can read. A
 //! launch reads that file, sends `<token> <message>` and waits for `ok`.
-//! Without an answer (no app running, or a file left by one that crashed),
-//! the launch opens the profile itself.
+//! When nobody holds the profile (the file was left by an app that is gone),
+//! or without an answer, the launch opens the profile itself.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -63,6 +63,10 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 
 /// Hand `msg` to the app running on this profile. False when none answered.
 pub fn forward(dir: &Path, msg: &str) -> bool {
+    // Windows takes two seconds to tell that a port is closed
+    if !crate::store::in_use(dir) {
+        return false;
+    }
     let send = || -> Option<()> {
         let file = std::fs::read_to_string(dir.join(FILE)).ok()?;
         let (port, token) = file.split_once(' ')?;
@@ -90,9 +94,17 @@ mod tests {
         d
     }
 
+    /// What the app that has the profile holds.
+    fn hold(dir: &Path) -> std::fs::File {
+        let lock = std::fs::File::create(dir.join("lock")).unwrap();
+        lock.try_lock().unwrap();
+        lock
+    }
+
     #[test]
     fn forwards_to_the_running_app() {
         let d = dir("ok");
+        let _app = hold(&d);
         let (tx, rx) = mpsc::channel();
         serve(&d, move |m| tx.send(m).unwrap()).unwrap();
         assert!(forward(&d, "hearth://add/abc?relay=r:1"));
@@ -108,6 +120,7 @@ mod tests {
     #[test]
     fn a_wrong_token_is_ignored() {
         let d = dir("token");
+        let _app = hold(&d);
         let (tx, rx) = mpsc::channel();
         serve(&d, move |m| tx.send(m).unwrap()).unwrap();
         let file = std::fs::read_to_string(d.join(FILE)).unwrap();
@@ -131,6 +144,20 @@ mod tests {
             .port();
         std::fs::write(d.join(FILE), format!("{port} 00")).unwrap();
         assert!(!forward(&d, "x"));
+        // even while another one starts
+        let _app = hold(&d);
+        assert!(!forward(&d, "x"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_file_of_an_app_that_is_gone_is_not_followed() {
+        let d = dir("gone");
+        let (tx, rx) = mpsc::channel();
+        serve(&d, move |m| tx.send(m).unwrap()).unwrap();
+        drop(hold(&d));
+        assert!(!forward(&d, "x"));
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
         std::fs::remove_dir_all(d).unwrap();
     }
 
