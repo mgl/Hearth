@@ -437,6 +437,37 @@ async fn who_is_back_in_the_room_gives_their_key_again() {
 }
 
 #[tokio::test]
+async fn who_restarts_before_the_relay_sees_them_leave_gets_our_key_again() {
+    let mut b = Bench::new("restarted");
+    let g = b.join_group(false);
+    b.e.command(Command::JoinVoice(g));
+    b.in_room(&[*PEER, *OTHER]);
+    let call = b.e.call.as_ref().unwrap().id;
+    let keys = |b: &mut Bench, who: IdentityKey| -> Vec<u32> {
+        let key = |c: &DirectContent| match c {
+            DirectContent::CallKey { epoch, .. } => Some(*epoch),
+            _ => None,
+        };
+        b.waiting(who).iter().filter_map(key).collect()
+    };
+    let opens = |b: &Bench, p: &[u8]| b.e.media.receiver.lock().open(p).is_ok();
+    b.e.direct(*PEER, 0, given(&PEER, call, 2).0);
+    let (key, before) = given(&PEER, call, 3);
+    b.e.direct(*PEER, 0, key);
+    let first = [keys(&mut b, *PEER), keys(&mut b, *OTHER)];
+    assert_eq!(first, [[2], [2]], "their keys went up");
+    // the room is the same for the relay
+    let (key, after) = given(&PEER, call, 2);
+    b.e.direct(*PEER, 0, key);
+    b.in_room(&[*PEER, *OTHER]);
+    assert_eq!([keys(&mut b, *PEER), keys(&mut b, *OTHER)], [[3], [3]]);
+    assert!(opens(&b, &after) && !opens(&b, &before));
+    assert!(call_told(&mut b).unwrap().connected(&PEER));
+    b.e.direct(*PEER, 0, given(&PEER, call, 3).0);
+    assert!(keys(&mut b, *PEER).is_empty(), "once");
+}
+
+#[tokio::test]
 async fn only_a_contact_rings_and_only_they_stop_it() {
     let mut b = Bench::new("ring");
     let call = [1; 32];

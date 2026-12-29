@@ -118,14 +118,16 @@ impl Engine {
             conv: c.conv,
             phase: c.phase.clone(),
             participants: c.in_room.iter().copied().collect(),
-            connecting: c.in_room.difference(&c.keyed).copied().collect(),
+            connecting: (c.in_room.iter().copied())
+                .filter(|who| !c.keyed.contains_key(who))
+                .collect(),
             muted: c.muted,
             deafened: c.deafened,
             audio_error: c.audio_error.clone(),
             camera: self.video.on(Source::Camera),
             screen: self.video.on(Source::Screen),
             videos: (self.media.video.theirs().into_iter())
-                .filter(|(who, ..)| c.keyed.contains(who))
+                .filter(|(who, ..)| c.keyed.contains_key(who))
                 .map(|(who, source, stalled)| VideoView {
                     who,
                     source,
