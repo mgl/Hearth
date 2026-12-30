@@ -40,6 +40,9 @@ pub const MAX_QUEUE_BYTES: usize = 256 * 1024 * 1024;
 /// recipient. Never more than a quarter of what may wait.
 pub const MAX_STRANGER_MSGS: usize = 1000;
 pub const MAX_STRANGER_BYTES: usize = 8 * 1024 * 1024;
+/// What a waiting message takes of the relay's room besides its content:
+/// its two keys, its place and what the storage adds, rounded up.
+pub const KEPT_WITH_EACH: u64 = 160;
 /// Messages from strangers per second (burst) that one recipient gets, all
 /// strangers together. A large group that one joins is one at first.
 pub const STRANGER_RATE: (f64, f64) = (5.0, 1000.0);
@@ -232,6 +235,11 @@ struct Counts {
 }
 
 impl Counts {
+    /// What the messages that wait take of the room.
+    fn taken(&self) -> u64 {
+        self.bytes.load(Relaxed) + self.messages.load(Relaxed) * KEPT_WITH_EACH
+    }
+
     fn set_limits(&self, m: &Messages) {
         self.room.store(m.storage, Relaxed);
         self.keep.store(m.keep.as_millis() as u64, Relaxed);
@@ -290,7 +298,7 @@ impl Share {
         known
             && (s.messages as usize) < messages
             && s.bytes as usize + bytes <= most
-            && self.counts.bytes.load(Relaxed) + bytes as u64 <= self.counts.room.load(Relaxed)
+            && self.counts.taken() + bytes as u64 + KEPT_WITH_EACH <= self.counts.room.load(Relaxed)
     }
 
     fn guard(&mut self, who: &IdentityKey) -> &mut Guard {
@@ -881,7 +889,7 @@ impl Store {
     /// Bytes that may still wait.
     pub fn free(&self) -> u64 {
         let c = &self.counts;
-        c.room.load(Relaxed).saturating_sub(c.bytes.load(Relaxed))
+        c.room.load(Relaxed).saturating_sub(c.taken())
     }
 
     pub fn record_count(&self) -> u64 {
@@ -1278,7 +1286,7 @@ pub(crate) mod tests {
     #[test]
     fn all_queues_together_hold_at_most_the_room_there_is() {
         let mut s = share();
-        s.counts.room.store(10, Relaxed);
+        s.counts.room.store(10 + 2 * KEPT_WITH_EACH, Relaxed);
         let messages = [
             (A, message(1, 0, [0; 6])),
             (B, message(2, 0, [0; 5])),
@@ -1606,7 +1614,7 @@ pub(crate) mod tests {
         next.await.unwrap();
         assert_eq!(store.with(&B, |s| Ok(ids(s, &B))).await, Ok(vec![7, 1, 0]));
         store.set_limits(&Messages {
-            storage: 185,
+            storage: 185 + 4 * KEPT_WITH_EACH,
             ..crate::Config::default().messages
         });
         let full = store.enqueue(vec![(C.into(), message(1, 0, [0]))], |_, _, _, a| a);

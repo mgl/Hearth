@@ -38,7 +38,7 @@ hearth-server --config relay.toml
 | `connections.max` | 50 000 | open connections, all clients together |
 | `connections.per_ip` | 32 | open connections from one address |
 | `connections.new_per_ip` | 100 | new people from one address per day; an IPv6 /64 counts as one address |
-| `messages.storage` | `4 GiB` | space for the messages that wait for people who are away, all together; beyond it, they are refused |
+| `messages.storage` | `4 GiB` | space for the messages that wait for people who are away, all together, each counted with 160 bytes more than its content; beyond it, they are refused |
 | `messages.keep` | `30 days` | how long a message waits for its recipient, at least an hour; the apps show it in **Settings**, **Connection**, and tell who was away for longer |
 | `messages.max_per_device` | 10 000 | messages that wait for one device, from 100 to 50 000; beyond it, the sender is told |
 | `messages.storage_per_device` | `64 MiB` | their size, from 1 to 256 MiB; beyond it, the sender is told |
