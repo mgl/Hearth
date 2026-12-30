@@ -435,30 +435,36 @@ impl HearthApp {
 
     fn save_relay(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = &self.settings {
-            self.use_relay(s.relay.read(cx).value().trim());
+            let relay = s.relay.read(cx).value().trim().to_string();
+            self.use_relay(&relay, cx);
         }
         cx.notify();
     }
 
     /// Use the relay typed: its address, or the invite of a friend, for their
     /// relay and to add them or join their group.
-    pub(super) fn use_relay(&self, relay: &str) {
+    pub(super) fn use_relay(&self, relay: &str, cx: &mut Context<Self>) {
         let current = self.relay.as_ref().map(|r| &r.addr);
-        let link = Link::parse(relay);
-        let theirs = match &link {
-            Some(Link::Contact(i)) => i.relay.as_ref(),
-            Some(Link::Group(i)) => i.relay.as_ref(),
-            None => None,
-        };
-        if let Some(theirs) = theirs {
-            if current != Some(&theirs.addr) {
+        let link = Link::parse(relay).filter(|l| l.relay().is_some());
+        if let Some(link) = link {
+            if self.is_elsewhere(&link) {
+                cx.emit(Asked::Follow(link));
+                return;
+            }
+            if let Some(theirs) = link.relay().filter(|_| current.is_none()) {
                 self.client
                     .send(Command::SetRelay(theirs.clone().portable().to_string()));
             }
-            self.client.send(link.unwrap().open());
+            self.client.send(link.open());
         } else if !relay.is_empty() && current.is_none_or(|c| c != relay) {
             self.client.send(Command::SetRelay(relay.to_string()));
         }
+    }
+
+    /// Whether a link leads to another relay than ours.
+    pub(super) fn is_elsewhere(&self, link: &Link) -> bool {
+        let other = |ours: &Relay| link.relay().is_some_and(|r| r.addr != ours.addr);
+        self.relay.as_ref().is_some_and(other)
     }
 
     fn list_devices(&self) {
@@ -777,131 +783,6 @@ impl HearthApp {
             ))
     }
 
-    fn privacy_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
-        let button = |id, label| Button::new(id).label(label).outline();
-        let passphrase = match self.passphrase {
-            true => button("passphrase-open", t!("Change…")),
-            false => button("passphrase-open", t!("Set…")),
-        }
-        .on_click(
-            cx.listener(|this, _: &ClickEvent, window, cx| this.open_passphrase(false, window, cx)),
-        );
-        let backup = button("backup-open", t!("Back up…")).on_click(
-            cx.listener(|this, _: &ClickEvent, window, cx| this.open_passphrase(true, window, cx)),
-        );
-        let restore = self.is_new().then(|| {
-            let restore = button("restore-open", t!("Restore…")).on_click(
-                cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
-            );
-            row(
-                t!("Restore a backup"),
-                t!("Its profile takes the place of this new one."),
-                restore,
-                p,
-            )
-            .into_any_element()
-        });
-        let mut rows =
-            vec![
-            row(
-                t!("Passphrase"),
-                match self.passphrase {
-                    true => t!("Hearth asks for it at each start."),
-                    false => t!("Without one, anyone who can read this device's files can open your \
-                              profile."),
-                },
-                passphrase,
-                p,
-            )
-            .into_any_element(),
-            row(
-                t!("Backup"),
-                t!("A file with your identity, contacts and messages, in case you lose this device."),
-                backup,
-                p,
-            )
-            .into_any_element(),
-        ];
-        rows.extend(restore);
-        v_flex()
-            .gap_4()
-            .child(card(rows, p))
-            .child(self.sharing_card(p, cx))
-            .child(section_title(t!("Blocked people"), p))
-            .child(self.blocked_people(p))
-    }
-
-    /// Who sees when we are online.
-    fn sharing_card(&self, p: Pal, cx: &mut Context<Self>) -> Div {
-        let choices = [
-            (Audience::Nobody, t!("Nobody")),
-            (Audience::Contacts, t!("Contacts")),
-            (Audience::Groups, t!("Contacts and groups")),
-        ]
-        .map(|(with, label)| {
-            let b = Button::new(("sharing", with as usize)).label(label);
-            let b = match with == self.sharing.with {
-                true => b.primary(),
-                false => b.outline(),
-            };
-            b.on_click(self.sends(Command::SetSharing(Sharing {
-                with,
-                ..self.sharing
-            })))
-        });
-        let who = wide(
-            t!("Who sees when I am online"),
-            t!(
-                "It works both ways: with nobody, you do not see who is online either. The relay \
-             cannot read it, but it sees a connection write to the same people every few minutes."
-            ),
-            h_flex().flex_wrap().gap_1().children(choices),
-            p,
-        );
-        let invisible = self.shares().then(|| {
-            let text = (
-                t!("Invisible"),
-                t!("Appear offline, and still see who is online."),
-            );
-            let set = |this: &mut Self, invisible| {
-                this.sharing.invisible = invisible;
-                this.client.send(Command::SetSharing(this.sharing));
-            };
-            self.option("invisible", text, self.sharing.invisible, set, p, cx)
-                .into_any_element()
-        });
-        card([who.into_any_element()].into_iter().chain(invisible), p)
-    }
-
-    /// Everyone blocked, to unblock.
-    fn blocked_people(&self, p: Pal) -> Div {
-        let help = t!("You receive nothing from them, in your groups either. They are not told.");
-        let none = self.blocked.is_empty();
-        let help = small(if none { t!("Nobody is blocked.") } else { help }, p);
-        let people = self.blocked.iter().enumerate().map(|(i, (id, name))| {
-            h_flex()
-                .gap_3()
-                .child(avatar(name, 28.))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .text_sm()
-                        .child(div().truncate().child(name.clone()))
-                        .child(small(identity_to_string(id), p).truncate()),
-                )
-                .child(
-                    Button::new(("unblock", i))
-                        .label(t!("Unblock"))
-                        .outline()
-                        .small()
-                        .on_click(self.sends(Command::Unblock(*id))),
-                )
-                .into_any_element()
-        });
-        card([help.into_any_element()].into_iter().chain(people), p)
-    }
-
     fn appearance_part(&self, s: &Settings, p: Pal, cx: &mut Context<Self>) -> Div {
         let now = crate::theme::chosen(cx);
         let choices = [
@@ -1063,75 +944,6 @@ impl HearthApp {
         card(rows.into_iter().map(|r| r.into_any_element()), p)
     }
 
-    fn notifications_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
-        type Set = fn(&mut AlertSettings, bool);
-        let mut alerts = |id, text, on, set: Set| {
-            let send = move |this: &mut Self, on| {
-                set(&mut this.alerts, on);
-                this.client.send(Command::SetAlerts(this.alerts));
-            };
-            self.option(id, text, on, send, p, cx).into_any_element()
-        };
-        let rows = [
-            alerts(
-                "alert-quiet",
-                (
-                    t!("Do not disturb"),
-                    t!("No notifications, and calls do not ring."),
-                ),
-                self.alerts.do_not_disturb,
-                |a, on| a.do_not_disturb = on,
-            ),
-            alerts(
-                "alert-preview",
-                (
-                    t!("Show messages"),
-                    t!("Off, notifications only say who wrote."),
-                ),
-                self.alerts.preview,
-                |a, on| a.preview = on,
-            ),
-            alerts(
-                "alert-mentions",
-                (
-                    t!("In groups, only when I am mentioned"),
-                    t!("The other messages still count as unread."),
-                ),
-                self.alerts.only_mentions,
-                |a, on| a.only_mentions = on,
-            ),
-            alerts(
-                "alert-ring",
-                (
-                    t!("Ring when someone calls"),
-                    t!("Off, a call shows without a sound."),
-                ),
-                self.alerts.ring,
-                |a, on| a.ring = on,
-            ),
-            alerts(
-                "alert-sound",
-                (
-                    t!("Sound of messages"),
-                    t!("Heard when someone writes and you are not reading them."),
-                ),
-                self.alerts.message_sound,
-                |a, on| a.message_sound = on,
-            ),
-            alerts(
-                "call-sounds",
-                (
-                    t!("Sounds of calls"),
-                    t!("Heard when you call or hang up, and when someone joins or leaves."),
-                ),
-                self.alerts.call_sounds,
-                |a, on| a.call_sounds = on,
-            ),
-        ];
-        let volume = self.sound_volume(p, cx).into_any_element();
-        card(rows.into_iter().chain([volume]), p)
-    }
-
     fn connection_part(&self, s: &Settings, p: Pal, cx: &mut Context<Self>) -> Div {
         let (color, status) = self.status(p);
         let status = h_flex()
@@ -1160,7 +972,11 @@ impl HearthApp {
             rows.push(wide(t!("Relay"), relay_help(), relay, p).into_any_element());
         }
         rows.extend(self.mailbox_row(p));
-        let connection = v_flex().gap_4().child(card(rows, p));
+        let connection = v_flex()
+            .gap_4()
+            .child(card(rows, p))
+            .child(section_title(t!("My relays"), p))
+            .child(self.start.relays.clone());
         // the browser has its own proxy
         if cfg!(target_arch = "wasm32") {
             return connection;

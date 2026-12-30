@@ -30,7 +30,13 @@ impl HearthApp {
     pub(super) fn copy_invite(&self, window: &mut Window, cx: &mut App) {
         cx.write_to_clipboard(ClipboardItem::new_string(self.invite_link()));
         window.push_notification(
-            Notification::success(t!("Invite link copied: send it to a friend.")),
+            match self.privacy.requests {
+                true => Notification::success(t!("Invite link copied: send it to a friend.")),
+                false => Notification::warning(t!(
+                    "Invite link copied. You take no requests: add your friend too, or what they \
+                     write does not reach you."
+                )),
+            },
             cx,
         );
     }

@@ -16,6 +16,9 @@ trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 target/debug/hearth-server --listen 127.0.0.1:7543 --data "$out/relay" >"$out/relay.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do grep -q "browser certificate hashes" "$out/relay.log" && break; sleep 0.1; done
 hashes=$(grep -v INFO "$out/relay.log" | sed -n 's/^browser certificate hashes: //p')
+target/debug/hearth-server --listen 127.0.0.1:7547 --data "$out/relay2" --set name="Chess club" >"$out/relay2.log" 2>&1 & pids+=($!)
+for _ in $(seq 50); do grep -q "browser certificate hashes" "$out/relay2.log" && break; sleep 0.1; done
+hashes2=$(grep -v INFO "$out/relay2.log" | sed -n 's/^browser certificate hashes: //p')
 
 target/debug/examples/webpeer 127.0.0.1:7543 "$out/peer" >"$out/peer.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do grep -q "webpeer id" "$out/peer.log" && break; sleep 0.1; done
@@ -26,7 +29,7 @@ target/debug/hearth-web serve --root web --listen 127.0.0.1:8089 >"$out/http.log
 # a dev build is compressed at startup, which takes minutes
 for _ in $(seq 6000); do grep -q "serving" "$out/http.log" && break; sleep 0.1; done
 
-node scripts/web-e2e.cjs "http://127.0.0.1:8089/?relay=127.0.0.1:7543&pins=$hashes&profile=e2e&debug=1" "$peer" "$out"
+node scripts/web-e2e.cjs "http://127.0.0.1:8089/?relay=127.0.0.1:7543&pins=$hashes&profile=e2e&debug=1" "$peer" "$out" "127.0.0.1:7547#$hashes2"
 if ! grep -q "webpeer got: Hello from the browser" "$out/peer.log"; then
   echo "FAIL: the native peer received nothing" >&2
   exit 1

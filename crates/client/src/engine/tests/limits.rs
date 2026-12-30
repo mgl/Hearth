@@ -365,6 +365,66 @@ async fn the_time_of_the_last_connection_is_noted() {
     assert_eq!(b.e.st.last_there, 1);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_has_the_name_it_says_unless_the_user_gave_it_another() {
+    let mut b = Bench::new("relay-name");
+    let names = |events: Vec<Event>| {
+        let names = events.into_iter().filter_map(|e| match e {
+            Event::RelayNames(n) => Some(n.shown().map(String::from)),
+            _ => None,
+        });
+        names.collect::<Vec<_>>()
+    };
+    let says = |b: &mut Bench, says: &str| {
+        let NetEvent::Connected {
+            one_time_remaining,
+            signed_prekey,
+            pass,
+            max_file,
+            keep_messages,
+            tcp,
+            ..
+        } = connected()
+        else {
+            unreachable!()
+        };
+        b.e.net_event(NetEvent::Connected {
+            one_time_remaining,
+            signed_prekey,
+            pass,
+            max_file,
+            keep_messages,
+            tcp,
+            name: says.into(),
+        });
+        names(b.told())
+    };
+    assert_eq!(says(&mut b, ""), []);
+    // what it says is cleaned: at most a line of 48 characters
+    let long = format!(" Chez\n\u{202e}Zoé {}", "x".repeat(99));
+    let shown = says(&mut b, &long)[0].clone().unwrap();
+    assert!(shown.starts_with("ChezZoé x") && shown.chars().count() <= 48);
+    assert_eq!(says(&mut b, "Chess"), [Some("Chess".into())]);
+    assert_eq!(says(&mut b, "Chess"), [], "told once");
+    b.e.command(Command::RenameRelay(" My club ".into()));
+    assert_eq!(names(b.told()), [Some("My club".into())]);
+    assert_eq!(says(&mut b, "Go"), [Some("My club".into())]);
+    assert_eq!(b.e.st.relay_names.announced, "Go");
+    b.e.command(Command::RenameRelay(String::new()));
+    assert_eq!(names(b.told()), [Some("Go".into())]);
+    // another relay has nothing of it
+    b.e.command(Command::SetRelay("relay.example:4433".into()));
+    assert_eq!(names(b.told()), [None]);
+    assert_eq!(says(&mut b, "Go"), [Some("Go".into())]);
+    b.e.command(Command::SetRelay("relay.example:4433".into()));
+    assert_eq!(b.e.st.relay_names.announced, "Go", "the same relay");
+    let pinned = format!("relay.example:4433#{}", "ab".repeat(32));
+    b.e.command(Command::SetRelay(pinned));
+    assert_eq!(b.e.st.relay_names.announced, "Go", "with its certificate");
+    b.e.command(Command::SetRelay("other.example:4433".into()));
+    assert_eq!(b.e.st.relay_names.announced, "");
+}
+
 #[tokio::test]
 async fn acknowledgements_leave_in_frames_that_the_relay_takes() {
     let mut b = Bench::new("acks");

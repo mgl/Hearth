@@ -67,7 +67,7 @@ impl HearthApp {
         if name != self.display_name {
             self.client.send(Command::SetDisplayName(name));
         }
-        self.use_relay(&relay);
+        self.use_relay(&relay, cx);
         true
     }
 
@@ -95,7 +95,7 @@ impl HearthApp {
                     return;
                 }
                 // both devices use the same relay
-                this.use_relay(&typed(&relay, cx));
+                this.use_relay(&typed(&relay, cx), cx);
                 this.open_join(window, cx)
             }));
         let restore = Button::new("setup-restore")

@@ -8,7 +8,8 @@ use hearth_client::fuzz::{
     Part,
 };
 use hearth_client::{
-    Audience, Command, ConvId, GroupId, GroupInvite, IdentityKey, Presence, Sharing, Status,
+    Audience, Callers, Command, ConvAlerts, ConvId, GroupId, GroupInvite, IdentityKey, Inviters,
+    Presence, Privacy, Sharing, Status, Tell,
 };
 use hearth_crypto::media::{MediaKey, ProofKey};
 use hearth_crypto::sender_key::OwnSenderKey;
@@ -267,7 +268,18 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                         [usize::from(a % 3)],
                     invisible: a >= 128,
                 })),
+                9 if b % 8 == 2 => bench.command(Command::SetPrivacy(Privacy {
+                    requests: a < 128,
+                    groups: [Inviters::Contacts, Inviters::Ask, Inviters::Nobody]
+                        [usize::from(a % 3)],
+                    calls: [Callers::Contacts, Callers::Chosen][usize::from(a >> 2 & 1)],
+                })),
+                9 if b % 8 == 6 => {
+                    let (id, on) = (other, a < 128);
+                    bench.command(Command::LetCall { id, on })
+                }
                 9 => bench.direct(from, DirectContent::CallInvite { call }),
+                10 if b % 4 == 3 => bench.direct(from, DirectContent::NotJoining { group }),
                 10 => bench.direct(from, DirectContent::CallCancel { call }),
                 11 => bench.direct(from, DirectContent::CallDecline { call }),
                 12 => {
@@ -353,7 +365,13 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                             conv,
                             secs: on.then_some(b.into()),
                         },
-                        0 => Command::MuteConv { conv, muted: on },
+                        0 => Command::SetConvAlerts {
+                            conv,
+                            alerts: ConvAlerts {
+                                messages: on.then_some(Tell::Mentions),
+                                everyone: (b % 2 == 0).then_some(on),
+                            },
+                        },
                         1 => Command::PinConv { conv, pinned: on },
                         _ => Command::ClearHistory(conv),
                     });

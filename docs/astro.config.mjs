@@ -49,6 +49,7 @@ export default defineConfig({
 						'use/groups',
 						'use/calls',
 						'use/status',
+						'use/relays',
 						'use/devices',
 						'use/settings',
 						'use/proxies',

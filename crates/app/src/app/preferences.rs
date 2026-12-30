@@ -61,7 +61,7 @@ impl HearthApp {
     }
 
     /// One of a few values.
-    fn choices<T: Copy + PartialEq + 'static>(
+    pub(super) fn choices<T: Copy + PartialEq + 'static>(
         &self,
         id: &'static str,
         of: impl IntoIterator<Item = (T, SharedString)>,

@@ -121,9 +121,20 @@ impl HearthApp {
             .bg(p.side)
             .border_r_1()
             .border_color(p.side_border)
-            .child(match self.titled {
-                true => div().h_3(),
-                false => h_flex()
+            .child(match (self.titled, &self.relay) {
+                (_, Some(_)) => h_flex()
+                    .h(scaled(if self.titled { 48. } else { 56. }))
+                    .flex_none()
+                    .px_4()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.side_fg)
+                            .child(self.relay_title()),
+                    ),
+                (true, None) => div().h_3(),
+                (false, None) => h_flex()
                     .h(scaled(56.))
                     .flex_none()
                     .px_4()
@@ -491,7 +502,7 @@ impl HearthApp {
             p,
         ))
         .when(c.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
-        .when(c.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
+        .children(self.alerts_mark(&ConvId::Direct(id), p))
         .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.select(Some(ConvId::Direct(id)), None, window, cx);
@@ -551,7 +562,7 @@ impl HearthApp {
                 d.child(count(dot(p.success, 7.).into_any_element(), online))
             })
             .when(group.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
-            .when(group.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
+            .children(self.alerts_mark(&ConvId::Group(g), p))
             .when(group.unread > 0, |d| d.child(count_pill(group.unread, p)))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if !this.collapsed.remove(&g) {
@@ -626,6 +637,21 @@ impl HearthApp {
             .hover(move |s| s.bg(hover))
             .text_sm()
             .text_color(if speaking { p.side_fg } else { p.muted_fg })
+    }
+
+    /// What to call the relay: its name, or else its address.
+    pub(super) fn relay_title(&self) -> SharedString {
+        let host = |r: &Relay| {
+            r.addr
+                .rsplit_once(':')
+                .map_or("", |(host, _)| host)
+                .to_string()
+        };
+        match (self.relay_names.shown(), &self.relay) {
+            (Some(name), _) => name.to_string().into(),
+            (None, Some(relay)) => host(relay).into(),
+            (None, None) => t!("No relay set").into(),
+        }
     }
 
     /// How the connection is, and its color.

@@ -40,6 +40,10 @@ impl Faces {
         self.me = face(self.me.take(), picture);
     }
 
+    pub(super) fn mine(&self) -> Picture {
+        self.me.as_ref().map(|f| f.data.clone())
+    }
+
     pub(super) fn contact(&mut self, c: &ContactView) {
         set(&mut self.contacts, c.id, c.picture.clone());
     }

@@ -273,6 +273,15 @@ fn face_colors(name: &str) -> [Hsla; 2] {
 
 /// Initials in a circle, for who has no picture.
 pub(super) fn avatar(name: &str, size: f32) -> Div {
+    lettered(circle(size), name, size)
+}
+
+/// Initials in a square with round corners, for a relay: nobody is one.
+pub(super) fn emblem(name: &str, size: f32) -> Div {
+    lettered(circle(size).rounded(px((size * 0.3).round())), name, size)
+}
+
+fn lettered(shape: Div, name: &str, size: f32) -> Div {
     let [from, to] = face_colors(name);
     let back = gpui::linear_gradient(
         180.,
@@ -281,7 +290,7 @@ pub(super) fn avatar(name: &str, size: f32) -> Div {
     );
     // two letters cannot be read in a small one
     let (max, part) = if size < 30. { (1, 0.5) } else { (2, 0.4) };
-    circle(size)
+    shape
         .bg(back)
         .text_color(gpui::white())
         .text_size(px((size * part).round()))

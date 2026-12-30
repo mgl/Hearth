@@ -681,9 +681,11 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
     let profile = std::fs::read(dir.join("state.hearth")).unwrap();
-    let e = s.restore(&profile, "pass").err().unwrap();
+    let e = s.restore(&profile, "pass", &[]).err().unwrap();
     assert!(e.to_string().contains("not a backup"), "{e}");
-    let mut st = s.restore(&backup, "pass").unwrap();
+    let e = s.restore(&backup, "pass", &[st.me]).err().unwrap();
+    assert!(e.is::<AlreadyHere>());
+    let mut st = s.restore(&backup, "pass", &[[9; 32]]).unwrap();
     assert_eq!([A, B].map(|c| st.history[&c].len()), [1, 1]);
     let gone = st.in_voice.is_empty() && st.entered.is_none();
     assert!(gone, "that was true at the time");
@@ -822,6 +824,7 @@ fn a_device_takes_the_whole_copy() {
     let devices = other.own_devices.verify(&other.me).unwrap();
     st.people.insert(other.me, Person { devices });
     st.display_name = "Ada".into();
+    st.privacy.requests = false;
     st.picture = Some(Arc::new(vec![1]));
     let text = "Away".into();
     st.status = Some(Status { text, until: None });
@@ -859,6 +862,7 @@ fn a_device_takes_the_whole_copy() {
     new.strangers.push_back(other.me);
     new.pass_told.insert(other.me);
     let old = new.pass;
+    new.turned_away.insert(other.me);
     new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
     assert_eq!(new.passes[&other.me], [3; 16]);
     assert!(new.left_out.is_empty() && new.strangers.is_empty());
@@ -870,6 +874,7 @@ fn a_device_takes_the_whole_copy() {
     assert!(new.uploads.is_empty() && new.saves.is_empty());
     let keys = (new.status_given.len(), new.status_keys.len());
     assert_eq!(keys, (0, 0), "those of the identity it had");
+    assert!(!new.privacy.requests && new.turned_away.is_empty());
 }
 
 #[test]

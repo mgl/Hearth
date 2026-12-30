@@ -3,6 +3,7 @@
 use super::cut;
 use super::history::{PageId, Pages};
 use super::*;
+use crate::profiles;
 use anyhow::{Context, bail};
 use std::collections::HashSet;
 use std::fs::File;
@@ -10,6 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
+
+/// A profile exists as soon as it has this file.
+const STATE: &str = "state.hearth";
+/// The order of the profiles, beside the first.
+const ORDER: &str = "relays.list";
 
 pub struct Storage {
     dir: PathBuf,
@@ -84,6 +90,71 @@ pub(super) fn sync_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The profiles of [`crate::profiles`] that exist. Those half erased are
+/// finished with.
+pub(crate) async fn profiles(root: &Path) -> Result<Vec<String>> {
+    let mut names = vec![String::new()];
+    match std::fs::read_dir(root.join(profiles::RELAYS)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        r => {
+            let found = r.context("read the profiles")?.flatten();
+            let found = found.filter_map(|f| f.file_name().into_string().ok());
+            names.extend(found.filter(|n| profiles::is_name(n)));
+        }
+    }
+    let mut there = Vec::new();
+    for name in names {
+        if profiles::path(root, &name).join(STATE).exists() {
+            there.push(name);
+        } else if let Err(e) = erase(root, &name).await {
+            tracing::warn!("what is left of a profile could not be deleted: {e:#}");
+        }
+    }
+    Ok(there)
+}
+
+pub(crate) async fn order(root: &Path) -> String {
+    std::fs::read_to_string(root.join(ORDER)).unwrap_or_default()
+}
+
+pub(crate) async fn set_order(root: &Path, order: &str) -> Result<()> {
+    std::fs::create_dir_all(root)?;
+    replace(&root.join(ORDER), order.as_bytes())?;
+    Ok(sync_dir(root)?)
+}
+
+/// The state goes first: without it, there is no profile. Then its keys, and
+/// what they opened.
+pub(crate) async fn erase(root: &Path, name: &str) -> Result<()> {
+    let dir = profiles::path(root, name);
+    let gone = |r: std::io::Result<()>| match r {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    let remove = |path: &Path| gone(cut::step().and_then(|()| std::fs::remove_file(path)));
+    remove(&dir.join(STATE))?;
+    if !dir.exists() {
+        return Ok(());
+    }
+    sync_dir(&dir)?;
+    for f in std::fs::read_dir(&dir)?.flatten() {
+        let name = f.file_name();
+        if name.to_string_lossy().starts_with("state") {
+            remove(&f.path())?;
+        }
+    }
+    if !name.is_empty() {
+        cut::step()?;
+        return Ok(gone(std::fs::remove_dir_all(dir))?);
+    }
+    // the others, and what is of no profile, stay
+    for of_profile in ["history", "files"] {
+        cut::step()?;
+        gone(std::fs::remove_dir_all(dir.join(of_profile)))?;
+    }
+    Ok(())
+}
+
 fn hex(id: &[u8; 16]) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -154,7 +225,7 @@ impl Storage {
             bail!("another Hearth instance is already using {}", dir.display());
         }
         std::fs::create_dir_all(dir.join("history"))?;
-        let path = dir.join("state.hearth");
+        let path = dir.join(STATE);
         if path.exists() {
             let bytes = std::fs::read(&path)?;
             let key = |salt: &_| std::fs::read(key_file(dir, salt)).ok();
@@ -205,9 +276,15 @@ impl Storage {
         Ok(())
     }
 
-    /// The profile of a backup, which replaces this one at the next save.
-    pub fn restore(&mut self, backup: &[u8], passphrase: &str) -> Result<State> {
-        let (sealer, st) = Sealer::open_backup(backup, passphrase)?;
+    /// The profile of a backup, which replaces this one at the next save. Not
+    /// if its identity is one of those that are `here`.
+    pub fn restore(
+        &mut self,
+        backup: &[u8],
+        passphrase: &str,
+        here: &[IdentityKey],
+    ) -> Result<State> {
+        let (sealer, st) = Sealer::open_backup(backup, passphrase, here)?;
         (self.sealer, self.key_changed) = (sealer, true);
         Ok(st)
     }
@@ -325,7 +402,7 @@ impl Write {
             replace(file, &key[..])?;
             sync_dir(&self.dir)?;
         }
-        Ok(replace(&self.dir.join("state.hearth"), &self.state)?)
+        Ok(replace(&self.dir.join(STATE), &self.state)?)
     }
 
     /// Remove what the new state replaced.

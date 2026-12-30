@@ -3,9 +3,11 @@
 use super::history::{Changes, PageId, Pages};
 use super::*;
 use crate::engine::Internal;
+use crate::profiles;
 use anyhow::bail;
 use js_sys::{Promise, Uint8Array};
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -94,6 +96,91 @@ async fn get(db: &Database, key: &str) -> Result<Option<Vec<u8>>> {
     event(&req, "success").await?;
     let v = req.result().map_err(js_err)?;
     Ok(v.dyn_into::<Uint8Array>().ok().map(|a| a.to_vec()))
+}
+
+/// Everything of a profile has a key that starts with one of these.
+fn keys_of(profile: &str) -> Result<[web_sys::IdbKeyRange; 3]> {
+    let range = |from: String, to: String| {
+        web_sys::IdbKeyRange::bound(&JsValue::from_str(&from), &JsValue::from_str(&to))
+            .map_err(js_err)
+    };
+    let one = |what| range(format!("{profile}/{what}"), format!("{profile}/{what}"));
+    // `0` follows `/`
+    let pages = range(format!("{profile}/history/"), format!("{profile}/history0"));
+    Ok([one("state")?, one("key")?, pages?])
+}
+
+fn order_key(root: &Path) -> JsValue {
+    JsValue::from_str(&format!("{}/relays.list", root.display()))
+}
+
+fn profile_name(root: &Path, name: &str) -> String {
+    let path = profiles::path(root, name);
+    path.to_string_lossy().into_owned()
+}
+
+/// The profiles of [`crate::profiles`] that exist.
+pub(crate) async fn profiles(root: &Path) -> Result<Vec<String>> {
+    let db = open_db().await?;
+    let tx = db.transaction_with_str(STORE).map_err(js_err)?;
+    let store = tx.object_store(STORE).map_err(js_err)?;
+    let req = store.get_all_keys().map_err(js_err)?;
+    event(&req, "success").await?;
+    let keys: js_sys::Array = req.result().map_err(js_err)?.dyn_into().map_err(js_err)?;
+    let states: Vec<String> = keys.iter().filter_map(|k| k.as_string()).collect();
+    let mut there = Vec::new();
+    let inside = format!("{}/{}/", root.display(), profiles::RELAYS);
+    for key in states {
+        let Some(profile) = key.strip_suffix("/state") else {
+            continue;
+        };
+        if profile == root.to_string_lossy() {
+            there.push(String::new());
+        } else if let Some(name) = profile.strip_prefix(&inside)
+            && profiles::is_name(name)
+        {
+            there.push(name.into());
+        }
+    }
+    Ok(there)
+}
+
+pub(crate) async fn order(root: &Path) -> String {
+    let read = async {
+        let db = open_db().await?;
+        let tx = db.transaction_with_str(STORE).map_err(js_err)?;
+        let store = tx.object_store(STORE).map_err(js_err)?;
+        let req = store.get(&order_key(root)).map_err(js_err)?;
+        event(&req, "success").await?;
+        Ok(req.result().map_err(js_err)?.as_string())
+    };
+    let read: Result<Option<String>> = read.await;
+    read.ok().flatten().unwrap_or_default()
+}
+
+pub(crate) async fn set_order(root: &Path, order: &str) -> Result<()> {
+    let db = open_db().await?;
+    let tx = db
+        .transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite)
+        .map_err(js_err)?;
+    let store = tx.object_store(STORE).map_err(js_err)?;
+    store
+        .put_with_key(&JsValue::from_str(order), &order_key(root))
+        .map_err(js_err)?;
+    event(&tx, "complete").await
+}
+
+/// All of it, or nothing.
+pub(crate) async fn erase(root: &Path, name: &str) -> Result<()> {
+    let db = open_db().await?;
+    let tx = db
+        .transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite)
+        .map_err(js_err)?;
+    let store = tx.object_store(STORE).map_err(js_err)?;
+    for range in keys_of(&profile_name(root, name))? {
+        store.delete(&range).map_err(js_err)?;
+    }
+    event(&tx, "complete").await
 }
 
 fn page_key(profile: &str, id: &PageId) -> String {
@@ -228,9 +315,15 @@ impl Storage {
         }
     }
 
-    /// The profile of a backup, which replaces this one at the next save.
-    pub fn restore(&mut self, backup: &[u8], passphrase: &str) -> Result<State> {
-        let (sealer, st) = Sealer::open_backup(backup, passphrase)?;
+    /// The profile of a backup, which replaces this one at the next save. Not
+    /// if its identity is one of those that are `here`.
+    pub fn restore(
+        &mut self,
+        backup: &[u8],
+        passphrase: &str,
+        here: &[IdentityKey],
+    ) -> Result<State> {
+        let (sealer, st) = Sealer::open_backup(backup, passphrase, here)?;
         self.sealer = sealer;
         Ok(st)
     }

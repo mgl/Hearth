@@ -20,6 +20,11 @@ The first release. Hearth has:
   picture.
 - **Statuses**: a few words beside your name, and who is online among your
   contacts and in your groups. Showing when you are online is off by default.
+- **Privacy choices**: who can send you a request, add you to a group or call
+  you, and a lock that asks for the passphrase again when you are away.
+- **Several relays** in one app, side by side: a bar at the left goes from one
+  to another, and messages and calls arrive from all of them. Each relay knows
+  you under another identity, and can announce its name.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing
@@ -39,9 +44,12 @@ The first release. Hearth has:
   that strangers cannot fill, and an app that neither a flood nor a message made
   to crash it stops. Whoever sends or misses a message that a limit stopped is
   told.
+- **Notifications** for all messages, only those that mention you, or none: in
+  general for contacts and for groups, and for one conversation. `@everyone`
+  names a whole group, and each member decides whether it counts.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
-  notifications and their volume, quality of videos.
+  volume of notifications, quality of videos.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and

@@ -295,7 +295,7 @@ fn summary(m: &MessageView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_client::{AttachmentView, Person};
+    use hearth_client::{AttachmentView, ConvAlerts, Person};
     use std::sync::Arc;
 
     fn key(n: u8) -> IdentityKey {
@@ -313,8 +313,10 @@ mod tests {
             unread: 0,
             left_out: 0,
             muted: false,
+            alerts: ConvAlerts::default(),
             pinned: false,
             lifetime: None,
+            calls: false,
         }
     }
 
@@ -333,6 +335,7 @@ mod tests {
             unread: 3,
             left_out: 0,
             muted: false,
+            alerts: ConvAlerts::default(),
             pinned: false,
             lifetime: None,
             voice: Vec::new(),

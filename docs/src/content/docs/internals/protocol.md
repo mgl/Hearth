@@ -41,7 +41,7 @@ relay refuses anything on the wrong one (`BadRequest`).
 1. Each client publishes a **prekey bundle**: its public key and a signed
    prekey, plus up to 200 one-time prekeys. The relay asks for more when they
    run low (`OneTimeLow`). When a client signs in, the relay says which signed
-   prekey it has (`Welcome`): a bundle is 5 kB, and only goes again if it
+   prekey it has (`Welcome`, which also carries the relay's name): a bundle is 5 kB, and only goes again if it
    changed.
 2. To start a conversation, the sender fetches the peer's bundle and runs
    a handshake derived from **PQXDH** (X3DH plus an ML-KEM-768 encapsulation to

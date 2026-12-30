@@ -19,7 +19,7 @@ pub use boot::{OnStart, Starter};
 
 use gpui::{App, AppContext, Entity, Window};
 use gpui_component::Root;
-use hearth_client::Appearance;
+use hearth_client::{Appearance, Profiles};
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -46,19 +46,25 @@ fn asks_relay() -> bool {
     true
 }
 
-/// Content of the main window: opens the profile with `start`, asking for
-/// its passphrase when `passphrase` does not open it, runs `on_start`, then
-/// shows the app.
-pub fn main_view(
-    start: Starter,
-    on_start: OnStart,
-    passphrase: Option<String>,
-    theme: Option<Appearance>,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<Root> {
-    theme::start(theme, window, cx);
-    let view = cx.new(|cx| boot::Boot::new(start, on_start, passphrase, window, cx));
+/// What the main window opens with.
+pub struct Launch {
+    pub profiles: Profiles,
+    pub start: Starter,
+    pub on_start: OnStart,
+    /// Of the profiles, unless they have another.
+    pub passphrase: Option<String>,
+    pub theme: Option<Appearance>,
+    /// Links to follow, as they are opened; an empty one only shows the
+    /// window.
+    pub links: async_channel::Receiver<String>,
+}
+
+/// Content of the main window: opens the profile of each relay with
+/// [`Launch::start`], asking for the passphrase when it is not known, runs
+/// [`Launch::on_start`], then shows the app.
+pub fn main_view(launch: Launch, window: &mut Window, cx: &mut App) -> Entity<Root> {
+    theme::start(launch.theme, window, cx);
+    let view = cx.new(|cx| app::Relays::new(launch, window, cx));
     let frame = cx.new(|_| frame::Frame::new(view));
     cx.new(|cx| Root::new(frame, window, cx))
 }

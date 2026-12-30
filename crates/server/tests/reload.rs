@@ -47,13 +47,19 @@ async fn limits_follow_the_settings() {
     let server = hearth_server::start(config(9, 9)).await.unwrap();
     let mut new = config(9, 9);
     new.files.max_size = 1000;
+    new.name = "Chez Zoé".into();
     new.messages.keep = std::time::Duration::from_secs(7200);
     server.reload(&new).unwrap();
     let mut peer = common::Peer::anonymous(server.addr).await;
-    let ServerMsg::Welcome { keep_messages, .. } = peer.welcome else {
+    let ServerMsg::Welcome {
+        keep_messages,
+        name,
+        ..
+    } = &peer.welcome
+    else {
         panic!("{:?}", peer.welcome);
     };
-    assert_eq!(keep_messages, 7200);
+    assert_eq!((*keep_messages, name.as_str()), (7200, "Chez Zoé"));
     for (size, fits) in [(1016, true), (1017, false)] {
         let tokens = vec![];
         let create = ClientMsg::BlobCreate {

@@ -224,7 +224,7 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
     use Command::*;
     Some(match c {
         MarkRead(conv) => (0, *conv),
-        MuteConv { conv, .. } => (1, *conv),
+        SetConvAlerts { conv, .. } => (1, *conv),
         PinConv { conv, .. } => (2, *conv),
         ClearHistory(conv) => (3, *conv),
         RenameContact { id, .. } => (4, ConvId::Direct(*id)),
@@ -240,6 +240,8 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
         SetPicture(_) => (7, ConvId::Direct([0; 32])),
         SetStatus(_) => (8, ConvId::Direct([0; 32])),
         SetSharing(_) => (9, ConvId::Direct([0; 32])),
+        SetPrivacy(_) => (10, ConvId::Direct([0; 32])),
+        LetCall { id, .. } => (11, ConvId::Direct(*id)),
         _ => return None,
     })
 }
@@ -257,6 +259,7 @@ fn passed_on(c: &DirectContent) -> bool {
             | Member { .. }
             | GroupState(_)
             | GroupLeave { .. }
+            | NotJoining { .. }
     )
 }
 
@@ -474,11 +477,15 @@ mod tests {
 
         let now = now_millis();
         let device = main.device();
-        let mute = |muted, at| Own::Did {
-            command: Box::new(Command::MuteConv { conv, muted }),
-            at,
+        let mute = |muted: bool, at| {
+            let alerts = ConvAlerts {
+                messages: muted.then_some(Tell::Nothing),
+                everyone: None,
+            };
+            let command = Box::new(Command::SetConvAlerts { conv, alerts });
+            Own::Did { command, at }
         };
-        let muted = |b: &Bench| b.e.st.contacts[&id].muted;
+        let muted = |b: &Bench| b.e.contact_view(&id).unwrap().muted;
         second.e.own(device, now, mute(true, 100));
         assert!(muted(&second));
         for at in [99, 100] {

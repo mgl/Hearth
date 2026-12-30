@@ -120,7 +120,7 @@ impl Modal {
 }
 
 /// What a text field holds, without the spaces around it.
-fn typed(field: &Entity<InputState>, cx: &App) -> String {
+pub(super) fn typed(field: &Entity<InputState>, cx: &App) -> String {
     field.read(cx).value().trim().to_string()
 }
 
@@ -157,7 +157,7 @@ pub(super) fn note(text: impl Into<SharedString>, p: Pal) -> Div {
 }
 
 /// Why what was typed is refused.
-fn refusal(error: Option<SharedString>, p: Pal) -> Option<Div> {
+pub(super) fn refusal(error: Option<SharedString>, p: Pal) -> Option<Div> {
     error.map(|e| div().text_sm().text_color(p.danger).child(e))
 }
 
@@ -272,7 +272,7 @@ impl HearthApp {
             self.choosing_key = None;
             // The dialog gives the focus back only once it has faded out:
             // until then, nothing would take the shortcuts.
-            if !self.focus.contains_focused(window, cx) {
+            if self.start.shown && !self.focus.contains_focused(window, cx) {
                 window.focus(&self.focus, cx);
             }
         } else {
@@ -341,10 +341,8 @@ impl HearthApp {
                 });
             }
             Modal::Restore { backup, passphrase } => {
-                self.client.send(Command::Restore {
-                    backup: backup.clone(),
-                    passphrase: Passphrase(passphrase.read(cx).value().to_string()),
-                });
+                let passphrase = Passphrase(passphrase.read(cx).value().to_string());
+                cx.emit(Asked::Restore(backup.clone(), passphrase));
                 return false; // until it opened
             }
             Modal::Join(fields) => {

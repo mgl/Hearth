@@ -3,9 +3,10 @@
 use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
-    AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, HISTORY_OF_REQUEST,
-    MessageStatus, MessageView, MsgId, PickerSettings, Preferences, ProxySettings, PushToTalk,
-    REQUESTS_MAX, Relay, Sharing, Status, VoiceSettings,
+    AlertSettings, Appearance, AttachmentView, Callers, ConvAlerts, ConvId, DeviceChoice,
+    HISTORY_OF_REQUEST, Inviters, MessageStatus, MessageView, MsgId, PickerSettings, Preferences,
+    Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay, RelayNames, Sharing, Status,
+    VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -39,6 +40,8 @@ pub const PENDING_GROUP_BYTES: usize = 8 << 20;
 pub(super) const SHARE_OF_MEMBER: usize = 90;
 /// Groups that a contact may add us to without asking.
 pub const GROUPS_OF_CONTACT: usize = 50;
+/// People turned away that are counted, at most.
+pub const TURNED_AWAY_MAX: usize = 1000;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Contact {
@@ -48,10 +51,12 @@ pub struct Contact {
     pub status: Option<Status>,
     pub accepted: bool,
     pub unread: u32,
-    pub muted: bool,
+    pub alerts: ConvAlerts,
     pub pinned: bool,
     /// Seconds after which our messages with them disappear.
     pub lifetime: Option<u32>,
+    /// They may call us, when only some may.
+    pub calls: bool,
     pub profile_sent: bool,
 }
 
@@ -145,6 +150,11 @@ pub struct State {
     pub picture: Option<Arc<Vec<u8>>>,
     pub status: Option<Status>,
     pub sharing: Sharing,
+    pub privacy: Privacy,
+    /// Those that `privacy` turned away since it last changed.
+    pub turned_away: BTreeSet<IdentityKey>,
+    /// Minutes without the user after which the app locks.
+    pub auto_lock: Option<u16>,
     /// By device, the key of what we say to it, and since when.
     pub status_given: HashMap<IdentityKey, (SharedSeal, u64)>,
     /// By device, the key of what it says to us.
@@ -168,6 +178,7 @@ pub struct State {
     pub pending_group: VecDeque<PendingGroup>,
     pub pending_sealed: VecDeque<PendingSealed>,
     pub relay: Option<Relay>,
+    pub relay_names: RelayNames,
     pub seen: Seen,
     pub next_req: u32,
     pub voice: VoiceSettings,
@@ -239,6 +250,7 @@ pub struct ProfileCopy {
     picture: Option<Arc<Vec<u8>>>,
     status: Option<Status>,
     sharing: Sharing,
+    privacy: Privacy,
     contacts: HashMap<IdentityKey, Contact>,
     groups: HashMap<GroupId, Group>,
     blocked: BTreeMap<IdentityKey, String>,
@@ -276,6 +288,9 @@ impl State {
             picture: None,
             status: None,
             sharing: Sharing::default(),
+            privacy: Privacy::default(),
+            turned_away: BTreeSet::new(),
+            auto_lock: None,
             status_given: HashMap::new(),
             status_keys: HashMap::new(),
             prekeys: PrekeyStore::new(now),
@@ -293,6 +308,7 @@ impl State {
             pending_group: VecDeque::new(),
             pending_sealed: VecDeque::new(),
             relay: None,
+            relay_names: RelayNames::default(),
             seen: Seen::default(),
             next_req: 1,
             voice: VoiceSettings::default(),
@@ -366,6 +382,7 @@ impl State {
             picture: self.picture.clone(),
             status: self.status.clone(),
             sharing: self.sharing,
+            privacy: self.privacy,
             contacts: self.contacts.clone(),
             groups: self.groups.clone(),
             blocked: self.blocked.clone(),
@@ -399,6 +416,8 @@ impl State {
             picture: c.picture,
             status: c.status,
             sharing: c.sharing,
+            privacy: c.privacy,
+            turned_away: BTreeSet::new(),
             contacts: c.contacts,
             groups: c.groups,
             blocked: c.blocked,
@@ -459,7 +478,35 @@ impl State {
     /// Whether a group that `id` adds us to is accepted at once.
     pub fn takes_groups_of(&self, id: &IdentityKey) -> bool {
         let theirs = |g: &&Group| g.accepted && g.by == *id;
-        self.trusts(id) && self.groups.values().filter(theirs).count() < GROUPS_OF_CONTACT
+        self.privacy.groups == Inviters::Contacts
+            && self.trusts(id)
+            && self.groups.values().filter(theirs).count() < GROUPS_OF_CONTACT
+    }
+
+    /// Whether a call from `id` rings.
+    pub fn rings_for(&self, id: &IdentityKey) -> bool {
+        let chosen = |c: &Contact| c.calls || self.privacy.calls == Callers::Contacts;
+        self.contacts
+            .get(id)
+            .is_some_and(|c| c.accepted && chosen(c))
+    }
+
+    /// Whether the user chose not to get this from `from`: a request, or a
+    /// new group.
+    pub fn turns_away(&self, from: &IdentityKey, content: &DirectContent) -> bool {
+        use DirectContent::*;
+        match content {
+            GroupState(s) => {
+                let new = !self.groups.contains_key(&s.id) && !self.joining.contains_key(&s.id);
+                let may = self.privacy.requests || self.trusts(from);
+                let taken = may && self.privacy.groups != Inviters::Nobody;
+                new && s.invites(from, &self.me) && !taken
+            }
+            Message(_) | Profile { .. } => {
+                !self.privacy.requests && !self.contacts.contains_key(from)
+            }
+            _ => false,
+        }
     }
 
     /// Strangers who wrote and groups they invited us to, unanswered.
@@ -475,7 +522,7 @@ impl State {
         use DirectContent::*;
         let blocked = self.blocked.contains_key(from);
         match content {
-            GroupLeave { .. } | SenderKey(_) | VoicePresence { .. } => false,
+            GroupLeave { .. } | NotJoining { .. } | SenderKey(_) | VoicePresence { .. } => false,
             GroupState(s) if self.groups.contains_key(&s.id) => false,
             GroupState(s) if self.joining.contains_key(&s.id) => false,
             GroupState(_) => {
@@ -629,7 +676,12 @@ impl State {
         let (addr, pins) = crate::net::parse_server(addr)?;
         match &mut self.relay {
             Some(r) if r.addr == addr && pins.is_empty() => {}
-            r => *r = Some(Relay { addr, pins }),
+            r => {
+                if r.as_ref().is_none_or(|r| r.addr != addr) {
+                    self.relay_names = RelayNames::default();
+                }
+                *r = Some(Relay { addr, pins });
+            }
         }
         Ok(self.relay.as_ref().expect("just set"))
     }

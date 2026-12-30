@@ -62,6 +62,8 @@ pub enum NetEvent {
         max_file: u64,
         /// Seconds.
         keep_messages: u64,
+        /// What the relay calls itself, as it says it.
+        name: String,
         tcp: bool,
     },
     Offline {
@@ -349,6 +351,7 @@ pub(crate) struct Connected<S: Link> {
     pub pass: Option<hearth_proto::Pass>,
     pub max_file: u64,
     pub keep_messages: u64,
+    pub name: String,
 }
 
 /// How long a connection attempt may take: [`CONNECT_TIMEOUT`], doubled
@@ -469,6 +472,7 @@ async fn drive<S: Link>(
         pass,
         max_file,
         keep_messages,
+        name,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
     // This connection answers the wakes before it. One left behind would have a
@@ -513,6 +517,7 @@ async fn drive<S: Link>(
         pass,
         max_file,
         keep_messages,
+        name,
         tcp: session.over_tcp(),
     });
 
@@ -817,6 +822,7 @@ mod tests {
                     pass: None,
                     max_file: 0,
                     keep_messages: 0,
+                    name: String::new(),
                 };
                 let sink: DatagramSink = Arc::new(|_| {});
                 drive(&net, &cfg, c, &tx, &sink).await

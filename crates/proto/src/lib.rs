@@ -56,8 +56,10 @@ impl From<IdentityKey> for Recipient {
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 14: passes ([`Pass`]).
-pub const PROTOCOL_VERSION: u16 = 15;
+/// Version 14: passes ([`Pass`]). Version 18: the name of a relay.
+pub const PROTOCOL_VERSION: u16 = 18;
+/// The longest name of a relay, in characters.
+pub const MAX_RELAY_NAME: usize = 48;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -420,6 +422,9 @@ pub enum ServerMsg {
         /// Seconds that a message waits for its recipient. Someone who was
         /// away for longer may have missed some: apps say so.
         keep_messages: u64,
+        /// What the relay calls itself, at most [`MAX_RELAY_NAME`]
+        /// characters; empty if its operator gave it no name.
+        name: String,
     },
     Bundle {
         req: u32,

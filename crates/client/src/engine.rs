@@ -50,6 +50,7 @@ mod messages;
 mod notes;
 mod notices;
 mod people;
+mod privacy;
 mod receive;
 mod relay;
 mod send;
@@ -251,6 +252,8 @@ pub struct Engine {
     talk: Talk,
     floods: Floods,
     notices: Notices,
+    /// The user has to type the passphrase again: alerts tell nothing.
+    locked: bool,
 }
 
 /// A person's name, as it is shown.
@@ -363,6 +366,7 @@ impl Engine {
             talk: Talk::default(),
             floods: Floods::default(),
             notices: Notices::default(),
+            locked: false,
         }
     }
 
@@ -400,8 +404,8 @@ impl Engine {
                 biased;
                 c = cmds.recv() => match c {
                     Some(Command::Shutdown) | None => break false,
-                    Some(Command::Restore { backup, passphrase }) => {
-                        if self.restore(&backup, &passphrase.0) {
+                    Some(Command::Restore { backup, passphrase, here }) => {
+                        if self.restore(&backup, &passphrase.0, &here) {
                             break true;
                         }
                     }
@@ -644,6 +648,7 @@ impl Engine {
                 self.error(text!("This device was removed from your identity."));
             }
             Command::SetRelay(addr) => self.set_relay(&addr),
+            Command::RenameRelay(name) => self.rename_relay(&name),
             Command::AcceptInvite(Invite { id, name, relay }) => {
                 self.use_relay_of(relay, "This contact");
                 // as a command: our other devices add them too
@@ -664,13 +669,21 @@ impl Engine {
             Command::SetPicture(p) => self.set_picture(p),
             Command::SetStatus(s) => self.say_status(s),
             Command::SetSharing(s) => self.set_sharing(s),
+            Command::SetPrivacy(p) => self.set_privacy(p),
+            Command::LetCall { id, on } => self.let_call(id, on),
+            Command::SetAutoLock(minutes) => {
+                self.st.auto_lock = minutes;
+                self.dirty = true;
+            }
+            Command::Lock => self.lock(),
+            Command::Unlock(p) => self.unlock(&p),
             Command::AddContact { id, name } => self.add_contact(id, &name),
             Command::RenameContact { id, name } => self.rename_contact(id, &name),
             Command::RemoveContact(id) => self.remove_contact(id),
             Command::Accept(conv) => self.accept(conv),
             Command::Block(id) => self.block(id),
             Command::Unblock(id) => self.unblock(&id),
-            Command::MuteConv { conv, muted } => self.mute_conv(conv, muted),
+            Command::SetConvAlerts { conv, alerts } => self.set_conv_alerts(conv, alerts),
             Command::PinConv { conv, pinned } => self.pin_conv(conv, pinned),
             Command::SetLifetime { conv, secs } => self.set_lifetime(conv, secs),
             Command::LeftOutSeen(conv) => self.left_out_seen(conv),

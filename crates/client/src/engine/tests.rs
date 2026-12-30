@@ -24,6 +24,7 @@ fn connected() -> NetEvent {
         pass: None,
         max_file: MAX_FILE,
         keep_messages: 2_592_000,
+        name: String::new(),
         tcp: false,
     }
 }
@@ -517,6 +518,7 @@ async fn the_relay_gets_one_time_keys_when_it_runs_low() {
             pass: Some(b.e.st.pass),
             max_file: MAX_FILE,
             keep_messages: 2_592_000,
+            name: String::new(),
             tcp: false,
         });
         b.saved();

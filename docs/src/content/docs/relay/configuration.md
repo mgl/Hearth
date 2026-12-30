@@ -9,6 +9,7 @@ The settings go in a file. `hearth-server config --default` prints every one
 of them with its default and what it does: keep what you change.
 
 ```toml title="relay.toml"
+name = "Chess club"
 data = "/var/lib/hearth-relay"
 
 [files]
@@ -31,6 +32,7 @@ hearth-server --config relay.toml
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `name` | | what the apps call the relay, at most 48 characters; empty: they show its address |
 | `listen` | `0.0.0.0:7443` | UDP and TCP address |
 | `data` | `hearth-server-data` | folder of the TLS identity, queues and files; empty: in memory only |
 | `connections.max` | 50 000 | open connections, all clients together |

@@ -218,7 +218,10 @@ where
         None => Default::default(),
     };
     let max_file = shared.blobs.limits.read().max_size;
-    let keep_messages = shared.config.read().messages.keep.as_secs();
+    let (keep_messages, name) = {
+        let config = shared.config.read();
+        (config.messages.keep.as_secs(), config.name.clone())
+    };
     let greeting = async {
         tx.send(ServerMsg::Welcome {
             one_time_remaining: mailbox.one_time,
@@ -226,6 +229,7 @@ where
             pass: mailbox.bundle.map(|b| b.pass),
             max_file,
             keep_messages,
+            name,
         })
         .await?;
         if web {

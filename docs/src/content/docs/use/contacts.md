@@ -33,8 +33,9 @@ key in your profile folder. If you lose it, only a
 
 **Passphrase**: without one, anyone who can read the folder can open your
 profile. Set it in **Settings › Privacy and security**: Hearth then asks for it
-at each start. Nobody can recover a forgotten passphrase. On the desktop,
-`HEARTH_PASSPHRASE` gives it without the prompt.
+at each start, and can [lock](../settings/#lock-hearth) while it runs. Nobody can
+recover a forgotten passphrase. On the desktop, `HEARTH_PASSPHRASE` gives it
+without the prompt.
 
 ## Invite a friend
 
@@ -51,8 +52,7 @@ name. Your friend pastes it:
 
 With the fingerprint, their app accepts your relay only with that
 certificate, from the first connection. If they already use another relay,
-Hearth adds you and warns them: you cannot reach each other until you use
-the same relay.
+Hearth offers to [add yours](../relays/) beside it.
 
 On the desktop, clicking the link opens it in Hearth, which starts if it is
 not running. The packages register `hearth://` links: the macOS app on its
@@ -78,6 +78,7 @@ group, it waits under **Requests**, at the top of the sidebar:
 Until you accept, they cannot call you, the pictures they send are not
 downloaded, and the name they announce is shown with a **(?)**. At most 100 requests
 wait at once: those of new strangers are dropped until you answer some.
+[Who can reach you](#who-can-reach-you) lets you refuse them all.
 
 **See who someone is**: click their face or their name, in a message, a group or
 a voice room. Their profile has a button to write to them, which adds them to
@@ -93,6 +94,34 @@ the relay cannot tell who writes to you, and knows nothing of your list.
 
 To remove a contact, open the conversation's details (<kbd>Ctrl</kbd>+<kbd>I</kbd>)
 and choose **Remove contact**.
+
+## Who can reach you
+
+**Settings › Privacy and security** has three choices, shared by all your
+devices:
+
+| Choice | Options |
+|---|---|
+| **Who can send me a request** | **Everyone** (default), or **Nobody**: only people you add can write to you |
+| **Who can add me to a group** | **My contacts** (default), at once; **Ask me each time**: every invitation waits under **Requests**; **Nobody**: you only join with a link |
+| **Who can call me** | **My contacts** (default), or **Only those I choose**, in the list below or in the details of a contact |
+
+- With **Nobody** for requests, your invite link is not enough: add your friend
+  too. Requests that already wait stay.
+- Members of your groups who are not your contacts count as strangers when they
+  write to you alone. What they say in the group still reaches you.
+- A call that does not ring shows in the conversation as missed. The voice
+  channels of groups are not concerned: they never ring.
+- The settings count how many people your choices turned away.
+
+What the others see:
+
+- **A stranger you refuse** is not told, since an answer would say that your ID is
+  in use. Their app says that you have not answered, and that you may take no
+  requests.
+- **A contact whose call does not ring** hears it ring, then reads that you may be
+  away or not be taking calls.
+- **A contact who adds you to a group** you refuse is told to send you a link.
 
 ## Verify a contact
 

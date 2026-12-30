@@ -15,9 +15,10 @@ impl Engine {
             status: None,
             accepted,
             unread: 0,
-            muted: false,
+            alerts: ConvAlerts::default(),
             pinned: false,
             lifetime: None,
+            calls: false,
             profile_sent: false,
         });
         c.accepted |= accepted;
@@ -184,6 +185,10 @@ impl Engine {
         if let Some(c) = self.st.contacts.get_mut(&from) {
             if !c.accepted && c.name == short(&from) && !name.is_empty() {
                 c.name = format!("{name} (?)");
+            }
+            if c.announced.is_none() {
+                // they may have turned ours away until they added us
+                c.profile_sent = false;
             }
             c.announced = (!name.is_empty()).then_some(name);
             c.picture = picture.filter(|p| is_picture(p));

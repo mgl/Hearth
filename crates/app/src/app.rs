@@ -37,16 +37,20 @@ mod faces;
 mod files;
 mod invites;
 mod keys;
+mod lock;
 mod mention;
 mod menus;
 mod messages;
 mod moving;
 mod names;
+mod notifications;
 mod panes;
 mod parts;
 mod picker;
 mod preferences;
+mod privacy;
 mod proxy;
+mod relays;
 mod search;
 mod settings;
 mod sidebar;
@@ -62,10 +66,12 @@ use conversation::COLUMN_W;
 use dialogs::{Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
 use files::{FileSlot, PREVIEW_H};
+use lock::Lock;
 use messages::{Composing, Pasted};
 use panes::Panes;
 use parts::*;
 use picker::Picking;
+pub(crate) use relays::Relays;
 use settings::Settings;
 use sidebar::SIDEBAR_W;
 use talk::{Held, Talking, key_name};
@@ -83,12 +89,13 @@ actions!(
         ToggleDeafen,
         ToggleCamera,
         CopySelection,
+        LockNow,
         Back
     ]
 );
 
 /// Narrower than that, the window shows the conversations or the open one.
-const NARROW: f32 = 720.;
+const NARROW: f32 = 720. + relays::RAIL_W;
 
 /// Width of what shows, without the shadow around the window on Linux.
 fn width(window: &Window) -> Pixels {
@@ -128,11 +135,61 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k!("shift-d"), ToggleDeafen, Some("HearthApp")),
         KeyBinding::new(k!("shift-e"), ToggleCamera, Some("HearthApp")),
         KeyBinding::new(k!("c"), CopySelection, Some("HearthApp")),
+        KeyBinding::new(k!("l"), LockNow, Some("HearthApp")),
         KeyBinding::new("escape", Back, Some("HearthSettings")),
     ]);
+    relays::bind_keys(cx);
 }
 
+/// What a view is told as it is made.
+pub(crate) struct Start {
+    /// The name of its profile.
+    pub(crate) profile: String,
+    /// What the profile was opened with.
+    pub(crate) passphrase: Option<String>,
+    /// Whether it is the one on screen.
+    pub(crate) shown: bool,
+    /// Its name and its relay are on their way: they are not to be asked.
+    pub(crate) given: bool,
+    /// The profile is open, and its state here ([`Asked::Ready`]).
+    pub(crate) ready: bool,
+    /// All the relays, for the settings.
+    pub(crate) relays: gpui::AnyView,
+}
+
+/// What it asks of the window, where the other relays are.
+pub(crate) enum Asked {
+    /// The profile is open, and its state here.
+    Ready,
+    /// Back up all the relays in one file, sealed with this.
+    BackUp(Passphrase),
+    /// The backup of this one.
+    BackedUp(Vec<u8>),
+    /// Bring back what a file holds: here first, then beside.
+    Restore(Vec<u8>, Passphrase),
+    /// The profile of a backup, or that of our main device, took the place of
+    /// this one.
+    Restored,
+    /// It has not: its identity is `here`, or the file does not open.
+    NotRestored {
+        here: bool,
+    },
+    /// Follow a link to someone on another relay.
+    Follow(Link),
+    /// Ask for the passphrase again, or count the time until then anew.
+    Lock,
+    LockChanged,
+    /// It was typed here.
+    Unlocked,
+    /// The user chose something here while another relay is on screen.
+    Show,
+}
+
+impl gpui::EventEmitter<Asked> for HearthApp {}
+
+/// One relay, and the profile we have on it.
 pub struct HearthApp {
+    start: Start,
     panes: Panes,
     client: ClientHandle,
     me: IdentityKey,
@@ -140,6 +197,7 @@ pub struct HearthApp {
     display_name: String,
     /// The relay's address, `None` until one is set.
     relay: Option<Relay>,
+    relay_names: RelayNames,
     /// Whether a passphrase protects the profile.
     passphrase: bool,
     /// The main one first.
@@ -159,12 +217,12 @@ pub struct HearthApp {
     choosing_key: Option<Subscription>,
     faces: Faces,
     /// Look for updates (desktop).
-    pub(crate) updates: bool,
+    updates: bool,
     /// The graphics card may encode and decode videos (desktop).
     graphics_card: bool,
     screen_sound: bool,
     devices: DeviceChoice,
-    pub(crate) proxy: ProxySettings,
+    proxy: ProxySettings,
     alerts: AlertSettings,
     preferences: Preferences,
     /// Whether the system asks for fewer animations, once ours says so.
@@ -175,8 +233,6 @@ pub struct HearthApp {
     volume: Option<(IdentityKey, Entity<SliderState>)>,
     /// What notifications were shown about: the tag of one is its place.
     notified: Vec<About>,
-    /// Unread messages counted in the window's title.
-    badge: u32,
     /// What can be shown, once known, in the dialog that asks.
     screens: Option<Vec<ScreenView>>,
     conn: ConnState,
@@ -190,6 +246,10 @@ pub struct HearthApp {
     /// What we say of ourselves, and who sees when we are online.
     saying: Option<Status>,
     sharing: Sharing,
+    /// Who may reach us, and how many people that turned away.
+    privacy: Privacy,
+    turned_away: u32,
+    lock: Lock,
     collapsed: BTreeSet<GroupId>,
     nav: sidebar::Nav,
     history: HashMap<ConvId, Vec<MessageView>>,
@@ -260,14 +320,13 @@ pub struct HearthApp {
     _subs: Vec<Subscription>,
 }
 
-/// The profile of a backup took the place of the one shown.
-#[cfg(not(target_arch = "wasm32"))]
-pub struct Restored;
-#[cfg(not(target_arch = "wasm32"))]
-impl gpui::EventEmitter<Restored> for HearthApp {}
-
 impl HearthApp {
-    pub fn new(client: ClientHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        client: ClientHandle,
+        start: Start,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 10)
@@ -313,18 +372,6 @@ impl HearthApp {
         })
         .detach();
         Self::follow_pictures(&client, window, cx);
-        let clicks = crate::notify::responses(cx);
-        cx.spawn_in(window, async move |this, cx| {
-            while let Ok(r) = clicks.recv().await {
-                let shown = this.update_in(cx, |this, window, cx| {
-                    this.on_notification(r, window, cx);
-                });
-                if shown.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
         let active = cx.observe_window_activation(window, |this, window, cx| {
             this.mark_read(window, cx);
             // the pictures that move start again
@@ -349,14 +396,18 @@ impl HearthApp {
         list.set_follow_mode(FollowMode::Tail);
         let me = client.me;
         let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+        if start.shown {
+            window.focus(&focus, cx);
+        }
         Self {
+            start,
             panes,
             me_str: identity_to_string(&me).into(),
             me,
             client,
             display_name: String::new(),
             relay: None,
+            relay_names: RelayNames::default(),
             passphrase: false,
             own_devices: Vec::new(),
             linking: LinkStep::Idle,
@@ -379,7 +430,6 @@ impl HearthApp {
             volumes: HashMap::new(),
             volume: None,
             notified: Vec::new(),
-            badge: 0,
             screens: None,
             conn: ConnState::Connecting { attempt: 0 },
             trouble: None,
@@ -389,6 +439,9 @@ impl HearthApp {
             online: HashMap::new(),
             saying: None,
             sharing: Sharing::default(),
+            privacy: Privacy::default(),
+            turned_away: 0,
+            lock: Lock::default(),
             collapsed: BTreeSet::new(),
             nav: sidebar::Nav::default(),
             history: HashMap::new(),
@@ -435,6 +488,11 @@ impl HearthApp {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn client(&self) -> &ClientHandle {
+        &self.client
+    }
+
     /// Whether the profile has a name and a relay.
     pub(crate) fn is_set_up(&self) -> bool {
         !self.display_name.is_empty() && self.relay.is_some()
@@ -462,9 +520,17 @@ impl HearthApp {
         self.listing || (self.current.is_none() && some)
     }
 
+    /// The same, unless the settings are open.
+    fn shows_list(&self) -> bool {
+        self.settings.is_none() && self.lists()
+    }
+
     /// Whether the open conversation is on screen.
     fn reads(&self) -> bool {
-        self.settings.is_none() && !(self.narrow && self.lists())
+        self.start.shown
+            && self.settings.is_none()
+            && !self.lock.on()
+            && !(self.narrow && self.lists())
     }
 
     /// Beside the sidebar: the videos of the call and the conversation.
@@ -483,6 +549,9 @@ impl HearthApp {
 impl Render for HearthApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
+        if let Some(screen) = self.render_lock(cx) {
+            return screen;
+        }
         let picker = self.render_picker(window, cx);
         let menu = self.render_menu(window);
         let viewer = self.render_viewer(window, cx);
@@ -510,9 +579,7 @@ impl Render for HearthApp {
             .key_context("HearthApp")
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(|this, e, window, cx| {
-                if !this.talk_key_down(e, cx) {
-                    this.key_down(e, window, cx);
-                }
+                this.key_down(e, window, cx);
             }))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.close_top(window, cx) {
@@ -530,7 +597,6 @@ impl Render for HearthApp {
             .on_action(cx.listener(|this, _: &CopySelection, window, cx| {
                 this.copy_selection(window, cx);
             }))
-            .capture_key_up(cx.listener(|this, e, _, cx| this.talk_key_up(e, cx)))
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
@@ -551,17 +617,7 @@ impl Render for HearthApp {
                 cx.notify();
                 this.search.update(cx, |s, cx| s.focus(window, cx))
             }))
-            .on_action(cx.listener(|this, _: &ToggleMute, _, _| {
-                if let Some(c) = &this.call {
-                    this.client.send(Command::SetMuted(!c.muted));
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ToggleDeafen, _, _| {
-                if let Some(c) = &this.call {
-                    this.client.send(Command::SetDeafened(!c.deafened));
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ToggleCamera, _, _| this.toggle_camera()))
+            .on_action(cx.listener(|this, _: &LockNow, window, cx| this.lock_now(window, cx)))
             .on_action(cx.listener(|this, _: &Quit, _, cx| {
                 this.shutdown();
                 cx.quit();
@@ -573,5 +629,6 @@ impl Render for HearthApp {
             .children(picker)
             .children(menu)
             .children(incoming)
+            .into_any_element()
     }
 }

@@ -99,7 +99,11 @@ async fn a_restored_profile_takes_over() {
     let new = start(config("new", false, None)).unwrap();
     for (passphrase, refused) in [("wrong", true), ("four words of mine", false)] {
         let (backup, passphrase) = (backup.clone(), pass(passphrase));
-        new.send(Command::Restore { backup, passphrase });
+        new.send(Command::Restore {
+            backup,
+            passphrase,
+            here: Vec::new(),
+        });
         let error = wait(&new, "an answer", |e| match e {
             Event::Error(e) => Some(Some(e.clone())),
             Event::Restored => Some(None),
@@ -156,7 +160,11 @@ async fn a_restored_profile_takes_over() {
 
     // a profile in use is not replaced
     let passphrase = pass("four words of mine");
-    bob.send(Command::Restore { backup, passphrase });
+    bob.send(Command::Restore {
+        backup,
+        passphrase,
+        here: Vec::new(),
+    });
     wait(&bob, "a refusal", |e| {
         matches!(e, Event::Error(_)).then_some(())
     })

@@ -53,7 +53,8 @@ Linux. The same code runs in Chromium browsers.
   takes place.
 - Your profile is on your devices only: keep a [backup](../../use/devices/#back-up-and-move-your-profile).
 - Everyone in a conversation uses the same relay, or
-  [several run together](../../relay/cluster/) by the same people.
+  [several run together](../../relay/cluster/) by the same people. One app can
+  be on [several relays](../../use/relays/).
 - There are no bots and no public communities.
 
 See also the [known limits](../../security/limits/) and the

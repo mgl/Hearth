@@ -96,6 +96,12 @@ impl Relay {
         }
         self
     }
+
+    /// What [`Command::SetRelay`] takes, or none if it is no address.
+    pub fn parse(s: &str) -> Option<Self> {
+        let (addr, pins) = crate::net::parse_server(s).ok()?;
+        Some(Self { addr, pins })
+    }
 }
 
 /// `host:port#pin,pin`, as [`Command::SetRelay`] takes it.
@@ -106,6 +112,23 @@ impl std::fmt::Display for Relay {
             true => f.write_str(&self.addr),
             false => write!(f, "{}#{}", self.addr, pins.join(",")),
         }
+    }
+}
+
+/// The names of the relay; empty when there is none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayNames {
+    /// What it says (untrusted, display only).
+    pub announced: String,
+    /// What the user prefers.
+    pub chosen: String,
+}
+
+impl RelayNames {
+    /// The one to show, if there is one.
+    pub fn shown(&self) -> Option<&str> {
+        let mut names = [&self.chosen, &self.announced].into_iter();
+        names.find(|n| !n.is_empty()).map(String::as_str)
     }
 }
 
@@ -141,10 +164,14 @@ pub enum Command {
     Backup(Passphrase),
     /// Take the profile of a backup in place of this one, which must have no
     /// contact nor group yet. [`Event::Restored`] is then the last event: the
-    /// client has stopped, and its profile opens with this passphrase.
+    /// client has stopped, and its profile opens with this passphrase. Else
+    /// [`Event::NotRestored`] says why, and the client goes on.
     Restore {
+        /// One of [`crate::split_backup`].
         backup: Vec<u8>,
         passphrase: Passphrase,
+        /// The identities of the other profiles, not to have one twice.
+        here: Vec<IdentityKey>,
     },
     /// Show a code that adds a device to this identity, for ten minutes.
     /// Main device only. How it goes: [`Event::Linking`].
@@ -168,6 +195,9 @@ pub enum Command {
     /// the profile: answered by [`Event::Relay`], or [`Event::Error`] for an
     /// address that does not parse.
     SetRelay(String),
+    /// Call the relay so, for this device only; an empty name goes back to
+    /// the one it announces. Answered by [`Event::RelayNames`].
+    RenameRelay(String),
     /// Add the contact an invite names and, for a profile without a relay,
     /// use theirs. With another relay than theirs, the contact is added and
     /// an [`Event::Error`] says that they cannot be reached from it.
@@ -338,17 +368,33 @@ pub enum Command {
     },
     LeaveGroup(GroupId),
     MarkRead(ConvId),
-    /// Whether a conversation's messages raise no [`Event::Alert`], but those
-    /// of a group that name us; they are still counted as unread, and its
-    /// calls still ring.
-    MuteConv {
+    /// Which messages of a conversation raise an [`Event::Alert`], where the
+    /// general settings do not suit it. All are still counted as unread, and
+    /// its calls still ring.
+    SetConvAlerts {
         conv: ConvId,
-        muted: bool,
+        alerts: ConvAlerts,
     },
     /// What we say of ourselves, beside our name.
     SetStatus(Option<Status>),
     /// Who sees whether we are online. With nobody, we see nobody either.
     SetSharing(Sharing),
+    /// Who may reach us, and how.
+    SetPrivacy(Privacy),
+    /// Whether a contact may call us, when only some do ([`Callers::Chosen`]).
+    LetCall {
+        id: IdentityKey,
+        on: bool,
+    },
+    /// Lock the app after so many minutes without the user, saved with the
+    /// profile. The app counts them, and sends [`Command::Lock`].
+    SetAutoLock(Option<u16>),
+    /// Ask for the passphrase before anything shows again, if there is one:
+    /// answered by [`Event::Lock`]. Messages still arrive, and their alerts
+    /// tell nothing of them.
+    Lock,
+    /// Answered by [`Event::Lock`].
+    Unlock(Passphrase),
     /// Whether a conversation comes before the others.
     PinConv {
         conv: ConvId,
@@ -519,6 +565,56 @@ pub struct Sharing {
     pub invisible: bool,
 }
 
+/// Who may reach us, and how. Shared by our devices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Privacy {
+    /// Whether those who are not our contacts may write to us, and wait for
+    /// an answer. Without it, what they send is dropped.
+    pub requests: bool,
+    pub groups: Inviters,
+    pub calls: Callers,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            requests: true,
+            groups: Inviters::default(),
+            calls: Callers::default(),
+        }
+    }
+}
+
+/// Who may add us to a group. The link of a group is another way in, which we
+/// take ourselves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Inviters {
+    /// Our contacts, at once; the others ask, if they may
+    /// ([`Privacy::requests`]).
+    #[default]
+    Contacts,
+    /// Everyone asks, our contacts too.
+    Ask,
+    Nobody,
+}
+
+/// Whose calls ring. Those of our other contacts show as missed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Callers {
+    #[default]
+    Contacts,
+    /// Those with [`ContactView::calls`].
+    Chosen,
+}
+
+/// How [`Command::Lock`] or [`Command::Unlock`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LockState {
+    Open,
+    Locked,
+    WrongPassphrase,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactView {
     pub id: IdentityKey,
@@ -532,13 +628,17 @@ pub struct ContactView {
     /// Added explicitly by the user (vs. someone who messaged us first).
     pub accepted: bool,
     pub unread: u32,
+    /// Not all its messages make an alert, by `alerts` or the general settings.
     pub muted: bool,
+    pub alerts: ConvAlerts,
     pub pinned: bool,
     /// Seconds after which its new messages disappear.
     pub lifetime: Option<u32>,
     /// Messages, changes and calls of theirs that were dropped: too many came
     /// at once.
     pub left_out: u32,
+    /// Whether they may call us when only some do ([`Callers::Chosen`]).
+    pub calls: bool,
 }
 
 /// Messages kept of a stranger, or of a group we have not accepted.
@@ -563,7 +663,9 @@ pub struct GroupView {
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
     pub unread: u32,
+    /// Not all its messages make an alert, by `alerts` or the general settings.
     pub muted: bool,
+    pub alerts: ConvAlerts,
     pub pinned: bool,
     /// Seconds after which its new messages disappear.
     pub lifetime: Option<u32>,
@@ -933,9 +1035,37 @@ impl Default for Preferences {
     }
 }
 
+/// Which messages make an alert.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Tell {
+    #[default]
+    All,
+    /// In a group, those that name us. Nobody has to be named in a
+    /// conversation with one person: all of them there.
+    Mentions,
+    Nothing,
+}
+
+/// What the user chose for one conversation. The rest is as in
+/// [`AlertSettings`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConvAlerts {
+    pub messages: Option<Tell>,
+    /// In a group.
+    pub everyone: Option<bool>,
+}
+
 /// How the user is told of what happens while they look elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertSettings {
+    /// Off, no alert at all. Calls still ring.
+    pub enabled: bool,
+    /// Of contacts, and of strangers who write.
+    pub contacts: Tell,
+    /// Of groups, and of invitations to one.
+    pub groups: Tell,
+    /// Whether `@everyone` names us too.
+    pub everyone: bool,
     /// No alert, and calls do not ring.
     pub do_not_disturb: bool,
     /// Alerts show the text of messages.
@@ -947,8 +1077,6 @@ pub struct AlertSettings {
     pub call_sounds: bool,
     /// Calls ring; they show in any case.
     pub ring: bool,
-    /// In groups, only the messages that name us raise an alert.
-    pub only_mentions: bool,
     /// Of all these sounds, in percent.
     pub volume: u8,
 }
@@ -963,13 +1091,29 @@ impl AlertSettings {
 impl Default for AlertSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
+            contacts: Tell::All,
+            groups: Tell::All,
+            everyone: true,
             do_not_disturb: false,
             preview: true,
             message_sound: true,
             call_sounds: true,
             ring: true,
-            only_mentions: false,
             volume: 100,
+        }
+    }
+}
+
+impl AlertSettings {
+    /// Which messages of `conv` make an alert.
+    pub fn tells(&self, conv: &ConvId, own: &ConvAlerts) -> Tell {
+        match conv {
+            ConvId::Direct(_) => match own.messages.unwrap_or(self.contacts) {
+                Tell::Mentions => Tell::All,
+                tell => tell,
+            },
+            ConvId::Group(_) => own.messages.unwrap_or(self.groups),
         }
     }
 }
@@ -1041,8 +1185,14 @@ pub struct Snapshot {
     pub picture: Option<Arc<Vec<u8>>>,
     pub status: Option<Status>,
     pub sharing: Sharing,
+    pub privacy: Privacy,
+    /// See [`Event::TurnedAway`].
+    pub turned_away: u32,
+    /// Minutes ([`Command::SetAutoLock`]).
+    pub auto_lock: Option<u16>,
     /// `None` until one is set.
     pub relay: Option<Relay>,
+    pub relay_names: RelayNames,
     pub voice: VoiceSettings,
     pub push_to_talk: PushToTalk,
     /// Whether the desktop app looks for updates.
@@ -1089,6 +1239,8 @@ pub enum Event {
     Connection(ConnState),
     /// The relay now in use, or the certificate it was pinned to.
     Relay(Relay),
+    /// After a change, of the relay or of a name.
+    RelayNames(RelayNames),
     Profile {
         display_name: String,
         picture: Option<Arc<Vec<u8>>>,
@@ -1096,6 +1248,11 @@ pub enum Event {
     /// Our own, after a change.
     Status(Option<Status>),
     Sharing(Sharing),
+    Privacy(Privacy),
+    /// How many people our choice of [`Privacy`] turned away since it last
+    /// changed.
+    TurnedAway(u32),
+    Lock(LockState),
     /// Someone is there, or no longer: nobody is until this says so.
     Presence {
         id: IdentityKey,
@@ -1116,6 +1273,11 @@ pub enum Event {
     /// The profile of a backup, or that of our main device, has taken the
     /// place of this one.
     Restored,
+    /// It has not, after an [`Event::Error`]: as its identity is `here`, or
+    /// for a reason that another try may not have.
+    NotRestored {
+        here: bool,
+    },
     /// All of them, after a change.
     OwnDevices(Vec<DeviceView>),
     Linking(LinkStep),

@@ -11,14 +11,16 @@ description: Every part of the settings, and every keyboard shortcut.
 |---|---|
 | **Profile** | your name, your status, your picture (cropped to a square and made small on your device) and your ID |
 | **Devices** | the devices that share your identity |
-| **Privacy and security** | who sees when you are online, passphrase, backup, blocked people |
+| **Privacy and security** | passphrase, lock, backup, who can reach you, who sees when you are online, blocked people |
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser; the size of texts, a 12-hour clock, fewer animations |
 | **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, the folder of saved files, how many messages each conversation keeps |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk, the quality of your videos |
-| **Notifications** | do not disturb, what notifications show, only mentions in groups, whether calls ring, sounds and their volume |
-| **Connection** | the relay you use, how long it keeps your messages, and the proxy to reach it |
+| **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume |
+| **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |
 
-What you change applies at once, to the call in progress too.
+What you change applies at once, to the call in progress too. With
+[several relays](../relays/), the first two parts and who sees when you are
+online are for the one on screen, and the rest is for all of them.
 
 **Microphone** and **Speakers** are the devices for calls, or the system's
 default. Hearth switches back on its own when a device you chose is unplugged
@@ -46,6 +48,23 @@ Two more switches, in the desktop app, are about video:
 In a narrow window, Hearth shows either the list of conversations or the open
 one; the arrow at the top left goes back to the list.
 
+## Lock Hearth
+
+With a passphrase, Hearth can lock while it runs: **Settings › Privacy and
+security**, **Lock when I am away**, after 1, 5 or 15 minutes, or an hour,
+without the mouse or the keyboard in its window. Off by default.
+<kbd>Ctrl</kbd>+<kbd>L</kbd> locks it at once.
+
+While it is locked:
+
+- messages and files still arrive, and calls ring: unlock to answer;
+- notifications say that there is a message, not from whom nor what it says;
+- the passphrase opens it again.
+
+It does not lock during a call, nor while a voice message plays or is recorded.
+Each device has its own setting. The lock keeps people away from your screen; see
+[what it does not do](../../security/encryption/#at-rest).
+
 ## Keyboard shortcuts
 
 On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
@@ -55,6 +74,7 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> | send / new line (can be changed in the settings) |
 | <kbd>↑</kbd> in an empty composer | edit your last message |
 | <kbd>Esc</kbd> | stop replying, editing or searching; go back in the settings |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | go to another [relay](../relays/) |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | search |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | mute or unmute your microphone, in a call |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | stop hearing the call, or hear it again |
@@ -64,4 +84,5 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | new group |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | conversation details: safety number, members |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | settings |
+| <kbd>Ctrl</kbd>+<kbd>L</kbd> | lock Hearth, if it has a passphrase |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | quit |

@@ -5,7 +5,9 @@
 
 use gpui::{App, Task, WindowOptions};
 use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
-use hearth_client::{ClientConfig, Command};
+use hearth_client::{ClientConfig, ClientHandle, Command, Profiles};
+use std::cell::RefCell;
+use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
 fn query(name: &str) -> Option<String> {
@@ -189,13 +191,24 @@ pub fn start() {
         WebBackendPreference::Auto,
         CanvasFontFallback::EmojiAndCjk,
     );
-    gpui::Application::with_platform(std::rc::Rc::new(platform))
+    gpui::Application::with_platform(Rc::new(platform))
         .with_assets(crate::Assets)
         .run(move |cx: &mut App| {
             crate::init(query("lang"), cx);
             // the core runs in a Web Worker: this thread only draws
-            let start: crate::Starter = std::rc::Rc::new(move |passphrase, cx| {
-                let cfg = cfg.clone().map(|cfg| ClientConfig { passphrase, ..cfg });
+            let root = cfg
+                .as_ref()
+                .map_or_else(|_| "default".into(), |c| c.data_dir.clone());
+            let profiles = Profiles::new(root);
+            let all = profiles.clone();
+            let start: crate::Starter = Rc::new(move |profile, passphrase, cx| {
+                let cfg = cfg.clone().map(|cfg| ClientConfig {
+                    passphrase,
+                    data_dir: all.path(profile),
+                    // the page's relay is for the first profile
+                    server: cfg.server.filter(|_| profile.is_empty()),
+                    ..cfg
+                });
                 match cfg {
                     Ok(cfg) => cx.spawn(async move |_| {
                         hearth_client::start_remote(cfg, debug)
@@ -205,16 +218,28 @@ pub fn start() {
                     Err(e) => Task::ready(Err(e)),
                 }
             });
-            let on_start: crate::OnStart = Box::new(|client, _, cx| {
-                let client = client.clone();
-                cx.on_app_quit(move |_| {
-                    client.send(Command::Shutdown);
-                    async {}
-                })
-                .detach();
-            });
+            let on_start: crate::OnStart = Rc::new(RefCell::new(
+                |_: &str, client: &ClientHandle, cx: &mut App| {
+                    let client = client.clone();
+                    cx.on_app_quit(move |_| {
+                        client.send(Command::Shutdown);
+                        async {}
+                    })
+                    .detach();
+                },
+            ));
+            // nothing outside of the page opens links in it
+            let (_, links) = async_channel::unbounded();
+            let launch = crate::Launch {
+                profiles,
+                start,
+                on_start,
+                passphrase: None,
+                theme: None,
+                links,
+            };
             let opened = cx.open_window(WindowOptions::default(), move |window, cx| {
-                crate::main_view(start, on_start, None, None, window, cx)
+                crate::main_view(launch, window, cx)
             });
             cx.spawn(async move |_| {
                 if let Err(e) = opened.await {

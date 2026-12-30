@@ -57,7 +57,10 @@ async fn a_call_nobody_answers_ends() {
     b.e.call.as_mut().unwrap().started = long_ago;
     b.e.maintenance(now_millis());
     let told = b.told();
-    assert!(noticed(&told, "No answer."));
+    assert!(noticed(
+        &told,
+        "No answer. They may be away, or not be taking calls."
+    ));
     let cancelled = |e: &Event| matches!(e, Event::IncomingCallCancelled { call: c } if *c == call);
     assert!(told.iter().any(cancelled));
     assert!(b.e.call.is_none() && b.e.ringing.is_empty());
