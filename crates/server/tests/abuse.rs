@@ -6,7 +6,8 @@ mod common;
 use common::{PASS, Peer, known};
 use hearth_crypto::identity::Identity;
 use hearth_proto::{
-    BLOB_CHUNK, ClientMsg, ErrorCode, OneTimePrekey, Recipient, ServerMsg, TOKEN_BYTES, blob_tokens,
+    BLOB_CHUNK, ClientMsg, ErrorCode, OneTimePrekey, Recipient, ServerMsg, TOKEN_BATCH,
+    TOKEN_BYTES, blob_tokens,
 };
 use hearth_server::{Config, ServerHandle};
 use std::time::Duration;
@@ -58,7 +59,7 @@ async fn strangers_do_not_fill_a_mailbox() {
         pass: Some([1; 16]),
     };
     let mut stored = 0;
-    for i in 0.. {
+    for i in 0..400 {
         let to = if i % 2 == 0 { bob.into() } else { wrong };
         // the connection is slowed down before that
         match send(&mut mallory, vec![to], 100_000).await {
@@ -125,15 +126,16 @@ async fn one_network_does_not_fill_the_storage() {
     let server = relay(|c| c.messages.storage = 8 << 20).await;
     let mut mallory = Peer::anonymous(server.addr).await;
     let mut stored = 0;
-    let refused = loop {
+    let mut refused = None;
+    while refused.is_none() && stored < 100 {
         // people she makes up
-        let to = Recipient::from(hearth_crypto::prims::random::<32>());
-        match send(&mut mallory, vec![to], 100_000).await {
+        let to = [(); 2].map(|()| Recipient::from(hearth_crypto::prims::random::<32>()));
+        match send(&mut mallory, to.into(), 100_000).await {
             Ok(()) => stored += 1,
-            Err(e) => break e,
+            Err(e) => refused = Some(e),
         }
-    };
-    assert_eq!((stored, refused), (10, ErrorCode::NetworkLimit));
+    }
+    assert_eq!((stored, refused), (5, Some(ErrorCode::NetworkLimit)));
     // nor with another connection
     let mut again = Peer::anonymous(server.addr).await;
     let to = Recipient::from([1; 32]);
@@ -206,7 +208,16 @@ async fn a_network_uploads_its_share_whatever_its_identities() {
         req: 1,
         code: ErrorCode::NetworkLimit,
     };
-    assert_eq!(b.sync().await, [quota]);
+    assert_eq!(b.sync().await, std::slice::from_ref(&quota));
+    let bad = ServerMsg::Error {
+        req: 1,
+        code: ErrorCode::BadRequest,
+    };
+    for (count, answer) in [(0, &bad), (TOKEN_BATCH, &quota), (TOKEN_BATCH + 1, &bad)] {
+        let blinded = vec![[1; 32]; count];
+        b.send(&ClientMsg::GetTokens { req: 1, blinded }).await;
+        assert_eq!(b.sync().await, std::slice::from_ref(answer), "{count}");
+    }
     server.shutdown().await;
 }
 

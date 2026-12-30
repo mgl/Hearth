@@ -18,6 +18,12 @@ const MAINTENANCE: Duration = Duration::from_secs(15);
 /// How often a day of files may leave the bucket.
 const BUCKET: Duration = Duration::from_secs(3600);
 
+/// Whether an address has to show that it is its own before anything is spent
+/// on it.
+fn must_prove(peer: bool, proved: bool, doubtful: impl FnOnce() -> bool) -> bool {
+    !peer && !proved && doubtful()
+}
+
 /// Take the QUIC connections of clients and of the other relays.
 pub async fn accept_quic(shared: Arc<Shared>, endpoint: quinn::Endpoint) {
     while let Some(incoming) = endpoint.accept().await {
@@ -26,10 +32,10 @@ pub async fn accept_quic(shared: Arc<Shared>, endpoint: quinn::Endpoint) {
         let network = Network::from(ip);
         let per_ip = shared.config.read().connections.per_ip;
         let pending = shared.pending.load(Relaxed);
-        if !peer
-            && !incoming.remote_address_validated()
-            && shared.networks.doubtful(network, per_ip, pending)
-        {
+        let proved = incoming.remote_address_validated();
+        if must_prove(peer, proved, || {
+            shared.networks.doubtful(network, per_ip, pending)
+        }) {
             // it comes again with the proof
             let _ = incoming.retry();
             continue;
@@ -161,5 +167,18 @@ pub async fn maintain(shared: Arc<Shared>) {
         shared.store.repair().await;
         let expire = move |s: &mut Share| s.expire(first, hearth_proto::now_millis());
         let _ = shared.store.with_share(first, expire).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_address_that_is_doubted_and_did_not_prove_itself_must() {
+        assert!(must_prove(false, false, || true));
+        assert!(!must_prove(false, false, || false));
+        assert!(!must_prove(false, true, || true), "once is enough");
+        assert!(!must_prove(true, false, || true), "another relay");
     }
 }

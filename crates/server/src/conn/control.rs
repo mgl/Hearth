@@ -166,9 +166,7 @@ impl<'a> Control<'a> {
             ClientMsg::Ack { ids } => {
                 if ids.len() <= ACKS_MAX {
                     // each is looked up
-                    self.frames
-                        .take_when_ready(ids.len() as f64 / ACKS_PER_FRAME)
-                        .await;
+                    self.frames.take_when_ready(ack_cost(ids.len())).await;
                     front::acknowledged(self.shared, me, ids);
                 }
                 Ok(())
@@ -356,7 +354,29 @@ fn distinct(to: Vec<Recipient>) -> Vec<Recipient> {
     to.into_iter().filter(|r| seen.insert(r.who)).collect()
 }
 
+/// What so many acknowledgements take of the pace of requests.
+fn ack_cost(ids: usize) -> f64 {
+    ids as f64 / ACKS_PER_FRAME
+}
+
 /// What `payload` takes, with a copy for each recipient.
 fn cost(to: &[Recipient], payload: &[u8]) -> u64 {
     to.len() as u64 * (payload.len() as u64 + MESSAGE_COST)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_acknowledgements_cost_as_much_as_other_requests() {
+        assert_eq!(ack_cost(1), 0.01);
+        assert_eq!(ack_cost(ACKS_MAX), 100.0);
+    }
+
+    #[test]
+    fn a_message_costs_a_copy_for_each_recipient() {
+        let to = [Recipient::from([1; 32]); 3];
+        assert_eq!(cost(&to, &[0; 10]), 3 * (10 + MESSAGE_COST));
+    }
 }

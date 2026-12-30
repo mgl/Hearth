@@ -283,6 +283,26 @@ mod tests {
     }
 
     #[test]
+    fn a_sender_is_forgotten_in_all_groups_and_nobody_else() {
+        let (alice, carol) = ([1u8; 32], [4u8; 32]);
+        let mut bob = GroupKeyStore::default();
+        for (who, group) in [(alice, 3), (alice, 5), (carol, 3)] {
+            let own = OwnSenderKey::generate();
+            bob.add(who, &own.distribution([group; 16], &BOB));
+        }
+        let of = |b: &GroupKeyStore, who| {
+            let mut all: Vec<_> = b.groups_of(who).map(|g| g[0]).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(of(&bob, &alice), [3, 5]);
+        assert_eq!(of(&bob, &carol), [3]);
+        bob.remove_sender(&alice);
+        assert!(of(&bob, &alice).is_empty());
+        assert_eq!(of(&bob, &carol), [3]);
+    }
+
+    #[test]
     fn late_joiner_cannot_read_past() {
         let g = [3u8; 16];
         let alice = [1u8; 32];

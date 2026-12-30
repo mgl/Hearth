@@ -399,6 +399,13 @@ mod tests {
         let text = "This relay keeps no more messages from your network for now: yours wait here \
                     and go out later.";
         assert_eq!(b.noticed(), [text]);
+        // nor may anyone new come from there
+        for (code, times) in [(ErrorCode::BadRequest, 0), (code, 1)] {
+            b.e.server_msg(ServerMsg::Error { req: 0, code });
+            assert_eq!(b.noticed().len(), times, "{code:?}");
+        }
+        b.e.server_msg(ServerMsg::Error { req: 99, code });
+        assert!(b.noticed().is_empty(), "of another request");
     }
 
     #[tokio::test]

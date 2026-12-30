@@ -545,7 +545,10 @@ pub(super) mod tests {
             ..claim(&main)
         };
         assert_eq!(b.e.speaker(&device, Some(lie)), None, "not their list");
-        assert_eq!(b.e.speaker(&device, Some(claim(&main))), Some(bob));
+        for _ in 0..2 {
+            assert_eq!(b.e.speaker(&device, Some(claim(&main))), Some(bob));
+            assert_eq!(b.e.st.strangers, [bob], "met once");
+        }
         assert_eq!(b.e.speaker(&main.device(), None), Some(bob));
 
         // a second identity claims it, even with its consent

@@ -428,6 +428,24 @@ pub fn detach_all(shared: &Shared, link: &Arc<Link>) {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn so_many_people_are_counted() {
+        let relays = crate::cluster::tests::relays(1).await;
+        let shared = &relays[0].shared;
+        let person = |n: usize| {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&n.to_be_bytes());
+            (id, true)
+        };
+        let all: Vec<_> = (0..=REFUSED_MAX).map(person).collect();
+        full(shared, &all);
+        full(shared, &all[..1]);
+        let refused = shared.refused.lock();
+        assert_eq!(refused.len(), REFUSED_MAX);
+        assert!(!refused.contains_key(&all[REFUSED_MAX].0));
+        assert_eq!(refused[&all[0].0].strangers, 2, "those there still are");
+    }
+
     #[test]
     fn only_a_newer_record_is_asked_for() {
         assert!(outdated(None, 0));

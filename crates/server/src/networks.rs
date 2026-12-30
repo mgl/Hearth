@@ -255,11 +255,17 @@ mod tests {
             all.release(a);
         }
         assert!(!all.doubtful(a, 10, 0));
-        for _ in 0..16 {
+        for _ in 0..15 {
             all.admit(a, 10).unwrap();
             all.release(a);
         }
-        assert!(all.doubtful(a, 10, 0), "half of those it opens at once");
+        assert!(!all.doubtful(a, 10, 0), "half is left");
+        all.admit(a, 10).unwrap();
+        all.release(a);
+        assert!(
+            all.doubtful(a, 10, 0),
+            "less than half of those it opens at once"
+        );
     }
 
     #[test]

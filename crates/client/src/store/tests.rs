@@ -675,6 +675,8 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     st.last_there = 5;
     st.preferences.text_size = 125;
     st.preferences.downloads = Some("here".into());
+    st.pass_told.insert([1; 32]);
+    let pass = st.pass;
     let backup = st.backup("pass").unwrap();
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
@@ -689,6 +691,7 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     assert_eq!(st.last_there, 0, "it was another device");
     assert_eq!(st.preferences.text_size, 125);
     assert_eq!(st.preferences.downloads, None, "a folder there");
+    assert!(st.pass != pass && st.pass_told.is_empty());
     // this device goes on with them
     assert!(st.uploads.is_empty() && st.saves.is_empty());
     s.save(&mut st).unwrap();
@@ -851,7 +854,15 @@ fn a_device_takes_the_whole_copy() {
     let key = SharedSeal::status(&[1; 32]);
     new.status_given.insert(other.me, (key.clone(), 1));
     new.status_keys.insert(other.me, key);
+    st.passes.insert(other.me, [3; 16]);
+    new.left_out.insert(A, 1);
+    new.strangers.push_back(other.me);
+    new.pass_told.insert(other.me);
+    let old = new.pass;
     new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
+    assert_eq!(new.passes[&other.me], [3; 16]);
+    assert!(new.left_out.is_empty() && new.strangers.is_empty());
+    assert!(new.pass != old && new.pass_told.is_empty());
     assert!(new.status.is_some() && new.sharing == st.sharing);
     assert!(new.copy() == st.copy());
     assert!(new.root.is_none() && new.entered.is_none());
@@ -928,6 +939,49 @@ fn nobody_pushes_out_what_others_wrote_in_a_group() {
     // what others write still replaces the oldest
     st.push_history(from(3));
     assert_eq!(of(&st, 3), 1);
+}
+
+#[test]
+fn a_member_over_their_share_of_a_group_loses_their_own() {
+    let share = HISTORY * state::SHARE_OF_MEMBER / 100;
+    // the first of all, then the others, then ours: is the first still there?
+    let first_stays = |ours: usize| {
+        let mut st = State::new(0);
+        let conv = ConvId::Group(group(&mut st, "g").0);
+        let others = (HISTORY - ours) as u32;
+        let from = (0..=others).map(|n| [n.to_be_bytes(), [9; 4]].concat());
+        let from = from.chain((0..ours).map(|_| vec![2; 8]));
+        for who in from {
+            let who = who.repeat(4).try_into().unwrap();
+            let m = message(1, None);
+            st.push_history(MessageView {
+                conv,
+                from: who,
+                ..m
+            });
+        }
+        st.history[&conv].front().unwrap().from[..4] == [0; 4]
+    };
+    assert!(!first_stays(share), "within it, the oldest goes");
+    assert!(first_stays(share + 1));
+    assert!(first_stays(HISTORY - 1));
+}
+
+#[test]
+fn so_much_waits_for_a_key_and_each_message_counts() {
+    let mut st = State::new(0);
+    let msg = |who: u8, len: usize| {
+        let mut msg = OwnSenderKey::generate().encrypt([who; 16], [who; 32], &[], &[]);
+        msg.ciphertext = vec![0; len];
+        PendingGroup { msg, ts: 0 }
+    };
+    assert!(st.keep_for_later(msg(1, PENDING_GROUP_BYTES)).is_empty());
+    assert_eq!(st.keep_for_later(msg(2, 1)), [[1; 16]]);
+    // a message takes room even if nothing is in it
+    for _ in 0..PENDING_GROUP_MAX - 1 {
+        assert!(st.keep_for_later(msg(1, 0)).is_empty());
+    }
+    assert_eq!(st.keep_for_later(msg(1, 0)), [[1; 16]]);
 }
 
 #[test]

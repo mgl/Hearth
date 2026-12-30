@@ -601,7 +601,7 @@ mod tests {
     use super::*;
     use crate::cluster::tests::{message, owned_by, relays, until};
     use crate::sessions::tests::session;
-    use crate::store::{Share, tests::otk};
+    use crate::store::{Share, tests::bundle, tests::otk};
 
     #[test]
     fn the_client_is_told_the_reason_that_says_most() {
@@ -832,6 +832,29 @@ mod tests {
             assert_eq!(told.await, Ok(Some(refused)));
             assert!(owner.refused.lock().is_empty(), "once");
         }
+    }
+
+    #[tokio::test]
+    async fn those_someone_knows_are_counted_apart_from_strangers() {
+        use crate::cluster::Refused;
+
+        let relays = relays(1).await;
+        let here = &relays[0].shared;
+        let who = random();
+        publish(here, who, bundle(1, now_millis())).await;
+        let from = |pass| vec![Recipient { who, pass }];
+        // 8 MiB for strangers, 64 MiB with those of the others
+        let large = |mib: usize| Bytes::from(vec![0; mib << 20]);
+        let refused = Err(ErrorCode::QueueFull);
+        assert_eq!(send(here, from(None), large(9)).await, refused);
+        assert_eq!(send(here, from(Some([2; 16])), large(9)).await, refused);
+        assert!(send(here, from(Some([1; 16])), large(60)).await.is_ok());
+        assert_eq!(send(here, from(Some([1; 16])), large(9)).await, refused);
+        let count = Refused {
+            strangers: 2,
+            others: 1,
+        };
+        assert_eq!(here.refused.lock().get(&who), Some(&count));
     }
 
     #[tokio::test]

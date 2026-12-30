@@ -245,6 +245,8 @@ mod tests {
         assert_eq!(b.kept_of(*DIRECT), TALK_BURST as usize + 1);
         b.says(*DIRECT_OTHER, now);
         assert_eq!(b.kept_of(ConvId::Direct(*DIRECT_OTHER)), 1);
+        b.e.floods.forget(now + MINUTE);
+        assert_eq!(b.e.floods.0.len(), 1, "who sent little is forgotten");
         b.e.floods.forget(now + 20 * MINUTE);
         assert!(b.e.floods.0.is_empty());
     }
@@ -313,6 +315,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn who_is_more_than_a_stranger_is_kept_and_who_we_know_is_welcome() {
+        let mut b = Bench::new("kept");
+        let me = b.e.me();
+        let is = |b: &Bench, n: u32| (b.e.kept(&person(n)), b.e.welcome(&person(n)));
+        assert_eq!((b.e.kept(&me), b.e.welcome(&me)), (true, true));
+        assert_eq!(is(&b, 1), (false, false), "nobody");
+
+        b.e.ensure_contact(person(2), false);
+        assert_eq!(is(&b, 2), (true, false), "a request");
+        b.e.ensure_contact(person(3), true);
+        assert_eq!(is(&b, 3), (true, true), "a contact");
+        b.e.st.blocked.insert(person(3), String::new());
+        b.e.st.blocked.insert(person(4), String::new());
+        assert_eq!(is(&b, 3), (true, false), "a contact who is blocked");
+        assert_eq!(is(&b, 4), (true, false), "blocked");
+
+        b.e.st.joining.insert([1; 16], [person(5)].into());
+        assert_eq!(is(&b, 5), (true, false), "whose group we ask to join");
+
+        let team = |accepted, n| {
+            let state = GroupState::new("team".into(), person(n), vec![person(n), me]);
+            (state.id, Group::new(state, person(n), accepted))
+        };
+        b.e.st.groups.extend([team(true, 6), team(false, 7)]);
+        assert_eq!(is(&b, 6), (true, true), "a member of our group");
+        assert_eq!(is(&b, 7), (true, false), "of one we are not in yet");
+
+        let waits = std::collections::VecDeque::new();
+        b.e.st.pending_plain.insert(person(8), waits.clone());
+        assert_eq!(is(&b, 8), (true, false), "something waits for them");
+        b.has_devices(person(9), 1, &[person(90)]);
+        assert_eq!(is(&b, 9), (false, false));
+        b.e.st.pending_plain.insert(person(90), waits);
+        assert_eq!(is(&b, 9), (true, false), "or for one of their devices");
+    }
+
+    #[tokio::test]
+    async fn our_pass_goes_once_to_a_device_unless_it_may_be_lost() {
+        let mut b = Bench::new("pass-once");
+        b.knows(*PEER);
+        let device = b.e.devices_of(&PEER)[0];
+        assert_eq!(b.e.pass_for(&device, false), None, "a stranger");
+        b.befriends_id(*PEER);
+        b.e.st.pass_told.clear();
+        let ours = Some(b.e.st.pass);
+        assert_eq!(b.e.pass_for(&device, true), ours);
+        assert_eq!(b.e.pass_for(&device, false), ours);
+        assert_eq!(b.e.pass_for(&device, false), None, "it has it");
+        assert_eq!(b.e.pass_for(&person(1), false), None, "whose is it?");
+    }
+
+    #[tokio::test]
     async fn a_device_gives_few_keys_for_groups_we_are_not_in() {
         let mut b = Bench::new("keys");
         b.knows(*PEER);
@@ -337,10 +391,15 @@ mod tests {
         let mut b = Bench::new("groups");
         b.knows(*PEER);
         b.befriends_id(*PEER);
+        b.knows(person(1));
+        b.befriends_id(person(1));
+        b.invited(person(1));
         for _ in 0..GROUPS_OF_CONTACT {
             let g = b.invited(*PEER);
             assert!(b.e.st.groups[&g].accepted);
         }
+        let g = b.invited(*PEER);
+        assert!(!b.e.st.groups[&g].accepted, "one too many");
         for _ in 0..REQUESTS_MAX + 5 {
             b.invited(*PEER);
         }

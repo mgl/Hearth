@@ -36,7 +36,7 @@ pub const PENDING_GROUP_MAX: usize = 1000;
 pub const PENDING_GROUP_BYTES: usize = 8 << 20;
 /// The share of a group's messages that one member may have, in percent: past
 /// it, their own make place for the others'.
-const SHARE_OF_MEMBER: usize = 90;
+pub(super) const SHARE_OF_MEMBER: usize = 90;
 /// Groups that a contact may add us to without asking.
 pub const GROUPS_OF_CONTACT: usize = 50;
 
