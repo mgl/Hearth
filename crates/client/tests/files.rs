@@ -88,7 +88,7 @@ async fn fetch(p: &Peer, m: &MessageView) -> (Vec<u8>, u64) {
         _ => None,
     })
     .await;
-    (data, progress)
+    (data.to_vec(), progress)
 }
 
 async fn sent(p: &Peer, conv: ConvId) {

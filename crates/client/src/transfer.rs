@@ -39,7 +39,7 @@ use crate::text::{Text, text};
 use crate::wallet::{Short, Wallet};
 use hearth_crypto::file::{CHUNK, FileCipher, chunk_range, sealed_size};
 use hearth_crypto::prims::random;
-use hearth_proto::{BlobId, ClientMsg, ErrorCode, ServerMsg, blob_tokens};
+use hearth_proto::{BlobId, ClientMsg, ErrorCode, ServerMsg, blob_tokens, hex};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -65,10 +65,6 @@ fn part_count(size: u64) -> usize {
 /// Bytes in part `n` of a file of `size` bytes.
 fn part_len(size: u64, n: usize) -> u64 {
     (size - n as u64 * PART).min(PART)
-}
-
-fn hex(id: &[u8; 16]) -> String {
-    id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Request ids of transfers have the top bit set; the engine's own (which
@@ -385,9 +381,9 @@ async fn upload_part(
         };
         let blob = match net.request(req, create, RESPONSE_TIMEOUT).await {
             Some(ServerMsg::BlobCreated { blob, .. }) => blob,
-            Some(ServerMsg::Error { code, .. }) if refusal(code).is_some() => {
+            Some(ServerMsg::Error { code, .. }) if let Some(why) = refusal(code) => {
                 wallet.put_back(tokens);
-                return Err(refusal(code).unwrap());
+                return Err(why);
             }
             reply => {
                 if let Some(ServerMsg::Error { code, .. }) = reply
@@ -443,8 +439,8 @@ async fn upload_part(
                         code: ErrorCode::NotFound,
                         ..
                     }) => break true,
-                    Reply::Ok(ServerMsg::Error { code, .. }) if refusal(code).is_some() => {
-                        return Err(refusal(code).unwrap());
+                    Reply::Ok(ServerMsg::Error { code, .. }) if let Some(why) = refusal(code) => {
+                        return Err(why);
                     }
                     _ => break false,
                 }

@@ -28,13 +28,13 @@ impl HearthApp {
 
     /// The browser gets the version that the site has.
     #[cfg(target_arch = "wasm32")]
-    fn updates_rows(&self, p: Pal, _: &mut Context<Self>) -> Vec<AnyElement> {
+    fn updates_rows(&self, p: Pal, _: &mut Context<Self>) -> Vec<Div> {
         let help = t!("Reload the page to get the version that this site offers.");
-        vec![row(t!("Nothing to install"), help, div(), p).into_any_element()]
+        vec![row(t!("Nothing to install"), help, div(), p)]
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn updates_rows(&self, p: Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn updates_rows(&self, p: Pal, cx: &mut Context<Self>) -> Vec<Div> {
         if !hearth_client::update::ENABLED {
             let help = t!("It was built from the source code, and never looks for a new one.");
             let see = Button::new("versions")
@@ -42,7 +42,7 @@ impl HearthApp {
                 .small()
                 .on_click(|_, _, cx| cx.open_url(&format!("{SOURCE}/releases")));
             let title = t!("This version does not update itself");
-            return vec![row(title, help, see, p).into_any_element()];
+            return vec![row(title, help, see, p)];
         }
         let text = (
             t!("Keep Hearth up to date"),
@@ -60,8 +60,8 @@ impl HearthApp {
             }
         };
         let keep = self.option_in("updates", text, self.updates, set, p, cx);
-        let state = self.updates.then(|| update_state(p).into_any_element());
-        state.into_iter().chain([keep.into_any_element()]).collect()
+        let state = self.updates.then(|| update_state(p));
+        state.into_iter().chain([keep]).collect()
     }
 }
 

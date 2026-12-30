@@ -3,7 +3,7 @@
 mod links;
 
 use crate::text::Text;
-use links::hex;
+use hearth_proto::hex;
 pub use links::{DeviceLink, GroupInvite, Invite, Link};
 
 use crate::group::Person;
@@ -1462,7 +1462,8 @@ pub enum Event {
     File {
         conv: ConvId,
         id: MsgId,
-        data: Vec<u8>,
+        /// Shared with the engine's cache: a large file is not copied.
+        data: Arc<Vec<u8>>,
     },
     /// A message's file is where the user wanted it.
     FileSaved {

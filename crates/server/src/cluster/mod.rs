@@ -383,7 +383,8 @@ pub enum Request {
     BlobPut {
         blob: BlobId,
         index: u32,
-        data: Vec<u8>,
+        /// Shared, not copied, by the requests to each owner.
+        data: Bytes,
     },
     BlobGet {
         blob: BlobId,

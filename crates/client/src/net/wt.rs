@@ -2,7 +2,7 @@
 //! streams only (the `web-sys` WebTransport bindings need
 //! `web_sys_unstable_apis`, which breaks GPUI's web platform).
 
-use super::link::{ByteSink, ByteSource, Link, PathStats};
+use super::link::{ByteSink, ByteSource, Link};
 use anyhow::{Result, anyhow};
 use bytes::Bytes;
 use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
@@ -150,11 +150,8 @@ impl Link for WebTransport {
         true
     }
 
-    fn path(&self) -> PathStats {
-        PathStats {
-            queued: self.0.waiting.get(),
-            ..PathStats::default()
-        }
+    fn queued(&self) -> usize {
+        self.0.waiting.get()
     }
 
     async fn recv_datagram(&self) -> Result<Bytes> {

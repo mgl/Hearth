@@ -74,7 +74,7 @@ pub async fn prune(dir: Option<PathBuf>, keep: std::collections::HashSet<BlobId>
             let Ok(rd) = std::fs::read_dir(&dir) else {
                 return;
             };
-            let keep: std::collections::HashSet<String> = keep.iter().map(hex).collect();
+            let keep: std::collections::HashSet<String> = keep.iter().map(|b| hex(b)).collect();
             let mut kept = Vec::new();
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -112,7 +112,7 @@ mod tests {
         let t0 = std::time::SystemTime::now();
         // sparse files: sizes without the disk space
         let file = |b: u8, gib: u64, age: u64| {
-            let f = std::fs::File::create(dir.join(disk_name(&[b; 16]))).unwrap();
+            let f = std::fs::File::create(dir.join(hex(&[b; 16]))).unwrap();
             f.set_len(gib << 30).unwrap();
             f.set_modified(t0 - Duration::from_secs(age)).unwrap();
         };
@@ -127,11 +127,7 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
-        assert_eq!(left, [disk_name(&[2; 16]), disk_name(&[3; 16])]);
+        assert_eq!(left, [hex(&[2; 16]), hex(&[3; 16])]);
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    fn disk_name(b: &BlobId) -> String {
-        b.iter().map(|x| format!("{x:02x}")).collect()
     }
 }

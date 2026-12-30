@@ -22,10 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 /// profile is open, so the file names the app holding it.
 pub fn serve(dir: &Path, on_msg: impl Fn(String) + Send + 'static) -> std::io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    let token: String = hearth_crypto::prims::random::<16>()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let token = hearth_proto::hex(&hearth_crypto::prims::random::<16>());
     let port = listener.local_addr()?.port();
     crate::store::write_private(&dir.join(FILE), format!("{port} {token}").as_bytes())?;
     std::thread::Builder::new()

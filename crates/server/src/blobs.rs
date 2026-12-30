@@ -11,7 +11,8 @@
 
 use crate::bucket::Bucket;
 use crate::config::Files;
-use hearth_proto::{BlobId, ErrorCode, blob_chunk_len, blob_chunks};
+use bytes::Bytes;
+use hearth_proto::{BlobId, ErrorCode, blob_chunk_len, blob_chunks, hex};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -57,10 +58,6 @@ pub struct Blobs {
     /// Where complete files go, if not in `dir`.
     pub bucket: Option<Bucket>,
     st: Mutex<State>,
-}
-
-pub fn hex(id: &BlobId) -> String {
-    id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl State {
@@ -238,9 +235,10 @@ impl Blobs {
         &self,
         id: BlobId,
         index: u32,
-        data: Vec<u8>,
+        data: impl Into<Bytes>,
         now: u64,
     ) -> Result<(), ErrorCode> {
+        let data = data.into();
         let path = {
             let mut st = self.st.lock();
             let Some(u) = st.uploads.get_mut(&id) else {
@@ -295,7 +293,7 @@ impl Blobs {
         &self,
         id: BlobId,
         index: u32,
-        data: Vec<u8>,
+        data: Bytes,
         part: PathBuf,
     ) -> Result<(), ErrorCode> {
         let offset = u64::from(index) * hearth_proto::BLOB_CHUNK as u64;

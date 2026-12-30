@@ -58,29 +58,7 @@ impl Connector {
                 version: PROTOCOL_VERSION,
             },
         };
-        write_msg(&mut send, &hello, &mut buf).await?;
-        match read_msg::<_, ServerMsg>(&mut recv, &mut buf).await? {
-            Some(ServerMsg::Welcome {
-                one_time_remaining,
-                signed_prekey,
-                pass,
-                max_file,
-                keep_messages,
-                name,
-            }) => Ok(Connected {
-                session,
-                send,
-                recv,
-                one_time_remaining,
-                signed_prekey,
-                pass,
-                max_file,
-                keep_messages,
-                name,
-            }),
-            Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),
-            other => bail!("unexpected greeting {other:?}"),
-        }
+        super::greet(session, send, recv, &hello, &mut buf).await
     }
 
     /// WebTransport, and the WebSocket once WebTransport has had

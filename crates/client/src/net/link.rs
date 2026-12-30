@@ -14,8 +14,6 @@ pub struct PathStats {
     pub min_rtt_ms: Option<u32>,
     pub sent_packets: u64,
     pub lost_packets: u64,
-    /// Bytes of datagrams waiting to be sent.
-    pub queued: usize,
 }
 
 pub trait Link: Clone + MaybeSend + MaybeSync + 'static {
@@ -34,6 +32,8 @@ pub trait Link: Clone + MaybeSend + MaybeSync + 'static {
     fn path(&self) -> PathStats {
         PathStats::default()
     }
+    /// Bytes of datagrams waiting to be sent: asked for each datagram.
+    fn queued(&self) -> usize;
 }
 
 pub trait ByteSink: MaybeSend {
@@ -106,12 +106,7 @@ mod native {
                 Self::Quic(s) => s,
                 // TCP hides its path: the RTT comes from pings, like in the
                 // browser
-                Self::Tcp(s) => {
-                    return PathStats {
-                        queued: s.queued(),
-                        ..PathStats::default()
-                    };
-                }
+                Self::Tcp(_) => return PathStats::default(),
             };
             let p = c.stats().path;
             let probe = hearth_proto::quic::probe(c);
@@ -123,8 +118,13 @@ mod native {
                 min_rtt_ms: probe.and_then(|p| p.min_ms()),
                 sent_packets: p.sent_packets,
                 lost_packets: p.lost_packets,
-                queued: crate::net::native::DATAGRAM_SEND_BUFFER
-                    .saturating_sub(c.datagram_send_buffer_space()),
+            }
+        }
+        fn queued(&self) -> usize {
+            match self {
+                Self::Quic(s) => crate::net::native::DATAGRAM_SEND_BUFFER
+                    .saturating_sub(s.datagram_send_buffer_space()),
+                Self::Tcp(s) => s.queued(),
             }
         }
     }
@@ -217,10 +217,10 @@ mod web {
         fn over_tcp(&self) -> bool {
             matches!(self, WebLink::Ws(_))
         }
-        fn path(&self) -> PathStats {
+        fn queued(&self) -> usize {
             match self {
-                WebLink::Wt(s) => s.path(),
-                WebLink::Ws(s) => s.path(),
+                WebLink::Wt(s) => s.queued(),
+                WebLink::Ws(s) => s.queued(),
             }
         }
     }
@@ -274,9 +274,9 @@ mod tests {
         let (s, _send, _recv) =
             hearth_proto::tcp::start(pipe, 64 * 1024, std::time::Duration::from_secs(30));
         let link = NativeLink::Tcp(s);
-        assert_eq!(link.path().queued, 0);
+        assert_eq!(link.queued(), 0);
         assert!(link.send_datagram(Bytes::from(vec![0; 300])));
-        assert_eq!(link.path().queued, 300);
+        assert_eq!(link.queued(), 300);
         assert_eq!(link.path().rtt_ms, None, "TCP hides its path");
     }
 }

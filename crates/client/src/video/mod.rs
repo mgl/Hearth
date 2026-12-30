@@ -755,8 +755,15 @@ impl Video {
 
     // -------------------------------------------------------------- every tick
 
-    /// Send what is due; `rtt` is the round trip to the relay.
-    fn tick(&self, media: &MediaShared, now: Instant, dt: Duration, rtt: Duration) {
+    /// Send what is due; `rtt` is the round trip to the relay, asked for
+    /// only when a video that is watched lacks something.
+    fn tick(
+        &self,
+        media: &MediaShared,
+        now: Instant,
+        dt: Duration,
+        rtt: impl FnOnce() -> Duration,
+    ) {
         self.pace(media, dt, now);
         self.look_after_incoming(media, now, rtt);
         self.say_what_we_read(media, now);
@@ -838,7 +845,13 @@ impl Video {
         }
     }
 
-    fn look_after_incoming(&self, media: &MediaShared, now: Instant, rtt: Duration) {
+    fn look_after_incoming(
+        &self,
+        media: &MediaShared,
+        now: Instant,
+        rtt: impl FnOnce() -> Duration,
+    ) {
+        let rtt = std::cell::LazyCell::new(rtt);
         let mut asks = Vec::new();
         let mut changed = false;
         {
@@ -859,7 +872,7 @@ impl Video {
                     continue;
                 }
                 // to the relay, to them, and back
-                for ask in v.frames.ask(now, rtt * 2) {
+                for ask in v.frames.ask(now, *rtt * 2) {
                     let (of, source) = (*id, *source);
                     asks.push(match ask {
                         Ask::Again { frame, pieces } => Control::Again {
@@ -936,7 +949,7 @@ pub(crate) async fn run(net: Arc<crate::net::Net>, media: Arc<MediaShared>) {
         rt::sleep(TICK).await;
         let now = Instant::now();
         if media.is_active() {
-            let rtt = Duration::from_millis(u64::from(net.path().rtt_ms.unwrap_or(100)));
+            let rtt = || Duration::from_millis(u64::from(net.path().rtt_ms.unwrap_or(100)));
             media.video.tick(&media, now, now.duration_since(last), rtt);
         }
         last = now;
@@ -1039,7 +1052,7 @@ pub(crate) mod tests {
         fn tick(&mut self, ms: u64) -> Vec<Bytes> {
             let dt = Duration::from_millis(ms);
             self.now += dt;
-            (self.video()).tick(&self.media, self.now, dt, Duration::from_millis(20));
+            (self.video()).tick(&self.media, self.now, dt, || Duration::from_millis(20));
             std::mem::take(&mut *self.tap.0.lock())
         }
 
@@ -1555,7 +1568,7 @@ pub(crate) mod tests {
             b.now += Duration::from_millis(ms);
             let dt = Duration::ZERO;
             // 100 ms to the relay and back: 200 to them, and a quarter more
-            (b.media.video).tick(&b.media, b.now, dt, Duration::from_millis(100));
+            (b.media.video).tick(&b.media, b.now, dt, || Duration::from_millis(100));
             std::mem::take(&mut *b.tap.0.lock()).len()
         };
         assert_eq!([asks(20), asks(249), asks(1)], [1, 0, 1]);
@@ -1684,7 +1697,7 @@ pub(crate) mod tests {
         key(3, later);
         (a.video().out.lock().next_sender.as_mut().unwrap()).0 = Instant::now();
         a.video()
-            .tick(&a.media, Instant::now(), TICK, Duration::ZERO);
+            .tick(&a.media, Instant::now(), TICK, || Duration::ZERO);
         assert!(a.video().out.lock().next_sender.is_none());
         key(3, None);
         assert_eq!(epoch(&a), Some(3));

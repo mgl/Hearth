@@ -21,7 +21,7 @@ use crate::ids::Ids;
 use crate::store::replace;
 use anyhow::{Context, Result, ensure};
 use hearth_crypto::prims::hkdf;
-use hearth_proto::{ALPN, WEB_ALPN, WebBinding};
+use hearth_proto::{ALPN, WEB_ALPN, WebBinding, hex};
 use parking_lot::RwLock;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
@@ -120,10 +120,6 @@ pub fn sha256(der: &[u8]) -> [u8; 32] {
         .as_ref()
         .try_into()
         .unwrap()
-}
-
-pub fn hex(b: &[u8]) -> String {
-    b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub fn cert_fingerprint(der: &[u8]) -> String {

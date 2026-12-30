@@ -38,7 +38,7 @@ pub fn dated(day: u16, mut random: BlobId) -> BlobId {
 
 fn name(id: &BlobId) -> String {
     let day = u16::from_be_bytes([id[0], id[1]]);
-    format!("{day}/{}", crate::blobs::hex(id))
+    format!("{day}/{}", hearth_proto::hex(id))
 }
 
 pub struct Bucket {

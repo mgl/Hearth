@@ -3,7 +3,7 @@
 use super::{Command, Relay};
 use hearth_crypto::sender_key::GroupId;
 use hearth_crypto::{identity_to_string, parse_identity};
-use hearth_proto::IdentityKey;
+use hearth_proto::{IdentityKey, hex};
 use serde::{Deserialize, Serialize};
 
 /// What a friend needs to reach you, shared as a link:
@@ -226,10 +226,6 @@ impl Params {
         };
         Some((path, params))
     }
-}
-
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn unhex(s: &str) -> Option<[u8; 16]> {

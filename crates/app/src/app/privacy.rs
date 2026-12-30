@@ -31,7 +31,6 @@ impl HearthApp {
                 restore,
                 p,
             )
-            .into_any_element()
         });
         let mut rows = vec![
             row(
@@ -45,8 +44,7 @@ impl HearthApp {
                 },
                 passphrase,
                 p,
-            )
-            .into_any_element(),
+            ),
             row(
                 t!("Backup"),
                 match self.client.together().several() {
@@ -61,8 +59,7 @@ impl HearthApp {
                 },
                 backup,
                 p,
-            )
-            .into_any_element(),
+            ),
         ];
         rows.extend(restore);
         // the rest is not the same on each relay
@@ -120,7 +117,6 @@ impl HearthApp {
                 this.client.send(Command::SetSharing(this.sharing));
             };
             self.option("invisible", text, self.sharing.invisible, set, p, cx)
-                .into_any_element()
         });
         let text = (
             t!("Read receipts"),
@@ -135,8 +131,8 @@ impl HearthApp {
             this.client.send(Command::SetReceipts(on));
         };
         let receipts = self.option("receipts", text, self.receipts, set, p, cx);
-        let rows = [who.into_any_element()].into_iter().chain(invisible);
-        card(rows.chain([receipts.into_any_element()]), p)
+        let rows = [who].into_iter().chain(invisible);
+        card(rows.chain([receipts]), p)
     }
 
     /// Everyone blocked, to unblock.
@@ -163,9 +159,8 @@ impl HearthApp {
                         .small()
                         .on_click(self.sends(Command::Unblock(*id))),
                 )
-                .into_any_element()
         });
-        card([help.into_any_element()].into_iter().chain(people), p)
+        card([help].into_iter().chain(people), p)
     }
 
     /// Who may write to us, add us to groups and call us.
@@ -266,17 +261,12 @@ impl HearthApp {
                 ),
                 p,
             )
-            .into_any_element()
         });
         let callers = (now.calls == Callers::Chosen).then(|| self.callers(p, cx));
-        let rows = [
-            Some(requests.into_any_element()),
-            Some(groups.into_any_element()),
-            away,
-            Some(calls.into_any_element()),
-            callers.map(|c| c.into_any_element()),
-        ];
-        card(rows.into_iter().flatten(), p)
+        // the list of callers is of another kind than the rows
+        let rows = [requests, groups].into_iter().chain(away).chain([calls]);
+        let rows = rows.map(IntoElement::into_any_element);
+        card(rows.chain(callers.map(IntoElement::into_any_element)), p)
     }
 
     /// Our contacts, and whether each may call us.
@@ -351,7 +341,7 @@ impl HearthApp {
         let title = t!("Lock when I am away");
         if !self.passphrase {
             let help = t!("Set a passphrase first: it is what opens Hearth again.");
-            return card([row(title, help, div(), p).into_any_element()], p);
+            return card([row(title, help, div(), p)], p);
         }
         let choices = LOCK_AFTER.map(|after| (after, super::preferences::minutes(after)));
         let after = wide(
@@ -385,6 +375,6 @@ impl HearthApp {
             false => "Ctrl+L",
         };
         let now = row(t!("Lock now"), keys, now, p);
-        card([after.into_any_element(), now.into_any_element()], p)
+        card([after, now], p)
     }
 }

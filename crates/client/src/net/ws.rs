@@ -4,7 +4,7 @@
 //! stream. It needs a certificate the browser trusts (Web PKI): WebSockets
 //! cannot pin one.
 
-use super::link::{ByteSink, ByteSource, Link, PathStats};
+use super::link::{ByteSink, ByteSource, Link};
 use crate::rt;
 use anyhow::{Result, anyhow, bail};
 use bytes::Bytes;
@@ -167,11 +167,8 @@ impl Link for WsLink {
         true
     }
 
-    fn path(&self) -> PathStats {
-        PathStats {
-            queued: self.0.ws.buffered_amount() as usize,
-            ..PathStats::default()
-        }
+    fn queued(&self) -> usize {
+        self.0.ws.buffered_amount() as usize
     }
 }
 

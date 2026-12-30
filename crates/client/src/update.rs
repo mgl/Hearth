@@ -301,6 +301,7 @@ impl Update {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hearth_proto::hex;
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Write};
     use std::sync::{Arc, Mutex};
@@ -372,10 +373,6 @@ mod tests {
             }
         });
         Site { url, asked }
-    }
-
-    fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     fn folder(name: &str) -> PathBuf {

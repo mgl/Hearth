@@ -427,6 +427,7 @@ async fn copy_file(
             return false;
         };
         debug_assert!(data.len() <= BLOB_CHUNK);
+        let data = data.into();
         let put = Request::BlobPut { blob, index, data };
         if ask(shared, node, put).await != Some(Reply::Done) {
             return false;

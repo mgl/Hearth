@@ -87,6 +87,7 @@ trait LiveSession: MaybeSend + MaybeSync {
     fn send_datagram(&self, d: Bytes) -> bool;
     fn close(&self, code: u32, reason: &str);
     fn path(&self) -> PathStats;
+    fn queued(&self) -> usize;
 }
 
 impl<S: Link> LiveSession for S {
@@ -95,6 +96,9 @@ impl<S: Link> LiveSession for S {
     }
     fn path(&self) -> PathStats {
         Link::path(self)
+    }
+    fn queued(&self) -> usize {
+        Link::queued(self)
     }
     fn close(&self, code: u32, reason: &str) {
         Link::close(self, code, reason)
@@ -153,7 +157,13 @@ impl Net {
         self.live
             .read()
             .as_ref()
-            .is_some_and(|s| s.path().queued + d.len() <= max_queued && s.send_datagram(d))
+            .is_some_and(|s| s.queued() + d.len() <= max_queued && s.send_datagram(d))
+    }
+
+    /// Bytes of datagrams that wait to be sent.
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> usize {
+        self.live.read().as_ref().map_or(0, |s| s.queued())
     }
 
     /// The live path's statistics; RTT from the control-stream pings when
@@ -347,6 +357,39 @@ pub(crate) struct Connected<S: Link> {
     pub max_file: u64,
     pub keep_messages: u64,
     pub name: String,
+}
+
+/// Say `hello` on a session just opened, and hear whether the relay lets us in.
+async fn greet<S: Link>(
+    session: S,
+    mut send: S::Send,
+    mut recv: S::Recv,
+    hello: &ClientMsg,
+    buf: &mut Vec<u8>,
+) -> Result<Connected<S>> {
+    write_msg(&mut send, hello, buf).await?;
+    match read_msg::<_, ServerMsg>(&mut recv, buf).await? {
+        Some(ServerMsg::Welcome {
+            one_time_remaining,
+            signed_prekey,
+            pass,
+            max_file,
+            keep_messages,
+            name,
+        }) => Ok(Connected {
+            session,
+            send,
+            recv,
+            one_time_remaining,
+            signed_prekey,
+            pass,
+            max_file,
+            keep_messages,
+            name,
+        }),
+        Some(ServerMsg::Error { code, .. }) => anyhow::bail!("server refused: {code:?}"),
+        other => anyhow::bail!("unexpected greeting {other:?}"),
+    }
 }
 
 /// How long a connection attempt may take: [`CONNECT_TIMEOUT`], doubled
@@ -599,11 +642,9 @@ fn on_msg(net: &Net, cfg: &NetConfig, m: ServerMsg, events: &mpsc::UnboundedSend
         | ServerMsg::TokenKey { req, .. }
         | ServerMsg::RecordStored { req }
         | ServerMsg::Record { req, .. }
-            if net.pending.lock().contains_key(&req) =>
+            if let Some(tx) = net.pending.lock().remove(&req) =>
         {
-            if let Some(tx) = net.pending.lock().remove(&req) {
-                let _ = tx.send(m);
-            }
+            let _ = tx.send(m);
         }
         ServerMsg::WebCerts { hashes } => {
             if hashes.len() <= 8 {
@@ -657,7 +698,7 @@ pub(crate) async fn read_msg<R: ByteSource, T: serde::de::DeserializeOwned>(
     }
     let len = u32::from_be_bytes(len) as usize;
     anyhow::ensure!(len <= MAX_FRAME, "frame too large: {len}");
-    scratch.clear();
+    // what an earlier frame left is written over: no need to zero it first
     scratch.resize(len, 0);
     anyhow::ensure!(read_exact(r, scratch).await?, "stream ended inside a frame");
     Ok(Some(postcard::from_bytes(scratch)?))
@@ -690,6 +731,9 @@ impl LiveSession for Tap {
     fn close(&self, _code: u32, _reason: &str) {}
     fn path(&self) -> PathStats {
         PathStats::default()
+    }
+    fn queued(&self) -> usize {
+        0
     }
 }
 

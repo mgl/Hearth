@@ -4,9 +4,9 @@
 
 use super::link::{NativeLink, NativeRecv, NativeSend};
 use super::proxy::Route;
-use super::{Connected, NetConfig, Pins, read_msg, write_msg};
+use super::{Connected, NetConfig, Pins};
 use crate::api::ProxyMode;
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow};
 use hearth_proto::*;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -97,7 +97,7 @@ fn both(quic: &anyhow::Error, tcp: &anyhow::Error) -> anyhow::Error {
 
 impl Connector {
     pub async fn connect(&mut self, cfg: &NetConfig) -> Result<Connected<NativeLink>> {
-        let (session, mut send, mut recv, binding) = self.open(cfg).await?;
+        let (session, send, recv, binding) = self.open(cfg).await?;
         self.addresses.failed = 0;
 
         let hello = match &cfg.identity {
@@ -110,30 +110,7 @@ impl Connector {
                 version: PROTOCOL_VERSION,
             },
         };
-        let mut buf = Vec::new();
-        write_msg(&mut send, &hello, &mut buf).await?;
-        match read_msg::<_, ServerMsg>(&mut recv, &mut buf).await? {
-            Some(ServerMsg::Welcome {
-                one_time_remaining,
-                signed_prekey,
-                pass,
-                max_file,
-                keep_messages,
-                name,
-            }) => Ok(Connected {
-                session,
-                send,
-                recv,
-                one_time_remaining,
-                signed_prekey,
-                pass,
-                max_file,
-                keep_messages,
-                name,
-            }),
-            Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),
-            other => bail!("unexpected greeting {other:?}"),
-        }
+        super::greet(session, send, recv, &hello, &mut Vec::new()).await
     }
 
     /// QUIC, and TLS/TCP once QUIC has had [`TCP_DELAY`] or failed: the
