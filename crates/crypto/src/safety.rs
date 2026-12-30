@@ -12,7 +12,7 @@ fn half(pk: &IdentityKey) -> String {
     (0..6)
         .map(|i| {
             let c = &h[i * 5..i * 5 + 5];
-            let v = c.iter().fold(0u64, |a, &b| (a << 8) | b as u64) % 100_000;
+            let v = c.iter().fold(0u64, |a, &b| (a << 8) | u64::from(b)) % 100_000;
             format!("{v:05}")
         })
         .collect::<Vec<_>>()

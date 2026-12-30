@@ -99,8 +99,7 @@ pub fn sniff(name: &str, data: &[u8]) -> (String, Option<(u32, u32)>) {
     }
     let ext = name
         .rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|(_, e)| e.to_ascii_lowercase());
     let mime = match ext.as_str() {
         "txt" | "log" | "md" => "text/plain",
         "pdf" => "application/pdf",
@@ -762,7 +761,7 @@ mod tests {
         assert_eq!(v.dims, None);
         let bad = FileRef {
             mime: "text/html; <script>".into(),
-            ..f.clone()
+            ..f
         };
         assert_eq!(accept(bad).unwrap().0.mime, "application/octet-stream");
     }

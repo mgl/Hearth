@@ -475,13 +475,13 @@ mod tests {
         }
 
         /// What it sends arrives at the address of the code of `main`.
-        async fn asks(&mut self, main: &mut Bench) {
+        async fn asks(&mut self, main: &mut Self) {
             for (_, payload) in self.envelopes().await {
                 main.e.asked(1, &payload);
             }
         }
 
-        async fn answers(&mut self, new: &mut Bench) {
+        async fn answers(&mut self, new: &mut Self) {
             for (to, payload) in self.envelopes().await {
                 if to == [new.device()] {
                     new.e.deliver(0, payload);
@@ -793,7 +793,7 @@ mod tests {
         assert_eq!(main.waits_for(&device), 0);
 
         let new = main.e.st.own_devices.clone();
-        second.e.own_devices_learnt(old.clone());
+        second.e.own_devices_learnt(old);
         assert!(second.events().is_empty(), "nothing new");
         let other = Bench::new("off-other").e.st.own_devices.clone();
         second.e.own_devices_learnt(other);

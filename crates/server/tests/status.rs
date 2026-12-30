@@ -43,7 +43,7 @@ async fn the_log_tells_of_limits_and_how_the_relay_does() {
     std::fs::create_dir_all(&dir).unwrap();
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let mut params = rcgen::CertificateParams::new(vec!["relay.example".into()]).unwrap();
-    params.not_after = time::OffsetDateTime::now_utc() + Duration::from_secs(24 * 3600);
+    params.not_after = time::OffsetDateTime::now_utc() + Duration::from_hours(24);
     let certificate = params.self_signed(&key).unwrap();
     std::fs::write(dir.join("cert.pem"), certificate.pem()).unwrap();
     std::fs::write(dir.join("key.pem"), key.serialize_pem()).unwrap();

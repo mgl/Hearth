@@ -37,8 +37,8 @@ pub struct Raw<'a> {
 
 /// BT.601 in studio range, times 2^13: what cameras use.
 fn rgba(y: u8, u: u8, v: u8) -> [u8; 4] {
-    let y = (y as i32 - 16) * 9539 + (1 << 12);
-    let (u, v) = (u as i32 - 128, v as i32 - 128);
+    let y = (i32::from(y) - 16) * 9539 + (1 << 12);
+    let (u, v) = (i32::from(u) - 128, i32::from(v) - 128);
     let c = |c: i32| ((y + c) >> 13).clamp(0, 255) as u8;
     [c(13075 * v), c(-3209 * u - 6660 * v), c(16525 * u), 255]
 }

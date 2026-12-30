@@ -79,14 +79,14 @@ mod native {
 
         fn send_datagram(&self, d: Bytes) -> bool {
             match self {
-                NativeLink::Quic(s) => s.send_datagram(d).is_ok(),
-                NativeLink::Tcp(s) => s.send_datagram(d),
+                Self::Quic(s) => s.send_datagram(d).is_ok(),
+                Self::Tcp(s) => s.send_datagram(d),
             }
         }
         async fn recv_datagram(&self) -> Result<Bytes> {
             match self {
-                NativeLink::Quic(s) => Ok(s.read_datagram().await?),
-                NativeLink::Tcp(s) => s
+                Self::Quic(s) => Ok(s.read_datagram().await?),
+                Self::Tcp(s) => s
                     .recv_datagram()
                     .await
                     .ok_or_else(|| anyhow::anyhow!("connection closed")),
@@ -94,19 +94,19 @@ mod native {
         }
         fn close(&self, code: u32, reason: &str) {
             match self {
-                NativeLink::Quic(s) => s.close(code, reason.as_bytes()),
-                NativeLink::Tcp(s) => s.close(code, reason.as_bytes()),
+                Self::Quic(s) => s.close(code, reason.as_bytes()),
+                Self::Tcp(s) => s.close(code, reason.as_bytes()),
             }
         }
         fn over_tcp(&self) -> bool {
-            matches!(self, NativeLink::Tcp(_))
+            matches!(self, Self::Tcp(_))
         }
         fn path(&self) -> PathStats {
             let c: &quinn::Connection = match self {
-                NativeLink::Quic(s) => s,
+                Self::Quic(s) => s,
                 // TCP hides its path: the RTT comes from pings, like in the
                 // browser
-                NativeLink::Tcp(s) => {
+                Self::Tcp(s) => {
                     return PathStats {
                         queued: s.queued(),
                         ..PathStats::default()
@@ -119,7 +119,7 @@ mod native {
                 rtt_ms: probe
                     .as_ref()
                     .and_then(|p| p.rtt_ms())
-                    .or(Some(c.rtt().as_millis().min(u32::MAX as u128) as u32)),
+                    .or(Some(c.rtt().as_millis().min(u128::from(u32::MAX)) as u32)),
                 min_rtt_ms: probe.and_then(|p| p.min_ms()),
                 sent_packets: p.sent_packets,
                 lost_packets: p.lost_packets,
@@ -132,8 +132,8 @@ mod native {
     impl ByteSink for NativeSend {
         async fn write_all(&mut self, buf: &[u8]) -> Result<()> {
             match self {
-                NativeSend::Quic(s) => Ok(SendStream::write_all(s, buf).await?),
-                NativeSend::Tcp(s) => Ok(AsyncWriteExt::write_all(s, buf).await?),
+                Self::Quic(s) => Ok(SendStream::write_all(s, buf).await?),
+                Self::Tcp(s) => Ok(AsyncWriteExt::write_all(s, buf).await?),
             }
         }
     }
@@ -141,8 +141,8 @@ mod native {
     impl ByteSource for NativeRecv {
         async fn read(&mut self, buf: &mut [u8]) -> Result<Option<usize>> {
             match self {
-                NativeRecv::Quic(s) => Ok(RecvStream::read(s, buf).await?),
-                NativeRecv::Tcp(s) => match AsyncReadExt::read(s, buf).await? {
+                Self::Quic(s) => Ok(RecvStream::read(s, buf).await?),
+                Self::Tcp(s) => match AsyncReadExt::read(s, buf).await? {
                     0 if !buf.is_empty() => Ok(None),
                     n => Ok(Some(n)),
                 },

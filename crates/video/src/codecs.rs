@@ -12,7 +12,7 @@ pub enum Codec {
 }
 
 impl Codec {
-    pub const ALL: [Codec; 3] = [Codec::Av1, Codec::Hevc, Codec::H264];
+    pub const ALL: [Self; 3] = [Self::Av1, Self::Hevc, Self::H264];
 }
 
 impl std::fmt::Display for Codec {

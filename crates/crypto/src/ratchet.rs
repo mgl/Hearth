@@ -127,7 +127,7 @@ impl Drop for Ratchet {
         if let Some(c) = self.ckr.as_mut() {
             c.zeroize();
         }
-        for (_, _, mk) in self.skipped.iter_mut() {
+        for (_, _, mk) in &mut self.skipped {
             mk.zeroize();
         }
     }

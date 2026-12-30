@@ -20,7 +20,7 @@ struct Resampler {
 impl Resampler {
     fn new(from: u32, to: u32) -> Option<Self> {
         (from != to).then(|| Self {
-            step: from as f64 / to as f64,
+            step: f64::from(from) / f64::from(to),
             pos: 0.0,
             prev: 0.0,
         })
@@ -173,7 +173,7 @@ where
 {
     let ch = cfg.channels as usize;
     // 48 kHz -> device rate
-    let step = RATE as f64 / cfg.sample_rate as f64;
+    let step = f64::from(RATE) / f64::from(cfg.sample_rate);
     let mut pos = 0.0f64;
     let (mut a, mut b) = (0.0f32, 0.0f32);
     let resample = cfg.sample_rate != RATE;
@@ -256,8 +256,7 @@ fn device_list(host: &cpal::Host, input: bool) -> Vec<(AudioDevice, cpal::Device
         }
         let name = d
             .description()
-            .map(|n| n.name().to_string())
-            .unwrap_or_else(|_| id.id().to_string());
+            .map_or_else(|_| id.id().to_string(), |n| n.name().to_string());
         let entry = AudioDevice {
             id: id.to_string(),
             name,
@@ -420,9 +419,7 @@ fn open(w: Wanted) -> Result<(Streams, Vec<Watched>)> {
 }
 
 fn label(d: &cpal::Device) -> String {
-    d.description()
-        .map(|n| n.name().to_string())
-        .unwrap_or_default()
+    d.description().map_or_default(|n| n.name().to_string())
 }
 
 fn capture(

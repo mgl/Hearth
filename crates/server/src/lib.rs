@@ -157,7 +157,7 @@ impl ServerHandle {
     }
 
     async fn close(self) {
-        let ServerHandle {
+        let Self {
             endpoint,
             shared,
             tasks,

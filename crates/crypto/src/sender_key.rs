@@ -146,7 +146,7 @@ impl Drop for RecvChain {
     fn drop(&mut self) {
         self.chain_key.zeroize();
         self.reader_key.zeroize();
-        for (_, k) in self.skipped.iter_mut() {
+        for (_, k) in &mut self.skipped {
             k.zeroize();
         }
     }
@@ -292,7 +292,7 @@ mod tests {
         }
         let of = |b: &GroupKeyStore, who| {
             let mut all: Vec<_> = b.groups_of(who).map(|g| g[0]).collect();
-            all.sort();
+            all.sort_unstable();
             all
         };
         assert_eq!(of(&bob, &alice), [3, 5]);

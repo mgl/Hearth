@@ -10,7 +10,7 @@ use super::*;
 const RECORD_RETRY: Duration = Duration::from_secs(1);
 /// How long we take the relay's word that it keeps our list: it forgets one
 /// that nobody asks for, long after.
-const RECORD_AGAIN: Duration = Duration::from_secs(24 * 3600);
+const RECORD_AGAIN: Duration = Duration::from_hours(24);
 
 impl Engine {
     /// The devices of `person` we write to; none when we do not know them yet.
@@ -342,7 +342,7 @@ pub(super) mod tests {
         }
 
         /// The relay gives this one the prekeys of `other`.
-        pub(in crate::engine) fn gets_keys_of(&mut self, other: &mut Bench) {
+        pub(in crate::engine) fn gets_keys_of(&mut self, other: &mut Self) {
             let id = other.e.id.clone();
             let bundle = PrekeyBundle {
                 key: id.key().clone(),
@@ -354,7 +354,7 @@ pub(super) mod tests {
         }
 
         /// The relay gives this one the devices of `other`.
-        pub(in crate::engine) fn gets_devices_of(&mut self, other: &Bench) {
+        pub(in crate::engine) fn gets_devices_of(&mut self, other: &Self) {
             let root = other.e.st.root.as_ref().unwrap();
             let record = root.record(&other.e.st.own_devices).unwrap();
             let data = Some(record.data);
@@ -461,9 +461,9 @@ pub(super) mod tests {
                 _ => None,
             })
             .collect();
-        wanted.sort();
+        wanted.sort_unstable();
         let mut both = vec![main.device(), second.device()];
-        both.sort();
+        both.sort_unstable();
         assert_eq!(wanted, both);
         alice.gets_keys_of(&mut main);
         alice.gets_keys_of(&mut second);
@@ -746,7 +746,7 @@ pub(super) mod tests {
             let sizes: Vec<_> = sent.iter().map(|(to, _)| to.len()).collect();
             assert_eq!(sizes.iter().sum::<usize>(), n);
             let mut sizes = sizes;
-            sizes.sort();
+            sizes.sort_unstable();
             assert_eq!(sizes, parts);
             let all: BTreeSet<_> = sent.into_iter().flat_map(|(to, _)| to).collect();
             assert_eq!(all, to.into_iter().collect());

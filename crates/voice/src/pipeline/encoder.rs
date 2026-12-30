@@ -123,7 +123,7 @@ impl VoiceEncoder {
             self.loss = hint;
         }
         let fec = keep_fec(self.loss_pct, self.bitrate);
-        if fec != self.fec && self.enc.set(ctl::INBAND_FEC, fec as i32).is_ok() {
+        if fec != self.fec && self.enc.set(ctl::INBAND_FEC, i32::from(fec)).is_ok() {
             self.fec = fec;
         }
     }

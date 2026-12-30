@@ -989,9 +989,9 @@ impl Default for PushToTalk {
 
 impl VoiceSettings {
     pub fn to_bits(self) -> u8 {
-        self.echo_cancellation as u8
-            | (self.noise_suppression as u8) << 1
-            | (self.auto_gain as u8) << 2
+        u8::from(self.echo_cancellation)
+            | u8::from(self.noise_suppression) << 1
+            | u8::from(self.auto_gain) << 2
     }
     pub fn from_bits(b: u8) -> Self {
         Self {

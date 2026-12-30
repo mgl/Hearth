@@ -153,7 +153,7 @@ impl Peer {
                 version: PROTOCOL_VERSION,
             }
         };
-        let mut p = Peer {
+        let mut p = Self {
             welcome: ServerMsg::Replaced,
             id,
             send,

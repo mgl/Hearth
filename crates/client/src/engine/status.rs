@@ -442,14 +442,14 @@ mod tests {
             self.e.command(Command::SetSharing(sharing));
         }
 
-        fn befriends(&mut self, other: &mut Bench) {
+        fn befriends(&mut self, other: &mut Self) {
             self.gets_devices_of(other);
             self.gets_keys_of(other);
             let (id, name) = (other.e.me(), "Friend".into());
             self.e.command(Command::AddContact { id, name });
         }
 
-        fn sees(&self, other: &Bench) -> Presence {
+        fn sees(&self, other: &Self) -> Presence {
             self.e.presence_of(&other.e.me())
         }
 

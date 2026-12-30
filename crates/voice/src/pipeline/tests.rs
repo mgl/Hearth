@@ -230,7 +230,7 @@ fn encode(pcm: impl IntoIterator<Item = [f32; FRAME]>, loss: u32, fec: bool) -> 
     let (mut enc, _) = VoiceEncoder::new().unwrap();
     enc.loss_pct = loss;
     enc.update_hint();
-    enc.enc.set(ctl::INBAND_FEC, fec as i32).unwrap();
+    enc.enc.set(ctl::INBAND_FEC, i32::from(fec)).unwrap();
     pcm.into_iter()
         .map(|f| enc.process(&f, true, loss).unwrap().unwrap().0.to_vec())
         .collect()

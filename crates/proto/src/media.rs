@@ -87,7 +87,7 @@ impl MediaHeader {
     }
 
     /// The header, its bytes, and all that follows it.
-    pub fn parse(pkt: &[u8]) -> Result<(MediaHeader, &[u8], &[u8]), ProtoError> {
+    pub fn parse(pkt: &[u8]) -> Result<(Self, &[u8], &[u8]), ProtoError> {
         if pkt.len() < HEADER_LEN + 16 || pkt.len() > MAX_MEDIA_PACKET {
             return Err(ProtoError::BadMedia);
         }
@@ -96,7 +96,7 @@ impl MediaHeader {
         let sender: [u8; 8] = pkt[5..13].try_into().unwrap();
         let counter = u64::from_be_bytes(pkt[13..21].try_into().unwrap());
         Ok((
-            MediaHeader {
+            Self {
                 kind,
                 epoch,
                 sender,

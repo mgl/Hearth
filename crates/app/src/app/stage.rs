@@ -238,7 +238,7 @@ impl HearthApp {
     }
 
     fn absence(&self) -> Absence {
-        self.call.as_ref().map(|c| c.absence).unwrap_or_default()
+        self.call.as_ref().map_or_default(|c| c.absence)
     }
 
     fn tile(&self, of: Shown, stalled: bool, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {

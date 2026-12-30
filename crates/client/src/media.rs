@@ -98,10 +98,10 @@ impl MediaShared {
     }
 
     pub fn set_tuning(&self, t: Tuning) {
-        let packed = (t.bitrate as u64 / 100)
-            | (t.frames as u64 & 0xF) << 16
-            | (t.loss_pct.min(100) as u64) << 20
-            | (t.max_queued as u64) << 32;
+        let packed = (u64::from(t.bitrate) / 100)
+            | (u64::from(t.frames) & 0xF) << 16
+            | u64::from(t.loss_pct.min(100)) << 20
+            | u64::from(t.max_queued) << 32;
         self.tuning.store(packed, Ordering::Relaxed);
     }
 
@@ -237,7 +237,7 @@ impl MediaShared {
         {
             let mut s = self.sender.lock();
             let Some(s) = s.as_mut() else { return false };
-            s.seal_frames(frame, frames as u64, scratch);
+            s.seal_frames(frame, u64::from(frames), scratch);
         }
         let Some(net) = self.net.lock().clone() else {
             return false;
@@ -284,7 +284,7 @@ impl MediaShared {
                     Ordering::Relaxed,
                 );
                 let owd = local_ms().wrapping_sub(relay_ms);
-                self.owd.store(1 << 32 | owd as u64, Ordering::Relaxed);
+                self.owd.store(1 << 32 | u64::from(owd), Ordering::Relaxed);
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
                 if matches!(f.kind, MediaKind::Video | MediaKind::Control) {
                     return self.video.on_packet(f.sender, f.kind, f.payload);

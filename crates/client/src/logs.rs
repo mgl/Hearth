@@ -106,11 +106,11 @@ pub fn start() {
 /// Where the app panicked, and why if that is always the same text: one made
 /// at that moment may quote a message.
 fn describe(info: &PanicHookInfo<'_>) -> String {
-    let place = info.location().map(ToString::to_string).unwrap_or_default();
+    let place = info.location().map_or_default(ToString::to_string);
     let thread = std::thread::current();
     let thread = thread.name().unwrap_or("unnamed");
     let why = info.payload().downcast_ref::<&str>();
-    let why = why.map(|w| format!(": {w}")).unwrap_or_default();
+    let why = why.map_or_default(|w| format!(": {w}"));
     format!("panic in thread {thread} at {place}{why}")
 }
 
@@ -160,7 +160,10 @@ mod tests {
         // as after a restart
         let mut log = Log::open(&dir, 8).unwrap();
         log.write(b"two\n").unwrap();
-        assert_eq!((read(BEFORE), read(NAME)), ("".into(), "one\ntwo\n".into()));
+        assert_eq!(
+            (read(BEFORE), read(NAME)),
+            (String::new(), "one\ntwo\n".into())
+        );
         for line in ["three\n", "four\n"] {
             log.write(line.as_bytes()).unwrap();
         }

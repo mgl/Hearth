@@ -49,11 +49,7 @@ impl HearthApp {
     pub(super) fn conv_title(&self, conv: &ConvId) -> String {
         match conv {
             ConvId::Direct(p) => self.name_of(p),
-            ConvId::Group(g) => self
-                .groups
-                .get(g)
-                .map(|g| g.name.clone())
-                .unwrap_or_default(),
+            ConvId::Group(g) => self.groups.get(g).map_or_default(|g| g.name.clone()),
         }
     }
 }

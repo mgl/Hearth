@@ -159,12 +159,7 @@ impl Net {
     /// The live path's statistics; RTT from the control-stream pings when
     /// the transport has none.
     pub fn path(&self) -> PathStats {
-        let mut p = self
-            .live
-            .read()
-            .as_ref()
-            .map(|s| s.path())
-            .unwrap_or_default();
+        let mut p = self.live.read().as_ref().map_or_default(|s| s.path());
         if p.rtt_ms.is_none() {
             p.rtt_ms = match self.ping_rtt_ms.load(std::sync::atomic::Ordering::Relaxed) {
                 0 => None,
@@ -673,9 +668,9 @@ pub(crate) async fn read_msg<R: ByteSource, T: serde::de::DeserializeOwned>(
 /// [`Net::answer`].
 #[cfg(any(test, fuzzing))]
 impl Net {
-    pub(crate) fn fake() -> (Net, mpsc::UnboundedReceiver<ClientMsg>) {
+    pub(crate) fn fake() -> (Self, mpsc::UnboundedReceiver<ClientMsg>) {
         let (tx, rx) = mpsc::unbounded_channel();
-        let net = Net::default();
+        let net = Self::default();
         *net.out.lock() = Some(tx);
         (net, rx)
     }

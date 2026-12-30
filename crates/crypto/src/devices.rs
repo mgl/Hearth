@@ -190,7 +190,7 @@ impl Devices {
 
     /// Take `newer` in place of this list, only if it is a later one of the
     /// same identity. Whether it was.
-    pub fn update(&mut self, newer: Devices) -> bool {
+    pub fn update(&mut self, newer: Self) -> bool {
         let later = newer.root == self.root && newer.version > self.version;
         if later {
             *self = newer;

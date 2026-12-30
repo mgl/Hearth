@@ -414,8 +414,7 @@ fn offer(f: Format, camera: bool, jpeg: bool) -> Vec<u8> {
         properties,
     });
     PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &object)
-        .map(|(c, _)| c.into_inner())
-        .unwrap_or_default()
+        .map_or_default(|(c, _)| c.into_inner())
 }
 
 /// False if there was no picture in the buffer.

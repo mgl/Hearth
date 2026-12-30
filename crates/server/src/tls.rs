@@ -192,8 +192,8 @@ enum Source {
 impl Source {
     fn dir(&self) -> Option<&Path> {
         match self {
-            Source::Own(dir) => dir.as_deref(),
-            Source::Cluster(_) => None,
+            Self::Own(dir) => dir.as_deref(),
+            Self::Cluster(_) => None,
         }
     }
 }
@@ -599,7 +599,7 @@ mod tests {
             .map(|w| {
                 let n = |i: usize| (w[2 + i] - b'0') * 10 + (w[3 + i] - b'0');
                 let date = time::Date::from_calendar_date(
-                    2000 + n(0) as i32,
+                    2000 + i32::from(n(0)),
                     time::Month::try_from(n(2)).unwrap(),
                     n(4),
                 )

@@ -55,7 +55,7 @@ impl Tuning {
 
     /// Worth a log line: another packet length, or a step of 4 kb/s or
     /// more (not every tick of a ramp).
-    pub fn notable_change(&self, last: &Tuning) -> bool {
+    pub fn notable_change(&self, last: &Self) -> bool {
         self.frames != last.frames || self.bitrate.abs_diff(last.bitrate) >= 4_000
     }
 }
@@ -104,7 +104,7 @@ impl Delivered {
             return None;
         }
         let bytes =
-            b.0.saturating_sub(a.0) + b.1.saturating_sub(a.1) * TRANSPORT_OVERHEAD_BYTES as u64;
+            b.0.saturating_sub(a.0) + b.1.saturating_sub(a.1) * u64::from(TRANSPORT_OVERHEAD_BYTES);
         Some((bytes as f64 * 8.0 / (2.0 * TICK.as_secs_f64())) as u32)
     }
 
@@ -136,7 +136,7 @@ mod tests {
         let t = Tuning::for_budget(MAX_WIRE, 0, 0);
         assert!(!t.notable_change(&t));
         let step = |d: i64| Tuning {
-            bitrate: (t.bitrate as i64 + d) as u32,
+            bitrate: (i64::from(t.bitrate) + d) as u32,
             ..t
         };
         assert!(!step(3_999).notable_change(&t));
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn delivered_rate_over_the_last_two_ticks_counts_headers() {
         let mut d = Delivered::default();
-        let per = TRANSPORT_OVERHEAD_BYTES as u64;
+        let per = u64::from(TRANSPORT_OVERHEAD_BYTES);
         assert_eq!(d.push(1_000, 10), None);
         assert_eq!(d.push(2_000, 20), None);
         // 2 000 bytes and 20 datagrams in two ticks

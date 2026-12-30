@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
-const DAY: Duration = Duration::from_secs(24 * 3600);
+const DAY: Duration = Duration::from_hours(24);
 /// After an error, twice as long each time.
 const RETRY: Duration = Duration::from_secs(60);
 /// How often the clock is read: a timer stops while the computer sleeps.

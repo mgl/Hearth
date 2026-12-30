@@ -174,7 +174,7 @@ impl Decoder {
                 len,
                 out.as_mut_ptr(),
                 frame,
-                fec as c_int,
+                c_int::from(fec),
             )
         };
         check(n).map(|n| n as usize)

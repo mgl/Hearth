@@ -34,22 +34,22 @@ enum Use {
 impl Use {
     fn context(self) -> &'static [u8] {
         match self {
-            Use::Voice => b"hearth-media-v1",
-            Use::Video => b"hearth-video-v1",
-            Use::Sound => b"hearth-sound-v1",
+            Self::Voice => b"hearth-media-v1",
+            Self::Video => b"hearth-video-v1",
+            Self::Sound => b"hearth-sound-v1",
         }
     }
     fn allows(self, kind: MediaKind) -> bool {
         self == match kind {
-            MediaKind::Voice => Use::Voice,
-            MediaKind::Video | MediaKind::Control => Use::Video,
-            MediaKind::Sound => Use::Sound,
+            MediaKind::Voice => Self::Voice,
+            MediaKind::Video | MediaKind::Control => Self::Video,
+            MediaKind::Sound => Self::Sound,
         }
     }
     fn window(self) -> u64 {
         match self {
-            Use::Voice | Use::Sound => 128,
-            Use::Video => 1024,
+            Self::Voice | Self::Sound => 128,
+            Self::Video => 1024,
         }
     }
 }

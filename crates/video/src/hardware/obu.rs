@@ -266,7 +266,8 @@ fn with_colors(body: &[u8]) -> Option<Vec<u8>> {
     for _ in 0..rest {
         bits.push(r.bit()?);
     }
-    let byte = |bits: &[bool]| (0..8).fold(0, |b, i| b * 2 + bits.get(i).is_some_and(|b| *b) as u8);
+    let byte =
+        |bits: &[bool]| (0..8).fold(0, |b, i| b * 2 + u8::from(bits.get(i).is_some_and(|b| *b)));
     Some(bits.chunks(8).map(byte).collect())
 }
 

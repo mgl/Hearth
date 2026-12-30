@@ -998,7 +998,7 @@ mod tests {
         let mut m = text(2, "well");
         m.reply = Some(Reply {
             to: [1; 16],
-            quote: Some(long.clone() + "é"),
+            quote: Some(long + "é"),
         });
         b.hears(m);
         let reply = b.shown().pop().unwrap().reply.unwrap();

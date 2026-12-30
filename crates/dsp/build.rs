@@ -119,8 +119,7 @@ fn cached_download() -> Vec<u8> {
         .arg(&tmp)
         .arg(&url)
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+        .is_ok_and(|s| s.success());
     assert!(
         ok,
         "could not download {url}; download it yourself and set HEARTH_DFN_MODEL to its path"

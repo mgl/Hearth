@@ -193,7 +193,7 @@ impl Adapter {
         video.set_budget(if showing { uplink } else { 0 });
         // our uplink, and what the others' downlinks can take (the relay's cap)
         let cap = media.rate_cap();
-        let tuning = media.apply_budgets(uplink, self.up.loss_pct() as u64);
+        let tuning = media.apply_budgets(uplink, u64::from(self.up.loss_pct()));
         Measured {
             path,
             uplink,

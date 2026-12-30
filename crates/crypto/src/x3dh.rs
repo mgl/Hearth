@@ -478,11 +478,11 @@ mod tests {
         assert_eq!(refused(&bob, &changed), Some(CryptoError::BadSignature));
         changed.opk_id = Some(1 << 31);
         assert_eq!(refused(&bob, &changed), Some(CryptoError::UnknownPrekey));
-        let mut changed = ours.header.clone();
+        let mut changed = ours.header;
         changed.kem_ct[0] ^= 1;
         assert_eq!(refused(&bob, &changed), Some(CryptoError::BadSignature));
         // a bundle whose prekey someone else signed
-        let mut bad = bundle.clone();
+        let mut bad = bundle;
         bad.key = eve.key().clone();
         assert_eq!(
             initiate(&alice, &bad).err(),

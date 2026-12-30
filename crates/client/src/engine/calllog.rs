@@ -92,7 +92,7 @@ mod tests {
 
     impl Bench {
         fn with_bob(name: &str) -> Self {
-            let mut b = Bench::new(name);
+            let mut b = Self::new(name);
             b.e.command(Command::AddContact {
                 id: *PEER,
                 name: "Bob".into(),
