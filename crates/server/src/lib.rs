@@ -14,6 +14,7 @@ mod cluster;
 pub mod config;
 mod conn;
 mod cut;
+mod ids;
 mod kv;
 mod limits;
 mod networks;
