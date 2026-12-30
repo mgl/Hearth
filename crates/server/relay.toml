@@ -21,13 +21,33 @@ data = "hearth-server-data"
 [connections]
 # Open at once, all clients together.
 max = 50_000
-# Open at once from one IP address.
+# Open at once from one IP address, or from one IPv6 network (/64). It opens
+# four times as many in a row, then as many every ten seconds.
 per_ip = 32
+# New identities per day from one of these. Each device of a person is one.
+new_per_ip = 100
 
 [messages]
 # Disk space for the messages that wait for people who are away. Beyond it,
-# messages to them are refused until some have been read.
+# messages to them are refused until some have been read. Those who send from
+# one IP address, or IPv6 network, fill at most an eighth of what is free a
+# day.
 storage = "4 GiB"
+# How long a message waits for its recipient, in days, hours or minutes. The
+# apps say so to someone who was away for longer. At least an hour.
+keep = "30 days"
+# What may wait for one device: so many messages, from 100 to 50,000, and their
+# size, from 1 to 256 MiB. Beyond either, the sender is told that it is full.
+max_per_device = 10_000
+storage_per_device = "64 MiB"
+
+[calls]
+# People in one call, from 2 to 32.
+max_people = 32
+# Video that one person sends per second, camera and screen together, from
+# "12.5 kB" to "500 kB". The relay sends it to everyone in the call: lower it
+# where the network is slow or costly.
+video_rate = "500 kB"
 
 [files]
 # Largest file, at most 64 GiB. The apps learn it as they connect, and refuse
@@ -42,6 +62,8 @@ keep = "30 days"
 keep_at_least = "3 days"
 # What one person may upload per day. Each file counts in whole MiB.
 daily_upload = "10 GiB"
+# What all those behind one IP address, or IPv6 network, may.
+daily_upload_per_ip = "30 GiB"
 # How much of files goes through one connection per second, at least 64 KiB:
 # what leaves room for the calls of others. It holds for new connections.
 rate = "32 MiB"

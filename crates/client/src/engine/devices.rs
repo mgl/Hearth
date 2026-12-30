@@ -45,7 +45,11 @@ impl Engine {
             if claim.person == self.me() {
                 self.own_devices_learnt(claim.devices);
             }
+            let new = !self.st.people.contains_key(&claim.person);
             self.learn(devices);
+            if new {
+                self.met(claim.person);
+            }
         }
         self.owner(device)
     }
@@ -111,6 +115,8 @@ impl Engine {
             self.st.sessions.forget(d);
             self.st.list_sent.remove(d);
             self.st.heard.remove(d);
+            self.st.passes.remove(d);
+            self.st.pass_told.remove(d);
             self.st.pending_plain.remove(d);
         }
         self.presence_left(person, gone);
@@ -304,7 +310,9 @@ pub(super) mod tests {
             self.e.anon_event(NetEvent::Connected {
                 one_time_remaining: 0,
                 signed_prekey: Some([0; 32]),
+                pass: None,
                 max_file: MAX_FILE,
+                keep_messages: 2_592_000,
                 tcp: false,
             });
         }
@@ -320,7 +328,9 @@ pub(super) mod tests {
         /// call.
         pub(in crate::engine) async fn envelopes(&mut self) -> Vec<(Vec<IdentityKey>, Vec<u8>)> {
             let sent = |m| match m {
-                ClientMsg::Send { to, payload, .. } => Some((to, payload)),
+                ClientMsg::Send { to, payload, .. } => {
+                    Some((to.into_iter().map(|r| r.who).collect(), payload))
+                }
                 _ => None,
             };
             self.relay_asked()
@@ -535,7 +545,10 @@ pub(super) mod tests {
             ..claim(&main)
         };
         assert_eq!(b.e.speaker(&device, Some(lie)), None, "not their list");
-        assert_eq!(b.e.speaker(&device, Some(claim(&main))), Some(bob));
+        for _ in 0..2 {
+            assert_eq!(b.e.speaker(&device, Some(claim(&main))), Some(bob));
+            assert_eq!(b.e.st.strangers, [bob], "met once");
+        }
         assert_eq!(b.e.speaker(&main.device(), None), Some(bob));
 
         // a second identity claims it, even with its consent
@@ -602,7 +615,10 @@ pub(super) mod tests {
         let light = |b: &Bench| b.e.st.sessions.handshake(&device).is_none();
         let taken = |b: &mut Bench| {
             for o in b.e.st.outbox.clone() {
-                b.e.server_msg(ServerMsg::Sent { req: o.req });
+                b.e.server_msg(ServerMsg::Sent {
+                    req: o.req,
+                    full: vec![],
+                });
             }
         };
         // a call's messages are not kept for someone offline
@@ -629,7 +645,9 @@ pub(super) mod tests {
                 alice.e.net_event(NetEvent::Connected {
                     one_time_remaining: 0,
                     signed_prekey: None,
+                    pass: None,
                     max_file: MAX_FILE,
+                    keep_messages: 2_592_000,
                     tcp: false,
                 });
             } else {
@@ -962,7 +980,9 @@ pub(super) mod tests {
         b.e.net_event(NetEvent::Connected {
             one_time_remaining: 0,
             signed_prekey: None,
+            pass: None,
             max_file: MAX_FILE,
+            keep_messages: 2_592_000,
             tcp: false,
         });
         let token = Token {

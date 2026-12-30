@@ -9,8 +9,8 @@ use hearth_crypto::devices::{Device, Root, open_record};
 use hearth_crypto::identity::Identity;
 use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::{
-    ClientMsg, ErrorCode, MAX_RECIPIENTS, MAX_SIGNAL, PROTOCOL_VERSION, Record, ServerMsg,
-    TOKEN_BYTES,
+    ClientMsg, ErrorCode, MAX_RECIPIENTS, MAX_SIGNAL, PROTOCOL_VERSION, Recipient, Record,
+    ServerMsg, TOKEN_BYTES,
 };
 
 async fn relay() -> hearth_server::ServerHandle {
@@ -32,18 +32,26 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
         ServerMsg::Welcome {
             one_time_remaining: 0,
             signed_prekey: None,
+            pass: None,
             max_file: hearth_server::config::Config::default().files.max_size,
+            keep_messages: 30 * 86_400,
         }
     );
 
     // a message, delivered to its signed-in recipient
     anon.send(&ClientMsg::Send {
         req: 1,
-        to: vec![a.id.public],
+        to: vec![a.id.public.into()],
         payload: b"from nobody".to_vec(),
     })
     .await;
-    assert_eq!(anon.next().await, ServerMsg::Sent { req: 1 });
+    assert_eq!(
+        anon.next().await,
+        ServerMsg::Sent {
+            req: 1,
+            full: vec![]
+        }
+    );
     match a.next().await {
         ServerMsg::Deliver { payload, .. } => assert_eq!(payload, "from nobody"),
         m => panic!("{m:?}"),
@@ -54,6 +62,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
     a.send(&ClientMsg::PublishBundle {
         key: Box::new(a.id.key().clone()),
         signed_prekey: Box::new(prekeys.signed_prekey(&a.id)),
+        pass: common::PASS,
     })
     .await;
     assert_eq!(a.sync().await, vec![]);
@@ -118,8 +127,10 @@ async fn a_signal_is_for_those_who_are_there() {
         anon.send(&ClientMsg::Signal { to, payload }).await;
         anon.sync().await
     };
-    let me = a.id.public;
-    assert_eq!(signal(vec![me, me, away.public], MAX_SIGNAL).await, []);
+    a.publish().await;
+    let me = common::known(a.id.public);
+    let away_id = common::known(away.public);
+    assert_eq!(signal(vec![me, me, away_id], MAX_SIGNAL).await, []);
     let payload = vec![7; MAX_SIGNAL].into();
     assert_eq!(a.sync().await, [ServerMsg::Signal { payload }], "once");
     let too_large = ServerMsg::Error {
@@ -136,6 +147,14 @@ async fn a_signal_is_for_those_who_are_there() {
     let many = vec![me; MAX_RECIPIENTS + 1];
     assert_eq!(signal(many, 1).await, [too_large]);
     assert_eq!(a.sync().await, []);
+    // nor do strangers get anything to them
+    let wrong = Recipient {
+        pass: Some([1; 16]),
+        ..me
+    };
+    assert_eq!(signal(vec![me.who.into()], 1).await, []);
+    assert_eq!(signal(vec![wrong], 1).await, []);
+    assert_eq!(a.sync().await, []);
     // nothing waits for who was not
     let mut away = Peer::with(server.addr, away).await;
     assert_eq!(away.sync().await, []);
@@ -146,9 +165,9 @@ async fn a_signal_is_for_those_who_are_there() {
 async fn a_signal_counts_for_each_recipient() {
     let server = relay().await;
     let mut anon = Peer::anonymous(server.addr).await;
-    // 256 KiB each: the burst of 8 MiB lets 32 through, then 8 a second
+    // 320 KiB each: the burst of 8 MiB lets 25 through, then 6 a second
     let signal = ClientMsg::Signal {
-        to: vec![Identity::generate().public; MAX_RECIPIENTS],
+        to: vec![Recipient::from(Identity::generate().public); MAX_RECIPIENTS],
         payload: vec![7; MAX_SIGNAL],
     };
     for _ in 0..150 {
@@ -160,7 +179,7 @@ async fn a_signal_counts_for_each_recipient() {
         code: ErrorCode::RateLimited,
     };
     assert!(refused.iter().all(|m| *m == limited), "{refused:?}");
-    assert!((1..=150 - 32).contains(&refused.len()), "{}", refused.len());
+    assert!((1..=150 - 25).contains(&refused.len()), "{}", refused.len());
     server.shutdown().await;
 }
 
@@ -288,6 +307,7 @@ async fn an_anonymous_connection_cannot_act_as_an_identity() {
         ClientMsg::PublishBundle {
             key: Box::new(anon.id.key().clone()),
             signed_prekey: Box::new(prekeys.signed_prekey(&anon.id)),
+            pass: common::PASS,
         },
         ClientMsg::UploadOneTime { keys: vec![] },
         ClientMsg::Ack { ids: vec![1] },
@@ -346,7 +366,7 @@ async fn a_signed_in_connection_cannot_send_fetch_transfer_files_or_call() {
     let refused = [
         ClientMsg::Send {
             req: 1,
-            to: vec![b],
+            to: vec![b.into()],
             payload: b"signed".to_vec(),
         },
         ClientMsg::FetchBundle {
@@ -387,7 +407,7 @@ async fn a_signed_in_connection_cannot_send_fetch_transfer_files_or_call() {
         },
         ClientMsg::DownlinkBudget { bps: 1000 },
         ClientMsg::Signal {
-            to: vec![b],
+            to: vec![b.into()],
             payload: b"signed".to_vec(),
         },
     ];

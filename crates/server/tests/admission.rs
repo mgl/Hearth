@@ -8,7 +8,11 @@ use tokio::io::AsyncReadExt;
 fn config(per_ip: usize) -> hearth_server::Config {
     hearth_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
-        connections: hearth_server::config::Connections { max: 100, per_ip },
+        connections: hearth_server::config::Connections {
+            max: 100,
+            per_ip,
+            new_per_ip: 100,
+        },
         ..Default::default()
     }
 }

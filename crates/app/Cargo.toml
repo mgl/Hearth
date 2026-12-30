@@ -33,6 +33,7 @@ rust-i18n = "4.2"
 sys-locale = "0.3.2"
 # the pictures of videos, as GPUI takes them, and those that move
 image = { version = "0.25", default-features = false, features = ["gif", "webp"] }
+imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
 # the code a phone scans to be one of our devices
 qrcode = { version = "0.15", default-features = false }
 
@@ -42,7 +43,8 @@ hearth-client = { path = "../client" }
 gpui_platform = { version = "0.3", features = ["wayland"] }
 jiff = "1"
 tracing-subscriber.workspace = true
-mimalloc.workspace = true
+# Linux: huge pages would hold memory that nothing uses
+mimalloc = { workspace = true, features = ["no_thp"] }
 
 # push-to-talk while another app has the focus
 [target.'cfg(target_os = "linux")'.dependencies]

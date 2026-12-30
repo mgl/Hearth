@@ -226,7 +226,11 @@ impl Relays {
                 format!("listen={addr}"),
                 format!("data={}", all.dir.join(n.to_string()).display()),
                 "connections.max=1000000".into(),
+                // all of them are on this machine
                 "connections.per_ip=1000000".into(),
+                "connections.new_per_ip=1000000".into(),
+                "files.daily_upload_per_ip=1 TiB".into(),
+                "messages.storage=1 TiB".into(),
                 "log.level=error".into(),
             ];
             if nodes.len() > 1 {
@@ -462,6 +466,7 @@ async fn send_one(c: &mut Client, to: Vec<IdentityKey>, size: usize, t: &Traffic
     payload[..8].copy_from_slice(&start.to_be_bytes());
     payload[8..16].copy_from_slice(&number.to_be_bytes());
     let (req, all) = (number as u32, to.clone());
+    let to = to.into_iter().map(Into::into).collect();
     write_frame(&mut c.send, &ClientMsg::Send { req, to, payload }).await?;
     match read_frame(&mut c.recv, &mut Vec::new()).await? {
         Some(ServerMsg::Sent { .. }) => {
@@ -635,6 +640,7 @@ async fn sign_up(relays: &Relays, count: usize) -> Result<()> {
             let bundle = ClientMsg::PublishBundle {
                 key: Box::new(id.key().clone()),
                 signed_prekey: Box::new(prekeys.signed_prekey(&id)),
+                pass: hearth_crypto::prims::random(),
             };
             write_frame(&mut c.send, &bundle).await?;
             let one = |id| OneTimePrekey {
@@ -682,7 +688,7 @@ async fn fill(relays: &Relays, away: usize, each: usize, size: usize) -> Result<
                 }
                 let key = |k: usize| {
                     let who = ((n * WAITING_FANOUT + k) % away) as u64;
-                    hearth_crypto::prims::sha256(&[&who.to_be_bytes()])
+                    hearth_crypto::prims::sha256(&[&who.to_be_bytes()]).into()
                 };
                 let to: Vec<_> = (0..WAITING_FANOUT).map(key).collect();
                 let payload = vec![7; size];

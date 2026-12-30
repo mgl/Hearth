@@ -19,6 +19,16 @@ comes twice.
 
 The tests cannot see a missing `fsync`: only a real power cut can.
 
+## Slow storage and networks
+
+What waits for a slow disk, bucket or network holds back nothing else:
+
+- **Bucket**: `server/tests/slow.rs` has one that takes 2 s to answer. Messages
+  and calls of the same connection must be answered within a second.
+- **Disk**: a save of the client takes a second, and the engine must not wait.
+- **Network**: `client/tests/weak_network.rs` sends messages beside a file at
+  1 Mb/s. Each must arrive within 3 s.
+
 ## Leaks
 
 A client that starts and stops gives back everything it took:

@@ -346,10 +346,13 @@ impl Engine {
 
     /// Call someone.
     pub(super) fn start_call(&mut self, peer: IdentityKey) {
+        let conv = ConvId::Direct(peer);
+        if !self.may_send(conv, guard::CALL_COST) {
+            return;
+        }
         self.leave_call();
         self.ensure_contact(peer, true);
         let call: CallId = random();
-        let conv = ConvId::Direct(peer);
         self.enter_call(call, conv, CallPhase::Outgoing, [peer].into());
         self.send_direct(peer, DirectContent::CallInvite { call }, None);
     }
@@ -432,6 +435,15 @@ impl Engine {
     pub(super) fn peer_calls(&mut self, from: IdentityKey, ts: u64, call: CallId) {
         if !self.st.trusts(&from) {
             return; // only accepted contacts may ring us
+        }
+        let conv = ConvId::Direct(from);
+        if !self.takes(conv, from, guard::CALL_COST, ts) {
+            return;
+        }
+        // they gave up on the one before
+        let before = self.ringing.iter().find(|(_, (f, _))| *f == from);
+        if let Some(before) = before.map(|(c, _)| *c).filter(|c| *c != call) {
+            self.stop_ringing(before, CallEnd::Missed);
         }
         if now_millis().saturating_sub(ts) > RING_TIMEOUT.as_millis() as u64 {
             // delivered after being offline

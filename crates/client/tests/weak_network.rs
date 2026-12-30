@@ -820,6 +820,51 @@ async fn the_caller_learns_the_callees_downlink_loss() {
     call.close();
 }
 
+/// A large file on a narrow uplink leaves room for messages.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_passes_a_file_on_a_slow_network() {
+    let call = Call::start(CLEAN, None).await;
+    let (a, b) = (&call.a, &call.b);
+    *call.up.lock() = Path {
+        delay_ms: 30,
+        rate_kbps: Some(1000),
+        queue_ms: 500,
+        ..CLEAN
+    };
+    let conv = ConvId::Direct(b.me);
+    a.send(Command::SendFile {
+        conv,
+        channel: None,
+        name: "film.bin".into(),
+        data: vec![7; 4 << 20],
+        caption: String::new(),
+        reply: None,
+    });
+    // from its start, then once it has found its pace
+    let mut took = Vec::new();
+    for n in 0..5 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let sent = Instant::now();
+        let body = format!("message {n}");
+        a.send(Command::SendText {
+            conv,
+            channel: None,
+            body: body.clone(),
+            reply: None,
+        });
+        wait(b, "text", |e| match e {
+            Event::Message(m) if m.attachment.is_some() => panic!("the file is there already"),
+            Event::Message(m) => (m.body == body).then_some(()),
+            _ => None,
+        })
+        .await;
+        took.push(sent.elapsed().as_millis());
+    }
+    eprintln!("messages during a file at 1 Mb/s: {took:?} ms");
+    assert!(took.iter().all(|t| *t < 3000), "{took:?} ms");
+    call.close();
+}
+
 /// A 2G-class uplink: narrow, slow, with a deep buffer.
 fn narrow(kbps: u64, delay_ms: u64) -> Path {
     Path {

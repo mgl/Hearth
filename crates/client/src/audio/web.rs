@@ -130,11 +130,16 @@ impl AudioEngine {
             .to_voice(msg("finish", &[("keep", keep.into())]), Array::new());
     }
 
-    pub fn play(&self, file: Vec<u8>) {
+    pub fn play(&self, file: Vec<u8>, gain: f32) {
         let id = self.inner.playing.get().wrapping_add(1).max(1);
         self.inner.playing.set(id);
         let data = Uint8Array::from(&file[..]);
-        let m = msg("play", &[("id", id.into()), ("data", data.clone().into())]);
+        let fields = [
+            ("id", id.into()),
+            ("data", data.clone().into()),
+            ("gain", gain.into()),
+        ];
+        let m = msg("play", &fields);
         self.inner.to_voice(m, Array::of1(&data.buffer()));
     }
 

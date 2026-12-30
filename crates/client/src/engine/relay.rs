@@ -3,6 +3,8 @@
 
 use super::*;
 
+/// How often [`State::last_there`] is noted.
+const NOTED_EVERY_MS: u64 = 3600 * 1000;
 pub(super) const MIN_ONE_TIME: u32 = 40;
 
 pub(super) const ONE_TIME_BATCH: usize = 100;
@@ -24,7 +26,28 @@ impl Engine {
             self.emit(Event::Relay(r.clone()));
             self.dirty = true;
             self.max_file = MAX_FILE;
+            self.st.last_there = 0;
             self.upload_again();
+        }
+    }
+
+    /// We are connected, to a relay that keeps messages for `keep` seconds:
+    /// tell the user if we were away for longer.
+    pub(super) fn back_after(&mut self, keep: u64, now: u64) {
+        let gone = now.saturating_sub(keep.saturating_mul(1000));
+        let from = std::mem::replace(&mut self.st.last_there, now);
+        self.dirty = true;
+        self.emit(Event::KeepsMessages(keep));
+        if from != 0 && from < gone {
+            self.emit(Event::Away { from, to: gone });
+        }
+    }
+
+    /// From time to time while connected, in case the app is killed.
+    pub(super) fn note_presence(&mut self, now: u64) {
+        if self.connected && now.saturating_sub(self.st.last_there) >= NOTED_EVERY_MS {
+            self.st.last_there = now;
+            self.dirty = true;
         }
     }
 
@@ -53,7 +76,19 @@ impl Engine {
                 retry_in_ms,
                 reason,
             } => {
+                if self.connected {
+                    self.st.last_there = now_millis();
+                    self.dirty = true;
+                }
                 self.connected = false;
+                if reason == crate::net::CROWDED {
+                    self.notice(About::Crowded, |_| {
+                        text!(
+                            "This relay takes no more connections for now, or not from your \
+                             network. The app tries again by itself."
+                        )
+                    });
+                }
                 self.emit(Event::Connection(ConnState::Offline {
                     retry_in_ms,
                     reason,
@@ -80,11 +115,13 @@ impl Engine {
             NetEvent::Connected {
                 one_time_remaining,
                 signed_prekey,
+                pass,
                 max_file,
+                keep_messages,
                 tcp,
             } => {
                 self.connected = true;
-                self.back_after(self.st.prekeys.age(now_millis()).unwrap_or(0));
+                self.back_after(keep_messages, now_millis());
                 self.share_presence_again();
                 self.over_tcp = tcp;
                 // those for the last connection
@@ -105,7 +142,8 @@ impl Engine {
                     self.st.sessions.repeat_handshakes(u64::MAX);
                 }
                 self.set_max_file(max_file);
-                if signed_prekey != Some(self.st.prekeys.signed_key()) {
+                if signed_prekey != Some(self.st.prekeys.signed_key()) || pass != Some(self.st.pass)
+                {
                     self.publish_bundle();
                 }
                 if one_time_remaining < MIN_ONE_TIME || signed_prekey.is_none() {
@@ -147,6 +185,7 @@ impl Engine {
         self.held.prekeys.push(ClientMsg::PublishBundle {
             key: Box::new(self.id.key().clone()),
             signed_prekey: Box::new(spk),
+            pass: self.st.pass,
         });
         self.dirty = true;
     }
@@ -183,15 +222,23 @@ impl Engine {
             let mut held = self.saving.iter().chain([&self.held]);
             held.any(|h| h.outbox.contains(&r))
         };
-        let ready = |o: &&mut OutboxItem| !o.sent && !unsaved(o.req);
         let unanswered = self.st.outbox.iter().filter(|o| o.sent).count();
-        let room = SENDS_AT_ONCE.saturating_sub(unanswered);
-        for o in self.st.outbox.iter_mut().filter(ready).take(room) {
-            o.sent = self.anon.send(ClientMsg::Send {
+        let mut room = SENDS_AT_ONCE.saturating_sub(unanswered);
+        for i in 0..self.st.outbox.len() {
+            let o = &self.st.outbox[i];
+            if room == 0 {
+                break;
+            }
+            if o.sent || unsaved(o.req) {
+                continue;
+            }
+            room -= 1;
+            let sent = self.anon.send(ClientMsg::Send {
                 req: o.req,
-                to: o.to.clone(),
+                to: o.to.iter().map(|d| self.recipient(*d)).collect(),
                 payload: o.payload.clone(),
             });
+            self.st.outbox[i].sent = sent;
         }
     }
 
@@ -200,20 +247,26 @@ impl Engine {
             ServerMsg::Deliver { id, ts, payload } => {
                 self.held.acks.push(id);
                 self.dirty = true;
-                self.deliver(ts, payload.into());
+                self.survive(|e| e.deliver(ts, payload.into()));
             }
-            ServerMsg::Signal { payload } => self.signaled(&payload),
-            ServerMsg::Sent { req } => {
+            ServerMsg::Signal { payload } => self.survive(|e| e.signaled(&payload)),
+            ServerMsg::Refused { strangers, others } => self.mailbox_refused(strangers, others),
+            ServerMsg::Sent { req, full } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     let o = self.st.outbox.remove(pos).unwrap();
                     self.dirty = true;
-                    self.taken(&o);
+                    if full.is_empty() {
+                        self.taken(&o);
+                    }
                     if let Some(h) = o.handshake {
                         let sessions = &mut self.st.sessions;
                         sessions.handshake_kept(&o.to[0], h, now_millis());
                     }
                     if let Some((conv, id)) = o.msg {
                         self.set_status(conv, id, MessageStatus::Sent);
+                        if let ConvId::Group(g) = conv {
+                            self.no_room(g, &full);
+                        }
                     }
                     self.send_outbox();
                 }
@@ -223,6 +276,16 @@ impl Engine {
                     match code {
                         // tried again by maintenance
                         ErrorCode::RateLimited => self.st.outbox[pos].sent = false,
+                        // the same, when there is room or tomorrow
+                        ErrorCode::NetworkLimit => {
+                            self.st.outbox[pos].sent = false;
+                            self.notice(About::NetworkFull, |_| {
+                                text!(
+                                    "This relay keeps no more messages from your network for \
+                                     now: yours wait here and go out later."
+                                )
+                            });
+                        }
                         _ => {
                             let o = self.st.outbox.remove(pos).unwrap();
                             self.dirty = true;
@@ -233,6 +296,11 @@ impl Engine {
                 } else if code == ErrorCode::RoomFull {
                     self.error(text!("The voice channel is full."));
                     self.leave_call();
+                } else if req == 0 && code == ErrorCode::NetworkLimit {
+                    self.error(text!(
+                        "This relay takes no more new people from your network today: nobody can \
+                         write to you until tomorrow."
+                    ));
                 }
             }
             ServerMsg::OneTimeLow { .. } => self.upload_one_time(),

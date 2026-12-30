@@ -45,7 +45,7 @@ openssl rand -hex 32 > /etc/hearth/cluster-secret # once, then copy it
   them one after the other, 20 seconds apart. Each brings what it holds to
   where it now belongs. The data folder of one you remove may hold messages
   and files: restart the others first, and stop it last.
-- `connections.max`, `connections.per_ip`, `messages.storage` and
+- `connections.max`, `messages.storage`, the limits per address and
   `files.storage` are for each relay. `files.daily_upload` is for all of them together.
 
 On Kubernetes, `--set relay.replicas=3` does all of this.

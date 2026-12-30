@@ -1,7 +1,7 @@
 //! The clients signed in at this relay, and what reaches them from the owners
 //! of their identity (`cluster`).
 
-use crate::cluster::Node;
+use crate::cluster::{Node, Refused};
 use crate::store::{MAX_QUEUE_MSGS, Queued};
 use crate::wire::Wire;
 use bytes::Bytes;
@@ -17,7 +17,11 @@ use tokio::sync::mpsc;
 const REMEMBERED: usize = 3 * MAX_QUEUE_MSGS;
 
 impl From<Queued> for ServerMsg {
-    fn from(Queued { id, ts, payload }: Queued) -> Self {
+    fn from(
+        Queued {
+            id, ts, payload, ..
+        }: Queued,
+    ) -> Self {
         ServerMsg::Deliver { id, ts, payload }
     }
 }
@@ -38,6 +42,8 @@ struct Inbox {
     greeted: bool,
     /// What it has to know then of its one-time prekeys.
     low: Option<u32>,
+    /// And of the messages that found no room.
+    refused: Refused,
     /// Messages that arrive while those of the queue are being sent, which
     /// go first. `None`: they are sent at once.
     held: Option<Vec<Queued>>,
@@ -134,6 +140,7 @@ impl Session {
             if let Some(remaining) = inbox.low.take() {
                 let _ = self.tx.try_send(ServerMsg::OneTimeLow { remaining });
             }
+            self.tell_refused(&mut inbox);
             let held = inbox.held.replace(Vec::new()).unwrap_or_default();
             let early: HashSet<u64> = held.iter().map(|m| m.id).collect();
             let mut queued = HashSet::new();
@@ -202,6 +209,23 @@ impl Session {
         }
     }
 
+    /// So many more messages found no room.
+    pub fn refused(&self, count: Refused) {
+        let mut inbox = self.inbox.lock();
+        inbox.refused.add(count);
+        if inbox.greeted {
+            self.tell_refused(&mut inbox);
+        }
+    }
+
+    fn tell_refused(&self, inbox: &mut Inbox) {
+        let count = std::mem::take(&mut inbox.refused);
+        if count != Refused::default() {
+            let Refused { strangers, others } = count;
+            let _ = self.tx.try_send(ServerMsg::Refused { strangers, others });
+        }
+    }
+
     /// Send what is not kept: lost if the client is not welcomed yet, or does
     /// not read.
     pub fn signal(&self, payload: Bytes) {
@@ -258,6 +282,12 @@ impl Sessions {
         }
     }
 
+    pub fn refused(&self, identity: &IdentityKey, conn: u64, count: Refused) {
+        if let Some(s) = self.get(identity, conn) {
+            s.refused(count);
+        }
+    }
+
     pub fn signal(&self, identity: &IdentityKey, conn: u64, payload: Bytes) {
         if let Some(s) = self.get(identity, conn) {
             s.signal(payload);
@@ -274,6 +304,7 @@ pub(crate) mod tests {
             id,
             ts: 0,
             payload: vec![].into(),
+            stranger: false,
         }
     }
 
@@ -358,6 +389,23 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn what_found_no_room_adds_up_until_the_welcome() {
+        let (s, mut rx) = session(10, true);
+        let count = |strangers, others| Refused { strangers, others };
+        s.refused(count(1, 0));
+        s.refused(count(2, u32::MAX));
+        s.refused(count(0, 1));
+        assert!(rx.try_recv().is_err(), "nothing before the welcome");
+        s.catch_up(vec![]).await.unwrap();
+        s.refused(count(4, 5));
+        for (strangers, others) in [(3, u32::MAX), (4, 5)] {
+            let told = ServerMsg::Refused { strangers, others };
+            assert_eq!(rx.try_recv(), Ok(told));
+        }
+        assert!(rx.try_recv().is_err(), "once");
+    }
+
+    #[tokio::test]
     async fn a_relay_alone_remembers_nothing() {
         let (s, mut rx) = session(10, false);
         s.deliver(message(2));
@@ -414,6 +462,18 @@ pub(crate) mod tests {
         all.one_time_low(&who, 2, 5);
         let low = ServerMsg::OneTimeLow { remaining: 5 };
         assert_eq!(rx.try_recv(), Ok(low));
+        for (conn, strangers) in [(1, 4), (2, 5)] {
+            let count = Refused {
+                strangers,
+                others: 0,
+            };
+            all.refused(&who, conn, count);
+        }
+        let refused = ServerMsg::Refused {
+            strangers: 5,
+            others: 0,
+        };
+        assert_eq!(rx.try_recv(), Ok(refused));
         all.replaced(&who, 1);
         assert!(rx.try_recv().is_err());
         assert_eq!(all.all().len(), 1);

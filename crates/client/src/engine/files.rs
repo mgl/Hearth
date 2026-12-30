@@ -133,6 +133,9 @@ impl Engine {
             ..Message::text(id, now_millis(), clean(&to.caption, MAX_MESSAGE, true))
         };
         self.show_outgoing(conv, channel.clone(), &message, Some(view.clone()));
+        if !self.may_send(conv, 1.0) {
+            return self.set_status(conv, id, MessageStatus::Failed);
+        }
         let outgoing = Outgoing {
             conv,
             channel,

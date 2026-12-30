@@ -45,6 +45,7 @@ gpui_kit_assets::icon_assets!(
         LogOut,
         Maximize,
         MessageCircle,
+        MessageSquare,
         MessageSquarePlus,
         Mic,
         MicOff,

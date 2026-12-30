@@ -24,6 +24,8 @@ use web_transport_quinn::Session;
 
 /// How long QUIC has alone before TCP joins the race (happy eyeballs).
 const TCP_DELAY: Duration = Duration::from_millis(1500);
+/// How long QUIC has again once TCP won where QUIC worked before.
+const QUIC_AGAIN: Duration = Duration::from_secs(1);
 /// Without a record from the relay this long, a TCP session is gone (we
 /// ping every 10 s; during calls, every second).
 const TCP_IDLE: Duration = Duration::from_secs(30);
@@ -31,8 +33,8 @@ const TCP_IDLE: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub struct Connector {
     endpoints: HashMap<bool, quinn::Endpoint>,
-    /// QUIC failed and TCP worked last time: race both at once.
-    udp_blocked: bool,
+    /// Whether QUIC worked last time, or TCP because it did not.
+    udp: Option<bool>,
     addresses: Addresses,
 }
 
@@ -77,6 +79,22 @@ impl Addresses {
 /// signature is bound to.
 type Opened = (NativeLink, NativeSend, NativeRecv, [u8; 32]);
 
+/// Why neither QUIC nor TCP worked.
+fn both(quic: &anyhow::Error, tcp: &anyhow::Error) -> anyhow::Error {
+    use quinn::ConnectionError::ConnectionClosed;
+    use quinn::TransportErrorCode;
+    let refused = |e: &(dyn std::error::Error + 'static)| {
+        let Some(ConnectionClosed(c)) = e.downcast_ref() else {
+            return false;
+        };
+        c.error_code == TransportErrorCode::CONNECTION_REFUSED
+    };
+    match quic.chain().any(refused) {
+        true => anyhow!(super::CROWDED),
+        false => anyhow!("quic: {quic:#}; tcp: {tcp:#}"),
+    }
+}
+
 impl Connector {
     pub async fn connect(&mut self, cfg: &NetConfig) -> Result<Connected<NativeLink>> {
         let (session, mut send, mut recv, binding) = self.open(cfg).await?;
@@ -98,14 +116,18 @@ impl Connector {
             Some(ServerMsg::Welcome {
                 one_time_remaining,
                 signed_prekey,
+                pass,
                 max_file,
+                keep_messages,
             }) => Ok(Connected {
                 session,
                 send,
                 recv,
                 one_time_remaining,
                 signed_prekey,
+                pass,
                 max_file,
+                keep_messages,
             }),
             Some(ServerMsg::Error { code, .. }) => bail!("server refused: {code:?}"),
             other => bail!("unexpected greeting {other:?}"),
@@ -163,41 +185,48 @@ impl Connector {
             open_tcp(stream, pins.clone()).await
         };
         tokio::pin!(quic, tcp);
-        let delay = if self.udp_blocked {
-            Duration::ZERO
-        } else {
-            TCP_DELAY
+        let delay = match self.udp {
+            Some(false) => Duration::ZERO,
+            _ => TCP_DELAY,
         };
-        let quic_error = tokio::select! {
-            r = &mut quic => match r {
-                Ok(o) => return Ok(o),
-                Err(e) => Some(e),
-            },
+        let first = tokio::select! {
+            r = &mut quic => Some(r),
             _ = tokio::time::sleep(delay) => None,
         };
-        let opened = match quic_error {
-            Some(qe) => tcp
-                .await
-                .map_err(|te| anyhow!("quic: {qe:#}; tcp: {te:#}"))?,
+        let mut opened = match first {
+            Some(Ok(o)) => o,
+            Some(Err(qe)) => tcp.await.map_err(|te| both(&qe, &te))?,
             None => tokio::select! {
                 r = &mut quic => match r {
                     Ok(o) => o,
-                    Err(qe) => tcp.await.map_err(|te| anyhow!("quic: {qe:#}; tcp: {te:#}"))?,
+                    Err(qe) => tcp.await.map_err(|te| both(&qe, &te))?,
                 },
                 r = &mut tcp => match r {
                     Ok(o) => o,
-                    Err(te) => quic.await.map_err(|qe| anyhow!("quic: {qe:#}; tcp: {te:#}"))?,
+                    Err(te) => quic.await.map_err(|qe| both(&qe, &te))?,
                 },
             },
         };
-        let over_tcp = matches!(opened.0, NativeLink::Tcp(_));
-        if over_tcp != self.udp_blocked {
-            if over_tcp {
-                tracing::info!("net: no answer over UDP, connected over TCP");
+        let over_tcp = |o: &Opened| matches!(o.0, NativeLink::Tcp(_));
+        // When a network comes back, whichever knocks again first wins. TCP
+        // would then carry the calls for as long as the session lasts.
+        if over_tcp(&opened) && self.udp == Some(true) {
+            let quic = self.open_quic(addr, pins.clone());
+            if let Ok(Ok(o)) = tokio::time::timeout(QUIC_AGAIN, quic).await {
+                opened = o;
             }
-            self.udp_blocked = over_tcp;
         }
+        let udp = !over_tcp(&opened);
+        self.log_udp(udp);
+        self.udp = Some(udp);
         Ok(opened)
+    }
+
+    /// Says once that UDP does not pass.
+    fn log_udp(&self, udp: bool) {
+        if !udp && self.udp != Some(false) {
+            tracing::info!("net: no answer over UDP, connected over TCP");
+        }
     }
 
     fn open_quic(
@@ -386,6 +415,26 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_that_refuses_is_told_from_one_out_of_reach() {
+        use quinn::{ConnectionClose, TransportErrorCode};
+        let closed = |error_code| {
+            let close = ConnectionClose {
+                error_code,
+                frame_type: None,
+                reason: Default::default(),
+            };
+            anyhow::Error::from(quinn::ConnectionError::ConnectionClosed(close)).context("quic")
+        };
+        let tcp = anyhow!("closed");
+        let refused = both(&closed(TransportErrorCode::CONNECTION_REFUSED), &tcp);
+        assert_eq!(refused.to_string(), crate::net::CROWDED);
+        for other in [closed(TransportErrorCode::INTERNAL_ERROR), anyhow!("lost")] {
+            let said = both(&other, &tcp).to_string();
+            assert!(said.ends_with("tcp: closed"), "{said}");
+        }
+    }
+
+    #[test]
     fn each_attempt_goes_to_the_next_address() {
         let mut a = Addresses { turn: 5, failed: 0 };
         let (x, y, z) = ("10.0.0.1:1", "10.0.0.2:1", "10.0.0.3:1");
@@ -433,37 +482,86 @@ mod tests {
         }
     }
 
-    /// A network that blocks UDP costs QUIC's head start once.
-    #[tokio::test]
-    async fn blocked_udp_is_remembered() {
-        let relay = hearth_server::start(hearth_server::Config {
-            listen: "127.0.0.1:0".parse().unwrap(),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-        // forwards TCP to the relay; nothing answers over UDP
-        let forwarder = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let server = forwarder.local_addr().unwrap().to_string();
-        let to = relay.addr;
+    /// A way to `relay` which passes UDP once it is `open`, and TCP always.
+    async fn way(relay: SocketAddr, open: impl Fn() -> bool + Send + 'static) -> NetConfig {
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = tcp.local_addr().unwrap();
+        let udp = tokio::net::UdpSocket::bind(at).await.unwrap();
         tokio::spawn(async move {
-            while let Ok((mut from, _)) = forwarder.accept().await {
+            while let Ok((mut from, _)) = tcp.accept().await {
                 tokio::spawn(async move {
-                    let mut to = TcpStream::connect(to).await.unwrap();
+                    let mut to = TcpStream::connect(relay).await.unwrap();
                     let _ = tokio::io::copy_bidirectional(&mut from, &mut to).await;
                 });
             }
         });
-        let cfg = NetConfig {
-            server,
+        tokio::spawn(async move {
+            let (mut client, mut packet) = (relay, [0; 2048]);
+            while let Ok((n, from)) = udp.recv_from(&mut packet).await {
+                let to = if from == relay { client } else { relay };
+                if to == relay {
+                    client = from;
+                }
+                if open() {
+                    let _ = udp.send_to(&packet[..n], to).await;
+                }
+            }
+        });
+        NetConfig {
+            server: at.to_string(),
             identity: None,
             pins: Pins::default(),
             proxy: Default::default(),
+        }
+    }
+
+    async fn relay() -> hearth_server::ServerHandle {
+        let listen = "127.0.0.1:0".parse().unwrap();
+        let config = hearth_server::Config {
+            listen,
+            ..Default::default()
         };
+        hearth_server::start(config).await.unwrap()
+    }
+
+    /// A network that blocks UDP costs QUIC's head start once.
+    #[tokio::test]
+    async fn blocked_udp_is_remembered() {
+        let relay = relay().await;
+        let cfg = way(relay.addr, || false).await;
         let mut connector = Connector::default();
         let opened = connector.open(&cfg).await.unwrap();
         assert!(matches!(opened.0, NativeLink::Tcp(_)));
-        assert!(connector.udp_blocked, "TCP starts at once from now on");
+        assert_eq!(connector.udp, Some(false));
+        let start = std::time::Instant::now();
+        connector.open(&cfg).await.unwrap();
+        let took = start.elapsed();
+        assert!(
+            took < TCP_DELAY.min(QUIC_AGAIN),
+            "TCP starts at once: {took:?}"
+        );
+        relay.shutdown().await;
+    }
+
+    /// The network passes UDP again just as TCP wins, or still blocks it.
+    #[tokio::test]
+    async fn quic_has_another_chance_where_it_worked() {
+        let relay = relay().await;
+        // QUIC knocks at the start, a second later, then three
+        let start = std::time::Instant::now();
+        let back = way(relay.addr, move || start.elapsed() > TCP_DELAY).await;
+        let blocked = way(relay.addr, || false).await;
+        let open = async |cfg| {
+            let mut connector = Connector {
+                udp: Some(true),
+                ..Default::default()
+            };
+            let opened = connector.open(cfg).await.unwrap();
+            let quic = matches!(opened.0, NativeLink::Quic(_));
+            assert_eq!(connector.udp, Some(quic));
+            quic
+        };
+        assert_eq!(tokio::join!(open(&back), open(&blocked)), (true, false));
         relay.shutdown().await;
     }
 

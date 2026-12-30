@@ -10,7 +10,7 @@ use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::media::MediaKey;
 use hearth_crypto::prims::{random, sha256};
 use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
-use hearth_proto::{BlobId, IdentityKey};
+use hearth_proto::{BlobId, IdentityKey, Pass};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -226,6 +226,8 @@ pub struct Direct {
     pub claim: Option<Claim>,
     /// The version of the list of its person's devices this goes to.
     pub knows: u64,
+    /// Ours, until the other device has it, unless its person is a stranger.
+    pub pass: Option<Pass>,
     pub content: DirectContent,
 }
 

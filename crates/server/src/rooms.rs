@@ -7,22 +7,25 @@
 
 mod downlink;
 
+use crate::config::Calls;
+use crate::networks::Network;
 use bytes::Bytes;
 use downlink::{DownlinkRate, Pace};
 use hearth_proto::media::MediaKind;
 use hearth_proto::rate::{MAX_CALL, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE};
-use hearth_proto::{MAX_ROOM_SIZE, MemberId, RoomId, ServerMsg};
+use hearth_proto::{ErrorCode, MemberId, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 use tokio::sync::mpsc;
 
 pub struct Member {
     pub conn_id: u64,
+    pub network: Network,
     pub id: MemberId,
     /// Who joins with it again replaces this member.
     pub seat: [u8; 16],
@@ -118,6 +121,8 @@ pub struct Room {
     remote: RwLock<Vec<Remote>>,
     /// What the other relays were last told about our members.
     told: Mutex<Vec<Elsewhere>>,
+    /// The most video that one member sends, in bits per second.
+    most_video: AtomicU32,
 }
 
 impl Room {
@@ -127,6 +132,7 @@ impl Room {
             members: RwLock::default(),
             remote: RwLock::default(),
             told: Mutex::default(),
+            most_video: MAX_VIDEO.into(),
         }
     }
 
@@ -217,7 +223,12 @@ impl Room {
         // one timestamped copy, shared by every member
         let data = Bytes::from(hearth_proto::media::stamp(now as u32, &data));
         let (mut sent, mut paced) = (0, 0);
-        for m in self.members.read().iter() {
+        let members = self.members.read();
+        // one who lost its place
+        if from_conn != NOT_OURS && !members.iter().any(|m| m.conn_id == from_conn) {
+            return (0, 0);
+        }
+        for m in members.iter() {
             if m.conn_id == from_conn {
                 let last = if video {
                     &m.pace.showed_ms
@@ -298,7 +309,7 @@ impl Room {
                 .min()
                 // none can take any, or there is nobody
                 .unwrap_or(if all.len() > 1 { 0 } else { MAX_VIDEO })
-                .min(MAX_VIDEO);
+                .min(self.most_video.load(Ordering::Relaxed));
             let cap = (0..all.len())
                 .filter(|&j| j != i)
                 .map(|j| {
@@ -350,12 +361,36 @@ impl Room {
     }
 }
 
-#[derive(Default)]
+/// Whoever knows a room may join it several times. If a network has more than
+/// half of the places, its last member leaves it to `new`, who comes from
+/// elsewhere.
+fn make_place(members: &mut Vec<Member>, new: &Member, most: usize) -> bool {
+    let of = |network| members.iter().filter(|m| m.network == network).count();
+    let crowd = |m: &&Member| m.network != new.network && of(m.network) > most / 2;
+    let last = members.iter().filter(crowd).max_by_key(|m| m.conn_id);
+    let Some(last) = last.map(|m| m.conn_id) else {
+        return false;
+    };
+    for m in members.extract_if(.., |m| m.conn_id == last) {
+        let (req, code) = (0, ErrorCode::RoomFull);
+        let _ = m.tx.try_send(ServerMsg::Error { req, code });
+    }
+    true
+}
+
 pub struct Rooms {
     rooms: Mutex<HashMap<RoomId, Arc<Room>>>,
+    pub limits: RwLock<Calls>,
 }
 
 impl Rooms {
+    pub fn new(limits: Calls) -> Self {
+        Self {
+            rooms: Mutex::default(),
+            limits: RwLock::new(limits),
+        }
+    }
+
     /// Rooms with members connected here, and those members all together.
     pub fn counts(&self) -> (usize, usize) {
         let rooms = self.rooms.lock();
@@ -371,7 +406,9 @@ impl Rooms {
     /// Rate control tick for every call in progress. `tell` gets what
     /// changed for the other relays with members in the room.
     pub fn adapt_rates(&self, tell: impl Fn(&Room, Vec<Elsewhere>)) {
+        let video = self.limits.read().video_bps();
         for r in self.all() {
+            r.most_video.store(video, Ordering::Relaxed);
             r.adapt_rates();
             if let Some(news) = r.news() {
                 tell(&r, news);
@@ -424,6 +461,7 @@ impl Rooms {
     }
 
     pub fn join(&self, id: RoomId, mut member: Member) -> Option<Arc<Room>> {
+        let most = self.limits.read().max_people;
         let room = {
             let mut rooms = self.rooms.lock();
             let room = rooms
@@ -443,7 +481,7 @@ impl Rooms {
                 }
                 remote.retain(|r| !r.members.is_empty());
                 let theirs: usize = remote.iter().map(|r| r.members.len()).sum();
-                if members.len() + theirs >= MAX_ROOM_SIZE {
+                if members.len() + theirs >= most && !make_place(&mut members, &member, most) {
                     return None;
                 }
                 members.push(member);
@@ -472,7 +510,16 @@ impl Rooms {
 mod tests {
     use super::downlink::{MAX_VIDEOS, MIN_QUEUE, QUEUE_MS};
     use super::*;
+    use hearth_proto::MAX_ROOM_SIZE;
     use std::time::Duration;
+
+    fn rooms() -> Rooms {
+        Rooms::new(crate::Config::default().calls)
+    }
+
+    fn network(n: u8) -> Network {
+        std::net::IpAddr::from([127, 0, 0, n]).into()
+    }
 
     /// A member over an in-memory TLS/TCP session, the peer's end of that
     /// session, and what the relay sends it on its control channel.
@@ -490,6 +537,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(64);
         let m = Member {
             conn_id,
+            network: network(conn_id as u8),
             id: [conn_id as u8; 32],
             seat: [conn_id as u8; 16],
             conn: crate::wire::Wire::Tcp(relay_end),
@@ -833,7 +881,7 @@ mod tests {
 
     #[tokio::test]
     async fn rooms_count_members_and_apply_reports_at_once() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         assert_eq!(rooms.counts(), (0, 0));
         let (a, _pa, mut ra) = member(1);
         let (b, _pb, mut rb) = member(2);
@@ -881,7 +929,7 @@ mod tests {
 
     #[tokio::test]
     async fn leaving_removes_only_the_room_left() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let (m, _p, _rx) = member(1);
         let old = rooms.join([1; 16], m).unwrap();
         // the id now names another room, empty for the moment
@@ -895,7 +943,7 @@ mod tests {
 
     #[tokio::test]
     async fn rooms_are_bounded_and_rejoining_replaces() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let mut keep = Vec::new();
         for i in 0..MAX_ROOM_SIZE as u64 {
             let (m, p, rx) = member(i + 1);
@@ -911,6 +959,65 @@ mod tests {
         assert_eq!(rooms.counts(), (1, MAX_ROOM_SIZE));
         assert!(r.members.read().iter().any(|m| m.conn_id == 200));
         assert!(!r.members.read().iter().any(|m| m.conn_id == 1));
+    }
+
+    #[tokio::test]
+    async fn calls_are_as_large_as_the_settings_say() {
+        let rooms = rooms();
+        *rooms.limits.write() = Calls {
+            max_people: 3,
+            video_rate: 50_000,
+        };
+        let mut keep = Vec::new();
+        for i in 1..=3 {
+            let (m, p, rx) = member(i);
+            assert!(rooms.join(ROOM, m).is_some(), "{i}");
+            keep.push((p, rx));
+        }
+        let (m, _p, _rx) = member(4);
+        assert!(rooms.join(ROOM, m).is_none(), "full");
+        rooms.adapt_rates(|_, _| {});
+        let room = rooms.all().pop().unwrap();
+        assert_eq!(room.most_video.load(Ordering::Relaxed), 400_000);
+    }
+
+    #[tokio::test]
+    async fn a_network_that_takes_a_room_makes_place_for_others() {
+        let rooms = rooms();
+        let half = MAX_ROOM_SIZE as u64 / 2;
+        let mut keep = Vec::new();
+        let mut join = |conn_id, from| {
+            let (mut m, peer, rx) = member(conn_id);
+            m.network = network(from);
+            keep.push((peer, rx));
+            rooms.join([1; 16], m)
+        };
+        for i in 0..half - 1 {
+            join(i + 1, 1).unwrap();
+        }
+        // one more than half of them
+        for i in half - 1..2 * half {
+            join(i + 1, 2).unwrap();
+        }
+        assert!(join(50, 2).is_none(), "not for one of its own");
+        let r = join(51, 3).unwrap();
+        let there = |id| r.members.read().iter().any(|m| m.conn_id == id);
+        assert_eq!(r.members.read().len(), MAX_ROOM_SIZE);
+        assert!(!there(2 * half) && there(2 * half - 1) && there(51));
+        assert!(join(52, 3).is_none(), "half of them is no crowd");
+        // who lost its place is not heard any more
+        let packet = Bytes::from_static(&[0; 40]);
+        assert_eq!(r.forward(2 * half, packet.clone()), (0, 0));
+        assert_eq!(r.forward(51, packet).0, MAX_ROOM_SIZE as u64 - 1);
+        // and knows
+        let mut told = |id: u64| {
+            let rx = &mut keep[id as usize - 1].1;
+            std::iter::from_fn(|| rx.try_recv().ok()).any(|m| {
+                let (req, code) = (0, ErrorCode::RoomFull);
+                m == ServerMsg::Error { req, code }
+            })
+        };
+        assert!(told(2 * half) && !told(2 * half - 1));
     }
 
     fn elsewhere(id: u8, seat: u8, joined: u64) -> Elsewhere {
@@ -939,7 +1046,7 @@ mod tests {
 
     #[tokio::test]
     async fn members_on_other_relays_are_in_the_room() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         // known before anyone joins here
         rooms.set_remote(0, 1, ROOM, vec![elsewhere(7, 7, 5)]);
         assert_eq!(rooms.counts(), (0, 0), "nobody of ours");
@@ -974,7 +1081,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_seat_is_whose_took_it_last() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         // seat 1 moves here from relay 1, whose clock is ahead of ours
         rooms.set_remote(0, 1, ROOM, vec![elsewhere(7, 1, 500)]);
         let (mut a, _pa, mut ra) = member(1);
@@ -1002,7 +1109,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_room_is_bounded_across_relays() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let theirs = (0..MAX_ROOM_SIZE as u8 - 1).map(|i| elsewhere(i, i, 0));
         rooms.set_remote(0, 1, ROOM, theirs.collect());
         let (a, _pa, _ra) = member(100);
@@ -1013,7 +1120,7 @@ mod tests {
 
     #[tokio::test]
     async fn members_on_other_relays_count_for_the_rates() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let (a, _pa, mut ra) = member(1);
         let r = rooms.join(ROOM, a).unwrap();
         let mut slow = elsewhere(7, 7, 0);
@@ -1043,7 +1150,7 @@ mod tests {
 
     #[tokio::test]
     async fn videos_cross_relays() {
-        let rooms = Rooms::default();
+        let rooms = rooms();
         let (a, pa, mut ra) = member(1);
         let r = rooms.join(ROOM, a).unwrap();
         let theirs = |showing, videos: [Option<u32>; 2]| {

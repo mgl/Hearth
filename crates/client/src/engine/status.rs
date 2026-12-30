@@ -262,7 +262,7 @@ impl Engine {
             let Ok(plain) = encode(&beat) else { return };
             let payload = seal.seal(&plain);
             self.anon.send(ClientMsg::Signal {
-                to: vec![d],
+                to: vec![self.recipient(d)],
                 payload,
             });
         } else if !leaving {
@@ -481,7 +481,10 @@ mod tests {
                 };
                 any = true;
                 signals += usize::from(signal);
-                for b in all.iter_mut().filter(|b| to.contains(&b.device())) {
+                for b in all
+                    .iter_mut()
+                    .filter(|b| to.iter().any(|r| r.who == b.device()))
+                {
                     match signal {
                         true => b.e.signaled(&payload),
                         false => b.e.deliver(now_millis(), payload.clone()),

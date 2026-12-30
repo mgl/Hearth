@@ -13,6 +13,8 @@ timeout_multiplier = 3
 # --test-workspace=true (pull requests): give that run time to reach the
 # failing test instead of reporting a timeout.
 minimum_test_timeout = 400
+# the tests, without linking every example for each mutant
+additional_cargo_args = ["--tests"]
 # slow, timing-based benchmark: no use as a mutant killer
 additional_cargo_test_args = ["--", "--skip", "voice_over_weak_networks"]
 exclude_globs = [
@@ -43,7 +45,8 @@ exclude_globs = [
     "crates/client/src/audio/native/**",
     # cameras and screens: PipeWire and the desktop portal, which CI has none
     # of, and Windows and macOS (what they share is tested: raw.rs, slot.rs)
-    "crates/video/src/capture/camera.rs",
+    "crates/video/src/capture/camera/macos.rs",
+    "crates/video/src/capture/camera/windows.rs",
     "crates/video/src/capture/linux.rs",
     "crates/video/src/capture/linux/sound.rs",
     "crates/video/src/capture/macos.rs",
@@ -54,7 +57,7 @@ exclude_globs = [
     "crates/video/src/capture/windows/**",
     # drivers of graphics cards, which CI has none of (what is done with
     # their frames is tested: mod.rs, obu.rs, nal.rs)
-    "crates/video/src/hardware/linux.rs",
+    "crates/video/src/foundation.rs",
     "crates/video/src/hardware/macos.rs",
     "crates/video/src/hardware/macos/**",
     "crates/video/src/hardware/none.rs",
@@ -113,6 +116,7 @@ exclude_re = [
     # diagnostics only: what the log says of videos
     "Stats::decoded",
     "replace \\+= with .= in decode$",
+    "Connector::log_udp",
     "in (Adapter::log_video|log_voice|or_none|or_dash)$",
     "replace (Adapter::log_video|log_voice|or_none|or_dash) ",
     "replace \\|\\| with && in Adapter::report",
@@ -156,8 +160,6 @@ exclude_re = [
     "replace > with < in GroupState::follows",
     # what a power cut leaves of a file being saved, which no test can tell
     "replace Partial::sync ",
-    # saves are asynchronous in the browser only
-    "delete match arm Ok\\(Some\\(i\\)\\) in Engine::run",
     # signing in as the Windows user, not compiled elsewhere (tested there)
     "delete match arm Login::Session in Proxy::method",
     # called by the fuzz target only
@@ -187,7 +189,13 @@ exclude_re = [
     "replace < with <= in Engine::flush$",
     # messages sent already go again without end: a test fails, but others
     # that wait for silence never finish, and it counts as a timeout
-    "replace && with \\|\\| in Engine::send_outbox",
+    "replace \\|\\| with && in Engine::send_outbox",
+    # a transfer waits for itself: a test fails, but others wait for its end
+    # for ever, and it counts as a timeout
+    "replace match guard self\\.q\\.is_empty\\(\\) with true in Window<'a>::room",
+    # a download asks for the same chunk again without end, and keeps all of
+    # them: the memory of the machine runs out before a test can fail
+    "delete ! in download$",
     # where a test cuts a write in two does not matter
     "replace / with % in write_private$",
     # the sizes of buffers, in memory and of the socket: only speed

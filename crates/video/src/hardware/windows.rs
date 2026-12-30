@@ -11,13 +11,11 @@ pub use decode::decoders;
 use super::{Backend, Encoder, Open};
 use crate::Codec;
 use crate::codec::Config;
+use crate::foundation::{Started, taken, text, two, why};
 use crate::picture::I420;
 use ::windows::Win32::Media::MediaFoundation::*;
-use ::windows::Win32::System::Com::{
-    COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
-};
 use ::windows::Win32::System::Variant::VARIANT;
-use ::windows::core::{GUID, Interface, PWSTR};
+use ::windows::core::{GUID, Interface};
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,38 +25,6 @@ const PATIENCE: Duration = Duration::from_millis(500);
 /// Media Foundation's clock.
 const SECOND: i64 = 10_000_000;
 
-fn why(what: &'static str) -> impl Fn(windows::core::Error) -> String {
-    move |e| format!("{what}: {e}")
-}
-
-/// Media Foundation, for this thread.
-struct Started;
-
-impl Started {
-    fn new() -> Result<Self, String> {
-        // SAFETY: balanced by `drop`, on the same thread: neither this nor
-        // what holds it can be sent to another.
-        unsafe {
-            (CoInitializeEx(None, COINIT_MULTITHREADED).ok()).map_err(why("COM"))?;
-            if let Err(e) = MFStartup(MF_VERSION, MFSTARTUP_LITE) {
-                CoUninitialize();
-                return Err(why("Media Foundation")(e));
-            }
-        }
-        Ok(Self)
-    }
-}
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        // SAFETY: started by `new`.
-        unsafe {
-            let _ = MFShutdown();
-            CoUninitialize();
-        }
-    }
-}
-
 /// The transforms of a kind, the best first.
 fn list(
     kind: GUID,
@@ -67,18 +33,11 @@ fn list(
     output: Option<*const MFT_REGISTER_TYPE_INFO>,
 ) -> Result<Vec<IMFActivate>, String> {
     let (mut list, mut count) = (std::ptr::null_mut(), 0);
-    // SAFETY: the list has `count` entries, each read once, and is freed once.
+    // SAFETY: the call gives the list and its length.
     unsafe {
         MFTEnumEx(kind, flags, input, output, &mut list, &mut count)
             .map_err(why("list of transforms"))?;
-        if list.is_null() {
-            return Ok(Vec::new());
-        }
-        let all = (0..count as usize)
-            .filter_map(|i| std::ptr::read(list.add(i)))
-            .collect();
-        CoTaskMemFree(Some(list.cast()));
-        Ok(all)
+        Ok(taken(list, count))
     }
 }
 
@@ -101,24 +60,8 @@ fn transforms(codec: Codec) -> Result<Vec<IMFActivate>, String> {
     list(MFT_CATEGORY_VIDEO_ENCODER, flags, None, Some(&output))
 }
 
-/// Two numbers in one attribute.
-fn two(a: u32, b: u32) -> u64 {
-    u64::from(a) << 32 | u64::from(b)
-}
-
 fn name(a: &IMFActivate) -> String {
-    let (mut text, mut len) = (PWSTR::null(), 0);
-    // SAFETY: the string is given by the call, read, then freed once.
-    unsafe {
-        match a.GetAllocatedString(&MFT_FRIENDLY_NAME_Attribute, &mut text, &mut len) {
-            Ok(()) => {
-                let name = text.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(text.0.cast()));
-                name
-            }
-            Err(_) => "an encoder without a name".into(),
-        }
-    }
+    text(a, &MFT_FRIENDLY_NAME_Attribute).unwrap_or_else(|| "an encoder without a name".into())
 }
 
 pub fn encoders(codec: Codec) -> Vec<(String, Open)> {

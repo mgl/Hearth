@@ -30,12 +30,12 @@ mod secret;
 use crate::Shared;
 use crate::config;
 use crate::rooms::Elsewhere;
-use crate::store::{Queued, StoredBundle, StoredRecord};
+use crate::store::{Published, Queued, StoredBundle, StoredRecord};
 use anyhow::{Context, Result};
 use bytes::Bytes;
 use hearth_crypto::prims::sha256;
 use hearth_proto::{
-    BlobId, ErrorCode, IdentityKey, OneTimePrekey, PrekeyBundle, RecordSlot, RoomId,
+    BlobId, ErrorCode, IdentityKey, OneTimePrekey, PrekeyBundle, Recipient, RecordSlot, RoomId,
 };
 use link::Link;
 use parking_lot::{Mutex, RwLock};
@@ -262,9 +262,25 @@ pub async fn ask(shared: &Arc<Shared>, node: Node, request: Request) -> Option<R
 pub enum Delivery {
     /// The queue has no room.
     Full,
+    /// Nor has the part of it for strangers.
+    FullForStrangers,
     Queued,
     /// Queued, and pushed to its recipient.
     Online,
+}
+
+/// Messages that found no room in a mailbox, until its owner is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Refused {
+    pub strangers: u32,
+    pub others: u32,
+}
+
+impl Refused {
+    pub fn add(&mut self, more: Self) {
+        self.strangers = self.strangers.saturating_add(more.strangers);
+        self.others = self.others.saturating_add(more.others);
+    }
 }
 
 /// What an owner holds for a client that signs in.
@@ -272,8 +288,7 @@ pub enum Delivery {
 pub struct Mailbox {
     pub pending: Vec<Queued>,
     pub one_time: u32,
-    /// When its bundle was published, and the X25519 key of its signed prekey.
-    pub bundle: Option<(u64, [u8; 32])>,
+    pub bundle: Option<Published>,
 }
 
 /// What a relay has in a mailbox, for another to say what it lacks.
@@ -298,7 +313,7 @@ pub enum Request {
     Enqueue {
         ts: u64,
         payload: Bytes,
-        to: Vec<(IdentityKey, u64)>,
+        to: Vec<(Recipient, u64)>,
     },
     /// Connection `conn` of the relay that asks is where `identity` is.
     Attach {
@@ -433,12 +448,17 @@ pub enum Event {
         conn: u64,
         remaining: u32,
     },
+    /// To an owner: these messages, of strangers or not, found no room.
+    Full(Vec<(IdentityKey, bool)>),
+    /// From an owner: so many did.
+    Refused {
+        identity: IdentityKey,
+        conn: u64,
+        count: Refused,
+    },
     /// To an owner: something for those of `to` who are connected, not kept
     /// for the others.
-    Signal {
-        to: Vec<IdentityKey>,
-        payload: Bytes,
-    },
+    Signal { to: Vec<Recipient>, payload: Bytes },
     /// From an owner: the same, for the client at connection `conn`.
     Signaled {
         identity: IdentityKey,
@@ -522,6 +542,7 @@ pub(crate) mod tests {
             id,
             ts: 0,
             payload: vec![1].into(),
+            stranger: false,
         }
     }
 

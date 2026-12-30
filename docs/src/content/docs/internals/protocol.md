@@ -81,7 +81,7 @@ relay refuses anything on the wrong one (`BadRequest`).
    [token](../../security/metadata/#upload-tokens) per MiB, and returns its random id.
    `GetTokenKey` (anonymous) and `GetTokens` (signed in) bring 128 tokens when
    the client runs short.
-   `BlobPut` uploads chunks strictly in order, up to 8 in flight; an upload
+   `BlobPut` uploads chunks strictly in order, several at once; an upload
    resumes after a reconnection at the first chunk the relay has not
    acknowledged. If the relay forgot the part, it starts over with another
    key. The profile lists the parts that are done: after a restart, the
@@ -89,9 +89,17 @@ relay refuses anything on the wrong one (`BadRequest`).
 3. Once the relay holds every part, the sender sends a `File` message
    (direct or group) with the id and key of each blob and what the UI shows.
 4. A recipient fetches it on demand with `BlobGet` over its anonymous
-   connection, also 8 chunks in flight,
-   and opens each chunk as it arrives. The relay sends file data on a
-   separate bulk queue, so messages and call signalling never wait behind it.
+   connection, and opens each chunk as it arrives.
+
+Messages and call signalling share the connection with files, and do not wait
+for them:
+
+- The relay handles the chunks of a connection in a task of their own, which
+  alone waits for the disk or the bucket, and sends file data after anything
+  else.
+- The client has 2 to 32 chunks in flight each way, all transfers together
+  (`transfer/pace.rs`): more while the relay answers at once, fewer when the
+  chunks queue on a slow network.
 
 A file is saved straight to disk, as `hearth-<message>.part` beside the place
 that the user chose until all of it is there. After a restart, the download

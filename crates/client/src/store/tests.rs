@@ -1,9 +1,8 @@
 use super::cut;
+use super::history::{IDS, PAGE};
 use super::seal::argon2_key;
 use super::*;
-use crate::api::{
-    AttachmentView, Audience, ConvId, HISTORY_PER_CONV, MessageStatus, MessageView, Status,
-};
+use crate::api::{AttachmentView, Audience, ConvId, MessageStatus, MessageView, Status};
 use crate::content::{FileRef, GroupState, Message, Part};
 use crate::group::{Group, GroupEdit};
 use hearth_crypto::prims::random;
@@ -11,6 +10,9 @@ use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
 use std::collections::BTreeSet;
 use std::sync::Arc;
+
+/// [`Preferences::history`] of a new profile.
+const HISTORY: usize = 5000;
 
 fn group(st: &mut State, name: &str) -> (GroupId, [u8; 32]) {
     let (id, secret) = (random::<16>(), random::<32>());
@@ -204,6 +206,10 @@ fn a_passphrase_is_set_changed_and_removed() {
     std::fs::write(key, [0u8; 32]).unwrap();
     save(&mut s, &mut st);
     assert_eq!(keys(&dir).len(), 0);
+    // done: the next saves do not look for keys
+    std::fs::write(key, [0u8; 32]).unwrap();
+    save(&mut s, &mut st);
+    assert_eq!(keys(&dir).len(), 1);
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -451,11 +457,174 @@ fn a_save_writes_only_the_conversations_that_changed() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// The messages of A, on several pages.
+#[test]
+fn a_long_conversation_saves_only_the_pages_that_changed() {
+    let (dir, mut s, mut st) = two_conversations();
+    let say = |st: &mut State, n: usize| {
+        st.push_history(MessageView {
+            conv: A,
+            body: n.to_string(),
+            ..message(1, None)
+        })
+    };
+    // the first is there
+    (1..3 * PAGE).for_each(|n| say(&mut st, n));
+    s.save(&mut st).unwrap();
+    let mut before = pages(&dir);
+    assert_eq!(before.len(), 3 + 1);
+    // how many pages a save adds, and how many go
+    let mut saves = |s: &mut Storage, st: &mut State| {
+        s.save(st).unwrap();
+        let after = pages(&dir);
+        let new = after.difference(&before).count();
+        let old = before.difference(&after).count();
+        before = after;
+        (new, old)
+    };
+    say(&mut st, 3 * PAGE);
+    assert_eq!(saves(&mut s, &mut st), (1, 0), "the last one is full");
+    say(&mut st, 3 * PAGE + 1);
+    assert_eq!(saves(&mut s, &mut st), (1, 1));
+    let h = st.history.get_mut(&A).unwrap();
+    h.get_mut(PAGE).unwrap().body = "changed".into();
+    assert!(h.get_mut(3 * PAGE + 2).is_none());
+    assert_eq!(saves(&mut s, &mut st), (1, 1), "the second");
+    let h = st.history.get_mut(&A).unwrap();
+    assert_eq!(
+        h.remove(2 * PAGE - 1).unwrap().body,
+        (2 * PAGE - 1).to_string()
+    );
+    assert!(h.remove(3 * PAGE + 1).is_none());
+    assert_eq!(saves(&mut s, &mut st), (1, 1), "the second, shorter");
+    assert_eq!(saves(&mut s, &mut st), (0, 0));
+
+    // read again, they are cut the same
+    drop(s);
+    let (mut s, mut read) = Storage::open(&dir, None, 0).unwrap();
+    assert!(read.history[&A].iter().eq(st.history[&A].iter()));
+    assert_eq!(read.history[&A][PAGE].body, "changed");
+    assert_eq!(saves(&mut s, &mut read), (0, 0));
+    let h = read.history.get_mut(&A).unwrap();
+    for _ in 0..PAGE {
+        h.pop_front();
+    }
+    assert_eq!(h[0].body, "changed");
+    assert_eq!(saves(&mut s, &mut read), (0, 1), "the first is gone");
+
+    // one that is lost costs its messages, not those around it
+    std::fs::remove_file(dir.join("history").join(hex(s.page(&A)))).unwrap();
+    drop(s);
+    let (_s, left) = Storage::open(&dir, None, 0).unwrap();
+    let bodies: Vec<_> = left.history[&A].iter().map(|m| m.body.clone()).collect();
+    let rest: Vec<_> = (2 * PAGE..3 * PAGE + 2).map(|n| n.to_string()).collect();
+    assert_eq!(bodies, rest);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The ids of the messages taken are saved in the same way, for good.
+#[test]
+fn a_save_writes_only_the_ids_that_are_new() {
+    let dir = std::env::temp_dir().join(format!("hearth-store-{}", hex(&random::<8>())));
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    let id = |n: usize| (n as u128 + 1).to_le_bytes();
+    let taken = |st: &State| st.seen.ids().iter().copied().collect::<Vec<_>>();
+    let mut before = pages(&dir);
+    // up to `n` ids: how many pages it adds, and how many go
+    let mut upto = |s: &mut Storage, st: &mut State, from: usize, to: usize| {
+        (from..to).for_each(|n| assert!(st.mark_seen(id(n))));
+        s.save(st).unwrap();
+        let after = pages(&dir);
+        let new = after.difference(&before).count();
+        let old = before.difference(&after).count();
+        before = after;
+        let (_s, read) = Storage::open(&copy(&dir), None, 0).unwrap();
+        assert!(read.seen.consistent());
+        assert_eq!(taken(&read), taken(st), "{to}");
+        (new, old)
+    };
+    assert_eq!(upto(&mut s, &mut st, 0, 0), (0, 0));
+    assert_eq!(upto(&mut s, &mut st, 0, 1), (1, 0));
+    assert_eq!(upto(&mut s, &mut st, 1, 1), (0, 0), "the page is short");
+    assert_eq!(upto(&mut s, &mut st, 1, IDS), (1, 1));
+    assert_eq!(upto(&mut s, &mut st, IDS, IDS), (0, 0));
+    assert_eq!(upto(&mut s, &mut st, IDS, IDS + 1), (1, 0), "it was full");
+    assert_eq!(upto(&mut s, &mut st, IDS + 1, 3 * IDS), (2, 1));
+
+    // the oldest go once there are many
+    let most = 20_000;
+    upto(&mut s, &mut st, 3 * IDS, most);
+    assert_eq!(st.seen.ids().len(), most);
+    let last = most.div_ceil(IDS) * IDS;
+    assert_eq!(
+        upto(&mut s, &mut st, most, last),
+        (1, 1),
+        "from the first page too"
+    );
+    assert_eq!(taken(&st)[0], id(last - most));
+    assert_eq!(upto(&mut s, &mut st, last, last + 1), (1, 0));
+    // after a start as well
+    drop(s);
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    assert_eq!(upto(&mut s, &mut st, last + 1, last + 2), (1, 1));
+    // the first page has nothing left, or all of them
+    assert_eq!(upto(&mut s, &mut st, last + 2, most + IDS), (1, 2));
+    let all = pages(&dir).len();
+    let later = most + IDS;
+    assert_eq!(upto(&mut s, &mut st, later, later + 2 * most), (40, all));
+
+    // others take their place, as on a new device
+    st.seen = (0..3)
+        .map(id)
+        .collect::<std::collections::VecDeque<_>>()
+        .into();
+    assert_eq!(upto(&mut s, &mut st, 3, 4), (1, 40));
+    // or go before them
+    let before_them = std::iter::once(id(9)).chain((0..4).map(id));
+    st.seen = before_them
+        .collect::<std::collections::VecDeque<_>>()
+        .into();
+    assert_eq!(upto(&mut s, &mut st, 4, 5), (1, 1));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Those of another device come all at once.
+#[test]
+fn a_whole_conversation_is_cut_in_pages() {
+    let (dir, mut s, mut st) = two_conversations();
+    let before = pages(&dir).len();
+    let all: std::collections::VecDeque<_> = (0..=PAGE as u8).map(|n| message(n, None)).collect();
+    st.history.insert(A, all.clone().into());
+    s.save(&mut st).unwrap();
+    assert_eq!(pages(&dir).len(), before + 1);
+    drop(s);
+    let (_s, read) = Storage::open(&dir, None, 0).unwrap();
+    assert!(read.history[&A].iter().eq(&all));
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The profile in `dir`, in another place.
+fn copy(dir: &std::path::Path) -> std::path::PathBuf {
+    let to = dir.join("copy");
+    std::fs::remove_dir_all(&to).ok();
+    std::fs::create_dir_all(to.join("history")).unwrap();
+    for f in std::fs::read_dir(dir)
+        .unwrap()
+        .chain(std::fs::read_dir(dir.join("history")).unwrap())
+    {
+        let f = f.unwrap().path();
+        if f.is_file() {
+            std::fs::copy(&f, to.join(f.strip_prefix(dir).unwrap())).unwrap();
+        }
+    }
+    to
+}
+
 /// Not lost: another start may read it.
 #[test]
 fn a_page_that_cannot_be_read_stops_the_start() {
     let (dir, s, _) = two_conversations();
-    let a = dir.join("history").join(hex(&s.page(&A).id));
+    let a = dir.join("history").join(hex(s.page(&A)));
     drop(s);
     let aside = dir.join("aside");
     std::fs::rename(&a, &aside).unwrap();
@@ -503,6 +672,11 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     st.saves.insert([1; 16], (A, "b".into()));
     let key = SharedSeal::status(&[1; 32]);
     st.status_given.insert([1; 32], (key, 1));
+    st.last_there = 5;
+    st.preferences.text_size = 125;
+    st.preferences.downloads = Some("here".into());
+    st.pass_told.insert([1; 32]);
+    let pass = st.pass;
     let backup = st.backup("pass").unwrap();
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
@@ -514,6 +688,10 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     let gone = st.in_voice.is_empty() && st.entered.is_none();
     assert!(gone, "that was true at the time");
     assert!(st.status_given.is_empty(), "it gives new ones");
+    assert_eq!(st.last_there, 0, "it was another device");
+    assert_eq!(st.preferences.text_size, 125);
+    assert_eq!(st.preferences.downloads, None, "a folder there");
+    assert!(st.pass != pass && st.pass_told.is_empty());
     // this device goes on with them
     assert!(st.uploads.is_empty() && st.saves.is_empty());
     s.save(&mut st).unwrap();
@@ -548,7 +726,7 @@ fn a_save_that_fails_leaves_the_last_one_whole() {
 #[test]
 fn a_damaged_page_costs_only_its_messages() {
     let (dir, s, _) = two_conversations();
-    let page = |s: &Storage, c| dir.join("history").join(hex(&s.page(&c).id));
+    let page = |s: &Storage, c| dir.join("history").join(hex(s.page(&c)));
     let (a, b) = (page(&s, A), page(&s, B));
     drop(s);
     // another page in its place, and one that no state lists
@@ -572,6 +750,23 @@ fn a_damaged_page_costs_only_its_messages() {
 }
 
 #[test]
+fn a_shorter_history_forgets_the_oldest() {
+    let mut st = State::new(0);
+    let conv = ConvId::Direct([9; 32]);
+    for n in 0..5 {
+        st.push_history(message(n, None));
+    }
+    st.preferences.history = 5;
+    assert_eq!(st.trim_history(), []);
+    st.preferences.history = 3;
+    assert_eq!(st.trim_history(), [conv]);
+    let left: Vec<_> = st.history[&conv].iter().map(|m| m.id[0]).collect();
+    assert_eq!(left, [2, 3, 4]);
+    st.push_history(message(5, None));
+    assert_eq!(st.history[&conv].len(), 3);
+}
+
+#[test]
 fn messages_that_go_take_their_files() {
     let mut st = State::new(0);
     let f = FileRef {
@@ -590,13 +785,13 @@ fn messages_that_go_take_their_files() {
     st.push_history(message(2, None));
     st.files.insert([2; 16], f.clone());
     // the oldest message falls out of the history
-    for _ in 2..HISTORY_PER_CONV {
+    for _ in 2..HISTORY {
         st.push_history(message(3, None));
     }
     assert_eq!(st.files.len(), 2);
     st.push_history(message(3, None));
     assert_eq!(st.files.keys().collect::<Vec<_>>(), [&[2; 16]]);
-    assert_eq!(st.history[&ConvId::Direct([9; 32])].len(), HISTORY_PER_CONV);
+    assert_eq!(st.history[&ConvId::Direct([9; 32])].len(), HISTORY);
     // a forgotten conversation
     st.files.insert([5; 16], f);
     st.forget(&ConvId::Direct([9; 32]));
@@ -659,7 +854,15 @@ fn a_device_takes_the_whole_copy() {
     let key = SharedSeal::status(&[1; 32]);
     new.status_given.insert(other.me, (key.clone(), 1));
     new.status_keys.insert(other.me, key);
+    st.passes.insert(other.me, [3; 16]);
+    new.left_out.insert(A, 1);
+    new.strangers.push_back(other.me);
+    new.pass_told.insert(other.me);
+    let old = new.pass;
     new.take_copy(postcard::from_bytes(&st.copy()).unwrap());
+    assert_eq!(new.passes[&other.me], [3; 16]);
+    assert!(new.left_out.is_empty() && new.strangers.is_empty());
+    assert!(new.pass != old && new.pass_told.is_empty());
     assert!(new.status.is_some() && new.sharing == st.sharing);
     assert!(new.copy() == st.copy());
     assert!(new.root.is_none() && new.entered.is_none());
@@ -699,7 +902,7 @@ fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
     let part = open(&st.copy_within(all.len() - 1));
     let kept = &part.history[&conv];
     // half of the most a conversation has, until it fits
-    assert_eq!(kept.len(), HISTORY_PER_CONV >> 6);
+    assert_eq!(kept.len(), HISTORY >> 6);
     assert_eq!(kept.last().unwrap().id, message(99, None).id);
     assert_eq!(part.files.len(), kept.len(), "those of its messages");
     assert_eq!(open(&st.copy_within(0)).history[&conv].len(), 0);
@@ -710,4 +913,94 @@ fn the_copy_for_another_device_has_the_latest_messages_that_fit() {
     let sent = |m: &MessageView| m.status == MessageStatus::Sent;
     assert!(new.history[&conv].iter().all(sent), "by the other device");
     assert!(!new.mark_seen([7; 16]));
+}
+
+#[test]
+fn nobody_pushes_out_what_others_wrote_in_a_group() {
+    let mut st = State::new(0);
+    let conv = ConvId::Group(group(&mut st, "g").0);
+    let from = |who: u8| MessageView {
+        conv,
+        from: [who; 32],
+        ..message(who, None)
+    };
+    for _ in 0..HISTORY / 5 {
+        st.push_history(from(1));
+    }
+    for _ in 0..HISTORY * 2 {
+        st.push_history(from(2));
+    }
+    let of = |st: &State, who| {
+        let all = st.history[&conv].iter();
+        all.filter(|m| m.from == [who; 32]).count()
+    };
+    assert_eq!(st.history[&conv].len(), HISTORY);
+    assert!(of(&st, 1) >= HISTORY / 10);
+    // what others write still replaces the oldest
+    st.push_history(from(3));
+    assert_eq!(of(&st, 3), 1);
+}
+
+#[test]
+fn a_member_over_their_share_of_a_group_loses_their_own() {
+    let share = HISTORY * state::SHARE_OF_MEMBER / 100;
+    // the first of all, then the others, then ours: is the first still there?
+    let first_stays = |ours: usize| {
+        let mut st = State::new(0);
+        let conv = ConvId::Group(group(&mut st, "g").0);
+        let others = (HISTORY - ours) as u32;
+        let from = (0..=others).map(|n| [n.to_be_bytes(), [9; 4]].concat());
+        let from = from.chain((0..ours).map(|_| vec![2; 8]));
+        for who in from {
+            let who = who.repeat(4).try_into().unwrap();
+            let m = message(1, None);
+            st.push_history(MessageView {
+                conv,
+                from: who,
+                ..m
+            });
+        }
+        st.history[&conv].front().unwrap().from[..4] == [0; 4]
+    };
+    assert!(!first_stays(share), "within it, the oldest goes");
+    assert!(first_stays(share + 1));
+    assert!(first_stays(HISTORY - 1));
+}
+
+#[test]
+fn so_much_waits_for_a_key_and_each_message_counts() {
+    let mut st = State::new(0);
+    let msg = |who: u8, len: usize| {
+        let mut msg = OwnSenderKey::generate().encrypt([who; 16], [who; 32], &[], &[]);
+        msg.ciphertext = vec![0; len];
+        PendingGroup { msg, ts: 0 }
+    };
+    assert!(st.keep_for_later(msg(1, PENDING_GROUP_BYTES)).is_empty());
+    assert_eq!(st.keep_for_later(msg(2, 1)), [[1; 16]]);
+    // a message takes room even if nothing is in it
+    for _ in 0..PENDING_GROUP_MAX - 1 {
+        assert!(st.keep_for_later(msg(1, 0)).is_empty());
+    }
+    assert_eq!(st.keep_for_later(msg(1, 0)), [[1; 16]]);
+}
+
+#[test]
+fn who_sends_too_much_ahead_of_their_key_loses_their_own() {
+    let mut st = State::new(0);
+    let msg = |who: u8, len: usize| PendingGroup {
+        msg: OwnSenderKey::generate().encrypt([1; 16], [who; 32], &[], &vec![0; len]),
+        ts: 0,
+    };
+    st.keep_for_later(msg(1, 10));
+    for _ in 0..12 {
+        st.keep_for_later(msg(2, 1 << 20));
+    }
+    let bytes: usize = (st.pending_group.iter().map(|p| p.msg.ciphertext.len())).sum();
+    assert!(bytes <= PENDING_GROUP_BYTES);
+    assert_eq!(st.pending_group.front().unwrap().msg.sender, [1; 32]);
+    for _ in 0..PENDING_GROUP_MAX * 2 {
+        st.keep_for_later(msg(2, 10));
+    }
+    assert!(st.pending_group.len() <= PENDING_GROUP_MAX);
+    assert_eq!(st.pending_group.front().unwrap().msg.sender, [1; 32]);
 }

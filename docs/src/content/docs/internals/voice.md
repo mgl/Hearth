@@ -20,6 +20,8 @@ The crate `hearth-dsp` works on 10 ms slices at 48 kHz.
   by itself.
 - **Noise**: DeepFilterNet3, a neural noise suppressor, in the variant without
   lookahead: 10 ms of delay. The networks run on tract, with AVX2 or NEON.
+  They take about 40 MB, held only while the microphone is in use; for the
+  third of a second they take to load, the voice goes through as it is.
 - **Level**: WebRTC's AGC2, after noise suppression, so that it never amplifies
   noise.
 

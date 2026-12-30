@@ -73,7 +73,11 @@ Pictures of more than 4096 × 2304 pixels are refused.
 |---|---|---|
 | Windows | AV1, HEVC, H.264: Media Foundation, with the driver of the card | AV1, HEVC, H.264: Media Foundation and Direct3D 11. AV1 and HEVC take the *Video Extension* of Windows for them |
 | macOS | HEVC, H.264: VideoToolbox | HEVC, H.264, and AV1 on an M3 and later: VideoToolbox |
-| Linux | AV1, HEVC, H.264: NVENC, or VA-API | AV1, HEVC, H.264: NVDEC. HEVC, H.264: VA-API |
+| Linux | nothing | nothing |
+
+On Linux, the processor does it all, in AV1: the Rust crates that drive the
+cards there are too young and too little used to be given what others send. A
+Linux desktop therefore cannot send video to a member who does not decode AV1.
 
 AV1 is decoded by the card from 960 × 540, by the processor below.
 
@@ -216,7 +220,8 @@ cargo test --release -p hearth-client --test weak_network beside_a_camera -- --n
 ## Known limits
 
 - Capture on macOS compiles, and was never run on a real machine. On Windows,
-  cameras, screens and their sound were tried on one.
+  screens and their sound were tried on one; cameras too, but before Hearth
+  read them itself.
 - With speakers, the microphone of who shares a screen also picks up the sound
   shared, and the echo canceller, which only knows the voices of the call,
   leaves it in. A headset avoids it.

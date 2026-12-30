@@ -19,6 +19,8 @@ const UPDATES: bool = false;
 /// The browser decides for itself what the graphics card does, and does not
 /// share the sound of a screen.
 const DESKTOP: bool = cfg!(not(target_arch = "wasm32"));
+/// Where Hearth uses the graphics card for video.
+const VIDEO_CARD: bool = cfg!(any(windows, target_os = "macos"));
 
 /// Lines longer than that are hard to read.
 const PART_W: f32 = 640.;
@@ -29,6 +31,7 @@ pub(super) enum Part {
     Devices,
     Privacy,
     Appearance,
+    Messages,
     Calls,
     Notifications,
     Connection,
@@ -36,11 +39,12 @@ pub(super) enum Part {
 }
 
 impl Part {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Profile,
         Self::Devices,
         Self::Privacy,
         Self::Appearance,
+        Self::Messages,
         Self::Calls,
         Self::Notifications,
         Self::Connection,
@@ -53,6 +57,7 @@ impl Part {
             Self::Devices => t!("Devices"),
             Self::Privacy => t!("Privacy and security"),
             Self::Appearance => t!("Appearance"),
+            Self::Messages => t!("Messages"),
             Self::Calls => t!("Voice and video"),
             Self::Notifications => t!("Notifications"),
             Self::Connection => t!("Connection"),
@@ -66,6 +71,7 @@ impl Part {
             Self::Devices => I::MonitorSmartphone,
             Self::Privacy => I::ShieldCheck,
             Self::Appearance => I::SunMoon,
+            Self::Messages => I::MessageSquare,
             Self::Calls => I::Mic,
             Self::Notifications => I::Bell,
             Self::Connection => I::Globe,
@@ -161,7 +167,7 @@ fn fill(select: &Entity<DeviceSelect>, list: &[AudioDevice], window: &mut Window
 }
 
 /// Settings that go together, one under the other.
-fn card(rows: impl IntoIterator<Item = AnyElement>, p: Pal) -> Div {
+pub(super) fn card(rows: impl IntoIterator<Item = AnyElement>, p: Pal) -> Div {
     v_flex()
         .rounded(px(12.))
         .border_1()
@@ -178,7 +184,7 @@ fn card(rows: impl IntoIterator<Item = AnyElement>, p: Pal) -> Div {
 
 /// A setting: what it is, and beside it, or below where there is no room,
 /// what changes it.
-fn row(
+pub(super) fn row(
     title: impl Into<SharedString>,
     help: impl Into<SharedString>,
     control: impl IntoElement,
@@ -207,7 +213,7 @@ fn row(
 }
 
 /// A field across the whole card.
-fn wide(
+pub(super) fn wide(
     title: impl Into<SharedString>,
     help: impl Into<SharedString>,
     control: impl IntoElement,
@@ -249,7 +255,7 @@ impl HearthApp {
         self.open_settings_at(Some(Part::Privacy), window, cx);
     }
 
-    fn open_settings_at(
+    pub(super) fn open_settings_at(
         &mut self,
         part: Option<Part>,
         window: &mut Window,
@@ -530,9 +536,22 @@ impl HearthApp {
     pub(super) fn option(
         &self,
         id: &'static str,
-        (title, help): (Cow<'static, str>, Cow<'static, str>),
+        text: (Cow<'static, str>, Cow<'static, str>),
         on: bool,
         set: impl Fn(&mut Self, bool) + 'static,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.option_in(id, text, on, move |this, on, _, _| set(this, on), p, cx)
+    }
+
+    /// [`Self::option`], when it changes the window itself.
+    pub(super) fn option_in(
+        &self,
+        id: &'static str,
+        (title, help): (Cow<'static, str>, Cow<'static, str>),
+        on: bool,
+        set: impl Fn(&mut Self, bool, &mut Window, &mut Context<Self>) + 'static,
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -544,8 +563,8 @@ impl HearthApp {
                 Switch::new(id)
                     .checked(on)
                     .accessibility_label(title)
-                    .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                        set(this, *on);
+                    .on_click(cx.listener(move |this, on: &bool, window, cx| {
+                        set(this, *on, window, cx);
                         cx.notify();
                     })),
             )
@@ -575,7 +594,7 @@ impl HearthApp {
     fn settings_bar(&self, title: Cow<'static, str>, p: Pal, cx: &mut Context<Self>) -> Div {
         h_flex()
             .flex_none()
-            .h(px(56.))
+            .h(scaled(56.))
             .px_3()
             .gap_2()
             .child(
@@ -599,12 +618,13 @@ impl HearthApp {
     fn render_parts(&self, shown: Option<Part>, p: Pal, cx: &mut Context<Self>) -> Div {
         let rows = Part::ALL.map(|part| {
             nav_row(("part", part as usize), shown == Some(part), p)
-                .h(px(36.))
+                .h(scaled(36.))
                 .gap_3()
                 .child(icon(part.icon(), 16., p.muted_fg))
                 .child(div().flex_1().min_w_0().truncate().child(part.title()))
                 .when(self.narrow, |d| {
-                    d.h(px(44.)).child(icon(I::ChevronRight, 14., p.muted_fg))
+                    d.h(scaled(44.))
+                        .child(icon(I::ChevronRight, 14., p.muted_fg))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.show_part(Some(part), window, cx)
@@ -641,6 +661,7 @@ impl HearthApp {
             Part::Devices => card([self.devices_part(p, cx).into_any_element()], p),
             Part::Privacy => self.privacy_part(p, cx),
             Part::Appearance => self.appearance_part(s, p, cx),
+            Part::Messages => self.messages_part(p, cx),
             Part::Calls => self.calls_part(s, p, cx),
             Part::Notifications => self.notifications_part(p, cx),
             Part::Connection => self.connection_part(s, p, cx),
@@ -931,13 +952,14 @@ impl HearthApp {
             .w(px(260.))
             .max_w_full()
             .child(Select::new(&s.language).menu_max_h(px(360.)));
-        card(
+        let look = card(
             [
                 wide(t!("Theme"), "", theme, p).into_any_element(),
                 row(t!("Language"), "", language, p).into_any_element(),
             ],
             p,
-        )
+        );
+        v_flex().gap_4().child(look).child(self.reading_card(p, cx))
     }
 
     fn calls_part(&self, s: &Settings, p: Pal, cx: &mut Context<Self>) -> Div {
@@ -1003,6 +1025,7 @@ impl HearthApp {
             ))
             .child(card(sound, p))
             .child(card([self.talk_setting(p, cx).into_any_element()], p))
+            .child(card([self.video_quality(p, cx).into_any_element()], p))
             .when(DESKTOP, |d| d.child(self.video_card(p, cx)))
             .child(small(t!("Also applies to the current call."), p))
     }
@@ -1024,25 +1047,20 @@ impl HearthApp {
             t!("Share the sound of your screen"),
             t!("With a screen you share, the others also hear what your other programs play."),
         );
-        let rows = [
-            self.option(
-                "graphics-card",
-                card_text,
-                self.graphics_card,
-                use_card,
-                p,
-                cx,
-            ),
-            self.option(
-                "screen-sound",
-                sound_text,
-                self.screen_sound,
-                Self::share_sound,
-                p,
-                cx,
-            ),
-        ];
-        card(rows.map(|r| r.into_any_element()), p)
+        let on = self.graphics_card;
+        let mut rows = Vec::new();
+        if VIDEO_CARD {
+            rows.push(self.option("graphics-card", card_text, on, use_card, p, cx));
+        }
+        rows.push(self.option(
+            "screen-sound",
+            sound_text,
+            self.screen_sound,
+            Self::share_sound,
+            p,
+            cx,
+        ));
+        card(rows.into_iter().map(|r| r.into_any_element()), p)
     }
 
     fn notifications_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
@@ -1074,6 +1092,24 @@ impl HearthApp {
                 |a, on| a.preview = on,
             ),
             alerts(
+                "alert-mentions",
+                (
+                    t!("In groups, only when I am mentioned"),
+                    t!("The other messages still count as unread."),
+                ),
+                self.alerts.only_mentions,
+                |a, on| a.only_mentions = on,
+            ),
+            alerts(
+                "alert-ring",
+                (
+                    t!("Ring when someone calls"),
+                    t!("Off, a call shows without a sound."),
+                ),
+                self.alerts.ring,
+                |a, on| a.ring = on,
+            ),
+            alerts(
                 "alert-sound",
                 (
                     t!("Sound of messages"),
@@ -1092,7 +1128,8 @@ impl HearthApp {
                 |a, on| a.call_sounds = on,
             ),
         ];
-        card(rows, p)
+        let volume = self.sound_volume(p, cx).into_any_element();
+        card(rows.into_iter().chain([volume]), p)
     }
 
     fn connection_part(&self, s: &Settings, p: Pal, cx: &mut Context<Self>) -> Div {
@@ -1122,6 +1159,7 @@ impl HearthApp {
                 );
             rows.push(wide(t!("Relay"), relay_help(), relay, p).into_any_element());
         }
+        rows.extend(self.mailbox_row(p));
         let connection = v_flex().gap_4().child(card(rows, p));
         // the browser has its own proxy
         if cfg!(target_arch = "wasm32") {

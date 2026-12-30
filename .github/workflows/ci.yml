@@ -94,16 +94,24 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-key: test
-      # optimized like release, minus LTO (profile.ci in Cargo.toml)
+      # Every cargo command below takes the whole workspace and the same
+      # features: with `-p`, cargo picks other features for the dependencies
+      # and compiles them again.
+      #
+      # optimized like release, minus LTO (profile.ci in Cargo.toml). The
+      # examples are those with code of each system
       - name: Build (every binary)
         run: >-
           scripts/ci-run.sh cargo build --workspace --profile ci --locked --bins
+          --example card --example scene --example sound
           --features hearth-server/otel
       # unit, integration, regression (wire format, known answers), end to end
-      # (relay + clients over QUIC and over TLS/TCP)
+      # (relay + clients over QUIC and over TLS/TCP). `--tests`: without it,
+      # cargo also links every example, which Clippy checks. It leaves out
+      # tests in the documentation: there are none
       - name: Tests
         run: >-
-          scripts/ci-run.sh cargo test --workspace --profile ci --locked
+          scripts/ci-run.sh cargo test --workspace --tests --profile ci --locked
           --features hearth-server/otel -- --skip voice_over_weak_networks
       # the release's packages, installed then removed as a user would
       - name: Packages
@@ -117,15 +125,15 @@ jobs:
         env:
           HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: >-
-          scripts/ci-run.sh cargo test --profile ci --locked -p hearth-client
-          --test weak_network -- --nocapture --test-threads 1
+          scripts/ci-run.sh cargo test --workspace --profile ci --locked
+          --features hearth-server/otel --test weak_network -- --nocapture --test-threads 1
       - name: CPU benchmarks (voice pipeline, capture chain)
         if: runner.os == 'Linux'
         env:
           HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: >-
-          scripts/ci-run.sh cargo test --profile ci --locked -p hearth-voice -p hearth-dsp
-          --test realtime -- --ignored --nocapture
+          scripts/ci-run.sh cargo test --workspace --profile ci --locked
+          --features hearth-server/otel --test realtime -- --ignored --nocapture
       # instruction counts, which do not depend on the runner's speed
       - name: Micro-benchmarks (encryption, framing, jitter buffer)
         if: runner.os == 'Linux'
@@ -133,7 +141,7 @@ jobs:
           HEARTH_BENCH_DIR: ${{ github.workspace }}/target/perf
         run: |
           sudo apt-get install -y -qq --no-install-recommends valgrind
-          scripts/ci-run.sh cargo bench --profile ci --locked -p hearth-client --bench micro
+          scripts/ci-run.sh cargo bench --workspace --profile ci --locked --features hearth-server/otel --bench micro
       - name: Stress tests of the relay
         if: runner.os == 'Linux'
         env:
@@ -142,7 +150,7 @@ jobs:
           # as the guide asks of a relay's host: without it, packets are lost
           # when clients arrive together, and some wait for seconds
           sudo sysctl -w net.core.rmem_max=8388608 net.core.wmem_max=8388608
-          scripts/ci-run.sh cargo build --profile ci --locked --features hearth-server/otel -p hearth-server --bins --example stress
+          scripts/ci-run.sh cargo build --workspace --profile ci --locked --features hearth-server/otel --example stress
           scripts/ci-run.sh scripts/relay-stress.sh target/ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && runner.os == 'Linux'
@@ -192,7 +200,7 @@ jobs:
       # optimized, the workspace's code as written)
       - name: Tests with coverage
         run: >-
-          scripts/ci-run.sh cargo llvm-cov --no-report --workspace --locked
+          scripts/ci-run.sh cargo llvm-cov --no-report --workspace --tests --locked
           --features hearth-server/otel -- --skip voice_over_weak_networks
       - name: Report, checked against perf/coverage.json
         run: |

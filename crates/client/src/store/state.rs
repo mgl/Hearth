@@ -3,9 +3,9 @@
 use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
-    AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, HISTORY_PER_CONV,
-    MessageStatus, MessageView, MsgId, PickerSettings, ProxySettings, PushToTalk, REQUESTS_MAX,
-    Relay, Sharing, Status, VoiceSettings,
+    AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, HISTORY_OF_REQUEST,
+    MessageStatus, MessageView, MsgId, PickerSettings, Preferences, ProxySettings, PushToTalk,
+    REQUESTS_MAX, Relay, Sharing, Status, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -15,11 +15,12 @@ use crate::wallet::Stock;
 use anyhow::Result;
 use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
 use hearth_crypto::identity::{Identity, IdentitySecret};
+use hearth_crypto::prims::random;
 use hearth_crypto::seal::SharedSeal;
 use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey};
 use hearth_crypto::session::SessionStore;
 use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::IdentityKey;
+use hearth_proto::{IdentityKey, Pass};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -29,6 +30,15 @@ use std::sync::Arc;
 /// this many, and this many bytes.
 pub const PENDING_SEALED_MAX: usize = 256;
 pub const PENDING_SEALED_BYTES: usize = 4 << 20;
+/// Messages of our groups whose sender's key has not arrived: at most this
+/// many, and this many bytes.
+pub const PENDING_GROUP_MAX: usize = 1000;
+pub const PENDING_GROUP_BYTES: usize = 8 << 20;
+/// The share of a group's messages that one member may have, in percent: past
+/// it, their own make place for the others'.
+pub(super) const SHARE_OF_MEMBER: usize = 90;
+/// Groups that a contact may add us to without asking.
+pub const GROUPS_OF_CONTACT: usize = 50;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Contact {
@@ -114,6 +124,17 @@ pub struct State {
     pub root: Option<Root>,
     pub own_devices: SignedDevices,
     pub people: HashMap<IdentityKey, Person>,
+    /// Those of `people` who wrote and are nothing more to us, the first ones
+    /// first; some may have become contacts since.
+    pub strangers: VecDeque<IdentityKey>,
+    /// What tells the relay that those who write to this device are no
+    /// strangers, and the devices that have it.
+    pub pass: Pass,
+    pub pass_told: HashSet<IdentityKey>,
+    /// Those of other devices.
+    pub passes: HashMap<IdentityKey, Pass>,
+    /// What was dropped of each conversation, until the user saw it.
+    pub left_out: HashMap<ConvId, u32>,
     /// The version of our list that each device was told.
     pub list_sent: HashMap<IdentityKey, u64>,
     /// The version that each device of others writes to.
@@ -159,6 +180,10 @@ pub struct State {
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
+    pub preferences: Preferences,
+    /// When this device was last connected to the relay, which keeps messages
+    /// for so long only; 0 before the first time.
+    pub last_there: u64,
     pub language: Option<String>,
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
@@ -209,6 +234,7 @@ pub struct ProfileCopy {
     pub own_devices: SignedDevices,
     device_names: HashMap<IdentityKey, String>,
     people: HashMap<IdentityKey, Person>,
+    passes: HashMap<IdentityKey, Pass>,
     display_name: String,
     picture: Option<Arc<Vec<u8>>>,
     status: Option<Status>,
@@ -238,6 +264,11 @@ impl State {
             root: Some(root),
             own_devices,
             people: HashMap::new(),
+            strangers: VecDeque::new(),
+            pass: random(),
+            pass_told: HashSet::new(),
+            passes: HashMap::new(),
+            left_out: HashMap::new(),
             list_sent: HashMap::new(),
             heard: HashMap::new(),
             did: HashMap::new(),
@@ -272,6 +303,8 @@ impl State {
             appearance: Appearance::default(),
             proxy: ProxySettings::default(),
             picker: PickerSettings::default(),
+            preferences: Preferences::default(),
+            last_there: 0,
             language: None,
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
@@ -300,7 +333,7 @@ impl State {
     }
 
     pub(super) fn copy_within(&self, max: usize) -> Vec<u8> {
-        let mut last = HISTORY_PER_CONV;
+        let mut last = self.history_max();
         loop {
             let copy = postcard::to_allocvec(&self.copy_of(last)).expect("our own profile");
             if copy.len() <= max || last == 0 {
@@ -328,6 +361,7 @@ impl State {
             own_devices: self.own_devices.clone(),
             device_names: self.device_names.clone(),
             people: self.people.clone(),
+            passes: self.passes.clone(),
             display_name: self.display_name.clone(),
             picture: self.picture.clone(),
             status: self.status.clone(),
@@ -356,6 +390,11 @@ impl State {
             own_devices: c.own_devices,
             device_names: c.device_names,
             people: c.people,
+            passes: c.passes,
+            left_out: HashMap::new(),
+            strangers: VecDeque::new(),
+            pass: random(),
+            pass_told: HashSet::new(),
             display_name: c.display_name,
             picture: c.picture,
             status: c.status,
@@ -387,7 +426,16 @@ impl State {
         let mut copy = Self {
             tokens: Arc::default(),
             proxy: ProxySettings::default(),
+            // a folder of this machine
+            preferences: Preferences {
+                downloads: None,
+                ..self.preferences.clone()
+            },
+            last_there: 0,
             restored: true,
+            // they may have had another since
+            pass: random(),
+            pass_told: HashSet::new(),
             status_given: HashMap::new(),
             // those who are there by then say so
             in_voice: HashMap::new(),
@@ -399,13 +447,19 @@ impl State {
         copy.sessions.stop_sending();
         copy.own_keys.clear();
         // a single file, with the messages and no pages
-        let copy = postcard::to_allocvec(&(Pages::new(), &copy))?;
+        let copy = postcard::to_allocvec(&(Pages::default(), &copy))?;
         Ok(Sealer::create(Some(passphrase))?.seal(copy))
     }
 
     /// Whether the user took `id` as a contact.
     pub fn trusts(&self, id: &IdentityKey) -> bool {
         self.contacts.get(id).is_some_and(|c| c.accepted)
+    }
+
+    /// Whether a group that `id` adds us to is accepted at once.
+    pub fn takes_groups_of(&self, id: &IdentityKey) -> bool {
+        let theirs = |g: &&Group| g.accepted && g.by == *id;
+        self.trusts(id) && self.groups.values().filter(theirs).count() < GROUPS_OF_CONTACT
     }
 
     /// Strangers who wrote and groups they invited us to, unanswered.
@@ -424,7 +478,9 @@ impl State {
             GroupLeave { .. } | SenderKey(_) | VoicePresence { .. } => false,
             GroupState(s) if self.groups.contains_key(&s.id) => false,
             GroupState(s) if self.joining.contains_key(&s.id) => false,
-            GroupState(_) => blocked || !self.trusts(from) && self.requests() >= REQUESTS_MAX,
+            GroupState(_) => {
+                blocked || !self.takes_groups_of(from) && self.requests() >= REQUESTS_MAX
+            }
             Message(_) | Profile { .. } => {
                 blocked || !self.contacts.contains_key(from) && self.requests() >= REQUESTS_MAX
             }
@@ -444,6 +500,32 @@ impl State {
             bytes -= old.payload.len();
         }
         q.len() == before
+    }
+
+    /// Keep a message of a group until the key of its sender arrives. Past
+    /// the limits, the oldest of who has the most bytes there goes: the groups
+    /// of those that did.
+    pub fn keep_for_later(&mut self, p: PendingGroup) -> Vec<GroupId> {
+        let mut gone = Vec::new();
+        let q = &mut self.pending_group;
+        q.push_back(p);
+        let size = |p: &PendingGroup| p.msg.ciphertext.len();
+        while q.len() > PENDING_GROUP_MAX || q.iter().map(size).sum::<usize>() > PENDING_GROUP_BYTES
+        {
+            let mut by_sender: BTreeMap<_, usize> = BTreeMap::new();
+            for p in &*q {
+                *by_sender.entry(p.msg.sender).or_default() += size(p) + 1;
+            }
+            let most = by_sender.into_iter().max_by_key(|(_, bytes)| *bytes);
+            let first = q
+                .iter()
+                .position(|p| Some(p.msg.sender) == most.map(|m| m.0));
+            let Some(old) = q.remove(first.unwrap_or(0)) else {
+                break;
+            };
+            gone.push(old.msg.group);
+        }
+        gone
     }
 
     /// The message inside a group envelope, if one of our groups sealed it
@@ -479,21 +561,62 @@ impl State {
         seen::mark(&mut self.seen, id)
     }
 
-    /// Keeps the last [`HISTORY_PER_CONV`] messages; older ones take their
-    /// file with them.
+    /// Whether the user has yet to accept `conv`.
+    fn is_request(&self, conv: &ConvId) -> bool {
+        match conv {
+            ConvId::Direct(p) => self.contacts.get(p).is_some_and(|c| !c.accepted),
+            ConvId::Group(g) => self.groups.get(g).is_some_and(|g| !g.accepted),
+        }
+    }
+
+    /// The messages that a conversation keeps.
+    pub fn history_max(&self) -> usize {
+        self.preferences.history as usize
+    }
+
+    /// Forget what goes beyond [`Self::history_max`]: the conversations that
+    /// lost something.
+    pub fn trim_history(&mut self) -> Vec<ConvId> {
+        let max = self.history_max();
+        let mut trimmed = Vec::new();
+        for (conv, h) in self.history.iter_mut().filter(|(_, h)| h.len() > max) {
+            while h.len() > max
+                && let Some(old) = h.pop_front()
+            {
+                self.files.remove(&old.id);
+            }
+            trimmed.push(*conv);
+        }
+        trimmed
+    }
+
+    /// Keeps the last [`Self::history_max`] messages, fewer of a request; older
+    /// ones take their file with them.
     pub fn push_history(&mut self, m: MessageView) {
+        let max = match self.is_request(&m.conv) {
+            true => HISTORY_OF_REQUEST,
+            false => self.history_max(),
+        };
+        let (from, group) = (m.from, matches!(m.conv, ConvId::Group(_)));
         let h = self.history.entry(m.conv).or_default();
         h.push_back(m);
         // one in, at most one out
-        if h.len() > HISTORY_PER_CONV
-            && let Some(old) = h.pop_front()
-        {
+        if h.len() <= max {
+            return;
+        }
+        let theirs = h.iter().filter(|m| m.from == from).count();
+        let out = match group && theirs * 100 > max * SHARE_OF_MEMBER {
+            true => h.iter().position(|m| m.from == from),
+            false => Some(0),
+        };
+        if let Some(old) = out.and_then(|i| h.remove(i)) {
             self.files.remove(&old.id);
         }
     }
 
     /// Forgets a conversation, and the files of its messages.
     pub fn forget(&mut self, conv: &ConvId) {
+        self.left_out.remove(conv);
         for m in self.history.remove(conv).into_iter().flatten() {
             self.files.remove(&m.id);
         }

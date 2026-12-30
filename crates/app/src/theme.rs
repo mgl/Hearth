@@ -20,18 +20,31 @@ pub const MONO: &str = if cfg!(target_os = "windows") {
 };
 
 /// What the window shows.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Chosen {
     appearance: Appearance,
+    /// The size of the texts, in percent.
+    text_size: u8,
     /// Asked for at launch: what the profile says does not change it.
     forced: bool,
+}
+
+impl Default for Chosen {
+    fn default() -> Self {
+        Self {
+            appearance: Appearance::default(),
+            text_size: 100,
+            forced: false,
+        }
+    }
 }
 
 impl Global for Chosen {}
 
 fn apply_tweaks(cx: &mut App) {
+    let size = cx.default_global::<Chosen>().text_size;
     let t = Theme::global_mut(cx);
-    t.font_size = px(16.);
+    t.font_size = px(16. * f32::from(size) / 100.);
     t.radius = px(8.);
     t.radius_lg = px(12.);
     t.shadow = true;
@@ -75,6 +88,7 @@ pub fn start(forced: Option<Appearance>, window: &mut Window, cx: &mut App) {
     cx.set_global(Chosen {
         appearance: forced.unwrap_or_default(),
         forced: forced.is_some(),
+        ..Chosen::default()
     });
     load(cx);
     apply(window, cx);
@@ -91,6 +105,12 @@ pub fn saved(appearance: Appearance, window: &mut Window, cx: &mut App) {
 /// What the user picks.
 pub fn choose(appearance: Appearance, window: &mut Window, cx: &mut App) {
     cx.default_global::<Chosen>().appearance = appearance;
+    apply(window, cx);
+}
+
+/// Texts of this size, in percent.
+pub fn size_texts(percent: u8, window: &mut Window, cx: &mut App) {
+    cx.default_global::<Chosen>().text_size = percent;
     apply(window, cx);
 }
 

@@ -410,6 +410,12 @@ fn event(shared: &Arc<Shared>, link: &Arc<Link>, event: Event) {
             conn,
             remaining,
         } => shared.sessions.one_time_low(&identity, conn, remaining),
+        Event::Full(who) => owner::full(shared, &who),
+        Event::Refused {
+            identity,
+            conn,
+            count,
+        } => shared.sessions.refused(&identity, conn, count),
         Event::Signal { to, payload } => owner::signal(shared, &to, &payload),
         Event::Signaled {
             identity,

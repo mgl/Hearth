@@ -17,6 +17,7 @@
 use crate::cluster::Secret;
 use crate::config::Browsers;
 use crate::cut;
+use crate::ids::Ids;
 use crate::store::replace;
 use anyhow::{Context, Result, ensure};
 use hearth_crypto::prims::hkdf;
@@ -252,16 +253,13 @@ impl Certs {
         // all the clients come at once after a crash; what ends a connection
         // is smaller than the packet it answers
         config.min_reset_interval(Duration::from_millis(1));
-        config.cid_generator(move || {
-            let ids = u64::from_le_bytes(ids);
-            Box::new(quinn_proto::HashedConnectionIdGenerator::from_key(ids))
-        });
+        config.cid_generator(move || Box::new(Ids::new(&ids)));
         config
     }
 
     /// For the stateless resets, and for the connection ids.
-    fn endpoint_keys(&self, node: &str) -> ([u8; 32], [u8; 8]) {
-        let mut keys = ([0; 32], [0; 8]);
+    fn endpoint_keys(&self, node: &str) -> ([u8; 32], [u8; 32]) {
+        let mut keys = ([0; 32], [0; 32]);
         let salt = node.as_bytes();
         hkdf(salt, &self.seed, b"stateless reset", &mut keys.0);
         hkdf(salt, &self.seed, b"connection ids", &mut keys.1);
@@ -728,7 +726,7 @@ mod tests {
         for other in [other_node, new(None).endpoint_keys(&a)] {
             assert!(other.0 != first.0 && other.1 != first.1);
         }
-        assert_ne!(first.0[..8], first.1);
+        assert_ne!(first.0, first.1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

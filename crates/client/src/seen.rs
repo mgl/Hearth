@@ -31,6 +31,13 @@ impl Serialize for Seen {
     }
 }
 
+impl Seen {
+    /// The oldest first.
+    pub fn ids(&self) -> &VecDeque<MsgId> {
+        &self.ids
+    }
+}
+
 #[cfg(any(test, fuzzing))]
 impl Seen {
     /// Whether the two hold the same.

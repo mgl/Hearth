@@ -4,6 +4,7 @@ use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 /// A server with one bucket, `files`, that answers what is asked here as
@@ -13,6 +14,8 @@ pub struct Fake {
     port: u16,
     pub objects: Mutex<BTreeMap<String, Vec<u8>>>,
     fails: AtomicBool,
+    /// How long it takes to answer.
+    pub delay: Mutex<Duration>,
     pub reads: AtomicUsize,
     /// Objects in one answer.
     page: usize,
@@ -71,6 +74,8 @@ impl Fake {
         let len = of("content-length").map_or(0, |n| n.parse().unwrap());
         let mut body = vec![0; len];
         c.read_exact(&mut body).await.unwrap();
+        let delay = *self.delay.lock();
+        tokio::time::sleep(delay).await;
         let mut first = head.first().unwrap().split(' ');
         let (method, target) = (first.next().unwrap(), first.next().unwrap());
         let url = url::Url::parse(&format!("http://host{target}")).unwrap();

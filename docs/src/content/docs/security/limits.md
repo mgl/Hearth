@@ -52,10 +52,15 @@ known; to report anything else, see
   that run Hearth unmodified: someone who wants to keep it can.
 - A session proves who started it, to anyone the other side shows it to (see
   [what differs from Signal](../post-quantum/#what-differs-from-signal)).
-- The desktop app has the graphics card decode the large videos of a call when
-  it can: a member of the call then reaches the driver, which is not written in
-  Rust and runs in the app. **Hardware acceleration for video**, in the settings,
-  turns that off.
+- On Windows and macOS, the desktop app has the graphics card decode the large
+  videos of a call when it can: a member of the call then reaches the driver,
+  which is not written in Rust and runs in the app. **Hardware acceleration for
+  video**, in the settings, turns that off.
+
+## Floods
+
+- An attack from many networks at once can delay the requests of strangers
+  ([what stays possible](../abuse/#what-stays-possible)).
 
 ## A quantum computer
 

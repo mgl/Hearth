@@ -213,18 +213,35 @@ impl HearthApp {
             ),
             ConvId::Group(g) => {
                 let by = self.groups.get(&g).map_or([0; 32], |g| g.by);
+                let name = self.name_of(&by);
+                let known = self.contacts.get(&by).is_some_and(|c| c.accepted);
                 (
                     by,
-                    t!(
-                        "%{name}, who is not one of your contacts, invites you to this group.",
-                        name = self.name_of(&by)
-                    ),
+                    match known {
+                        true => t!(
+                            "%{name} added you to many groups: accept this one to enter it.",
+                            name = name
+                        ),
+                        false => t!(
+                            "%{name}, who is not one of your contacts, invites you to this group.",
+                            name = name
+                        ),
+                    },
                     Command::LeaveGroup(g),
                 )
             }
         };
+        let kept = self.history.get(&conv).map_or(0, Vec::len);
+        let full = (kept >= HISTORY_OF_REQUEST).then(|| {
+            let text = t!(
+                "Only the last %{max} messages are kept until you accept.",
+                max = HISTORY_OF_REQUEST
+            );
+            div().text_xs().text_color(p.muted_fg).child(text)
+        });
         let answer = |b: Button, c: Command| b.on_click(self.sends(c));
-        let text = div().min_w_0().text_sm().text_color(p.fg).child(text);
+        let text = v_flex().min_w_0().text_sm().text_color(p.fg).child(text);
+        let text = text.children(full);
         let answers = h_flex()
             .justify_end()
             .gap_2()
@@ -282,7 +299,7 @@ impl HearthApp {
             )
             .child(
                 h_flex()
-                    .h(px(56.))
+                    .h(scaled(56.))
                     .flex_none()
                     .px(px(if self.narrow { 12. } else { 20. }))
                     .border_b_1()
@@ -332,10 +349,44 @@ impl HearthApp {
                     cx.stop_propagation();
                 }
             }))
+            .children(self.render_left_out(conv, p))
             .children(self.render_composing(p, cx))
             .children(self.render_mentions(p, cx))
             .child(self.render_composer(conv, p, cx))
             .into_any_element()
+    }
+
+    /// How much of a conversation was dropped, until the user has seen it.
+    fn render_left_out(&self, conv: ConvId, p: Pal) -> Option<Div> {
+        let count = match &conv {
+            ConvId::Direct(id) => self.contacts.get(id)?.left_out,
+            ConvId::Group(g) => self.groups.get(g)?.left_out,
+        };
+        let text = counted(
+            "1 message or change was left out: too many came at once.",
+            "%{count} messages or changes were left out: too many came at once.",
+            count.into(),
+        );
+        (count > 0).then(|| {
+            h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py_1()
+                .text_xs()
+                .text_color(p.muted_fg)
+                .child(icon(I::Info, 13., p.muted_fg))
+                .child(div().flex_1().min_w_0().child(text))
+                .child(
+                    Button::new("left-out")
+                        .icon(I::X)
+                        .ghost()
+                        .xsmall()
+                        .tooltip(t!("Close"))
+                        .on_click(self.sends(Command::LeftOutSeen(conv))),
+                )
+        })
     }
 
     /// In place of the messages, until there is one.
@@ -429,7 +480,7 @@ impl HearthApp {
                     .child(
                         h_flex()
                             .gap_1p5()
-                            .line_height(px(20.))
+                            .line_height(scaled(20.))
                             .child(
                                 div()
                                     .id("title")
@@ -456,7 +507,7 @@ impl HearthApp {
                                     }),
                             ),
                     )
-                    .child(small(about, p).truncate().line_height(px(16.))),
+                    .child(small(about, p).truncate().line_height(scaled(16.))),
             )
             .children(faces)
             .child(

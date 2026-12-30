@@ -176,8 +176,24 @@ impl Blobs {
         self.dir.as_ref().map(|d| d.join(name))
     }
 
+    /// The files that must go for what is stored and reserved to fit, all
+    /// older than what was created at `created`; `None` if they are too young.
+    fn too_many(&self, st: &State, limits: &Files, created: u64, now: u64) -> Option<Vec<BlobId>> {
+        let short = st.used.saturating_sub(limits.storage);
+        if short == 0 {
+            return Some(Vec::new());
+        }
+        let young = now.saturating_sub(limits.keep_at_least.as_millis() as u64);
+        // a copy of an old file does not push out a later one
+        let before = young.min(created);
+        // some more at once: finding them takes a while
+        let old = st.oldest(before, short + limits.storage / 100);
+        old.or_else(|| st.oldest(before, short))
+    }
+
     /// Reserve `size` bytes for the blob `id`, or free them with
-    /// [`Self::cancel`].
+    /// [`Self::cancel`]. Older files only make room for it with its first
+    /// chunk: it is paid then.
     pub fn create(&self, id: BlobId, size: u64, created: u64, now: u64) -> Result<(), ErrorCode> {
         let limits = self.limits.read().clone();
         if size == 0 || size > limits.max_blob() {
@@ -187,22 +203,11 @@ impl Blobs {
         if st.stored.contains_key(&id) || st.uploads.contains_key(&id) {
             return Err(ErrorCode::BadRequest);
         }
-        let short = (st.used + size).saturating_sub(limits.storage);
-        if short > 0 {
-            let young = now.saturating_sub(limits.keep_at_least.as_millis() as u64);
-            // a copy of an old file does not push out a later one
-            let before = young.min(created);
-            // some more at once: finding them takes a while
-            let old = st.oldest(before, short + limits.storage / 100);
-            let old = old.or_else(|| st.oldest(before, short));
-            let old = old.ok_or(ErrorCode::QuotaExceeded)?;
-            let files: Vec<_> = old
-                .iter()
-                .filter_map(|id| self.forget(&mut st, id))
-                .collect();
-            delete(files);
-        }
         st.used += size;
+        if self.too_many(&st, &limits, created, now).is_none() {
+            st.used -= size;
+            return Err(ErrorCode::QuotaExceeded);
+        }
         st.uploads.insert(
             id,
             Upload {
@@ -252,6 +257,15 @@ impl Blobs {
             if u.writing {
                 return Err(ErrorCode::RateLimited);
             }
+            if index == 0 {
+                let created = u.created;
+                let limits = self.limits.read().clone();
+                let old = self.too_many(&st, &limits, created, now);
+                let old = old.ok_or(ErrorCode::QuotaExceeded)?;
+                let gone = old.iter().filter_map(|id| self.forget(&mut st, id));
+                delete(gone.collect());
+            }
+            let u = st.uploads.get_mut(&id).ok_or(ErrorCode::NotFound)?;
             match self.path(&id, true) {
                 Some(p) => {
                     u.writing = true;
@@ -495,6 +509,13 @@ mod tests {
         b.create(id, size, now, now).map(|()| id)
     }
 
+    /// The same, with its first chunk.
+    async fn begin(b: &Blobs, size: u64, now: u64) -> Result<BlobId, ErrorCode> {
+        let id = create(b, size, now)?;
+        let first = vec![0; blob_chunk_len(size, 0)];
+        b.put(id, 0, first, now).await.map(|()| id)
+    }
+
     async fn upload(b: &Blobs, data: &[u8], now: u64) -> BlobId {
         let id = create(b, data.len() as u64, now).unwrap();
         for (i, c) in data.chunks(BLOB_CHUNK).enumerate() {
@@ -646,12 +667,17 @@ mod tests {
         assert_eq!(create(&b, 1, late - 1), Err(ErrorCode::QuotaExceeded));
         assert_eq!(there(&b), [true; 4], "nothing goes for nothing");
         // the first one is old enough
-        create(&b, 25, late).unwrap();
+        let unpaid = create(&b, 25, late).unwrap();
+        assert_eq!(there(&b), [true; 4], "it is not paid yet");
+        b.cancel(unpaid);
+        begin(&b, 25, late).await.unwrap();
         assert_eq!(there(&b), [false, true, true, true]);
         // a copy from another relay is older than those here
         let copy = |created| b.create(hearth_crypto::prims::random(), 5, created, late + hour);
         assert_eq!(copy(T0), Err(ErrorCode::QuotaExceeded));
-        copy(T0 + 9).unwrap();
+        let id = hearth_crypto::prims::random();
+        b.create(id, 5, T0 + 9, late + hour).unwrap();
+        b.put(id, 0, vec![0; 5], late + hour).await.unwrap();
         assert_eq!(there(&b), [false, false, true, true]);
     }
 
@@ -668,7 +694,7 @@ mod tests {
         let id = upload(&b, &[1; 90], T0).await;
         let file = b.path(&id, false).unwrap();
         assert!(file.exists());
-        create(&b, 90, T0 + 1000).unwrap();
+        begin(&b, 90, T0 + 1000).await.unwrap();
         let gone = async {
             while file.exists() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -689,10 +715,10 @@ mod tests {
         for n in 0..100 {
             upload(&b, &[n; 10], T0 + u64::from(n)).await;
         }
-        create(&b, 10, T0 + 1000).unwrap();
-        assert_eq!(b.stored(), (98, 980));
-        create(&b, 10, T0 + 1000).unwrap();
-        assert_eq!(b.stored(), (98, 980), "there was room left");
+        begin(&b, 10, T0 + 1000).await.unwrap();
+        assert_eq!(b.stored(), (99, 990), "two gone, one more");
+        begin(&b, 10, T0 + 1000).await.unwrap();
+        assert_eq!(b.stored(), (100, 1000), "there was room left");
     }
 
     #[tokio::test]

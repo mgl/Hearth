@@ -241,6 +241,16 @@ impl GroupKeyStore {
         self.chains.remove(&(*group, *member));
     }
 
+    /// The groups we have a key of `sender` for.
+    pub fn groups_of(&self, sender: &IdentityKey) -> impl Iterator<Item = &GroupId> {
+        let all = self.chains.keys().filter(move |(_, s)| s == sender);
+        all.map(|(g, _)| g)
+    }
+
+    pub fn remove_sender(&mut self, sender: &IdentityKey) {
+        self.chains.retain(|(_, s), _| s != sender);
+    }
+
     pub fn remove_group(&mut self, group: &GroupId) {
         self.chains.retain(|(g, _), _| g != group);
     }
@@ -270,6 +280,26 @@ mod tests {
         assert!(bob.decrypt(&forged).is_err());
         let ok = own.encrypt(g, alice, &[BOB], b"ok");
         assert_eq!(bob.decrypt(&ok).unwrap(), b"ok");
+    }
+
+    #[test]
+    fn a_sender_is_forgotten_in_all_groups_and_nobody_else() {
+        let (alice, carol) = ([1u8; 32], [4u8; 32]);
+        let mut bob = GroupKeyStore::default();
+        for (who, group) in [(alice, 3), (alice, 5), (carol, 3)] {
+            let own = OwnSenderKey::generate();
+            bob.add(who, &own.distribution([group; 16], &BOB));
+        }
+        let of = |b: &GroupKeyStore, who| {
+            let mut all: Vec<_> = b.groups_of(who).map(|g| g[0]).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(of(&bob, &alice), [3, 5]);
+        assert_eq!(of(&bob, &carol), [3]);
+        bob.remove_sender(&alice);
+        assert!(of(&bob, &alice).is_empty());
+        assert_eq!(of(&bob, &carol), [3]);
     }
 
     #[test]

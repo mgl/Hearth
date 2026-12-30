@@ -1,5 +1,5 @@
-//! Video on the graphics card, to encode and to decode: NVENC, NVDEC and VA-API
-//! on Linux, Media Foundation on Windows, VideoToolbox on macOS.
+//! Video on the graphics card, to encode and to decode: Media Foundation on
+//! Windows, VideoToolbox on macOS.
 //!
 //! There are many drivers, and some make frames that nobody can read. So the
 //! first video starts on the processor while a thread of its own makes the
@@ -10,10 +10,6 @@
 //! We have a decoder of our own for AV1 only: the frames of the other codecs
 //! are looked at with the card's, itself tried on a video made elsewhere.
 
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-use linux as platform;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -22,9 +18,9 @@ use self::windows as platform;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod none;
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows)))]
 use none as platform;
 mod bits;
 mod decode;

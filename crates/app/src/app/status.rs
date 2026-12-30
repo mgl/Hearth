@@ -116,7 +116,7 @@ impl HearthApp {
         let button = Button::new("my-status")
             .ghost()
             .w_full()
-            .h(px(48.))
+            .h(scaled(48.))
             .px_1p5()
             .accessibility_label(t!("Status"))
             .child(h_flex().w_full().gap(px(10.)).child(face).child(names));
@@ -245,13 +245,13 @@ pub(super) fn two_lines(name: Div, below: Option<String>, p: Pal) -> Div {
             .font_weight(FontWeight::NORMAL)
             .w_full()
             .truncate()
-            .line_height(px(16.))
+            .line_height(scaled(16.))
     });
     v_flex()
         .flex_1()
         .min_w_0()
         .items_start()
-        .child(name.w_full().truncate().text_sm().line_height(px(20.)))
+        .child(name.w_full().truncate().text_sm().line_height(scaled(20.)))
         .children(below)
 }
 

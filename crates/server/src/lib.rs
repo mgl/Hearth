@@ -14,8 +14,10 @@ mod cluster;
 pub mod config;
 mod conn;
 mod cut;
+mod ids;
 mod kv;
 mod limits;
+mod networks;
 mod rooms;
 mod sessions;
 mod socket;
@@ -34,8 +36,9 @@ use anyhow::{Context, Result};
 use parking_lot::{Mutex, RwLock};
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Duration;
 
 pub use config::Config;
@@ -48,9 +51,13 @@ pub(crate) struct Shared {
     /// Where the identities this relay owns are signed in. Only changed for
     /// an identity by the thread of `store` that has it.
     pub attached: Mutex<HashMap<hearth_proto::IdentityKey, cluster::owner::Attached>>,
+    /// What people did not get, until they are told. In memory only.
+    pub refused: Mutex<HashMap<hearth_proto::IdentityKey, cluster::Refused>>,
     pub cluster: cluster::Cluster,
     pub rooms: rooms::Rooms,
-    pub per_ip: Mutex<HashMap<std::net::IpAddr, usize>>,
+    pub networks: networks::Networks,
+    /// Connections of clients being made.
+    pub pending: AtomicUsize,
     pub next_conn_id: AtomicU64,
     /// As last read.
     pub config: RwLock<Config>,
@@ -133,7 +140,8 @@ impl ServerHandle {
             tracing::warn!("`listen`, `data` and [cluster] only change when the relay restarts");
         }
         *self.shared.blobs.limits.write() = new.files.clone();
-        self.shared.store.set_room(new.messages.storage);
+        self.shared.store.set_limits(&new.messages);
+        *self.shared.rooms.limits.write() = new.calls.clone();
         *config = new.clone();
         Ok(true)
     }
@@ -141,7 +149,12 @@ impl ServerHandle {
     /// Graceful shutdown: close connections, persist state, and give the
     /// port back. Once this returns, the UDP and TCP sockets are closed and
     /// a relay can start again on the same port.
-    pub async fn shutdown(self) {
+    #[inline(never)]
+    pub fn shutdown(self) -> Boxed<()> {
+        Box::pin(self.close())
+    }
+
+    async fn close(self) {
         let ServerHandle {
             endpoint,
             shared,
@@ -183,7 +196,19 @@ impl ServerHandle {
     }
 }
 
-pub async fn start(config: Config) -> Result<ServerHandle> {
+/// What [`start`] and [`ServerHandle::shutdown`] return.
+///
+/// An `async fn` is compiled again in every crate that awaits it, with all it
+/// runs: the whole relay, 50 s for each test program. Boxed in a function that
+/// is not inlined, it is compiled once, here.
+pub type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+#[inline(never)]
+pub fn start(config: Config) -> Boxed<Result<ServerHandle>> {
+    Box::pin(run(config))
+}
+
+async fn run(config: Config) -> Result<ServerHandle> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let cluster = cluster::Cluster::new(&config.cluster)?;
     let secret = cluster.secret().cloned();
@@ -209,7 +234,7 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
     let addr = endpoint.local_addr()?;
 
     let store = store::Store::open(config.data.as_deref())?;
-    store.set_room(config.messages.storage);
+    store.set_limits(&config.messages);
     let bucket = bucket::Bucket::open(&config.bucket)?;
     anyhow::ensure!(
         bucket.is_none() || config.data.is_some(),
@@ -224,9 +249,11 @@ pub async fn start(config: Config) -> Result<ServerHandle> {
         store,
         sessions: Default::default(),
         attached: Default::default(),
+        refused: Default::default(),
         cluster,
-        rooms: rooms::Rooms::default(),
-        per_ip: Mutex::new(HashMap::new()),
+        rooms: rooms::Rooms::new(config.calls.clone()),
+        networks: Default::default(),
+        pending: Default::default(),
         next_conn_id: AtomicU64::new(1),
         config: RwLock::new(config.clone()),
         certs,

@@ -105,7 +105,7 @@ impl Wallet {
                 evaluated, proof, ..
             }) => Grant { evaluated, proof },
             Some(ServerMsg::Error {
-                code: ErrorCode::QuotaExceeded,
+                code: ErrorCode::QuotaExceeded | ErrorCode::NetworkLimit,
                 ..
             }) => return Err(Short::Today),
             _ => return Err(Short::Now),
@@ -143,6 +143,8 @@ mod tests {
                 asked: Arc::default(),
             };
             let (r, w) = (relay.clone(), wallet.clone());
+            let refusals = [ErrorCode::QuotaExceeded, ErrorCode::NetworkLimit];
+            let mut refusals = refusals.into_iter().cycle();
             tokio::spawn(async move {
                 loop {
                     tokio::select! {
@@ -155,7 +157,7 @@ mod tests {
                         Some(m) = out.recv() => {
                             let ClientMsg::GetTokens { req, blinded } = m else { panic!("{m:?}") };
                             let answer = if batches == 0 {
-                                let code = ErrorCode::QuotaExceeded;
+                                let code = refusals.next().unwrap();
                                 ServerMsg::Error { req, code }
                             } else {
                                 batches -= 1;

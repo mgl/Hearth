@@ -25,6 +25,7 @@ mod wt;
 
 use crate::api::ProxySettings;
 use crate::rt::{self, MaybeSend, MaybeSync};
+use crate::transfer::Pace;
 use anyhow::{Context, Result, anyhow};
 use bytes::Bytes;
 use hearth_crypto::Identity;
@@ -43,6 +44,8 @@ const PING_EVERY: Duration = Duration::from_secs(10);
 const MAX_BACKOFF_MS: u64 = 30_000;
 /// Why a session ended that must not come back by itself: the two devices
 /// would cut each other off without end.
+/// Too many are on the relay, or of this network.
+pub const CROWDED: &str = "the relay takes no more connections from here";
 const REPLACED: &str = "this identity connected from another device";
 
 #[derive(Debug)]
@@ -54,7 +57,11 @@ pub enum NetEvent {
         one_time_remaining: u32,
         /// The X25519 key of the signed prekey that the relay has for us.
         signed_prekey: Option<[u8; 32]>,
+        /// The pass that it takes for ours.
+        pass: Option<hearth_proto::Pass>,
         max_file: u64,
+        /// Seconds.
+        keep_messages: u64,
         tcp: bool,
     },
     Offline {
@@ -117,6 +124,9 @@ pub struct Net {
     /// Ping every second rather than every [`PING_EVERY`] (during calls,
     /// where the transport has no RTT of its own to offer).
     fast_ping: std::sync::atomic::AtomicBool,
+    /// Of the chunks of files, each way.
+    pub uploads: Pace,
+    pub downloads: Pace,
 }
 
 impl Net {
@@ -335,7 +345,10 @@ pub(crate) struct Connected<S: Link> {
     pub recv: S::Recv,
     pub one_time_remaining: u32,
     pub signed_prekey: Option<[u8; 32]>,
+    /// The pass that it takes for ours.
+    pub pass: Option<hearth_proto::Pass>,
     pub max_file: u64,
+    pub keep_messages: u64,
 }
 
 /// How long a connection attempt may take: [`CONNECT_TIMEOUT`], doubled
@@ -453,7 +466,9 @@ async fn drive<S: Link>(
         mut recv,
         one_time_remaining,
         signed_prekey,
+        pass,
         max_file,
+        keep_messages,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
     // This connection answers the wakes before it. One left behind would have a
@@ -488,12 +503,16 @@ async fn drive<S: Link>(
         rt::spawn(ping(net.clone(), tx.clone())),
     ];
 
+    net.uploads.reconnected();
+    net.downloads.reconnected();
     *net.out.lock() = Some(tx);
     let _ = events.send(NetEvent::Pins);
     let _ = events.send(NetEvent::Connected {
         one_time_remaining,
         signed_prekey,
+        pass,
         max_file,
+        keep_messages,
         tcp: session.over_tcp(),
     });
 
@@ -795,7 +814,9 @@ mod tests {
                     recv,
                     one_time_remaining: 0,
                     signed_prekey: None,
+                    pass: None,
                     max_file: 0,
+                    keep_messages: 0,
                 };
                 let sink: DatagramSink = Arc::new(|_| {});
                 drive(&net, &cfg, c, &tx, &sink).await

@@ -12,7 +12,11 @@ async fn refusals_and_gauges_are_exported() {
         let server = hearth_server::start(hearth_server::Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             // every connection from this address is turned away
-            connections: hearth_server::config::Connections { max: 77, per_ip: 0 },
+            connections: hearth_server::config::Connections {
+                max: 77,
+                per_ip: 0,
+                new_per_ip: 0,
+            },
             ..Default::default()
         })
         .await

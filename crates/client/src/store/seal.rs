@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use hearth_crypto::prims::{Aead, random};
 use zeroize::Zeroizing;
 
-const MAGIC: &[u8; 5] = b"HRTH\x06";
+const MAGIC: &[u8; 5] = b"HRTH\x07";
 
 /// Why a profile did not open, when the right passphrase opens it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -122,7 +122,7 @@ impl Sealer {
     /// What to write for `st`, when the last state saved went with the pages
     /// `saved` (fast, on the caller's thread).
     pub(super) fn save(&self, saved: &Pages, st: &mut State) -> Result<(Vec<u8>, Changes)> {
-        let changes = Changes::since(saved, &st.history)?;
+        let changes = Changes::since(saved, st)?;
         let state = self.seal(history::encode(&changes.pages, st)?);
         Ok((state, changes))
     }

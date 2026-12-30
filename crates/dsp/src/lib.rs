@@ -23,13 +23,14 @@
 
 mod dfn;
 
-pub use dfn::{DELAY as DENOISE_DELAY, Denoiser, preload};
+pub use dfn::{DELAY as DENOISE_DELAY, Denoiser, Networks};
 
 use anyhow::Result;
 use sonora::config::{
     AdaptiveDigital, EchoCanceller, GainController2, HighPassFilter, MaxProcessingRate, Pipeline,
 };
 use sonora::{AudioProcessing, Config, StreamConfig};
+use std::thread::JoinHandle;
 
 /// Samples per frame (10 ms at 48 kHz).
 pub const FRAME: usize = dfn::HOP_SIZE;
@@ -65,7 +66,7 @@ pub struct Stats {
 pub struct CaptureProcessor {
     settings: Settings,
     aec: AudioProcessing,
-    denoiser: Option<Denoiser>,
+    denoiser: Suppression,
     agc: AudioProcessing,
     out: [f32; FRAME],
 }
@@ -109,25 +110,69 @@ fn gain_control(on: bool) -> AudioProcessing {
         .build()
 }
 
-fn denoiser() -> Option<Denoiser> {
-    match Denoiser::new() {
-        Ok(d) => Some(d),
-        Err(e) => {
-            tracing::warn!("noise suppression unavailable: {e:#}");
-            None
+/// The neural denoiser, whose networks take a moment to come to memory.
+enum Suppression {
+    Off,
+    /// On its way: the voice goes through as it is meanwhile.
+    Loading(JoinHandle<Option<Denoiser>>),
+    On(Box<Denoiser>),
+}
+
+impl Suppression {
+    fn new(on: bool) -> Self {
+        if !on {
+            return Self::Off;
+        }
+        if let Some(n) = Networks::loaded() {
+            return Self::ready(denoiser(Ok(n)));
+        }
+        let loading = std::thread::Builder::new()
+            .name("hearth-dsp-load".into())
+            .spawn(|| denoiser(Networks::load()));
+        match loading {
+            Ok(l) => Self::Loading(l),
+            Err(e) => {
+                tracing::warn!("noise suppression unavailable: {e}");
+                Self::Off
+            }
+        }
+    }
+
+    fn ready(denoiser: Option<Denoiser>) -> Self {
+        denoiser.map_or(Self::Off, |d| Self::On(Box::new(d)))
+    }
+
+    /// The denoiser, once it is there.
+    fn get(&mut self) -> Option<&mut Denoiser> {
+        if matches!(self, Self::Loading(l) if l.is_finished())
+            && let Self::Loading(l) = std::mem::replace(self, Self::Off)
+        {
+            *self = Self::ready(l.join().ok().flatten());
+        }
+        match self {
+            Self::On(d) => Some(d),
+            _ => None,
         }
     }
 }
 
+fn denoiser(networks: Result<Networks>) -> Option<Denoiser> {
+    networks
+        .and_then(Denoiser::new)
+        .inspect_err(|e| tracing::warn!("noise suppression unavailable: {e:#}"))
+        .ok()
+}
+
 impl CaptureProcessor {
-    /// Builds the chain. If the neural denoiser cannot be loaded, it falls back
+    /// Builds the chain. The networks of the neural denoiser are loaded beside
+    /// it, unless they are in memory (see [`Networks`]). If the neural denoiser cannot be loaded, it falls back
     /// to no noise suppression and says so in the log; echo cancellation and
     /// gain control do not depend on it.
     pub fn new(settings: Settings) -> Self {
         Self {
             settings,
             aec: echo_canceller(settings.echo_cancellation),
-            denoiser: settings.noise_suppression.then(denoiser).flatten(),
+            denoiser: Suppression::new(settings.noise_suppression),
             agc: gain_control(settings.auto_gain),
             out: [0.; FRAME],
         }
@@ -147,7 +192,7 @@ impl CaptureProcessor {
         }
         if s.noise_suppression != self.settings.noise_suppression {
             // a fresh state: what the network remembered predates the pause
-            self.denoiser = s.noise_suppression.then(denoiser).flatten();
+            self.denoiser = Suppression::new(s.noise_suppression);
         }
         self.settings = s;
     }
@@ -182,11 +227,7 @@ impl CaptureProcessor {
         if !transmit {
             return Ok(());
         }
-        if let Some(d) = self
-            .denoiser
-            .as_mut()
-            .filter(|_| self.settings.noise_suppression)
-        {
+        if let Some(d) = self.denoiser.get() {
             d.process(frame)?;
         }
         if self.settings.auto_gain {
@@ -203,7 +244,10 @@ impl CaptureProcessor {
         Stats {
             erle_db: s.echo_return_loss_enhancement,
             echo_delay_ms: s.delay_ms,
-            snr_db: self.denoiser.as_ref().map(|d| d.lsnr),
+            snr_db: match &self.denoiser {
+                Suppression::On(d) => Some(d.lsnr),
+                _ => None,
+            },
         }
     }
 }
@@ -248,7 +292,7 @@ mod tests {
     fn settings_rebuild_the_stages_that_change() {
         let mut p = CaptureProcessor::new(OFF);
         assert_eq!(p.settings(), OFF);
-        assert!(p.denoiser.is_none());
+        assert!(matches!(p.denoiser, Suppression::Off));
         p.set_delay_ms(37);
         assert_eq!(p.aec.stream_delay_ms(), 37);
 
@@ -257,22 +301,46 @@ mod tests {
         assert_eq!(p.settings(), all);
         assert!(p.aec.config().echo_canceller.is_some());
         assert!(p.agc.config().gain_controller2.is_some());
-        assert!(p.denoiser.is_some());
+        assert!(!matches!(p.denoiser, Suppression::Off));
         assert_eq!(p.aec.stream_delay_ms(), 37, "kept across the rebuild");
 
         p.set_settings(OFF);
         assert!(p.aec.config().echo_canceller.is_none());
         assert!(p.agc.config().gain_controller2.is_none());
-        assert!(p.denoiser.is_none());
+        assert!(matches!(p.denoiser, Suppression::Off));
     }
 
     #[test]
     fn stats_report_the_denoiser() {
+        let _networks = Networks::load().unwrap();
         let mut p = CaptureProcessor::new(Settings::default());
         let mut frame: [f32; FRAME] = std::array::from_fn(|i| 0.1 * (i as f32 * 0.05).sin());
         p.capture(&mut frame, true).unwrap();
         let snr = p.stats().snr_db.expect("denoiser on");
-        assert_eq!(Some(snr), p.denoiser.as_ref().map(|d| d.lsnr));
+        assert_eq!(Some(snr), p.denoiser.get().map(|d| d.lsnr));
         assert!(CaptureProcessor::new(OFF).stats().snr_db.is_none());
+    }
+
+    #[test]
+    fn the_voice_goes_through_while_the_networks_load() {
+        let (go, wait) = std::sync::mpsc::channel();
+        let mut p = CaptureProcessor::new(OFF);
+        p.denoiser = Suppression::Loading(std::thread::spawn(move || {
+            wait.recv().unwrap();
+            denoiser(Networks::load())
+        }));
+        let mut frame: [f32; FRAME] = std::array::from_fn(|i| 0.1 * (i as f32 * 0.05).sin());
+        p.capture(&mut frame, true).unwrap();
+        assert!(frame.iter().any(|x| x.abs() > 0.01), "heard");
+        assert!(p.stats().snr_db.is_none());
+
+        go.send(()).unwrap();
+        let ready = (0..6000).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            p.denoiser.get().is_some()
+        });
+        assert!(ready, "loaded");
+        p.capture(&mut frame, true).unwrap();
+        assert!(p.stats().snr_db.is_some());
     }
 }

@@ -85,7 +85,8 @@ impl Engine {
 
     pub(super) fn message(&mut self, conv: &ConvId, id: &MsgId) -> Option<&mut MessageView> {
         let h = self.st.history.get_mut(conv)?;
-        h.iter_mut().rev().find(|m| m.id == *id)
+        let at = h.iter().rposition(|m| m.id == *id)?;
+        h.get_mut(at)
     }
 
     /// Where a message of ours goes: the conversation must be there, and a
@@ -163,6 +164,9 @@ impl Engine {
             ..Message::text(random(), now_millis(), body)
         };
         self.show_outgoing(conv, channel.clone(), &m, None);
+        if !self.may_send(conv, 1.0) {
+            return self.set_status(conv, m.id, MessageStatus::Failed);
+        }
         self.send_message(conv, channel, m);
     }
 
@@ -188,6 +192,9 @@ impl Engine {
         ts: u64,
         m: Message,
     ) {
+        if !self.takes(conv, from, 1.0, ts) {
+            return;
+        }
         let attachment = match m.file {
             None => None,
             Some(file) => {
@@ -382,6 +389,9 @@ impl Engine {
         if matches!(change, Change::Delete) && !ours {
             self.tell_own(&Own::Deleted { conv, id });
             self.delete(conv, id);
+            return;
+        }
+        if !unsent && !self.may_send(conv, 1.0) {
             return;
         }
         if !self.changed(conv, me, id, &change) || unsent {

@@ -35,13 +35,12 @@ pub use browser::Storage;
 #[cfg(not(target_arch = "wasm32"))]
 pub use disk::Storage;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use disk::{replace as write_over, write_private};
+pub(crate) use disk::{in_use, replace as write_over, write_private};
 
 /// Outcome of [`Storage::persist`].
 pub enum Persist {
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    Done(Result<()>),
-    /// Asynchronous write; completion arrives as `Internal::Saved`.
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    /// The state could not be sealed: nothing is written.
+    Failed(anyhow::Error),
+    /// It is being written; the end arrives as `Internal::Saved`.
     Pending,
 }

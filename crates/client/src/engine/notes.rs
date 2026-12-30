@@ -23,6 +23,8 @@ pub(super) struct Notes {
     pub(super) ring: Ring,
     /// The last of the app's sounds, until it is over.
     pub(super) sound: Option<Sound>,
+    /// When it should have been over for long.
+    pub(super) sound_until: Option<Instant>,
 }
 
 impl Notes {
@@ -171,7 +173,7 @@ impl Engine {
     pub(super) fn start_playing(&mut self, conv: ConvId, id: MsgId, data: Vec<u8>) {
         match self.note_audio(false) {
             Ok(a) => {
-                a.play(data);
+                a.play(data, 1.0);
                 self.notes.sound = None;
                 self.notes.playing = Some((conv, id));
             }

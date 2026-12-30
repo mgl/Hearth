@@ -1,9 +1,11 @@
 //! What a client asks for on its control stream.
 
 use super::CurrentRoom;
+use super::files::{Chunk, Files};
 use crate::Shared;
 use crate::cluster::front;
 use crate::limits::*;
+use crate::networks::{MESSAGE_COST, Network};
 use crate::rooms::Member;
 use crate::sessions::Session;
 use crate::store::StoredBundle;
@@ -22,42 +24,54 @@ use tokio::sync::mpsc;
 
 /// The acknowledgements taken in one frame.
 const ACKS_MAX: usize = 10_000;
+/// So many cost as much as another request.
+const ACKS_PER_FRAME: f64 = 100.0;
+
+/// Who is at the other end.
+#[derive(Clone, Copy)]
+pub(super) struct Client {
+    pub conn_id: u64,
+    pub network: Network,
+    /// Whether the relay has a bundle of the identity that signed in.
+    pub published: bool,
+}
 
 /// One connection, as its requests see it.
 pub(super) struct Control<'a> {
     shared: &'a Arc<Shared>,
     conn: &'a Wire,
-    conn_id: u64,
+    client: Client,
     tx: &'a mpsc::Sender<ServerMsg>,
     /// Attachment chunks, written after what waits in `tx`.
     bulk_tx: &'a mpsc::Sender<ServerMsg>,
     room: &'a CurrentRoom,
+    /// From the first request for a chunk on.
+    files: Option<Files>,
+    /// Paces the requests.
+    frames: TokenBucket,
     /// Paces the messages sent, by their size for each recipient.
     bytes: TokenBucket,
-    /// Paces the attachments, up and down together: requests wait rather than
-    /// fail.
-    blob_bytes: TokenBucket,
 }
 
 impl<'a> Control<'a> {
     pub(super) fn new(
         shared: &'a Arc<Shared>,
         conn: &'a Wire,
-        conn_id: u64,
+        client: Client,
         tx: &'a mpsc::Sender<ServerMsg>,
         bulk_tx: &'a mpsc::Sender<ServerMsg>,
         room: &'a CurrentRoom,
     ) -> Self {
-        let files = shared.blobs.limits.read().rate as f64;
         Self {
             shared,
             conn,
-            conn_id,
+            client,
             tx,
             bulk_tx,
             room,
+            files: None,
+            frames: TokenBucket::new(CONTROL_RATE.0, CONTROL_RATE.1),
             bytes: TokenBucket::new(BYTES_RATE.0, BYTES_RATE.1),
-            blob_bytes: TokenBucket::new(files, files),
         }
     }
 
@@ -71,7 +85,6 @@ impl<'a> Control<'a> {
         me: Option<&Session>,
         recv: &mut R,
     ) -> Result<()> {
-        let mut frames = TokenBucket::new(CONTROL_RATE.0, CONTROL_RATE.1);
         let mut scratch = Vec::with_capacity(4096);
         while let Some(msg) = read_frame::<_, ClientMsg>(recv, &mut scratch).await? {
             // attachment transfers are paced by their bytes instead
@@ -80,7 +93,7 @@ impl<'a> Control<'a> {
                 // Later rather than never: a client may have hundreds of
                 // messages to send at once, as when it leaves a call in a
                 // large group. It is not read meanwhile, which slows it down.
-                frames.take_when_ready(1.0).await;
+                self.frames.take_when_ready(1.0).await;
             }
             match (msg, me) {
                 (
@@ -98,10 +111,10 @@ impl<'a> Control<'a> {
         Ok(())
     }
 
-    async fn signed_in(&self, me: &Session, msg: ClientMsg) -> Result<()> {
+    async fn signed_in(&mut self, me: &Session, msg: ClientMsg) -> Result<()> {
         match msg {
             ClientMsg::GetTokens { req, blinded } => {
-                let granted = front::grant_tokens(self.shared, me.identity, blinded).await;
+                let granted = self.grant(me, blinded).await;
                 let tokens = |Grant { evaluated, proof }| ServerMsg::Tokens {
                     req,
                     evaluated,
@@ -109,15 +122,31 @@ impl<'a> Control<'a> {
                 };
                 self.answer(req, granted.map(tokens))
             }
-            ClientMsg::PublishBundle { key, signed_prekey } => {
+            ClientMsg::PublishBundle {
+                key,
+                signed_prekey,
+                pass,
+            } => {
                 // the relay serves no other
                 if verify_signed_prekey(&me.identity, &key, &signed_prekey).is_err() {
                     return self.refuse(0, ErrorCode::BadRequest);
                 }
                 let now = now_millis();
+                if !self.client.published {
+                    let config = self.shared.config.read().clone();
+                    let new = self
+                        .shared
+                        .networks
+                        .new_identity(self.client.network, &config, now);
+                    if let Err(code) = new {
+                        return self.refuse(0, code);
+                    }
+                    self.client.published = true;
+                }
                 let bundle = StoredBundle {
                     key: *key,
                     spk: *signed_prekey,
+                    pass,
                     published: now,
                     last_seen: now,
                 };
@@ -128,11 +157,16 @@ impl<'a> Control<'a> {
                 if keys.len() > MAX_ONE_TIME_PREKEYS {
                     return self.refuse(0, ErrorCode::TooLarge);
                 }
+                if !self.client.published {
+                    return self.refuse(0, ErrorCode::BadRequest);
+                }
                 front::upload_one_time(self.shared, me.identity, keys).await;
                 Ok(())
             }
             ClientMsg::Ack { ids } => {
                 if ids.len() <= ACKS_MAX {
+                    // each is looked up
+                    self.frames.take_when_ready(ack_cost(ids.len())).await;
                     front::acknowledged(self.shared, me, ids);
                 }
                 Ok(())
@@ -149,7 +183,7 @@ impl<'a> Control<'a> {
             }
             ClientMsg::Send { req, to, payload } => {
                 let sent = self.send(to, payload).await;
-                self.answer(req, sent.map(|()| ServerMsg::Sent { req }))
+                self.answer(req, sent.map(|full| ServerMsg::Sent { req, full }))
             }
             ClientMsg::Signal { to, payload } => self.signal(to, payload),
             ClientMsg::GetTokenKey { req } => {
@@ -174,26 +208,16 @@ impl<'a> Control<'a> {
                 index,
                 data,
             } => {
-                let len = data.len().min(BLOB_CHUNK);
-                self.blob_bytes.take_when_ready(len.max(1024) as f64).await;
-                let stored = front::put_blob(self.shared, blob, index, data).await;
-                if stored.is_ok() {
-                    count_blob_bytes(len, "upload");
-                }
-                self.answer(req, stored.map(|()| ServerMsg::BlobStored { req }))
+                let put = Chunk::Put {
+                    req,
+                    blob,
+                    index,
+                    data,
+                };
+                self.files().ask(put).await
             }
             ClientMsg::BlobGet { req, blob, index } => {
-                self.blob_bytes.take_when_ready(BLOB_CHUNK as f64).await;
-                match front::get_blob(self.shared, blob, index).await {
-                    Ok(data) => {
-                        count_blob_bytes(data.len(), "download");
-                        // waits while the reader is slow: backpressure on
-                        // this connection only
-                        self.bulk_tx.send(ServerMsg::BlobData { req, data }).await?;
-                        Ok(())
-                    }
-                    Err(code) => self.refuse(req, code),
-                }
+                self.files().ask(Chunk::Get { req, blob, index }).await
             }
             ClientMsg::JoinRoom { room, member, seat } => self.join(room, member, seat),
             ClientMsg::LeaveRoom => {
@@ -202,7 +226,7 @@ impl<'a> Control<'a> {
             }
             ClientMsg::DownlinkBudget { bps } => {
                 if let Some(r) = self.room.lock().clone() {
-                    r.set_downlink(self.conn_id, bps);
+                    r.set_downlink(self.client.conn_id, bps);
                 }
                 Ok(())
             }
@@ -210,21 +234,52 @@ impl<'a> Control<'a> {
         }
     }
 
-    async fn send(&mut self, to: Vec<IdentityKey>, payload: Vec<u8>) -> Result<(), ErrorCode> {
+    /// Tokens for the identity, within what its network may have.
+    async fn grant(&self, me: &Session, mut blinded: Vec<[u8; 32]>) -> Result<Grant, ErrorCode> {
+        if blinded.is_empty() || blinded.len() > TOKEN_BATCH {
+            return Err(ErrorCode::BadRequest);
+        }
+        let (networks, now) = (&self.shared.networks, now_millis());
+        let config = self.shared.config.read().clone();
+        let taken = networks.take_tokens(self.client.network, blinded.len(), &config, now);
+        if taken == 0 {
+            return Err(ErrorCode::NetworkLimit);
+        }
+        blinded.truncate(taken);
+        let granted = front::grant_tokens(self.shared, me.identity, blinded).await;
+        let got = granted.as_ref().map_or(0, |g| g.evaluated.len());
+        networks.untake_tokens(self.client.network, taken.saturating_sub(got), now);
+        granted
+    }
+
+    /// Who has no room for it.
+    async fn send(
+        &mut self,
+        to: Vec<Recipient>,
+        payload: Vec<u8>,
+    ) -> Result<Vec<IdentityKey>, ErrorCode> {
         if payload.len() > MAX_PAYLOAD || to.len() > MAX_RECIPIENTS || to.is_empty() {
             return Err(ErrorCode::TooLarge);
         }
-        if !self.bytes.take((payload.len() * to.len()) as f64) {
+        let bytes = cost(&to, &payload);
+        if !self.bytes.take(bytes as f64) {
             return Err(ErrorCode::RateLimited);
         }
-        front::send(self.shared, distinct(to), payload.into()).await
+        let (networks, now) = (&self.shared.networks, now_millis());
+        if !networks.may_store(self.client.network, bytes, self.shared.store.free(), now) {
+            return Err(ErrorCode::NetworkLimit);
+        }
+        let each = payload.len() as u64 + MESSAGE_COST;
+        let sent = front::send(self.shared, distinct(to), payload.into()).await?;
+        networks.stored(self.client.network, sent.waiting as u64 * each, now);
+        Ok(sent.full)
     }
 
-    fn signal(&mut self, to: Vec<IdentityKey>, payload: Vec<u8>) -> Result<()> {
+    fn signal(&mut self, to: Vec<Recipient>, payload: Vec<u8>) -> Result<()> {
         if payload.len() > MAX_SIGNAL || to.len() > MAX_RECIPIENTS {
             return self.refuse(0, ErrorCode::TooLarge);
         }
-        if !self.bytes.take((payload.len() * to.len()) as f64) {
+        if !self.bytes.take(cost(&to, &payload) as f64) {
             return self.refuse(0, ErrorCode::RateLimited);
         }
         front::signal(self.shared, distinct(to), &payload.into());
@@ -234,7 +289,8 @@ impl<'a> Control<'a> {
     fn join(&self, room: RoomId, member: MemberId, seat: [u8; 16]) -> Result<()> {
         self.leave();
         let member = Member {
-            conn_id: self.conn_id,
+            conn_id: self.client.conn_id,
+            network: self.client.network,
             id: member,
             seat,
             conn: self.conn.clone(),
@@ -252,35 +308,75 @@ impl<'a> Control<'a> {
 
     fn leave(&self) {
         if let Some(old) = self.room.lock().take() {
-            front::leave(self.shared, &old, self.conn_id);
+            front::leave(self.shared, &old, self.client.conn_id);
         }
     }
 
-    /// `answer`, or why the request `req` is refused.
-    fn answer(&self, req: u32, answer: Result<ServerMsg, ErrorCode>) -> Result<()> {
-        match answer {
-            Ok(m) => self.reply(m),
-            Err(code) => self.refuse(req, code),
-        }
+    fn files(&mut self) -> &Files {
+        self.files.get_or_insert_with(|| {
+            let (tx, bulk_tx) = (self.tx.clone(), self.bulk_tx.clone());
+            Files::start(self.shared.clone(), tx, bulk_tx)
+        })
+    }
+
+    fn answer(&self, req: u32, result: Result<ServerMsg, ErrorCode>) -> Result<()> {
+        answer(self.tx, req, result)
     }
 
     fn refuse(&self, req: u32, code: ErrorCode) -> Result<()> {
-        let label = KeyValue::new("code", format!("{code:?}"));
-        METRICS.refusals.add(1, &[label]);
-        self.reply(ServerMsg::Error { req, code })
+        answer(self.tx, req, Err(code))
     }
 
     fn reply(&self, m: ServerMsg) -> Result<()> {
-        self.tx.try_send(m).map_err(|_| anyhow!("outbox full"))
+        reply(self.tx, m)
     }
 }
 
-fn distinct(to: Vec<IdentityKey>) -> Vec<IdentityKey> {
-    let mut seen = HashSet::with_capacity(to.len());
-    to.into_iter().filter(|r| seen.insert(*r)).collect()
+/// Send `result`, or why the request `req` is refused.
+pub(super) fn answer(
+    tx: &mpsc::Sender<ServerMsg>,
+    req: u32,
+    result: Result<ServerMsg, ErrorCode>,
+) -> Result<()> {
+    let m = result.unwrap_or_else(|code| {
+        let label = KeyValue::new("code", format!("{code:?}"));
+        METRICS.refusals.add(1, &[label]);
+        ServerMsg::Error { req, code }
+    });
+    reply(tx, m)
 }
 
-fn count_blob_bytes(bytes: usize, direction: &'static str) {
-    let direction = KeyValue::new("direction", direction);
-    METRICS.blob_bytes.add(bytes as u64, &[direction]);
+fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> Result<()> {
+    tx.try_send(m).map_err(|_| anyhow!("outbox full"))
+}
+fn distinct(to: Vec<Recipient>) -> Vec<Recipient> {
+    let mut seen = HashSet::with_capacity(to.len());
+    to.into_iter().filter(|r| seen.insert(r.who)).collect()
+}
+
+/// What so many acknowledgements take of the pace of requests.
+fn ack_cost(ids: usize) -> f64 {
+    ids as f64 / ACKS_PER_FRAME
+}
+
+/// What `payload` takes, with a copy for each recipient.
+fn cost(to: &[Recipient], payload: &[u8]) -> u64 {
+    to.len() as u64 * (payload.len() as u64 + MESSAGE_COST)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_acknowledgements_cost_as_much_as_other_requests() {
+        assert_eq!(ack_cost(1), 0.01);
+        assert_eq!(ack_cost(ACKS_MAX), 100.0);
+    }
+
+    #[test]
+    fn a_message_costs_a_copy_for_each_recipient() {
+        let to = [Recipient::from([1; 32]); 3];
+        assert_eq!(cost(&to, &[0; 10]), 3 * (10 + MESSAGE_COST));
+    }
 }

@@ -27,18 +27,26 @@ async fn messages_calls_and_connections_are_counted() {
     // to two connected recipients (one of them named twice) and three others
     anon.send(&ClientMsg::Send {
         req: 1,
-        to: vec![
+        to: [
             a.id.public,
             b.id.public,
             a.id.public,
             [1; 32],
             [2; 32],
             [3; 32],
-        ],
+        ]
+        .map(Into::into)
+        .to_vec(),
         payload: vec![0; 100],
     })
     .await;
-    assert_eq!(anon.next().await, ServerMsg::Sent { req: 1 });
+    assert_eq!(
+        anon.next().await,
+        ServerMsg::Sent {
+            req: 1,
+            full: vec![]
+        }
+    );
     assert_eq!(count("message.bytes"), [(String::new(), 500)]);
     assert_eq!(
         count("messages"),

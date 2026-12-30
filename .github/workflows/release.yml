@@ -43,11 +43,9 @@ jobs:
           crate=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           v=$crate
           [[ $PUBLISH != true ]] || v=${GITHUB_REF_NAME#v}
-          chart=$(sed -n 's/^appVersion: "\{0,1\}\([^"]*\)"\{0,1\}/\1/p' deploy/helm/hearth/Chart.yaml)
           [[ $v == "$crate" ]] || { echo "::error::tag $v, Cargo.toml $crate"; exit 1; }
-          [[ $v == "$chart" ]] || { echo "::error::tag $v, Chart.yaml appVersion $chart"; exit 1; }
-          [[ $PUBLISH != true ]] || grep -qF "## [$v]" CHANGELOG.md \
-            || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
+          # the changelog, the chart, and the step from the version before
+          if [[ $PUBLISH == true ]]; then scripts/changelog.py release "$v"; else scripts/changelog.py; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "prerelease=$([[ $v == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 

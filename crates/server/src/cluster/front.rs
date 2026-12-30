@@ -53,27 +53,37 @@ async fn both(shared: &Arc<Shared>, key: &[u8], request: Request) -> Vec<Reply> 
     join_all(asked).await.into_iter().flatten().collect()
 }
 
-/// Queue `payload` for each of `to`, who are distinct.
+/// What became of a message.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Sent {
+    /// For how many it waits.
+    pub waiting: usize,
+    /// Those who had no room for it.
+    pub full: Vec<IdentityKey>,
+}
+
+/// Queue `payload` for each of `to`, who are distinct. One whose queue is full
+/// does not get it, and does not keep it from the others.
 pub async fn send(
     shared: &Arc<Shared>,
-    to: Vec<IdentityKey>,
+    to: Vec<Recipient>,
     payload: Bytes,
-) -> Result<(), ErrorCode> {
+) -> Result<Sent, ErrorCode> {
     let ts = now_millis();
     let size = payload.len();
     // the same id with each owner
-    let mut left: Vec<(IdentityKey, u64)> = to
+    let mut left: Vec<(Recipient, u64)> = to
         .into_iter()
-        .map(|who| (who, u64::from_be_bytes(random())))
+        .map(|to| (to, u64::from_be_bytes(random())))
         .collect();
     let everyone = left.len();
     // with the owner where it went best
     let mut best: HashMap<IdentityKey, Delivery> = HashMap::new();
     for pause in TRIES {
         let view = shared.cluster.view();
-        let mut by_node: HashMap<Node, Vec<(IdentityKey, u64)>> = HashMap::new();
+        let mut by_node: HashMap<Node, Vec<(Recipient, u64)>> = HashMap::new();
         for m in &left {
-            for node in view.owners(&m.0) {
+            for node in view.owners(&m.0.who) {
                 by_node.entry(node).or_default().push(*m);
             }
         }
@@ -88,17 +98,17 @@ pub async fn send(
         let mut unanswered = HashSet::new();
         for (to, reply) in join_all(asked).await {
             if let Some(Reply::Enqueued(ended)) = reply {
-                for ((who, _), d) in to.into_iter().zip(ended) {
-                    let b = best.entry(who).or_insert(d);
+                for ((to, _), d) in to.into_iter().zip(ended) {
+                    let b = best.entry(to.who).or_insert(d);
                     *b = d.max(*b);
                 }
             } else {
-                unanswered.extend(to.into_iter().map(|(who, _)| who));
+                unanswered.extend(to.into_iter().map(|(to, _)| to.who));
             }
         }
         // even if the other owner has it: another relay takes the place of
         // one that is gone, and nobody else would tell it
-        left.retain(|(who, _)| unanswered.contains(who));
+        left.retain(|(to, _)| unanswered.contains(&to.who));
         if left.is_empty() {
             break;
         }
@@ -106,14 +116,17 @@ pub async fn send(
     }
     let queued = best.len();
     let metrics = &crate::telemetry::METRICS;
-    let mut full = false;
-    for d in best.into_values() {
+    let (mut full, mut waiting) = (Vec::new(), 0);
+    for (who, d) in best {
         let delivery = match d {
-            Delivery::Full => {
-                full = true;
+            Delivery::Full | Delivery::FullForStrangers => {
+                full.push((who, d == Delivery::FullForStrangers));
                 continue;
             }
-            Delivery::Queued => "queued",
+            Delivery::Queued => {
+                waiting += 1;
+                "queued"
+            }
             Delivery::Online => "online",
         };
         metrics.message_bytes.add(size as u64, &[]);
@@ -125,20 +138,40 @@ pub async fn send(
         // the client sends it again; who has it already will notice
         return Err(ErrorCode::RateLimited);
     }
-    if full {
+    tell_full(shared, &full);
+    if full.len() == everyone {
         return Err(ErrorCode::QueueFull);
     }
-    Ok(())
+    let full = full.into_iter().map(|(who, _)| who).collect();
+    Ok(Sent { waiting, full })
+}
+
+/// Have the first owner of each count a message that they did not get.
+fn tell_full(shared: &Arc<Shared>, full: &[(IdentityKey, bool)]) {
+    let view = shared.cluster.view();
+    let mut by_node: HashMap<Node, Vec<_>> = HashMap::new();
+    for m in full {
+        if let Some(node) = view.owners(&m.0).first() {
+            by_node.entry(*node).or_default().push(*m);
+        }
+    }
+    for (node, who) in by_node {
+        if node == shared.cluster.here() {
+            owner::full(shared, &who);
+        } else if let Some(l) = shared.cluster.link(node.0) {
+            l.offer(Event::Full(who));
+        }
+    }
 }
 
 /// Hand `payload` to those of `to`, who are distinct, who are connected. One
 /// owner of each is enough: both know where they are.
-pub fn signal(shared: &Arc<Shared>, to: Vec<IdentityKey>, payload: &Bytes) {
+pub fn signal(shared: &Arc<Shared>, to: Vec<Recipient>, payload: &Bytes) {
     let view = shared.cluster.view();
-    let mut by_node: HashMap<Node, Vec<IdentityKey>> = HashMap::new();
-    for who in to {
-        if let Some(node) = view.owners(&who).first() {
-            by_node.entry(*node).or_default().push(who);
+    let mut by_node: HashMap<Node, Vec<Recipient>> = HashMap::new();
+    for r in to {
+        if let Some(node) = view.owners(&r.who).first() {
+            by_node.entry(*node).or_default().push(r);
         }
     }
     for (node, to) in by_node {
@@ -568,7 +601,7 @@ mod tests {
     use super::*;
     use crate::cluster::tests::{message, owned_by, relays, until};
     use crate::sessions::tests::session;
-    use crate::store::{Share, tests::otk};
+    use crate::store::{Share, tests::bundle, tests::otk};
 
     #[test]
     fn the_client_is_told_the_reason_that_says_most() {
@@ -699,13 +732,17 @@ mod tests {
             let request = Request::Enqueue {
                 ts: 0,
                 payload: vec![1].into(),
-                to: vec![(who, 5)],
+                to: vec![(who.into(), 5)],
             };
             both(here, &who, request).await;
         }
         for r in &relays {
             let queue = r.shared.store.with(&who, move |s| s.pending(&who));
-            assert_eq!(queue.await, Ok(vec![message(5)]));
+            let stranger = Queued {
+                stranger: true,
+                ..message(5)
+            };
+            assert_eq!(queue.await, Ok(vec![stranger]));
         }
     }
 
@@ -757,6 +794,67 @@ mod tests {
         let told = ServerMsg::OneTimeLow { remaining };
         assert_eq!(low([0, 1], OTK_LOW_WATERMARK - 1).await, Some(told));
         assert_eq!(low([1, 0], 1).await, None);
+    }
+
+    #[tokio::test]
+    async fn people_are_told_what_found_no_room() {
+        use crate::cluster::Refused;
+
+        let relays = relays(2).await;
+        let here = &relays[0].shared;
+        for (owners, first) in [([0, 1], 0), ([1, 0], 1)] {
+            let owner = &relays[first].shared;
+            let who = owned_by(&relays[0], owners);
+            let full = |count: &Refused| {
+                owner.refused.lock().get(&who) == Some(count) && here.refused.lock().len() <= 1
+            };
+            tell_full(here, &[(who, true)]);
+            tell_full(here, &[(who, true), (who, false)]);
+            let count = Refused {
+                strangers: 2,
+                others: 1,
+            };
+            until(|| full(&count)).await;
+            // nobody there: it stays
+            owner::tell_refused(owner);
+            assert!(full(&count));
+            let (s, mut rx) = session(9, true);
+            let s = s.of(who);
+            here.sessions.open(&s);
+            sign_in(here, &s).await;
+            s.catch_up(vec![]).await.unwrap();
+            owner::tell_refused(owner);
+            let told = tokio::time::timeout(Duration::from_secs(5), rx.recv());
+            let refused = ServerMsg::Refused {
+                strangers: 2,
+                others: 1,
+            };
+            assert_eq!(told.await, Ok(Some(refused)));
+            assert!(owner.refused.lock().is_empty(), "once");
+        }
+    }
+
+    #[tokio::test]
+    async fn those_someone_knows_are_counted_apart_from_strangers() {
+        use crate::cluster::Refused;
+
+        let relays = relays(1).await;
+        let here = &relays[0].shared;
+        let who = random();
+        publish(here, who, bundle(1, now_millis())).await;
+        let from = |pass| vec![Recipient { who, pass }];
+        // 8 MiB for strangers, 64 MiB with those of the others
+        let large = |mib: usize| Bytes::from(vec![0; mib << 20]);
+        let refused = Err(ErrorCode::QueueFull);
+        assert_eq!(send(here, from(None), large(9)).await, refused);
+        assert_eq!(send(here, from(Some([2; 16])), large(9)).await, refused);
+        assert!(send(here, from(Some([1; 16])), large(60)).await.is_ok());
+        assert_eq!(send(here, from(Some([1; 16])), large(9)).await, refused);
+        let count = Refused {
+            strangers: 2,
+            others: 1,
+        };
+        assert_eq!(here.refused.lock().get(&who), Some(&count));
     }
 
     #[tokio::test]

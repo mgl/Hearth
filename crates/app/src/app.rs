@@ -45,6 +45,7 @@ mod names;
 mod panes;
 mod parts;
 mod picker;
+mod preferences;
 mod proxy;
 mod search;
 mod settings;
@@ -165,6 +166,9 @@ pub struct HearthApp {
     devices: DeviceChoice,
     pub(crate) proxy: ProxySettings,
     alerts: AlertSettings,
+    preferences: Preferences,
+    /// Whether the system asks for fewer animations, once ours says so.
+    system_still: Option<bool>,
     /// How loud people are in calls, in percent, when not 100.
     volumes: HashMap<IdentityKey, u8>,
     /// The slider of the volume being changed.
@@ -194,6 +198,8 @@ pub struct HearthApp {
     visible: Vec<MessageView>,
     /// Conversations asked for in full ([`Command::LoadHistory`]).
     whole: HashSet<ConvId>,
+    /// Long messages shown to their end.
+    unfolded: HashSet<MsgId>,
     /// The message we went to, by a search or an answer.
     marked: Option<MsgId>,
     search: Entity<InputState>,
@@ -241,8 +247,12 @@ pub struct HearthApp {
     files: HashMap<MsgId, FileSlot>,
     /// The largest that the relay takes, once known.
     max_file: Option<u64>,
+    /// For how many seconds it keeps the messages of who is away.
+    keep_messages: Option<u64>,
     /// Files to save as soon as they arrive.
     save_when_ready: HashSet<MsgId>,
+    /// Those going to the folder chosen for all of them.
+    saving: HashMap<MsgId, std::path::PathBuf>,
     /// The voice message being recorded, and the one being played.
     recording: Option<RecordingView>,
     playing: Option<PlayingView>,
@@ -268,7 +278,11 @@ impl HearthApp {
             &composer,
             window,
             |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { shift: false, .. } => this.send_composer(window, cx),
+                InputEvent::PressEnter { shift, secondary }
+                    if this.enter_sends(*shift, *secondary) =>
+                {
+                    this.send_composer(window, cx)
+                }
                 InputEvent::Change => this.mention = Some(0),
                 _ => {}
             },
@@ -360,6 +374,8 @@ impl HearthApp {
             devices: DeviceChoice::default(),
             proxy: ProxySettings::default(),
             alerts: AlertSettings::default(),
+            preferences: Preferences::default(),
+            system_still: None,
             volumes: HashMap::new(),
             volume: None,
             notified: Vec::new(),
@@ -380,6 +396,7 @@ impl HearthApp {
             channel: None,
             visible: Vec::new(),
             whole: HashSet::new(),
+            unfolded: HashSet::new(),
             marked: None,
             search,
             found: Vec::new(),
@@ -410,6 +427,8 @@ impl HearthApp {
             levels: HashMap::new(),
             files: HashMap::new(),
             max_file: None,
+            keep_messages: None,
+            saving: HashMap::new(),
             save_when_ready: HashSet::new(),
             focus,
             _subs: vec![sub, searching, active, resized],

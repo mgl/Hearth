@@ -8,9 +8,7 @@ pub(super) const PENDING_ENVELOPES_MAX: usize = 1000;
 
 impl Engine {
     pub(super) fn set_status(&mut self, conv: ConvId, id: MsgId, status: MessageStatus) {
-        if let Some(h) = self.st.history.get_mut(&conv)
-            && let Some(m) = h.iter_mut().rev().find(|m| m.id == id)
-        {
+        if let Some(m) = self.message(&conv, &id) {
             m.status = status;
         }
         self.emit(Event::MessageStatus { conv, id, status });
@@ -89,12 +87,14 @@ impl Engine {
         }
         let ephemeral = is_ephemeral(&content);
         let claim = self.claim_for(&device, ephemeral);
+        let pass = self.pass_for(&device, ephemeral);
         let person = self.owner(&device);
         let person = person.and_then(|p| self.st.people.get(&p));
         let knows = person.map_or(0, |p| p.devices.version());
         let direct = Direct {
             claim,
             knows,
+            pass,
             content,
         };
         let Ok(plain) = encode(&direct) else {

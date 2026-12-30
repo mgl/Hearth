@@ -19,9 +19,21 @@ impl TokenBucket {
         }
     }
 
+    /// The tokens there are now.
+    pub fn left(&mut self) -> f64 {
+        self.take(0.0);
+        self.tokens
+    }
+
+    /// Whether nothing was taken lately: a new one would be the same.
+    pub fn is_full(&mut self) -> bool {
+        self.left() >= self.burst
+    }
+
     /// Wait until `cost` tokens are there, then take them (`cost` must not
     /// exceed the burst).
     pub async fn take_when_ready(&mut self, cost: f64) {
+        debug_assert!(cost <= self.burst);
         while !self.take(cost) {
             let missing = cost - self.tokens;
             tokio::time::sleep(std::time::Duration::from_secs_f64(missing / self.rate)).await;
@@ -52,6 +64,10 @@ pub const BYTES_RATE: (f64, f64) = (2.0 * 1024.0 * 1024.0, 8.0 * 1024.0 * 1024.0
 /// Blob chunks buffered for a connection's writer: a slow reader holds back
 /// its own downloads, and the relay holds at most this many chunks for it.
 pub const BULK_OUTBOX: usize = 4;
+/// Requests for chunks of files that a connection may have waiting: past
+/// that, none of its requests are read. As many as our client has each way
+/// (`MOST` in its `transfer/pace.rs`), which is 2 MiB when all are uploads.
+pub const FILES_WAITING: usize = 32;
 /// Media datagrams per second (burst) per connection: voice (50/s), the most
 /// video (`hearth_proto::rate::MAX_VIDEO`, 450/s) and what is sent again.
 pub const DATAGRAM_RATE: (f64, f64) = (700.0, 1400.0);

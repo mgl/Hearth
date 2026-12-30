@@ -124,7 +124,7 @@ impl HearthApp {
             .child(match self.titled {
                 true => div().h_3(),
                 false => h_flex()
-                    .h(px(56.))
+                    .h(scaled(56.))
                     .flex_none()
                     .px_4()
                     .gap_2()
@@ -264,14 +264,16 @@ impl HearthApp {
         {
             self.nav.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
         }
-        let sizes = rows.iter().map(|r| gpui::size(px(0.), px(r.height())));
+        let sizes = rows
+            .iter()
+            .map(|r| gpui::size(px(0.), scaled_px(r.height(), cx)));
         let sizes = Rc::new(sizes.collect());
         let list = v_virtual_list(cx.entity(), "nav", sizes, move |this, range, _, cx| {
             let rows = rows[range].iter();
             let draw = |r: &Row| {
                 div()
                     .w_full()
-                    .h(px(r.height()))
+                    .h(scaled(r.height()))
                     .px_2()
                     .children(this.render_nav_row(r, p, cx))
             };
@@ -674,7 +676,7 @@ impl HearthApp {
         let offline = reconnect.is_some();
         let me = self.status_button(face, about, p, cx).into_any_element();
         h_flex()
-            .h(px(64.))
+            .h(scaled(64.))
             .flex_none()
             .bg(p.card)
             // the face lines up with those above

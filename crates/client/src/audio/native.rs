@@ -103,8 +103,8 @@ impl AudioEngine {
     }
 
     /// Decode a voice message off the engine's task, then play it over the
-    /// output.
-    pub fn play(&self, file: Vec<u8>) {
+    /// output, `gain` times as loud.
+    pub fn play(&self, file: Vec<u8>, gain: f32) {
         let generation = self.notes.generation.fetch_add(1, Ordering::AcqRel) + 1;
         *self.notes.player.lock() = Playback::Decoding;
         let (notes, events) = (self.notes.clone(), self.events.clone());
@@ -118,7 +118,7 @@ impl AudioEngine {
                     return;
                 }
                 *p = match decoded {
-                    Ok(pcm) => Playback::Playing(Player::new(pcm)),
+                    Ok(pcm) => Playback::Playing(Player::new(pcm, gain)),
                     Err(e) => {
                         tracing::warn!("voice message: {e}");
                         let _ = events
@@ -189,7 +189,9 @@ impl AudioEngine {
             let notes = notes.clone();
             std::thread::Builder::new()
                 .name("hearth-audio-enc".into())
-                .spawn(move || encoder_thread(media, notes, stop, cap_cons, far_cons, queued_ms))?
+                .spawn(move || {
+                    encoder_thread(media, mic, notes, stop, cap_cons, far_cons, queued_ms)
+                })?
         };
         let mix = {
             let (media, stop, events) = (media.clone(), stop.clone(), events.clone());
@@ -244,11 +246,12 @@ fn read_into(cons: &mut rtrb::Consumer<f32>, out: &mut [f32]) {
 }
 
 /// The user's microphone processing settings, as last stored by the engine.
-fn dsp_settings(media: &MediaShared) -> hearth_dsp::Settings {
+fn dsp_settings(media: &MediaShared, mic: bool) -> hearth_dsp::Settings {
     let v = VoiceSettings::from_bits(media.voice.load(Ordering::Relaxed));
     hearth_dsp::Settings {
         echo_cancellation: v.echo_cancellation,
-        noise_suppression: v.noise_suppression,
+        // its networks take memory
+        noise_suppression: v.noise_suppression && mic,
         auto_gain: v.auto_gain,
     }
 }
@@ -264,6 +267,7 @@ fn log_settings(s: hearth_dsp::Settings) {
 
 fn encoder_thread(
     media: Arc<MediaShared>,
+    mic: bool,
     notes: Arc<Notes>,
     stop: Arc<AtomicBool>,
     mut cons: rtrb::Consumer<f32>,
@@ -283,7 +287,7 @@ fn encoder_thread(
         }
     };
     tracing::info!("audio: {} (DRED, OSCE)", codec::version());
-    let settings = dsp_settings(&media);
+    let settings = dsp_settings(&media, mic);
     let mut dsp = hearth_dsp::CaptureProcessor::new(settings);
     log_settings(settings);
     const SUB: usize = hearth_dsp::FRAME;
@@ -301,7 +305,7 @@ fn encoder_thread(
         let muted = media.muted.load(Ordering::Relaxed);
         let send = !muted && media.active.load(Ordering::Acquire);
         let process = send || notes.recorder.lock().is_some();
-        let settings = dsp_settings(&media);
+        let settings = dsp_settings(&media, mic);
         if settings != dsp.settings() {
             dsp.set_settings(settings);
             log_settings(settings);

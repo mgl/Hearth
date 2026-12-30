@@ -2,7 +2,10 @@
 //! operator's file, the environment and the command line, each over the
 //! one before.
 
+use crate::store::{MAX_QUEUE_BYTES, MAX_QUEUE_MSGS};
 use anyhow::{Context, Result, bail, ensure};
+use hearth_proto::MAX_ROOM_SIZE;
+use hearth_proto::rate::{MAX_VIDEO, MIN_VIDEO};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -21,6 +24,7 @@ pub struct Config {
     pub data: Option<PathBuf>,
     pub connections: Connections,
     pub messages: Messages,
+    pub calls: Calls,
     pub files: Files,
     pub bucket: Bucket,
     pub browsers: Browsers,
@@ -32,12 +36,33 @@ pub struct Config {
 pub struct Connections {
     pub max: usize,
     pub per_ip: usize,
+    pub new_per_ip: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Messages {
     #[serde(deserialize_with = "bytes")]
     pub storage: u64,
+    #[serde(deserialize_with = "duration")]
+    pub keep: Duration,
+    pub max_per_device: usize,
+    #[serde(deserialize_with = "bytes")]
+    pub storage_per_device: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Calls {
+    pub max_people: usize,
+    /// Bytes per second.
+    #[serde(deserialize_with = "bytes")]
+    pub video_rate: u64,
+}
+
+impl Calls {
+    /// [`Self::video_rate`] in bits per second, at most `MAX_VIDEO`.
+    pub fn video_bps(&self) -> u32 {
+        u32::try_from(self.video_rate * 8).unwrap_or(MAX_VIDEO)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -52,6 +77,8 @@ pub struct Files {
     pub keep_at_least: Duration,
     #[serde(deserialize_with = "bytes")]
     pub daily_upload: u64,
+    #[serde(deserialize_with = "bytes")]
+    pub daily_upload_per_ip: u64,
     #[serde(deserialize_with = "bytes")]
     pub rate: u64,
 }
@@ -115,6 +142,28 @@ impl Default for Config {
 impl Config {
     fn check(settings: Table) -> Result<Self> {
         let c: Self = settings.try_into()?;
+        let m = &c.messages;
+        ensure!(
+            m.keep >= Duration::from_secs(3600),
+            "messages.keep is below an hour"
+        );
+        ensure!(
+            (100..=MAX_QUEUE_MSGS).contains(&m.max_per_device),
+            "messages.max_per_device is not from 100 to 50,000"
+        );
+        ensure!(
+            (1 << 20..=MAX_QUEUE_BYTES as u64).contains(&m.storage_per_device),
+            "messages.storage_per_device is not from 1 to 256 MiB"
+        );
+        ensure!(
+            (2..=MAX_ROOM_SIZE).contains(&c.calls.max_people),
+            "calls.max_people is not from 2 to 32"
+        );
+        let video = u64::from(MIN_VIDEO / 8)..=u64::from(MAX_VIDEO / 8);
+        ensure!(
+            video.contains(&c.calls.video_rate),
+            "calls.video_rate is not from 12.5 kB to 500 kB"
+        );
         ensure!(
             c.files.max_size <= hearth_proto::MAX_FILE,
             "files.max_size is above 64 GiB, the most the apps accept"
@@ -356,15 +405,26 @@ mod tests {
                 data: Some("hearth-server-data".into()),
                 connections: Connections {
                     max: 50_000,
-                    per_ip: 32
+                    per_ip: 32,
+                    new_per_ip: 100,
                 },
-                messages: Messages { storage: 4 << 30 },
+                messages: Messages {
+                    storage: 4 << 30,
+                    keep: Duration::from_secs(30 * 86_400),
+                    max_per_device: 10_000,
+                    storage_per_device: 64 << 20,
+                },
+                calls: Calls {
+                    max_people: 32,
+                    video_rate: 500_000,
+                },
                 files: Files {
                     max_size: 5_000_000_000,
                     storage: 50 << 30,
                     keep: Duration::from_secs(30 * 86_400),
                     keep_at_least: Duration::from_secs(3 * 86_400),
                     daily_upload: 10 << 30,
+                    daily_upload_per_ip: 30 << 30,
                     rate: 32 << 20,
                 },
                 bucket: Bucket {
@@ -386,6 +446,36 @@ mod tests {
         );
         assert_eq!(Config::default(), Config { data: None, ..c });
         assert!(Config::default().files.max_blob() <= hearth_proto::MAX_BLOB);
+        assert_eq!(Config::default().calls.video_bps(), MAX_VIDEO);
+    }
+
+    #[test]
+    fn limits_have_bounds() {
+        for (key, bounds, beyond) in [
+            ("messages.keep", ["1 hour", "9999 days"], ["59 minutes"; 2]),
+            ("messages.max_per_device", ["100", "50000"], ["99", "50001"]),
+            (
+                "messages.storage_per_device",
+                ["1 MiB", "256 MiB"],
+                ["1023 KiB", "257 MiB"],
+            ),
+            ("calls.max_people", ["2", "32"], ["1", "33"]),
+            (
+                "calls.video_rate",
+                ["12500 B", "500 kB"],
+                ["12499 B", "500001 B"],
+            ),
+        ] {
+            for value in bounds {
+                read("", &[], &[(key, value)]).unwrap();
+            }
+            for value in beyond {
+                let e = error("", &[], &[(key, value)]);
+                assert!(e.starts_with(key), "{key} = {value} says {e:?}");
+            }
+        }
+        let c = read("", &[], &[("calls.video_rate", "12500 B")]).unwrap();
+        assert_eq!(c.calls.video_bps(), MIN_VIDEO);
     }
 
     #[test]

@@ -6,7 +6,9 @@ description: Write, react, reply, search, send files and voice messages, and mak
 ## Write
 
 Type in the composer and press <kbd>Enter</kbd> to send;
-<kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line.
+<kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. **Settings**, **Messages** can
+swap this: <kbd>Enter</kbd> then starts a line, and <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
+sends.
 
 The button beside the field has every emoji, by category or by name:
 <kbd>Enter</kbd> takes the first one found, and <kbd>Shift</kbd>+click picks
@@ -17,6 +19,18 @@ Messages to someone who is offline wait on the relay, encrypted, until they
 connect. If you are offline yourself, Hearth says so at the top of the
 conversation and sends your messages when you reconnect; a message that
 could not be sent is marked **Not sent**.
+
+## How long messages are kept
+
+The relay keeps what waits for you for 30 days, unless its owner chose
+otherwise: **Settings**, **Connection** says how long. If you come back later
+than that, Hearth tells you between which dates messages are missing. When too
+many messages already wait for someone, yours is refused and Hearth says so.
+
+On your device, each conversation keeps its last 5,000 messages, or from 1,000
+to 50,000 in **Settings**, **Messages**. When older ones were deleted, a line at
+the top of the conversation says so. In a group where one member writes nearly
+everything, their own messages make place first.
 
 ## React, reply, edit, delete
 
@@ -64,15 +78,17 @@ relay never sees what you look for.
 Click the paperclip left of the composer, or drop files on the conversation
 (desktop). They are encrypted on your device before they leave it. Images show
 inline: click one to see it on its own, zoom with the wheel, drag to move it,
-and go to the next with the arrows.
+and go to the next with the arrows. In **Settings**, **Messages**, you can have
+them shown only when you ask for each.
 
 A file can be as large as your relay allows: 5 GB, unless its owner chose
 otherwise. The paperclip says how much. The relay keeps files for 30 days by
 default, and less if it runs out of space.
 
 To keep a file, click **Save**, or **Save as…** after a right click on a
-picture: the desktop app asks where, the browser puts
-it in your downloads. The cross on a file stops its transfer.
+picture: the desktop app asks where, or puts it in the folder you chose in
+**Settings**, **Messages**; the browser puts it in your downloads. The cross on
+a file stops its transfer.
 
 Transfers go on by themselves after a disconnection. In the desktop app, they
 also go on after you close Hearth and start it again, as long as you leave the

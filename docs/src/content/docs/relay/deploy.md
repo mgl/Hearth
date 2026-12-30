@@ -112,10 +112,11 @@ single user. The Grafana dashboard and the alert rules are in
 
 ## Upgrades
 
-Hearth is not at 1.0 yet: a new version can change the protocol, and a relay
-and apps of different versions may not talk to each other. Upgrade the relay
-and the apps together, and read the
-[changelog](https://github.com/mgl/hearth/blob/main/CHANGELOG.md) first. Keep
+Versions follow [SemVer](https://semver.org). Until 1.0, a new second number
+(0.1 to 0.2) can change the protocol, and a relay and apps on either side of it
+may not talk to each other: upgrade them together. A new third number (0.1.0 to
+0.1.1) breaks nothing. What breaks is marked **Breaking** in the
+[changelog](https://github.com/mgl/hearth/blob/main/CHANGELOG.md). Keep
 the data folder: the certificate, the queued messages and the files stay.
 
 ## Security

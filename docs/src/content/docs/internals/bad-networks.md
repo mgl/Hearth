@@ -38,6 +38,7 @@ The usual weak networks run in CI with limits: see
 |---|---|
 | **Loss** | Each packet carries a compressed copy of the last moments of speech (FEC, then DRED), from the start of a call. The relay tells the senders what the listeners lose. |
 | **Bursts** | The playout delay grows up to 240 ms, to wait for the packet that rebuilds the burst. |
+| **File on a narrow link** | Fewer chunks on their way at once, so that messages wait for 128 KiB of the file at most, and not for all of it. |
 | **Narrow link** | Down to 6 kb/s of Opus in 120 ms packets, 12 kb/s on the wire. Connecting gets more time after each timeout. |
 | **Blocked UDP** | TLS over TCP on the same port; a WebSocket in the browser. |
 | **Web-only firewall** | [Put the relay on port 443](../../relay/deploy/#restrictive-networks). |

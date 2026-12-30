@@ -8,7 +8,11 @@ use std::time::Duration;
 fn config(max: usize, per_ip: usize) -> Config {
     Config {
         listen: "127.0.0.1:0".parse().unwrap(),
-        connections: Connections { max, per_ip },
+        connections: Connections {
+            max,
+            per_ip,
+            new_per_ip: 100,
+        },
         ..Default::default()
     }
 }
@@ -38,13 +42,18 @@ async fn new_limits_apply_without_closing_connections() {
 }
 
 #[tokio::test]
-async fn file_limits_follow_the_settings() {
+async fn limits_follow_the_settings() {
     use hearth_proto::{ClientMsg, ErrorCode, ServerMsg};
     let server = hearth_server::start(config(9, 9)).await.unwrap();
     let mut new = config(9, 9);
     new.files.max_size = 1000;
+    new.messages.keep = std::time::Duration::from_secs(7200);
     server.reload(&new).unwrap();
     let mut peer = common::Peer::anonymous(server.addr).await;
+    let ServerMsg::Welcome { keep_messages, .. } = peer.welcome else {
+        panic!("{:?}", peer.welcome);
+    };
+    assert_eq!(keep_messages, 7200);
     for (size, fits) in [(1016, true), (1017, false)] {
         let tokens = vec![];
         let create = ClientMsg::BlobCreate {

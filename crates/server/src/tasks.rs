@@ -1,10 +1,12 @@
 //! What the relay does as long as it runs: take connections, share the
 //! downlinks of calls, clean up and save.
 
+use crate::networks::Network;
 use crate::store::{SHARES, Share};
 use crate::telemetry::rejected;
 use crate::{Shared, bucket, cluster, conn};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -16,17 +18,32 @@ const MAINTENANCE: Duration = Duration::from_secs(15);
 /// How often a day of files may leave the bucket.
 const BUCKET: Duration = Duration::from_secs(3600);
 
+/// Whether an address has to show that it is its own before anything is spent
+/// on it.
+fn must_prove(peer: bool, proved: bool, doubtful: impl FnOnce() -> bool) -> bool {
+    !peer && !proved && doubtful()
+}
+
 /// Take the QUIC connections of clients and of the other relays.
 pub async fn accept_quic(shared: Arc<Shared>, endpoint: quinn::Endpoint) {
     while let Some(incoming) = endpoint.accept().await {
         let ip = incoming.remote_address().ip();
         let peer = shared.cluster.is_peer(ip.to_canonical());
+        let network = Network::from(ip);
+        let per_ip = shared.config.read().connections.per_ip;
+        let pending = shared.pending.load(Relaxed);
+        let proved = incoming.remote_address_validated();
+        if must_prove(peer, proved, || {
+            shared.networks.doubtful(network, per_ip, pending)
+        }) {
+            // it comes again with the proof
+            let _ = incoming.retry();
+            continue;
+        }
         let over = if shared.full() {
             Some("limit")
-        } else if conn::ip_admit(&shared, ip) {
-            None
         } else {
-            Some("ip_limit")
+            shared.networks.admit(network, per_ip).err()
         };
         if let Some(limit) = over
             && !peer
@@ -37,7 +54,10 @@ pub async fn accept_quic(shared: Arc<Shared>, endpoint: quinn::Endpoint) {
         }
         let shared = shared.clone();
         shared.conns.clone().spawn(async move {
-            match incoming.await {
+            shared.pending.fetch_add(1, Relaxed);
+            let made = incoming.await;
+            shared.pending.fetch_sub(1, Relaxed);
+            match made {
                 Ok(c) => conn::handle(shared.clone(), c, over).await,
                 Err(e) => {
                     rejected("quic", "tls");
@@ -45,7 +65,7 @@ pub async fn accept_quic(shared: Arc<Shared>, endpoint: quinn::Endpoint) {
                 }
             }
             if over.is_none() {
-                conn::ip_release(&shared, ip);
+                shared.networks.release(network);
             }
         });
     }
@@ -64,9 +84,10 @@ pub async fn accept_tcp(shared: Arc<Shared>, listener: TcpListener, tls: TlsAcce
             rejected("tcp", "limit");
             continue;
         }
-        let ip = remote.ip();
-        if !conn::ip_admit(&shared, ip) {
-            rejected("tcp", "ip_limit");
+        let network = Network::from(remote.ip());
+        let per_ip = shared.config.read().connections.per_ip;
+        if let Err(limit) = shared.networks.admit(network, per_ip) {
+            rejected("tcp", limit);
             continue;
         }
         hearth_proto::tcp::tune(&stream);
@@ -85,7 +106,7 @@ pub async fn accept_tcp(shared: Arc<Shared>, listener: TcpListener, tls: TlsAcce
                 // the relay stops
                 None => {}
             }
-            conn::ip_release(&shared, ip);
+            shared.networks.release(network);
         });
     }
 }
@@ -140,9 +161,24 @@ pub async fn maintain(shared: Arc<Shared>) {
         if let Err(e) = shared.certs.rotate() {
             tracing::error!("browser certificate rotation failed: {e:#}");
         }
+        cluster::owner::tell_refused(&shared);
+        shared.networks.forget(hearth_proto::now_millis());
         shared.blobs.expire(hearth_proto::now_millis()).await;
         shared.store.repair().await;
         let expire = move |s: &mut Share| s.expire(first, hearth_proto::now_millis());
         let _ = shared.store.with_share(first, expire).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_address_that_is_doubted_and_did_not_prove_itself_must() {
+        assert!(must_prove(false, false, || true));
+        assert!(!must_prove(false, false, || false));
+        assert!(!must_prove(false, true, || true), "once is enough");
+        assert!(!must_prove(true, false, || true), "another relay");
     }
 }

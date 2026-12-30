@@ -32,12 +32,32 @@ pub type IdentityKey = [u8; 32];
 pub type RoomId = [u8; 16];
 /// A member of a room, as the relay knows it.
 pub type MemberId = [u8; 32];
+/// What tells the relay that a sender is no stranger to the recipient: drawn
+/// at random by the recipient, who gives the same to all their contacts, so
+/// that it does not tell one from another. A stranger's messages have a small
+/// place of their own in the queue: they cannot fill it.
+pub type Pass = [u8; 16];
+
+/// To whom something goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Recipient {
+    pub who: IdentityKey,
+    /// Theirs, if they gave it to us.
+    pub pass: Option<Pass>,
+}
+
+impl From<IdentityKey> for Recipient {
+    fn from(who: IdentityKey) -> Self {
+        Self { who, pass: None }
+    }
+}
+
 /// An attachment stored on the relay: random, chosen by the relay. Whoever
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
-/// Version 13: signals ([`ClientMsg::Signal`]).
-pub const PROTOCOL_VERSION: u16 = 13;
+/// Version 14: passes ([`Pass`]).
+pub const PROTOCOL_VERSION: u16 = 15;
 pub const ALPN: &[u8] = b"hearth/1";
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
@@ -210,7 +230,10 @@ pub enum ClientMsg {
     PublishBundle {
         key: Box<PublicKey>,
         signed_prekey: Box<SignedPrekey>,
+        /// In place of any other we had.
+        pass: Pass,
     },
+    /// Once we have a bundle there.
     UploadOneTime {
         keys: Vec<OneTimePrekey>,
     },
@@ -218,10 +241,12 @@ pub enum ClientMsg {
         req: u32,
         identity: IdentityKey,
     },
-    /// Fan-out an opaque E2E payload. The server queues it for offline recipients.
+    /// Fan-out an opaque E2E payload. The server queues it for offline
+    /// recipients. It is sent once one of them gets it: a queue that is full
+    /// does not keep it from the others.
     Send {
         req: u32,
-        to: Vec<IdentityKey>,
+        to: Vec<Recipient>,
         #[serde(with = "serde_bytes")]
         payload: Vec<u8>,
     },
@@ -322,9 +347,10 @@ pub enum ClientMsg {
     },
     /// Hand an opaque E2E payload, of at most [`MAX_SIGNAL`] bytes, to those
     /// of `to` who are connected, as [`ServerMsg::Signal`]. The relay keeps
-    /// nothing for the others, and does not say who got it.
+    /// nothing for the others, and does not say who got it. It takes the
+    /// [`Pass`] of each.
     Signal {
-        to: Vec<IdentityKey>,
+        to: Vec<Recipient>,
         #[serde(with = "serde_bytes")]
         payload: Vec<u8>,
     },
@@ -375,6 +401,8 @@ pub enum ErrorCode {
     QuotaExceeded,
     /// An upload token already spent, expired or never granted.
     BadToken,
+    /// The network of the client has had what one may have in a day.
+    NetworkLimit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -384,9 +412,14 @@ pub enum ServerMsg {
         /// The id of the signed prekey that the relay serves for us: no need
         /// to publish it again.
         signed_prekey: Option<[u8; 32]>,
+        /// The [`Pass`] that it takes for ours.
+        pass: Option<Pass>,
         /// The largest file that this relay's operator wants, before it is
         /// sealed. The relay only sees blobs: apps check it.
         max_file: u64,
+        /// Seconds that a message waits for its recipient. Someone who was
+        /// away for longer may have missed some: apps say so.
+        keep_messages: u64,
     },
     Bundle {
         req: u32,
@@ -399,8 +432,17 @@ pub enum ServerMsg {
         ts: u64,
         payload: Bytes,
     },
+    /// The relay has it, but for `full`: too many messages wait for these
+    /// already.
     Sent {
         req: u32,
+        full: Vec<IdentityKey>,
+    },
+    /// Messages to this identity that found no room since it was last told.
+    Refused {
+        /// Those that came without its [`Pass`].
+        strangers: u32,
+        others: u32,
     },
     Error {
         req: u32,

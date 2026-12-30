@@ -17,6 +17,8 @@ pub mod capture;
 #[cfg(all(feature = "codec", not(target_arch = "wasm32")))]
 pub mod codec;
 pub mod codecs;
+#[cfg(all(windows, any(feature = "capture", feature = "hardware")))]
+mod foundation;
 #[cfg(all(feature = "hardware", not(target_arch = "wasm32")))]
 pub mod hardware;
 pub mod ladder;

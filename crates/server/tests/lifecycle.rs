@@ -62,6 +62,7 @@ async fn a_relay_saves_what_changed_while_it_runs() {
     let _ = std::fs::remove_dir_all(&dir);
     let server = hearth_server::start(config(&dir)).await.unwrap();
     let mut peer = common::Peer::new(server.addr).await;
+    peer.publish().await;
     let mut prekeys = hearth_crypto::x3dh::PrekeyStore::new(hearth_proto::now_millis());
     let keys = prekeys.generate_one_time(1);
     let key = keys[0].key;

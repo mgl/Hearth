@@ -4,6 +4,9 @@
 use super::alerts::Ring;
 use super::*;
 
+/// None lasts that long: past it, the device takes no sound, and closes.
+const STUCK: Duration = Duration::from_secs(6);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Sound {
     /// Over and over, until they answer.
@@ -44,9 +47,11 @@ impl Engine {
         if sound == Sound::Message && self.call.is_some() {
             return;
         }
+        let gain = self.st.alerts.gain();
         self.notes.sound = match self.note_audio(false) {
             Ok(a) => {
-                a.play(sound.file().to_vec());
+                a.play(sound.file().to_vec(), gain);
+                self.notes.sound_until = Some(Instant::now() + STUCK);
                 Some(sound)
             }
             Err(e) => {
@@ -59,7 +64,11 @@ impl Engine {
     /// A few times a second: close what the last sound needed once it is
     /// over, and play the one of a call that nobody has answered yet again.
     pub(super) fn sounds_progress(&mut self) {
-        if self.notes.sound.is_some() && !self.plays() {
+        let stuck = self.notes.sound_until.is_some_and(|t| t <= Instant::now());
+        if self.notes.sound.is_some() && (stuck || !self.plays()) {
+            if let Some(a) = self.note_player().filter(|_| stuck) {
+                a.stop_playing();
+            }
             self.notes.sound = None;
             self.release_note_audio();
         }
@@ -192,6 +201,21 @@ mod tests {
         ends(&b);
         b.e.sounds_progress();
         assert!(b.e.notes.audio.is_none(), "the devices are closed");
+    }
+
+    /// Else the app would wait for the end of the sound, and draw, for ever.
+    #[tokio::test]
+    async fn a_device_that_takes_no_sound_is_closed() {
+        let mut b = Bench::new("sound-stuck");
+        b.friend();
+        b.e.notes.audio = Some(audio(&b));
+        b.e.sound(Sound::Message);
+        b.e.sounds_progress();
+        assert!(b.e.notes.audio.is_some() && b.e.plays());
+        b.e.notes.sound_until = Some(Instant::now());
+        b.e.sounds_progress();
+        assert_eq!(b.e.notes.sound, None);
+        assert!(b.e.notes.audio.is_none());
     }
 
     #[tokio::test]

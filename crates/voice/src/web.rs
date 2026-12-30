@@ -68,6 +68,9 @@ extern "C" {
     fn id(this: &Message) -> u32;
     #[wasm_bindgen(method, getter)]
     fn data(this: &Message) -> Vec<u8>;
+    // play
+    #[wasm_bindgen(method, getter)]
+    fn gain(this: &Message) -> f32;
 }
 
 /// Decoder complexity in the browser: the codec runs as wasm (SIMD, no
@@ -288,7 +291,7 @@ impl Voice {
                 self.playing = m.id();
                 self.player = None;
                 match note::decode(&m.data()) {
-                    Ok(pcm) => self.player = Some(Player::new(pcm)),
+                    Ok(pcm) => self.player = Some(Player::new(pcm, m.gain())),
                     Err(e) => self.error("note-error", &e.to_string()),
                 }
             }

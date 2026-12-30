@@ -16,7 +16,12 @@ impl Engine {
             muted: c.muted,
             pinned: c.pinned,
             lifetime: c.lifetime,
+            left_out: self.left_out_of(&ConvId::Direct(*id)),
         })
+    }
+
+    fn left_out_of(&self, conv: &ConvId) -> u32 {
+        self.st.left_out.get(conv).copied().unwrap_or(0)
     }
 
     pub(super) fn group_view(&self, g: &GroupId) -> Option<GroupView> {
@@ -36,6 +41,7 @@ impl Engine {
             muted: gr.muted,
             pinned: gr.pinned,
             lifetime: gr.state.lifetime,
+            left_out: self.left_out_of(&ConvId::Group(*g)),
             voice: self.in_voice(g).into_iter().collect(),
         })
     }
@@ -70,6 +76,7 @@ impl Engine {
             appearance: self.st.appearance,
             proxy: self.st.proxy.clone(),
             picker: self.st.picker.clone(),
+            preferences: self.st.preferences.clone(),
             language: self.st.language.clone(),
             devices: self.st.devices.clone(),
             alerts: self.st.alerts,

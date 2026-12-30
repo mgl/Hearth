@@ -7,7 +7,7 @@ mod common;
 use common::Peer;
 use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::{
-    ClientMsg, ErrorCode, MAX_ONE_TIME_PREKEYS, MAX_PAYLOAD, MAX_RECIPIENTS, ServerMsg,
+    ClientMsg, ErrorCode, MAX_ONE_TIME_PREKEYS, MAX_PAYLOAD, MAX_RECIPIENTS, Recipient, ServerMsg,
 };
 
 async fn relay() -> hearth_server::ServerHandle {
@@ -36,6 +36,7 @@ async fn publish(p: &mut Peer, spoil_key: bool, spoil_spk: bool) {
     p.send(&ClientMsg::PublishBundle {
         key,
         signed_prekey: Box::new(signed_prekey),
+        pass: common::PASS,
     })
     .await;
 }
@@ -114,13 +115,13 @@ async fn one_time_prekeys_are_capped_and_their_owner_told_when_low() {
 async fn messages_are_checked_before_they_fan_out() {
     let server = relay().await;
     let mut a = Peer::anonymous(server.addr).await;
-    let b = Peer::new(server.addr).await.id.public;
+    let b = Recipient::from(Peer::new(server.addr).await.id.public);
     let someone = |i: usize| {
         let mut k = [7u8; 32];
         k[..8].copy_from_slice(&(i as u64).to_be_bytes());
-        k
+        Recipient::from(k)
     };
-    let mut send = async |to: Vec<[u8; 32]>, len: usize| {
+    let mut send = async |to: Vec<Recipient>, len: usize| {
         a.send(&ClientMsg::Send {
             req: 5,
             to,
@@ -128,7 +129,7 @@ async fn messages_are_checked_before_they_fan_out() {
         })
         .await;
         match a.next().await {
-            ServerMsg::Sent { req: 5 } => None,
+            ServerMsg::Sent { req: 5, .. } => None,
             ServerMsg::Error { req: 5, code } => Some(code),
             m => panic!("{m:?}"),
         }
@@ -162,11 +163,11 @@ async fn acknowledged_messages_are_not_delivered_again() {
     for (req, text) in [(1, b"first".to_vec()), (2, b"second".to_vec())] {
         a.send(&ClientMsg::Send {
             req,
-            to: vec![b.id.public],
+            to: vec![b.id.public.into()],
             payload: text,
         })
         .await;
-        assert_eq!(a.next().await, ServerMsg::Sent { req });
+        assert_eq!(a.next().await, ServerMsg::Sent { req, full: vec![] });
     }
     assert_eq!(server.queued_for(&b.id.public).await, 2);
     assert_eq!(server.queued_for(&[1; 32]).await, 0);

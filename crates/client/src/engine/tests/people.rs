@@ -385,12 +385,15 @@ async fn what_cannot_wait_passes_before_most_of_what_is_left_to_send() {
     b.e.send_outbox();
     assert_eq!(carried(&mut b), Vec::from_iter(1..=64), "once each");
     // each answer makes room for the next
-    b.e.server_msg(ServerMsg::Sent { req: 5 });
+    b.e.server_msg(ServerMsg::Sent {
+        req: 5,
+        full: vec![],
+    });
     let (req, code) = (6, ErrorCode::QueueFull);
     b.e.server_msg(ServerMsg::Error { req, code });
     assert_eq!(carried(&mut b), [65, 66]);
     for req in 1..=200 {
-        b.e.server_msg(ServerMsg::Sent { req });
+        b.e.server_msg(ServerMsg::Sent { req, full: vec![] });
     }
     assert_eq!(carried(&mut b), Vec::from_iter(67..=200), "all in the end");
     assert!(b.e.st.outbox.is_empty());

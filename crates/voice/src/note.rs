@@ -165,12 +165,13 @@ fn decode_within(file: &[u8], limit: u64) -> Result<Vec<f32>, NoteError> {
 pub struct Player {
     pcm: Vec<f32>,
     pos: usize,
+    gain: f32,
 }
 
 impl Player {
-    /// 48 kHz mono, as [`decode`] gives it.
-    pub fn new(pcm: Vec<f32>) -> Self {
-        Self { pcm, pos: 0 }
+    /// 48 kHz mono, as [`decode`] gives it, and how much louder it plays.
+    pub fn new(pcm: Vec<f32>, gain: f32) -> Self {
+        Self { pcm, pos: 0, gain }
     }
 
     /// Add the next samples to `out`; past the end, nothing.
@@ -178,7 +179,7 @@ impl Player {
         let next = &self.pcm[self.pos..];
         let n = next.len().min(out.len());
         for (o, s) in out.iter_mut().zip(&next[..n]) {
-            *o = (*o + s).clamp(-1.0, 1.0);
+            *o = (*o + s * self.gain).clamp(-1.0, 1.0);
         }
         self.pos += n;
     }
@@ -631,7 +632,7 @@ mod tests {
 
     #[test]
     fn the_player_adds_the_message_over_the_output() {
-        let mut p = Player::new(vec![0.5; FRAME + 100]);
+        let mut p = Player::new(vec![0.5; FRAME + 100], 1.0);
         assert_eq!(p.duration_ms(), 22);
         let mut out = [0.25f32; FRAME];
         p.mix_into(&mut out);
@@ -648,10 +649,14 @@ mod tests {
         let mut out = [0.0f32; FRAME];
         p.mix_into(&mut out);
         assert!(out.iter().all(|&v| v == 0.0));
-        let mut p = Player::new(vec![-0.75; 10]);
+        let mut p = Player::new(vec![-0.75; 10], 1.0);
         let mut out = [-0.5f32; 10];
         p.mix_into(&mut out);
         assert_eq!(out, [-1.0; 10]);
+        let mut p = Player::new(vec![0.5; 10], 0.5);
+        let mut out = [0.25f32; 10];
+        p.mix_into(&mut out);
+        assert_eq!(out, [0.5; 10], "quieter");
     }
 
     #[test]

@@ -96,6 +96,18 @@ fn fmt_length(secs: u32) -> String {
     }
 }
 
+/// Lines and characters of a message shown at first.
+const FOLD_LINES: usize = 30;
+const FOLD_CHARS: usize = 3000;
+
+/// The start of a text too long to show at once.
+fn fold(text: &str) -> Option<&str> {
+    let line = text.match_indices('\n').nth(FOLD_LINES - 1).map(|l| l.0);
+    let char = text.char_indices().nth(FOLD_CHARS).map(|c| c.0);
+    let end = line.into_iter().chain(char).min()?;
+    Some(text[..end].trim_end())
+}
+
 /// Where the links of a text are: web pages, and invites to Hearth.
 fn links(text: &str) -> Vec<Range<usize>> {
     let mut links: Vec<Range<usize>> = Vec::new();
@@ -114,13 +126,16 @@ fn links(text: &str) -> Vec<Range<usize>> {
         let rest = &text[from..];
         let end = rest.find(|c: char| c.is_whitespace() || "<>\"".contains(c));
         let mut link = &rest[..end.unwrap_or(rest.len())];
+        let count = |c| link.matches(c).count();
+        let mut unopened = count(')').saturating_sub(count('('));
         // what ends the sentence is not the link's, nor a parenthesis it does
         // not open
         while let Some(shorter) = link
             .strip_suffix(|c| ".,;:!?'*_…»".contains(c))
             .or_else(|| {
-                let open = |c| link.matches(c).count();
-                link.strip_suffix(')').filter(|_| open('(') < open(')'))
+                let shorter = link.strip_suffix(')').filter(|_| unopened > 0)?;
+                unopened -= 1;
+                Some(shorter)
             })
         {
             link = shorter;
@@ -143,23 +158,6 @@ pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
         (Some(a), None) => a.name.clone(),
         (None, None) => String::new(),
     }
-}
-
-/// Above the oldest message, when there were others before it.
-fn forgotten_line(p: Pal) -> Div {
-    small(
-        t!(
-            "Older messages are gone: this device keeps the last %{max} of each conversation.",
-            max = HISTORY_PER_CONV
-        ),
-        p,
-    )
-    .w_full()
-    .max_w(px(COLUMN_W))
-    .mx_auto()
-    .px_5()
-    .pt_4()
-    .text_center()
 }
 
 /// The day of the messages below.
@@ -452,7 +450,7 @@ impl HearthApp {
         };
         v_flex()
             .w_full()
-            .when(ix == 0 && self.forgets(), |d| d.child(forgotten_line(p)))
+            .when(ix == 0, |d| d.children(self.forgotten_line(p, cx)))
             .when(new_day, |d| d.child(day_line(ts, p)))
             .child(row)
             .into_any_element()
@@ -554,7 +552,7 @@ impl HearthApp {
                             h_flex()
                                 .items_baseline()
                                 .gap_2()
-                                .line_height(px(22.))
+                                .line_height(scaled(22.))
                                 .child(
                                     self.person(format!("name-{}", hex(&id)), m.from, name, cx)
                                         .min_w_0()
@@ -659,18 +657,51 @@ impl HearthApp {
         }
     }
 
-    /// The text of the message at `ix`, whose links open.
-    fn render_text(&self, ix: usize, m: &MessageView, cx: &mut Context<Self>) -> Words {
+    /// A message's text, of which only the start shows if it is long.
+    fn render_text(&self, ix: usize, m: &MessageView, cx: &mut Context<Self>) -> AnyElement {
+        let Some(start) = fold(&m.body) else {
+            return self.render_words(ix, m.id, &m.body, cx).into_any_element();
+        };
+        let (id, open) = (m.id, self.unfolded.contains(&m.id));
+        let text = if open { &m.body } else { start };
+        let more = if open {
+            t!("Show less")
+        } else {
+            t!("Show more")
+        };
+        let turn = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if !this.unfolded.remove(&id) {
+                this.unfolded.insert(id);
+            }
+            this.remeasure(id);
+            cx.notify();
+        });
+        v_flex()
+            .items_start()
+            .gap_1()
+            .child(self.render_words(ix, id, text, cx))
+            .child(
+                Button::new(SharedString::from(format!("fold-{}", hex(&id))))
+                    .label(more)
+                    .link()
+                    .small()
+                    .on_click(turn),
+            )
+            .into_any_element()
+    }
+
+    /// The text `body` of the message at `ix`, whose links open.
+    fn render_words(&self, ix: usize, id: MsgId, body: &str, cx: &mut Context<Self>) -> Words {
         let words = Words::new(
-            format!("text-{}", hex(&m.id)),
-            m.body.clone(),
+            format!("text-{}-{}", hex(&id), body.len()),
+            body.to_string(),
             ix,
             self.aimed.clone(),
         );
-        let links = links(&m.body);
-        let mut named = self.mentions_in(&m.body);
+        let links = links(body);
+        let mut named = self.mentions_in(body);
         named.retain(|(r, _)| !links.iter().any(|l| l.contains(&r.start)));
-        let mut colored = in_color(&m.body);
+        let mut colored = in_color(body);
         colored.retain(|(r, _)| {
             let styled = links.iter().chain(named.iter().map(|(r, _)| r));
             !styled.into_iter().any(|s| s.contains(&r.start))
@@ -942,6 +973,26 @@ mod tests {
         let signs: Vec<_> = found.iter().map(|(r, _)| &text[r.clone()]).collect();
         assert_eq!(signs, ["❤️", "👩‍❤️‍👨", "1️⃣"]);
         assert!(in_color("plain ❤").is_empty());
+    }
+
+    #[test]
+    fn a_long_message_shows_its_start() {
+        assert_eq!(fold("hello\nyou"), None);
+        assert_eq!(fold(&"a\n".repeat(FOLD_LINES - 1)), None);
+        let lines = "a\n".repeat(4000);
+        assert_eq!(fold(&lines).unwrap().lines().count(), FOLD_LINES);
+        assert_eq!(fold(&"é".repeat(FOLD_CHARS)), None);
+        let long = "é".repeat(8000);
+        assert_eq!(fold(&long).unwrap().chars().count(), FOLD_CHARS);
+        assert_eq!(fold(&"\n".repeat(40)), Some(""));
+    }
+
+    #[test]
+    fn a_link_with_a_long_tail_is_found_at_once() {
+        let text = format!("http://a.b/(x){}", ")".repeat(1_000_000));
+        let found = links(&text);
+        assert_eq!(found.len(), 1);
+        assert_eq!(&text[found[0].clone()], "http://a.b/(x)");
     }
 
     #[test]

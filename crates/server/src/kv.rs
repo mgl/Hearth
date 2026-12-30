@@ -22,6 +22,9 @@ pub enum Table {
     /// The payloads, under the same keys.
     Payloads,
     Bundles,
+    /// The pass of each identity that has a bundle, which every message
+    /// needs.
+    Passes,
     OneTime,
     /// When each identity that has one of the two was last there.
     Seen,
@@ -32,10 +35,11 @@ pub enum Table {
 
 /// Each with its name on disk, and the bytes that gather in memory before
 /// they are sorted into a file.
-const TABLES: [(Table, &str, u64); 7] = [
+const TABLES: [(Table, &str, u64); 8] = [
     (Table::Waiting, "waiting", 8 << 20),
     (Table::Payloads, "payloads", 32 << 20),
     (Table::Bundles, "bundles", 8 << 20),
+    (Table::Passes, "passes", 2 << 20),
     (Table::OneTime, "one-time", 8 << 20),
     (Table::Seen, "seen", 2 << 20),
     (Table::Records, "records", 8 << 20),

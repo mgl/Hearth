@@ -162,11 +162,17 @@ async fn send(from: &mut Peer, to: &[IdentityKey], text: &str) {
     let payload = text.as_bytes().to_vec();
     let m = ClientMsg::Send {
         req: 9,
-        to: to.to_vec(),
+        to: to.iter().map(|who| (*who).into()).collect(),
         payload,
     };
     from.send(&m).await;
-    assert_eq!(from.next().await, ServerMsg::Sent { req: 9 });
+    assert_eq!(
+        from.next().await,
+        ServerMsg::Sent {
+            req: 9,
+            full: vec![]
+        }
+    );
 }
 
 /// The next `count` messages for `to`, acknowledged.
@@ -232,8 +238,12 @@ async fn a_signal_reaches_clients_of_every_relay_once() {
     for i in 0..9 {
         people.push(Peer::new(c.addr(i % 3)).await);
     }
+    for p in &mut people {
+        p.publish().await;
+    }
     let gone = Identity::generate().public;
-    let to: Vec<_> = people.iter().map(|p| p.id.public).chain([gone]).collect();
+    let to = people.iter().map(|p| p.id.public).chain([gone]);
+    let to = to.map(common::known).collect();
     let mut anon = Peer::anonymous(c.addr(0)).await;
     let payload = b"online".to_vec();
     anon.send(&ClientMsg::Signal { to, payload }).await;
@@ -274,6 +284,7 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
     let publish = ClientMsg::PublishBundle {
         key: Box::new(alice.id.key().clone()),
         signed_prekey,
+        pass: common::PASS,
     };
     alice.send(&publish).await;
     let keys = store.generate_one_time(30);
@@ -301,7 +312,9 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
     let welcome = ServerMsg::Welcome {
         one_time_remaining: 18,
         signed_prekey: Some(published),
+        pass: Some(common::PASS),
         max_file: Config::default().files.max_size,
+        keep_messages: 30 * 86_400,
     };
     assert_eq!(alice.welcome, welcome);
     // whichever relay stops, the bundle is there; and none comes back
