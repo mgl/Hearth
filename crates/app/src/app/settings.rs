@@ -944,6 +944,25 @@ impl HearthApp {
         card(rows.into_iter().map(|r| r.into_any_element()), p)
     }
 
+    /// What closing the window does.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn background_option(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        let text = (
+            t!("Keep running when the window is closed"),
+            t!(
+                "You still get calls and messages, and a call goes on. To quit, use the icon \
+                 near the clock, or %{key}+Q in the window.",
+                key = crate::app::COMMAND_KEY
+            ),
+        );
+        let set = |this: &mut Self, on| {
+            this.background = Some(on);
+            this.client.send(Command::SetBackground(Some(on)));
+        };
+        let on = self.background != Some(false);
+        self.option("background", text, on, set, p, cx)
+    }
+
     fn connection_part(&self, s: &Settings, p: Pal, cx: &mut Context<Self>) -> Div {
         let (color, status) = self.status(p);
         let status = h_flex()
@@ -1012,7 +1031,7 @@ impl HearthApp {
                 this.client.send(Command::SetUpdates(on));
                 #[cfg(not(target_arch = "wasm32"))]
                 if !on {
-                    hearth_client::update::forget();
+                    crate::updates::forget();
                 }
             };
             let text = (

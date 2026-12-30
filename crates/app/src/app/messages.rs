@@ -319,7 +319,7 @@ impl HearthApp {
         });
     }
 
-    fn keep_draft(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn keep_draft(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value();
         if let Some(conv) = self.current.filter(|_| !text.trim().is_empty()) {
             self.drafts.insert((conv, self.channel.clone()), text);

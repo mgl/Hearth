@@ -19,6 +19,15 @@ impl Idle {
     pub(super) fn used(&mut self) {
         self.last = hearth_client::now_millis();
     }
+
+    /// How long until it locks after so many minutes, or nothing once it is
+    /// time. Never while the user is busy without the mouse or the keyboard.
+    pub(super) fn left(&mut self, after: u16, busy: bool, now: u64) -> Option<Duration> {
+        if busy {
+            self.last = now;
+        }
+        left(after, self.last, now)
+    }
 }
 
 /// How long until it locks: nothing left once it is time. A clock put back
@@ -29,12 +38,15 @@ fn left(after: u16, last: u64, now: u64) -> Option<Duration> {
     (left > 0).then(|| Duration::from_millis(left))
 }
 
+/// Minutes without the user before it locks.
+pub(super) fn locks_after(all: &Together) -> Option<u16> {
+    all.passphrase()?;
+    all.settings()?.auto_lock
+}
+
 impl Relays {
-    /// Minutes without the user before it locks.
     fn locks_after(&self) -> Option<u16> {
-        let all = &self.opener.together;
-        all.passphrase()?;
-        all.settings()?.auto_lock
+        locks_after(&self.opener.together)
     }
 
     /// Whether the relay on screen asks for the passphrase again.
@@ -43,7 +55,7 @@ impl Relays {
         app.is_some_and(|a| a.read(cx).lock.on())
     }
 
-    fn apps(&self, cx: &App) -> Vec<Entity<HearthApp>> {
+    pub(super) fn apps(&self, cx: &App) -> Vec<Entity<HearthApp>> {
         let apps = self.spaces.iter().filter_map(|s| s.app(cx).cloned());
         apps.collect()
     }
@@ -54,10 +66,8 @@ impl Relays {
         if self.locked(cx) {
             return None;
         }
-        if self.apps(cx).iter().any(|a| a.read(cx).listens()) {
-            self.idle.used();
-        }
-        let left = left(after, self.idle.last, hearth_client::now_millis());
+        let busy = self.apps(cx).iter().any(|a| a.read(cx).listens());
+        let left = self.idle.left(after, busy, hearth_client::now_millis());
         if left.is_none() {
             self.lock(window, cx);
         }
@@ -157,6 +167,20 @@ impl Relays {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_puts_it_off() {
+        let minute = 60_000;
+        let mut idle = Idle {
+            last: minute,
+            waiting: None,
+        };
+        let minutes = |n: u64| Some(Duration::from_secs(60 * n));
+        assert_eq!(idle.left(5, false, 2 * minute), minutes(4));
+        assert_eq!(idle.left(5, true, 9 * minute), minutes(5));
+        assert_eq!(idle.left(5, false, 13 * minute), minutes(1));
+        assert_eq!(idle.left(5, false, 14 * minute), None);
+    }
 
     #[test]
     fn it_is_time_once_so_many_minutes_went_by() {

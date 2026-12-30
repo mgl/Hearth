@@ -151,7 +151,7 @@ impl HearthApp {
                 }
                 if !window.is_window_active() {
                     let about = About::Conv(a.conv, a.channel);
-                    self.notify(about, say(&a.title), say(&a.body), Vec::new(), cx);
+                    self.notices.show(about, say(&a.title), say(&a.body), cx);
                 }
             }
             Event::AlertSettings(a) => self.alerts = a,
@@ -254,13 +254,22 @@ impl HearthApp {
             h.sort_by_key(|m| m.ts);
         }
         self.fold_groups();
-        // reopen the most recently active conversation
+        // the conversation of the window before this one, or the most recently
+        // active
+        #[cfg(not(target_arch = "wasm32"))]
+        let kept = self.kept.take();
+        #[cfg(not(target_arch = "wasm32"))]
+        let left = kept.as_ref().and_then(|k| k.open.clone());
+        #[cfg(target_arch = "wasm32")]
+        let left = None;
+        let left = left.filter(|(conv, channel)| self.has_conv(conv, channel));
         let latest = self
             .history
             .iter()
             .filter_map(|(c, h)| h.last().map(|m| (m.ts, *c, m.channel.clone())))
-            .max_by_key(|(ts, _, _)| *ts);
-        if let Some((_, conv, channel)) = latest {
+            .max_by_key(|(ts, _, _)| *ts)
+            .map(|(_, conv, channel)| (conv, channel));
+        if let Some((conv, channel)) = left.or(latest) {
             self.show(Some(conv), channel, window, cx);
         }
         self.faces.set_me(s.picture);
@@ -278,8 +287,13 @@ impl HearthApp {
         crate::theme::saved(settings.appearance, window, cx);
         crate::i18n::saved(settings.language.clone());
         self.use_settings(settings, window, cx);
-        self.ask_name(window, cx);
         self.start.ready = true;
+        self.ask_name(window, cx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tell_missed(kept, window, cx);
+        if self.start.shown {
+            self.keep_locked(window, cx);
+        }
         cx.emit(Asked::Ready);
         tracing::debug!("ui: ready");
     }
@@ -301,6 +315,7 @@ impl HearthApp {
         self.picker_settings = s.picker;
         self.updates = s.updates;
         self.lock.after = s.auto_lock;
+        self.background = s.background;
         self.graphics_card = s.graphics_card;
         self.screen_sound = s.screen_sound;
         self.apply_preferences(window, cx);
@@ -309,7 +324,8 @@ impl HearthApp {
 
     /// The first questions, if they are not answered yet.
     fn ask_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.start.shown && !self.start.given && !self.is_set_up() {
+        let known = self.start.given || !self.start.ready;
+        if self.start.shown && !known && !self.is_set_up() {
             self.open_setup(window, cx);
         }
     }

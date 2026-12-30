@@ -47,6 +47,10 @@ The first release. Hearth has:
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
   names a whole group, and each member decides whether it counts.
+- **Its window closed**, Hearth goes on: calls are not cut, messages and calls
+  still notify, and an icon near the clock, or in the menu bar of macOS, brings
+  the window back as it was. It then uses less memory and next to no processor
+  time. A setting makes closing quit instead.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
   volume of notifications, quality of videos.

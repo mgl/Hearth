@@ -78,7 +78,12 @@ zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation", "Win32_Networking_WinHttp",
     "Win32_Security_Authentication_Identity", "Win32_Security_Credentials",
+    "Win32_System_Threading",
 ] }
+
+# to give memory back to the system
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
 
 # CFNetwork runs the proxies' scripts
 [target.'cfg(target_os = "macos")'.dependencies]

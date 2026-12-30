@@ -136,18 +136,13 @@ impl HearthApp {
     }
 
     pub(super) fn messages_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
-        let key = if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl"
-        };
         let enter = self.preference(
             "enter-sends",
             (
                 t!("Send with Enter"),
                 t!(
                     "Off, Enter starts a line and %{key}+Enter sends.",
-                    key = key
+                    key = COMMAND_KEY
                 ),
             ),
             self.preferences.enter_sends,

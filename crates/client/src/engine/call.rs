@@ -118,7 +118,7 @@ impl Engine {
         self.media.deafened.store(false, Ordering::Relaxed);
         // initial own key, (re)distributed as peers show up in the room
         self.set_media_key(1, &OwnKey::new(0), None);
-        self.media.active.store(true, Ordering::Release);
+        self.media.set_active(true);
         self.end_notes();
         let (audio, audio_error) = self.start_audio(true);
         self.call = Some(Call {

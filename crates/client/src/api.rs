@@ -437,6 +437,14 @@ pub enum Command {
     SetPushToTalk(PushToTalk),
     /// The key of [`Command::SetPushToTalk`] is pressed or released.
     Talk(bool),
+    /// Whether a window shows what the client tells; one does at first.
+    /// Without one, calls and alerts go on, and nothing is worked out only to
+    /// be seen. One that opens later is told everything again, from
+    /// [`Event::Ready`].
+    Watch(bool),
+    /// Whether the desktop app goes on once its window is closed, saved with
+    /// the profile.
+    SetBackground(Option<bool>),
     /// Whether the desktop app looks for updates (`update`), saved with the
     /// profile.
     SetUpdates(bool),
@@ -1195,6 +1203,9 @@ pub struct Snapshot {
     pub relay_names: RelayNames,
     pub voice: VoiceSettings,
     pub push_to_talk: PushToTalk,
+    /// Whether the desktop app goes on once its window is closed. `None`: it
+    /// does, and the user was not told yet.
+    pub background: Option<bool>,
     /// Whether the desktop app looks for updates.
     pub updates: bool,
     /// Whether the desktop app may use the graphics card for video.

@@ -5,50 +5,142 @@ use gpui::{SystemNotification, SystemNotificationAction, SystemNotificationRespo
 
 /// What a system notification is about.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) enum About {
+pub(crate) enum About {
     Conv(ConvId, Option<String>),
     Call(CallId),
+    /// The app itself.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+    App,
 }
 
-impl HearthApp {
-    pub(super) fn notify(
+/// The notifications shown for a profile. The tag of one is its place, after
+/// the profile's name.
+#[derive(Default)]
+pub(crate) struct Notices {
+    profile: String,
+    shown: Vec<About>,
+}
+
+impl Notices {
+    pub fn new(profile: String) -> Self {
+        let shown = Vec::new();
+        Self { profile, shown }
+    }
+
+    pub fn show(
         &mut self,
         about: About,
         title: impl Into<SharedString>,
         body: impl Into<SharedString>,
+        cx: &App,
+    ) {
+        self.show_with(about, title.into(), body.into(), Vec::new(), cx);
+    }
+
+    /// `from`: nothing while the app is locked, as who calls is not for
+    /// whoever passes by.
+    pub fn call(&mut self, call: CallId, from: Option<String>, cx: &App) {
+        let body = t!("Incoming call").into();
+        let Some(from) = from else {
+            let about = About::Call(call);
+            return self.show_with(about, "Hearth".into(), body, Vec::new(), cx);
+        };
+        let actions = [("answer", t!("Answer")), ("decline", t!("Decline"))]
+            .map(|(id, label)| SystemNotificationAction {
+                id: id.into(),
+                label: label.into(),
+            })
+            .to_vec();
+        self.show_with(About::Call(call), from.into(), body, actions, cx);
+    }
+
+    fn show_with(
+        &mut self,
+        about: About,
+        title: SharedString,
+        body: SharedString,
         actions: Vec<SystemNotificationAction>,
         cx: &App,
     ) {
-        // one for each conversation, about its last message
-        let same = |a: &About| match (a, &about) {
-            (About::Conv(a, _), About::Conv(b, _)) => a == b,
-            _ => *a == about,
-        };
-        let tag = match self.notified.iter().position(same) {
-            Some(i) => {
-                self.notified[i] = about;
-                i
-            }
-            None => {
-                self.notified.push(about);
-                self.notified.len() - 1
-            }
-        };
         tracing::debug!("ui: notification");
+        let place = self.place(about);
         let n = SystemNotification {
-            tag: self.tag(tag),
-            title: title.into(),
-            body: body.into(),
+            tag: self.tag(place),
+            title,
+            body,
             actions,
         };
         crate::notify::show(n, cx);
     }
 
-    /// Of a notification: the relay, then its place. See [`Relays`].
+    /// The relay, then the place. See [`whose`].
     fn tag(&self, place: usize) -> SharedString {
-        format!("{}-{place}", self.start.profile).into()
+        format!("{}-{place}", self.profile).into()
     }
 
+    /// One for each conversation, about its last message.
+    fn place(&mut self, about: About) -> usize {
+        let same = |a: &About| match (a, &about) {
+            (About::Conv(a, _), About::Conv(b, _)) => a == b,
+            _ => *a == about,
+        };
+        match self.shown.iter().position(same) {
+            Some(i) => {
+                self.shown[i] = about;
+                i
+            }
+            None => {
+                self.shown.push(about);
+                self.shown.len() - 1
+            }
+        }
+    }
+
+    pub fn dismiss(&self, about: impl Fn(&About) -> bool, cx: &App) {
+        if let Some(i) = self.shown.iter().position(about) {
+            crate::notify::dismiss(&self.tag(i), cx);
+        }
+    }
+
+    /// What the one at that place is about.
+    pub fn at(&self, place: usize) -> Option<About> {
+        self.shown.get(place).cloned()
+    }
+}
+
+/// The profile that shows the notification with that tag, and its place there.
+pub(crate) fn whose(tag: &str) -> Option<(&str, usize)> {
+    let (profile, place) = tag.rsplit_once('-')?;
+    Some((profile, place.parse().ok()?))
+}
+
+/// Unread messages that count: those of muted conversations do not. A request
+/// counts for one: a stranger does not choose what we see there.
+pub(crate) trait ToRead {
+    fn to_read(&self) -> u32;
+}
+
+fn to_read(muted: bool, accepted: bool, unread: u32) -> u32 {
+    match (muted, accepted) {
+        (true, _) => 0,
+        (_, true) => unread,
+        (_, false) => unread.min(1),
+    }
+}
+
+impl ToRead for ContactView {
+    fn to_read(&self) -> u32 {
+        to_read(self.muted, self.accepted, self.unread)
+    }
+}
+
+impl ToRead for GroupView {
+    fn to_read(&self) -> u32 {
+        to_read(self.muted, self.accepted, self.unread)
+    }
+}
+
+impl HearthApp {
     pub(super) fn notify_call(
         &mut self,
         call: CallId,
@@ -63,25 +155,18 @@ impl HearthApp {
         if !self.alerts.enabled {
             return;
         }
-        if self.lock.on() {
-            // who calls is not for whoever passes by
-            let about = About::Call(call);
-            self.notify(about, "Hearth", t!("Incoming call"), Vec::new(), cx);
-            return;
-        }
-        let actions = [("answer", t!("Answer")), ("decline", t!("Decline"))]
-            .map(|(id, label)| SystemNotificationAction {
-                id: id.into(),
-                label: label.into(),
-            })
-            .to_vec();
-        let (about, name) = (About::Call(call), self.name_of(from));
-        self.notify(about, name, t!("Incoming call"), actions, cx);
+        let from = (!self.lock.on()).then(|| self.name_of(from));
+        self.notices.call(call, from, cx);
     }
 
-    pub(super) fn dismiss(&self, about: impl Fn(&About) -> bool, cx: &App) {
-        if let Some(i) = self.notified.iter().position(about) {
-            crate::notify::dismiss(&self.tag(i), cx);
+    /// Whether it is still there.
+    pub(super) fn has_conv(&self, conv: &ConvId, channel: &Option<String>) -> bool {
+        match (conv, channel) {
+            (ConvId::Direct(p), _) => self.contacts.contains_key(p),
+            (ConvId::Group(g), None) => self.groups.contains_key(g),
+            (ConvId::Group(g), Some(c)) => {
+                self.groups.get(g).is_some_and(|g| g.channels.contains(c))
+            }
         }
     }
 
@@ -97,8 +182,9 @@ impl HearthApp {
             window.activate_window();
             return;
         }
-        let about = self.notified.get(place);
-        let Some(about) = about.cloned() else { return };
+        let Some(about) = self.notices.at(place) else {
+            return;
+        };
         match about {
             About::Call(call) if r.action_id.as_deref() == Some("decline") => {
                 self.answer(call, false, cx);
@@ -107,16 +193,9 @@ impl HearthApp {
             About::Call(call) if r.action_id.as_deref() == Some("answer") => {
                 self.answer(call, true, cx)
             }
-            About::Call(_) => {}
+            About::Call(_) | About::App => {}
             About::Conv(conv, channel) => {
-                let known = match (&conv, &channel) {
-                    (ConvId::Direct(p), _) => self.contacts.contains_key(p),
-                    (ConvId::Group(g), None) => self.groups.contains_key(g),
-                    (ConvId::Group(g), Some(c)) => {
-                        self.groups.get(g).is_some_and(|g| g.channels.contains(c))
-                    }
-                };
-                if known {
+                if self.has_conv(&conv, &channel) {
                     self.select(Some(conv), channel, window, cx);
                 }
             }
@@ -132,21 +211,45 @@ impl HearthApp {
             .filter(|_| self.reads() && window.is_window_active())
         {
             self.client.send(Command::MarkRead(conv));
-            self.dismiss(|a| matches!(a, About::Conv(c, _) if *c == conv), cx);
+            self.notices
+                .dismiss(|a| matches!(a, About::Conv(c, _) if *c == conv), cx);
         }
     }
 
-    /// Unread messages, muted conversations aside. A
-    /// request counts for one: a stranger does not choose what we see there.
     pub(super) fn unread(&self) -> u32 {
-        let of = |accepted, unread: u32| if accepted { unread } else { unread.min(1) };
-        let contacts = self.contacts.values();
-        let contacts = contacts.map(|c| (c.muted, of(c.accepted, c.unread)));
-        let groups = self.groups.values();
-        let groups = groups.map(|g| (g.muted, of(g.accepted, g.unread)));
+        let contacts = self.contacts.values().map(ToRead::to_read);
         contacts
-            .chain(groups)
-            .filter_map(|(muted, n)| (!muted).then_some(n))
+            .chain(self.groups.values().map(ToRead::to_read))
             .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_conversation_has_one_notification_and_a_click_finds_it() {
+        let mut notices = Notices::new("ab-c".into());
+        let (group, friend) = (ConvId::Group([1; 16]), ConvId::Direct([1; 32]));
+        let conv = |c, channel: &str| About::Conv(c, Some(channel.into()));
+        assert_eq!(notices.place(conv(group, "a")), 0);
+        assert_eq!(notices.place(About::Conv(friend, None)), 1);
+        assert_eq!(notices.place(About::App), 2);
+        assert_eq!(notices.place(conv(group, "b")), 0);
+        assert!(notices.at(0) == Some(conv(group, "b")));
+        assert!(notices.at(2) == Some(About::App));
+        assert!(notices.at(3).is_none());
+        assert_eq!(whose(&notices.tag(2)), Some(("ab-c", 2)));
+        assert_eq!(whose(&Notices::default().tag(1)), Some(("", 1)));
+        assert!(whose("x").is_none() && whose("a-b").is_none());
+    }
+
+    #[test]
+    fn muted_messages_do_not_count_and_a_request_counts_for_one() {
+        assert_eq!(to_read(false, true, 5), 5);
+        assert_eq!(to_read(true, true, 5), 0);
+        assert_eq!(to_read(false, false, 5), 1);
+        assert_eq!(to_read(false, false, 0), 0);
     }
 }

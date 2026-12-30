@@ -15,6 +15,8 @@ use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuIte
 use std::cell::Cell;
 
 mod backups;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) mod left;
 mod lock;
 
 /// Width of the rail.
@@ -155,9 +157,12 @@ pub(crate) struct Relays {
     restoring: Option<backups::Restoring>,
     /// The last menu shown.
     menu: Option<gpui::WeakEntity<PopupMenu>>,
-    /// The one that looks for updates, for all.
+    /// The place of the window.
     #[cfg(not(target_arch = "wasm32"))]
-    leader: gpui::WeakEntity<HearthApp>,
+    bounds: Option<gpui::WindowBounds>,
+    /// The user closed the window, which waits: see [`Self::may_close`].
+    #[cfg(not(target_arch = "wasm32"))]
+    closing: bool,
     unread: u32,
     idle: lock::Idle,
     /// Links and clicks on notifications, heard while the window is there.
@@ -167,18 +172,28 @@ pub(crate) struct Relays {
 
 impl Relays {
     pub(crate) fn new(launch: crate::Launch, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let this = cx.weak_entity();
-        let entity = cx.entity();
-        let list = cx.new(|cx| {
-            cx.observe(&entity, |_, _, cx| cx.notify()).detach();
-            List(this)
-        });
         let profiles = launch.profiles.clone();
         cx.spawn_in(window, async move |this, cx| {
             let there = profiles.list().await;
             this.update_in(cx, |this, window, cx| this.found(there, window, cx))
         })
         .detach();
+        Self::empty(launch, Together::default(), window, cx)
+    }
+
+    /// Before any profile.
+    fn empty(
+        launch: crate::Launch,
+        together: Together,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let this = cx.weak_entity();
+        let entity = cx.entity();
+        let list = cx.new(|cx| {
+            cx.observe(&entity, |_, _, cx| cx.notify()).detach();
+            List(this)
+        });
         let links = launch.links;
         let links = cx.spawn_in(window, async move |this, cx| {
             while let Ok(link) = links.recv().await {
@@ -206,14 +221,22 @@ impl Relays {
                 }
             }
         });
-        let resized = cx.observe_window_bounds(window, |_, _, cx| cx.notify());
+        let resized = cx.observe_window_bounds(window, |this, window, cx| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                this.bounds = Some(window.window_bounds());
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = (this, window);
+            cx.notify()
+        });
         let keys = cx.observe_keystrokes(|this, _, window, cx| this.seen(window, cx));
         Self {
             profiles: launch.profiles,
             opener: Opener {
                 start: launch.start,
                 on_start: launch.on_start,
-                together: Together::default(),
+                together,
                 relays: list.into(),
                 passphrase: launch.passphrase,
             },
@@ -226,7 +249,9 @@ impl Relays {
             restoring: None,
             menu: None,
             #[cfg(not(target_arch = "wasm32"))]
-            leader: gpui::WeakEntity::new_invalid(),
+            bounds: Some(window.window_bounds()),
+            #[cfg(not(target_arch = "wasm32"))]
+            closing: false,
             unread: 0,
             idle: lock::Idle::default(),
             _heard: [links, clicks],
@@ -267,6 +292,16 @@ impl Relays {
         let opener = self.opener.clone();
         let name = profile.clone();
         let boot = cx.new(|cx| Boot::new(name, opener, first, window, cx));
+        self.add_space(profile, boot, window, cx);
+    }
+
+    fn add_space(
+        &mut self,
+        profile: String,
+        boot: Entity<Boot>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.observe_in(&boot, window, |this, _, window, cx| {
             this.look(window, cx);
             // one more is open, or never will be
@@ -274,16 +309,23 @@ impl Relays {
         })
         .detach();
         cx.subscribe_in(&boot, window, |_, _, Opened(app), window, cx| {
-            cx.observe_in(app, window, |this, _, window, cx| this.look(window, cx))
-                .detach();
-            cx.subscribe_in(app, window, Self::asked).detach();
+            Self::hear(app, window, cx)
         })
         .detach();
+        if let Some(app) = boot.read(cx).app().cloned() {
+            Self::hear(&app, window, cx);
+        }
         self.spaces.push(Space {
             profile,
             boot,
             seen: Seen::default(),
         });
+    }
+
+    fn hear(app: &Entity<HearthApp>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_in(app, window, |this, _, window, cx| this.look(window, cx))
+            .detach();
+        cx.subscribe_in(app, window, Self::asked).detach();
     }
 
     fn asked(
@@ -295,10 +337,6 @@ impl Relays {
     ) {
         match asked {
             Asked::Ready => {
-                #[cfg(not(target_arch = "wasm32"))]
-                if self.leader.upgrade().is_none() {
-                    self.lead(app, window, cx);
-                }
                 // its passphrase may be that of others
                 for s in &self.spaces {
                     s.boot.update(cx, |b, cx| b.retry(window, cx));
@@ -329,12 +367,8 @@ impl Relays {
                 }
             }
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn lead(&mut self, app: &Entity<HearthApp>, window: &mut Window, cx: &mut Context<Self>) {
-        self.leader = app.downgrade();
-        app.update(cx, |app, cx| app.look_for_updates(window, cx));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.close_when_done(window, cx);
     }
 
     /// See what the relays have to show here.
@@ -361,6 +395,11 @@ impl Relays {
         }
         if changed {
             cx.notify();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.show_tray(cx);
+            self.close_when_done(window, cx);
         }
     }
 
@@ -412,9 +451,7 @@ impl Relays {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // see `HearthApp::tag`
-        let of = r.tag.rsplit_once('-');
-        let of = of.and_then(|(profile, i)| Some((self.place(profile)?, i.parse().ok()?)));
+        let of = whose(&r.tag).and_then(|(profile, i)| Some((self.place(profile)?, i)));
         let Some((space, i)) = of else { return };
         if let Some(app) = self.spaces[space].app(cx).cloned() {
             app.update(cx, |app, cx| app.on_notification(i, r, window, cx));
@@ -604,18 +641,7 @@ impl Relays {
         let client = gone.app(cx).map(|a| a.read(cx).client.clone());
         let title = gone.seen.title();
         drop(gone);
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(app) = self.spaces.iter().find_map(|s| s.app(cx)).cloned() {
-            // it may have been the one that looked for updates; the task of
-            // the one that still does ends with its view
-            if self
-                .leader
-                .upgrade()
-                .is_none_or(|l| !(self.spaces.iter()).any(|s| s.app(cx).is_some_and(|a| *a == l)))
-            {
-                self.lead(&app, window, cx);
-            }
-        }
+        self.look(window, cx);
         let (profiles, profile) = (self.profiles.clone(), profile.to_string());
         cx.spawn_in(window, async move |_, cx| {
             let stopped = stop(client, cx).await;

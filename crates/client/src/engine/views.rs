@@ -77,6 +77,7 @@ impl Engine {
             relay_names: self.st.relay_names.clone(),
             voice: self.st.voice,
             push_to_talk: self.st.push_to_talk.clone(),
+            background: self.st.background,
             updates: self.st.updates,
             graphics_card: self.st.graphics_card,
             screen_sound: self.st.screen_sound,

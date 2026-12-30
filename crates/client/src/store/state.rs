@@ -183,6 +183,8 @@ pub struct State {
     pub next_req: u32,
     pub voice: VoiceSettings,
     pub push_to_talk: PushToTalk,
+    /// Whether the desktop app goes on once its window is closed.
+    pub background: Option<bool>,
     pub updates: bool,
     /// Whether the graphics card may encode and decode videos.
     pub graphics_card: bool,
@@ -313,6 +315,7 @@ impl State {
             next_req: 1,
             voice: VoiceSettings::default(),
             push_to_talk: PushToTalk::default(),
+            background: None,
             updates: true,
             graphics_card: true,
             screen_sound: true,

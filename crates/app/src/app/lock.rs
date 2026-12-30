@@ -15,7 +15,7 @@ pub(super) struct Lock {
     pub(super) called: bool,
     screen: Option<Screen>,
     /// What to tell once it opens.
-    held: Vec<Event>,
+    pub(super) held: Vec<Event>,
 }
 
 struct Screen {
@@ -23,6 +23,14 @@ struct Screen {
     wrong: bool,
     busy: bool,
     _enter: Subscription,
+}
+
+/// Keep `e` for later, and the last ones only.
+pub(super) fn hold(held: &mut Vec<Event>, e: Event) {
+    if held.len() == HELD_MAX {
+        held.remove(0);
+    }
+    held.push(e);
 }
 
 impl Lock {
@@ -33,10 +41,7 @@ impl Lock {
 
     /// Tell this once it opens.
     pub(super) fn hold(&mut self, e: Event) {
-        if self.held.len() == HELD_MAX {
-            self.held.remove(0);
-        }
-        self.held.push(e);
+        hold(&mut self.held, e);
     }
 }
 
@@ -83,6 +88,13 @@ impl HearthApp {
         });
         tracing::debug!("ui: locked");
         cx.notify();
+    }
+
+    /// What opens behind the lock does not take the keys typed.
+    pub(super) fn keep_locked(&self, window: &mut Window, cx: &mut App) {
+        if let Some(s) = &self.lock.screen {
+            s.input.update(cx, |s, cx| s.focus(window, cx));
+        }
     }
 
     fn unlock(&mut self, cx: &mut Context<Self>) {

@@ -37,6 +37,18 @@ pub(super) struct Burst {
     held: Vec<(Option<ConvId>, u32, Alert)>,
 }
 
+impl Burst {
+    pub(super) fn has_more(&self) -> bool {
+        !self.held.is_empty()
+    }
+}
+
+impl Told {
+    pub(super) fn has_more(&self) -> bool {
+        self.more.is_some()
+    }
+}
+
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Ring {
     #[default]
@@ -416,7 +428,10 @@ mod tests {
         assert_eq!(b.alerts().len(), ALERTS_AT_ONCE);
         b.e.alert_more();
         assert_eq!(b.alerts(), [], "too soon");
+        (b.e.dirty, b.e.held) = Default::default();
+        assert!(b.e.is_busy(), "the rest is to be told");
         b.later();
+        assert!(!b.e.burst.has_more());
         let rest = alert("Hearth", "New messages in 15 conversations");
         assert_eq!(b.alerts(), [rest]);
         b.later();

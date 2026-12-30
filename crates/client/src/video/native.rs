@@ -202,7 +202,7 @@ impl Job {
             let wait = wait.clamp(Duration::from_millis(1), Duration::from_millis(20));
             match slot.take(wait) {
                 Taken::Picture(p) => {
-                    if self.source == Source::Camera {
+                    if video.shows_ours(self.source) {
                         self.preview(&p);
                     }
                     if let Some(old) = latest.replace(p) {

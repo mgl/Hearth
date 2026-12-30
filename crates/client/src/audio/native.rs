@@ -303,7 +303,7 @@ fn encoder_thread(
         }
         read_into(&mut cons, &mut pcm);
         let muted = media.muted.load(Ordering::Relaxed);
-        let send = !muted && media.active.load(Ordering::Acquire);
+        let send = !muted && media.is_active();
         let process = send || notes.recorder.lock().is_some();
         let settings = dsp_settings(&media, mic);
         if settings != dsp.settings() {
@@ -407,7 +407,7 @@ fn mixer_thread(
             last_loss_report = Instant::now();
             media.rx_loss_pct.store(mixer.loss_pct(), Ordering::Relaxed);
         }
-        if last_levels.elapsed() > Duration::from_millis(100) {
+        if !media.video.unseen() && last_levels.elapsed() > Duration::from_millis(100) {
             last_levels = Instant::now();
             let mic = f32::from_bits(media.mic_level.load(Ordering::Relaxed));
             let voices = mixer.levels().filter(|((_, sound), _)| !sound);

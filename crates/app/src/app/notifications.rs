@@ -196,10 +196,10 @@ impl HearthApp {
             everyone,
         ];
         let exceptions = self.alerts_exceptions(p);
-        v_flex()
-            .gap_4()
-            .child(card([enabled, quiet, preview], p))
-            .child(section_title(t!("Messages that notify you"), p))
+        let part = v_flex().gap_4().child(card([enabled, quiet, preview], p));
+        #[cfg(not(target_arch = "wasm32"))]
+        let part = part.child(card([self.background_option(p, cx).into_any_element()], p));
+        part.child(section_title(t!("Messages that notify you"), p))
             .child(card(which, p))
             .when(!exceptions.is_empty(), |d| {
                 d.child(section_title(t!("Conversations with their own choice"), p))

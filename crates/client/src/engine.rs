@@ -58,6 +58,7 @@ mod sounds;
 mod status;
 mod sync;
 mod views;
+mod watch;
 use alerts::{Burst, Told};
 use call::{Call, Talk};
 use files::{Saving, Sending, Upload};
@@ -174,6 +175,10 @@ struct Held {
 }
 
 impl Held {
+    fn is_empty(&self) -> bool {
+        self.acks.is_empty() && !self.to_send()
+    }
+
     /// Whether there is more than acknowledgements, which nobody waits for.
     fn to_send(&self) -> bool {
         !self.prekeys.is_empty() || !self.outbox.is_empty()
@@ -215,6 +220,12 @@ pub struct Engine {
     ringing: HashMap<CallId, (IdentityKey, Instant)>,
     statuses: Statuses,
     connected: bool,
+    /// As last told.
+    conn: ConnState,
+    /// Whether a window shows what we tell.
+    watched: bool,
+    /// For how many seconds the relay keeps messages, once it said so.
+    relay_keeps: Option<u64>,
     anon_connected: bool,
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
@@ -341,6 +352,9 @@ impl Engine {
             ringing: HashMap::new(),
             statuses: Statuses::default(),
             connected: false,
+            conn: ConnState::Connecting { attempt: 0 },
+            watched: true,
+            relay_keeps: None,
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
@@ -419,17 +433,11 @@ impl Engine {
                         break true;
                     }
                 }
-                _ = flush.tick() => {
-                    self.notes_progress();
-                    self.ring();
-                    self.sounds_progress();
-                    self.alert_more();
-                    self.talk_ends();
-                    self.forget_old_keys();
-                    self.tell_some();
-                    self.flush();
+                _ = flush.tick(), if self.is_busy() => self.tick(),
+                _ = maint.tick() => {
+                    self.maintenance(now_millis());
+                    self.tick();
                 }
-                _ = maint.tick() => self.maintenance(now_millis()),
             }
             self.flush_early();
         };
@@ -787,6 +795,11 @@ impl Engine {
             Command::SetVoiceSettings(v) => self.set_voice_settings(v),
             Command::SetPushToTalk(p) => self.set_push_to_talk(p),
             Command::Talk(down) => self.talk(down),
+            Command::Watch(on) => self.watch(on),
+            Command::SetBackground(on) => {
+                self.st.background = on;
+                self.dirty = true;
+            }
             Command::SetUpdates(on) => {
                 self.st.updates = on;
                 self.dirty = true;

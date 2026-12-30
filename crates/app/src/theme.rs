@@ -91,6 +91,11 @@ pub fn start(forced: Option<Appearance>, window: &mut Window, cx: &mut App) {
         ..Chosen::default()
     });
     load(cx);
+    follow(window, cx);
+}
+
+/// Show what was chosen in this window too.
+pub fn follow(window: &mut Window, cx: &mut App) {
     apply(window, cx);
     window.observe_window_appearance(apply).detach();
 }

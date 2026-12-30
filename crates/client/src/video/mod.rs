@@ -211,6 +211,8 @@ pub struct Video {
     sound_bps: AtomicU32,
     /// Whether the graphics card may encode and decode.
     pub card: Arc<AtomicBool>,
+    /// Nobody looks: nothing is decoded.
+    unseen: AtomicBool,
     said: Mutex<Said>,
     /// The codecs that all who get our videos decode ([`Codecs::bits`]).
     read_by_all: AtomicU8,
@@ -555,6 +557,29 @@ impl Video {
 
     // ----------------------------------------------------------- what we get
 
+    /// Whether someone looks at the videos. Otherwise they are neither
+    /// decoded nor asked for again, and start over later with a key frame.
+    pub fn watch(&self, on: bool) {
+        if self.unseen.swap(!on, Ordering::Relaxed) != on {
+            return;
+        }
+        for v in self.incoming.lock().videos.values_mut() {
+            v.decoder = None;
+            v.frames.start_over();
+        }
+    }
+
+    pub fn unseen(&self) -> bool {
+        self.unseen.load(Ordering::Relaxed)
+    }
+
+    /// Whether our own video shows beside the others: not the screen, which
+    /// is there already.
+    #[cfg(any(test, native_video))]
+    pub fn shows_ours(&self, source: Source) -> bool {
+        source == Source::Camera && !self.unseen()
+    }
+
     /// Whether anyone shows something.
     pub fn receiving(&self) -> bool {
         self.incoming.lock().videos.values().any(|v| v.showing)
@@ -599,6 +624,9 @@ impl Video {
                 let at = (from, p.source);
                 let v = i.video(at);
                 v.heard = now;
+                if self.unseen() {
+                    return;
+                }
                 v.frames.push(p, now);
                 self.decode_ready(&mut i, at);
             }
@@ -630,7 +658,7 @@ impl Video {
     fn on_showing(&self, from: IdentityKey, shown: [(Source, Option<u32>); 2], now: Instant) {
         let mut i = self.incoming.lock();
         i.heard.insert(from, now);
-        let mut changed = false;
+        let (mut changed, unseen) = (false, self.unseen());
         for (source, last) in shown {
             let at = (from, source);
             match last {
@@ -639,7 +667,9 @@ impl Video {
                     changed |= !v.showing;
                     v.showing = true;
                     // one before its first frame: none yet
-                    if let Some(last) = last.checked_sub(1) {
+                    if let Some(last) = last.checked_sub(1)
+                        && !unseen
+                    {
                         v.frames.expect(last, now);
                     }
                 }
@@ -783,7 +813,7 @@ impl Video {
                 !gone
             });
             for ((id, source), v) in &mut i.videos {
-                if !v.showing {
+                if !v.showing || self.unseen() {
                     continue;
                 }
                 // to the relay, to them, and back
@@ -856,10 +886,14 @@ impl Incoming {
 pub(crate) async fn run(net: Arc<crate::net::Net>, media: Arc<MediaShared>) {
     let mut last = Instant::now();
     while !net.is_stopped() {
-        let idle = !media.active.load(Ordering::Acquire);
-        rt::sleep(if idle { 20 * TICK } else { TICK }).await;
+        if !media.is_active() {
+            media.rest().await;
+            last = Instant::now();
+            continue;
+        }
+        rt::sleep(TICK).await;
         let now = Instant::now();
-        if !idle {
+        if media.is_active() {
             let rtt = Duration::from_millis(net.path().rtt_ms.unwrap_or(100) as u64);
             media.video.tick(&media, now, now.duration_since(last), rtt);
         }
@@ -937,7 +971,7 @@ pub(crate) mod tests {
                     told.fetch_add(1, Ordering::Relaxed);
                 }),
             );
-            media.active.store(true, Ordering::Release);
+            media.set_active(true);
             Self {
                 id: random(),
                 media,
@@ -1098,6 +1132,52 @@ pub(crate) mod tests {
         assert!(has_decodes(&mut b, &a, 100));
         b.get(&send(&mut a, Codec::Av1));
         assert_eq!(b.seen(), [(CAMERA, 1, 9)]);
+    }
+
+    #[test]
+    fn videos_nobody_looks_at_are_not_decoded_and_start_over_later() {
+        let (mut a, mut b) = pair();
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + 800_000);
+        b.get(&a.tick(5));
+        a.get(&b.tick(5));
+        let send = |a: &mut Member, key| {
+            a.frame(CAMERA, key, 9);
+            videos(&a.tick(50))
+        };
+        b.get(&send(&mut a, true));
+        assert_eq!(b.seen(), [(CAMERA, 0, 9)]);
+
+        assert!(b.video().shows_ours(CAMERA) && !b.video().shows_ours(SCREEN));
+        b.video().watch(false);
+        assert!(b.video().unseen() && !b.video().shows_ours(CAMERA));
+        let missed = send(&mut a, false);
+        b.get(&missed);
+        b.get(&a.tick(1000));
+        assert!(b.seen().is_empty());
+        assert!(b.video().receiving(), "it is still shown to us");
+        assert!(
+            b.tick(500).is_empty() && b.tick(500).is_empty(),
+            "nothing is asked again"
+        );
+
+        b.video().watch(true);
+        assert!(!b.video().unseen());
+        b.get(&send(&mut a, false));
+        assert!(b.seen().is_empty(), "it needs a key frame");
+        a.video().camera.key_wanted.store(false, Ordering::Relaxed);
+        for _ in 0..4 {
+            a.get(&b.tick(500));
+        }
+        assert!(
+            a.video().camera.key_wanted.load(Ordering::Relaxed),
+            "asked for"
+        );
+        b.get(&send(&mut a, true));
+        assert_eq!(b.seen(), [(CAMERA, 3, 9)]);
+        b.video().watch(true);
+        b.get(&send(&mut a, false));
+        assert_eq!(b.seen(), [(CAMERA, 4, 9)], "nothing starts over");
     }
 
     /// Whether `b` tells `a` what it reads.

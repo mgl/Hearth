@@ -64,5 +64,26 @@ Messages that do not notify you are still counted beside the conversation, and
 its calls still ring. With **Nothing** for contacts or groups, new requests or
 invitations do not notify you either: they wait in the sidebar.
 
-In the browser, Hearth asks for the permission to show notifications when you
+## With the window closed
+
+Closing the window does not quit Hearth: you still get calls and messages, and
+a call goes on. Hearth then only shows as an icon, near the clock on Windows and
+Linux, in the menu bar on macOS. The icon has a dot when something is unread.
+Its menu opens the window as you left it, mutes or ends the call, and quits.
+**Ctrl+Q** (**⌘Q** on macOS) in the window quits too. All your relays go on, and
+share that icon.
+
+Without its window, Hearth uses less memory, and does nothing until something
+arrives. If you set it to lock when you are away, it still does.
+
+To quit when you close the window, turn off **Settings › Notifications › Keep
+running when the window is closed**.
+
+Some Linux desktops show no such icons: GNOME needs the
+[AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
+Start Hearth again to open the window.
+
+## In the browser
+
+Hearth asks for the permission to show notifications when you
 send your first message, and shows them while its tab is open.

@@ -18,6 +18,8 @@ mod group;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod instance;
 mod media;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod memory;
 pub mod mentions;
 mod net;
 mod picture;

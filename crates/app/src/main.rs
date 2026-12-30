@@ -5,7 +5,8 @@ use gpui::{
 };
 use gpui_component::TitleBar;
 use hearth_client::{
-    Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, instance, update,
+    Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, instance, memory,
+    update,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -67,7 +68,7 @@ impl Launch {
 }
 
 /// The client of each profile, once it is open (it may wait for its
-/// passphrase): the window's end stops them.
+/// passphrase): the app's end stops them.
 type Clients = Rc<RefCell<HashMap<String, ClientHandle>>>;
 /// How long they may take together to save and stop.
 const LAST_SAVE: Duration = Duration::from_secs(3);
@@ -105,7 +106,10 @@ fn main() {
         return;
     }
     let (sender, opened) = async_channel::unbounded::<String>();
-    let app = gpui_platform::application().with_assets(hearth_app::Assets);
+    let app = platform().with_assets(hearth_app::Assets);
+    let tx = sender.clone();
+    // a click on the icon in the dock: a link that leads nowhere
+    app.on_reopen(move |_| _ = tx.try_send(String::new()));
     let tx = sender.clone();
     app.on_open_urls(move |urls| {
         for u in urls {
@@ -115,6 +119,17 @@ fn main() {
     app.run(move |cx| open(launch, Links { sender, opened }, cx));
 }
 
+/// On Linux, one that can leave the display while no window is open.
+#[cfg(target_os = "linux")]
+fn platform() -> gpui::Application {
+    gpui_platform::linux(gpui::WindowingModes::WAYLAND | gpui::WindowingModes::HEADLESS)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn platform() -> gpui::Application {
+    gpui_platform::application()
+}
+
 fn open(launch: Launch, links: Links, cx: &mut App) {
     hearth_app::init(std::env::var("HEARTH_LANG").ok(), cx);
     let clients = Clients::default();
@@ -122,31 +137,31 @@ fn open(launch: Launch, links: Links, cx: &mut App) {
     if !launch.message.is_empty() {
         let _ = sender.try_send(launch.message.clone());
     }
+    stop_at_the_end(clients.clone(), cx);
     let profiles = Profiles::new(launch.cfg.data_dir.clone());
     let launch = hearth_app::Launch {
-        on_start: on_start(clients.clone(), launch.cfg.data_dir.clone(), sender),
+        on_start: on_start(clients, launch.cfg.data_dir.clone(), sender),
         start: starter(launch.cfg, profiles.clone(), launch.message),
         profiles,
         passphrase: launch.passphrase,
         theme: launch.theme,
         links: opened,
     };
-    let options = window_options(cx);
-    let window = cx.open_window(options, move |window, cx| {
-        hearth_app::main_view(launch, window, cx)
-    });
-    cx.spawn(async move |_| {
-        if let Err(e) = window.await {
-            eprintln!("Hearth: could not open the window: {e:#}");
-            std::process::exit(1);
-        }
-    })
-    .detach();
-    quit_with_window(clients, cx);
-    cx.activate(true);
+    let setup = hearth_app::Setup {
+        launch,
+        window: window_options,
+        trim,
+    };
+    hearth_app::run(setup, cx);
 }
 
-fn window_options(cx: &mut App) -> WindowOptions {
+/// Give back to the system the memory that nothing uses any more.
+fn trim() {
+    mimalloc::collect(true);
+    memory::trim();
+}
+
+fn window_options(cx: &App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(1200.), px(760.)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -228,18 +243,12 @@ fn on_start(
     ))
 }
 
-fn quit_with_window(clients: Clients, cx: &mut App) {
+fn stop_at_the_end(clients: Clients, cx: &mut App) {
     let shut_down = |clients: &Clients| {
         for c in clients.borrow().values() {
             c.send(Command::Shutdown);
         }
     };
-    let all = clients.clone();
-    cx.on_window_closed(move |cx, _| {
-        shut_down(&all);
-        cx.quit();
-    })
-    .detach();
     // GPUI gives quit handlers 200 ms, too short to be sure of the final
     // save: wait for the client here, which keeps the window up a moment at
     // most

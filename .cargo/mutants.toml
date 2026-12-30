@@ -208,6 +208,10 @@ exclude_re = [
     "delete ! in Kv::fail$",
     # only sooner than the next try
     "replace Client::reconnect with \\(\\)",
+    # only how often it wakes outside of calls
+    "client/src/adapt\\.rs:.* delete ! in run$",
+    # no test can tell what the system does with the memory it gets back
+    "client/src/memory\\.rs:.* replace trim with",
     # how often the log repeats that a relay cannot be reached
     "replace != with == in keep",
 ]

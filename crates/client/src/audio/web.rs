@@ -230,7 +230,7 @@ impl Inner {
     /// Tell the worker whether to send and whether to play, when it changed.
     fn sync_flags(&self, worker: &MessagePort) {
         let m = &self.media;
-        let send = m.active.load(Ordering::Acquire) && !m.muted.load(Ordering::Relaxed);
+        let send = m.is_active() && !m.muted.load(Ordering::Relaxed);
         let deaf = m.deafened.load(Ordering::Relaxed);
         if self.flags.get() != Some((send, deaf)) {
             self.flags.set(Some((send, deaf)));
