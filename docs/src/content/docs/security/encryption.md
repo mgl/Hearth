@@ -58,6 +58,9 @@ Each file gets a random 256-bit key and is sealed in 64 KiB AES-256-GCM chunks.
 
 - The nonce holds the chunk index and the associated data the chunk count, so the
   relay cannot reorder, swap, drop or append chunks.
+- Photos (JPEG, PNG, WebP) lose their metadata before they are sealed, unless the
+  sender asks for the original: only the parts that draw the picture are kept, so
+  unknown ones go too. Their recipients do not learn where they were taken.
 - The relay stores only the sealed blob. The key, the blob id, the name, the type
   and the image dimensions travel inside the end-to-end encrypted message that
   announces the file.

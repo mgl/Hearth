@@ -42,6 +42,11 @@ impl Exported {
                         s.data_points()
                             .map(|p| (attributes(p.attributes()), p.value())),
                     ),
+                    // how many times something was measured
+                    AggregatedMetrics::F64(MetricData::Histogram(h)) => out.extend(
+                        h.data_points()
+                            .map(|p| (attributes(p.attributes()), p.count() as i64)),
+                    ),
                     _ => panic!("{name}: add its type here"),
                 }
             }

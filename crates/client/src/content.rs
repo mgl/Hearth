@@ -5,7 +5,7 @@
 //! its group's key. Nothing tells the relay which of the two it is.
 
 use crate::admins::{self, Admin};
-use crate::api::{CallId, Command, ConvId, MsgId, Presence, Status};
+use crate::api::{CallId, Command, ConvId, MsgId, Presence, Reply, Status};
 use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::media::MediaKey;
 use hearth_crypto::prims::{random, sha256};
@@ -179,8 +179,8 @@ pub struct Message {
     pub id: MsgId,
     pub ts: u64,
     pub body: String,
-    /// The message it answers, in the same conversation.
-    pub reply: Option<MsgId>,
+    /// What it answers, in the same conversation.
+    pub reply: Option<Reply>,
     pub file: Option<FileRef>,
     /// Seconds after which whoever has it forgets it.
     pub lifetime: Option<u32>,
@@ -209,6 +209,11 @@ pub enum Change {
     React {
         emoji: String,
         on: bool,
+    },
+    /// `at`, by the clock of who does it.
+    Pin {
+        on: bool,
+        at: u64,
     },
 }
 
@@ -242,6 +247,11 @@ pub enum DirectContent {
         name: String,
         picture: Option<Arc<Vec<u8>>>,
         status: Option<Status>,
+    },
+    /// We read these messages of theirs, in this group or between us.
+    Read {
+        group: Option<GroupId>,
+        ids: Vec<MsgId>,
     },
     /// What we say of ourselves changed.
     Status(Option<Status>),

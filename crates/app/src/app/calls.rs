@@ -94,7 +94,7 @@ impl HearthApp {
 
     pub(super) fn call_answered(&mut self, call: CallId, cx: &App) {
         self.incoming.retain(|(c, _)| *c != call);
-        self.dismiss(|a| *a == About::Call(call), cx);
+        self.notices.dismiss(|a| *a == About::Call(call), cx);
     }
 
     pub(super) fn level_of(&self, id: &IdentityKey) -> f32 {

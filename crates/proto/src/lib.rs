@@ -57,7 +57,8 @@ impl From<IdentityKey> for Recipient {
 pub type BlobId = [u8; 16];
 
 /// Version 14: passes ([`Pass`]). Version 18: the name of a relay.
-pub const PROTOCOL_VERSION: u16 = 18;
+/// Version 19: read receipts, pinned messages and quotes.
+pub const PROTOCOL_VERSION: u16 = 20;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
 pub const ALPN: &[u8] = b"hearth/1";
@@ -356,6 +357,10 @@ pub enum ClientMsg {
         #[serde(with = "serde_bytes")]
         payload: Vec<u8>,
     },
+    /// Whether we look at the videos of the room we are in, as one does on
+    /// joining it. Without us, their pictures no longer come; the sound of a
+    /// screen still does.
+    WatchVideos(bool),
 }
 
 /// The right to upload [`TOKEN_BYTES`], once. The relay can tell that it

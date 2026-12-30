@@ -13,8 +13,20 @@ use std::time::Duration;
 async fn messages_calls_and_connections_are_counted() {
     let metrics = Exported::new();
     let count = |name: &str| metrics.now(&format!("hearth.relay.{name}"));
+    let fake = common::s3::Fake::start().await;
+    let (endpoint, secret) = fake.access();
+    let dir = std::env::temp_dir().join(format!("hearth-traffic-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let server = hearth_server::start(hearth_server::Config {
         listen: "127.0.0.1:0".parse().unwrap(),
+        data: Some(dir.clone()),
+        bucket: hearth_server::config::Bucket {
+            endpoint,
+            name: "files".into(),
+            region: "here".into(),
+            key: "id".into(),
+            secret: Some(secret),
+        },
         ..Default::default()
     })
     .await
@@ -116,6 +128,21 @@ async fn messages_calls_and_connections_are_counted() {
         [("reason=oversize".into(), 1), ("reason=pacing".into(), 0)]
     );
 
+    // the file went through the disk and the bucket
+    let stored = count("storage.duration");
+    let times = |operation: &str| {
+        let of = format!("operation={operation} result=ok");
+        stored.iter().find(|(a, _)| *a == of).map_or(0, |(_, n)| *n)
+    };
+    assert_eq!((times("bucket_write"), times("bucket_read")), (1, 1));
+    assert!(times("sync") > 0 && times("file") > 0, "{stored:?}");
+
+    // how long it took, by kind
+    let requests = ["create_file", "get_tokens", "join_call", "send"];
+    let requests = requests.map(|r| format!("request={r}")).into_iter();
+    let expected: Vec<_> = requests.zip([1, 1, 2, 1]).collect();
+    assert_eq!(count("request.duration"), expected);
+
     for p in [a, b, c, anon] {
         p.session.close(0, b"");
     }
@@ -129,4 +156,5 @@ async fn messages_calls_and_connections_are_counted() {
     }
     assert_eq!(left, [("transport=tcp".into(), 0)]);
     server.shutdown().await;
+    std::fs::remove_dir_all(&dir).unwrap();
 }

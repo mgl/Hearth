@@ -42,6 +42,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Duration;
 
 pub use config::Config;
+pub use telemetry::CountProblems;
 pub use tls::{cert_fingerprint, hex};
 
 pub(crate) struct Shared {
@@ -68,6 +69,7 @@ pub(crate) struct Shared {
     pub closing: tokio_util::sync::CancellationToken,
     /// Every connection's task, waited for at shutdown.
     pub conns: tokio_util::task::TaskTracker,
+    pub started: std::time::Instant,
 }
 
 impl Shared {
@@ -261,12 +263,14 @@ async fn run(config: Config) -> Result<ServerHandle> {
         tokens: tokens::Tokens::new(hearth_proto::now_millis(), secret),
         closing: Default::default(),
         conns: Default::default(),
+        started: std::time::Instant::now(),
     });
     telemetry::register_gauges(&shared);
 
     let mut tasks = vec![
         tokio::spawn(tasks::accept_quic(shared.clone(), endpoint.clone())),
         tokio::spawn(tasks::adapt_rates(shared.clone())),
+        tokio::spawn(telemetry::watch(shared.clone())),
     ];
     if !shared.cluster.alone() {
         let (links, endpoint) = (shared.clone(), endpoint.clone());

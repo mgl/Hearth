@@ -132,7 +132,8 @@ pub struct Group {
     pub accepted: bool,
     /// Who told us of it.
     pub by: IdentityKey,
-    pub unread: u32,
+    /// By channel, how many messages are unread.
+    pub unread: BTreeMap<String, u32>,
     pub alerts: ConvAlerts,
     pub pinned: bool,
     /// The secrets the group had before its last changes, newest first: they
@@ -154,7 +155,7 @@ impl Group {
             state,
             accepted,
             by,
-            unread: 0,
+            unread: BTreeMap::new(),
             alerts: ConvAlerts::default(),
             pinned: false,
             old_secrets: Vec::new(),

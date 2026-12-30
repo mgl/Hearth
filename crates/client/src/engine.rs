@@ -26,7 +26,7 @@ use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, SenderKeyDi
 use hearth_crypto::{CryptoError, identity_to_string};
 use hearth_proto::*;
 use hearth_video::Source;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -35,6 +35,7 @@ use tokio::sync::mpsc;
 #[cfg(any(test, fuzzing))]
 pub mod bench;
 
+mod absence;
 mod alerts;
 mod backup;
 mod call;
@@ -51,6 +52,7 @@ mod notes;
 mod notices;
 mod people;
 mod privacy;
+mod reading;
 mod receive;
 mod relay;
 mod send;
@@ -58,6 +60,8 @@ mod sounds;
 mod status;
 mod sync;
 mod views;
+mod watch;
+use absence::Absent;
 use alerts::{Burst, Told};
 use call::{Call, Talk};
 use files::{Saving, Sending, Upload};
@@ -66,6 +70,7 @@ use limits::Warned;
 use linking::{Joining, Linking};
 use notes::Notes;
 use notices::{About, Notices};
+use reading::{RECEIPTS_WAIT, Receipts};
 use sounds::Sound;
 use status::Statuses;
 
@@ -114,6 +119,8 @@ pub enum Internal {
     /// reopen them (desktop).
     #[cfg_attr(not(native_audio), allow(dead_code))]
     AudioDevicesChanged,
+    /// For how long nobody used this computer, if its system can say.
+    Unused(Option<Duration>),
     /// Someone shows something else, or no longer.
     VideosChanged,
     /// One of our videos stopped by itself, or could not start; without an
@@ -174,6 +181,10 @@ struct Held {
 }
 
 impl Held {
+    fn is_empty(&self) -> bool {
+        self.acks.is_empty() && !self.to_send()
+    }
+
     /// Whether there is more than acknowledgements, which nobody waits for.
     fn to_send(&self) -> bool {
         !self.prekeys.is_empty() || !self.outbox.is_empty()
@@ -215,10 +226,17 @@ pub struct Engine {
     ringing: HashMap<CallId, (IdentityKey, Instant)>,
     statuses: Statuses,
     connected: bool,
+    /// As last told.
+    conn: ConnState,
+    /// Whether a window shows what we tell.
+    watched: bool,
+    /// For how many seconds the relay keeps messages, once it said so.
+    relay_keeps: Option<u64>,
     anon_connected: bool,
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
     uploads: HashMap<MsgId, Upload>,
+    opening: files::Opening,
     saves: HashMap<MsgId, Saving>,
     /// The largest file that the relay takes, once it told us.
     max_file: u64,
@@ -250,7 +268,9 @@ pub struct Engine {
     /// We do what another of our devices did: nobody is told.
     mirroring: bool,
     talk: Talk,
+    absence: Absent,
     floods: Floods,
+    receipts: Receipts,
     notices: Notices,
     /// The user has to type the passphrase again: alerts tell nothing.
     locked: bool,
@@ -341,9 +361,13 @@ impl Engine {
             ringing: HashMap::new(),
             statuses: Statuses::default(),
             connected: false,
+            conn: ConnState::Connecting { attempt: 0 },
+            watched: true,
+            relay_keeps: None,
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
+            opening: files::Opening::default(),
             saves: HashMap::new(),
             max_file: MAX_FILE,
             wallet,
@@ -364,7 +388,9 @@ impl Engine {
             publish_again: false,
             mirroring: false,
             talk: Talk::default(),
+            absence: Absent::new(),
             floods: Floods::default(),
+            receipts: Receipts::default(),
             notices: Notices::default(),
             locked: false,
         }
@@ -419,22 +445,17 @@ impl Engine {
                         break true;
                     }
                 }
-                _ = flush.tick() => {
-                    self.notes_progress();
-                    self.ring();
-                    self.sounds_progress();
-                    self.alert_more();
-                    self.talk_ends();
-                    self.forget_old_keys();
-                    self.tell_some();
-                    self.flush();
+                _ = flush.tick(), if self.is_busy() => self.tick(),
+                _ = maint.tick() => {
+                    self.maintenance(now_millis());
+                    self.tick();
                 }
-                _ = maint.tick() => self.maintenance(now_millis()),
             }
             self.flush_early();
         };
         self.leave_call();
         self.go_offline();
+        self.tell_read(Duration::ZERO);
         self.stop_linking();
         self.dirty = true;
         self.last_save(&mut internal_rx).await;
@@ -592,6 +613,7 @@ impl Engine {
                     self.restart_audio();
                 }
             }
+            Internal::Unused(d) => self.unused(d, Instant::now()),
             Internal::VideosChanged => {
                 if self.call.is_some() {
                     self.emit_call();
@@ -675,6 +697,7 @@ impl Engine {
                 self.st.auto_lock = minutes;
                 self.dirty = true;
             }
+            Command::Present => self.present(),
             Command::Lock => self.lock(),
             Command::Unlock(p) => self.unlock(&p),
             Command::AddContact { id, name } => self.add_contact(id, &name),
@@ -690,7 +713,15 @@ impl Engine {
             Command::ClearHistory(conv) => self.clear_history(conv),
             Command::MessageSound => self.sound(Sound::Message),
             Command::SetAlerts(a) => self.set_alerts(a),
-            Command::MarkRead(conv) => self.mark_read(conv),
+            Command::MarkRead(conv) => self.mark_read(conv, None),
+            Command::ReadChannel(g, channel) => self.mark_read(ConvId::Group(g), Some(channel)),
+            Command::MarkUnread {
+                conv,
+                channel,
+                from,
+            } => self.mark_unread(conv, channel, from),
+            Command::SetReceipts(on) => self.set_receipts(on),
+            Command::PinMessage { conv, id, on } => self.pin_message(conv, id, on),
             Command::SendText {
                 conv,
                 channel,
@@ -718,6 +749,7 @@ impl Engine {
                 data,
                 caption,
                 reply,
+                original,
             } => {
                 let to = Sending {
                     conv,
@@ -726,7 +758,7 @@ impl Engine {
                     reply,
                     duration_ms: None,
                 };
-                self.send_bytes(to, &name, data);
+                self.send_bytes(to, &name, data, original);
             }
             Command::SendPaths {
                 conv,
@@ -734,6 +766,7 @@ impl Engine {
                 paths,
                 caption,
                 reply,
+                original,
             } => {
                 let to = Sending {
                     conv,
@@ -742,7 +775,7 @@ impl Engine {
                     reply,
                     duration_ms: None,
                 };
-                self.send_paths(to, paths);
+                self.send_paths(to, paths, original);
             }
             Command::SaveFile { conv, id, to } => self.save_file(conv, id, to),
             Command::CancelFile { conv, id } => self.cancel_file(conv, id),
@@ -787,6 +820,11 @@ impl Engine {
             Command::SetVoiceSettings(v) => self.set_voice_settings(v),
             Command::SetPushToTalk(p) => self.set_push_to_talk(p),
             Command::Talk(down) => self.talk(down),
+            Command::Watch(on) => self.watch(on),
+            Command::SetBackground(on) => {
+                self.st.background = on;
+                self.dirty = true;
+            }
             Command::SetUpdates(on) => {
                 self.st.updates = on;
                 self.dirty = true;

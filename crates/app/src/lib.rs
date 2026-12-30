@@ -3,6 +3,8 @@
 
 mod app;
 mod assets;
+#[cfg(not(target_arch = "wasm32"))]
+mod background;
 mod boot;
 mod frame;
 mod hotkey;
@@ -10,11 +12,15 @@ mod i18n;
 mod notify;
 mod theme;
 #[cfg(not(target_arch = "wasm32"))]
+mod tray;
+#[cfg(not(target_arch = "wasm32"))]
 mod updates;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
 pub use assets::Assets;
+#[cfg(not(target_arch = "wasm32"))]
+pub use background::{Setup, run};
 pub use boot::{OnStart, Starter};
 
 use gpui::{App, AppContext, Entity, Window};
@@ -47,6 +53,7 @@ fn asks_relay() -> bool {
 }
 
 /// What the main window opens with.
+#[derive(Clone)]
 pub struct Launch {
     pub profiles: Profiles,
     pub start: Starter,
@@ -62,9 +69,14 @@ pub struct Launch {
 /// Content of the main window: opens the profile of each relay with
 /// [`Launch::start`], asking for the passphrase when it is not known, runs
 /// [`Launch::on_start`], then shows the app.
-pub fn main_view(launch: Launch, window: &mut Window, cx: &mut App) -> Entity<Root> {
+#[cfg(target_arch = "wasm32")]
+fn main_view(launch: Launch, window: &mut Window, cx: &mut App) -> Entity<Root> {
     theme::start(launch.theme, window, cx);
     let view = cx.new(|cx| app::Relays::new(launch, window, cx));
+    framed(view, window, cx)
+}
+
+fn framed(view: Entity<app::Relays>, window: &mut Window, cx: &mut App) -> Entity<Root> {
     let frame = cx.new(|_| frame::Frame::new(view));
     cx.new(|cx| Root::new(frame, window, cx))
 }

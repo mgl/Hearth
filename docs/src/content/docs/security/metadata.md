@@ -97,6 +97,15 @@ Those refused learn as little as possible, but never believe that all went well:
 Whoever refuses sees how many people were turned away (up to 1,000), and the calls
 that did not ring as missed.
 
+## Who looks at the videos of a call
+
+The relay is told when a member of a call stops looking at its videos, and when
+they look again: without this, it could not spare them. So it can guess that someone left
+their computer or closed the window. It knows them by a name for this call
+only, and by their address. **Never**, in **Save bandwidth when I am away**,
+leaves only the window. The other members see a camera that is paused as one
+that was turned off.
+
 ## Who is online
 
 Nobody is told that you are online unless you choose to. The status you write is
@@ -116,6 +125,15 @@ devices every few minutes, that is, to the people you share with. It
 learns who they are together, and may guess whose connection it is by its
 address. Leave the option off if this matters to you.
 
+## Who has read what
+
+Read receipts are off by default. When they are on, your app sends one to the
+author of the messages you read, and to nobody else in a group: they are
+encrypted messages like the others, and the relay cannot tell them apart by
+their content. It does see that your anonymous connection sends something small
+to someone soon after you were sent a message, which can hint that you are
+reading. Leave the option off if this matters to you.
+
 ## Several relays
 
 [Relays that make one service](../../relay/cluster/) are as
@@ -129,5 +147,13 @@ read anything.
 ## Telemetry
 
 The relay's OpenTelemetry metrics are aggregate counts only: no identity, room,
-address or per-user message size is ever an attribute.
+address or per-user message size is ever an attribute. Its traces have one entry
+per connection: when it opened and closed, and over which transport, not whose
+it was. Its log names no client either, unless the operator asks for `debug`,
+which shows IP addresses.
 [deploy/README.md](https://github.com/mgl/hearth/blob/main/deploy/README.md#observability) lists every metric.
+
+The app sends no telemetry and no crash report. The desktop app keeps a
+[log file](../../start/install/#when-something-goes-wrong) on the computer, not
+encrypted, with nothing of what you write, to whom, or your keys. It does show
+when the app ran and the address of each relay.

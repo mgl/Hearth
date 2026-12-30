@@ -113,7 +113,7 @@ async fn main() -> anyhow::Result<()> {
         conv: ConvId::Direct(alice.me),
         channel: None,
         body: "Perfect, see you at seven 👌".into(),
-        reply: last(&bob).map(|(_, id)| id),
+        reply: last(&bob).map(|(_, id)| id.into()),
     });
     settle().await;
     react(&alice, "🎉");
@@ -165,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
         data: include_bytes!("../../app/icons/hearth.png").to_vec(),
         caption: "The new logo: a flame, a speech bubble and a keyhole".into(),
         reply: None,
+        original: false,
     });
     tokio::time::sleep(Duration::from_secs(3)).await;
     for c in [&alice, &bob, &dave] {

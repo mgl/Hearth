@@ -40,6 +40,10 @@ exclude_globs = [
     # and to Windows and macOS (tested there)
     "crates/client/src/net/proxy/system/**",
     "crates/client/src/net/proxy/sspi.rs",
+    # since when nobody touched the computer: asks the desktop, which CI has
+    # none of, Windows and macOS (what is done with the answer is tested)
+    "crates/client/src/idle.rs",
+    "crates/client/src/idle/**",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
     "crates/client/src/audio/native/**",
@@ -193,6 +197,9 @@ exclude_re = [
     # a transfer waits for itself: a test fails, but others wait for its end
     # for ever, and it counts as a timeout
     "replace match guard self\\.q\\.is_empty\\(\\) with true in Window<'a>::room",
+    # the engine never hears that its work is done: tests fail, but others wait
+    # for ever, and it counts as a timeout
+    "replace Engine::internal with \\(\\)",
     # a download asks for the same chunk again without end, and keeps all of
     # them: the memory of the machine runs out before a test can fail
     "delete ! in download$",
@@ -208,6 +215,17 @@ exclude_re = [
     "delete ! in Kv::fail$",
     # only sooner than the next try
     "replace Client::reconnect with \\(\\)",
+    # only how often it wakes outside of calls
+    "client/src/adapt\\.rs:.* delete ! in run$",
+    # no test can tell what the system does with the memory it gets back
+    "client/src/memory\\.rs:.* replace trim with",
+    # diagnostics only: the log says once that the system gives no connection
+    "delete ! in accept_tcp$",
     # how often the log repeats that a relay cannot be reached
     "replace != with == in keep",
+    # asks the desktop since when nobody used the computer, which CI cannot
+    "in Engine::ask_system$",
+    "replace Engine::ask_system ",
+    # equivalent: no two clock readings are the same
+    "replace > with >= in Engine::unused$",
 ]

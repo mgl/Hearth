@@ -13,7 +13,9 @@ The first release. Hearth has:
 - **Conversations** between two people, and groups with text channels, several
   administrators, invite links and pictures.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
-  replied to, selected and copied, or set to disappear. Mentions, requests from
+  replied to, quoted, selected and copied, marked as unread, or set to disappear.
+  Read receipts, off by default. The pictures, files and pinned messages of each
+  conversation and channel, in one place. Mentions, requests from
   strangers, and every emoji, found by name.
 - **Profiles**: click a face or a name to see who it is, write to them or call
   them. A right click offers what can be done with a person, a message or a
@@ -27,6 +29,8 @@ The first release. Hearth has:
   you under another identity, and can announce its name.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
+  Photos lose the place where they were taken and what else they hide, and large
+  ones are made smaller, unless you send the original.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing
   with its sound, push-to-talk, echo cancellation and neural noise suppression.
   Video takes the best codec that everyone in the call reads (AV1, HEVC or
@@ -47,9 +51,14 @@ The first release. Hearth has:
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
   names a whole group, and each member decides whether it counts.
+- **Its window closed**, Hearth goes on: calls are not cut, messages and calls
+  still notify, and an icon near the clock, or in the menu bar of macOS, brings
+  the window back as it was. It then uses less memory and next to no processor
+  time. A setting makes closing quit instead.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
-  volume of notifications, quality of videos.
+  volume of notifications, quality of videos, and when those of a call stop
+  because you are away.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
@@ -62,7 +71,10 @@ The first release. Hearth has:
 - **Updates that install themselves**: signed, downloaded in the background,
   and put in place at the next start. A version that fails to start twice
   gives its place back to the one before.
+- **A log file** in the desktop app, to find out what went wrong. It holds
+  nothing of what you write, to whom, or your keys, and is sent to nobody.
 - **A relay** configured by one file, that runs alone or with others as one
   service, with metrics, alerts, a dashboard, container images and a Helm chart.
+  Its log alone says how it does, and warns before a limit is reached.
   It keeps files on its disk or in an S3 bucket, for as long as you choose, and
   messages too.

@@ -33,6 +33,7 @@ impl Engine {
         p.history = p.history.clamp(least, most);
         self.media.video.set_most(p.video.most());
         self.st.preferences = p;
+        self.present();
         self.dirty = true;
         for conv in self.st.trim_history() {
             let messages = self.st.history.get(&conv).into_iter().flatten();

@@ -130,12 +130,15 @@ pub async fn run(net: Arc<Net>, media: Arc<MediaShared>, events: async_channel::
     while !adapter.net.is_stopped() {
         tick.tick().await;
         adapter.tick();
+        if !adapter.in_call {
+            adapter.media.rest().await;
+        }
     }
 }
 
 impl Adapter {
     fn tick(&mut self) {
-        let active = self.media.active.load(Ordering::Acquire);
+        let active = self.media.is_active();
         self.net.set_fast_ping(active);
         if active {
             self.in_call = true;
@@ -207,8 +210,10 @@ impl Adapter {
         self.ticks += 1;
         if self.ticks.is_multiple_of(REPORT_EVERY) {
             let quality = self.quality(m);
-            let _ = self.events.try_send(Event::CallQuality(quality));
             let video = &self.media.video;
+            if !video.unseen() {
+                let _ = self.events.try_send(Event::CallQuality(quality));
+            }
             if video.showing() || video.receiving() {
                 self.log_video(m);
             }
@@ -303,7 +308,7 @@ mod tests {
             let (net, sent) = Net::fake();
             let net = Arc::new(net);
             let media = MediaShared::new(net.clone());
-            media.active.store(true, Ordering::Release);
+            media.set_active(true);
             let (tx, events) = async_channel::unbounded();
             rt::spawn(run(net.clone(), media.clone(), tx));
             Self {
@@ -347,10 +352,10 @@ mod tests {
             call.quality().await.concealed_pct,
             congestion::concealed_pct(3)
         );
-        call.media.active.store(false, Ordering::Release);
+        call.media.set_active(false);
         call.media.frames_concealed.store(9, Ordering::Relaxed);
         tokio::time::sleep(2 * congestion::TICK).await;
-        call.media.active.store(true, Ordering::Release);
+        call.media.set_active(true);
         let resumed = tokio::time::Instant::now();
         assert_eq!(call.quality().await.concealed_pct, 0);
         let ticks = resumed.elapsed().as_millis() / congestion::TICK.as_millis();

@@ -39,7 +39,11 @@ impl Engine {
             accepted: gr.accepted,
             members: gr.state.members.clone(),
             channels: gr.state.channels.clone(),
-            unread: gr.unread,
+            unread: gr.unread.values().sum(),
+            unread_in: (gr.unread.iter())
+                .filter(|(_, n)| **n > 0)
+                .map(|(c, n)| (c.clone(), *n))
+                .collect(),
             muted: self.tells(&ConvId::Group(*g), &gr.alerts) != Tell::All,
             alerts: gr.alerts,
             pinned: gr.pinned,
@@ -73,10 +77,12 @@ impl Engine {
             privacy: self.st.privacy,
             turned_away: self.people_away(),
             auto_lock: self.st.auto_lock,
+            receipts: self.st.receipts,
             relay: self.st.relay.clone(),
             relay_names: self.st.relay_names.clone(),
             voice: self.st.voice,
             push_to_talk: self.st.push_to_talk.clone(),
+            background: self.st.background,
             updates: self.st.updates,
             graphics_card: self.st.graphics_card,
             screen_sound: self.st.screen_sound,
@@ -148,6 +154,7 @@ impl Engine {
                     stalled,
                 })
                 .collect(),
+            absence: self.absence.state,
         });
         self.emit(Event::Call(v));
     }

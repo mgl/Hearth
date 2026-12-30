@@ -52,6 +52,13 @@ pub(super) struct Statuses {
     due: BTreeSet<IdentityKey>,
 }
 
+impl Statuses {
+    /// Whether some are to be told something.
+    pub(super) fn has_due(&self) -> bool {
+        !self.due.is_empty()
+    }
+}
+
 /// A status as it is shown, unless it is empty or over.
 pub(super) fn clean_status(s: Option<Status>, now: u64) -> Option<Status> {
     let s = s?;
@@ -134,8 +141,8 @@ impl Engine {
             self.st.sharing = sharing;
             self.dirty = true;
             if sharing.with == Audience::Nobody {
-                let heard = std::mem::take(&mut self.statuses.heard);
-                let people: BTreeSet<_> = heard.keys().filter_map(|d| self.owner(d)).collect();
+                let people = self.people_heard();
+                self.statuses.heard.clear();
                 for p in people {
                     self.emit_presence(&p);
                 }
@@ -302,7 +309,13 @@ impl Engine {
         all.max().unwrap_or_default()
     }
 
-    fn emit_presence(&self, id: &IdentityKey) {
+    /// Those who said something of being online.
+    pub(super) fn people_heard(&self) -> BTreeSet<IdentityKey> {
+        let devices = self.statuses.heard.keys();
+        devices.filter_map(|d| self.owner(d)).collect()
+    }
+
+    pub(super) fn emit_presence(&self, id: &IdentityKey) {
         let (id, presence) = (*id, self.presence_of(id));
         self.emit(Event::Presence { id, presence });
     }
@@ -509,6 +522,15 @@ mod tests {
         bob.befriends(&mut ann);
         relay(&mut [&mut ann, &mut bob]).await;
         (ann, bob)
+    }
+
+    #[tokio::test]
+    async fn the_core_stays_awake_until_everyone_is_told() {
+        let mut b = Bench::new("status-due");
+        (b.e.dirty, b.e.held) = Default::default();
+        assert!(!b.e.is_busy());
+        b.e.statuses.due.insert(*PEER);
+        assert!(b.e.is_busy());
     }
 
     #[tokio::test]

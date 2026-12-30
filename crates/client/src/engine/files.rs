@@ -3,8 +3,10 @@
 
 use super::*;
 use crate::content::Part;
+use crate::photo;
 use crate::store::Outgoing;
 use std::path::PathBuf;
+use tokio::sync::oneshot;
 use transfer::{Context, Origin, OutFile, Source};
 
 /// What this relay keeps of a file may go after a few days. An upload that
@@ -29,9 +31,25 @@ pub struct Sending {
     pub conv: ConvId,
     pub channel: Option<String>,
     pub caption: String,
-    pub reply: Option<MsgId>,
+    pub reply: Option<Reply>,
     /// Of a voice message.
     pub duration_ms: Option<u32>,
+}
+
+/// Files that are being read, to be sent in the order they were given.
+#[derive(Default)]
+pub(super) struct Opening {
+    files: usize,
+    last: Option<oneshot::Receiver<()>>,
+}
+
+impl Opening {
+    /// What to wait for, and what to drop once done.
+    fn after_the_last(&mut self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (done, last) = oneshot::channel();
+        let before = self.last.replace(last);
+        (before.unwrap_or_else(|| oneshot::channel().1), done)
+    }
 }
 
 /// `n` bytes, as people say it.
@@ -56,11 +74,11 @@ impl Engine {
     pub(super) fn resume_files(&mut self) {
         let tx = self.internal_tx.clone();
         for (id, u) in &self.st.uploads {
-            let (id, tx, was) = (*id, tx.clone(), u.on_disk.clone());
+            let (id, tx, was, original) = (*id, tx.clone(), u.on_disk.clone(), u.original);
             // the others were given up as the engine started
             let Some(was) = was else { continue };
             rt::spawn(async move {
-                let file = OutFile::again(was).await;
+                let file = OutFile::again(was, original).await;
                 let _ = tx.send(Internal::Reopened { id, file });
             });
         }
@@ -70,9 +88,13 @@ impl Engine {
     }
 
     /// Open files one after the other, and send them in that order.
-    pub(super) fn send_paths(&mut self, mut to: Sending, paths: Vec<PathBuf>) {
+    pub(super) fn send_paths(&mut self, mut to: Sending, paths: Vec<PathBuf>, original: bool) {
+        self.opening.files += paths.len();
+        let (before, done) = self.opening.after_the_last();
         let tx = self.internal_tx.clone();
         rt::spawn(async move {
+            let _ = before.await;
+            let _done = done;
             for path in paths {
                 let next = Sending {
                     channel: to.channel.clone(),
@@ -80,24 +102,40 @@ impl Engine {
                     reply: to.reply.take(),
                     ..to
                 };
-                let file = OutFile::at(path).await;
+                let file = OutFile::at(path, original).await;
                 let _ = tx.send(Internal::Opened { to: next, file });
             }
         });
     }
 
     pub(super) fn opened(&mut self, to: Sending, file: Result<OutFile, Text>) {
+        self.opening.files = self.opening.files.saturating_sub(1);
         match file {
             Ok(file) => self.send_file(to, file),
             Err(e) => self.error(e),
         }
     }
 
-    pub(super) fn send_bytes(&mut self, to: Sending, name: &str, data: Vec<u8>) {
+    pub(super) fn send_bytes(&mut self, to: Sending, name: &str, data: Vec<u8>, original: bool) {
         if data.len() as u64 > MAX_IN_MEMORY {
             return self.too_large(name, MAX_IN_MEMORY);
         }
-        self.send_file(to, OutFile::from_bytes(name, data));
+        let light = !original && photo::is_photo(&data);
+        if !light && self.opening.files == 0 {
+            return self.send_file(to, OutFile::from_bytes(name, data));
+        }
+        self.opening.files += 1;
+        let (before, done) = self.opening.after_the_last();
+        let (tx, name) = (self.internal_tx.clone(), name.to_owned());
+        rt::spawn(async move {
+            let _ = before.await;
+            let _done = done;
+            let file = match light {
+                true => rt::blocking(move || OutFile::lighter(&name, data)).await,
+                false => Ok(OutFile::from_bytes(&name, data)),
+            };
+            let _ = tx.send(Internal::Opened { to, file });
+        });
     }
 
     fn too_large(&self, name: &str, max: u64) {
@@ -109,7 +147,7 @@ impl Engine {
     }
 
     fn send_file(&mut self, to: Sending, file: OutFile) {
-        if !self.sendable(&to.caption) {
+        if !self.sendable(&to.caption) || !self.quotable(to.reply.as_ref()) {
             return;
         }
         if file.source.size() > self.max_file {
@@ -128,7 +166,7 @@ impl Engine {
         };
         let id: MsgId = random();
         let message = Message {
-            reply: to.reply,
+            reply: to.reply.map(messages::clean_reply),
             lifetime: self.lifetime(&conv),
             ..Message::text(id, now_millis(), clean(&to.caption, MAX_MESSAGE, true))
         };
@@ -142,6 +180,7 @@ impl Engine {
             message,
             view,
             on_disk: file.on_disk.clone(),
+            original: file.original,
             parts: Vec::new(),
             started: now_millis(),
         };
@@ -166,7 +205,12 @@ impl Engine {
     }
 
     pub(super) fn reopened(&mut self, id: MsgId, file: Result<OutFile, Text>) {
+        let was = self.st.uploads.get(&id).map(|u| u.view.size);
         match file {
+            // an update of Hearth may make another photo of the same one
+            Ok(file) if was.is_some_and(|was| was != file.source.size()) => {
+                self.uploaded(id, Err(text!("The file changed while it was being sent.")));
+            }
             Ok(file) => self.start_upload(id, file),
             Err(e) => self.uploaded(id, Err(e)),
         }
@@ -193,6 +237,7 @@ impl Engine {
                 dims: u.view.dims,
                 source: was.source,
                 on_disk: u.on_disk.clone(),
+                original: u.original,
             };
             self.start_upload(id, file);
         }

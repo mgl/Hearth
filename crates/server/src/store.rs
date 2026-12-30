@@ -888,6 +888,11 @@ impl Store {
         self.counts.records.load(Relaxed)
     }
 
+    /// Whether the disk refuses what is stored.
+    pub fn failing(&self) -> bool {
+        self.kv.failing()
+    }
+
     /// If the disk failed, see whether it works again.
     pub async fn repair(&self) {
         let kv = self.kv.clone();
@@ -1623,7 +1628,9 @@ pub(crate) mod tests {
         store.kv.break_off();
         let put = |s: &mut Share| s.publish_bundle(&A, &bundle(1, 0));
         assert!(store.with(&A, put).await.is_err());
+        assert!(store.failing());
         store.repair().await;
+        assert!(!store.failing());
         assert_eq!(store.with(&A, put).await, Ok(()));
         store.close().await;
         std::fs::remove_dir_all(&dir).unwrap();

@@ -25,7 +25,7 @@ pub(super) struct Told {
     /// Least time before the next.
     gap: Duration,
     /// Messages since, and the alert of the last one.
-    more: Option<(u32, Alert)>,
+    pub(super) more: Option<(u32, Alert)>,
 }
 
 /// The last alerts of all, and those that came too soon after them.
@@ -35,6 +35,18 @@ pub(super) struct Burst {
     /// For each conversation, or `None` for the requests, how many messages and
     /// the alert of the last one. The last to change is at the end.
     held: Vec<(Option<ConvId>, u32, Alert)>,
+}
+
+impl Burst {
+    pub(super) fn has_more(&self) -> bool {
+        !self.held.is_empty()
+    }
+}
+
+impl Told {
+    pub(super) fn has_more(&self) -> bool {
+        self.more.is_some()
+    }
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
@@ -207,6 +219,15 @@ impl Engine {
     pub(super) fn forget_alerts(&mut self, conv: &ConvId) {
         self.told.remove(&Some(*conv));
         self.burst.held.retain(|(key, ..)| *key != Some(*conv));
+    }
+
+    /// Those of one channel were read: the others may have alerts to come.
+    pub(super) fn forget_channel_alerts(&mut self, conv: &ConvId, channel: Option<&String>) {
+        let of = |a: &Alert| a.conv == *conv && a.channel.as_ref() == channel;
+        if let Some(t) = self.told.get_mut(&Some(*conv)) {
+            t.more.take_if(|(_, a)| of(a));
+        }
+        self.burst.held.retain(|(.., a)| !of(a));
     }
 
     /// Alert of the messages that came too soon after the last alert.
@@ -416,7 +437,10 @@ mod tests {
         assert_eq!(b.alerts().len(), ALERTS_AT_ONCE);
         b.e.alert_more();
         assert_eq!(b.alerts(), [], "too soon");
+        (b.e.dirty, b.e.held) = Default::default();
+        assert!(b.e.is_busy(), "the rest is to be told");
         b.later();
+        assert!(!b.e.burst.has_more());
         let rest = alert("Hearth", "New messages in 15 conversations");
         assert_eq!(b.alerts(), [rest]);
         b.later();

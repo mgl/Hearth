@@ -258,6 +258,18 @@ async fn the_graphics_card_is_used_unless_turned_off() {
 }
 
 #[tokio::test]
+async fn whether_the_app_goes_on_without_its_window_is_kept() {
+    let mut b = Bench::new("background");
+    assert_eq!(b.e.snapshot().background, None);
+    for on in [false, true] {
+        b.changed();
+        b.e.command(Command::SetBackground(Some(on)));
+        assert!(b.changed());
+        assert_eq!(b.e.snapshot().background, Some(on));
+    }
+}
+
+#[tokio::test]
 async fn a_screen_is_heard_unless_turned_off() {
     let mut b = Bench::new("sound");
     let wanted = |b: &Bench| b.e.media.video.sound_wanted.load(Ordering::Relaxed);

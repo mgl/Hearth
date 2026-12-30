@@ -239,6 +239,7 @@ async fn a_text_too_long_is_not_cut() {
         data: vec![1],
         caption: long,
         reply: None,
+        original: false,
     });
     b.warned_of("at most 8000 characters");
     let shown = &b.e.st.history[&conv];

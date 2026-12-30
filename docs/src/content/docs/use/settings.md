@@ -11,12 +11,13 @@ description: Every part of the settings, and every keyboard shortcut.
 |---|---|
 | **Profile** | your name, your status, your picture (cropped to a square and made small on your device) and your ID |
 | **Devices** | the devices that share your identity |
-| **Privacy and security** | passphrase, lock, backup, who can reach you, who sees when you are online, blocked people |
+| **Privacy and security** | passphrase, lock, backup, who can reach you, who sees when you are online, read receipts, blocked people |
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser; the size of texts, a 12-hour clock, fewer animations |
 | **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, the folder of saved files, how many messages each conversation keeps |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk, the quality of your videos |
 | **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume |
 | **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |
+| **About** | the version, whether there is a newer one, where to report a problem, and the [log](../../start/install/#when-something-goes-wrong) |
 
 What you change applies at once, to the call in progress too. With
 [several relays](../relays/), the first two parts and who sees when you are
@@ -36,6 +37,10 @@ and plugged in again. Three switches process your voice:
 **Quality of your camera and screen** is the most that your videos send: all
 that the connection takes, 1 Mb/s, or 0.3 Mb/s on a slow or metered connection.
 What you receive does not change.
+
+**Save bandwidth when I am away** stops the videos of a call after 5, 10 (by
+default), 30 or 60 minutes without you: see
+[When you are away](../calls/#when-you-are-away).
 
 Two more switches, in the desktop app, are about video:
 

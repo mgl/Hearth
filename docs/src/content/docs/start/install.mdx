@@ -81,8 +81,22 @@ gives its place back to the one before.
 With the `.deb` or the `.rpm`, Hearth tells you about new versions, and you
 install the new package.
 
-Looking for updates shows your IP address to GitHub: you can turn it off in the
-settings.
+**About**, in the settings, says whether you have the latest version, and looks
+for a new one when you ask. Looking for updates shows your IP address to GitHub:
+you can turn it off there.
+
+## When something goes wrong
+
+Hearth keeps a log on your computer, and sends it to nobody: *Settings > About
+> Show the file* opens its folder, `logs` in the
+[profile folder](../../use/contacts/#your-profile). Someone who helps you, or a
+[bug report](https://github.com/mgl/hearth/issues), will need it. Turn on
+*Detailed log* first, and do again what fails.
+
+It has no message, contact, link or key. It can name your relays, your sound
+devices and folders of your computer. The two files, `hearth.log` and
+`hearth.old.log`, take 4 MB at most. In a browser, the log is in the console:
+see [`debug=1`](../../relay/browser/).
 
 ## Environment variables
 
@@ -96,4 +110,5 @@ The address of a relay can also be given on the command line
 | `HEARTH_PASSPHRASE` | passphrase of the profile, instead of typing it at start |
 | `HEARTH_NO_AUDIO` | no audio devices |
 | `HEARTH_LANG` | language of the interface: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN` (default: that of the system) |
+| `RUST_LOG` | what the log has, for example `warn,hearth=debug` |
 | `HEARTH_THEME` | `light` or `dark`, whatever the settings say |

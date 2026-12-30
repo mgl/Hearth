@@ -38,6 +38,7 @@ impl Engine {
         let gone = now.saturating_sub(keep.saturating_mul(1000));
         let from = std::mem::replace(&mut self.st.last_there, now);
         self.dirty = true;
+        self.relay_keeps = Some(keep);
         self.emit(Event::KeepsMessages(keep));
         if from != 0 && from < gone {
             self.emit(Event::Away { from, to: gone });
@@ -91,7 +92,7 @@ impl Engine {
     pub(super) fn net_event(&mut self, e: NetEvent) {
         match e {
             NetEvent::Connecting { attempt } => {
-                self.emit(Event::Connection(ConnState::Connecting { attempt }))
+                self.tell_connection(ConnState::Connecting { attempt })
             }
             NetEvent::Offline {
                 retry_in_ms,
@@ -110,15 +111,15 @@ impl Engine {
                         )
                     });
                 }
-                self.emit(Event::Connection(ConnState::Offline {
+                self.tell_connection(ConnState::Offline {
                     retry_in_ms,
                     reason,
-                }));
+                });
             }
-            NetEvent::Rtt(rtt_ms) => self.emit(Event::Connection(ConnState::Connected {
+            NetEvent::Rtt(rtt_ms) => self.tell_connection(ConnState::Connected {
                 rtt_ms,
                 tcp: self.over_tcp,
-            })),
+            }),
             NetEvent::Pins => {
                 // not those of a relay left since
                 let pins = self.net.pins();

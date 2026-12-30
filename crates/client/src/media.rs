@@ -3,7 +3,7 @@
 
 use crate::congestion::Tuning;
 use crate::net::Net;
-use crate::rt::Instant;
+use crate::rt::{self, Instant};
 use bytes::Bytes;
 use hearth_crypto::media::{MediaReceiver, MediaSender};
 use hearth_proto::IdentityKey;
@@ -12,6 +12,10 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
+
+/// See [`MediaShared::rest`].
+const REST: Duration = Duration::from_secs(1);
 
 /// Monotonic ms since the first call, wrapping.
 fn local_ms() -> u32 {
@@ -31,7 +35,8 @@ pub struct IncomingFrame {
 #[derive(Default)]
 #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
 pub struct MediaShared {
-    pub active: AtomicBool,
+    active: AtomicBool,
+    started: tokio::sync::Notify,
     pub muted: AtomicBool,
     pub deafened: AtomicBool,
     sender: Mutex<Option<MediaSender>>,
@@ -189,8 +194,29 @@ impl MediaShared {
         (v >> 32 != 0).then_some(v as u32)
     }
 
+    /// Whether a call is in progress.
+    pub fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    pub fn set_active(&self, on: bool) {
+        self.active.store(on, Ordering::Release);
+        if on {
+            self.started.notify_waiters();
+        }
+    }
+
+    /// Outside of calls, what looks after them rests until one starts, or for
+    /// [`REST`] at most: it may have to stop.
+    pub async fn rest(&self) {
+        let started = self.started.notified();
+        if !self.is_active() {
+            let _ = rt::timeout(REST, started).await;
+        }
+    }
+
     pub fn reset(&self) {
-        self.active.store(false, Ordering::Release);
+        self.set_active(false);
         self.rate_cap.store(0, Ordering::Relaxed);
         self.peer_loss_pct.store(0, Ordering::Relaxed);
         self.owd.store(0, Ordering::Relaxed);
@@ -204,7 +230,7 @@ impl MediaShared {
     /// Seal and send one encoded packet of `frames` 20 ms frames (called from
     /// the encoder thread).
     pub fn send_frame(&self, frame: &[u8], frames: u32, scratch: &mut Vec<u8>) -> bool {
-        if !self.active.load(Ordering::Acquire) {
+        if !self.is_active() {
             return false;
         }
         self.change_key();
@@ -242,7 +268,7 @@ impl MediaShared {
 
     /// Network thread: authenticate/decrypt and hand over to the mixer.
     pub fn on_datagram(&self, d: Bytes) {
-        if !self.active.load(Ordering::Acquire) {
+        if !self.is_active() {
             return;
         }
         let Some((relay_ms, d)) = hearth_proto::media::unstamp(&d) else {
@@ -295,6 +321,26 @@ mod tests {
     use hearth_crypto::media::{MediaKey, OwnKey};
     use hearth_crypto::prims::random;
 
+    #[tokio::test(start_paused = true)]
+    async fn between_calls_there_is_rest_until_one_starts() {
+        let m = Arc::new(MediaShared::default());
+        let rests = async |m: &MediaShared| {
+            let t = tokio::time::Instant::now();
+            m.rest().await;
+            t.elapsed()
+        };
+        assert!(rests(&m).await >= REST);
+        let starts = m.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(REST / 4).await;
+            starts.set_active(true);
+        });
+        assert!(rests(&m).await < REST / 2);
+        assert_eq!(rests(&m).await, Duration::ZERO, "during a call");
+        m.set_active(false);
+        assert!(!m.is_active() && rests(&m).await >= REST);
+    }
+
     #[test]
     fn the_encoder_covers_the_worst_known_loss() {
         let m = MediaShared::default();
@@ -340,7 +386,7 @@ mod tests {
         };
         m.on_datagram(datagram(0));
         assert_eq!(m.frames_received.load(Ordering::Relaxed), 0, "no call");
-        m.active.store(true, Ordering::Release);
+        m.set_active(true);
         assert_eq!(m.one_way_delay(), None);
         let d = datagram(7000);
         let len = d.len() as u64;
@@ -364,7 +410,7 @@ mod tests {
     #[test]
     fn what_a_participant_forges_is_not_heard() {
         let m = MediaShared::default();
-        m.active.store(true, Ordering::Release);
+        m.set_active(true);
         let (alice, key) = (random(), OwnKey::new(2));
         m.receiver.lock().add_key(alice, 1, &key.given_to(0));
         // the other participant has Alice's key, but not our proof
@@ -409,7 +455,7 @@ mod tests {
         m.set_sender(sender(2).0, Some(delay));
         assert_eq!(epoch(&m), Some(1), "the peers may not have the next yet");
         assert!(m.next_sender.lock().as_ref().unwrap().0 >= t + delay);
-        m.active.store(true, Ordering::Release);
+        m.set_active(true);
         m.send_frame(b"opus", 1, &mut Vec::new());
         assert_eq!(epoch(&m), Some(1), "still too early");
         m.next_sender.lock().as_mut().unwrap().0 = Instant::now();
@@ -440,7 +486,7 @@ mod tests {
         net.go_live(link);
         let net = Arc::new(net);
         let m = MediaShared::new(net.clone());
-        m.active.store(true, Ordering::Release);
+        m.set_active(true);
         m.set_sender(sender(1).0, None);
         let max_queued = 1000;
         m.set_tuning(Tuning {

@@ -44,6 +44,14 @@ impl HearthApp {
                 join.map(|c| (I::Headphones, t!("Join voice"), c))
             }
         };
+        let read = self.read_item(conv, None);
+        let first = match conv {
+            ConvId::Group(g) => self
+                .groups
+                .get(&g)
+                .and_then(|g| g.channels.first().cloned()),
+            ConvId::Direct(_) => None,
+        };
         move |menu, window, cx| {
             let item =
                 |icon, label: Cow<'static, str>| PopupMenuItem::new(label).icon(Icon::new(icon));
@@ -72,7 +80,23 @@ impl HearthApp {
                 ConvId::Direct(_) => (view.clone(), item(I::User, t!("Profile"))),
                 ConvId::Group(_) => (view.clone(), item(I::Users, t!("Members and settings"))),
             };
+            let menu = match read.clone() {
+                Some(read) => menu.item(read(&view)),
+                None => menu,
+            };
+            let kept = {
+                let (view, first) = (view.clone(), first.clone());
+                item(I::FolderOpen, t!("Media, files and pins")).on_click(move |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        if this.current != Some(conv) {
+                            this.select(Some(conv), first.clone(), window, cx);
+                        }
+                        this.open_kept(KeptPart::Media, window, cx)
+                    })
+                })
+            };
             let menu = menu
+                .item(kept)
                 .item(sends(
                     pin,
                     Command::PinConv {
@@ -123,6 +147,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) {
         self.close_settings(window, cx);
+        self.kept_unread = None;
         self.listing = false;
         self.nav.reveal();
         self.show(conv, channel, window, cx);
@@ -137,6 +162,9 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) {
         self.switch_draft((conv, &channel), window, cx);
+        if self.current != conv || self.channel != channel {
+            (self.fresh, self.kept_unread) = (None, None);
+        }
         self.current = conv;
         self.channel = channel;
         self.marked = None;
@@ -165,7 +193,7 @@ impl HearthApp {
         }
         if conv.is_some() {
             tracing::debug!("ui: conversation open");
-            self.mark_read(window, cx);
+            self.look(window, cx);
         }
         cx.notify();
     }
@@ -309,7 +337,12 @@ impl HearthApp {
             .on_drop(
                 cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                     #[cfg(not(target_arch = "wasm32"))]
-                    this.send_paths(paths.paths().to_vec(), window, cx);
+                    this.send_chosen(
+                        sending::Chosen::Paths(paths.paths().to_vec()),
+                        false,
+                        window,
+                        cx,
+                    );
                     #[cfg(target_arch = "wasm32")]
                     let _ = (this, paths, window, cx);
                 }),
@@ -532,6 +565,9 @@ impl HearthApp {
                 h_flex()
                     .flex_none()
                     .gap_1()
+                    .when(!request && !self.narrow, |d| {
+                        d.child(self.kept_button(p, cx))
+                    })
                     .children(self.call_button(conv, request, p))
                     .child(self.info_button(conv, p, cx))
                     .when(!request, |d| {

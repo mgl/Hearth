@@ -110,7 +110,10 @@ impl Client {
         if let Some(conv) = parse_conv(&conversation)
             && !body.trim().is_empty()
         {
-            let reply = reply.as_deref().and_then(unhex);
+            let reply = reply
+                .as_deref()
+                .and_then(unhex)
+                .map(hearth_client::Reply::from);
             self.handle.send(Command::SendText {
                 conv,
                 channel,

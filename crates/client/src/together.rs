@@ -22,6 +22,7 @@ pub struct Settings {
     pub devices: DeviceChoice,
     pub alerts: AlertSettings,
     pub auto_lock: Option<u16>,
+    pub background: Option<bool>,
 }
 
 impl From<&Snapshot> for Settings {
@@ -40,6 +41,7 @@ impl From<&Snapshot> for Settings {
             devices: s.devices.clone(),
             alerts: s.alerts,
             auto_lock: s.auto_lock,
+            background: s.background,
         }
     }
 }
@@ -61,6 +63,7 @@ impl Settings {
             Command::SetAudioDevices(d) => self.devices = d,
             Command::SetAlerts(a) => self.alerts = a,
             Command::SetAutoLock(minutes) => self.auto_lock = minutes,
+            Command::SetBackground(on) => self.background = on,
             _ => return false,
         }
         true
@@ -82,6 +85,7 @@ impl Settings {
             Command::SetAudioDevices(self.devices.clone()),
             Command::SetAlerts(self.alerts),
             Command::SetAutoLock(self.auto_lock),
+            Command::SetBackground(self.background),
         ];
         let changes = |c: &Command| {
             let mut changed = other.clone();
@@ -214,6 +218,7 @@ mod tests {
             devices: DeviceChoice::default(),
             alerts: AlertSettings::default(),
             auto_lock: None,
+            background: None,
         }
     }
 
@@ -255,6 +260,7 @@ mod tests {
                 ..Default::default()
             },
             auto_lock: Some(5),
+            background: Some(false),
         }
     }
 
@@ -288,7 +294,7 @@ mod tests {
             assert!(theirs.follow(&c));
             n += 1;
         }
-        assert_eq!((theirs, n), (others(), 13));
+        assert_eq!((theirs, n), (others(), 14));
         // only what differs
         let mut nearly = others();
         nearly.updates = true;

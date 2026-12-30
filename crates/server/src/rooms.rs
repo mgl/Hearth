@@ -12,7 +12,7 @@ use crate::networks::Network;
 use bytes::Bytes;
 use downlink::{DownlinkRate, Pace};
 use hearth_proto::media::MediaKind;
-use hearth_proto::rate::{MAX_CALL, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE};
+use hearth_proto::rate::{MAX_CALL, MAX_VIDEO, MAX_WIRE, MIN_VIDEO, MIN_WIRE, SOUND_ONLY};
 use hearth_proto::{ErrorCode, MemberId, RoomId, ServerMsg};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
@@ -50,7 +50,8 @@ pub struct Elsewhere {
     pub talking: bool,
     /// It sends video.
     pub showing: bool,
-    /// What its downlink can take of each video, b/s; `None`: it gets none.
+    /// What its downlink can take of each video, b/s, [`SOUND_ONLY`] if it
+    /// does not look; `None`: it gets none.
     pub video: Option<u32>,
 }
 
@@ -216,10 +217,9 @@ impl Room {
     pub fn forward(&self, from_conn: u64, data: Bytes) -> (u64, u64) {
         let now = now_ms();
         // the sound of a screen is part of its video, and of its rate
-        let video = matches!(
-            MediaKind::of(&data),
-            Some(MediaKind::Video | MediaKind::Sound)
-        );
+        let kind = MediaKind::of(&data);
+        let pictures = kind == Some(MediaKind::Video);
+        let video = pictures || kind == Some(MediaKind::Sound);
         // one timestamped copy, shared by every member
         let data = Bytes::from(hearth_proto::media::stamp(now as u32, &data));
         let (mut sent, mut paced) = (0, 0);
@@ -238,7 +238,9 @@ impl Room {
                 last.store(now, Ordering::Relaxed);
                 continue;
             }
-            if video && m.pace.no_video.load(Ordering::Relaxed) {
+            if video && m.pace.no_video.load(Ordering::Relaxed)
+                || pictures && m.pace.looks_away.load(Ordering::Relaxed)
+            {
                 continue;
             }
             // Datagrams are unreliable by design; drop on any error or when
@@ -263,6 +265,14 @@ impl Room {
             m.rate.lock().reported = Some((bps.clamp(MIN_WIRE, MAX_CALL), Instant::now()));
         }
         // the senders' caps at once, not at the next tick
+        self.adapt_rates();
+    }
+
+    /// Whether a member looks at the videos.
+    pub fn set_watching(&self, conn_id: u64, on: bool) {
+        if let Some(m) = self.members.read().iter().find(|m| m.conn_id == conn_id) {
+            m.pace.looks_away.store(!on, Ordering::Relaxed);
+        }
         self.adapt_rates();
     }
 
@@ -294,19 +304,25 @@ impl Room {
                 .max(1) as u32;
             let mut r = m.rate.lock();
             let each = r.video_budget(now) / senders;
-            let least = match r.video {
-                Some(_) => MIN_VIDEO,
-                None => RESUME_VIDEO,
+            r.video = if m.pace.looks_away.load(Ordering::Relaxed) {
+                (each >= SOUND_ONLY).then_some(SOUND_ONLY)
+            } else {
+                let least = match r.video {
+                    Some(_) => MIN_VIDEO,
+                    None => RESUME_VIDEO,
+                };
+                (each >= least).then_some(each)
             };
-            r.video = (each >= least).then_some(each);
             m.pace.no_video.store(r.video.is_none(), Ordering::Relaxed);
             all[j].video = r.video;
         }
         for (i, sender) in members.iter().enumerate() {
-            let video = (0..all.len())
+            let takes = (0..all.len())
                 .filter(|&j| j != i)
-                .filter_map(|j| all[j].video)
-                .min()
+                .filter_map(|j| all[j].video);
+            // who does not look holds nobody back
+            let video = (takes.clone().filter(|v| *v > SOUND_ONLY).min())
+                .or(takes.max())
                 // none can take any, or there is nobody
                 .unwrap_or(if all.len() > 1 { 0 } else { MAX_VIDEO })
                 .min(self.most_video.load(Ordering::Relaxed));
@@ -731,6 +747,42 @@ mod tests {
         limit(1, 40_000);
         limit(2, 40_000);
         assert_eq!(video_caps(&mut ra).last(), Some(&0));
+    }
+
+    #[tokio::test]
+    async fn who_looks_away_gets_the_sound_only_and_holds_nobody_back() {
+        let (a, _pa, mut ra) = member(1);
+        let (b, _pb, _rb) = member(2);
+        let (c, _pc, _rc) = member(3);
+        let r = room(vec![a, b, c]);
+        let packet = |kind: MediaKind| Bytes::from(vec![kind as u8; 40]);
+        let gets = |kind| r.forward(1, packet(kind)).0;
+        r.set_watching(2, false);
+        assert!(video_caps(&mut ra).is_empty(), "C still looks");
+        assert_eq!(gets(MediaKind::Video), 1);
+        assert_eq!(gets(MediaKind::Sound), 2);
+        assert_eq!(gets(MediaKind::Control), 2);
+        assert_eq!(gets(MediaKind::Voice), 2);
+        assert_eq!(r.ours()[1].video, Some(SOUND_ONLY), "for the other relays");
+        // nobody looks: the sender makes no picture
+        r.set_watching(3, false);
+        assert_eq!(video_caps(&mut ra), vec![SOUND_ONLY]);
+        assert_eq!(gets(MediaKind::Video), 0);
+        r.set_watching(9, true);
+        assert!(video_caps(&mut ra).is_empty(), "nobody has this number");
+        // one is back
+        r.set_watching(2, true);
+        assert_eq!(video_caps(&mut ra), vec![MAX_VIDEO]);
+        assert_eq!(gets(MediaKind::Video), 1);
+        // no room for the sound either
+        r.set_watching(2, false);
+        for who in 1..3 {
+            r.members.read()[who].rate.lock().reported =
+                Some((MAX_WIRE + SOUND_ONLY - 1, Instant::now()));
+        }
+        r.adapt_rates_at(Instant::now(), 10_000);
+        assert_eq!(video_caps(&mut ra).last(), Some(&0));
+        assert_eq!(gets(MediaKind::Sound), 0);
     }
 
     #[tokio::test]

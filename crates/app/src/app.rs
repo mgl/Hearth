@@ -3,7 +3,6 @@
 //! composer. Pure view-model: every action is a non-blocking command to the
 //! client core; every update arrives as an event.
 
-use crate::hotkey::Hotkey;
 use crate::i18n::{counted, decimal};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
@@ -28,6 +27,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+mod about;
 mod alerts;
 mod calls;
 mod conversation;
@@ -36,6 +36,8 @@ mod events;
 mod faces;
 mod files;
 mod invites;
+#[cfg(not(target_arch = "wasm32"))]
+mod kept;
 mod keys;
 mod lock;
 mod mention;
@@ -50,8 +52,10 @@ mod picker;
 mod preferences;
 mod privacy;
 mod proxy;
+mod reading;
 mod relays;
 mod search;
+mod sending;
 mod settings;
 mod sidebar;
 mod stage;
@@ -60,20 +64,27 @@ mod talk;
 mod text;
 mod viewer;
 mod voice_notes;
-use alerts::About;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use alerts::ToRead;
+pub(crate) use alerts::{About, Notices, whose};
 use calls::SPEAKING;
 use conversation::COLUMN_W;
-use dialogs::{Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
+use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
-use files::{FileSlot, PREVIEW_H};
+use files::FileSlot;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use kept::Kept;
 use lock::Lock;
-use messages::{Composing, Pasted};
+use messages::Composing;
 use panes::Panes;
 use parts::*;
 use picker::Picking;
 pub(crate) use relays::Relays;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use relays::left::{Left, Was};
 use settings::Settings;
 use sidebar::SIDEBAR_W;
+pub(crate) use talk::TalkKey;
 use talk::{Held, Talking, key_name};
 
 actions!(
@@ -112,6 +123,13 @@ fn fit_notices(window: &Window, cx: &mut App) {
     let width = (width(window) - px(32.)).min(px(382.));
     gpui_component::Theme::global_mut(cx).notification.width = width;
 }
+
+/// The key of the shortcuts, as it is written.
+pub(crate) const COMMAND_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl"
+};
 
 pub fn bind_keys(cx: &mut App) {
     // Cmd on macOS, Ctrl elsewhere.
@@ -212,7 +230,7 @@ pub struct HearthApp {
     /// Whether its key is held.
     talking: Talking,
     /// Hears the key to hold while another app has the focus, in a call.
-    hotkey: Option<(String, Option<Hotkey>, Task<()>)>,
+    hotkey: Option<(TalkKey, Task<()>)>,
     /// Set while its key is being chosen.
     choosing_key: Option<Subscription>,
     faces: Faces,
@@ -221,18 +239,26 @@ pub struct HearthApp {
     /// The graphics card may encode and decode videos (desktop).
     graphics_card: bool,
     screen_sound: bool,
+    /// Go on once the window is closed (desktop); `None` until the user was
+    /// told that it does.
+    background: Option<bool>,
+    /// What the window before this one left, until the profile is there.
+    #[cfg(not(target_arch = "wasm32"))]
+    kept: Option<Kept>,
     devices: DeviceChoice,
     proxy: ProxySettings,
     alerts: AlertSettings,
     preferences: Preferences,
+    /// When the core was last told that the user is there.
+    told_present: u64,
     /// Whether the system asks for fewer animations, once ours says so.
     system_still: Option<bool>,
     /// How loud people are in calls, in percent, when not 100.
     volumes: HashMap<IdentityKey, u8>,
     /// The slider of the volume being changed.
     volume: Option<(IdentityKey, Entity<SliderState>)>,
-    /// What notifications were shown about: the tag of one is its place.
-    notified: Vec<About>,
+    /// The notifications of the system.
+    notices: Notices,
     /// What can be shown, once known, in the dialog that asks.
     screens: Option<Vec<ScreenView>>,
     conn: ConnState,
@@ -250,6 +276,8 @@ pub struct HearthApp {
     privacy: Privacy,
     turned_away: u32,
     lock: Lock,
+    /// Who read what is told, both ways.
+    receipts: bool,
     collapsed: BTreeSet<GroupId>,
     nav: sidebar::Nav,
     history: HashMap<ConvId, Vec<MessageView>>,
@@ -269,6 +297,11 @@ pub struct HearthApp {
     composer: Entity<TextareaState>,
     /// What the composer is for, other than a new message.
     composing: Option<Composing>,
+    /// The first message that was unread when its conversation opened.
+    fresh: Option<MsgId>,
+    /// Where the user marked messages as unread: seeing them there does not
+    /// make them read.
+    kept_unread: Option<(ConvId, Option<String>)>,
     /// What was left in the composer of each conversation.
     drafts: HashMap<(ConvId, Option<String>), SharedString>,
     /// The message whose reactions are being picked.
@@ -317,6 +350,8 @@ pub struct HearthApp {
     recording: Option<RecordingView>,
     playing: Option<PlayingView>,
     focus: FocusHandle,
+    /// What listens to the core and to clicks on notifications.
+    _pumps: Vec<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -354,7 +389,7 @@ impl HearthApp {
         });
         // Event pump: everything pending is applied in one update and one frame.
         let events = client.events.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        let events = cx.spawn_in(window, async move |this, cx| {
             while let Ok(first) = events.recv().await {
                 let mut batch = vec![first];
                 while batch.len() < 512 {
@@ -369,11 +404,10 @@ impl HearthApp {
                     break;
                 }
             }
-        })
-        .detach();
+        });
         Self::follow_pictures(&client, window, cx);
         let active = cx.observe_window_activation(window, |this, window, cx| {
-            this.mark_read(window, cx);
+            this.look(window, cx);
             // the pictures that move start again
             this.panes.draw_main(cx);
             if !window.is_window_active() {
@@ -386,7 +420,7 @@ impl HearthApp {
             let narrow = is_narrow(window);
             if std::mem::replace(&mut this.narrow, narrow) != narrow {
                 this.settings_resized();
-                this.mark_read(window, cx);
+                this.look(window, cx);
                 cx.notify();
             }
         });
@@ -399,6 +433,7 @@ impl HearthApp {
         if start.shown {
             window.focus(&focus, cx);
         }
+        let profile = start.profile.clone();
         Self {
             start,
             panes,
@@ -422,14 +457,18 @@ impl HearthApp {
             updates: true,
             graphics_card: true,
             screen_sound: true,
+            background: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            kept: None,
             devices: DeviceChoice::default(),
             proxy: ProxySettings::default(),
             alerts: AlertSettings::default(),
             preferences: Preferences::default(),
+            told_present: 0,
             system_still: None,
             volumes: HashMap::new(),
             volume: None,
-            notified: Vec::new(),
+            notices: Notices::new(profile),
             screens: None,
             conn: ConnState::Connecting { attempt: 0 },
             trouble: None,
@@ -442,6 +481,7 @@ impl HearthApp {
             privacy: Privacy::default(),
             turned_away: 0,
             lock: Lock::default(),
+            receipts: false,
             collapsed: BTreeSet::new(),
             nav: sidebar::Nav::default(),
             history: HashMap::new(),
@@ -456,6 +496,8 @@ impl HearthApp {
             list,
             composer,
             composing: None,
+            fresh: None,
+            kept_unread: None,
             drafts: HashMap::new(),
             reacting: None,
             hovered: None,
@@ -484,13 +526,9 @@ impl HearthApp {
             saving: HashMap::new(),
             save_when_ready: HashSet::new(),
             focus,
+            _pumps: vec![events],
             _subs: vec![sub, searching, active, resized],
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn client(&self) -> &ClientHandle {
-        &self.client
     }
 
     /// Whether the profile has a name and a relay.

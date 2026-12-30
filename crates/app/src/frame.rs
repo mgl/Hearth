@@ -40,6 +40,8 @@ impl Render for Frame {
             .text_color(fg)
             .border_color(border)
             .child(title);
+        #[cfg(target_os = "linux")]
+        let bar = bar.on_close_window(|_, window, cx| crate::background::close(window, cx));
         v_flex()
             .size_full()
             .when(has_title_bar(window), |d| {

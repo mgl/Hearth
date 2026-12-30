@@ -1,6 +1,6 @@
 ---
 title: Messages and files
-description: Write, react, reply, search, send files and voice messages, and make messages disappear.
+description: Write, react, reply, quote, pin, search, send files and voice messages, and make messages disappear.
 ---
 
 ## Write
@@ -45,6 +45,45 @@ You can edit your own messages, which then say **Edited**, and delete them:
 they go from everyone's conversation, but those who have read them may have
 kept a copy. Someone else's message is deleted for you only.
 
+## Quote a message
+
+**Quote**, with a right click on a message, answers it and shows its text above
+your answer. To quote a part of it, select that part first, then choose **Quote
+the selection**. A quote has at most 1,000 characters.
+
+A quote shows only what the message really says: nobody can put words in
+someone's mouth, and it goes when the message is edited or deleted.
+
+## Pin a message
+
+**Pin**, with a right click on a message, keeps it at hand for everyone in the
+conversation. Any of you can pin or unpin, up to 50 messages in a conversation.
+A pinned message stays when older ones leave the history; one that is set to
+disappear still does.
+
+## Media, files and pins
+
+The folder at the top of a conversation, or **Media, files and pins** with a
+right click on its name, lists what was shared there: pictures and videos,
+other files, and pinned messages. In a group, each channel has its own. Click a
+picture to see it on its own, or a name to go to the message.
+
+## Read and unread
+
+When you come back to a conversation, a line shows where the new messages start.
+
+To keep one for later, right click its name and choose **Mark as unread**, or
+right click a message and choose **Mark as unread from here**. **Mark as read**
+does the opposite, without opening it. A channel can be marked on its own. Your
+other devices follow.
+
+**Read receipts** are off by default. Turn them on in **Settings**, **Privacy and
+security**: two ticks beside a message of yours then say that it was read, and
+in a group, by whom. It works both ways: those who do not tell when they read are
+not told either. Strangers whose request you have not accepted are never told,
+and groups of more than 50 people have no receipts. Marking a message as unread
+does not take back a receipt that was sent.
+
 ## Name someone in a group
 
 Type `@`, then choose with the arrows and <kbd>Enter</kbd>, or click. The
@@ -82,6 +121,20 @@ Click the paperclip left of the composer, or drop files on the conversation
 inline: click one to see it on its own, zoom with the wheel, drag to move it,
 and go to the next with the arrows. In **Settings**, **Messages**, you can have
 them shown only when you ask for each.
+
+### Photos
+
+A photo often hides where and when it was taken, and with which camera. Hearth
+removes this before it sends a JPEG, PNG or WebP photo, and makes photos above
+1 MB smaller: 2,560 pixels on the longest side. A window tells you so before the
+photo leaves. Tick **Send the original** there to send it exactly as it is,
+hidden information included.
+
+Hearth cannot do this for HEIC, AVIF, JPEG XL, TIFF and raw photos, for photos
+above 100 MiB, nor for videos, which may hide a place too: it sends them as they
+are, and the window says so first. Other files are never changed.
+
+### Sizes and transfers
 
 A file can be as large as your relay allows: 5 GB, unless its owner chose
 otherwise. The paperclip says how much. The relay keeps files for 30 days by

@@ -553,7 +553,7 @@ impl HearthApp {
                     .truncate()
                     .child(group.name.clone()),
             )
-            // open, the channel shows who is there
+            // open, the channels show it, and who is there
             .when(!open && talking > 0, |d| {
                 let mark = icon(I::AudioLines, 14., p.success).into_any_element();
                 d.child(count(mark, talking))
@@ -563,7 +563,9 @@ impl HearthApp {
             })
             .when(group.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
             .children(self.alerts_mark(&ConvId::Group(g), p))
-            .when(group.unread > 0, |d| d.child(count_pill(group.unread, p)))
+            .when(!open && group.unread > 0, |d| {
+                d.child(count_pill(group.unread, p))
+            })
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if !this.collapsed.remove(&g) {
                     this.collapsed.insert(g);
@@ -581,17 +583,28 @@ impl HearthApp {
         selected: bool,
         p: Pal,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> impl IntoElement {
         let channel = name.to_string();
+        let unread = self.unread_there(&ConvId::Group(g), Some(name));
+        let menu = self.channel_menu(g, name, cx);
         let id = ElementId::Name(format!("ch-{}-{i}", hex(&g)).into());
         nav_row(id, selected, p)
             .ml_3()
             .h_full()
             .child(icon(I::Hash, 16., p.muted_fg))
-            .child(div().flex_1().min_w_0().truncate().child(channel.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(channel.clone()),
+            )
+            .when(unread > 0, |d| d.child(count_pill(unread, p)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.select(Some(ConvId::Group(g)), Some(channel.clone()), window, cx);
             }))
+            .context_menu(menu)
     }
 
     /// The voice channel of a group.

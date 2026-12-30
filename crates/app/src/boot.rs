@@ -2,7 +2,7 @@
 //! of a profile that has one, then gives way to the app.
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::app::Asked;
+use crate::app::{Asked, Was};
 use crate::app::{HearthApp, Start};
 use gpui::{
     AnyView, App, ClickEvent, Context, Div, Entity, FontWeight, SharedString, Subscription, Task,
@@ -87,6 +87,47 @@ impl Boot {
         boot
     }
 
+    /// It goes on as the window before this one left it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn again(
+        profile: String,
+        opener: Opener,
+        was: Was,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut boot = Self {
+            profile,
+            opener,
+            first: Vec::new(),
+            restored: None,
+            shown: false,
+            stage: Stage::Opening,
+        };
+        match was {
+            Was::Open(client, kept) => {
+                let passphrase = boot.opener.together.passphrase();
+                let app = boot.ready(client, passphrase, window, cx);
+                app.update(cx, |app, cx| app.resume(*kept, cx));
+                boot.stage = Stage::Ready(app);
+            }
+            Was::Closed { first, restored } => {
+                (boot.first, boot.restored) = (first, restored);
+                boot.open(None, window, cx);
+            }
+        }
+        boot
+    }
+
+    /// The window is closed before the profile was opened.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn leave(&mut self) -> Was {
+        Was::Closed {
+            first: std::mem::take(&mut self.first),
+            restored: self.restored.take(),
+        }
+    }
+
     pub fn app(&self) -> Option<&Entity<HearthApp>> {
         match &self.stage {
             Stage::Ready(app) => Some(app),
@@ -106,6 +147,12 @@ impl Boot {
         matches!(self.stage, Stage::Unlock { .. })
     }
 
+    /// Whether the profile may open in a moment.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_busy(&self) -> bool {
+        self.is_opening() || matches!(self.stage, Stage::Unlock { busy: true, .. })
+    }
+
     /// It takes the place of another relay on screen (see
     /// [`HearthApp::come`]).
     pub fn come(&mut self, listing: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -122,6 +169,35 @@ impl Boot {
         if let Stage::Ready(app) = &self.stage {
             app.update(cx, |app, cx| app.go(window, cx));
         }
+    }
+
+    /// The view of a client that runs.
+    fn ready(
+        &self,
+        client: ClientHandle,
+        passphrase: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<HearthApp> {
+        let start = Start {
+            profile: self.profile.clone(),
+            passphrase,
+            shown: self.shown,
+            given: !self.first.is_empty(),
+            ready: false,
+            relays: self.opener.relays.clone(),
+        };
+        let app = cx.new(|cx| HearthApp::new(client, start, window, cx));
+        #[cfg(not(target_arch = "wasm32"))]
+        cx.subscribe_in(&app, window, |this, _, asked: &Asked, w, cx| {
+            if let Asked::Restored = asked {
+                this.stage = Stage::Opening;
+                this.open(None, w, cx);
+                cx.notify();
+            }
+        })
+        .detach();
+        app
     }
 
     /// Open the profile with the passphrase typed, or else with that of the
@@ -170,27 +246,10 @@ impl Boot {
             Ok(client) => {
                 let client = client.with(&self.opener.together);
                 (self.opener.on_start.borrow_mut())(&self.profile, &client, cx);
-                let start = Start {
-                    profile: self.profile.clone(),
-                    passphrase,
-                    shown: self.shown,
-                    given: !self.first.is_empty(),
-                    ready: false,
-                    relays: self.opener.relays.clone(),
-                };
+                let app = self.ready(client.clone(), passphrase, window, cx);
                 for c in self.first.drain(..) {
                     client.send(c);
                 }
-                let app = cx.new(|cx| HearthApp::new(client, start, window, cx));
-                #[cfg(not(target_arch = "wasm32"))]
-                cx.subscribe_in(&app, window, |this, _, asked: &Asked, w, cx| {
-                    if let Asked::Restored = asked {
-                        this.stage = Stage::Opening;
-                        this.open(None, w, cx);
-                        cx.notify();
-                    }
-                })
-                .detach();
                 cx.emit(Opened(app.clone()));
                 Stage::Ready(app)
             }

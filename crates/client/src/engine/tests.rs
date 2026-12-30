@@ -402,7 +402,7 @@ impl Bench {
     }
 
     /// In [`group`], as its admin if `ours`.
-    fn join_group(&mut self, ours: bool) -> GroupId {
+    pub(super) fn join_group(&mut self, ours: bool) -> GroupId {
         let admin = if ours { self.e.me() } else { *PEER };
         let state = group_of(self, admin);
         let id = state.id;
@@ -591,6 +591,7 @@ async fn a_file_of_the_maximum_size_is_sent_from_memory() {
             data: vec![0; MAX_IN_MEMORY as usize + more],
             caption: String::new(),
             reply: None,
+            original: false,
         });
         assert_eq!(b.e.uploads.len(), uploads);
         assert_eq!(failed(&b.told()), uploads == 0);
@@ -614,7 +615,7 @@ async fn reading_a_conversation_is_told_once() {
         b.e.group_message(m, 0);
     }
     assert_eq!(b.contact(*PEER).unread, 2);
-    assert_eq!(b.e.st.groups[&g].unread, 2);
+    assert_eq!(b.e.unread_in(&ConvId::Group(g), None), 2);
     let channel = b.e.st.history[&ConvId::Group(g)][0].channel.clone();
     assert_eq!(channel.as_deref(), Some("general"), "one there is");
     for conv in [ConvId::Direct(*PEER), ConvId::Group(g)] {
@@ -626,7 +627,7 @@ async fn reading_a_conversation_is_told_once() {
         assert_eq!((b.told().len(), b.changed()), (0, false));
     }
     assert_eq!(b.contact(*PEER).unread, 0);
-    assert_eq!(b.e.st.groups[&g].unread, 0);
+    assert_eq!(b.e.unread_in(&ConvId::Group(g), None), 0);
 }
 
 #[tokio::test]

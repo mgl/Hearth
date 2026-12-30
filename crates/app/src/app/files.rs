@@ -1,6 +1,7 @@
 //! Files: sent, fetched, saved, and shown in the conversation.
 
 use super::moving::Moving;
+use super::sending::Chosen;
 use super::*;
 
 /// Images up to this size are fetched and shown in the conversation.
@@ -110,78 +111,6 @@ fn free_path(
 }
 
 impl HearthApp {
-    /// Send files to the open conversation; the composer's text becomes the
-    /// caption of the first one.
-    pub(super) fn send_files(
-        &mut self,
-        files: Vec<(String, Vec<u8>)>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if files.is_empty() {
-            return;
-        }
-        let Some((conv, mut caption, mut reply)) = self.take_composed(window, cx) else {
-            return;
-        };
-        for (name, data) in files {
-            self.client.send(Command::SendFile {
-                conv,
-                channel: self.channel.clone(),
-                name,
-                data,
-                caption: std::mem::take(&mut caption),
-                reply: reply.take(),
-            });
-        }
-    }
-
-    /// The conversation that files go to, with what the composer says and
-    /// answers.
-    fn take_composed(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<(ConvId, String, Option<MsgId>)> {
-        let conv = self.current.filter(|c| !self.is_request(*c))?;
-        let caption = self.composer.read(cx).value();
-        if !fits(caption.trim(), MAX_MESSAGE, window, cx) {
-            return None;
-        }
-        // the text being edited is another message's
-        if matches!(self.composing, Some(Composing::Edit(_))) {
-            self.stop_composing(window, cx);
-        }
-        let caption = self.composer.read(cx).value().trim().to_string();
-        let reply = self.reply_to();
-        self.composer
-            .update(cx, |s, cx| s.set_value("", window, cx));
-        Some((conv, caption, reply))
-    }
-
-    /// Send files from disk, as [`Self::send_files`] does.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn send_paths(
-        &mut self,
-        paths: Vec<std::path::PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if paths.is_empty() {
-            return;
-        }
-        let Some((conv, caption, reply)) = self.take_composed(window, cx) else {
-            return;
-        };
-        self.client.send(Command::SendPaths {
-            conv,
-            channel: self.channel.clone(),
-            paths,
-            caption,
-            reply,
-        });
-    }
-
     /// What the button that sends files says.
     pub(super) fn attach_tip(&self) -> Cow<'static, str> {
         let max = self.max_file.map(|max| match cfg!(target_arch = "wasm32") {
@@ -207,8 +136,9 @@ impl HearthApp {
             });
             cx.spawn_in(window, async move |this, cx| {
                 if let Ok(Ok(Some(paths))) = rx.await {
-                    let _ =
-                        this.update_in(cx, |this, window, cx| this.send_paths(paths, window, cx));
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.send_chosen(Chosen::Paths(paths), false, window, cx)
+                    });
                 }
             })
             .detach();
@@ -222,7 +152,7 @@ impl HearthApp {
             cx.spawn_in(window, async move |this, cx| {
                 let picked = picked.await;
                 let _ = this.update_in(cx, |this, window, cx| match picked {
-                    Ok(files) => this.send_files(files, window, cx),
+                    Ok(files) => this.send_chosen(Chosen::Files(files), false, window, cx),
                     Err(e) => window.push_notification(
                         Notification::error(t!("Could not open the files: %{error}", error = e)),
                         cx,
@@ -348,7 +278,7 @@ impl HearthApp {
         }
     }
 
-    fn fetch(&mut self, m: &MessageView) {
+    pub(super) fn fetch(&mut self, m: &MessageView) {
         let total = m.attachment.as_ref().map_or(0, |a| a.size);
         self.files
             .insert(m.id, FileSlot::Transfer { done: 0, total });
@@ -364,25 +294,6 @@ impl HearthApp {
             conv: m.conv,
             id: m.id,
         });
-    }
-
-    pub(super) fn send_pasted(
-        &mut self,
-        pasted: &Pasted,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match pasted {
-            Pasted::Image(i) => {
-                let kind = i.format.mime_type().trim_start_matches("image/");
-                let name = format!("image.{}", kind.trim_end_matches("+xml"));
-                self.send_files(vec![(name, i.bytes.clone())], window, cx);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Pasted::Files(paths) => self.send_paths(paths.clone(), window, cx),
-            #[cfg(target_arch = "wasm32")]
-            Pasted::Files(_) => {}
-        }
     }
 
     /// A file arrived: show it if it is a picture, and in a browser, save it
@@ -456,6 +367,15 @@ impl HearthApp {
         }
     }
 
+    /// Whether the picture of a message shows without being asked for: one from
+    /// a stranger does not, nor is it downloaded or decoded before.
+    pub(super) fn shows_picture(&self, m: &MessageView, a: &AttachmentView) -> bool {
+        shows_inline(a)
+            && m.status != MessageStatus::Failed
+            && !self.is_request(m.conv)
+            && (self.preferences.show_pictures || m.outgoing)
+    }
+
     pub(super) fn render_attachment(
         &mut self,
         m: &MessageView,
@@ -466,12 +386,8 @@ impl HearthApp {
         if let Some(total) = a.duration_ms.filter(|_| a.is_voice()) {
             return self.render_voice(m, total, p);
         }
-        let inline = a.is_image() && a.size <= INLINE_IMAGE && image_format(&a.mime).is_some();
-        // a stranger's picture is downloaded and decoded only once asked for
-        let wanted = inline
-            && m.status != MessageStatus::Failed
-            && !self.is_request(m.conv)
-            && (self.preferences.show_pictures || m.outgoing);
+        let inline = shows_inline(a);
+        let wanted = self.shows_picture(m, a);
         if wanted && !self.files.contains_key(&m.id) {
             self.fetch(m);
         }
@@ -502,6 +418,11 @@ impl HearthApp {
         let offered = inline && !wanted && slot.is_none() && m.status != MessageStatus::Failed;
         file_card(m, a, slot, offered, p, cx)
     }
+}
+
+/// Whether it is a picture that can show in the conversation.
+fn shows_inline(a: &AttachmentView) -> bool {
+    a.is_image() && a.size <= INLINE_IMAGE && image_format(&a.mime).is_some()
 }
 
 fn percent(done: u64, total: u64) -> u64 {
@@ -564,7 +485,7 @@ fn picture(
 /// A file in the conversation: its name, its size or how its transfer goes,
 /// and a button that saves it, after one that shows it if it is a picture
 /// `offered` to be.
-fn file_card(
+pub(super) fn file_card(
     m: &MessageView,
     a: &AttachmentView,
     slot: Option<&FileSlot>,

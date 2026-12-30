@@ -7,6 +7,9 @@ use crate::boot::{lock_screen, passphrase_input};
 /// Notices kept for when the user is back, at most.
 const HELD_MAX: usize = 20;
 
+/// How often the core is told that the user is there, ms.
+const PRESENT_EVERY: u64 = 5000;
+
 #[derive(Default)]
 pub(super) struct Lock {
     /// Minutes without the user before it locks.
@@ -15,7 +18,7 @@ pub(super) struct Lock {
     pub(super) called: bool,
     screen: Option<Screen>,
     /// What to tell once it opens.
-    held: Vec<Event>,
+    pub(super) held: Vec<Event>,
 }
 
 struct Screen {
@@ -23,6 +26,14 @@ struct Screen {
     wrong: bool,
     busy: bool,
     _enter: Subscription,
+}
+
+/// Keep `e` for later, and the last ones only.
+pub(super) fn hold(held: &mut Vec<Event>, e: Event) {
+    if held.len() == HELD_MAX {
+        held.remove(0);
+    }
+    held.push(e);
 }
 
 impl Lock {
@@ -33,10 +44,7 @@ impl Lock {
 
     /// Tell this once it opens.
     pub(super) fn hold(&mut self, e: Event) {
-        if self.held.len() == HELD_MAX {
-            self.held.remove(0);
-        }
-        self.held.push(e);
+        hold(&mut self.held, e);
     }
 }
 
@@ -45,6 +53,17 @@ impl HearthApp {
     /// nor the keyboard.
     pub(super) fn listens(&self) -> bool {
         self.call.is_some() || self.recording.is_some() || self.playing.is_some()
+    }
+
+    /// The user did something. Tell the core, which looks after the absences
+    /// in a call: now and then, or at once if it waits for that.
+    pub(super) fn present(&mut self) {
+        let Some(c) = &self.call else { return };
+        let now = hearth_client::now_millis();
+        if c.absence != Absence::Here || now.abs_diff(self.told_present) >= PRESENT_EVERY {
+            self.told_present = now;
+            self.client.send(Command::Present);
+        }
     }
 
     /// The user asks for it, on all the relays.
@@ -83,6 +102,13 @@ impl HearthApp {
         });
         tracing::debug!("ui: locked");
         cx.notify();
+    }
+
+    /// What opens behind the lock does not take the keys typed.
+    pub(super) fn keep_locked(&self, window: &mut Window, cx: &mut App) {
+        if let Some(s) = &self.lock.screen {
+            s.input.update(cx, |s, cx| s.focus(window, cx));
+        }
     }
 
     fn unlock(&mut self, cx: &mut Context<Self>) {
@@ -127,7 +153,7 @@ impl HearthApp {
                 for e in std::mem::take(&mut self.lock.held) {
                     self.on_event(e, window, cx);
                 }
-                self.mark_read(window, cx);
+                self.look(window, cx);
                 tracing::debug!("ui: unlocked");
                 cx.emit(Asked::Unlocked);
             }

@@ -232,9 +232,14 @@ impl Files {
     }
 }
 
+/// The storage engine logs each file it writes, and the export says twice that
+/// it failed. `log.level` may ask for it.
+const QUIET: &str = "fjall=warn,lsm_tree=warn,opentelemetry-otlp=error";
+
 impl Log {
     pub fn filter(&self) -> Result<tracing_subscriber::EnvFilter> {
-        Ok(tracing_subscriber::EnvFilter::builder().parse(&self.level)?)
+        let level = format!("{QUIET},{}", self.level);
+        Ok(tracing_subscriber::EnvFilter::builder().parse(level)?)
     }
 }
 
@@ -493,6 +498,20 @@ mod tests {
         assert!(name(49).is_err());
         let c = read("name = \" Chez Zoé \"", &[], &[]).unwrap();
         assert_eq!(c.name, "Chez Zoé");
+    }
+
+    #[test]
+    fn libraries_are_quiet_unless_asked() {
+        let filter = |level: &str| {
+            let format = LogFormat::Text;
+            let level = level.into();
+            Log { level, format }.filter().unwrap().to_string()
+        };
+        let usual = filter("info");
+        assert!(usual.contains("fjall=warn") && usual.contains("lsm_tree=warn"));
+        assert!(usual.contains("info"));
+        let asked = filter("info,fjall=debug");
+        assert!(asked.contains("fjall=debug") && !asked.contains("fjall=warn"));
     }
 
     #[test]

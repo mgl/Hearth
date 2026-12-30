@@ -15,6 +15,10 @@ A group has text channels. Admins create them with **New channel** in
 go with it, for everyone. They can also rename the group and give it a
 picture.
 
+Each channel counts its own unread messages: opening one leaves the others
+unread. A right click on it marks it as read or unread, or shows its
+[media, files and pins](../messages/#media-files-and-pins).
+
 ## Members
 
 Open **Members and settings** to see who is in the group. Those who are not

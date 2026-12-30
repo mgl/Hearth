@@ -106,6 +106,7 @@ impl Bench {
         self.e.ringing.clear();
         self.e.statuses = Statuses::default();
         self.e.told.clear();
+        self.e.receipts = Receipts::default();
         self.e.held = Held::default();
         self.e.st = State::new(now_millis());
         self.e.id = Arc::new(Identity::from_secret(&self.e.st.identity).unwrap());

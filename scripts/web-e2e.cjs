@@ -229,9 +229,12 @@ const { chromium } = require('playwright');
   // Files: send one with the attach button, through the browser's picker.
   // The peer downloads it and logs its size and FNV-1a checksum.
   const file = Buffer.from('Hearth file test\n'.repeat(6000)); // 2 chunks
-  let fnv = 0xcbf29ce484222325n;
-  for (const b of file) fnv = ((fnv ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;
-  require('fs').writeFileSync(`${out}/file.expected`, `${file.length} bytes, fnv ${fnv.toString(16).padStart(16, '0')}\n`);
+  const checksum = data => {
+    let fnv = 0xcbf29ce484222325n;
+    for (const b of data) fnv = ((fnv ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn;
+    return `${data.length} bytes, fnv ${fnv.toString(16).padStart(16, '0')}\n`;
+  };
+  require('fs').writeFileSync(`${out}/file.expected`, checksum(file));
   // Paperclip, left of the composer.
   at = mark();
   await click(398, 709);
@@ -239,6 +242,22 @@ const { chromium } = require('playwright');
   await (await picker()).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: file });
   await page.waitForTimeout(3000);
   await shot(page, `${out}/web-file.png`);
+
+  // A photo that says where it was taken: the app asks, and the peer gets it
+  // without that.
+  const bare = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const note = Buffer.concat([Buffer.from([0, 0, 0, 5]), Buffer.from('tEXtPlace'), Buffer.alloc(4)]);
+  const photo = Buffer.concat([bare.subarray(0, 33), note, bare.subarray(33)]);
+  require('fs').writeFileSync(`${out}/photo.expected`, checksum(bare));
+  at = mark();
+  await click(398, 709);
+  await waitLog(/ui: file picker/, 'the attach button to open the file picker', at);
+  await (await picker()).setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: photo });
+  await waitLog(/ui: asked before sending/, 'the question about the photo', at);
+  await page.waitForTimeout(1500);
+  await shot(page, `${out}/web-photo.png`);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(3000);
 
   at = mark();
   await page.reload();

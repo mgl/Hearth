@@ -58,6 +58,9 @@ pub const START_WIRE: u32 = 24_000 + overhead_bps(1);
 /// worth its cost to the voice, and stops.
 pub const MIN_VIDEO: u32 = 100_000;
 pub const MAX_VIDEO: u32 = 4_000_000;
+/// What a member takes who hears a screen and does not look at it: less than
+/// any video.
+pub const SOUND_ONLY: u32 = 64_000;
 /// Where a video starts, once voice has all it can use.
 pub const START_VIDEO: u32 = 250_000;
 /// Most a member sends: voice and video.

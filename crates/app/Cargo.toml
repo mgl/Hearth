@@ -42,17 +42,22 @@ hearth-client = { path = "../client" }
 # Linux: Wayland only (no X11 backend compiled in)
 gpui_platform = { version = "0.3", features = ["wayland"] }
 jiff = "1"
-tracing-subscriber.workspace = true
 # Linux: huge pages would hold memory that nothing uses
 mimalloc = { workspace = true, features = ["no_thp"] }
+# the icon near the clock
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # push-to-talk while another app has the focus
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "global_shortcuts"] }
 futures-util = { version = "0.3", default-features = false }
+# the icon near the clock (StatusNotifierItem over D-Bus, without GTK)
+ksni = { version = "0.4", default-features = false, features = ["zruntime"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 global-hotkey = { version = "0.11", default-features = false }
+# the icon near the clock
+tray-icon = { version = "0.29", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gpui_platform = { version = "0.3", default-features = false }

@@ -197,6 +197,7 @@ async fn files_end_to_end() {
         data: doc.clone(),
         caption: "the report".into(),
         reply: None,
+        original: false,
     });
     let mine = wait(&a, "own message", |e| match e {
         Event::Message(m) if m.outgoing && m.attachment.is_some() => Some(m.clone()),
@@ -228,6 +229,7 @@ async fn files_end_to_end() {
         data: image.clone(),
         caption: String::new(),
         reply: None,
+        original: false,
     });
     let m = attachment(&a, "dot.png").await;
     let att = m.attachment.clone().unwrap();
@@ -261,6 +263,7 @@ async fn files_end_to_end() {
         data: big.clone(),
         caption: "for the team".into(),
         reply: None,
+        original: false,
     });
     let mb = attachment(&b, "video.bin").await;
     let mc = attachment(&c, "video.bin").await;
@@ -309,6 +312,7 @@ async fn files_end_to_end() {
         data: vec![0; MAX_IN_MEMORY as usize + 1],
         caption: String::new(),
         reply: None,
+        original: false,
     });
     wait(&a, "size error", |e| match e {
         Event::Error(s) if s.to_string().contains("too large") => Some(()),
@@ -493,6 +497,7 @@ async fn a_large_file_survives_a_restart_on_both_sides() {
         paths: vec![files.clone(), from.clone()],
         caption: String::new(),
         reply: None,
+        original: false,
     });
     let not_a_file = wait(&a, "an error", |e| match e {
         Event::Error(e) => Some(e.to_string()),
@@ -582,6 +587,7 @@ async fn the_relay_sets_the_largest_file() {
             paths: vec![path.clone()],
             caption: String::new(),
             reply: None,
+            original: false,
         });
         path
     };

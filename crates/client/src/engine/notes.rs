@@ -35,6 +35,11 @@ impl Notes {
             && self.playing.is_none()
             && self.fetching.is_none()
     }
+
+    /// Whether something records, plays or rings, which has to be followed.
+    pub(super) fn is_busy(&self) -> bool {
+        !self.idle() || self.ring != Ring::Off || self.sound.is_some()
+    }
 }
 
 impl Engine {
@@ -141,7 +146,7 @@ impl Engine {
             reply: None,
             duration_ms: Some(ms),
         };
-        self.send_bytes(to, "Voice message.ogg", data);
+        self.send_bytes(to, "Voice message.ogg", data, true);
     }
 
     pub(super) fn play_voice(&mut self, conv: ConvId, id: MsgId) {

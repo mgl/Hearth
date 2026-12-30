@@ -25,7 +25,7 @@ use bytes::Bytes;
 use hearth_crypto::media::{MediaSender, OwnKey};
 use hearth_proto::IdentityKey;
 use hearth_proto::media::{HEADER_LEN, MAX_MEDIA_PACKET, MAX_PROOFS, MediaKind, PROOF_LEN};
-use hearth_proto::rate::{MAX_VIDEO, MAX_WIRE, MIN_VIDEO, TRANSPORT_OVERHEAD_BYTES};
+use hearth_proto::rate::{MAX_VIDEO, MAX_WIRE, MIN_VIDEO, SOUND_ONLY, TRANSPORT_OVERHEAD_BYTES};
 use hearth_video::packet::{Control, Piece, split};
 use hearth_video::receive::{Ask, Frame, Receiver};
 use hearth_video::{Codec, Codecs, Source};
@@ -211,6 +211,11 @@ pub struct Video {
     sound_bps: AtomicU32,
     /// Whether the graphics card may encode and decode.
     pub card: Arc<AtomicBool>,
+    /// Nobody looks: nothing is decoded.
+    unseen: AtomicBool,
+    /// The user is absent: nothing is decoded either, and our camera is
+    /// paused.
+    absent: AtomicBool,
     said: Mutex<Said>,
     /// The codecs that all who get our videos decode ([`Codecs::bits`]).
     read_by_all: AtomicU8,
@@ -258,6 +263,7 @@ impl Video {
         self.read_by_all
             .store(Codecs::AV1.bits(), Ordering::Relaxed);
         *self.we_read.lock() = Default::default();
+        self.absent.store(false, Ordering::Relaxed);
         self.budget.store(0, Ordering::Relaxed);
         self.cap.store(MAX_VIDEO, Ordering::Relaxed);
         *self.said.lock() = Said::default();
@@ -288,7 +294,11 @@ impl Video {
 
     pub fn show(&self, s: Source, on: bool) {
         self.ours(s).on.store(on, Ordering::Release);
-        if on {
+        self.ours_changed(s);
+    }
+
+    fn ours_changed(&self, s: Source) {
+        if self.shows(s) {
             self.ours(s).key_wanted.store(true, Ordering::Relaxed);
         } else {
             let mut out = self.out.lock();
@@ -305,8 +315,14 @@ impl Video {
         self.said.lock().changed = true; // tell the others now
     }
 
-    pub fn shows(&self, s: Source) -> bool {
+    /// Whether it is on, though it may be paused.
+    pub fn is_on(&self, s: Source) -> bool {
         self.ours(s).on.load(Ordering::Acquire)
+    }
+
+    /// Whether the others get it.
+    pub fn shows(&self, s: Source) -> bool {
+        self.is_on(s) && !(s == Source::Camera && self.absent.load(Ordering::Relaxed))
     }
 
     pub fn showing(&self) -> bool {
@@ -371,17 +387,22 @@ impl Video {
 
     /// Of the screen's rate, what its sound leaves.
     fn share_with_sound(&self, screen: u32) -> u32 {
-        let wanted = screen > 0 && self.sound_wanted.load(Ordering::Relaxed);
-        let bps = match wanted {
-            true => (screen / 8).clamp(MIN_SOUND_BPS, MAX_SOUND_BPS),
-            false => 0,
-        };
-        self.sound_bps.store(bps, Ordering::Relaxed);
         let headers = HEADER_LEN as u32 + 16 + TRANSPORT_OVERHEAD_BYTES;
         let headers = headers + self.proof_bytes.load(Ordering::Relaxed);
-        match wanted {
-            true => screen.saturating_sub(bps + headers * 8 * SOUND_PACKETS),
-            false => screen,
+        let headers = headers * 8 * SOUND_PACKETS;
+        // the others hear it, and none of them looks
+        let alone = self.shows(Source::Screen)
+            && self.cap.load(Ordering::Relaxed) == SOUND_ONLY
+            && self.budget.load(Ordering::Relaxed) >= SOUND_ONLY;
+        let bps = match (self.sound_wanted.load(Ordering::Relaxed), screen) {
+            (true, 0) if alone => SOUND_ONLY.saturating_sub(headers).max(MIN_SOUND_BPS),
+            (true, 1..) => (screen / 8).clamp(MIN_SOUND_BPS, MAX_SOUND_BPS),
+            _ => 0,
+        };
+        self.sound_bps.store(bps, Ordering::Relaxed);
+        match bps {
+            0 => screen,
+            _ => screen.saturating_sub(bps + headers),
         }
     }
 
@@ -425,7 +446,7 @@ impl Video {
     /// them in front of it.
     pub fn queue_room(&self) -> usize {
         match self.rate() {
-            0 => 0,
+            0 if self.sound_bps.load(Ordering::Relaxed) == 0 => 0,
             r => (r / 8 * QUEUE_MS / 1000).max(4000) as usize,
         }
     }
@@ -555,6 +576,50 @@ impl Video {
 
     // ----------------------------------------------------------- what we get
 
+    /// Whether someone looks at the videos. Otherwise they are neither
+    /// decoded nor asked for again, and start over later with a key frame.
+    pub fn watch(&self, on: bool) {
+        let before = self.watched();
+        self.unseen.store(!on, Ordering::Relaxed);
+        self.start_over_if(before);
+    }
+
+    /// Whether the user is absent: the same then, and our camera is paused.
+    pub fn set_absent(&self, on: bool) {
+        let before = self.watched();
+        if self.absent.swap(on, Ordering::Relaxed) != on {
+            self.start_over_if(before);
+            self.ours_changed(Source::Camera);
+        }
+    }
+
+    /// Whether the videos of the others are of any use.
+    pub fn watched(&self) -> bool {
+        !self.unseen() && !self.absent.load(Ordering::Relaxed)
+    }
+
+    fn start_over_if(&self, watched_before: bool) {
+        if self.watched() == watched_before {
+            return;
+        }
+        for v in self.incoming.lock().videos.values_mut() {
+            v.decoder = None;
+            v.frames.start_over();
+        }
+    }
+
+    /// Whether no window shows them.
+    pub fn unseen(&self) -> bool {
+        self.unseen.load(Ordering::Relaxed)
+    }
+
+    /// Whether our own video shows beside the others: not the screen, which
+    /// is there already.
+    #[cfg(any(test, native_video))]
+    pub fn shows_ours(&self, source: Source) -> bool {
+        source == Source::Camera && !self.unseen()
+    }
+
     /// Whether anyone shows something.
     pub fn receiving(&self) -> bool {
         self.incoming.lock().videos.values().any(|v| v.showing)
@@ -599,6 +664,9 @@ impl Video {
                 let at = (from, p.source);
                 let v = i.video(at);
                 v.heard = now;
+                if !self.watched() {
+                    return;
+                }
                 v.frames.push(p, now);
                 self.decode_ready(&mut i, at);
             }
@@ -630,7 +698,7 @@ impl Video {
     fn on_showing(&self, from: IdentityKey, shown: [(Source, Option<u32>); 2], now: Instant) {
         let mut i = self.incoming.lock();
         i.heard.insert(from, now);
-        let mut changed = false;
+        let (mut changed, watched) = (false, self.watched());
         for (source, last) in shown {
             let at = (from, source);
             match last {
@@ -639,7 +707,9 @@ impl Video {
                     changed |= !v.showing;
                     v.showing = true;
                     // one before its first frame: none yet
-                    if let Some(last) = last.checked_sub(1) {
+                    if let Some(last) = last.checked_sub(1)
+                        && watched
+                    {
                         v.frames.expect(last, now);
                     }
                 }
@@ -745,7 +815,8 @@ impl Video {
         // somewhat faster than the average: frames are not all of one size
         let bytes = rate as f32 / 8.0 * 1.5;
         let burst = (bytes * 0.02).max(3000.0);
-        out.allowance = (out.allowance + bytes * dt.as_secs_f32()).min(burst);
+        // the sound of a screen may leave without any picture
+        out.allowance = (out.allowance + bytes * dt.as_secs_f32()).clamp(-burst, burst);
         let room = self.queue_room();
         while out.allowance > 0.0 {
             let Some(q) = out.queue.front() else { break };
@@ -783,7 +854,7 @@ impl Video {
                 !gone
             });
             for ((id, source), v) in &mut i.videos {
-                if !v.showing {
+                if !v.showing || !self.watched() {
                     continue;
                 }
                 // to the relay, to them, and back
@@ -856,10 +927,14 @@ impl Incoming {
 pub(crate) async fn run(net: Arc<crate::net::Net>, media: Arc<MediaShared>) {
     let mut last = Instant::now();
     while !net.is_stopped() {
-        let idle = !media.active.load(Ordering::Acquire);
-        rt::sleep(if idle { 20 * TICK } else { TICK }).await;
+        if !media.is_active() {
+            media.rest().await;
+            last = Instant::now();
+            continue;
+        }
+        rt::sleep(TICK).await;
         let now = Instant::now();
-        if !idle {
+        if media.is_active() {
             let rtt = Duration::from_millis(net.path().rtt_ms.unwrap_or(100) as u64);
             media.video.tick(&media, now, now.duration_since(last), rtt);
         }
@@ -937,7 +1012,7 @@ pub(crate) mod tests {
                     told.fetch_add(1, Ordering::Relaxed);
                 }),
             );
-            media.active.store(true, Ordering::Release);
+            media.set_active(true);
             Self {
                 id: random(),
                 media,
@@ -1100,6 +1175,58 @@ pub(crate) mod tests {
         assert_eq!(b.seen(), [(CAMERA, 1, 9)]);
     }
 
+    #[test]
+    fn videos_nobody_looks_at_are_not_decoded_and_start_over_later() {
+        let (mut a, mut b) = pair();
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + 800_000);
+        b.get(&a.tick(5));
+        a.get(&b.tick(5));
+        let send = |a: &mut Member, key| {
+            a.frame(CAMERA, key, 9);
+            videos(&a.tick(50))
+        };
+        b.get(&send(&mut a, true));
+        assert_eq!(b.seen(), [(CAMERA, 0, 9)]);
+
+        assert!(b.video().shows_ours(CAMERA) && !b.video().shows_ours(SCREEN));
+        let decoders = |m: &Member| {
+            let i = m.video().incoming.lock();
+            i.videos.values().filter(|v| v.decoder.is_some()).count()
+        };
+        assert_eq!(decoders(&b), 1);
+        b.video().watch(false);
+        assert_eq!(decoders(&b), 0, "it takes memory for nothing");
+        assert!(b.video().unseen() && !b.video().shows_ours(CAMERA));
+        let missed = send(&mut a, false);
+        b.get(&missed);
+        b.get(&a.tick(1000));
+        assert!(b.seen().is_empty());
+        assert!(b.video().receiving(), "it is still shown to us");
+        assert!(
+            b.tick(500).is_empty() && b.tick(500).is_empty(),
+            "nothing is asked again"
+        );
+
+        b.video().watch(true);
+        assert!(!b.video().unseen());
+        b.get(&send(&mut a, false));
+        assert!(b.seen().is_empty(), "it needs a key frame");
+        a.video().camera.key_wanted.store(false, Ordering::Relaxed);
+        for _ in 0..4 {
+            a.get(&b.tick(500));
+        }
+        assert!(
+            a.video().camera.key_wanted.load(Ordering::Relaxed),
+            "asked for"
+        );
+        b.get(&send(&mut a, true));
+        assert_eq!(b.seen(), [(CAMERA, 3, 9)]);
+        b.video().watch(true);
+        b.get(&send(&mut a, false));
+        assert_eq!(b.seen(), [(CAMERA, 4, 9)], "nothing starts over");
+    }
+
     /// Whether `b` tells `a` what it reads.
     fn has_decodes(b: &mut Member, a: &Member, ms: u64) -> bool {
         let said = b.tick(ms);
@@ -1152,6 +1279,67 @@ pub(crate) mod tests {
         v.set_sound(true);
         v.set_budget(0);
         assert_eq!(v.sound_rate(), None, "no room");
+    }
+
+    #[test]
+    fn the_sound_of_a_screen_goes_on_when_nobody_looks_at_it() {
+        let (mut a, _) = pair();
+        a.video().set_sound(true);
+        a.video().set_budget(MAX_WIRE + 1_000_000);
+        a.video().set_cap(SOUND_ONLY);
+        assert_eq!(a.video().sound_rate(), None, "nothing is shown");
+        assert_eq!(a.video().queue_room(), 0);
+        a.video().show(SCREEN, true);
+        let headers = (HEADER_LEN as u32 + 16 + TRANSPORT_OVERHEAD_BYTES) * 200;
+        assert_eq!(a.video().sound_rate(), Some(SOUND_ONLY - headers));
+        assert_eq!(a.video().encoder_rate(SCREEN), None, "no picture");
+        assert_eq!(a.video().queue_room(), 4000);
+        // that sound is not to be made up for once pictures leave again
+        for _ in 0..1000 {
+            a.video().send_sound(&a.media, &[1; 200], 2);
+        }
+        a.tick(20);
+        assert_eq!(a.video().out.lock().allowance, -3000.0);
+        a.video().set_budget(MAX_WIRE + SOUND_ONLY - 1);
+        assert_eq!(a.video().sound_rate(), None, "no room");
+        a.video().set_budget(MAX_WIRE + SOUND_ONLY);
+        assert!(a.video().sound_rate().is_some());
+        a.video().set_sound(false);
+        assert_eq!(a.video().sound_rate(), None);
+        a.video().set_sound(true);
+        a.video().set_cap(0);
+        assert_eq!(a.video().sound_rate(), None, "nobody can take it");
+    }
+
+    #[test]
+    fn the_camera_of_who_is_absent_is_paused_and_not_their_screen() {
+        let (mut a, b) = pair();
+        for s in Source::ALL {
+            a.video().show(s, true);
+        }
+        a.video().set_budget(MAX_WIRE + 2_000_000);
+        b.get(&a.tick(5));
+        let shown = |b: &Member| -> Vec<Source> {
+            let theirs = b.video().theirs();
+            theirs.into_iter().map(|(_, s, _)| s).collect()
+        };
+        assert_eq!(shown(&b), Source::ALL);
+        a.frame(CAMERA, true, 30_000);
+        a.video().set_absent(true);
+        assert_eq!(a.video().waiting(), 0);
+        b.get(&a.tick(5));
+        assert_eq!(shown(&b), [SCREEN], "at once");
+        assert_eq!(a.video().encoder_rate(CAMERA), None);
+        assert!(a.video().is_on(CAMERA) && !a.video().shows(CAMERA));
+        a.video().camera.key_wanted.store(false, Ordering::Relaxed);
+        a.video().set_absent(true);
+        a.video().set_absent(false);
+        assert!(a.video().camera.key_wanted.load(Ordering::Relaxed));
+        b.get(&a.tick(5));
+        assert_eq!(shown(&b), Source::ALL);
+        a.video().set_absent(true);
+        a.video().reset();
+        assert!(a.video().watched(), "in the next call");
     }
 
     #[test]

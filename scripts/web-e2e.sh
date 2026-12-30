@@ -46,6 +46,13 @@ if ! grep -q "webpeer file: $expected" "$out/peer.log"; then
   exit 1
 fi
 echo "OK: the native peer downloaded and decrypted the browser's file"
+expected=$(cat "$out/photo.expected")
+if ! grep -q "webpeer file: $expected" "$out/peer.log"; then
+  echo "FAIL: the native peer did not receive the photo without what it hid ($expected)" >&2
+  grep "webpeer.*file" "$out/peer.log" >&2 || true
+  exit 1
+fi
+echo "OK: the browser removed what a photo hid before it sent it"
 read -r voice_ms voice_audible < <(sed -n 's/^webpeer voice message: \([0-9]*\) ms, \([0-9]*\) audible frames$/\1 \2/p' "$out/peer.log" | tail -1) || true
 if [[ -z "${voice_ms:-}" || "$voice_ms" -lt 500 || "$voice_audible" -lt 10 ]]; then
   echo "FAIL: the native peer got no audible voice message from the browser (${voice_ms:-none} ms, ${voice_audible:-0} audible frames)" >&2

@@ -74,12 +74,20 @@ pub async fn accept_quic(shared: Arc<Shared>, endpoint: quinn::Endpoint) {
 /// The same service over TLS/TCP, on the same port, for clients whose network
 /// blocks UDP.
 pub async fn accept_tcp(shared: Arc<Shared>, listener: TcpListener, tls: TlsAcceptor) {
+    let mut refused = false;
     loop {
-        let Ok((stream, remote)) = listener.accept().await else {
-            // out of descriptors or the like: do not spin
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            continue;
+        let (stream, remote) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            Err(e) => {
+                if !std::mem::replace(&mut refused, true) {
+                    tracing::error!("no connection can be taken over TCP: {e}");
+                }
+                // out of descriptors or the like: do not spin
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
         };
+        refused = false;
         if shared.full() {
             rejected("tcp", "limit");
             continue;

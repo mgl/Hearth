@@ -103,10 +103,13 @@ certificate the browser accepts. Two ways:
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` and the relay exports metrics and traces
 over OTLP: connections by transport, handshakes and rejections, messages
-delivered and queued, the space they take, call rooms, media forwarded and dropped, and file
-storage. Metrics only carry totals: no identity, address or message size of a
+delivered and queued, the space they take, call rooms, media forwarded and
+dropped, file storage, how long requests and the disk take, and errors logged. Metrics only carry totals: no identity, address or message size of a
 single user. The Grafana dashboard and the alert rules are in
 [deploy/](https://github.com/mgl/hearth/blob/main/deploy/README.md#observability).
+
+Without a collector, the log is enough: an hourly `status` line, and a warning
+before a limit is reached.
 
 ![Grafana dashboard of the relay under load](../../../assets/grafana-relay.png)
 

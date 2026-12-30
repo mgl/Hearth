@@ -138,5 +138,7 @@ relay it is a room of at most 32 members, whose id is a hash of the call's.
   downlink can take (`DownlinkBudget`), and the relay caps the senders
   (`RateCap`) and tells them the worst loss. See
   [Voice](../voice/#resilience).
+- A listener who does not look at the videos says so (`WatchVideos`), and no
+  longer gets their pictures.
 - **Video** uses what voice leaves of these budgets, and is the first to go on
   a congested path. See [Video](../video/).

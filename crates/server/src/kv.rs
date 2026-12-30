@@ -163,6 +163,10 @@ impl Kv {
         Broken
     }
 
+    pub fn failing(&self) -> bool {
+        self.broken.load(Acquire)
+    }
+
     pub fn get(&self, table: Table, key: &[u8]) -> Result<Option<Bytes>, Broken> {
         match &*self.tables.read() {
             Tables::Memory(all) => Ok(all[table as usize].get(key).cloned()),
@@ -252,7 +256,9 @@ impl Kv {
                 if !self.unsynced.swap(false, AcqRel) {
                     return Ok(());
                 }
+                let started = std::time::Instant::now();
                 let synced = d.db.persist(fjall::PersistMode::SyncData);
+                crate::telemetry::stored("sync", started, synced.is_ok());
                 synced.map_err(|e| self.fail(&e))
             }
             Tables::Closed => Err(Broken),
@@ -400,6 +406,7 @@ mod tests {
         kv.repair();
         kv.break_off();
         assert_eq!(put(&kv, Table::Seen, b"b", b"1"), Err(Broken));
+        assert!(kv.failing());
         // a file where the folder should be
         let away = dir.with_extension("away");
         std::fs::rename(&dir, &away).unwrap();
@@ -409,6 +416,7 @@ mod tests {
         std::fs::remove_file(&dir).unwrap();
         std::fs::rename(&away, &dir).unwrap();
         kv.repair();
+        assert!(!kv.failing());
         put(&kv, Table::Seen, b"b", b"1").unwrap();
         assert_eq!(all(&kv, Table::Seen, b"").len(), 2);
         drop(kv);

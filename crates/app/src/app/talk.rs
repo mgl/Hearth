@@ -1,7 +1,11 @@
 //! Push-to-talk: the key that opens the microphone while it is held.
 
 use super::*;
+use crate::hotkey::Hotkey;
+use async_channel::Receiver;
 use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, OperatingSystem};
+use std::cell::Cell;
+use std::rc::Rc;
 
 /// How keys are written here, and shown.
 const HERE: OperatingSystem = if cfg!(target_os = "macos") {
@@ -84,6 +88,40 @@ impl Talking {
     }
 }
 
+/// The key as the desktop tells it, in a call. It goes with the call from a
+/// window to the next: the desktop may ask the user each time we want it.
+pub(crate) struct TalkKey {
+    key: String,
+    /// Heard until this is dropped.
+    _heard: Option<Hotkey>,
+    downs: Receiver<bool>,
+    /// Whether it is held.
+    down: Rc<Cell<bool>>,
+}
+
+impl TalkKey {
+    fn new(key: String, cx: &App) -> Option<Self> {
+        let k = parse_key(&key)?;
+        let (tx, downs) = async_channel::unbounded();
+        Some(Self {
+            _heard: crate::hotkey::listen(&k, tx, cx),
+            key,
+            downs,
+            down: Rc::default(),
+        })
+    }
+
+    /// What it tells, from now on: only one hears it.
+    pub fn follow(&self) -> impl AsyncFnMut() -> Option<bool> + use<> {
+        let (downs, held) = (self.downs.clone(), self.down.clone());
+        async move || {
+            let down = downs.recv().await.ok();
+            held.set(down == Some(true));
+            down
+        }
+    }
+}
+
 impl HearthApp {
     /// Hold or release the microphone's key.
     pub(super) fn talk(&mut self, by: Held, down: bool) {
@@ -97,29 +135,33 @@ impl HearthApp {
     pub(super) fn listen_to_talk_key(&mut self, cx: &mut Context<Self>) {
         let on = self.push_to_talk.on && self.call.is_some();
         let key = on.then(|| self.push_to_talk.key.clone());
-        if self.hotkey.as_ref().map(|(k, ..)| k) == key.as_ref() {
+        if self.hotkey.as_ref().map(|(k, _)| &k.key) == key.as_ref() {
             return;
         }
         self.hotkey = None; // the old key first: the new one may be the same
         self.talk(Held::Anywhere, false);
-        let Some(key) = key else { return };
-        let Some(k) = parse_key(&key) else { return };
-        let (tx, rx) = async_channel::unbounded();
-        let heard = crate::hotkey::listen(&k, tx, cx);
+        if let Some(key) = key.and_then(|key| TalkKey::new(key, cx)) {
+            self.hear_talk_key(key, cx);
+        }
+    }
+
+    pub(super) fn hear_talk_key(&mut self, key: TalkKey, cx: &mut Context<Self>) {
+        self.talking.anywhere = key.down.get();
+        let mut next = key.follow();
         let task = cx.spawn(async move |this, cx| {
-            // released too if the desktop stops telling
-            while let Ok(down) = rx.recv().await {
-                let _ = this.update(cx, |this, cx| {
-                    this.talk(Held::Anywhere, down);
+            loop {
+                let down = next().await;
+                let heard = this.update(cx, |this, cx| {
+                    // released too if the desktop stops telling
+                    this.talk(Held::Anywhere, down.unwrap_or(false));
                     cx.notify();
                 });
+                if down.is_none() || heard.is_err() {
+                    break;
+                }
             }
-            let _ = this.update(cx, |this, cx| {
-                this.talk(Held::Anywhere, false);
-                cx.notify();
-            });
         });
-        self.hotkey = Some((key, heard, task));
+        self.hotkey = Some((key, task));
     }
 
     /// Whether it was the key to hold.

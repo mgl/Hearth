@@ -105,7 +105,10 @@ fn parse_hex(s: &str) -> Option<BlobId> {
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
 ) -> Result<T, ErrorCode> {
-    match tokio::task::spawn_blocking(f).await {
+    let started = std::time::Instant::now();
+    let done = tokio::task::spawn_blocking(f).await;
+    crate::telemetry::stored("file", started, matches!(done, Ok(Ok(_))));
+    match done {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => {
             tracing::error!("blob storage: {e}");

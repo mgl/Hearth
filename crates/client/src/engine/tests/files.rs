@@ -4,7 +4,7 @@ use super::*;
 use crate::content::Part;
 use crate::engine::bench::DIRECT;
 use crate::store::Outgoing;
-use crate::transfer::{OutFile, partial};
+use crate::transfer::{OutFile, Source, partial};
 
 const PART: Part = Part {
     blob: [1; 16],
@@ -19,7 +19,7 @@ fn on_disk(b: &Bench, name: &str) -> std::path::PathBuf {
 }
 
 async fn sends(b: &mut Bench, name: &str) -> MsgId {
-    let file = OutFile::at(on_disk(b, name)).await;
+    let file = OutFile::at(on_disk(b, name), false).await;
     let to = Sending {
         conv: *DIRECT,
         channel: None,
@@ -67,7 +67,7 @@ async fn the_state_has_the_parts_that_left_unless_they_are_too_old() {
     assert_eq!(outgoing(&mut b, id).parts, [PART]);
     let again = |b: &mut Bench| {
         let was = outgoing(b, id).on_disk.clone().unwrap();
-        async move { OutFile::again(was).await }
+        async move { OutFile::again(was, false).await }
     };
     let started = now_millis() - 2 * 24 * 3600 * 1000 + 60_000;
     outgoing(&mut b, id).started = started;
@@ -194,9 +194,10 @@ async fn of_several_files_the_first_has_the_caption_and_the_reply() {
         channel: Some("general".into()),
         paths,
         caption: "look".into(),
-        reply: Some([7; 16]),
+        reply: Some([7; 16].into()),
+        original: false,
     });
-    for (name, caption, reply) in [("a", "look", Some([7; 16])), ("b", "", None)] {
+    for (name, caption, reply) in [("a", "look", Some([7; 16].into())), ("b", "", None)] {
         let next = tokio::time::timeout(Duration::from_secs(10), rx.recv());
         let Ok(Some(Internal::Opened { to, file })) = next.await else {
             panic!("no file");
@@ -279,6 +280,7 @@ async fn a_restart_gives_up_what_was_only_in_memory() {
         data: vec![1],
         caption: String::new(),
         reply: None,
+        original: false,
     });
     let state = |b: &Bench| b.e.st.clone();
     let (storage, _) = Storage::open(&b.dir.join("other"), None, 0).unwrap();
@@ -299,4 +301,121 @@ async fn a_restart_gives_up_what_was_only_in_memory() {
     let status = e.st.history[&*DIRECT].iter().map(|m| m.status);
     let want = [MessageStatus::Pending, MessageStatus::Failed];
     assert_eq!(status.collect::<Vec<_>>(), want);
+}
+
+/// A photo that says where it was taken, and the same without.
+fn photo() -> [Vec<u8>; 2] {
+    let mut png = std::io::Cursor::new(Vec::new());
+    let pixels = image::RgbImage::new(8, 4);
+    pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let bare = png.into_inner();
+    let note = b"\0\0\0\x05tEXtParis\0\0\0\0";
+    [[&bare[..33], note, &bare[33..]].concat(), bare]
+}
+
+fn sent(u: &Upload) -> &[u8] {
+    match &u.source {
+        Source::Memory(data) => data,
+        Source::Disk { .. } => panic!("on disk"),
+    }
+}
+
+async fn next_opened(b: &mut Bench, rx: &mut mpsc::UnboundedReceiver<Internal>) -> MsgId {
+    let next = tokio::time::timeout(Duration::from_secs(10), rx.recv());
+    let Ok(Some(Internal::Opened { to, file })) = next.await else {
+        panic!("no file");
+    };
+    let before: Vec<_> = b.e.uploads.keys().copied().collect();
+    b.e.opened(to, file);
+    let mut ids = b.e.uploads.keys().filter(|id| !before.contains(id));
+    *ids.next().unwrap()
+}
+
+#[tokio::test]
+async fn photos_lose_what_they_hide_unless_the_original_is_wanted() {
+    let mut b = Bench::new("photos");
+    let [photo, bare] = photo();
+    let path = b.dir.join("photo.png");
+    std::fs::write(&path, &photo).unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    b.e.internal_tx = tx;
+    for original in [false, true] {
+        let wanted = if original { &photo } else { &bare };
+        b.e.command(Command::SendPaths {
+            conv: *DIRECT,
+            channel: None,
+            paths: vec![path.clone()],
+            caption: String::new(),
+            reply: None,
+            original,
+        });
+        let id = next_opened(&mut b, &mut rx).await;
+        assert_eq!(sent(&b.e.uploads[&id]), wanted);
+        let u = outgoing(&mut b, id);
+        assert_eq!(u.view.size, wanted.len() as u64);
+        assert_eq!((u.view.dims, u.original), (Some((8, 4)), original));
+        // and after a restart
+        let was = u.on_disk.clone().unwrap();
+        let again = OutFile::again(was, original).await.unwrap();
+        assert_eq!(again.source.size(), wanted.len() as u64);
+        b.e.stop_transfers(id);
+    }
+}
+
+#[tokio::test]
+async fn a_photo_does_not_let_the_next_files_pass() {
+    let mut b = Bench::new("photo-first");
+    let [photo, bare] = photo();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    b.e.internal_tx = tx;
+    let send = |b: &mut Bench, name: &str, data: &[u8], original| {
+        b.e.command(Command::SendFile {
+            conv: *DIRECT,
+            channel: None,
+            name: name.into(),
+            data: data.to_vec(),
+            caption: String::new(),
+            reply: None,
+            original,
+        });
+    };
+    send(&mut b, "a.png", &photo, false);
+    send(&mut b, "b.txt", b"hello", false);
+    assert!(b.e.uploads.is_empty());
+    for (name, data) in [("a.png", &bare[..]), ("b.txt", b"hello")] {
+        let id = next_opened(&mut b, &mut rx).await;
+        assert_eq!(sent(&b.e.uploads[&id]), data);
+        assert_eq!(outgoing(&mut b, id).view.name, name);
+    }
+    // nor does one on disk
+    let path = on_disk(&b, "e");
+    b.e.command(Command::SendPaths {
+        conv: *DIRECT,
+        channel: None,
+        paths: vec![path],
+        caption: String::new(),
+        reply: None,
+        original: false,
+    });
+    send(&mut b, "f.txt", b"hello", false);
+    for name in ["e", "f.txt"] {
+        let id = next_opened(&mut b, &mut rx).await;
+        assert_eq!(outgoing(&mut b, id).view.name, name);
+    }
+    // once they left, what has nothing to lose goes at once
+    send(&mut b, "c.txt", b"hello", false);
+    send(&mut b, "d.png", &photo, true);
+    assert_eq!(b.e.uploads.len(), 6);
+    let kept = b.e.uploads.values().filter(|u| sent(u) == photo);
+    assert_eq!(kept.count(), 1);
+}
+
+#[tokio::test]
+async fn a_photo_that_became_another_is_not_sent_in_its_place() {
+    let mut b = Bench::new("another-photo");
+    let id = sends(&mut b, "a").await;
+    b.e.uploads.clear();
+    let other = OutFile::from_bytes("a", b"longer".to_vec());
+    b.e.reopened(id, Ok(other));
+    assert!(b.e.st.uploads.is_empty() && b.e.uploads.is_empty());
 }
