@@ -4780,9 +4780,9 @@ dependencies = [
 
 [[package]]
 name = "kodecs-vaapi"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "261bbb629f30ba5083d345c677d9c9edee4ae9e77dd0b017092d5c885e539f52"
+checksum = "43632ce4a11ac3dee9b8872b5c9dd8c4667d85039ffcd1824eb0763e3f925251"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",

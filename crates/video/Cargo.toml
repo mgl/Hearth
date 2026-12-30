@@ -47,7 +47,7 @@ futures-lite = { version = "2", optional = true }
 # first encodes AV1, the others encode and decode the rest, and NVDEC AV1
 hwcodec = { version = "=0.1.0", default-features = false, features = ["nvenc", "vaapi"], optional = true }
 kodecs-nvenc = { version = "=0.6.1", optional = true }
-kodecs-vaapi = { version = "=0.7.1", optional = true }
+kodecs-vaapi = { version = "=0.8.0", optional = true }
 pipewire = { version = "0.10.1", optional = true }
 
 [target.'cfg(windows)'.dependencies]
