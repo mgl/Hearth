@@ -193,6 +193,9 @@ exclude_re = [
     # a transfer waits for itself: a test fails, but others wait for its end
     # for ever, and it counts as a timeout
     "replace match guard self\\.q\\.is_empty\\(\\) with true in Window<'a>::room",
+    # a download asks for the same chunk again without end, and keeps all of
+    # them: the memory of the machine runs out before a test can fail
+    "delete ! in download$",
     # where a test cuts a write in two does not matter
     "replace / with % in write_private$",
     # the sizes of buffers, in memory and of the socket: only speed
