@@ -160,6 +160,7 @@ impl HearthApp {
             Event::Privacy(p) => self.privacy = p,
             Event::TurnedAway(n) => self.turned_away = n,
             Event::Lock(state) => self.lock_changed(state, window, cx),
+            Event::Receipts(on) => self.receipts = on,
             Event::Presence { id, presence } => {
                 tracing::debug!("ui: presence {presence:?}");
                 self.online.insert(id, presence);
@@ -279,6 +280,7 @@ impl HearthApp {
         self.sharing = s.sharing;
         self.privacy = s.privacy;
         self.turned_away = s.turned_away;
+        self.receipts = s.receipts;
         self.volumes = s.volumes.into_iter().collect();
         self.relay = s.relay;
         self.passphrase = s.passphrase;
@@ -345,7 +347,7 @@ impl HearthApp {
             }
             _ => window.focus(&self.focus, cx),
         }
-        self.mark_read(window, cx);
+        self.look(window, cx);
         self.ask_name(window, cx);
         cx.notify();
     }

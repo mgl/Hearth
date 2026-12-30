@@ -1,6 +1,6 @@
 ---
 title: Messages and files
-description: Write, react, reply, search, send files and voice messages, and make messages disappear.
+description: Write, react, reply, quote, pin, search, send files and voice messages, and make messages disappear.
 ---
 
 ## Write
@@ -44,6 +44,45 @@ add yours, or to take it back.
 You can edit your own messages, which then say **Edited**, and delete them:
 they go from everyone's conversation, but those who have read them may have
 kept a copy. Someone else's message is deleted for you only.
+
+## Quote a message
+
+**Quote**, with a right click on a message, answers it and shows its text above
+your answer. To quote a part of it, select that part first, then choose **Quote
+the selection**. A quote has at most 1,000 characters.
+
+A quote shows only what the message really says: nobody can put words in
+someone's mouth, and it goes when the message is edited or deleted.
+
+## Pin a message
+
+**Pin**, with a right click on a message, keeps it at hand for everyone in the
+conversation. Any of you can pin or unpin, up to 50 messages in a conversation.
+A pinned message stays when older ones leave the history; one that is set to
+disappear still does.
+
+## Media, files and pins
+
+The folder at the top of a conversation, or **Media, files and pins** with a
+right click on its name, lists what was shared there: pictures and videos,
+other files, and pinned messages. In a group, each channel has its own. Click a
+picture to see it on its own, or a name to go to the message.
+
+## Read and unread
+
+When you come back to a conversation, a line shows where the new messages start.
+
+To keep one for later, right click its name and choose **Mark as unread**, or
+right click a message and choose **Mark as unread from here**. **Mark as read**
+does the opposite, without opening it. A channel can be marked on its own. Your
+other devices follow.
+
+**Read receipts** are off by default. Turn them on in **Settings**, **Privacy and
+security**: two ticks beside a message of yours then say that it was read, and
+in a group, by whom. It works both ways: those who do not tell when they read are
+not told either. Strangers whose request you have not accepted are never told,
+and groups of more than 50 people have no receipts. Marking a message as unread
+does not take back a receipt that was sent.
 
 ## Name someone in a group
 

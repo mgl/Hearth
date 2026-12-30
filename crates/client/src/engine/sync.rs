@@ -40,9 +40,14 @@ impl Engine {
             return;
         };
         // opening a conversation says so each time
-        if let Command::MarkRead(conv) = c
-            && self.unread(conv).is_none_or(|n| *n == 0)
-        {
+        let read = match c {
+            Command::MarkRead(conv) => self.unread_in(conv, None) == 0,
+            Command::ReadChannel(g, channel) => {
+                self.unread_in(&ConvId::Group(*g), Some(channel)) == 0
+            }
+            _ => false,
+        };
+        if read {
             return;
         }
         // after what we know of, even in the same millisecond or by a clock
@@ -223,7 +228,8 @@ impl Engine {
 fn about(c: &Command) -> Option<(u8, ConvId)> {
     use Command::*;
     Some(match c {
-        MarkRead(conv) => (0, *conv),
+        MarkRead(conv) | MarkUnread { conv, .. } => (0, *conv),
+        ReadChannel(g, _) => (0, ConvId::Group(*g)),
         SetConvAlerts { conv, .. } => (1, *conv),
         PinConv { conv, .. } => (2, *conv),
         ClearHistory(conv) => (3, *conv),
@@ -242,6 +248,7 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
         SetSharing(_) => (9, ConvId::Direct([0; 32])),
         SetPrivacy(_) => (10, ConvId::Direct([0; 32])),
         LetCall { id, .. } => (11, ConvId::Direct(*id)),
+        SetReceipts(_) => (12, ConvId::Direct([0; 32])),
         _ => return None,
     })
 }
@@ -256,6 +263,7 @@ fn passed_on(c: &DirectContent) -> bool {
             | Lifetime(_)
             | Profile { .. }
             | Status(_)
+            | Read { .. }
             | Member { .. }
             | GroupState(_)
             | GroupLeave { .. }
@@ -540,7 +548,7 @@ mod tests {
         }
         assert!(second.last(club).outgoing && !bob.last(club).outgoing);
         assert_eq!(second.last(club).status, MessageStatus::Sent);
-        assert_eq!(second.e.st.groups[&g].unread, 0);
+        assert_eq!(second.e.st.groups[&g].unread.values().sum::<u32>(), 0);
 
         second.e.command(Command::LeaveGroup(g));
         carry(&mut [&mut bob, &mut main, &mut second]).await;

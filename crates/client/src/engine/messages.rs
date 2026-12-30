@@ -10,6 +10,10 @@ const MAX_EMOJI: usize = 12;
 /// Letters that are emojis.
 const LETTERS: &str = "ℹⓂ🅰🅱🅾🅿";
 
+/// How far ahead of ours the clock of who pins a message may be: nobody could
+/// take down one pinned at the end of times.
+const PIN_AHEAD_MS: u64 = 86_400_000;
+
 /// Messages a search finds at most.
 const MAX_FOUND: usize = 100;
 
@@ -50,6 +54,19 @@ fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
             }
             m.reactions.retain(|(_, who)| !who.is_empty());
         }
+        Change::Pin { on, at } => {
+            // two people may do it at once: all keep the same
+            let last = m.pin.map(|p| (p.at, p.by));
+            let ahead = !(..=now_millis() + PIN_AHEAD_MS).contains(at);
+            if ahead || last.is_some_and(|last| last >= (*at, from)) {
+                return false;
+            }
+            m.pin = Some(Pin {
+                on: *on,
+                by: from,
+                at: *at,
+            });
+        }
         Change::Delete => return false,
     }
     true
@@ -68,6 +85,15 @@ fn is_emoji(s: &str) -> bool {
     let letter = |c: char| c.is_alphanumeric() && !c.is_ascii_digit() && !LETTERS.contains(c);
     let text = |c: char| letter(c) || c.is_whitespace();
     (1..=MAX_EMOJI).contains(&n) && !s.is_ascii() && !s.chars().any(|c| text(c) || c.is_control())
+}
+
+/// What a reply quotes, short and without what cannot be shown.
+pub(super) fn clean_reply(r: Reply) -> Reply {
+    let quote = r.quote.map(|q| clean(&q, MAX_QUOTE, true));
+    Reply {
+        quote: quote.filter(|q| !q.is_empty()),
+        ..r
+    }
 }
 
 impl Engine {
@@ -129,9 +155,11 @@ impl Engine {
             outgoing: true,
             status: MessageStatus::Pending,
             attachment,
-            reply: m.reply,
+            reply: m.reply.clone(),
             edited: false,
             reactions: Vec::new(),
+            pin: None,
+            read_by: Vec::new(),
             expires: lifetime::expiry(m.lifetime, now_millis()),
             call: None,
         };
@@ -146,9 +174,9 @@ impl Engine {
         conv: ConvId,
         channel: Option<String>,
         body: &str,
-        reply: Option<MsgId>,
+        reply: Option<Reply>,
     ) {
-        if !self.sendable(body) {
+        if !self.sendable(body) || !self.quotable(reply.as_ref()) {
             return;
         }
         let body = clean(body, MAX_MESSAGE, true);
@@ -159,7 +187,7 @@ impl Engine {
             return;
         };
         let m = Message {
-            reply,
+            reply: reply.map(clean_reply),
             lifetime: self.lifetime(&conv),
             ..Message::text(random(), now_millis(), body)
         };
@@ -214,7 +242,7 @@ impl Engine {
             self.ensure_contact(peer, false);
             self.send_profile_if_needed(peer);
         }
-        if let Some(unread) = self.unread(&conv) {
+        if let Some(unread) = self.unread(&conv, channel.as_deref()) {
             *unread += 1;
         }
         let view = MessageView {
@@ -227,9 +255,11 @@ impl Engine {
             outgoing: false,
             status: MessageStatus::Received,
             attachment,
-            reply: m.reply,
+            reply: m.reply.map(clean_reply),
             edited: false,
             reactions: Vec::new(),
+            pin: None,
+            read_by: Vec::new(),
             expires: lifetime::expiry(m.lifetime, now_millis()),
             call: None,
         };
@@ -237,22 +267,6 @@ impl Engine {
         self.alert_message(&view);
         self.emit(Event::Message(view));
         self.emit_conv(&conv);
-    }
-
-    pub(super) fn unread(&mut self, conv: &ConvId) -> Option<&mut u32> {
-        match conv {
-            ConvId::Direct(p) => self.st.contacts.get_mut(p).map(|c| &mut c.unread),
-            ConvId::Group(g) => self.st.groups.get_mut(g).map(|g| &mut g.unread),
-        }
-    }
-
-    pub(super) fn mark_read(&mut self, conv: ConvId) {
-        self.forget_alerts(&conv);
-        if let Some(n) = self.unread(&conv).filter(|n| **n > 0) {
-            *n = 0;
-            self.dirty = true;
-            self.emit_conv(&conv);
-        }
     }
 
     pub(super) fn emit_conv(&self, conv: &ConvId) {
@@ -301,11 +315,35 @@ impl Engine {
         self.emit_conv(&conv);
     }
 
-    pub(super) fn clear_history(&mut self, conv: ConvId) {
-        let Some(unread) = self.unread(&conv) else {
+    /// Pin a message for everyone, or take it down.
+    pub(super) fn pin_message(&mut self, conv: ConvId, id: MsgId, on: bool) {
+        let all = self.st.history.get(&conv).into_iter().flatten();
+        if on && all.filter(|m| m.pinned()).count() >= MAX_PINS {
+            self.error(text!(
+                "A conversation has at most %{max} pinned messages: unpin one first.",
+                max = MAX_PINS
+            ));
+            return;
+        }
+        let Some(m) = self.message(&conv, &id).filter(|m| m.pinned() != on) else {
             return;
         };
-        *unread = 0;
+        // after the last one, even by a clock that is behind
+        let at = m.pin.map_or(0, |p| p.at + 1).max(now_millis());
+        self.change(conv, id, Change::Pin { on, at });
+    }
+
+    pub(super) fn clear_history(&mut self, conv: ConvId) {
+        match &conv {
+            ConvId::Direct(p) => match self.st.contacts.get_mut(p) {
+                Some(c) => c.unread = 0,
+                None => return,
+            },
+            ConvId::Group(g) => match self.st.groups.get_mut(g) {
+                Some(g) => g.unread.clear(),
+                None => return,
+            },
+        }
         self.forget(&conv);
         self.dirty = true;
         self.emit(Event::HistoryCleared(conv));
@@ -344,11 +382,15 @@ impl Engine {
         let Some(at) = h.iter().rposition(|m| m.id == id) else {
             return;
         };
-        let after = h.range(at + 1..).filter(|m| m.is_news()).count();
-        let news = h.remove(at).is_some_and(|m| m.is_news());
+        let Some(gone) = h.remove(at) else { return };
+        let same = |m: &&MessageView| m.is_news() && m.channel == gone.channel;
+        let after = h.range(at..).filter(same).count();
         self.dirty = true;
         self.emit(Event::MessageDeleted { conv, id });
-        if news && let Some(unread) = self.unread(&conv).filter(|n| (**n as usize) > after) {
+        if gone.is_news()
+            && let Some(unread) = self.unread(&conv, gone.channel.as_deref())
+            && *unread as usize > after
+        {
             *unread -= 1;
             self.emit_conv(&conv);
         }
@@ -381,7 +423,7 @@ impl Engine {
             match &change {
                 Change::Edit(body) => u.message.body = clean(body, MAX_MESSAGE, true),
                 Change::Delete => {}
-                Change::React { .. } => return,
+                Change::React { .. } | Change::Pin { .. } => return,
             }
             self.changed(conv, me, id, &change);
             return;
@@ -649,7 +691,7 @@ mod tests {
                 name: "a.bin".into(),
                 data: vec![1],
                 caption: "helo".into(),
-                reply: Some([9; 16]),
+                reply: Some([9; 16].into()),
                 original: false,
             });
             b.shown().last().unwrap().id
@@ -669,12 +711,12 @@ mod tests {
         );
         let waiting: Vec<_> = b.e.st.pending_plain[&*PEER].iter().collect();
         let sent = waiting.iter().find_map(|p| match &p.content {
-            DirectContent::Message(m) => Some((m.body.as_str(), m.reply)),
+            DirectContent::Message(m) => Some((m.body.as_str(), m.reply.clone())),
             _ => None,
         });
         assert_eq!(
             (sent, b.sent_changes()),
-            (Some(("hello", Some([9; 16]))), 0)
+            (Some(("hello", Some([9; 16].into()))), 0)
         );
 
         let id = send(&mut b);
@@ -687,19 +729,19 @@ mod tests {
     async fn a_reply_names_the_message_it_answers() {
         let mut b = Bench::new("reply");
         b.hears(text(1, "hello?"));
-        let reply = Some([1; 16]);
+        let reply = Some(Reply::from([1; 16]));
         b.e.command(Command::SendText {
             conv: *DIRECT,
             channel: None,
             body: "yes".into(),
-            reply,
+            reply: reply.clone(),
         });
         b.hears(Message {
-            reply,
+            reply: reply.clone(),
             ..text(2, "good")
         });
-        let replies: Vec<_> = b.shown().iter().map(|m| m.reply).collect();
-        assert_eq!(replies, [None, reply, reply]);
+        let replies: Vec<_> = b.shown().iter().map(|m| m.reply.clone()).collect();
+        assert_eq!(replies, [None, reply.clone(), reply]);
     }
 
     #[tokio::test]
@@ -863,5 +905,108 @@ mod tests {
         // unknown: nothing to say
         b.e.command(Command::ClearHistory(ConvId::Direct(random())));
         assert!(b.events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_pin_is_for_everyone_and_the_last_one_wins() {
+        let mut b = Bench::new("pins");
+        b.e.ensure_contact(*PEER, true);
+        let (conv, id) = (*DIRECT, b.say("the address"));
+        let pinned = |b: &Bench| b.shown()[0].pinned();
+        b.e.command(Command::PinMessage { conv, id, on: true });
+        assert_eq!((pinned(&b), b.sent_changes()), (true, 1));
+        b.e.command(Command::PinMessage { conv, id, on: true });
+        assert_eq!(b.sent_changes(), 1, "it is already");
+        let pin = b.shown()[0].pin.unwrap();
+        assert_eq!(pin.by, b.e.me());
+
+        // done before ours, or by a clock out of its mind
+        let ahead = now_millis() + 2 * PIN_AHEAD_MS;
+        for at in [pin.at - 1, ahead] {
+            b.hears_change(*PEER, id, Change::Pin { on: false, at });
+            assert!(pinned(&b), "{at}");
+        }
+        let at = now_millis() + PIN_AHEAD_MS / 2;
+        b.hears_change(*PEER, id, Change::Pin { on: false, at });
+        assert!(!pinned(&b));
+        // ours still comes after
+        b.e.command(Command::PinMessage { conv, id, on: true });
+        assert!(pinned(&b) && b.shown()[0].pin.unwrap().at > at);
+
+        // two at once: both sides keep the same one
+        let by = |b: &Bench| b.shown()[0].pin.unwrap().by;
+        let at = b.shown()[0].pin.unwrap().at + 1;
+        for from in [[0; 32], [255; 32], [1; 32]] {
+            let m = b.e.message(&conv, &id).unwrap();
+            apply(m, from, &Change::Pin { on: true, at });
+        }
+        assert_eq!(by(&b), [255; 32]);
+    }
+
+    #[tokio::test]
+    async fn one_pin_too_many_is_refused_and_said() {
+        let mut b = Bench::new("many-pins");
+        b.e.ensure_contact(*PEER, true);
+        let conv = *DIRECT;
+        for i in 0..=MAX_PINS {
+            let id = b.say("hi");
+            while b.events.try_recv().is_ok() {}
+            b.e.command(Command::PinMessage { conv, id, on: true });
+            let events = std::iter::from_fn(|| b.events.try_recv().ok());
+            let refused = events.filter(|e| matches!(e, Event::Error(_))).count();
+            assert_eq!(refused, usize::from(i == MAX_PINS), "{i}");
+        }
+        assert_eq!(b.shown().iter().filter(|m| m.pinned()).count(), MAX_PINS);
+        // one may still be taken down
+        let id = b.shown()[0].id;
+        b.e.command(Command::PinMessage {
+            conv,
+            id,
+            on: false,
+        });
+        assert!(!b.shown()[0].pinned());
+    }
+
+    #[tokio::test]
+    async fn a_quote_is_a_passage_of_the_message() {
+        let mut b = Bench::new("quote");
+        b.hears(text(1, "at eight, at my place"));
+        let quote = |b: &mut Bench, quote: &str| {
+            b.e.command(Command::SendText {
+                conv: *DIRECT,
+                channel: None,
+                body: "fine".into(),
+                reply: Some(Reply {
+                    to: [1; 16],
+                    quote: Some(quote.into()),
+                }),
+            });
+            b.shown().pop().unwrap().reply
+        };
+        let long = "é".repeat(MAX_QUOTE);
+        for (asked, there) in [("at eight", true), ("at nine", false), (&*long, false)] {
+            let reply = quote(&mut b, asked).unwrap();
+            assert_eq!(reply.quote.as_deref(), Some(asked));
+            let of = b.shown()[0].quoted(&reply).map(str::to_string);
+            assert_eq!(of, there.then(|| asked.to_string()), "{asked}");
+        }
+        assert_eq!(quote(&mut b, " \n").unwrap().quote, None, "nothing quoted");
+        let before = b.shown().len();
+        quote(&mut b, &format!("{long}é"));
+        assert_eq!(b.shown().len(), before, "too long: not sent");
+        // theirs is cut: they were told
+        let mut m = text(2, "well");
+        m.reply = Some(Reply {
+            to: [1; 16],
+            quote: Some(long.clone() + "é"),
+        });
+        b.hears(m);
+        let reply = b.shown().pop().unwrap().reply.unwrap();
+        assert_eq!(reply.quote.map(|q| q.chars().count()), Some(MAX_QUOTE));
+        let other = Reply {
+            to: [2; 16],
+            quote: Some("at eight".into()),
+        };
+        assert_eq!(b.shown()[0].quoted(&other), None, "of another message");
     }
 }

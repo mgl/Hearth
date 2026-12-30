@@ -204,18 +204,6 @@ impl HearthApp {
         window.activate_window();
     }
 
-    /// The open conversation is read, if someone looks at it.
-    pub(super) fn mark_read(&self, window: &Window, cx: &App) {
-        if let Some(conv) = self
-            .current
-            .filter(|_| self.reads() && window.is_window_active())
-        {
-            self.client.send(Command::MarkRead(conv));
-            self.notices
-                .dismiss(|a| matches!(a, About::Conv(c, _) if *c == conv), cx);
-        }
-    }
-
     pub(super) fn unread(&self) -> u32 {
         let contacts = self.contacts.values().map(ToRead::to_read);
         contacts

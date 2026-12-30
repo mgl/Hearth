@@ -194,10 +194,10 @@ async fn of_several_files_the_first_has_the_caption_and_the_reply() {
         channel: Some("general".into()),
         paths,
         caption: "look".into(),
-        reply: Some([7; 16]),
+        reply: Some([7; 16].into()),
         original: false,
     });
-    for (name, caption, reply) in [("a", "look", Some([7; 16])), ("b", "", None)] {
+    for (name, caption, reply) in [("a", "look", Some([7; 16].into())), ("b", "", None)] {
         let next = tokio::time::timeout(Duration::from_secs(10), rx.recv());
         let Ok(Some(Internal::Opened { to, file })) = next.await else {
             panic!("no file");

@@ -139,7 +139,7 @@ impl HearthApp {
                 for e in std::mem::take(&mut self.lock.held) {
                     self.on_event(e, window, cx);
                 }
-                self.mark_read(window, cx);
+                self.look(window, cx);
                 tracing::debug!("ui: unlocked");
                 cx.emit(Asked::Unlocked);
             }

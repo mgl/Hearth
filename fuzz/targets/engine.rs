@@ -9,7 +9,7 @@ use hearth_client::fuzz::{
 };
 use hearth_client::{
     Audience, Callers, Command, ConvAlerts, ConvId, GroupId, GroupInvite, IdentityKey, Inviters,
-    Presence, Privacy, Sharing, Status, Tell,
+    Presence, Privacy, Reply, Sharing, Status, Tell,
 };
 use hearth_crypto::media::{MediaKey, ProofKey};
 use hearth_crypto::sender_key::OwnSenderKey;
@@ -61,14 +61,15 @@ fn file(n: u8) -> FileRef {
 
 fn change(n: u8, name: String) -> Change {
     let on = n & 1 == 0;
-    match n >> 1 & 3 {
+    match (n >> 1) % 5 {
         0 => Change::Edit(name),
         1 => Change::Delete,
         2 => Change::React {
             emoji: "👍".into(),
             on,
         },
-        _ => Change::React { emoji: name, on },
+        3 => Change::React { emoji: name, on },
+        _ => Change::Pin { on, at: number(n) },
     }
 }
 
@@ -104,11 +105,14 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                     .or_insert_with(OwnSenderKey::generate);
                 bench.group_message(key.encrypt(group, from, &[me], &encode(&c).unwrap()));
             };
-            match what % 24 {
+            match what % 26 {
                 0 | 1 => {
                     let message = Message {
-                        reply: (b % 2 == 0).then_some([a >> 2 & 3; 16]),
-                        file: (what % 24 == 1).then(|| file(b)),
+                        reply: (b % 2 == 0).then(|| Reply {
+                            to: [a >> 2 & 3; 16],
+                            quote: (b % 4 == 0).then(|| name.clone()),
+                        }),
+                        file: (what % 26 == 1).then(|| file(b)),
                         lifetime: (b % 3 == 0).then_some(b.into()),
                         ..Message::text(id, ts, name)
                     };
@@ -340,6 +344,27 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                             id,
                             emoji,
                             on,
+                        },
+                        Change::Pin { on, .. } => Command::PinMessage { conv, id, on },
+                    });
+                }
+                24 => {
+                    let group = (b % 2 == 0).then_some(group);
+                    let ids = vec![id, [b >> 2 & 3; 16]];
+                    bench.direct(from, DirectContent::Read { group, ids });
+                }
+                25 => {
+                    let conv = [ConvId::Group(group), ConvId::Direct(from)][usize::from(a % 2)];
+                    let channel = (b & 8 == 0).then_some(name.clone());
+                    let from = (b & 16 == 0).then_some(id);
+                    bench.command(match b % 4 {
+                        0 => Command::SetReceipts(a & 2 == 0),
+                        1 => Command::MarkRead(conv),
+                        2 => Command::ReadChannel(group, name),
+                        _ => Command::MarkUnread {
+                            conv,
+                            channel,
+                            from,
                         },
                     });
                 }

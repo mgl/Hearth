@@ -41,6 +41,13 @@ pub const MAX_MEMBERS: usize = hearth_proto::MAX_RECIPIENTS;
 pub const MAX_CHANNELS: usize = 50;
 /// Different reactions a message may have.
 pub const MAX_REACTIONS: usize = 20;
+/// Longest passage of a message that a reply quotes, in characters.
+pub const MAX_QUOTE: usize = 1000;
+/// Messages pinned in a conversation, at most.
+pub const MAX_PINS: usize = 50;
+/// In a group with more members, nobody says what they have read: each
+/// message would bring its author as many receipts.
+pub const RECEIPTS_MEMBERS: usize = 50;
 /// Requests of strangers waiting for an answer: IDs are free, so past this
 /// many, those of new strangers are turned away.
 pub const REQUESTS_MAX: usize = 100;
@@ -227,7 +234,7 @@ pub enum Command {
         channel: Option<String>,
         body: String,
         /// The message this one answers.
-        reply: Option<MsgId>,
+        reply: Option<Reply>,
     },
     /// Change the text of a message we sent, or the caption of its file.
     EditMessage {
@@ -248,6 +255,13 @@ pub enum Command {
         emoji: String,
         on: bool,
     },
+    /// Pin a message for everyone in the conversation, or no longer: at most
+    /// [`MAX_PINS`]. Any member of a group may.
+    PinMessage {
+        conv: ConvId,
+        id: MsgId,
+        on: bool,
+    },
     /// Look for messages, here and nowhere else: answered by
     /// [`Event::Found`].
     Search(String),
@@ -262,7 +276,7 @@ pub enum Command {
         channel: Option<String>,
         paths: Vec<PathBuf>,
         caption: String,
-        reply: Option<MsgId>,
+        reply: Option<Reply>,
         /// Leave photos as they are: otherwise they lose what they hide, the
         /// place they were taken at first, and large ones are made smaller
         /// ([`crate::Look`]).
@@ -276,7 +290,7 @@ pub enum Command {
         name: String,
         data: Vec<u8>,
         caption: String,
-        reply: Option<MsgId>,
+        reply: Option<Reply>,
         /// As in [`Command::SendPaths`].
         original: bool,
     },
@@ -373,7 +387,21 @@ pub enum Command {
         name: String,
     },
     LeaveGroup(GroupId),
+    /// All of a conversation is read: every channel of a group.
     MarkRead(ConvId),
+    /// One channel of a group is.
+    ReadChannel(GroupId, String),
+    /// The message `from` and those after it, in its channel, are unread
+    /// again; without one, the last message of the channel, or of the
+    /// conversation.
+    MarkUnread {
+        conv: ConvId,
+        channel: Option<String>,
+        from: Option<MsgId>,
+    },
+    /// Whether the authors of messages are told that we read them, and we
+    /// are told who read ours: both, or neither.
+    SetReceipts(bool),
     /// Which messages of a conversation raise an [`Event::Alert`], where the
     /// general settings do not suit it. All are still counted as unread, and
     /// its calls still ring.
@@ -676,7 +704,10 @@ pub struct GroupView {
     pub accepted: bool,
     pub members: Vec<IdentityKey>,
     pub channels: Vec<String>,
+    /// Of all its channels.
     pub unread: u32,
+    /// The channels with unread messages, and how many.
+    pub unread_in: Vec<(String, u32)>,
     /// Not all its messages make an alert, by `alerts` or the general settings.
     pub muted: bool,
     pub alerts: ConvAlerts,
@@ -701,18 +732,58 @@ pub struct MessageView {
     pub outgoing: bool,
     pub status: MessageStatus,
     pub attachment: Option<AttachmentView>,
-    /// The message it answers, which may no longer be there.
-    pub reply: Option<MsgId>,
+    /// What it answers, which may no longer be there.
+    pub reply: Option<Reply>,
     pub edited: bool,
     /// Each reaction and who had it, oldest first.
     pub reactions: Vec<(String, Vec<IdentityKey>)>,
+    /// Whether it is pinned, since it was first.
+    pub pin: Option<Pin>,
+    /// Those who said that they read it, if it is ours. If not, us, once we
+    /// told its author.
+    pub read_by: Vec<IdentityKey>,
     /// When it disappears, in the same unit as `ts`.
     pub expires: Option<u64>,
     /// Not a message but a call, and how it went.
     pub call: Option<CallEnd>,
 }
 
+/// The message that another answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    pub to: MsgId,
+    /// The passage it is about. Whoever answers chose it: show it as
+    /// [`MessageView::quoted`] does.
+    pub quote: Option<String>,
+}
+
+impl From<MsgId> for Reply {
+    fn from(to: MsgId) -> Self {
+        Self { to, quote: None }
+    }
+}
+
+/// Who last pinned a message, or took it down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pin {
+    pub on: bool,
+    pub by: IdentityKey,
+    /// The last one to do it wins, by its clock.
+    pub at: u64,
+}
+
 impl MessageView {
+    pub fn pinned(&self) -> bool {
+        self.pin.is_some_and(|p| p.on)
+    }
+
+    /// The passage of this message that `reply` quotes, if it is there:
+    /// nobody has another say what they did not, or no longer.
+    pub fn quoted<'a>(&self, reply: &'a Reply) -> Option<&'a str> {
+        let quote = reply.quote.as_deref()?;
+        (reply.to == self.id && self.body.contains(quote)).then_some(quote)
+    }
+
     /// Whether it counts as unread until seen.
     pub fn is_news(&self) -> bool {
         !self.outgoing && matches!(self.call, None | Some(CallEnd::Missed))
@@ -1204,6 +1275,8 @@ pub struct Snapshot {
     pub turned_away: u32,
     /// Minutes ([`Command::SetAutoLock`]).
     pub auto_lock: Option<u16>,
+    /// [`Command::SetReceipts`].
+    pub receipts: bool,
     /// `None` until one is set.
     pub relay: Option<Relay>,
     pub relay_names: RelayNames,
@@ -1270,6 +1343,8 @@ pub enum Event {
     /// changed.
     TurnedAway(u32),
     Lock(LockState),
+    /// [`Command::SetReceipts`], after a change.
+    Receipts(bool),
     /// Someone is there, or no longer: nobody is until this says so.
     Presence {
         id: IdentityKey,
@@ -1307,7 +1382,7 @@ pub enum Event {
     Group(GroupView),
     GroupRemoved(GroupId),
     Message(MessageView),
-    /// A message was edited, or its reactions changed.
+    /// A message was edited, pinned or read, or its reactions changed.
     MessageChanged(MessageView),
     MessageDeleted {
         conv: ConvId,

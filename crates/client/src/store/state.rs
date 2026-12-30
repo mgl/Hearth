@@ -4,9 +4,9 @@ use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
     AlertSettings, Appearance, AttachmentView, Callers, ConvAlerts, ConvId, DeviceChoice,
-    HISTORY_OF_REQUEST, Inviters, MessageStatus, MessageView, MsgId, PickerSettings, Preferences,
-    Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay, RelayNames, Sharing, Status,
-    VoiceSettings,
+    HISTORY_OF_REQUEST, Inviters, MAX_PINS, MessageStatus, MessageView, MsgId, PickerSettings,
+    Preferences, Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay, RelayNames, Sharing,
+    Status, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -155,6 +155,8 @@ pub struct State {
     pub turned_away: BTreeSet<IdentityKey>,
     /// Minutes without the user after which the app locks.
     pub auto_lock: Option<u16>,
+    /// Whether we say what we read, and are told.
+    pub receipts: bool,
     /// By device, the key of what we say to it, and since when.
     pub status_given: HashMap<IdentityKey, (SharedSeal, u64)>,
     /// By device, the key of what it says to us.
@@ -255,6 +257,7 @@ pub struct ProfileCopy {
     status: Option<Status>,
     sharing: Sharing,
     privacy: Privacy,
+    receipts: bool,
     contacts: HashMap<IdentityKey, Contact>,
     groups: HashMap<GroupId, Group>,
     blocked: BTreeMap<IdentityKey, String>,
@@ -266,6 +269,13 @@ pub struct ProfileCopy {
 
 /// The largest [`ProfileCopy`], as encoded; older messages stay out of it.
 const COPY_MAX: usize = 16 << 20;
+
+/// The place of the oldest message that is not pinned. Not beyond as many as
+/// may be: whoever pins could fill the disk.
+fn first_to_go(h: &History) -> usize {
+    let kept = h.iter().take_while(|m| m.pinned()).count();
+    if kept <= MAX_PINS { kept } else { 0 }
+}
 
 impl State {
     /// A new person, with one device.
@@ -295,6 +305,7 @@ impl State {
             privacy: Privacy::default(),
             turned_away: BTreeSet::new(),
             auto_lock: None,
+            receipts: false,
             status_given: HashMap::new(),
             status_keys: HashMap::new(),
             prekeys: PrekeyStore::new(now),
@@ -388,6 +399,7 @@ impl State {
             status: self.status.clone(),
             sharing: self.sharing,
             privacy: self.privacy,
+            receipts: self.receipts,
             contacts: self.contacts.clone(),
             groups: self.groups.clone(),
             blocked: self.blocked.clone(),
@@ -423,6 +435,7 @@ impl State {
             sharing: c.sharing,
             privacy: c.privacy,
             turned_away: BTreeSet::new(),
+            receipts: c.receipts,
             contacts: c.contacts,
             groups: c.groups,
             blocked: c.blocked,
@@ -626,14 +639,14 @@ impl State {
         self.preferences.history as usize
     }
 
-    /// Forget what goes beyond [`Self::history_max`]: the conversations that
+    /// Forget what goes beyond [`Self::history_max`], but what is pinned: the conversations that
     /// lost something.
     pub fn trim_history(&mut self) -> Vec<ConvId> {
         let max = self.history_max();
         let mut trimmed = Vec::new();
         for (conv, h) in self.history.iter_mut().filter(|(_, h)| h.len() > max) {
             while h.len() > max
-                && let Some(old) = h.pop_front()
+                && let Some(old) = h.remove(first_to_go(h))
             {
                 self.files.remove(&old.id);
             }
@@ -642,8 +655,8 @@ impl State {
         trimmed
     }
 
-    /// Keeps the last [`Self::history_max`] messages, fewer of a request; older
-    /// ones take their file with them.
+    /// Keeps the last [`Self::history_max`] messages, fewer of a request, and
+    /// those pinned; older ones take their file with them.
     pub fn push_history(&mut self, m: MessageView) {
         let max = match self.is_request(&m.conv) {
             true => HISTORY_OF_REQUEST,
@@ -660,6 +673,10 @@ impl State {
         let out = match group && theirs * 100 > max * SHARE_OF_MEMBER {
             true => h.iter().position(|m| m.from == from),
             false => Some(0),
+        };
+        let out = match out {
+            Some(0) => Some(first_to_go(h)),
+            out => out,
         };
         if let Some(old) = out.and_then(|i| h.remove(i)) {
             self.files.remove(&old.id);

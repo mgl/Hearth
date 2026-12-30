@@ -181,6 +181,7 @@ impl Engine {
                 picture,
                 status,
             } => self.peer_profile(from, &name, picture, status),
+            DirectContent::Read { group, ids } => self.peer_read(from, group, &ids),
             DirectContent::Status(status) => self.peer_status(from, status),
             DirectContent::Member {
                 group,

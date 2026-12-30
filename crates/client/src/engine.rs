@@ -26,7 +26,7 @@ use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, SenderKeyDi
 use hearth_crypto::{CryptoError, identity_to_string};
 use hearth_proto::*;
 use hearth_video::Source;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -51,6 +51,7 @@ mod notes;
 mod notices;
 mod people;
 mod privacy;
+mod reading;
 mod receive;
 mod relay;
 mod send;
@@ -67,6 +68,7 @@ use limits::Warned;
 use linking::{Joining, Linking};
 use notes::Notes;
 use notices::{About, Notices};
+use reading::{RECEIPTS_WAIT, Receipts};
 use sounds::Sound;
 use status::Statuses;
 
@@ -263,6 +265,7 @@ pub struct Engine {
     mirroring: bool,
     talk: Talk,
     floods: Floods,
+    receipts: Receipts,
     notices: Notices,
     /// The user has to type the passphrase again: alerts tell nothing.
     locked: bool,
@@ -381,6 +384,7 @@ impl Engine {
             mirroring: false,
             talk: Talk::default(),
             floods: Floods::default(),
+            receipts: Receipts::default(),
             notices: Notices::default(),
             locked: false,
         }
@@ -445,6 +449,7 @@ impl Engine {
         };
         self.leave_call();
         self.go_offline();
+        self.tell_read(Duration::ZERO);
         self.stop_linking();
         self.dirty = true;
         self.last_save(&mut internal_rx).await;
@@ -700,7 +705,15 @@ impl Engine {
             Command::ClearHistory(conv) => self.clear_history(conv),
             Command::MessageSound => self.sound(Sound::Message),
             Command::SetAlerts(a) => self.set_alerts(a),
-            Command::MarkRead(conv) => self.mark_read(conv),
+            Command::MarkRead(conv) => self.mark_read(conv, None),
+            Command::ReadChannel(g, channel) => self.mark_read(ConvId::Group(g), Some(channel)),
+            Command::MarkUnread {
+                conv,
+                channel,
+                from,
+            } => self.mark_unread(conv, channel, from),
+            Command::SetReceipts(on) => self.set_receipts(on),
+            Command::PinMessage { conv, id, on } => self.pin_message(conv, id, on),
             Command::SendText {
                 conv,
                 channel,

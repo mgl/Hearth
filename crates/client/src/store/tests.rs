@@ -2,7 +2,9 @@ use super::cut;
 use super::history::{IDS, PAGE};
 use super::seal::argon2_key;
 use super::*;
-use crate::api::{AttachmentView, Audience, ConvId, MessageStatus, MessageView, Status};
+use crate::api::{
+    AttachmentView, Audience, ConvId, MAX_PINS, MessageStatus, MessageView, Pin, Status,
+};
 use crate::content::{FileRef, GroupState, Message, Part};
 use crate::group::{Group, GroupEdit};
 use hearth_crypto::prims::random;
@@ -287,6 +289,8 @@ fn message(id: u8, attachment: Option<AttachmentView>) -> MessageView {
         reply: None,
         edited: false,
         reactions: Vec::new(),
+        pin: None,
+        read_by: Vec::new(),
         expires: None,
         call: None,
     }
@@ -830,6 +834,7 @@ fn a_device_takes_the_whole_copy() {
     let text = "Away".into();
     st.status = Some(Status { text, until: None });
     st.sharing.with = Audience::Groups;
+    st.receipts = true;
     st.device_names.insert(other.me, "Laptop".into());
     st.blocked.insert(other.me, "Eve".into());
     group(&mut st, "a");
@@ -869,6 +874,7 @@ fn a_device_takes_the_whole_copy() {
     assert!(new.left_out.is_empty() && new.strangers.is_empty());
     assert!(new.pass != old && new.pass_told.is_empty());
     assert!(new.status.is_some() && new.sharing == st.sharing);
+    assert!(new.receipts);
     assert!(new.copy() == st.copy());
     assert!(new.root.is_none() && new.entered.is_none());
     assert!(new.list_sent.is_empty(), "nobody knows the new list");
@@ -1009,4 +1015,42 @@ fn who_sends_too_much_ahead_of_their_key_loses_their_own() {
     }
     assert!(st.pending_group.len() <= PENDING_GROUP_MAX);
     assert_eq!(st.pending_group.front().unwrap().msg.sender, [1; 32]);
+}
+
+#[test]
+fn what_is_pinned_outlives_older_messages() {
+    let mut st = State::new(0);
+    let conv = ConvId::Direct([1; 32]);
+    let by = [1; 32];
+    let pin = |on| Some(Pin { on, by, at: 1 });
+    let numbered = |i: usize, pin| MessageView {
+        conv,
+        id: (i as u128).to_be_bytes(),
+        pin,
+        ..message(1, None)
+    };
+    let more = MAX_PINS + 1;
+    let max = st.history_max();
+    for i in 0..max {
+        st.push_history(numbered(i, pin(i < MAX_PINS)));
+    }
+    st.push_history(numbered(max, None));
+    let first = |st: &State| u128::from_be_bytes(st.history[&conv][0].id);
+    let pinned = |st: &State| st.history[&conv].iter().filter(|m| m.pinned()).count();
+    assert_eq!((first(&st), pinned(&st)), (0, MAX_PINS));
+    assert_eq!(st.history[&conv].len(), max);
+    // more of them than may be are messages like the others
+    st.history
+        .get_mut(&conv)
+        .unwrap()
+        .get_mut(more - 1)
+        .unwrap()
+        .pin = pin(true);
+    st.push_history(numbered(max + 1, None));
+    assert_eq!((first(&st), pinned(&st)), (1, MAX_PINS));
+    // a shorter history too
+    st.preferences.history = 60;
+    assert_eq!(st.trim_history(), [conv]);
+    assert_eq!((first(&st), pinned(&st)), (1, MAX_PINS));
+    assert_eq!(st.history[&conv].len(), 60);
 }

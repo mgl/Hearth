@@ -3,7 +3,7 @@
 use crate::view::*;
 use hearth_client::{
     CallEnd, ConnState, ContactView, ConvId, DeviceView, Event, GroupId, GroupView, IdentityKey,
-    LinkStep, MessageStatus, MessageView, Snapshot, identity_to_string,
+    LinkStep, MessageStatus, MessageView, Reply, Snapshot, identity_to_string,
 };
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -205,10 +205,10 @@ impl State {
     }
 
     fn shown(&self, m: &MessageView, all: &[MessageView]) -> Message {
-        let quote = |id| match all.iter().rfind(|q| q.id == id) {
+        let quote = |r: &Reply| match all.iter().rfind(|q| q.id == r.to) {
             Some(q) => Quote {
                 author: self.name_of(&q.from),
-                text: summary(q),
+                text: q.quoted(r).map_or_else(|| summary(q), str::to_string),
             },
             None => Quote {
                 author: String::new(),
@@ -228,7 +228,7 @@ impl State {
                 MessageStatus::Failed => Status::Failed,
             },
             edited: m.edited,
-            reply: m.reply.map(quote),
+            reply: m.reply.as_ref().map(quote),
             file: m.attachment.as_ref().map(|a| File {
                 name: a.name.clone(),
                 size: a.size,
@@ -333,6 +333,7 @@ mod tests {
             members: vec![by],
             channels: vec!["general".into()],
             unread: 3,
+            unread_in: vec![("general".into(), 3)],
             left_out: 0,
             muted: false,
             alerts: ConvAlerts::default(),
@@ -356,6 +357,8 @@ mod tests {
             reply: None,
             edited: false,
             reactions: Vec::new(),
+            pin: None,
+            read_by: Vec::new(),
             expires: None,
             call: None,
         }
@@ -585,7 +588,7 @@ mod tests {
         };
         let mut m = message(bob, 2, key(1), "");
         m.attachment = Some(voice.clone());
-        m.reply = Some([1; 16]);
+        m.reply = Some([1; 16].into());
         m.reactions = vec![("👍".into(), vec![key(1), key(2)])];
         assert_eq!(summary(&m), "Voice message");
         s.apply(Event::Message(m.clone()));

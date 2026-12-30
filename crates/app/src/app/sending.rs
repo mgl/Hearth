@@ -193,7 +193,7 @@ impl HearthApp {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (String, Option<MsgId>) {
+    ) -> (String, Option<Reply>) {
         // the text being edited is another message's
         if matches!(self.composing, Some(Composing::Edit(_))) {
             self.stop_composing(window, cx);

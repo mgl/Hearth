@@ -360,7 +360,7 @@ impl HearthApp {
             }
             _ => window.focus(&self.focus, cx),
         }
-        self.mark_read(window, cx);
+        self.look(window, cx);
         cx.notify();
     }
 

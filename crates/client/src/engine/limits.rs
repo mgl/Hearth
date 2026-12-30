@@ -25,6 +25,19 @@ impl Engine {
         short
     }
 
+    /// Whether what a reply quotes is short enough.
+    pub(super) fn quotable(&self, reply: Option<&Reply>) -> bool {
+        let quote = reply.and_then(|r| r.quote.as_ref());
+        let short = quote.is_none_or(|q| q.chars().count() <= MAX_QUOTE);
+        if !short {
+            self.error(text!(
+                "Not sent: a quote has at most %{max} characters.",
+                max = MAX_QUOTE
+            ));
+        }
+        short
+    }
+
     /// A stranger's request was turned away.
     pub(super) fn turned_away(&mut self) {
         if !std::mem::replace(&mut self.warned.requests, true) {

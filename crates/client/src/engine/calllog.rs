@@ -39,13 +39,15 @@ impl Engine {
             reply: None,
             edited: false,
             reactions: Vec::new(),
+            pin: None,
+            read_by: Vec::new(),
             expires: None,
             call: Some(end),
         };
         self.dirty = true;
         self.st.push_history(view.clone());
         if view.is_news() {
-            if let Some(unread) = self.unread(&conv) {
+            if let Some(unread) = self.unread(&conv, None) {
                 *unread += 1;
             }
             self.alert_message(&view);

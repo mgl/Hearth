@@ -13,16 +13,30 @@ use std::ops::Range;
 #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
 const IN_COLOR: char = '\u{fe0f}';
 
+/// Lines of a passage quoted that show above an answer.
+const QUOTE_LINES: usize = 6;
+
 /// Reactions offered, six in a row.
 const REACTIONS: [&str; 12] = [
     "👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "🔥", "👀", "✅", "👎", "😡",
 ];
 
 /// What the composer is for, other than a new message.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Composing {
-    Reply(MsgId),
+    /// To answer a message, or a passage of it.
+    Reply(Reply),
     Edit(MsgId),
+}
+
+impl Composing {
+    /// The message answered or edited.
+    fn about(&self) -> MsgId {
+        match self {
+            Self::Reply(r) => r.to,
+            Self::Edit(id) => *id,
+        }
+    }
 }
 
 /// Take what the font lacks from the emoji font.
@@ -230,10 +244,7 @@ impl HearthApp {
                 self.list.remeasure_items(ix..ix + 1);
             }
         }
-        if [Composing::Reply(id), Composing::Edit(id)]
-            .map(Some)
-            .contains(&self.composing)
-        {
+        if self.composing.as_ref().is_some_and(|c| c.about() == id) {
             self.stop_composing(window, cx);
         }
     }
@@ -247,12 +258,13 @@ impl HearthApp {
         self.visible.iter().rev().find(|m| m.id == id)
     }
 
-    pub(super) fn reply_to(&mut self) -> Option<MsgId> {
-        match self
-            .composing
-            .take_if(|c| matches!(c, Composing::Reply(_)))?
-        {
-            Composing::Reply(id) | Composing::Edit(id) => Some(id),
+    pub(super) fn reply_to(&mut self) -> Option<Reply> {
+        match self.composing.take()? {
+            Composing::Reply(r) => Some(r),
+            edit => {
+                self.composing = Some(edit);
+                None
+            }
         }
     }
 
@@ -276,6 +288,9 @@ impl HearthApp {
             return;
         }
         let reply = self.reply_to();
+        // who answers has read
+        self.kept_unread = None;
+        self.mark_read(window, cx);
         self.client.send(Command::SendText {
             conv,
             channel: self.channel.clone(),
@@ -371,14 +386,17 @@ impl HearthApp {
 
     /// Above the composer: what is being answered or edited.
     pub(super) fn render_composing(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
-        let (what, id) = match self.composing? {
-            Composing::Reply(id) => (I::Reply, id),
-            Composing::Edit(id) => (I::Pencil, id),
-        };
-        let m = self.find(id)?;
-        let title = match self.composing? {
-            Composing::Reply(_) => t!("Replying to %{name}", name = self.name_of(&m.from)),
-            Composing::Edit(_) => t!("Editing"),
+        let composing = self.composing.as_ref()?;
+        let m = self.find(composing.about())?;
+        let (what, title, text) = match composing {
+            Composing::Reply(r) => {
+                let title = t!("Replying to %{name}", name = self.name_of(&m.from));
+                match m.quoted(r) {
+                    Some(quote) => (I::Quote, title, quote.lines().collect::<Vec<_>>().join(" ")),
+                    None => (I::Reply, title, excerpt(m, &[])),
+                }
+            }
+            Composing::Edit(_) => (I::Pencil, t!("Editing"), excerpt(m, &[])),
         };
         Some(
             h_flex()
@@ -400,7 +418,7 @@ impl HearthApp {
                         .child(icon(what, 14., p.muted_fg)),
                 )
                 .child(div().flex_none().text_color(p.fg).child(title))
-                .child(div().flex_1().min_w_0().truncate().child(excerpt(m, &[])))
+                .child(div().flex_1().min_w_0().truncate().child(text))
                 .child(
                     Button::new("stop-composing")
                         .icon(I::X)
@@ -424,7 +442,9 @@ impl HearthApp {
         };
         let prev = ix.checked_sub(1).and_then(|i| self.visible.get(i));
         let new_day = prev.is_none_or(|q| !same_day(q.ts, m.ts));
+        let fresh = self.fresh == Some(m.id);
         let grouped = !new_day
+            && !fresh
             && m.reply.is_none()
             && prev.is_some_and(|q| {
                 q.call.is_none() && q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000
@@ -446,6 +466,7 @@ impl HearthApp {
             .w_full()
             .when(ix == 0, |d| d.children(self.forgotten_line(p, cx)))
             .when(new_day, |d| d.child(day_line(ts, p)))
+            .when(fresh, |d| d.child(reading::fresh_line(p)))
             .child(row)
             .into_any_element()
     }
@@ -483,6 +504,16 @@ impl HearthApp {
                         )
                     })
                     .children(attachment)
+                    .when(m.pinned(), |d| {
+                        d.child(
+                            h_flex()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(p.muted_fg)
+                                .child(icon(I::Pin, 12., p.muted_fg))
+                                .child(t!("Pinned")),
+                        )
+                    })
                     .when(m.edited, |d| {
                         d.child(div().text_xs().text_color(p.muted_fg).child(t!("Edited")))
                     })
@@ -502,7 +533,8 @@ impl HearthApp {
             )
             .when(pending, |d| {
                 d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg)))
-            });
+            })
+            .children(self.read_mark(&m, p));
         let row = h_flex()
             .items_start()
             .gap_3()
@@ -557,7 +589,7 @@ impl HearthApp {
                                 )
                                 .child(small(fmt_clock(m.ts), p).flex_none()),
                         )
-                        .children(m.reply.map(|to| self.render_quote(ix, to, p, cx)))
+                        .children(m.reply.as_ref().map(|r| self.render_quote(ix, r, p, cx)))
                         .child(body),
                 )
         };
@@ -776,7 +808,8 @@ impl HearthApp {
     }
 
     /// The message answered by the one at `ix`; a click goes to it.
-    fn render_quote(&self, ix: usize, to: MsgId, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+    fn render_quote(&self, ix: usize, r: &Reply, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+        let to = r.to;
         let quote = h_flex()
             .id(("quote", ix))
             .gap_1p5()
@@ -797,17 +830,33 @@ impl HearthApp {
             }
             .into_any_element();
         };
-        quote
+        let quote = quote
             .cursor_pointer()
             .hover(move |s| s.text_color(p.fg))
-            .child(
-                div()
-                    .flex_none()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.name_of(&m.from)),
-            )
+            .on_click(go);
+        let name = div()
+            .flex_none()
+            .font_weight(FontWeight::MEDIUM)
+            .child(self.name_of(&m.from));
+        if let Some(passage) = m.quoted(r) {
+            let passage = div()
+                .w_full()
+                .text_sm()
+                .line_clamp(QUOTE_LINES)
+                .child(passage.to_string());
+            return quote
+                .flex_col()
+                .items_start()
+                .gap_0p5()
+                .py_0p5()
+                .border_color(p.primary.opacity(0.6))
+                .child(name)
+                .child(passage)
+                .into_any_element();
+        }
+        quote
+            .child(name)
             .child(div().flex_1().min_w_0().truncate().child(excerpt(m, &[])))
-            .on_click(go)
             .into_any_element()
     }
 
@@ -854,10 +903,10 @@ impl HearthApp {
                 .size(px(28.))
                 .tooltip(tip)
         };
-        let compose = |b: Button, what| {
-            b.on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| this.compose(what, window, cx)),
-            )
+        let compose = |b: Button, what: Composing| {
+            b.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.compose(what.clone(), window, cx)
+            }))
         };
         let (view, picked) = (cx.entity(), m.clone());
         let reactions = Popover::new(format!("react-{}", hex(&id)))
@@ -927,7 +976,7 @@ impl HearthApp {
             .child(reactions)
             .child(compose(
                 button("reply", I::Reply, t!("Reply")),
-                Composing::Reply(id),
+                Composing::Reply(id.into()),
             ))
             .children(copy)
             .when(outgoing, |d| {

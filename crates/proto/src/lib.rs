@@ -57,7 +57,8 @@ impl From<IdentityKey> for Recipient {
 pub type BlobId = [u8; 16];
 
 /// Version 14: passes ([`Pass`]). Version 18: the name of a relay.
-pub const PROTOCOL_VERSION: u16 = 18;
+/// Version 19: read receipts, pinned messages and quotes.
+pub const PROTOCOL_VERSION: u16 = 19;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
 pub const ALPN: &[u8] = b"hearth/1";

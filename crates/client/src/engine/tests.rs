@@ -615,7 +615,7 @@ async fn reading_a_conversation_is_told_once() {
         b.e.group_message(m, 0);
     }
     assert_eq!(b.contact(*PEER).unread, 2);
-    assert_eq!(b.e.st.groups[&g].unread, 2);
+    assert_eq!(b.e.unread_in(&ConvId::Group(g), None), 2);
     let channel = b.e.st.history[&ConvId::Group(g)][0].channel.clone();
     assert_eq!(channel.as_deref(), Some("general"), "one there is");
     for conv in [ConvId::Direct(*PEER), ConvId::Group(g)] {
@@ -627,7 +627,7 @@ async fn reading_a_conversation_is_told_once() {
         assert_eq!((b.told().len(), b.changed()), (0, false));
     }
     assert_eq!(b.contact(*PEER).unread, 0);
-    assert_eq!(b.e.st.groups[&g].unread, 0);
+    assert_eq!(b.e.unread_in(&ConvId::Group(g), None), 0);
 }
 
 #[tokio::test]

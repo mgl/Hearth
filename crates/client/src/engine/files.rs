@@ -31,7 +31,7 @@ pub struct Sending {
     pub conv: ConvId,
     pub channel: Option<String>,
     pub caption: String,
-    pub reply: Option<MsgId>,
+    pub reply: Option<Reply>,
     /// Of a voice message.
     pub duration_ms: Option<u32>,
 }
@@ -147,7 +147,7 @@ impl Engine {
     }
 
     fn send_file(&mut self, to: Sending, file: OutFile) {
-        if !self.sendable(&to.caption) {
+        if !self.sendable(&to.caption) || !self.quotable(to.reply.as_ref()) {
             return;
         }
         if file.source.size() > self.max_file {
@@ -166,7 +166,7 @@ impl Engine {
         };
         let id: MsgId = random();
         let message = Message {
-            reply: to.reply,
+            reply: to.reply.map(messages::clean_reply),
             lifetime: self.lifetime(&conv),
             ..Message::text(id, now_millis(), clean(&to.caption, MAX_MESSAGE, true))
         };

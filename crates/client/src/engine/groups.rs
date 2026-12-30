@@ -160,10 +160,14 @@ impl Engine {
     /// Forget the messages of the channels a group no longer has.
     fn forget_channels(&mut self, g: &GroupId) {
         let conv = ConvId::Group(*g);
-        let (Some(gr), Some(h)) = (self.st.groups.get(g), self.st.history.get(&conv)) else {
+        let Some(gr) = self.st.groups.get_mut(g) else {
             return;
         };
         let there = |c: &String| gr.state.channels.contains(c);
+        gr.unread.retain(|c, _| there(c));
+        let Some(h) = self.st.history.get(&conv) else {
+            return;
+        };
         let gone = h.iter().filter(|m| !m.channel.iter().all(there));
         for id in gone.map(|m| m.id).collect::<Vec<_>>() {
             self.delete(conv, id);

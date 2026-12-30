@@ -278,7 +278,7 @@ impl HearthApp {
         }
     }
 
-    fn fetch(&mut self, m: &MessageView) {
+    pub(super) fn fetch(&mut self, m: &MessageView) {
         let total = m.attachment.as_ref().map_or(0, |a| a.size);
         self.files
             .insert(m.id, FileSlot::Transfer { done: 0, total });
@@ -367,6 +367,15 @@ impl HearthApp {
         }
     }
 
+    /// Whether the picture of a message shows without being asked for: one from
+    /// a stranger does not, nor is it downloaded or decoded before.
+    pub(super) fn shows_picture(&self, m: &MessageView, a: &AttachmentView) -> bool {
+        shows_inline(a)
+            && m.status != MessageStatus::Failed
+            && !self.is_request(m.conv)
+            && (self.preferences.show_pictures || m.outgoing)
+    }
+
     pub(super) fn render_attachment(
         &mut self,
         m: &MessageView,
@@ -377,12 +386,8 @@ impl HearthApp {
         if let Some(total) = a.duration_ms.filter(|_| a.is_voice()) {
             return self.render_voice(m, total, p);
         }
-        let inline = a.is_image() && a.size <= INLINE_IMAGE && image_format(&a.mime).is_some();
-        // a stranger's picture is downloaded and decoded only once asked for
-        let wanted = inline
-            && m.status != MessageStatus::Failed
-            && !self.is_request(m.conv)
-            && (self.preferences.show_pictures || m.outgoing);
+        let inline = shows_inline(a);
+        let wanted = self.shows_picture(m, a);
         if wanted && !self.files.contains_key(&m.id) {
             self.fetch(m);
         }
@@ -413,6 +418,11 @@ impl HearthApp {
         let offered = inline && !wanted && slot.is_none() && m.status != MessageStatus::Failed;
         file_card(m, a, slot, offered, p, cx)
     }
+}
+
+/// Whether it is a picture that can show in the conversation.
+fn shows_inline(a: &AttachmentView) -> bool {
+    a.is_image() && a.size <= INLINE_IMAGE && image_format(&a.mime).is_some()
 }
 
 fn percent(done: u64, total: u64) -> u64 {
@@ -475,7 +485,7 @@ fn picture(
 /// A file in the conversation: its name, its size or how its transfer goes,
 /// and a button that saves it, after one that shows it if it is a picture
 /// `offered` to be.
-fn file_card(
+pub(super) fn file_card(
     m: &MessageView,
     a: &AttachmentView,
     slot: Option<&FileSlot>,

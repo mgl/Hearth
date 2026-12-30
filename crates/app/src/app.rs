@@ -52,6 +52,7 @@ mod picker;
 mod preferences;
 mod privacy;
 mod proxy;
+mod reading;
 mod relays;
 mod search;
 mod sending;
@@ -68,7 +69,7 @@ pub(crate) use alerts::ToRead;
 pub(crate) use alerts::{About, Notices, whose};
 use calls::SPEAKING;
 use conversation::COLUMN_W;
-use dialogs::{Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
+use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
 use files::FileSlot;
 #[cfg(not(target_arch = "wasm32"))]
@@ -273,6 +274,8 @@ pub struct HearthApp {
     privacy: Privacy,
     turned_away: u32,
     lock: Lock,
+    /// Who read what is told, both ways.
+    receipts: bool,
     collapsed: BTreeSet<GroupId>,
     nav: sidebar::Nav,
     history: HashMap<ConvId, Vec<MessageView>>,
@@ -292,6 +295,11 @@ pub struct HearthApp {
     composer: Entity<TextareaState>,
     /// What the composer is for, other than a new message.
     composing: Option<Composing>,
+    /// The first message that was unread when its conversation opened.
+    fresh: Option<MsgId>,
+    /// Where the user marked messages as unread: seeing them there does not
+    /// make them read.
+    kept_unread: Option<(ConvId, Option<String>)>,
     /// What was left in the composer of each conversation.
     drafts: HashMap<(ConvId, Option<String>), SharedString>,
     /// The message whose reactions are being picked.
@@ -397,7 +405,7 @@ impl HearthApp {
         });
         Self::follow_pictures(&client, window, cx);
         let active = cx.observe_window_activation(window, |this, window, cx| {
-            this.mark_read(window, cx);
+            this.look(window, cx);
             // the pictures that move start again
             this.panes.draw_main(cx);
             if !window.is_window_active() {
@@ -410,7 +418,7 @@ impl HearthApp {
             let narrow = is_narrow(window);
             if std::mem::replace(&mut this.narrow, narrow) != narrow {
                 this.settings_resized();
-                this.mark_read(window, cx);
+                this.look(window, cx);
                 cx.notify();
             }
         });
@@ -470,6 +478,7 @@ impl HearthApp {
             privacy: Privacy::default(),
             turned_away: 0,
             lock: Lock::default(),
+            receipts: false,
             collapsed: BTreeSet::new(),
             nav: sidebar::Nav::default(),
             history: HashMap::new(),
@@ -484,6 +493,8 @@ impl HearthApp {
             list,
             composer,
             composing: None,
+            fresh: None,
+            kept_unread: None,
             drafts: HashMap::new(),
             reacting: None,
             hovered: None,

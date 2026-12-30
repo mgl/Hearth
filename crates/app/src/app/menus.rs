@@ -240,6 +240,13 @@ impl HearthApp {
             ));
         }
         let selected = TextSelection::selected_text(window, cx);
+        // a passage of this message, or all of it
+        let (quote, label) = match selected.trim() {
+            some if !some.is_empty() && m.body.contains(some) => {
+                (some.to_string(), t!("Quote the selection"))
+            }
+            _ => (m.body.trim().to_string(), t!("Quote")),
+        };
         let mut texts = Vec::new();
         if !selected.is_empty() {
             texts.push(copies(item(I::Copy, t!("Copy the selection")), selected));
@@ -251,9 +258,16 @@ impl HearthApp {
         if answered {
             answers.push(Self::acts(
                 item(I::Reply, t!("Reply")),
-                move |this, window, cx| this.compose(Composing::Reply(id), window, cx),
+                move |this, window, cx| this.compose(Composing::Reply(id.into()), window, cx),
                 cx,
             ));
+            if !quote.is_empty() {
+                answers.push(Self::acts(
+                    item(I::Quote, label),
+                    move |this, window, cx| this.quote(id, quote.clone(), window, cx),
+                    cx,
+                ));
+            }
             let to = m.clone();
             answers.push(Self::acts(
                 item(I::FaceSlightlySmilingPlus, t!("React")),
@@ -271,6 +285,24 @@ impl HearthApp {
                 ));
             }
         }
+        let mut keep = Vec::new();
+        if answered && matches!(m.status, MessageStatus::Sent | MessageStatus::Received) {
+            let on = !m.pinned();
+            let pin = match on {
+                true => item(I::Pin, t!("Pin")),
+                false => item(I::PinOff, t!("Unpin")),
+            };
+            let conv = m.conv;
+            keep.push(self.sends_item(pin, Command::PinMessage { conv, id, on }));
+        }
+        if acts && m.is_news() {
+            let (conv, channel) = (m.conv, m.channel.clone());
+            keep.push(Self::acts(
+                item(I::Mail, t!("Mark as unread from here")),
+                move |this, _, cx| this.unread_again(conv, channel.clone(), Some(id), cx),
+                cx,
+            ));
+        }
         let mut delete = Vec::new();
         if acts {
             let label = match m.outgoing && m.call.is_none() {
@@ -283,7 +315,7 @@ impl HearthApp {
                 cx,
             ));
         }
-        let groups = vec![links, file, texts, answers, delete];
+        let groups = vec![links, file, texts, answers, keep, delete];
         self.open_menu(at, groups, window, cx);
     }
 }

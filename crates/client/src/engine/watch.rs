@@ -56,6 +56,7 @@ impl Engine {
             || self.told.values().any(Told::has_more)
             || self.burst.has_more()
             || self.statuses.has_due()
+            || self.receipts.has_more()
     }
 
     /// What is looked at a few times a second.
@@ -67,6 +68,7 @@ impl Engine {
         self.talk_ends();
         self.forget_old_keys();
         self.tell_some();
+        self.tell_read(RECEIPTS_WAIT);
         self.flush();
     }
 }
@@ -169,6 +171,13 @@ mod tests {
         text(&mut b);
         assert!(b.e.is_busy(), "to be told later");
         b.e.told.clear();
+        assert!(!b.e.is_busy());
+
+        b.e.command(Command::SetReceipts(true));
+        b.e.command(Command::MarkRead(*DIRECT));
+        b.e.dirty = false;
+        assert!(b.e.is_busy(), "the author is to know that it was read");
+        b.e.receipts = Default::default();
         assert!(!b.e.is_busy());
 
         b.e.ringing.insert(random(), (*PEER, Instant::now()));

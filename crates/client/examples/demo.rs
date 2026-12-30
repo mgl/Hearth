@@ -113,7 +113,7 @@ async fn main() -> anyhow::Result<()> {
         conv: ConvId::Direct(alice.me),
         channel: None,
         body: "Perfect, see you at seven 👌".into(),
-        reply: last(&bob).map(|(_, id)| id),
+        reply: last(&bob).map(|(_, id)| id.into()),
     });
     settle().await;
     react(&alice, "🎉");

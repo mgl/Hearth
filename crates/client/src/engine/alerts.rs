@@ -25,7 +25,7 @@ pub(super) struct Told {
     /// Least time before the next.
     gap: Duration,
     /// Messages since, and the alert of the last one.
-    more: Option<(u32, Alert)>,
+    pub(super) more: Option<(u32, Alert)>,
 }
 
 /// The last alerts of all, and those that came too soon after them.
@@ -219,6 +219,15 @@ impl Engine {
     pub(super) fn forget_alerts(&mut self, conv: &ConvId) {
         self.told.remove(&Some(*conv));
         self.burst.held.retain(|(key, ..)| *key != Some(*conv));
+    }
+
+    /// Those of one channel were read: the others may have alerts to come.
+    pub(super) fn forget_channel_alerts(&mut self, conv: &ConvId, channel: Option<&String>) {
+        let of = |a: &Alert| a.conv == *conv && a.channel.as_ref() == channel;
+        if let Some(t) = self.told.get_mut(&Some(*conv)) {
+            t.more.take_if(|(_, a)| of(a));
+        }
+        self.burst.held.retain(|(.., a)| !of(a));
     }
 
     /// Alert of the messages that came too soon after the last alert.

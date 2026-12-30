@@ -13,7 +13,9 @@ The first release. Hearth has:
 - **Conversations** between two people, and groups with text channels, several
   administrators, invite links and pictures.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
-  replied to, selected and copied, or set to disappear. Mentions, requests from
+  replied to, quoted, selected and copied, marked as unread, or set to disappear.
+  Read receipts, off by default. The pictures, files and pinned messages of each
+  conversation and channel, in one place. Mentions, requests from
   strangers, and every emoji, found by name.
 - **Profiles**: click a face or a name to see who it is, write to them or call
   them. A right click offers what can be done with a person, a message or a

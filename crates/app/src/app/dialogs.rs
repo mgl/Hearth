@@ -10,6 +10,7 @@ use std::cell::Cell;
 
 mod devices;
 mod groups;
+mod kept;
 mod people;
 mod picker;
 mod profile;
@@ -19,6 +20,8 @@ mod status;
 pub(super) use devices::ShownLink;
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
+use kept::KeptDialog;
+pub(super) use kept::KeptPart;
 use people::AddContactDialog;
 pub(super) use picker::Picker;
 use profile::PassphraseDialog;
@@ -66,6 +69,8 @@ pub(super) enum Modal {
     Join([Entity<InputState>; 2]),
     ContactInfo(IdentityKey),
     GroupInfo(GroupId, Picker),
+    /// The media, files and pins of the open conversation.
+    Kept(KeptDialog),
     /// Refuse all these requests.
     RefuseAll(Vec<ConvId>),
     /// Take back a message we sent.
@@ -97,6 +102,7 @@ impl Modal {
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
             | Self::GroupInfo(..)
+            | Self::Kept(_)
             | Self::RefuseAll(_)
             | Self::DeleteMessage(..)
             | Self::ClearHistory(_)
@@ -386,7 +392,7 @@ impl HearthApp {
                     });
                 }
             }
-            Modal::ContactInfo(_) | Modal::GroupInfo(..) | Modal::ShareScreen => {}
+            Modal::ContactInfo(_) | Modal::GroupInfo(..) | Modal::Kept(_) | Modal::ShareScreen => {}
         }
         true
     }
@@ -451,6 +457,7 @@ impl HearthApp {
             Modal::Join(fields) => self.join_dialog(dialog, fields, p, cx),
             Modal::ContactInfo(id) => self.contact_dialog(dialog, *id, p, cx),
             Modal::GroupInfo(g, among) => self.group_dialog(dialog, *g, among, p, cx),
+            Modal::Kept(d) => self.kept_dialog(dialog, d, p, cx),
             Modal::RefuseAll(all) => dialog
                 .title(counted(
                     "Refuse 1 request?",

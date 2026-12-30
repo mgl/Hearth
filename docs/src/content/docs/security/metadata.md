@@ -116,6 +116,15 @@ devices every few minutes, that is, to the people you share with. It
 learns who they are together, and may guess whose connection it is by its
 address. Leave the option off if this matters to you.
 
+## Who has read what
+
+Read receipts are off by default. When they are on, your app sends one to the
+author of the messages you read, and to nobody else in a group: they are
+encrypted messages like the others, and the relay cannot tell them apart by
+their content. It does see that your anonymous connection sends something small
+to someone soon after you were sent a message, which can hint that you are
+reading. Leave the option off if this matters to you.
+
 ## Several relays
 
 [Relays that make one service](../../relay/cluster/) are as

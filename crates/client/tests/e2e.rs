@@ -234,9 +234,9 @@ async fn scenario(relays: Vec<hearth_server::ServerHandle>) {
         conv,
         channel: None,
         body: "any time".into(),
-        reply: Some(id),
+        reply: Some(id.into()),
     });
-    assert_eq!(text(&b, "any time").await.reply, Some(id));
+    assert_eq!(text(&b, "any time").await.reply, Some(id.into()));
     a.h.send(Command::React {
         conv,
         id,
