@@ -95,11 +95,11 @@ impl HearthApp {
         set: fn(&mut Preferences, bool),
         p: Pal,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let set = move |this: &mut Self, on: bool, window: &mut Window, cx: &mut Context<Self>| {
             this.prefer(|p| set(p, on), window, cx)
         };
-        self.option_in(id, text, on, set, p, cx).into_any_element()
+        self.option_in(id, text, on, set, p, cx)
     }
 
     /// How texts and times read.
@@ -134,7 +134,7 @@ impl HearthApp {
             p,
             cx,
         );
-        let size = wide(t!("Text size"), "", size, p).into_any_element();
+        let size = wide(t!("Text size"), "", size, p);
         card([size, clock, still], p)
     }
 
@@ -188,9 +188,9 @@ impl HearthApp {
             .child(card([enter, pictures], p))
             // a browser has its own setting for this
             .when(cfg!(not(target_arch = "wasm32")), |d| {
-                d.child(card([self.folder_row(p, cx).into_any_element()], p))
+                d.child(card([self.folder_row(p, cx)], p))
             })
-            .child(card([kept.into_any_element()], p))
+            .child(card([kept], p))
     }
 
     /// Where files are saved.
@@ -365,14 +365,14 @@ impl HearthApp {
     }
 
     /// What the relay does with the messages of who is away.
-    pub(super) fn mailbox_row(&self, p: Pal) -> Option<AnyElement> {
+    pub(super) fn mailbox_row(&self, p: Pal) -> Option<Div> {
         let keep = kept_for(self.keep_messages?);
         let help = t!(
             "While you are away, this relay keeps them for %{time}. Open Hearth before that, or \
              the oldest are lost.",
             time = keep
         );
-        Some(row(t!("Messages waiting for you"), help, div(), p).into_any_element())
+        Some(row(t!("Messages waiting for you"), help, div(), p))
     }
 
     /// Say that messages were lost while we were away, until it is closed.

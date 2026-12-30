@@ -438,7 +438,7 @@ fn attachments_survive_a_save() {
     st.push_history(message(1, Some(a.clone()))); // uploaded
     st.push_history(message(2, Some(a.clone()))); // upload never finished
     st.push_history(message(3, None));
-    st.files.insert([1; 16], f.clone());
+    st.files.insert([1; 16], f);
     st.voice.noise_suppression = false;
     st.devices.input = Some(crate::api::AudioDevice {
         id: "alsa:hw:1,0".into(),

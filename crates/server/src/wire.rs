@@ -16,18 +16,18 @@ impl Wire {
     /// Never waits; false when dropped.
     pub fn send_datagram(&self, d: Bytes) -> bool {
         match self {
-            Wire::Quic(s) => s.send_datagram(d).is_ok(),
-            Wire::Tcp(s) => s.send_datagram(d),
+            Self::Quic(s) => s.send_datagram(d).is_ok(),
+            Self::Tcp(s) => s.send_datagram(d),
         }
     }
 
     /// Bytes of datagrams waiting to be sent.
     pub fn queued(&self) -> usize {
         match self {
-            Wire::Quic(s) => {
+            Self::Quic(s) => {
                 crate::tls::DATAGRAM_SEND_BUFFER.saturating_sub(s.datagram_send_buffer_space())
             }
-            Wire::Tcp(s) => s.queued(),
+            Self::Tcp(s) => s.queued(),
         }
     }
 
@@ -35,25 +35,25 @@ impl Wire {
     /// nothing.
     pub fn packet_counters(&self) -> Option<(u64, u64)> {
         match self {
-            Wire::Quic(s) => {
+            Self::Quic(s) => {
                 let p = quinn::Connection::stats(s).path;
                 Some((p.sent_packets, p.lost_packets))
             }
-            Wire::Tcp(_) => None,
+            Self::Tcp(_) => None,
         }
     }
 
     pub async fn read_datagram(&self) -> Option<Bytes> {
         match self {
-            Wire::Quic(s) => s.read_datagram().await.ok(),
-            Wire::Tcp(s) => s.recv_datagram().await,
+            Self::Quic(s) => s.read_datagram().await.ok(),
+            Self::Tcp(s) => s.recv_datagram().await,
         }
     }
 
     pub fn close(&self, code: u32, reason: &[u8]) {
         match self {
-            Wire::Quic(s) => s.close(code, reason),
-            Wire::Tcp(s) => s.close(code, reason),
+            Self::Quic(s) => s.close(code, reason),
+            Self::Tcp(s) => s.close(code, reason),
         }
     }
 }

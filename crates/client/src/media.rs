@@ -83,14 +83,16 @@ pub struct MediaShared {
     /// How much louder or quieter to play people, when that changed: the
     /// mixer takes it.
     pub gains: Mutex<Option<HashMap<IdentityKey, f32>>>,
-    net: Mutex<Option<Arc<Net>>>,
+    net: Option<Arc<Net>>,
     pub video: crate::video::Video,
 }
 
 impl MediaShared {
     pub fn new(net: Arc<Net>) -> Arc<Self> {
-        let m = Arc::new(Self::default());
-        *m.net.lock() = Some(net);
+        let m = Arc::new(Self {
+            net: Some(net),
+            ..Self::default()
+        });
         m.own_budget
             .store(crate::congestion::START_WIRE, Ordering::Relaxed);
         m.set_tuning(Tuning::default());
@@ -98,10 +100,10 @@ impl MediaShared {
     }
 
     pub fn set_tuning(&self, t: Tuning) {
-        let packed = (t.bitrate as u64 / 100)
-            | (t.frames as u64 & 0xF) << 16
-            | (t.loss_pct.min(100) as u64) << 20
-            | (t.max_queued as u64) << 32;
+        let packed = (u64::from(t.bitrate) / 100)
+            | (u64::from(t.frames) & 0xF) << 16
+            | u64::from(t.loss_pct.min(100)) << 20
+            | u64::from(t.max_queued) << 32;
         self.tuning.store(packed, Ordering::Relaxed);
     }
 
@@ -237,11 +239,9 @@ impl MediaShared {
         {
             let mut s = self.sender.lock();
             let Some(s) = s.as_mut() else { return false };
-            s.seal_frames(frame, frames as u64, scratch);
+            s.seal_frames(frame, u64::from(frames), scratch);
         }
-        let Some(net) = self.net.lock().clone() else {
-            return false;
-        };
+        let Some(net) = &self.net else { return false };
         // behind what our videos may have in the queue
         let max_queued =
             (self.tuning.load(Ordering::Relaxed) >> 32) as usize + self.video.queue_room();
@@ -262,8 +262,7 @@ impl MediaShared {
     /// Send a packet of our videos, unless more than `max_queued` bytes would
     /// wait.
     pub fn send_sealed(&self, packet: Bytes, max_queued: usize) -> bool {
-        let net = self.net.lock().clone();
-        net.is_some_and(|n| n.send_datagram(packet, max_queued))
+        (self.net.as_ref()).is_some_and(|n| n.send_datagram(packet, max_queued))
     }
 
     /// Network thread: authenticate/decrypt and hand over to the mixer.
@@ -284,7 +283,7 @@ impl MediaShared {
                     Ordering::Relaxed,
                 );
                 let owd = local_ms().wrapping_sub(relay_ms);
-                self.owd.store(1 << 32 | owd as u64, Ordering::Relaxed);
+                self.owd.store(1 << 32 | u64::from(owd), Ordering::Relaxed);
                 self.frames_received.fetch_add(1, Ordering::Relaxed);
                 if matches!(f.kind, MediaKind::Video | MediaKind::Control) {
                     return self.video.on_packet(f.sender, f.kind, f.payload);
@@ -499,7 +498,7 @@ mod tests {
             .filter(|_| m.send_frame(&[0; 80], 1, &mut scratch))
             .count();
         assert_eq!(sent, max_queued as usize / scratch.len());
-        assert_eq!(net.path().queued, sent * scratch.len());
+        assert_eq!(net.queued(), sent * scratch.len());
         assert_eq!(m.frames_sent.load(Ordering::Relaxed), sent as u64);
         assert_eq!(m.frames_refused.load(Ordering::Relaxed), 100 - sent as u64);
         m.video.packets_sent.store(3, Ordering::Relaxed);
@@ -510,8 +509,8 @@ mod tests {
         m.video.set_budget(crate::congestion::MAX_WIRE + 1_600_000);
         assert_eq!(m.video.queue_room(), 8000);
         while m.send_frame(&[0; 80], 1, &mut scratch) {
-            assert!(net.path().queued <= 9000);
+            assert!(net.queued() <= 9000);
         }
-        assert!(net.path().queued > 9000 - scratch.len());
+        assert!(net.queued() > 9000 - scratch.len());
     }
 }

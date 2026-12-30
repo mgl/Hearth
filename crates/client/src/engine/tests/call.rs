@@ -237,7 +237,7 @@ async fn a_call_stays_in_its_room_across_connections() {
 async fn each_group_has_its_calls_which_change_with_its_secret() {
     let g = group(&Bench::new("group-call"));
     let call = group_call(&g);
-    assert_eq!(call, group_call(&g.clone()));
+    assert_eq!(call, group_call(&g));
     let (id, secret) = (random(), random());
     assert_ne!(call, group_call(&GroupState { id, ..g.clone() }));
     assert_ne!(call, group_call(&GroupState { secret, ..g }));

@@ -552,11 +552,18 @@ pub fn decode<'a, T: Deserialize<'a>>(b: &'a [u8]) -> Result<T, ProtoError> {
     Ok(postcard::from_bytes(b)?)
 }
 
+/// Lowercase hexadecimal, two digits a byte.
+pub fn hex(bytes: &[u8]) -> String {
+    let digits = bytes.iter().flat_map(|b| [b >> 4, b & 0xF]);
+    digits
+        .map(|d| char::from(b"0123456789abcdef"[usize::from(d)]))
+        .collect()
+}
+
 pub fn now_millis() -> u64 {
     web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Runs an async test, failing it after 10 s instead of letting it hang: a
@@ -572,6 +579,11 @@ pub(crate) async fn within<F: std::future::Future>(test: F) -> F::Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_has_two_lowercase_digits_a_byte() {
+        assert_eq!(hex(&[0x00, 0xab, 0x10, 0xff]), "00ab10ff");
+    }
 
     /// The limits are part of the protocol: both ends must agree on them.
     #[test]

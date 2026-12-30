@@ -220,7 +220,7 @@ impl AudioEngine {
                 .name("hearth-audio-io".into())
                 .spawn(move || devices::run(wanted, ready))?
         };
-        let engine = AudioEngine {
+        let engine = Self {
             stop,
             threads: vec![enc, mix, io],
             notes,

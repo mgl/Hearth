@@ -21,7 +21,7 @@ use crate::ids::Ids;
 use crate::store::replace;
 use anyhow::{Context, Result, ensure};
 use hearth_crypto::prims::hkdf;
-use hearth_proto::{ALPN, WEB_ALPN, WebBinding};
+use hearth_proto::{ALPN, WEB_ALPN, WebBinding, hex};
 use parking_lot::RwLock;
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
@@ -122,10 +122,6 @@ pub fn sha256(der: &[u8]) -> [u8; 32] {
         .unwrap()
 }
 
-pub fn hex(b: &[u8]) -> String {
-    b.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 pub fn cert_fingerprint(der: &[u8]) -> String {
     hex(&sha256(der))
 }
@@ -192,8 +188,8 @@ enum Source {
 impl Source {
     fn dir(&self) -> Option<&Path> {
         match self {
-            Source::Own(dir) => dir.as_deref(),
-            Source::Cluster(_) => None,
+            Self::Own(dir) => dir.as_deref(),
+            Self::Cluster(_) => None,
         }
     }
 }
@@ -599,7 +595,7 @@ mod tests {
             .map(|w| {
                 let n = |i: usize| (w[2 + i] - b'0') * 10 + (w[3 + i] - b'0');
                 let date = time::Date::from_calendar_date(
-                    2000 + n(0) as i32,
+                    2000 + i32::from(n(0)),
                     time::Month::try_from(n(2)).unwrap(),
                     n(4),
                 )

@@ -213,7 +213,7 @@ pub fn in_use(dir: &Path) -> bool {
 
 impl Storage {
     /// Open (or create) the data directory, take the instance lock and load the state.
-    pub fn open(dir: &Path, passphrase: Option<&str>, now: u64) -> Result<(Storage, State)> {
+    pub fn open(dir: &Path, passphrase: Option<&str>, now: u64) -> Result<(Self, State)> {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
         #[cfg(unix)]
         {
@@ -234,7 +234,7 @@ impl Storage {
             // left by a save that did not finish
             let key_changed = remove_old_keys(dir, key_of(dir, &sealer).as_deref()).is_err();
             Ok((
-                Storage {
+                Self {
                     dir: dir.to_path_buf(),
                     sealer,
                     pages,
@@ -248,7 +248,7 @@ impl Storage {
             ))
         } else {
             let mut st = State::new(now);
-            let mut s = Storage {
+            let mut s = Self {
                 dir: dir.to_path_buf(),
                 sealer: Sealer::create(passphrase)?,
                 pages: Pages::default(),

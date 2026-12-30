@@ -40,7 +40,7 @@ impl Profiles {
     /// The name of one more profile, which exists once a client opened it.
     pub fn fresh() -> String {
         let name: [u8; 8] = hearth_crypto::prims::random();
-        name.iter().map(|b| format!("{b:02x}")).collect()
+        hearth_proto::hex(&name)
     }
 
     /// Those to open, in order: a first one for who has none.

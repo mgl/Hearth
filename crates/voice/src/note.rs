@@ -111,7 +111,7 @@ impl NoteEncoder {
 
     /// Length recorded so far.
     pub fn duration_ms(&self) -> u32 {
-        (self.samples * 1000 / RATE as u64) as u32
+        (self.samples * 1000 / u64::from(RATE)) as u32
     }
 
     /// Whether the message reached [`MAX_MS`].
@@ -190,11 +190,11 @@ impl Player {
 
     /// Where playback is.
     pub fn position_ms(&self) -> u32 {
-        (self.pos as u64 * 1000 / RATE as u64) as u32
+        (self.pos as u64 * 1000 / u64::from(RATE)) as u32
     }
 
     pub fn duration_ms(&self) -> u32 {
-        (self.pcm.len() as u64 * 1000 / RATE as u64) as u32
+        (self.pcm.len() as u64 * 1000 / u64::from(RATE)) as u32
     }
 }
 
@@ -514,7 +514,7 @@ mod tests {
         let last = file.windows(4).rposition(|w| w == b"OggS").unwrap();
         assert_eq!(file[last + 5], 4);
         let granule = u64::from_le_bytes(file[last + 6..last + 14].try_into().unwrap());
-        assert_eq!(granule, u64::from(PRE_SKIP) + RATE as u64 / 2);
+        assert_eq!(granule, u64::from(PRE_SKIP) + u64::from(RATE) / 2);
     }
 
     #[test]
@@ -662,13 +662,13 @@ mod tests {
     #[test]
     fn messages_last_ten_minutes_at_most() {
         assert_eq!(MAX_MS, 600_000);
-        assert_eq!(NoteEncoder::new().unwrap().limit, 600 * RATE as u64);
+        assert_eq!(NoteEncoder::new().unwrap().limit, 600 * u64::from(RATE));
     }
 
     #[test]
     fn recording_stops_at_the_limit() {
         let mut enc = NoteEncoder::new().unwrap();
-        enc.limit = RATE as u64;
+        enc.limit = u64::from(RATE);
         enc.push(&voice(RATE as usize / 2)).unwrap();
         assert!(!enc.is_full());
         enc.push(&voice(RATE as usize)).unwrap();

@@ -119,7 +119,7 @@ impl Relays {
                 }
                 hear::<MouseMoveEvent>(view.clone(), window);
                 hear::<MouseDownEvent>(view.clone(), window);
-                hear::<ScrollEvent>(view.clone(), window);
+                hear::<ScrollEvent>(view, window);
             },
         )
         .absolute()

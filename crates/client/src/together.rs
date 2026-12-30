@@ -49,21 +49,21 @@ impl From<&Snapshot> for Settings {
 impl Settings {
     /// Follow `c`. Returns whether it changes one of the settings.
     fn follow(&mut self, c: &Command) -> bool {
-        match c.clone() {
-            Command::SetVoiceSettings(v) => self.voice = v,
-            Command::SetPushToTalk(p) => self.push_to_talk = p,
-            Command::SetUpdates(on) => self.updates = on,
-            Command::SetGraphicsCard(on) => self.graphics_card = on,
-            Command::SetScreenSound(on) => self.screen_sound = on,
-            Command::SetAppearance(a) => self.appearance = a,
-            Command::SetProxy(p) => self.proxy = p,
-            Command::SetPicker(p) => self.picker = p,
-            Command::SetPreferences(p) => self.preferences = p,
-            Command::SetLanguage(l) => self.language = l,
-            Command::SetAudioDevices(d) => self.devices = d,
-            Command::SetAlerts(a) => self.alerts = a,
-            Command::SetAutoLock(minutes) => self.auto_lock = minutes,
-            Command::SetBackground(on) => self.background = on,
+        match c {
+            Command::SetVoiceSettings(v) => self.voice = *v,
+            Command::SetPushToTalk(p) => self.push_to_talk.clone_from(p),
+            Command::SetUpdates(on) => self.updates = *on,
+            Command::SetGraphicsCard(on) => self.graphics_card = *on,
+            Command::SetScreenSound(on) => self.screen_sound = *on,
+            Command::SetAppearance(a) => self.appearance = *a,
+            Command::SetProxy(p) => self.proxy.clone_from(p),
+            Command::SetPicker(p) => self.picker.clone_from(p),
+            Command::SetPreferences(p) => self.preferences.clone_from(p),
+            Command::SetLanguage(l) => self.language.clone_from(l),
+            Command::SetAudioDevices(d) => self.devices.clone_from(d),
+            Command::SetAlerts(a) => self.alerts = *a,
+            Command::SetAutoLock(minutes) => self.auto_lock = *minutes,
+            Command::SetBackground(on) => self.background = *on,
             _ => return false,
         }
         true

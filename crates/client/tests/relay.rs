@@ -82,7 +82,7 @@ async fn the_relay_is_chosen_in_the_app_and_saved() {
     // a new profile has no relay: it waits for one
     let h = start(cfg.clone()).unwrap();
     assert_eq!(snapshot_relay(&h).await, None);
-    h.send(Command::SetRelay("".into()));
+    h.send(Command::SetRelay(String::new()));
     wait(&h, "an error", |e| {
         matches!(e, Event::Error(_)).then_some(())
     })

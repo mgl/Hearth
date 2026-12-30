@@ -374,10 +374,11 @@ impl Video {
         let screen = self.share_with_sound(screen);
         // the proofs of a group call come on top of a full packet
         let packet = (MAX_MEDIA_PACKET - MAX_PROOFS * PROOF_LEN) as u64;
-        let packet = packet + TRANSPORT_OVERHEAD_BYTES as u64;
-        let proofs = self.proof_bytes.load(Ordering::Relaxed) as u64;
+        let packet = packet + u64::from(TRANSPORT_OVERHEAD_BYTES);
+        let proofs = u64::from(self.proof_bytes.load(Ordering::Relaxed));
         for (s, bps) in [(Source::Camera, camera), (Source::Screen, screen)] {
-            let bps = (bps as u64 * PAYLOAD_PCT as u64 / 100 * packet / (packet + proofs)) as u32;
+            let bps =
+                (u64::from(bps) * u64::from(PAYLOAD_PCT) / 100 * packet / (packet + proofs)) as u32;
             let before = self.ours(s).bps.swap(bps, Ordering::Relaxed);
             if before == 0 && bps > 0 {
                 self.ours(s).key_wanted.store(true, Ordering::Relaxed);
@@ -435,7 +436,7 @@ impl Video {
             s.sound.seal_frames(opus, frames, &mut sealed);
             out.allowance -= (sealed.len() + TRANSPORT_OVERHEAD_BYTES as usize) as f32;
         }
-        let wire = sealed.len() as u64 + TRANSPORT_OVERHEAD_BYTES as u64;
+        let wire = sealed.len() as u64 + u64::from(TRANSPORT_OVERHEAD_BYTES);
         if media.send_sealed(sealed.into(), self.queue_room()) {
             self.packets_sent.fetch_add(1, Ordering::Relaxed);
             self.bytes_sent.fetch_add(wire, Ordering::Relaxed);
@@ -462,7 +463,7 @@ impl Video {
         let bps = self.ours(s).bps.load(Ordering::Relaxed);
         // no more than an eighth of a second of video ahead of it
         let waiting = self.waiting() as u64;
-        (waiting * 8 * 8 < bps as u64).then_some(bps)
+        (waiting * 8 * 8 < u64::from(bps)).then_some(bps)
     }
 
     /// Whether the next frame of `s` must be a key frame. Taken once.
@@ -726,7 +727,7 @@ impl Video {
 
     fn decode_ready(&self, i: &mut Incoming, at: (IdentityKey, Source)) {
         let decoders = i.decoders.clone();
-        let reads = decoders.as_ref().map(|d| d.reads()).unwrap_or_default();
+        let reads = decoders.as_ref().map_or_default(|d| d.reads());
         let v = i.video(at);
         while let Some(f) = v.frames.take() {
             if !reads.has(f.codec) {
@@ -754,8 +755,15 @@ impl Video {
 
     // -------------------------------------------------------------- every tick
 
-    /// Send what is due; `rtt` is the round trip to the relay.
-    fn tick(&self, media: &MediaShared, now: Instant, dt: Duration, rtt: Duration) {
+    /// Send what is due; `rtt` is the round trip to the relay, asked for
+    /// only when a video that is watched lacks something.
+    fn tick(
+        &self,
+        media: &MediaShared,
+        now: Instant,
+        dt: Duration,
+        rtt: impl FnOnce() -> Duration,
+    ) {
         self.pace(media, dt, now);
         self.look_after_incoming(media, now, rtt);
         self.say_what_we_read(media, now);
@@ -793,7 +801,7 @@ impl Video {
             if !i.videos.values().any(|v| v.showing) {
                 return;
             }
-            i.decoders.as_ref().map(|d| d.reads()).unwrap_or_default()
+            i.decoders.as_ref().map_or_default(|d| d.reads())
         };
         let mut told = self.we_read.lock();
         let every = match told.1.changed {
@@ -837,7 +845,13 @@ impl Video {
         }
     }
 
-    fn look_after_incoming(&self, media: &MediaShared, now: Instant, rtt: Duration) {
+    fn look_after_incoming(
+        &self,
+        media: &MediaShared,
+        now: Instant,
+        rtt: impl FnOnce() -> Duration,
+    ) {
+        let rtt = std::cell::LazyCell::new(rtt);
         let mut asks = Vec::new();
         let mut changed = false;
         {
@@ -858,7 +872,7 @@ impl Video {
                     continue;
                 }
                 // to the relay, to them, and back
-                for ask in v.frames.ask(now, rtt * 2) {
+                for ask in v.frames.ask(now, *rtt * 2) {
                     let (of, source) = (*id, *source);
                     asks.push(match ask {
                         Ask::Again { frame, pieces } => Control::Again {
@@ -935,7 +949,7 @@ pub(crate) async fn run(net: Arc<crate::net::Net>, media: Arc<MediaShared>) {
         rt::sleep(TICK).await;
         let now = Instant::now();
         if media.is_active() {
-            let rtt = Duration::from_millis(net.path().rtt_ms.unwrap_or(100) as u64);
+            let rtt = || Duration::from_millis(u64::from(net.path().rtt_ms.unwrap_or(100)));
             media.video.tick(&media, now, now.duration_since(last), rtt);
         }
         last = now;
@@ -1038,7 +1052,7 @@ pub(crate) mod tests {
         fn tick(&mut self, ms: u64) -> Vec<Bytes> {
             let dt = Duration::from_millis(ms);
             self.now += dt;
-            (self.video()).tick(&self.media, self.now, dt, Duration::from_millis(20));
+            (self.video()).tick(&self.media, self.now, dt, || Duration::from_millis(20));
             std::mem::take(&mut *self.tap.0.lock())
         }
 
@@ -1355,7 +1369,7 @@ pub(crate) mod tests {
         let sent = std::mem::take(&mut *a.tap.0.lock());
         assert_eq!(kinds(&sent), [MediaKind::Sound; 2]);
         let wire: usize = sent.iter().map(|p| p.len()).sum();
-        let wire = wire as u64 + 2 * TRANSPORT_OVERHEAD_BYTES as u64;
+        let wire = wire as u64 + 2 * u64::from(TRANSPORT_OVERHEAD_BYTES);
         assert_eq!(a.video().bytes_sent.load(Ordering::Relaxed) - before, wire);
         assert_eq!(a.video().packets_sent.load(Ordering::Relaxed), 2);
         assert_eq!(allowed - a.video().out.lock().allowance, wire as f32);
@@ -1420,7 +1434,7 @@ pub(crate) mod tests {
         let v = Video::default();
         v.reset();
         let rates = || {
-            let wire = |r| (r as u64 * 100).div_ceil(PAYLOAD_PCT as u64);
+            let wire = |r| (u64::from(r) * 100).div_ceil(u64::from(PAYLOAD_PCT));
             Source::ALL.map(|s| v.encoder_rate(s).map(wire))
         };
         v.set_budget(MAX_WIRE + 1_000_000);
@@ -1430,17 +1444,20 @@ pub(crate) mod tests {
         v.set_budget(MAX_WIRE + 3_000_000);
         assert_eq!(
             rates(),
-            [Some(CAMERA_BPS as u64), None],
+            [Some(u64::from(CAMERA_BPS)), None],
             "enough for a camera"
         );
         v.show(SCREEN, true);
-        assert_eq!(rates(), [Some(CAMERA_BESIDE_BPS as u64), Some(2_600_000)]);
+        assert_eq!(
+            rates(),
+            [Some(u64::from(CAMERA_BESIDE_BPS)), Some(2_600_000)]
+        );
         v.set_cap(1_000_000); // what the others can take
         assert_eq!(rates(), [Some(250_000), Some(750_000)]);
         v.show(CAMERA, false);
         assert_eq!(rates(), [None, Some(1_000_000)]);
         v.set_cap(MIN_VIDEO);
-        assert_eq!(rates(), [None, Some(MIN_VIDEO as u64)]);
+        assert_eq!(rates(), [None, Some(u64::from(MIN_VIDEO))]);
         v.set_cap(MIN_VIDEO - 1);
         assert_eq!(rates(), [None, None], "too little for any");
         assert_eq!(v.queue_room(), 0);
@@ -1551,7 +1568,7 @@ pub(crate) mod tests {
             b.now += Duration::from_millis(ms);
             let dt = Duration::ZERO;
             // 100 ms to the relay and back: 200 to them, and a quarter more
-            (b.media.video).tick(&b.media, b.now, dt, Duration::from_millis(100));
+            (b.media.video).tick(&b.media, b.now, dt, || Duration::from_millis(100));
             std::mem::take(&mut *b.tap.0.lock()).len()
         };
         assert_eq!([asks(20), asks(249), asks(1)], [1, 0, 1]);
@@ -1680,7 +1697,7 @@ pub(crate) mod tests {
         key(3, later);
         (a.video().out.lock().next_sender.as_mut().unwrap()).0 = Instant::now();
         a.video()
-            .tick(&a.media, Instant::now(), TICK, Duration::ZERO);
+            .tick(&a.media, Instant::now(), TICK, || Duration::ZERO);
         assert!(a.video().out.lock().next_sender.is_none());
         key(3, None);
         assert_eq!(epoch(&a), Some(3));
@@ -1708,7 +1725,7 @@ pub(crate) mod tests {
         }
 
         fn open(&self, _: IdentityKey, _: Source) -> Box<dyn Decode> {
-            Box::new(Keys(self.0.clone()))
+            Box::new(Self(self.0.clone()))
         }
     }
 

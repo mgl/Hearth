@@ -305,7 +305,7 @@ impl Engine {
         if let Some(u) = self.uploads.get(&id) {
             match &u.source {
                 Source::Memory(data) => {
-                    let data = data.to_vec();
+                    let data = data.clone();
                     self.emit(Event::File { conv, id, data });
                 }
                 Source::Disk { .. } => {
@@ -319,7 +319,7 @@ impl Engine {
             return;
         };
         if let Some(data) = self.files.get(&file.id()) {
-            let data = data.to_vec();
+            let data = data.clone();
             self.emit(Event::File { conv, id, data });
             return;
         }
@@ -359,7 +359,6 @@ impl Engine {
             self.notes.fetching = None;
             self.start_playing(conv, id, data.to_vec());
         }
-        let data = data.to_vec();
         self.emit(Event::File { conv, id, data });
     }
 

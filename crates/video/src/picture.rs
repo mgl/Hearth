@@ -59,8 +59,8 @@ pub struct I420 {
 /// The size of a `width` × `height` picture made to fit in `max`, never
 /// larger than it is, in even numbers.
 pub fn fit((width, height): (u32, u32), max: (u32, u32)) -> (u32, u32) {
-    let (w, h) = (width.max(1) as u64, height.max(1) as u64);
-    let (mw, mh) = (max.0 as u64, max.1 as u64);
+    let (w, h) = (u64::from(width.max(1)), u64::from(height.max(1)));
+    let (mw, mh) = (u64::from(max.0), u64::from(max.1));
     let (fw, fh) = if w <= mw && h <= mh {
         (w, h)
     } else if w * mh >= h * mw {
@@ -128,7 +128,7 @@ impl Resize {
             self.sums.resize(from * N, 0);
             for (k, weight) in rows.iter().enumerate() {
                 for (sum, b) in self.sums.iter_mut().zip(row(first + k)) {
-                    *sum += *b as u32 * weight;
+                    *sum += u32::from(*b) * weight;
                 }
             }
             for ((first, columns), px) in self.columns.iter().zip(line.as_chunks_mut::<N>().0) {
@@ -215,7 +215,7 @@ fn to_i420(src: Pixels, out: &mut I420) {
     for y in 0..h {
         let line = src.row(y).as_chunks::<4>().0;
         for (o, p) in out.y[y * w..][..w].iter_mut().zip(line) {
-            let p = [p[0] as i32, p[1] as i32, p[2] as i32];
+            let p = [i32::from(p[0]), i32::from(p[1]), i32::from(p[2])];
             *o = ((dot(cy, p) + (16 << 15) + (1 << 14)) >> 15) as u8;
         }
     }
@@ -230,7 +230,9 @@ fn to_i420(src: Pixels, out: &mut I420) {
         let vs = &mut out.v[y * w / 2..][..w / 2];
         for (((u, v), a), b) in us.iter_mut().zip(vs).zip(a).zip(b) {
             // the sum of four pixels: two more bits
-            let c = |i: usize| a[i] as i32 + a[i + 4] as i32 + b[i] as i32 + b[i + 4] as i32;
+            let c = |i: usize| {
+                i32::from(a[i]) + i32::from(a[i + 4]) + i32::from(b[i]) + i32::from(b[i + 4])
+            };
             let p = [c(0), c(1), c(2)];
             *u = ((dot(cu, p) + MIDDLE) >> 17) as u8;
             *v = ((dot(cv, p) + MIDDLE) >> 17) as u8;
@@ -301,10 +303,10 @@ pub fn to_bgra(p: Planes, mirror: bool) -> Vec<u8> {
         let vs = &p.v[y / 2 * p.uv_stride..][..w.div_ceil(2)];
         let pairs = line.chunks_mut(8).zip(ys.chunks(2)).zip(us.iter().zip(vs));
         for ((px, ys), (u, v)) in pairs {
-            let (u, v) = (*u as i32 - 128, *v as i32 - 128);
+            let (u, v) = (i32::from(*u) - 128, i32::from(*v) - 128);
             let (r, g, b) = (r_v * v, g_u * u + g_v * v, b_u * u);
             for (px, y) in px.as_chunks_mut::<4>().0.iter_mut().zip(ys) {
-                let y = (*y as i32 - base) * gain + (1 << 12);
+                let y = (i32::from(*y) - base) * gain + (1 << 12);
                 let c = |c: i32| ((y + c) >> 13).clamp(0, 255) as u8;
                 *px = [c(b), c(g), c(r), 255];
             }

@@ -106,7 +106,7 @@ impl HearthApp {
             let send = move |this: &mut Self, on: bool, _: &mut Window, cx: &mut Context<Self>| {
                 this.set_alerts(|a| set(a, on), cx)
             };
-            self.option_in(id, text, on, send, p, cx).into_any_element()
+            self.option_in(id, text, on, send, p, cx)
         };
         let a = self.alerts;
         let enabled = switch(
@@ -173,7 +173,7 @@ impl HearthApp {
                 a.call_sounds,
                 |a, on| a.call_sounds = on,
             ),
-            self.sound_volume(p, cx).into_any_element(),
+            self.sound_volume(p, cx),
         ];
         let contacts = self.choices(
             "alert-contacts",
@@ -191,14 +191,14 @@ impl HearthApp {
         );
         let own_choice = t!("To choose for one conversation, open its ⋮ menu.");
         let which = [
-            wide(t!("From contacts"), own_choice, contacts, p).into_any_element(),
-            wide(t!("In groups"), "", groups, p).into_any_element(),
+            wide(t!("From contacts"), own_choice, contacts, p),
+            wide(t!("In groups"), "", groups, p),
             everyone,
         ];
         let exceptions = self.alerts_exceptions(p);
         let part = v_flex().gap_4().child(card([enabled, quiet, preview], p));
         #[cfg(not(target_arch = "wasm32"))]
-        let part = part.child(card([self.background_option(p, cx).into_any_element()], p));
+        let part = part.child(card([self.background_option(p, cx)], p));
         part.child(section_title(t!("Messages that notify you"), p))
             .child(card(which, p))
             .when(!exceptions.is_empty(), |d| {
@@ -210,7 +210,7 @@ impl HearthApp {
     }
 
     /// The conversations that do not follow the general settings.
-    fn alerts_exceptions(&self, p: Pal) -> Vec<AnyElement> {
+    fn alerts_exceptions(&self, p: Pal) -> Vec<Div> {
         let contacts = self.contacts.values();
         let contacts = contacts.map(|c| (ConvId::Direct(c.id), &c.name, c.alerts));
         let groups = self.groups.values();
@@ -223,7 +223,7 @@ impl HearthApp {
         let rows = own.into_iter().enumerate().map(|(i, (conv, name, own))| {
             let face = match &conv {
                 ConvId::Direct(id) => self.face(id, 28.).into_any_element(),
-                ConvId::Group(g) => self.group_face(g, 28., p).into_any_element(),
+                ConvId::Group(g) => self.group_face(g, 28., p),
             };
             let everyone = own.everyone.map(|on| match on {
                 true => t!("with @everyone"),
@@ -255,7 +255,6 @@ impl HearthApp {
                         .tooltip(t!("Follow the general choice again"))
                         .on_click(self.sends(Command::SetConvAlerts { conv, alerts })),
                 )
-                .into_any_element()
         });
         rows.collect()
     }

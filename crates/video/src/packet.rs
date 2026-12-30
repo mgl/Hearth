@@ -35,7 +35,7 @@ pub enum Source {
 }
 
 impl Source {
-    pub const ALL: [Source; 2] = [Source::Camera, Source::Screen];
+    pub const ALL: [Self; 2] = [Self::Camera, Self::Screen];
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +81,7 @@ impl Piece {
             count: u16_at(11),
             data: b.slice(PIECE_HEADER..),
         };
-        let last = p.index as u32 + 1 == p.count as u32;
+        let last = u32::from(p.index) + 1 == u32::from(p.count);
         let sound = p.index < p.count
             && p.count as usize <= MAX_PIECES
             && if last {
@@ -148,7 +148,7 @@ impl Control {
     pub fn parse(b: &[u8]) -> Option<Self> {
         let c: Self = postcard::from_bytes(b).ok()?;
         match &c {
-            Control::Again { pieces, .. } if pieces.len() > MAX_ASKED => None,
+            Self::Again { pieces, .. } if pieces.len() > MAX_ASKED => None,
             _ => Some(c),
         }
     }

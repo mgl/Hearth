@@ -191,7 +191,7 @@ impl Held {
     }
 
     /// Hold `earlier` too.
-    fn put_back(&mut self, earlier: Held) {
+    fn put_back(&mut self, earlier: Self) {
         self.acks.splice(0..0, earlier.acks);
         self.prekeys.splice(0..0, earlier.prekeys);
         self.outbox.extend(earlier.outbox);

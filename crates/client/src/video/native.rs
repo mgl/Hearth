@@ -599,7 +599,7 @@ mod tests {
             sent += 1;
             // still some after a while, not only at first
             let new = !pictures.take().is_empty();
-            seen += (new && start.elapsed() > 2 * (seen + 1) * LATE) as u32;
+            seen += u32::from(new && start.elapsed() > 2 * (seen + 1) * LATE);
         }
         drop(frames);
         decoding.join().unwrap();

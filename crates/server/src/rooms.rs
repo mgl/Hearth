@@ -316,6 +316,7 @@ impl Room {
             m.pace.no_video.store(r.video.is_none(), Ordering::Relaxed);
             all[j].video = r.video;
         }
+        let talking = all.iter().filter(|m| m.talking).count() as u32;
         for (i, sender) in members.iter().enumerate() {
             let takes = (0..all.len())
                 .filter(|&j| j != i)
@@ -329,10 +330,9 @@ impl Room {
             let cap = (0..all.len())
                 .filter(|&j| j != i)
                 .map(|j| {
-                    let talkers = (0..all.len())
-                        .filter(|&k| k != j && (all[k].talking || k == i))
-                        .count()
-                        .max(1) as u32;
+                    // those who talk to `j`, and this sender if it is silent
+                    // now: never nobody
+                    let talkers = talking - u32::from(all[j].talking) + u32::from(!all[i].talking);
                     all[j].budget / talkers
                 })
                 .min()

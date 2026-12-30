@@ -118,7 +118,7 @@ impl Plans {
                 .with_outputs_by_name(["coefs"])
         })
         .context("DeepFilterNet DF decoder")?;
-        Ok(Plans {
+        Ok(Self {
             enc,
             erb_dec,
             df_dec,

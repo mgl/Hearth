@@ -22,7 +22,7 @@ impl From<Queued> for ServerMsg {
             id, ts, payload, ..
         }: Queued,
     ) -> Self {
-        ServerMsg::Deliver { id, ts, payload }
+        Self::Deliver { id, ts, payload }
     }
 }
 
@@ -318,14 +318,14 @@ pub(crate) mod tests {
 
     impl Session {
         /// The same for `identity`.
-        pub fn of(&self, identity: IdentityKey) -> Arc<Session> {
+        pub fn of(&self, identity: IdentityKey) -> Arc<Self> {
             let (tx, conn) = (self.tx.clone(), self.conn.clone());
-            Session::new(identity, 1, 1, tx, conn, self.twice)
+            Self::new(identity, 1, 1, tx, conn, self.twice)
         }
 
         /// Another connection of the same identity, from before.
-        pub fn earlier(&self, conn_id: u64, tx: mpsc::Sender<ServerMsg>) -> Arc<Session> {
-            Session::new(self.identity, conn_id, 0, tx, self.conn.clone(), self.twice)
+        pub fn earlier(&self, conn_id: u64, tx: mpsc::Sender<ServerMsg>) -> Arc<Self> {
+            Self::new(self.identity, conn_id, 0, tx, self.conn.clone(), self.twice)
         }
     }
 

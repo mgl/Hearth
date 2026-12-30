@@ -117,7 +117,7 @@ const SYNC: Duration = Duration::from_secs(1);
 
 impl From<Broken> for ErrorCode {
     fn from(_: Broken) -> Self {
-        ErrorCode::Internal
+        Self::Internal
     }
 }
 

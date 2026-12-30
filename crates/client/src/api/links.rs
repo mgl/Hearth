@@ -3,7 +3,7 @@
 use super::{Command, Relay};
 use hearth_crypto::sender_key::GroupId;
 use hearth_crypto::{identity_to_string, parse_identity};
-use hearth_proto::IdentityKey;
+use hearth_proto::{IdentityKey, hex};
 use serde::{Deserialize, Serialize};
 
 /// What a friend needs to reach you, shared as a link:
@@ -28,17 +28,17 @@ impl Invite {
     }
 
     /// An invite link, or a bare ID (an invite without a relay or a name).
-    pub fn parse(s: &str) -> Option<Invite> {
+    pub fn parse(s: &str) -> Option<Self> {
         let s = s.trim();
         let Some(rest) = s.strip_prefix(Self::PREFIX) else {
-            return parse_identity(s).map(|id| Invite {
+            return parse_identity(s).map(|id| Self {
                 id,
                 name: String::new(),
                 relay: None,
             });
         };
         let (id, params) = Params::parse(rest)?;
-        Some(Invite {
+        Some(Self {
             id: parse_identity(id)?,
             name: params.name,
             relay: params.relay,
@@ -76,13 +76,13 @@ impl GroupInvite {
         q.link
     }
 
-    pub fn parse(s: &str) -> Option<GroupInvite> {
+    pub fn parse(s: &str) -> Option<Self> {
         let (path, params) = Params::parse(s.trim().strip_prefix(Self::PREFIX)?)?;
         let (group, link) = path.split_once('/')?;
         if !(1..=Self::ADMINS).contains(&params.admins.len()) {
             return None;
         }
-        Some(GroupInvite {
+        Some(Self {
             group: unhex(group)?,
             link: unhex(link)?,
             name: params.name,
@@ -112,10 +112,10 @@ impl DeviceLink {
         q.link
     }
 
-    pub fn parse(s: &str) -> Option<DeviceLink> {
+    pub fn parse(s: &str) -> Option<Self> {
         let (code, params) = Params::parse(s.trim().strip_prefix(Self::PREFIX)?)?;
         hearth_crypto::link::LinkCode::parse(code)?;
-        Some(DeviceLink {
+        Some(Self {
             code: code.to_string(),
             relay: params.relay?,
         })
@@ -130,7 +130,7 @@ pub enum Link {
 }
 
 impl Link {
-    pub fn parse(s: &str) -> Option<Link> {
+    pub fn parse(s: &str) -> Option<Self> {
         let contact = || Invite::parse(s).map(Link::Contact);
         GroupInvite::parse(s).map(Link::Group).or_else(contact)
     }
@@ -138,15 +138,15 @@ impl Link {
     /// The relay where those it is about are.
     pub fn relay(&self) -> Option<&Relay> {
         match self {
-            Link::Contact(i) => i.relay.as_ref(),
-            Link::Group(i) => i.relay.as_ref(),
+            Self::Contact(i) => i.relay.as_ref(),
+            Self::Group(i) => i.relay.as_ref(),
         }
     }
 
     pub fn open(self) -> Command {
         match self {
-            Link::Contact(i) => Command::AcceptInvite(i),
-            Link::Group(i) => Command::JoinGroup(i),
+            Self::Contact(i) => Command::AcceptInvite(i),
+            Self::Group(i) => Command::JoinGroup(i),
         }
     }
 }
@@ -196,7 +196,7 @@ struct Params {
 
 impl Params {
     /// The path of a link without its prefix, and its parameters.
-    fn parse(rest: &str) -> Option<(&str, Params)> {
+    fn parse(rest: &str) -> Option<(&str, Self)> {
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let (mut name, mut addr) = (String::new(), None);
         let (mut pins, mut admins) = (Vec::new(), Vec::new());
@@ -219,17 +219,13 @@ impl Params {
             None if pins.is_empty() => None,
             None => return None,
         };
-        let params = Params {
+        let params = Self {
             name,
             relay,
             admins,
         };
         Some((path, params))
     }
-}
-
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn unhex(s: &str) -> Option<[u8; 16]> {

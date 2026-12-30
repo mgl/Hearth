@@ -40,7 +40,7 @@ impl RttProbe {
 }
 
 fn to_ms(d: std::time::Duration) -> u32 {
-    d.as_millis().clamp(1, u32::MAX as u128) as u32
+    d.as_millis().clamp(1, u128::from(u32::MAX)) as u32
 }
 
 /// A congestion controller that also records the RTT signals.
@@ -97,7 +97,7 @@ impl Controller for Probed {
         self.inner.metrics()
     }
     fn clone_box(&self) -> Box<dyn Controller> {
-        Box::new(Probed {
+        Box::new(Self {
             inner: self.inner.clone_box(),
             probe: self.probe.clone(),
         })

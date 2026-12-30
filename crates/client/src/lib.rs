@@ -241,11 +241,7 @@ impl ClientHandle {
     /// (used by tests and tools; the audio engine does this internally).
     #[doc(hidden)]
     pub fn send_raw_media_frame(&self, frame: &[u8]) -> bool {
-        let Some(m) = self.local_media() else {
-            return false;
-        };
-        let mut buf = Vec::with_capacity(256);
-        m.send_frame(frame, 1, &mut buf)
+        self.send_raw_media_packet(frame, 1)
     }
 
     /// Like [`Self::send_raw_media_frame`], for a packet of `frames` 20 ms
@@ -275,23 +271,22 @@ impl ClientHandle {
     /// tools and tests); with one, the mixer consumes them.
     #[doc(hidden)]
     pub fn take_media_frames(&self) -> Vec<(IdentityKey, u64, Vec<u8>)> {
-        let Some(m) = self.local_media() else {
-            return Vec::new();
-        };
-        let mut inbox = m.inbox.lock();
-        let voices = inbox.extract_if(.., |f| !f.sound);
-        voices.map(|f| (f.sender, f.counter, f.payload)).collect()
+        self.take_frames(false)
     }
 
     /// The same for the sounds of the screens that are shown.
     #[doc(hidden)]
     pub fn take_sound_frames(&self) -> Vec<(IdentityKey, u64, Vec<u8>)> {
+        self.take_frames(true)
+    }
+
+    fn take_frames(&self, sound: bool) -> Vec<(IdentityKey, u64, Vec<u8>)> {
         let Some(m) = self.local_media() else {
             return Vec::new();
         };
         let mut inbox = m.inbox.lock();
-        let sounds = inbox.extract_if(.., |f| f.sound);
-        sounds.map(|f| (f.sender, f.counter, f.payload)).collect()
+        let taken = inbox.extract_if(.., |f| f.sound == sound);
+        taken.map(|f| (f.sender, f.counter, f.payload)).collect()
     }
 }
 

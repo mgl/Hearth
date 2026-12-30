@@ -3,7 +3,7 @@
 mod links;
 
 use crate::text::Text;
-use links::hex;
+use hearth_proto::hex;
 pub use links::{DeviceLink, GroupInvite, Invite, Link};
 
 use crate::group::Person;
@@ -989,9 +989,9 @@ impl Default for PushToTalk {
 
 impl VoiceSettings {
     pub fn to_bits(self) -> u8 {
-        self.echo_cancellation as u8
-            | (self.noise_suppression as u8) << 1
-            | (self.auto_gain as u8) << 2
+        u8::from(self.echo_cancellation)
+            | u8::from(self.noise_suppression) << 1
+            | u8::from(self.auto_gain) << 2
     }
     pub fn from_bits(b: u8) -> Self {
         Self {
@@ -1462,7 +1462,8 @@ pub enum Event {
     File {
         conv: ConvId,
         id: MsgId,
-        data: Vec<u8>,
+        /// Shared with the engine's cache: a large file is not copied.
+        data: Arc<Vec<u8>>,
     },
     /// A message's file is where the user wanted it.
     FileSaved {

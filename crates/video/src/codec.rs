@@ -157,7 +157,7 @@ impl Encoder {
             img.planes = [data, p.u.as_ptr().cast_mut(), p.v.as_ptr().cast_mut()];
             img.stride = [w as i32, w as i32 / 2, w as i32 / 2];
             let flags = if key {
-                aom::AOM_EFLAG_FORCE_KF as i64
+                i64::from(aom::AOM_EFLAG_FORCE_KF)
             } else {
                 0
             };
@@ -397,7 +397,7 @@ mod tests {
         let mut sum = 0u64;
         for y in 0..h {
             for (p, q) in a.y[y * w..][..w].iter().zip(&b.y[y * b.y_stride..]) {
-                sum += (p.abs_diff(*q) as u64).pow(2);
+                sum += u64::from(p.abs_diff(*q)).pow(2);
             }
         }
         10.0 * (65025.0 / (sum as f64 / (w * h) as f64).max(1e-3)).log10()
@@ -482,7 +482,7 @@ mod tests {
         let mut errors = 0;
         while let [a, b, rest @ ..] = left {
             let len = usize::from(u16::from_be_bytes([*a, *b])).min(rest.len());
-            errors += dec.decode(&rest[..len], |_| ()).is_err() as u32;
+            errors += u32::from(dec.decode(&rest[..len], |_| ()).is_err());
             left = &rest[len..];
         }
         assert!(errors > 0);

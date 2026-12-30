@@ -94,7 +94,7 @@ async fn hear(h: &ClientHandle, of: &ClientHandle) {
         mixer.mix(&mut out, false);
         // that of a sine of 0.25
         let loud = hearth_voice::pipeline::rms(&out);
-        heard += (0.15..0.2).contains(&loud) as u32;
+        heard += u32::from((0.15..0.2).contains(&loud));
         if heard == 50 {
             return;
         }

@@ -161,11 +161,11 @@ impl Stream {
     /// rebuilds it, rather than run dry and conceal.
     pub(super) fn adapt_delay(&mut self) {
         let for_loss = (MIN_DELAY
-            + (self.loss > 0.01) as usize
-            + (self.loss > 0.03) as usize
-            + (self.loss > 0.06) as usize
-            + (self.loss > 0.12) as usize)
-            .min(MAX_DELAY);
+            + usize::from(self.loss > 0.01)
+            + usize::from(self.loss > 0.03)
+            + usize::from(self.loss > 0.06)
+            + usize::from(self.loss > 0.12))
+        .min(MAX_DELAY);
         let for_bursts = if self.loss > 0.03 {
             (self.burst.round() as usize + 1).min(MAX_BURST_DELAY)
         } else {
@@ -288,7 +288,7 @@ impl Stream {
     pub(super) fn count(&mut self, lost: bool) {
         self.counted = self.counted.saturating_add(1);
         let a = (1.0 / self.counted as f32).max(0.005);
-        self.loss += a * (lost as u8 as f32 - self.loss);
+        self.loss += a * (f32::from(u8::from(lost)) - self.loss);
     }
 
     /// End of a talk spurt: wait for the next, with the delay re-tuned for

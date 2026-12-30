@@ -515,7 +515,7 @@ pub async fn put_blob(
     shared: &Arc<Shared>,
     blob: BlobId,
     index: u32,
-    data: Vec<u8>,
+    data: Bytes,
 ) -> Result<(), ErrorCode> {
     if shared.blobs.bucket.is_some() {
         return shared.blobs.put(blob, index, data, now_millis()).await;
@@ -623,7 +623,7 @@ mod tests {
         let blob: BlobId = std::iter::repeat_with(random)
             .find(|b: &BlobId| view.owners(b).iter().all(|n| n.0 != 2))
             .unwrap();
-        let put = || put_blob(here, blob, 0, vec![7; 9]);
+        let put = || put_blob(here, blob, 0, vec![7; 9].into());
         assert_eq!(put().await, Err(ErrorCode::NotFound));
         assert_eq!(get_blob(here, blob, 0).await, Err(ErrorCode::NotFound));
         let now = now_millis();

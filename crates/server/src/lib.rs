@@ -42,8 +42,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::Duration;
 
 pub use config::Config;
+pub use hearth_proto::hex;
 pub use telemetry::CountProblems;
-pub use tls::{cert_fingerprint, hex};
+pub use tls::cert_fingerprint;
 
 pub(crate) struct Shared {
     pub store: store::Store,
@@ -157,7 +158,7 @@ impl ServerHandle {
     }
 
     async fn close(self) {
-        let ServerHandle {
+        let Self {
             endpoint,
             shared,
             tasks,

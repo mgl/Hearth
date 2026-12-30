@@ -161,7 +161,7 @@ fn fill(select: &Entity<DeviceSelect>, list: &[AudioDevice], window: &mut Window
 }
 
 /// Settings that go together, one under the other.
-pub(super) fn card(rows: impl IntoIterator<Item = AnyElement>, p: Pal) -> Div {
+pub(super) fn card(rows: impl IntoIterator<Item = impl IntoElement>, p: Pal) -> Div {
     v_flex()
         .rounded(px(12.))
         .border_1()
@@ -658,7 +658,7 @@ impl HearthApp {
     fn render_part(&self, s: &Settings, part: Part, p: Pal, cx: &mut Context<Self>) -> Div {
         let body = match part {
             Part::Profile => self.profile_part(s, p, cx),
-            Part::Devices => card([self.devices_part(p, cx).into_any_element()], p),
+            Part::Devices => card([self.devices_part(p, cx)], p),
             Part::Privacy => self.privacy_part(p, cx),
             Part::Appearance => self.appearance_part(s, p, cx),
             Part::Messages => self.messages_part(p, cx),
@@ -744,21 +744,19 @@ impl HearthApp {
             .gap_4()
             .child(card(
                 [
-                    picture.into_any_element(),
+                    picture,
                     wide(
                         t!("Display name"),
                         t!("What your contacts and the members of your groups see."),
                         Input::new(&s.name),
                         p,
-                    )
-                    .into_any_element(),
+                    ),
                     row(
                         t!("Status"),
                         t!("A few words beside your name, for as long as you choose."),
                         status,
                         p,
-                    )
-                    .into_any_element(),
+                    ),
                 ],
                 p,
             ))
@@ -769,9 +767,8 @@ impl HearthApp {
                         t!("Send it to a friend: it adds you, and brings them to your relay."),
                         invite,
                         p,
-                    )
-                    .into_any_element(),
-                    wide(t!("Your ID"), "", id, p).into_any_element(),
+                    ),
+                    wide(t!("Your ID"), "", id, p),
                 ],
                 p,
             ))
@@ -829,8 +826,8 @@ impl HearthApp {
             .child(Select::new(&s.language).menu_max_h(px(360.)));
         let look = card(
             [
-                wide(t!("Theme"), "", theme, p).into_any_element(),
-                row(t!("Language"), "", language, p).into_any_element(),
+                wide(t!("Theme"), "", theme, p),
+                row(t!("Language"), "", language, p),
             ],
             p,
         );
@@ -847,7 +844,7 @@ impl HearthApp {
                     false => select.menu_width(px(380.)),
                 }
             });
-            row(title, "", list, p).into_any_element()
+            row(title, "", list, p)
         };
         type Set = fn(&mut VoiceSettings, bool);
         let mut voice = |id, text, on, set: Set| {
@@ -855,7 +852,7 @@ impl HearthApp {
                 set(&mut this.voice, on);
                 this.client.send(Command::SetVoiceSettings(this.voice));
             };
-            self.option(id, text, on, send, p, cx).into_any_element()
+            self.option(id, text, on, send, p, cx)
         };
         let sound = [
             voice(
@@ -899,9 +896,9 @@ impl HearthApp {
                 p,
             ))
             .child(card(sound, p))
-            .child(card([self.talk_setting(p, cx).into_any_element()], p))
+            .child(card([self.talk_setting(p, cx)], p))
             .child(card(
-                [self.video_quality(p, cx), self.absence_row(p, cx)].map(|r| r.into_any_element()),
+                [self.video_quality(p, cx), self.absence_row(p, cx)].map(|r| r),
                 p,
             ))
             .when(DESKTOP, |d| d.child(self.video_card(p, cx)))
@@ -938,7 +935,7 @@ impl HearthApp {
             p,
             cx,
         ));
-        card(rows.into_iter().map(|r| r.into_any_element()), p)
+        card(rows, p)
     }
 
     /// What closing the window does.
@@ -971,7 +968,7 @@ impl HearthApp {
             .children(self.reconnect_button(p, cx));
         let trouble = self.trouble.clone().map(|t| small(t, p));
         let status = v_flex().gap_1().child(status).children(trouble);
-        let mut rows = vec![status.into_any_element()];
+        let mut rows = vec![status];
         if crate::asks_relay() {
             let typed = s.relay.read(cx).value().trim().to_string();
             let new = !typed.is_empty() && self.relay.as_ref().is_none_or(|r| r.addr != typed);
@@ -985,7 +982,7 @@ impl HearthApp {
                         .disabled(!new)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_relay(cx))),
                 );
-            rows.push(wide(t!("Relay"), relay_help(), relay, p).into_any_element());
+            rows.push(wide(t!("Relay"), relay_help(), relay, p));
         }
         rows.extend(self.mailbox_row(p));
         let connection = v_flex()
@@ -999,7 +996,7 @@ impl HearthApp {
         }
         connection
             .child(section_title(t!("Proxy"), p))
-            .child(card([s.proxy.clone().into_any_element()], p))
+            .child(card([s.proxy.clone()], p))
     }
 }
 

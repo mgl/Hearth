@@ -61,7 +61,7 @@ impl Site {
     /// are made now, faster and a little larger than `hearth-web compress`.
     /// With `relay`, the page tells the app which relay to use by default.
     pub fn load(root: &Path, relay: Option<&str>) -> Result<Self> {
-        let mut site = Site::default();
+        let mut site = Self::default();
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
             for e in std::fs::read_dir(&dir).with_context(|| dir.display().to_string())? {

@@ -47,8 +47,7 @@ impl Launch {
         let cfg = ClientConfig {
             server,
             data_dir: std::env::var_os("HEARTH_DATA")
-                .map(Into::into)
-                .unwrap_or_else(ClientConfig::default_data_dir),
+                .map_or_else(ClientConfig::default_data_dir, Into::into),
             passphrase: None,
             audio: std::env::var_os("HEARTH_NO_AUDIO").is_none(),
         };

@@ -71,7 +71,7 @@ impl Cluster {
             set(&mut c);
             c
         });
-        let mut cluster = Cluster {
+        let mut cluster = Self {
             configs: configs.collect(),
             relays: (0..count).map(|_| None).collect(),
             dir,

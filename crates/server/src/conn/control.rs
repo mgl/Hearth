@@ -144,11 +144,11 @@ impl<'a> Control<'a> {
                 }
                 let now = now_millis();
                 if !self.client.published {
-                    let config = self.shared.config.read().clone();
-                    let new = self
-                        .shared
-                        .networks
-                        .new_identity(self.client.network, &config, now);
+                    let networks = &self.shared.networks;
+                    let new = {
+                        let config = self.shared.config.read();
+                        networks.new_identity(self.client.network, &config, now)
+                    };
                     if let Err(code) = new {
                         return self.refuse(0, code);
                     }
@@ -257,8 +257,10 @@ impl<'a> Control<'a> {
             return Err(ErrorCode::BadRequest);
         }
         let (networks, now) = (&self.shared.networks, now_millis());
-        let config = self.shared.config.read().clone();
-        let taken = networks.take_tokens(self.client.network, blinded.len(), &config, now);
+        let taken = {
+            let config = self.shared.config.read();
+            networks.take_tokens(self.client.network, blinded.len(), &config, now)
+        };
         if taken == 0 {
             return Err(ErrorCode::NetworkLimit);
         }

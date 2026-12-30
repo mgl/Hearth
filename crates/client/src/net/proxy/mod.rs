@@ -34,7 +34,7 @@ const MAX_ROUNDS: usize = 4;
 /// How long credentials a proxy refused are not sent to it again. We retry
 /// for as long as the network is down, and a few wrong passwords in a row
 /// lock an account in most companies.
-const REFUSED_FOR: Duration = Duration::from_secs(900);
+const REFUSED_FOR: Duration = Duration::from_mins(15);
 
 /// The proxies that refused our credentials, and when.
 static REFUSED: Mutex<Vec<(Proxy, Instant)>> = Mutex::new(Vec::new());
@@ -301,9 +301,7 @@ impl Method {
 
 /// Asks for a tunnel to `target`.
 async fn ask(s: &mut TcpStream, target: &str, auth: Option<&str>) -> Result<Answer> {
-    let auth = auth
-        .map(|a| format!("Proxy-Authorization: {a}\r\n"))
-        .unwrap_or_default();
+    let auth = auth.map_or_default(|a| format!("Proxy-Authorization: {a}\r\n"));
     let req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n{auth}\r\n");
     s.write_all(req.as_bytes()).await?;
     // One byte at a time: what follows the head is the tunnel's.

@@ -423,7 +423,7 @@ mod tests {
                 },
                 messages: Messages {
                     storage: 4 << 30,
-                    keep: Duration::from_secs(30 * 86_400),
+                    keep: Duration::from_hours(720),
                     max_per_device: 10_000,
                     storage_per_device: 64 << 20,
                 },
@@ -434,8 +434,8 @@ mod tests {
                 files: Files {
                     max_size: 5_000_000_000,
                     storage: 50 << 30,
-                    keep: Duration::from_secs(30 * 86_400),
-                    keep_at_least: Duration::from_secs(3 * 86_400),
+                    keep: Duration::from_hours(720),
+                    keep_at_least: Duration::from_hours(72),
                     daily_upload: 10 << 30,
                     daily_upload_per_ip: 30 << 30,
                     rate: 32 << 20,
@@ -526,7 +526,7 @@ mod tests {
         let set = [("connections.per_ip", "3"), ("listen", "[::1]:1")];
         let c = read(file, &env, &set).unwrap();
         assert_eq!(c.data, None);
-        assert_eq!(c.files.keep, Duration::from_secs(86_400));
+        assert_eq!(c.files.keep, Duration::from_hours(24));
         assert_eq!(c.files.storage, 50 << 30, "left out: the default");
         assert_eq!((c.connections.max, c.connections.per_ip), (2, 3));
         assert_eq!(c.browsers.hosts, ["a.example", "b.example"]);

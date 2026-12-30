@@ -180,7 +180,7 @@ mod tests {
             }
         }
         let (a, _) = sharing();
-        let (media, over) = (a.media.clone(), AtomicBool::new(false));
+        let (media, over) = (a.media, AtomicBool::new(false));
         let (opened, opens) = mpsc::channel();
         let (closed, closes) = mpsc::channel();
         let open = move |to| -> Result<Box<dyn std::any::Any>, String> {

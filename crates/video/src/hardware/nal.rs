@@ -540,7 +540,7 @@ mod tests {
             let mut bits = self.0.clone();
             bits.push(true);
             let byte =
-                |b: &[bool]| (0..8).fold(0, |v, i| v * 2 + b.get(i).is_some_and(|b| *b) as u8);
+                |b: &[bool]| (0..8).fold(0, |v, i| v * 2 + u8::from(b.get(i).is_some_and(|b| *b)));
             let mut out: Vec<u8> = Vec::new();
             for b in bits.chunks(8).map(byte) {
                 if out.ends_with(&[0, 0]) && b <= 3 {

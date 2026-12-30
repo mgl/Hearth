@@ -66,7 +66,7 @@ mod tests {
         let mut c = MemoryCache::default();
         let half = Arc::new(vec![0u8; MEMORY_CACHE / 2]);
         c.put([1; 16], half.clone());
-        c.put([2; 16], half.clone());
+        c.put([2; 16], half);
         assert_eq!(c.bytes, MEMORY_CACHE, "two halves fit exactly");
         assert!(c.get(&[1; 16]).is_some() && c.get(&[2; 16]).is_some());
         c.put([3; 16], Arc::new(vec![0u8; 10]));

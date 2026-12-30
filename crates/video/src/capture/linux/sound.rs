@@ -118,8 +118,8 @@ fn stream(
     let programs = Rc::new(RefCell::new(Programs::default()));
     let links = Rc::new(RefCell::new(HashMap::new()));
     let link = {
-        let (core, stream, programs) = (core.clone(), stream.clone(), programs.clone());
-        let links = links.clone();
+        let (core, stream, programs) = (core, stream.clone(), programs.clone());
+        let links = links;
         Rc::new(move || {
             let mut links = links.borrow_mut();
             let wanted = programs.borrow().links(stream.node_id());
@@ -131,7 +131,7 @@ fn stream(
     };
     let nodes = RefCell::new(HashMap::new());
     let _objects = {
-        let (programs, gone) = (programs.clone(), programs.clone());
+        let (programs, gone) = (programs.clone(), programs);
         let (relink, weak) = (link.clone(), registry.downgrade());
         let nodes = Rc::new(nodes);
         let gone_nodes = nodes.clone();
@@ -224,8 +224,7 @@ fn stereo() -> Vec<u8> {
         properties: info.into(),
     });
     PodSerializer::serialize(std::io::Cursor::new(Vec::new()), &object)
-        .map(|(c, _)| c.into_inner())
-        .unwrap_or_default()
+        .map_or_default(|(c, _)| c.into_inner())
 }
 
 #[cfg(test)]

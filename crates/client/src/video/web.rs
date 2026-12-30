@@ -9,6 +9,7 @@ use crate::media::MediaShared;
 use crate::rt::{self, Instant};
 use crate::web::{Slot, get, kind, msg, post_ui, webcodecs};
 use hearth_proto::IdentityKey;
+use hearth_proto::hex;
 use hearth_video::ladder::Ladder;
 use hearth_video::receive::Frame;
 use hearth_video::{Codec, Codecs, Source};
@@ -85,10 +86,6 @@ pub(crate) fn codec(m: &JsValue) -> Option<Codec> {
 
 pub(crate) fn number(m: &JsValue, k: &str) -> u32 {
     get(m, k).as_f64().unwrap_or(0.0) as u32
-}
-
-fn hex(id: &IdentityKey) -> String {
-    id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 pub(crate) fn unhex(s: &str) -> Option<IdentityKey> {

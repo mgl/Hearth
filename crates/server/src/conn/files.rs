@@ -82,7 +82,7 @@ async fn work(
             } => {
                 let len = data.len().min(BLOB_CHUNK);
                 bytes.take_when_ready(len.max(1024) as f64).await;
-                let stored = front::put_blob(&shared, blob, index, data).await;
+                let stored = front::put_blob(&shared, blob, index, data.into()).await;
                 if stored.is_ok() {
                     count(len, "upload");
                 }

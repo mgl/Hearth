@@ -302,14 +302,13 @@ impl HearthApp {
         &mut self,
         conv: ConvId,
         id: MsgId,
-        data: Vec<u8>,
+        data: Arc<Vec<u8>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let messages = self.history.get(&conv);
         let message = messages.and_then(|h| h.iter().rev().find(|m| m.id == id));
         let att = message.and_then(|m| m.attachment.clone());
-        let data = Arc::new(data);
         let image = (att.as_ref()).and_then(|a| Picture::new(a, &data, window.scale_factor(), cx));
         #[cfg(target_arch = "wasm32")]
         if self.save_when_ready.remove(&id)
