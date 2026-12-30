@@ -185,6 +185,39 @@ impl HearthApp {
                 .border_color(p.border)
                 .p_2()
                 .child(tiles.size_full().gap_2())
+                .when(self.absence() == Absence::Soon, |d| {
+                    let ask = t!("Still there? The videos pause in a minute.");
+                    d.child(
+                        h_flex()
+                            .absolute()
+                            .top_4()
+                            .left_0()
+                            .w_full()
+                            .px(px(56.))
+                            .justify_center()
+                            .child(
+                                h_flex()
+                                    .gap_3()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(p.radius)
+                                    .bg(p.popover)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .shadow_lg()
+                                    .text_sm()
+                                    .text_color(p.fg)
+                                    .child(div().min_w_0().child(ask))
+                                    // to reach it is enough
+                                    .child(
+                                        Button::new("still-there")
+                                            .label(t!("I am here"))
+                                            .primary()
+                                            .small(),
+                                    ),
+                            ),
+                    )
+                })
                 .child(
                     div().absolute().top_4().right_4().child(
                         Button::new("whole-stage")
@@ -204,6 +237,10 @@ impl HearthApp {
         )
     }
 
+    fn absence(&self) -> Absence {
+        self.call.as_ref().map(|c| c.absence).unwrap_or_default()
+    }
+
     fn tile(&self, of: Shown, stalled: bool, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
         let (who, source) = of;
         let name = match (who, source) {
@@ -218,7 +255,9 @@ impl HearthApp {
         let picture = self.stage.pictures.get(&of).cloned();
         let white = gpui::white();
         // what to say in place of a picture, or over the last one
+        let absent = self.absence() == Absence::Absent && of != (None, Source::Screen);
         let note = match (&picture, of) {
+            _ if absent => Some(t!("Paused while you are away")),
             _ if stalled => Some(t!("Paused: the connection is too weak")),
             (_, (None, Source::Screen)) => Some(t!("You are sharing your screen")),
             (None, _) => Some(t!("Starting…")),
@@ -252,7 +291,7 @@ impl HearthApp {
                     .inset_0()
                     .size_full()
                     .object_fit(ObjectFit::Contain)
-                    .when(stalled, |d| d.opacity(0.4))
+                    .when(stalled || absent, |d| d.opacity(0.4))
             }))
             .children(note.map(|note| {
                 v_flex()

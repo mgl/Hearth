@@ -7,6 +7,9 @@ use crate::boot::{lock_screen, passphrase_input};
 /// Notices kept for when the user is back, at most.
 const HELD_MAX: usize = 20;
 
+/// How often the core is told that the user is there, ms.
+const PRESENT_EVERY: u64 = 5000;
+
 #[derive(Default)]
 pub(super) struct Lock {
     /// Minutes without the user before it locks.
@@ -50,6 +53,17 @@ impl HearthApp {
     /// nor the keyboard.
     pub(super) fn listens(&self) -> bool {
         self.call.is_some() || self.recording.is_some() || self.playing.is_some()
+    }
+
+    /// The user did something. Tell the core, which looks after the absences
+    /// in a call: now and then, or at once if it waits for that.
+    pub(super) fn present(&mut self) {
+        let Some(c) = &self.call else { return };
+        let now = hearth_client::now_millis();
+        if c.absence != Absence::Here || now.abs_diff(self.told_present) >= PRESENT_EVERY {
+            self.told_present = now;
+            self.client.send(Command::Present);
+        }
     }
 
     /// The user asks for it, on all the relays.

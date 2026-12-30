@@ -900,7 +900,10 @@ impl HearthApp {
             ))
             .child(card(sound, p))
             .child(card([self.talk_setting(p, cx).into_any_element()], p))
-            .child(card([self.video_quality(p, cx).into_any_element()], p))
+            .child(card(
+                [self.video_quality(p, cx), self.absence_row(p, cx)].map(|r| r.into_any_element()),
+                p,
+            ))
             .when(DESKTOP, |d| d.child(self.video_card(p, cx)))
             .child(small(t!("Also applies to the current call."), p))
     }

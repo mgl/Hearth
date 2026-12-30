@@ -154,6 +154,7 @@ impl Engine {
                     stalled,
                 })
                 .collect(),
+            absence: self.absence.state,
         });
         self.emit(Event::Call(v));
     }

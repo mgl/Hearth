@@ -14,6 +14,9 @@ const VOLUMES: [u8; 4] = [25, 50, 75, 100];
 /// How many messages each conversation keeps.
 const HISTORIES: [u32; 4] = [1000, 5000, 20_000, 50_000];
 
+/// Minutes without the user before the videos of a call stop.
+const ABSENT_AFTER: [Option<u16>; 5] = [None, Some(5), Some(10), Some(30), Some(60)];
+
 /// Whether this Enter sends the message, rather than start a line.
 fn enter_sends(alone: bool, shift: bool, secondary: bool) -> bool {
     !shift && (alone || secondary)
@@ -340,6 +343,27 @@ impl HearthApp {
         )
     }
 
+    /// When the videos of a call stop for want of someone to see them.
+    pub(super) fn absence_row(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        let choices = self.choices(
+            "absent-after",
+            ABSENT_AFTER.map(|after| (after, minutes(after))),
+            self.preferences.absent_after,
+            |this, after, window, cx| this.prefer(|p| p.absent_after = after, window, cx),
+            cx,
+        );
+        wide(
+            t!("Save bandwidth when I am away"),
+            t!(
+                "In a call, once nobody has used this device for that long, videos stop arriving \
+                 and your camera is paused. All comes back with you. Voices go on, and so does a \
+                 screen you share. While you watch someone's screen, Hearth waits for an hour."
+            ),
+            choices,
+            p,
+        )
+    }
+
     /// What the relay does with the messages of who is away.
     pub(super) fn mailbox_row(&self, p: Pal) -> Option<AnyElement> {
         let keep = kept_for(self.keep_messages?);
@@ -370,6 +394,15 @@ impl HearthApp {
             .title(t!("Messages may be missing"))
             .autohide(false);
         window.push_notification(notice, cx);
+    }
+}
+
+/// `None` is never.
+pub(super) fn minutes(n: Option<u16>) -> SharedString {
+    match n {
+        None => t!("Never").into(),
+        Some(60) => counted("1 hour", "%{count} hours", 1),
+        Some(n) => counted("1 minute", "%{count} minutes", n.into()),
     }
 }
 
@@ -409,5 +442,6 @@ mod tests {
         assert!(HISTORIES.iter().all(|n| Preferences::HISTORY.contains(n)));
         assert!(HISTORIES.contains(&default.history));
         assert!(TEXT_SIZES.contains(&default.text_size));
+        assert!(ABSENT_AFTER.contains(&default.absent_after));
     }
 }

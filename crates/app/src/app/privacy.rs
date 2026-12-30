@@ -353,14 +353,7 @@ impl HearthApp {
             let help = t!("Set a passphrase first: it is what opens Hearth again.");
             return card([row(title, help, div(), p).into_any_element()], p);
         }
-        let choices = LOCK_AFTER.map(|after| {
-            let label = match after {
-                None => t!("Never").into(),
-                Some(60) => counted("1 hour", "%{count} hours", 1),
-                Some(n) => counted("1 minute", "%{count} minutes", n.into()),
-            };
-            (after, label)
-        });
+        let choices = LOCK_AFTER.map(|after| (after, super::preferences::minutes(after)));
         let after = wide(
             title,
             t!(

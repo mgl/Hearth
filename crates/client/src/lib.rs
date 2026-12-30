@@ -15,6 +15,7 @@ mod congestion;
 mod content;
 mod engine;
 mod group;
+mod idle;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod instance;
 #[cfg(not(target_arch = "wasm32"))]
@@ -135,6 +136,7 @@ impl Stopped {
 pub struct MediaStats {
     pub sent: u64,
     pub received: u64,
+    pub bytes_received: u64,
     pub rejected: u64,
     /// Lost frames rebuilt from in-band FEC of the next packet.
     pub recovered_fec: u64,
@@ -227,6 +229,7 @@ impl ClientHandle {
         MediaStats {
             sent: m.frames_sent.load(Ordering::Relaxed),
             received: m.frames_received.load(Ordering::Relaxed),
+            bytes_received: m.bytes_received.load(Ordering::Relaxed),
             rejected: m.frames_rejected.load(Ordering::Relaxed),
             recovered_fec: m.frames_fec.load(Ordering::Relaxed),
             recovered_dred: m.frames_dred.load(Ordering::Relaxed),

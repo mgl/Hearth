@@ -73,13 +73,17 @@ rtrb = { version = "0.4", optional = true }
 cpal = { version = "0.18", optional = true, features = ["pipewire"] }
 # the desktop portal, which knows the system's proxies and runs their scripts
 zbus = { version = "6.8", default-features = false, features = ["default-rt"] }
+# whether someone uses the computer
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 # WinHTTP runs the proxies' scripts, SSPI signs in to them as the user
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = [
     "Win32_Foundation", "Win32_Networking_WinHttp",
     "Win32_Security_Authentication_Identity", "Win32_Security_Credentials",
-    "Win32_System_Threading",
+    "Win32_System_SystemInformation", "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
 # to give memory back to the system
@@ -93,6 +97,8 @@ libc = "0.2"
 objc2-core-foundation = { version = "0.3", default-features = false, features = [
     "std", "CFArray", "CFDate", "CFDictionary", "CFError", "CFNumber", "CFRunLoop", "CFStream", "CFString", "CFURL",
 ] }
+# whether someone uses the computer
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGEventSource", "CGEventTypes"] }
 objc2-cf-network = { version = "0.3", default-features = false, features = ["std", "CFProxySupport"] }
 
 # Browser build (stable web-sys only: GPUI's web platform breaks under

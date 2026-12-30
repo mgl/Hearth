@@ -476,6 +476,9 @@ pub enum Command {
     /// be seen. One that opens later is told everything again, from
     /// [`Event::Ready`].
     Watch(bool),
+    /// The user just did something: they are not absent
+    /// ([`Preferences::absent_after`]).
+    Present,
     /// Whether the desktop app goes on once its window is closed, saved with
     /// the profile.
     SetBackground(Option<bool>),
@@ -874,6 +877,18 @@ pub struct CallView {
     /// What the others show. The pictures come through
     /// [`crate::ClientHandle::pictures`].
     pub videos: Vec<VideoView>,
+    pub absence: Absence,
+}
+
+/// Whether the user seems to have left their computer in a call: the videos of
+/// the others then stop coming, and our camera is paused, until they are back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Absence {
+    #[default]
+    Here,
+    /// Within a minute, unless they do something.
+    Soon,
+    Absent,
 }
 
 impl CallView {
@@ -1098,6 +1113,9 @@ pub struct Preferences {
     /// The messages that each conversation keeps on this device.
     pub history: u32,
     pub video: VideoQuality,
+    /// Minutes without the user in a call before its videos stop
+    /// ([`Absence`]); `None`: they never do.
+    pub absent_after: Option<u16>,
 }
 
 impl Preferences {
@@ -1116,6 +1134,7 @@ impl Default for Preferences {
             downloads: None,
             history: 5000,
             video: VideoQuality::Best,
+            absent_after: Some(10),
         }
     }
 }

@@ -40,6 +40,10 @@ exclude_globs = [
     # and to Windows and macOS (tested there)
     "crates/client/src/net/proxy/system/**",
     "crates/client/src/net/proxy/sspi.rs",
+    # since when nobody touched the computer: asks the desktop, which CI has
+    # none of, Windows and macOS (what is done with the answer is tested)
+    "crates/client/src/idle.rs",
+    "crates/client/src/idle/**",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
     "crates/client/src/audio/native/**",
@@ -216,4 +220,9 @@ exclude_re = [
     "delete ! in accept_tcp$",
     # how often the log repeats that a relay cannot be reached
     "replace != with == in keep",
+    # asks the desktop since when nobody used the computer, which CI cannot
+    "in Engine::ask_system$",
+    "replace Engine::ask_system ",
+    # equivalent: no two clock readings are the same
+    "replace > with >= in Engine::unused$",
 ]

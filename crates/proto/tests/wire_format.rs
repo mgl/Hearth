@@ -119,6 +119,7 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
             },
         ),
         ("client.leave_room", ClientMsg::LeaveRoom),
+        ("client.watch_videos", ClientMsg::WatchVideos(false)),
         (
             "client.ping",
             ClientMsg::Ping {
@@ -447,7 +448,7 @@ fn every_variant_is_recorded() {
         .map(|(_, m)| tag(encode(&m).unwrap()))
         .collect();
     // postcard writes the variant index first; the next index must not decode
-    assert_eq!(c.len(), 21);
+    assert_eq!(c.len(), 22);
     assert!(decode::<ClientMsg>(&[c.len() as u8]).is_err());
     assert_eq!(s.len(), 21);
     assert!(decode::<ServerMsg>(&[s.len() as u8]).is_err());

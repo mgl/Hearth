@@ -97,6 +97,15 @@ Those refused learn as little as possible, but never believe that all went well:
 Whoever refuses sees how many people were turned away (up to 1,000), and the calls
 that did not ring as missed.
 
+## Who looks at the videos of a call
+
+The relay is told when a member of a call stops looking at its videos, and when
+they look again: without this, it could not spare them. So it can guess that someone left
+their computer or closed the window. It knows them by a name for this call
+only, and by their address. **Never**, in **Save bandwidth when I am away**,
+leaves only the window. The other members see a camera that is paused as one
+that was turned off.
+
 ## Who is online
 
 Nobody is told that you are online unless you choose to. The status you write is

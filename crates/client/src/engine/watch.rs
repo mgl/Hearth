@@ -8,7 +8,7 @@ use super::*;
 impl Engine {
     pub(super) fn watch(&mut self, on: bool) {
         self.watched = on;
-        self.media.video.watch(on);
+        self.look();
         if !on {
             // their controls went with the window
             if self.notes.recording.is_some() {
@@ -66,6 +66,7 @@ impl Engine {
         self.sounds_progress();
         self.alert_more();
         self.talk_ends();
+        self.follow_absence(Instant::now());
         self.forget_old_keys();
         self.tell_some();
         self.tell_read(RECEIPTS_WAIT);

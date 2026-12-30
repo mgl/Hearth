@@ -144,6 +144,11 @@ sends at most 4 Mb/s of video.
   Video may fill half of a member's queue at most. A member whose downlink
   has no room for video gets none, and does not lower what the others get.
   Otherwise the relay caps senders at what the slowest viewer can take.
+- A member who does not look, because they are away or closed the window, says so
+  to the relay (`WatchVideos`). They get no picture, only the sound of a
+  screen, and hold nobody back. When no other member looks, the relay lowers
+  the cap to 64 kb/s: the sender makes no picture, and the sound of its
+  screen goes on. Who looks again asks for a key frame.
 
 ## Losses
 

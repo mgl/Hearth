@@ -48,6 +48,30 @@ your screen** in the settings.
 
 Wear a headset, or your microphone picks it up too.
 
+## When you are away
+
+A video nobody looks at still takes bandwidth, yours and the relay's. In a
+call, once nobody has used your computer for 10 minutes:
+
+- the videos of the others stop coming to you;
+- your camera is paused: the others no longer see it.
+
+Voices go on, so anyone can call you back, and so does a screen you share.
+Hearth warns you a minute before, over the videos. Everything comes back as soon
+as you move the mouse, press a key or speak, and a notice says that it was
+paused.
+
+You are not away while you use another program, or talk. While someone's screen
+is shown to you, Hearth waits for an hour. In the browser, and on the few Linux
+desktops that do not tell when the computer is used, only what you do in Hearth
+counts.
+
+Choose the delay, or **Never**, in **Settings › Voice and video › Save bandwidth
+when I am away**.
+
+With the window closed, videos do not come at all; the sound of a shared screen
+does.
+
 ## Push to talk
 
 Turn it on in the settings to be heard only while you hold a key,

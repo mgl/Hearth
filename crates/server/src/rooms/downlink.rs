@@ -12,7 +12,8 @@ pub struct DownlinkRate {
     /// The connection's packet counters at the last measure.
     pub(super) counters: Option<(u64, u64)>,
     pub(super) loss: LossMeter,
-    /// What it can take of each video sent to it; `None`: it gets none.
+    /// What it can take of each video sent to it, [`SOUND_ONLY`](hearth_proto::rate::SOUND_ONLY) if it does
+    /// not look; `None`: it gets none.
     pub(super) video: Option<u32>,
     pub(super) cap_sent: u32,
     pub(super) video_sent: u32,
@@ -93,6 +94,8 @@ pub struct Pace {
     /// Its downlink has no room for videos: it gets none, and does not hold
     /// back what the others get.
     pub(super) no_video: AtomicBool,
+    /// It does not look at them: it gets their sound only.
+    pub(super) looks_away: AtomicBool,
 }
 
 impl Pace {

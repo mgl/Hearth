@@ -57,7 +57,8 @@ The first release. Hearth has:
   time. A setting makes closing quit instead.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
-  volume of notifications, quality of videos.
+  volume of notifications, quality of videos, and when those of a call stop
+  because you are away.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and

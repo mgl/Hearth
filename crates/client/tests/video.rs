@@ -175,6 +175,23 @@ async fn a_group_sees_a_camera_and_a_screen() {
     #[cfg(feature = "audio")]
     hear(&b, &c).await;
 
+    // b closes their window: no picture comes any more, but the sound does
+    b.send(Command::Watch(false));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let received = |h: &ClientHandle| h.media_stats().bytes_received;
+    let (before, since) = ([&a, &b].map(received), std::time::Instant::now());
+    #[cfg(feature = "audio")]
+    hear(&b, &c).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let secs = since.elapsed().as_secs_f64();
+    let rate = |i: usize, now: u64| (now - before[i]) as f64 * 8.0 / secs;
+    let rates = [rate(0, received(&a)), rate(1, received(&b))];
+    println!("b/s received: {rates:?}");
+    // the sound takes 64 kb/s and its headers
+    assert!(rates[1] < 150_000.0 && rates[0] > rates[1], "{rates:?}");
+    b.send(Command::Watch(true));
+    see(&b, (Some(c.me), Source::Camera), CAMERA, 5, 0).await;
+
     // and what stops, or leaves, is gone
     c.send(Command::ShowScreen(None));
     call(&b, "end of the screen", |v| {

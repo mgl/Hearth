@@ -77,6 +77,9 @@ impl Relays {
     /// The user did something. After a sleep of the computer, this may come
     /// before the wait ends: it is then too late.
     pub(super) fn seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for app in self.apps(cx) {
+            app.update(cx, |app, _| app.present());
+        }
         if self.idle(window, cx).is_some() {
             self.idle.used();
         }
@@ -100,7 +103,7 @@ impl Relays {
     /// Hears the mouse wherever it goes in the window, a dialog included.
     pub(super) fn watch(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity().downgrade();
-        let counts = self.locks_after().is_some();
+        let counts = self.locks_after().is_some() || self.in_call(cx).is_some();
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {

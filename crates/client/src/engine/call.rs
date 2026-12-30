@@ -85,7 +85,8 @@ impl Engine {
             .is_some_and(|c| c.conv == ConvId::Group(g))
         {
             // our videos go on in the new one
-            let shown = Source::ALL.map(|s| (s, self.media.video.shows(s)));
+            let shown = Source::ALL.map(|s| (s, self.media.video.is_on(s)));
+            let absence = self.absence.clone();
             let nothing = video::platform::Devices::new(
                 self.media.clone(),
                 Arc::default(),
@@ -101,6 +102,10 @@ impl Engine {
                 } else if on {
                     self.media.video.show(s, true);
                 }
+            }
+            if self.call.is_some() {
+                self.absence = absence;
+                self.look();
             }
             self.emit_call();
         }
@@ -143,7 +148,9 @@ impl Engine {
             talking: None,
         });
         self.set_mic();
+        self.absence = Absent::new();
         self.join_room();
+        self.ask_system();
         self.emit_call();
     }
 
@@ -177,6 +184,7 @@ impl Engine {
                 member: calls::member(&c.id, &self.st.me),
                 seat: c.seat,
             });
+            self.say_if_looking();
         }
     }
 

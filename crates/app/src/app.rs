@@ -249,6 +249,8 @@ pub struct HearthApp {
     proxy: ProxySettings,
     alerts: AlertSettings,
     preferences: Preferences,
+    /// When the core was last told that the user is there.
+    told_present: u64,
     /// Whether the system asks for fewer animations, once ours says so.
     system_still: Option<bool>,
     /// How loud people are in calls, in percent, when not 100.
@@ -462,6 +464,7 @@ impl HearthApp {
             proxy: ProxySettings::default(),
             alerts: AlertSettings::default(),
             preferences: Preferences::default(),
+            told_present: 0,
             system_still: None,
             volumes: HashMap::new(),
             volume: None,

@@ -38,6 +38,10 @@ and plugged in again. Three switches process your voice:
 that the connection takes, 1 Mb/s, or 0.3 Mb/s on a slow or metered connection.
 What you receive does not change.
 
+**Save bandwidth when I am away** stops the videos of a call after 5, 10 (by
+default), 30 or 60 minutes without you: see
+[When you are away](../calls/#when-you-are-away).
+
 Two more switches, in the desktop app, are about video:
 
 - **Hardware acceleration for video** has the graphics card encode and decode

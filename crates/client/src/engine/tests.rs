@@ -402,7 +402,7 @@ impl Bench {
     }
 
     /// In [`group`], as its admin if `ours`.
-    fn join_group(&mut self, ours: bool) -> GroupId {
+    pub(super) fn join_group(&mut self, ours: bool) -> GroupId {
         let admin = if ours { self.e.me() } else { *PEER };
         let state = group_of(self, admin);
         let id = state.id;

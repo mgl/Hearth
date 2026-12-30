@@ -241,6 +241,12 @@ impl<'a> Control<'a> {
                 }
                 Ok(())
             }
+            ClientMsg::WatchVideos(on) => {
+                if let Some(r) = self.room.lock().clone() {
+                    r.set_watching(self.client.conn_id, on);
+                }
+                Ok(())
+            }
             _ => self.refuse(0, ErrorCode::BadRequest),
         }
     }
@@ -384,7 +390,8 @@ fn timed(msg: &ClientMsg) -> Option<&'static str> {
         | ClientMsg::BlobPut { .. }
         | ClientMsg::BlobGet { .. }
         | ClientMsg::LeaveRoom
-        | ClientMsg::DownlinkBudget { .. } => return None,
+        | ClientMsg::DownlinkBudget { .. }
+        | ClientMsg::WatchVideos(_) => return None,
     })
 }
 

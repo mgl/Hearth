@@ -35,6 +35,7 @@ use tokio::sync::mpsc;
 #[cfg(any(test, fuzzing))]
 pub mod bench;
 
+mod absence;
 mod alerts;
 mod backup;
 mod call;
@@ -60,6 +61,7 @@ mod status;
 mod sync;
 mod views;
 mod watch;
+use absence::Absent;
 use alerts::{Burst, Told};
 use call::{Call, Talk};
 use files::{Saving, Sending, Upload};
@@ -117,6 +119,8 @@ pub enum Internal {
     /// reopen them (desktop).
     #[cfg_attr(not(native_audio), allow(dead_code))]
     AudioDevicesChanged,
+    /// For how long nobody used this computer, if its system can say.
+    Unused(Option<Duration>),
     /// Someone shows something else, or no longer.
     VideosChanged,
     /// One of our videos stopped by itself, or could not start; without an
@@ -264,6 +268,7 @@ pub struct Engine {
     /// We do what another of our devices did: nobody is told.
     mirroring: bool,
     talk: Talk,
+    absence: Absent,
     floods: Floods,
     receipts: Receipts,
     notices: Notices,
@@ -383,6 +388,7 @@ impl Engine {
             publish_again: false,
             mirroring: false,
             talk: Talk::default(),
+            absence: Absent::new(),
             floods: Floods::default(),
             receipts: Receipts::default(),
             notices: Notices::default(),
@@ -607,6 +613,7 @@ impl Engine {
                     self.restart_audio();
                 }
             }
+            Internal::Unused(d) => self.unused(d, Instant::now()),
             Internal::VideosChanged => {
                 if self.call.is_some() {
                     self.emit_call();
@@ -690,6 +697,7 @@ impl Engine {
                 self.st.auto_lock = minutes;
                 self.dirty = true;
             }
+            Command::Present => self.present(),
             Command::Lock => self.lock(),
             Command::Unlock(p) => self.unlock(&p),
             Command::AddContact { id, name } => self.add_contact(id, &name),
