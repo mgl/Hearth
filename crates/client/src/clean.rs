@@ -39,7 +39,7 @@ pub fn deceives(c: char) -> bool {
 }
 
 /// Whether nothing of `s` shows.
-fn blank(s: &str) -> bool {
+pub fn blank(s: &str) -> bool {
     let joins = |c| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e0fff}');
     s.chars().all(|c| c.is_whitespace() || joins(c))
 }

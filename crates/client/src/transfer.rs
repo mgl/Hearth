@@ -30,7 +30,7 @@ pub use save::{Origin, partial};
 pub use source::{OnDisk, OutFile, Source};
 
 use crate::api::{AttachmentView, ConvId, Event, MAX_FILE, MAX_IN_MEMORY, MsgId};
-use crate::clean::clean;
+use crate::clean::{blank, clean};
 use crate::content::{FileRef, Part};
 use crate::engine::Internal;
 use crate::net::Net;
@@ -124,7 +124,7 @@ pub fn clean_name(name: &str) -> String {
     let n = n
         .trim_start_matches(|c: char| c == '.' || c.is_whitespace())
         .trim_end();
-    if n.is_empty() { "file" } else { n }.into()
+    if blank(n) { "file" } else { n }.into()
 }
 
 /// The attachment of a received message, or `None` when it is unusable.
@@ -717,6 +717,7 @@ mod tests {
         assert_eq!(clean_name(" . .hidden "), "hidden");
         assert_eq!(clean_name("cod\u{202e}gpj.exe"), "codgpj.exe");
         assert_eq!(clean_name("///"), "file");
+        assert_eq!(clean_name(".\u{200c}"), "file", "nobody would see it");
         assert_eq!(clean_name(&"x".repeat(500)).len(), 120);
     }
 
