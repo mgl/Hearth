@@ -44,6 +44,8 @@ const KEEP: Duration = Duration::from_millis(1500);
 /// A piece is not sent again within this time: several members may have
 /// asked for it at once.
 const RESEND_EVERY: Duration = Duration::from_millis(40);
+/// A member who asked for nothing this long starts with a full allowance.
+const FORGET_RESENDS: Duration = Duration::from_secs(10);
 /// Nor is a key frame made more often, whoever asks.
 const KEY_EVERY: Duration = Duration::from_millis(700);
 const SAY_EVERY: Duration = Duration::from_secs(1);
@@ -131,6 +133,32 @@ struct Outgoing {
     allowance: f32,
     /// Sealed packets of recent frames, by source and frame.
     sent: BTreeMap<(Source, u32), Kept>,
+    /// What each member may still have sent again.
+    resent: HashMap<IdentityKey, Resends>,
+}
+
+/// The bytes that one member may ask for again: a second of the video at
+/// once, then a quarter of its rate. More is not loss that sending again
+/// mends, and whoever asks without end would keep the video from going on for
+/// everyone.
+struct Resends {
+    at: Instant,
+    left: f32,
+}
+
+impl Resends {
+    /// Whether `bytes` more may leave for them at `now`, of a video of `bps`.
+    fn take(&mut self, bytes: usize, bps: u32, now: Instant) -> bool {
+        let second = bps.max(MIN_VIDEO) as f32 / 8.;
+        let since = now.saturating_duration_since(self.at).as_secs_f32();
+        self.left = (self.left + since * second / 4.).min(second);
+        self.at = now;
+        let may = self.left >= bytes as f32;
+        if may {
+            self.left -= bytes as f32;
+        }
+        may
+    }
 }
 
 impl Outgoing {
@@ -542,10 +570,19 @@ impl Video {
             .insert((source, number), Kept { since: now, pieces });
     }
 
-    fn resend(&self, source: Source, frame: u32, wanted: &[u16]) {
+    fn resend(&self, to: IdentityKey, source: Source, frame: u32, wanted: &[u16]) {
         let now = Instant::now();
+        let bps = self.ours(source).bps.load(Ordering::Relaxed);
         let mut out = self.out.lock();
         let out = &mut *out;
+        // also while no frame is made, which is when the queue is full
+        out.sent.retain(|_, k| within(KEEP, k.since, now));
+        out.resent.retain(|_, r| within(FORGET_RESENDS, r.at, now));
+        let full = Resends {
+            at: now,
+            left: f32::MAX,
+        };
+        let theirs = out.resent.entry(to).or_insert(full);
         let Some(kept) = out.sent.get_mut(&(source, frame)) else {
             // too old, or never sent: what follows cannot be decoded
             if frame < self.ours(source).next.load(Ordering::Relaxed) {
@@ -564,6 +601,9 @@ impl Video {
             // still in the queue, or just gone
             if left.is_none_or(|t| within(RESEND_EVERY, t, now)) {
                 continue;
+            }
+            if !theirs.take(packet.len(), bps, now) {
+                break;
             }
             *left = None;
             out.queued += packet.len();
@@ -682,7 +722,7 @@ impl Video {
                     source,
                     frame,
                     pieces,
-                }) if of == *self.me.lock() => self.resend(source, frame, &pieces),
+                }) if of == *self.me.lock() => self.resend(from, source, frame, &pieces),
                 Some(Control::Refresh { of, source }) if of == *self.me.lock() => {
                     self.ours(source).key_wanted.store(true, Ordering::Relaxed);
                 }
@@ -1553,6 +1593,58 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn nobody_has_a_video_sent_again_without_end() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut r = Resends {
+            at: t0,
+            left: f32::MAX,
+        };
+        // 800 kb/s: 100 kB at once, then 25 kB a second
+        assert!(r.take(60_000, 800_000, t0) && r.take(40_000, 800_000, t0));
+        assert!(!r.take(1, 800_000, t0));
+        assert!(!r.take(25_001, 800_000, at(1000)));
+        assert!(r.take(25_000, 800_000, at(1000)));
+        assert!(
+            !r.take(100_001, 800_000, at(60_000)),
+            "no more than a second"
+        );
+        assert!(r.take(100_000, 800_000, at(60_000)));
+        // a video that has no rate yet has the least one
+        let least = MIN_VIDEO as usize / 8;
+        assert!(!r.take(least + 1, 0, at(120_000)) && r.take(least, 0, at(120_000)));
+
+        // whoever asks for all of it again and again
+        let (mut a, b) = pair();
+        a.video().show(CAMERA, true);
+        a.video().set_budget(MAX_WIRE + MAX_VIDEO);
+        a.frame(CAMERA, true, 30_000);
+        a.tick(1000);
+        let bps = a.video().camera.bps.load(Ordering::Relaxed);
+        let waiting = a.video().out.lock().queued;
+        let other = random();
+        for round in 0..20 {
+            let long_ago = Instant::now().checked_sub(Duration::from_secs(1));
+            for k in a.video().out.lock().sent.values_mut() {
+                k.since = Instant::now();
+                k.pieces.iter_mut().for_each(|p| p.1 = long_ago);
+            }
+            a.video().resend(b.id, CAMERA, 0, &[]);
+            if round == 19 {
+                // someone else still gets what they lack
+                let before = a.video().out.lock().queued;
+                a.video().resend(other, CAMERA, 0, &[1]);
+                assert!(a.video().out.lock().queued > before);
+            }
+        }
+        let again = a.video().out.lock().queued - waiting;
+        assert!(again > 30_000, "all of it once: {again}");
+        // a second of it, and what little time the test took
+        let second = bps as usize / 8;
+        assert!(again < second + second / 20, "{again} of {second}");
+    }
+
+    #[test]
     fn an_answer_goes_through_the_relay_twice() {
         let (mut a, mut b) = pair();
         a.video().show(CAMERA, true);
@@ -1623,7 +1715,7 @@ pub(crate) mod tests {
         // pieces that are no longer there: a key frame instead
         for (frame, key) in [(99, false), (4, false), (3, false), (2, true)] {
             (a.video().out.lock().sent).retain(|(_, n), _| *n == 3);
-            a.video().resend(CAMERA, frame, &[]);
+            a.video().resend(b.id, CAMERA, frame, &[]);
             assert_eq!(wanted(&a), key, "frame {frame}");
         }
     }

@@ -18,6 +18,9 @@ const REFRESH_EVERY: Duration = Duration::from_millis(400);
 /// A frame later than this is given up: a key frame is quicker, or the video
 /// too far behind the voice.
 const GIVE_UP: Duration = Duration::from_millis(900);
+/// Frames asked for again at once, at most: more are lost when the link is
+/// too bad for asking to help.
+const MAX_AGAIN: usize = 4;
 /// Frames, and bytes, waiting for an earlier one.
 const MAX_FRAMES: u32 = 90;
 const MAX_BYTES: usize = 4 << 20;
@@ -255,12 +258,22 @@ impl Receiver {
         let waiting = self.next.is_none();
         let mut asks = Vec::new();
         let mut room = MAX_ASKED;
-        for (n, f) in &mut self.frames {
+        // without a frame to go on from, only the latest key frame is of use.
+        // Otherwise the sender chooses how many requests each of its packets
+        // costs us, by starting frames that it never ends
+        let most = if waiting { 1 } else { MAX_AGAIN };
+        let frames = self.frames.iter_mut();
+        let frames: Box<dyn Iterator<Item = _>> = match waiting {
+            true => Box::new(frames.rev().filter(|(_, f)| f.is_key()).take(1)),
+            false => Box::new(frames),
+        };
+        for (n, f) in frames {
             let since = |t: Instant| now.saturating_duration_since(t);
             // the pieces of the last frame may still be on their way
             let settled = if Some(*n) == last { f.touched } else { f.since };
             if f.complete()
                 || room == 0
+                || asks.len() == most
                 || waiting && !f.is_key()
                 || since(settled) < PATIENCE
                 || f.asked.is_some_and(|t| since(t) < every)
@@ -497,7 +510,15 @@ mod tests {
         let mut b = Bench::started();
         b.push(&frame(MAX_FRAMES, false, 1));
         assert_eq!(b.r.frames.len(), MAX_FRAMES as usize);
-        assert_eq!(b.after(15).len(), MAX_FRAMES as usize - 1);
+        assert_eq!(b.after(15).len(), MAX_AGAIN, "the first ones");
+        // nor does who starts many key frames get a request for each
+        let mut b = Bench::new();
+        for n in 1..=MAX_FRAMES {
+            b.push(&frame(n, true, 2)[..1]);
+        }
+        assert_eq!(b.r.frames.len(), MAX_FRAMES as usize);
+        assert_eq!(b.after(15), [again(MAX_FRAMES, &[1])], "the latest");
+        assert!(b.after(15).is_empty(), "asked a moment ago");
         // as many bytes as allowed, then one more
         let mut b = Bench::started();
         let mut left = MAX_BYTES;
