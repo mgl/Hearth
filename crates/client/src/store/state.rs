@@ -520,7 +520,10 @@ impl State {
             let first = q
                 .iter()
                 .position(|p| Some(p.msg.sender) == most.map(|m| m.0));
-            gone.extend(q.remove(first.unwrap_or(0)).map(|p| p.msg.group));
+            let Some(old) = q.remove(first.unwrap_or(0)) else {
+                break;
+            };
+            gone.push(old.msg.group);
         }
         gone
     }
