@@ -538,6 +538,9 @@ mod tests {
             let opened = connector.open(cfg).await.unwrap();
             let quic = matches!(opened.0, NativeLink::Quic(_));
             assert_eq!(connector.udp, Some(quic));
+            // QUIC measures its path, TCP hides it
+            let rtt = crate::net::link::Link::path(&opened.0).rtt_ms;
+            assert_eq!(rtt.is_some(), quic);
             quic
         };
         assert_eq!(tokio::join!(open(&back), open(&blocked)), (true, false));

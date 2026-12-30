@@ -194,6 +194,10 @@ exclude_re = [
     # messages sent already go again without end: a test fails, but others
     # that wait for silence never finish, and it counts as a timeout
     "replace \\|\\| with && in Engine::send_outbox",
+    # a link that always has something to read, of no length: who reads it
+    # never waits again, the tests hang, and it counts as a timeout
+    "replace (Wire::read_datagram|native::<impl Link for NativeLink>::recv_datagram) -> \\S+ with (Some|Ok)\\(Default::default\\(\\)\\)",
+    "replace native::<impl ByteSource for NativeRecv>::read -> Result<Option<usize>> with Ok\\(Some\\(0\\)\\)",
     # a transfer waits for itself: a test fails, but others wait for its end
     # for ever, and it counts as a timeout
     "replace match guard self\\.q\\.is_empty\\(\\) with true in Window<'a>::room",
