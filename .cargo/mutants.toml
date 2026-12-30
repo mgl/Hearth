@@ -189,7 +189,7 @@ exclude_re = [
     "replace < with <= in Engine::flush$",
     # messages sent already go again without end: a test fails, but others
     # that wait for silence never finish, and it counts as a timeout
-    "replace && with \\|\\| in Engine::send_outbox",
+    "replace \\|\\| with && in Engine::send_outbox",
     # a transfer waits for itself: a test fails, but others wait for its end
     # for ever, and it counts as a timeout
     "replace match guard self\\.q\\.is_empty\\(\\) with true in Window<'a>::room",
