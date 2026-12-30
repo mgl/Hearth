@@ -49,7 +49,7 @@ default relay into the page, so users do not have to type it.
 
 | Parameter | Effect |
 |---|---|
-| `relay=host:port` | Relay to connect to. Default: the relay the page names, or the one typed at the first start if it names an empty one, else this page's host on port 7443. Browsers use the relay's UDP port with WebTransport (ALPN `h3`), or its TCP port with a WebSocket when UDP is blocked; desktop clients use the same port with ALPN `hearth/1`. |
+| `relay=host:port` | Relay of a profile that has none yet: it never moves an existing profile to another relay (change it in the settings). Default: the relay the page names, or the one typed at the first start if it names an empty one, else this page's host on port 7443. Browsers use the relay's UDP port with WebTransport (ALPN `h3`), or its TCP port with a WebSocket when UDP is blocked; desktop clients use the same port with ALPN `hearth/1`. |
 | `pins=hash,hash` | SHA-256 hashes of the relay's browser certificates, for relays without a CA certificate (see below). |
 | `profile=name` | Profile to open (default `default`); each profile is a separate identity in the browser's storage. |
 | `audio=0` | No microphone or speaker: text only. |

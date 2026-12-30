@@ -151,7 +151,9 @@ pub(crate) struct Relays {
     /// Why there is none.
     failed: Option<SharedString>,
     /// Links to follow once all the profiles are open.
-    links: Vec<Link>,
+    /// Links to follow, and whether the user chose each one in the app: one
+    /// that came from outside is shown first, and does nothing by itself.
+    links: Vec<(Link, bool)>,
     modal: Option<Modal>,
     backing_up: Option<backups::BackingUp>,
     restoring: Option<backups::Restoring>,
@@ -199,7 +201,7 @@ impl Relays {
             while let Ok(link) = links.recv().await {
                 let followed = this.update_in(cx, |this, window, cx| {
                     match Link::parse(&link) {
-                        Some(link) => this.follow(link, window, cx),
+                        Some(link) => this.follow(link, false, window, cx),
                         None if link.is_empty() => {}
                         None => tracing::warn!("not a valid invite link"),
                     }
@@ -360,7 +362,7 @@ impl Relays {
             }
             Asked::Restored => self.restored(app, window, cx),
             Asked::NotRestored { here } => self.not_restored(*here, window, cx),
-            Asked::Follow(link) => self.follow(link.clone(), window, cx),
+            Asked::Follow(link) => self.follow(link.clone(), true, window, cx),
             Asked::Show => {
                 let of = |s: &Space| s.app(cx).is_some_and(|a| a == app);
                 if let Some(i) = self.spaces.iter().position(of) {
@@ -463,8 +465,8 @@ impl Relays {
 
     /// Go to whom a link is about: on their relay, which it may be the first
     /// to name.
-    fn follow(&mut self, link: Link, window: &mut Window, cx: &mut Context<Self>) {
-        self.links.push(link);
+    fn follow(&mut self, link: Link, chosen: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.links.push((link, chosen));
         self.follow_links(window, cx);
     }
 
@@ -483,11 +485,19 @@ impl Relays {
         {
             return;
         }
-        for link in std::mem::take(&mut self.links) {
+        for (link, chosen) in std::mem::take(&mut self.links) {
             match self.leads_to(&link, cx) {
-                Some(i) => {
+                Some(i) if chosen => {
                     self.show(i, false, window, cx);
                     self.send_to(i, link.open(), cx);
+                }
+                // anyone can make the system open a link: the user reads whom
+                // it is about, and decides
+                Some(i) => {
+                    self.show(i, false, window, cx);
+                    if let Some(app) = self.spaces[i].app(cx).cloned() {
+                        app.update(cx, |app, cx| app.open_add_contact(Some(link), window, cx));
+                    }
                 }
                 None => self.open_add(Some(link), window, cx),
             }

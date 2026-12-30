@@ -154,9 +154,10 @@ impl Sealer {
         passphrase: &str,
         here: &[IdentityKey],
     ) -> Result<(Self, State)> {
-        let (sealer, pages, st) = Self::open(backup, Some(passphrase), |_| None)?;
+        let (sealer, pages, mut st) = Self::open(backup, Some(passphrase), |_| None)?;
         anyhow::ensure!(pages.is_empty(), "this is a profile, not a backup");
         anyhow::ensure!(!here.contains(&st.me), AlreadyHere);
+        st.start_as_a_backup();
         Ok((sealer, st))
     }
 

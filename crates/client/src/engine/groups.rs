@@ -234,9 +234,19 @@ impl Engine {
             return;
         }
         let g = state.id;
+        // only an administrator we asked lets us in a group we asked to join:
+        // anyone else who knows its id would make us take theirs for it
+        let asked = self.st.asked_to_join(&g, &from);
+        let request = self.st.groups.get(&g).is_some_and(|gr| !gr.accepted);
+        if asked && request {
+            // what someone else sent in its name makes way
+            self.st.groups.remove(&g);
+        }
         let Some(gr) = self.st.groups.get_mut(&g) else {
             if state.invites(&from, &me) {
-                let asked = self.st.joining.remove(&g).is_some();
+                if asked {
+                    self.st.joining.remove(&g);
+                }
                 // or made on another of our devices
                 let accepted = asked || from == me || self.st.takes_groups_of(&from);
                 self.st.groups.insert(g, Group::new(state, from, accepted));
@@ -315,6 +325,7 @@ impl Engine {
     pub(super) fn asked_to_join(&mut self, from: IdentityKey, group: GroupId, link: [u8; 16]) {
         let me = self.me();
         let ours = self.st.groups.get(&group);
+        let member = ours.is_some();
         if let Some(gr) = ours.filter(|g| g.state.rank(&me).is_some()) {
             if gr.state.members.contains(&from) {
                 // they may have lost it
@@ -329,7 +340,11 @@ impl Engine {
                 self.no_place_for(&from, &group);
             }
         }
-        self.send_direct(from, DirectContent::JoinRefused { group }, None);
+        // an answer tells that this app runs: none to a stranger who names
+        // a group that is not ours
+        if member || self.welcome(&from) {
+            self.send_direct(from, DirectContent::JoinRefused { group }, None);
+        }
     }
 
     /// An administrator will not let us in: give up once none is left to.
@@ -516,9 +531,19 @@ mod tests {
             on: false,
         });
         assert_eq!(b.e.group_view(&g).unwrap().link, None);
+        // naming a group that is not ours does not tell a stranger that this
+        // app runs, but a contact reads that the link is of no use
         b.e.direct(*PEER, 0, join([9; 16], link));
+        assert!(waiting(&mut b, *PEER).is_empty());
+        let friend = random();
+        b.e.command(Command::AddContact {
+            id: friend,
+            name: "Friend".into(),
+        });
+        waiting(&mut b, friend);
+        b.e.direct(friend, 0, join([9; 16], link));
         assert!(matches!(
-            waiting(&mut b, *PEER)[..],
+            waiting(&mut b, friend)[..],
             [DirectContent::JoinRefused { .. }]
         ));
         // a member who is no administrator lets nobody in
@@ -526,6 +551,30 @@ mod tests {
         b.e.st.groups.get_mut(&theirs).unwrap().state.link = Some(*LINK);
         b.e.direct(*PEER, 0, join(theirs, *LINK));
         assert_eq!(members(&b, theirs).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn only_who_was_asked_lets_us_in_a_group() {
+        let mut b = Bench::new("asked-only");
+        let (me, other) = (b.e.me(), random());
+        let real = GroupState::new("team".into(), *PEER, vec![*PEER, me]);
+        let mut theirs = GroupState::new("team".into(), other, vec![other, me]);
+        theirs.id = real.id;
+        let g = real.id;
+        b.e.command(Command::JoinGroup(GroupInvite {
+            group: g,
+            link: *LINK,
+            name: "team".into(),
+            admins: vec![*PEER],
+            relay: None,
+        }));
+        b.e.direct(other, 0, DirectContent::GroupState(theirs));
+        assert!(b.e.st.joining.contains_key(&g), "still waiting");
+        assert!(b.e.st.groups.get(&g).is_none_or(|gr| !gr.accepted));
+        b.e.direct(*PEER, 0, DirectContent::GroupState(real));
+        let gr = &b.e.st.groups[&g];
+        assert!(gr.accepted && b.e.st.joining.is_empty());
+        assert!(gr.state.rank(&PEER).is_some() && !gr.state.members.contains(&other));
     }
 
     #[tokio::test]

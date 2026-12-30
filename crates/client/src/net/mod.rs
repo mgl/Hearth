@@ -327,7 +327,8 @@ pub fn parse_server(s: &str) -> Result<(String, Vec<[u8; 32]>)> {
     if addr.is_empty() {
         anyhow::bail!("empty server address");
     }
-    if addr.contains(|c: char| c.is_whitespace() || c.is_control()) {
+    // nor what would make it read as another host than the one it reaches
+    if addr.contains(|c: char| c.is_whitespace() || c.is_control() || "@/?\\".contains(c)) {
         anyhow::bail!("not a server address: {addr:?}");
     }
     let mut pins = Vec::new();

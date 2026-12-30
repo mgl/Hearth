@@ -146,7 +146,7 @@ impl Engine {
     // ------------------------------------------------------------- passes
 
     /// Whether `person` is no stranger to us: they get our pass.
-    fn welcome(&self, person: &IdentityKey) -> bool {
+    pub(super) fn welcome(&self, person: &IdentityKey) -> bool {
         let there = |g: &Group| g.accepted && g.state.members.contains(person);
         *person == self.me()
             || !self.st.blocked.contains_key(person)

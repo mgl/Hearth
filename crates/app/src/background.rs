@@ -441,7 +441,7 @@ impl Away {
 
     fn on_link(&mut self, link: String, cx: &mut Context<Self>) {
         match Link::parse(&link) {
-            Some(link) => self.left.links.push(link),
+            Some(link) => self.left.links.push((link, false)),
             None if link.is_empty() => {}
             None => tracing::warn!("not a valid invite link"),
         }

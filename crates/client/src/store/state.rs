@@ -488,6 +488,20 @@ impl State {
         Ok(Sealer::create(Some(passphrase))?.seal(copy))
     }
 
+    /// A backup was just opened: it has nothing that belongs to a machine or
+    /// that goes on by itself, whoever wrote the file. A copy that says
+    /// otherwise would save a file where it chooses, or send one.
+    pub fn start_as_a_backup(&mut self) {
+        self.tokens = Arc::default();
+        self.proxy = ProxySettings::default();
+        self.preferences.downloads = None;
+        self.in_voice.clear();
+        self.entered = None;
+        self.uploads.clear();
+        self.saves.clear();
+        self.restored = true;
+    }
+
     /// Whether the user took `id` as a contact.
     pub fn trusts(&self, id: &IdentityKey) -> bool {
         self.contacts.get(id).is_some_and(|c| c.accepted)
@@ -515,7 +529,7 @@ impl State {
         use DirectContent::*;
         match content {
             GroupState(s) => {
-                let new = !self.groups.contains_key(&s.id) && !self.joining.contains_key(&s.id);
+                let new = !self.groups.contains_key(&s.id) && !self.asked_to_join(&s.id, from);
                 let may = self.privacy.requests || self.trusts(from);
                 let taken = may && self.privacy.groups != Inviters::Nobody;
                 new && s.invites(from, &self.me) && !taken
@@ -525,6 +539,11 @@ impl State {
             }
             _ => false,
         }
+    }
+
+    /// Whether `from` is an administrator whom we asked to let us in `group`.
+    pub fn asked_to_join(&self, group: &GroupId, from: &IdentityKey) -> bool {
+        self.joining.get(group).is_some_and(|a| a.contains(from))
     }
 
     /// Strangers who wrote and groups they invited us to, unanswered.
@@ -542,7 +561,7 @@ impl State {
         match content {
             GroupLeave { .. } | NotJoining { .. } | SenderKey(_) | VoicePresence { .. } => false,
             GroupState(s) if self.groups.contains_key(&s.id) => false,
-            GroupState(s) if self.joining.contains_key(&s.id) => false,
+            GroupState(s) if self.asked_to_join(&s.id, from) => false,
             GroupState(_) => {
                 blocked || !self.takes_groups_of(from) && self.requests() >= REQUESTS_MAX
             }
@@ -706,6 +725,18 @@ impl State {
             }
         }
         Ok(self.relay.as_ref().expect("just set"))
+    }
+
+    /// Start on the relay that the app was given. In a browser it comes from
+    /// the address of the page, which anyone can write in a link: it is for
+    /// a profile that has no relay yet, and never moves one. It can still
+    /// bring the new certificates of the same relay, after a long absence.
+    pub fn start_on(&mut self, addr: &str, from_a_page: bool) -> anyhow::Result<()> {
+        let (given, _) = crate::net::parse_server(addr)?;
+        if !from_a_page || self.relay.as_ref().is_none_or(|r| r.addr == given) {
+            self.use_relay(addr)?;
+        }
+        Ok(())
     }
 
     /// A request id. They stay below 2^31: transfers use the upper half.
