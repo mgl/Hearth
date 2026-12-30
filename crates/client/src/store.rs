@@ -28,7 +28,7 @@ mod tests;
 use anyhow::Result;
 use hearth_proto::IdentityKey;
 
-pub use seal::{AlreadyHere, Locked, Sealer};
+pub use seal::{AlreadyHere, Locked, OtherVersion, Sealer};
 pub use state::*;
 
 #[cfg(target_arch = "wasm32")]

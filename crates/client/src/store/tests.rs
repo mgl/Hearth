@@ -1,6 +1,7 @@
 use super::cut;
+use super::history::Pages;
 use super::history::{IDS, PAGE};
-use super::seal::argon2_key;
+use super::seal::{MAGIC, argon2_key};
 use super::*;
 use crate::api::{
     AttachmentView, Audience, ConvId, MAX_PINS, MessageStatus, MessageView, Pin, Status,
@@ -236,12 +237,128 @@ fn a_state_file_cut_short_or_foreign_is_corrupted() {
     };
     // sealing nothing leaves the header, the nonce and the tag alone
     let empty = sealer.seal(Vec::new());
-    assert_eq!(error(&empty), "decode state", "long enough to decrypt");
+    let other = OtherVersion.to_string();
+    assert_eq!(error(&empty), other, "long enough to decrypt");
     assert_eq!(error(&empty[..empty.len() - 1]), "state file corrupted");
     assert_eq!(error(&[]), "state file corrupted");
     let mut foreign = empty;
     foreign[0] ^= 1;
     assert_eq!(error(&foreign), "state file corrupted");
+}
+
+#[test]
+fn a_profile_of_another_version_is_not_corrupted() {
+    let sealer = Sealer::create(Some("horse")).unwrap();
+    let (mut state, _) = sealer.save(&Pages::default(), &mut State::new(0)).unwrap();
+    let error = |b: &[u8]| match Sealer::open(b, None, |_| None) {
+        Ok(_) => panic!("opened"),
+        Err(e) => format!("{e:#}"),
+    };
+    assert_eq!(error(&state), Locked::NeedsPassphrase.to_string());
+    for version in [state[4] - 1, state[4] + 1] {
+        state[4] = version;
+        assert!(OtherVersion::is(&error(&state)), "before any passphrase");
+    }
+    assert!(!OtherVersion::is("state file corrupted"));
+}
+
+/// A state with one of each, as a map gives its entries in no set order.
+fn filled() -> State {
+    let mut st = State::new(0);
+    let (other, id) = ([9; 32], [1; 16]);
+    let devices = st.own_devices.verify(&st.me).unwrap();
+    st.people.insert(other, Person { devices });
+    st.strangers.push_back(other);
+    st.pass_told.insert(other);
+    st.passes.insert(other, id);
+    st.left_out.insert(A, 1);
+    st.list_sent.insert(other, 1);
+    st.heard.insert(other, 1);
+    st.did.insert((1, A), 1);
+    st.display_name = "Ada".into();
+    st.picture = Some(Arc::new(vec![1]));
+    let text = "Away".into();
+    st.status = Some(Status { text, until: None });
+    st.turned_away.insert(other);
+    st.auto_lock = Some(5);
+    let key = SharedSeal::status(&[1; 32]);
+    st.status_given.insert(other, (key.clone(), 1));
+    st.status_keys.insert(other, key);
+    let contact = Contact {
+        name: "Bob".into(),
+        announced: None,
+        picture: None,
+        status: None,
+        accepted: true,
+        unread: 1,
+        alerts: Default::default(),
+        pinned: true,
+        lifetime: Some(60),
+        calls: true,
+        profile_sent: true,
+    };
+    st.contacts.insert(other, contact);
+    join(&mut st, "a", id, [3; 32]);
+    let (key, sent_to) = (OwnSenderKey::generate(), [other].into());
+    st.own_keys.insert(id, OwnGroupKey { key, sent_to });
+    st.joining.insert(id, [other].into());
+    st.blocked.insert([8; 32], "Eve".into());
+    st.push_history(message(1, Some(outgoing().view)));
+    st.outbox.push_back(OutboxItem {
+        req: 1,
+        to: vec![other],
+        payload: vec![1],
+        msg: Some((A, id)),
+        created: 1,
+        ephemeral: false,
+        handshake: None,
+        sent: false,
+    });
+    let part = Part {
+        blob: id,
+        key: [2; 32],
+    };
+    let mut sent = outgoing();
+    sent.parts.push(part.clone());
+    st.uploads.insert(id, sent);
+    let file = FileRef {
+        parts: vec![part],
+        size: 1,
+        name: String::new(),
+        mime: String::new(),
+        dims: None,
+        duration_ms: None,
+    };
+    st.files.insert(id, file);
+    st.saves.insert(id, (A, "b".into()));
+    st.use_relay("relay.example:1").unwrap();
+    st.volumes.insert(other, 50);
+    st.language = Some("fr".into());
+    st.device_names.insert(other, "Laptop".into());
+    st.in_voice.insert(id, [other].into());
+    st.entered = Some(id);
+    st
+}
+
+/// Someone whose profile has another format has to be told so: a state kept
+/// from when the format took its version must still be read, and written the
+/// same.
+#[test]
+fn a_change_of_format_has_a_new_version() {
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/profile.bin");
+    let kept = std::fs::read(file).unwrap_or_default();
+    let version = &MAGIC[4..];
+    if std::env::var_os("HEARTH_BLESS").is_some() {
+        assert!(!kept.starts_with(version), "raise the version in MAGIC");
+        let state = postcard::to_allocvec(&(Pages::default(), filled())).unwrap();
+        std::fs::write(file, [version, &state].concat()).unwrap();
+        return;
+    }
+    let how = "the format of the profiles changed: raise the version in MAGIC \
+               (store/seal.rs), then run this test once with HEARTH_BLESS=1";
+    let state = kept.strip_prefix(version).expect(how);
+    let read: (Pages, State) = postcard::from_bytes(state).expect(how);
+    assert!(postcard::to_allocvec(&read).unwrap() == state, "{how}");
 }
 
 #[test]
