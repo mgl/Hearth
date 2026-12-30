@@ -28,8 +28,8 @@ pub(super) struct Call {
     pub(super) allowed: BTreeSet<IdentityKey>,
     /// Who has our key, and so hears us.
     pub(super) in_room: BTreeSet<IdentityKey>,
-    /// Those of them whose key we have.
-    pub(super) keyed: BTreeSet<IdentityKey>,
+    /// Those of them whose key we have, and the epoch of the last one.
+    pub(super) keyed: BTreeMap<IdentityKey, u32>,
     /// The last key of those who are not in the room, as far as we know.
     pub(super) early: BTreeMap<IdentityKey, (Instant, u32, MediaKey)>,
     /// Since when each one has the key of this epoch: those before it are to
@@ -56,7 +56,7 @@ impl Call {
     fn hear(&mut self, media: &MediaShared, from: IdentityKey, epoch: u32, key: &MediaKey) -> bool {
         media.receiver.lock().add_key(from, epoch, key);
         self.current.insert(from, (Instant::now(), epoch));
-        self.keyed.insert(from)
+        self.keyed.insert(from, epoch).is_none()
     }
 }
 
@@ -130,7 +130,7 @@ impl Engine {
             phase,
             allowed,
             in_room: BTreeSet::new(),
-            keyed: BTreeSet::new(),
+            keyed: BTreeMap::new(),
             early: BTreeMap::new(),
             current: BTreeMap::new(),
             back: false,
@@ -300,15 +300,9 @@ impl Engine {
         }
         let conv = c.conv;
         let direct_ended = matches!(conv, ConvId::Direct(_)) && had_peers && now_in.is_empty();
-        // rotate our key on every membership change: leavers can't listen to the
-        // future, joiners can't decrypt the past
-        c.epoch = c.epoch.wrapping_add(1);
-        let (call, epoch, key) = (c.id, c.epoch, OwnKey::new(now_in.len()));
-        self.set_media_key(epoch, &key, Some(Duration::from_millis(150)));
-        for (place, p) in now_in.into_iter().enumerate() {
-            let key = key.given_to(place);
-            self.send_direct(p, DirectContent::CallKey { call, epoch, key }, None);
-        }
+        // on every membership change: leavers can't listen to the future,
+        // joiners can't decrypt the past
+        self.change_media_key();
         if direct_ended {
             self.emit(Event::Notice(text!("Call ended.")));
             self.end_call();
@@ -319,6 +313,19 @@ impl Engine {
             self.emit_group(&g);
         }
         self.emit_call();
+    }
+
+    /// Take a new media key, and give it to those in the room.
+    fn change_media_key(&mut self) {
+        let Some(c) = self.call.as_mut() else { return };
+        c.epoch = c.epoch.wrapping_add(1);
+        let (call, epoch, to) = (c.id, c.epoch, c.in_room.clone());
+        let key = OwnKey::new(to.len());
+        self.set_media_key(epoch, &key, Some(Duration::from_millis(150)));
+        for (place, p) in to.into_iter().enumerate() {
+            let key = key.given_to(place);
+            self.send_direct(p, DirectContent::CallKey { call, epoch, key }, None);
+        }
     }
 
     /// Forget the keys that are no longer used: what was said must stay secret
@@ -462,8 +469,20 @@ impl Engine {
         if !c.in_room.contains(&from) {
             let early = (Instant::now(), epoch, key.clone());
             c.early.insert(from, early);
-        } else if c.hear(&self.media, from, epoch, key) {
+            return;
+        }
+        // Keys only go up: they stopped and came back before the relay saw
+        // them leave. They lost our key, and theirs starts over.
+        let back = c.keyed.get(&from).is_some_and(|last| epoch <= *last);
+        if back {
+            self.media.receiver.lock().remove_sender(&from);
+            self.media.video.remove(&from);
+        }
+        if c.hear(&self.media, from, epoch, key) || back {
             self.emit_call();
+        }
+        if back {
+            self.change_media_key();
         }
     }
 

@@ -1,0 +1,329 @@
+//! What the user hears of the limits.
+
+use super::super::bench::DIRECT;
+use super::super::send::PENDING_ENVELOPES_MAX;
+use super::*;
+
+impl Bench {
+    /// The notices and errors since the last call.
+    fn warned(&mut self) -> Vec<String> {
+        let told = self.told().into_iter();
+        let told = told.filter_map(|e| match e {
+            Event::Notice(s) | Event::Error(s) => Some(s.to_string()),
+            _ => None,
+        });
+        told.collect()
+    }
+
+    /// The only one, which says `what`.
+    #[track_caller]
+    fn warned_of(&mut self, what: &str) {
+        let warned = self.warned();
+        assert!(warned.len() == 1 && warned[0].contains(what), "{warned:?}");
+    }
+
+    /// A message to send, waiting for the relay's answer.
+    fn sends(&mut self, req: u32, to: &[IdentityKey], msg: Option<(ConvId, MsgId)>) {
+        self.e.st.outbox.push_back(OutboxItem {
+            req,
+            to: to.to_vec(),
+            payload: vec![],
+            msg,
+            created: 0,
+            ephemeral: false,
+            handshake: None,
+            sent: true,
+        });
+    }
+
+    fn refuses(&mut self, req: u32, code: ErrorCode) {
+        self.e.server_msg(ServerMsg::Error { req, code });
+    }
+
+    /// The id of what we said last there.
+    fn said_last(&self, conv: ConvId) -> MsgId {
+        self.e.st.history[&conv].iter().last().unwrap().id
+    }
+}
+
+#[tokio::test]
+async fn requests_turned_away_are_told_once_until_there_is_room() {
+    let mut b = Bench::new("away");
+    let people: Vec<IdentityKey> = (0..REQUESTS_MAX).map(|_| random()).collect();
+    for p in &people {
+        b.receive_text(*p);
+    }
+    assert!(b.warned().is_empty());
+    b.receive_text(random());
+    b.warned_of("100 requests are waiting");
+    b.receive_text(random());
+    // someone already there writes again: still no room
+    b.receive_text(people[0]);
+    b.receive_text(random());
+    assert!(b.warned().is_empty(), "once");
+
+    // whom we block is not worth a word
+    b.e.command(Command::RemoveContact(people[0]));
+    b.receive_text(random());
+    assert!(b.warned().is_empty(), "there was room");
+    b.receive_text(random());
+    b.warned_of("turned away");
+    let mut b = Bench::new("away-blocked");
+    b.e.st.blocked.insert(*PEER, String::new());
+    b.receive_text(*PEER);
+    assert!(b.warned().is_empty());
+}
+
+#[tokio::test]
+async fn messages_that_were_never_read_are_told_once() {
+    let mut b = Bench::new("unread");
+    let mut key = OwnSenderKey::generate();
+    let mut early = |b: &mut Bench| {
+        b.e.group_message(key.encrypt(*GROUP, *PEER, &[b.e.me()], &[]), 0);
+    };
+    for _ in 0..PENDING_GROUP_MAX {
+        early(&mut b);
+    }
+    assert!(b.warned().is_empty());
+    early(&mut b);
+    b.warned_of("could not be read");
+    early(&mut b);
+    assert!(b.warned().is_empty());
+
+    // those of groups we do not know
+    let mut b = Bench::new("unknown");
+    let sealed = SharedSeal::group(&random()).seal(b"hello");
+    for _ in 0..PENDING_SEALED_MAX {
+        b.e.deliver(0, sealed.clone());
+    }
+    assert_eq!(b.e.st.pending_sealed.len(), PENDING_SEALED_MAX);
+    assert!(b.warned().is_empty());
+    b.e.deliver(0, sealed);
+    b.warned_of("could not be read");
+}
+
+#[tokio::test]
+async fn a_message_nobody_gets_is_marked_so() {
+    let mut b = Bench::new("refused");
+    b.e.ensure_contact(*PEER, true);
+    b.e.st.contacts.get_mut(&*PEER).unwrap().name = "Bob".into();
+    let [phone, laptop] = [random(), random()];
+    b.has_devices(*PEER, 1, &[phone, laptop]);
+    let say = |b: &mut Bench, first: u32| {
+        b.send_text(*DIRECT, "hello");
+        // in our own hands from here
+        b.e.st.pending_plain.clear();
+        let msg = Some((*DIRECT, b.said_last(*DIRECT)));
+        b.sends(first, &[phone], msg);
+        b.sends(first + 1, &[laptop], msg);
+        b.told();
+    };
+    let status = |b: &Bench| *b.statuses(*DIRECT).last().unwrap();
+    use ErrorCode::*;
+    use MessageStatus::*;
+
+    say(&mut b, 1001);
+    b.refuses(1001, QueueFull);
+    b.warned_of("Bob misses messages");
+    assert_eq!(status(&b), Pending, "the other one may take it");
+    b.refuses(1002, QueueFull);
+    assert_eq!(status(&b), Failed);
+    assert!(b.warned().is_empty(), "once");
+
+    // one of them has it
+    say(&mut b, 1003);
+    b.refuses(1003, QueueFull);
+    b.e.server_msg(ServerMsg::Sent { req: 1004 });
+    assert_eq!(status(&b), Sent);
+    assert!(b.warned().is_empty());
+    say(&mut b, 1005);
+    b.e.server_msg(ServerMsg::Sent { req: 1005 });
+    b.refuses(1006, QueueFull);
+    assert_eq!(status(&b), Sent);
+    b.warned_of("Bob misses messages");
+
+    say(&mut b, 1007);
+    b.refuses(1007, TooLarge);
+    b.warned_of("TooLarge");
+    b.e.st.outbox.clear();
+    say(&mut b, 1009);
+    b.refuses(1009, TooLarge);
+    b.refuses(1010, TooLarge);
+    assert_eq!(status(&b), Failed);
+
+    // while it waits for keys, it may still leave
+    say(&mut b, 1011);
+    let msg = Some((*DIRECT, b.said_last(*DIRECT)));
+    b.e.st.outbox.pop_back();
+    let content = DirectContent::Status(None);
+    let waits = PendingPlain {
+        content,
+        created: 0,
+        msg,
+    };
+    b.e.st
+        .pending_plain
+        .entry(laptop)
+        .or_default()
+        .push_back(waits);
+    b.refuses(1011, QueueFull);
+    assert_eq!(status(&b), Pending);
+}
+
+#[tokio::test]
+async fn a_member_whose_mailbox_is_full_does_not_undo_a_message() {
+    let mut b = Bench::new("refused-group");
+    let g = b.join_group(true);
+    let conv = ConvId::Group(g);
+    b.send_text(conv, "hello");
+    b.e.st.outbox.clear();
+    let msg = Some((conv, b.said_last(conv)));
+    b.told();
+    b.sends(1001, &[*PEER, *OTHER], msg);
+    b.refuses(1001, ErrorCode::QueueFull);
+    assert_eq!(b.statuses(conv), [MessageStatus::Sent]);
+    let name = b.e.st.groups[&g].state.name.clone();
+    b.warned_of(&format!("Someone in “{name}” misses messages"));
+
+    // one of our own devices, which does not come any more
+    let me = b.e.me();
+    b.sends(1002, &[me], None);
+    b.refuses(1002, ErrorCode::QueueFull);
+    b.warned_of("One of your devices misses messages");
+}
+
+#[tokio::test]
+async fn what_waits_for_someone_never_seen_is_not_lost_without_a_word() {
+    let mut b = Bench::new("unseen");
+    let g = b.join_group(true);
+    let conv = ConvId::Group(g);
+    for _ in 0..PENDING_ENVELOPES_MAX {
+        b.e.group_send(
+            g,
+            GroupContent::Change {
+                id: [1; 16],
+                change: Change::Delete,
+            },
+            None,
+        );
+    }
+    assert!(b.warned().is_empty());
+    b.send_text(conv, "one more");
+    b.warned_of("misses messages");
+}
+
+#[tokio::test]
+async fn a_text_too_long_is_not_cut() {
+    let mut b = Bench::new("long");
+    b.e.ensure_contact(*PEER, true);
+    let fits = "é".repeat(MAX_MESSAGE);
+    b.send_text(*DIRECT, &format!(" {fits} "));
+    assert!(b.warned().is_empty());
+    let id = b.said_last(*DIRECT);
+    let long = format!("{fits}é");
+    b.send_text(*DIRECT, &long);
+    b.warned_of("at most 8000 characters");
+    let (conv, body) = (*DIRECT, long.clone());
+    b.e.command(Command::EditMessage { conv, id, body });
+    b.warned_of("at most 8000 characters");
+    b.e.command(Command::SendFile {
+        conv,
+        channel: None,
+        name: "a.txt".into(),
+        data: vec![1],
+        caption: long,
+        reply: None,
+    });
+    b.warned_of("at most 8000 characters");
+    let shown = &b.e.st.history[&conv];
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown.iter().last().unwrap().body, fits);
+}
+
+#[tokio::test]
+async fn one_reaction_too_many_is_told() {
+    let mut b = Bench::new("reactions");
+    b.receive_text(*PEER);
+    b.e.command(Command::Accept(*DIRECT));
+    let (conv, id) = (*DIRECT, b.said_last(*DIRECT));
+    let react = |i: usize, on| Command::React {
+        conv,
+        id,
+        emoji: char::from_u32(0x1F600 + i as u32).unwrap().into(),
+        on,
+    };
+    for i in 0..MAX_REACTIONS {
+        b.e.command(react(i, true));
+    }
+    assert!(b.warned().is_empty());
+    b.e.command(react(MAX_REACTIONS, true));
+    b.warned_of("at most 20 different reactions");
+    // the same as another, or one less
+    b.e.command(react(0, true));
+    b.e.command(react(0, false));
+    b.e.command(react(MAX_REACTIONS, true));
+    assert!(b.warned().is_empty());
+    let shown = &b.e.st.history[&conv];
+    assert_eq!(shown.iter().last().unwrap().reactions.len(), MAX_REACTIONS);
+}
+
+#[tokio::test]
+async fn a_full_group_says_so() {
+    let mut b = Bench::new("full");
+    let crowd = |n: usize| (0..n).map(|_| random()).collect::<Vec<IdentityKey>>();
+    let create = |members| Command::CreateGroup {
+        name: "Team".into(),
+        members,
+    };
+    b.e.command(create(crowd(MAX_MEMBERS - 1)));
+    assert!(b.warned().is_empty());
+    let group = *b.e.st.groups.keys().next().unwrap();
+    let there = b.e.st.groups[&group].state.members[1];
+    let add = |members| Command::AddGroupMembers { group, members };
+    b.e.command(add(vec![there]));
+    assert!(b.warned().is_empty());
+    b.e.command(add(crowd(2)));
+    b.warned_of("at most 256 members: 2 left out");
+
+    b.e.command(Command::SetGroupLink { group, on: true });
+    let link = b.e.st.groups[&group].state.link.unwrap();
+    b.told();
+    b.e.asked_to_join(*PEER, group, [0; 16]);
+    assert!(b.warned().is_empty(), "no link, no word");
+    b.e.asked_to_join(*PEER, group, link);
+    b.warned_of("could not join “Team”");
+
+    for i in 1..MAX_CHANNELS {
+        let name = format!("channel-{i}");
+        b.e.command(Command::AddChannel { group, name });
+    }
+    assert!(b.warned().is_empty());
+    let name = "more".to_string();
+    b.e.command(Command::AddChannel { group, name });
+    b.warned_of("at most 50 channels");
+
+    b.e.st.groups.clear();
+    b.e.command(create(crowd(MAX_MEMBERS)));
+    b.warned_of("1 left out");
+}
+
+#[tokio::test]
+async fn a_long_absence_is_told() {
+    let mut b = Bench::new("absence");
+    const DAY: u64 = 24 * 3600 * 1000;
+    b.e.back_after(30 * DAY);
+    assert!(b.warned().is_empty());
+    b.e.back_after(30 * DAY + 1);
+    b.warned_of("keeps messages for 30 days");
+    for (away, words) in [(0, 0), (31 * DAY, 1)] {
+        let mut b = Bench::new("absence-back");
+        b.e.st = State::new(now_millis() - away);
+        b.e.net_event(NetEvent::Connected {
+            one_time_remaining: 100,
+            signed_prekey: None,
+            max_file: 1,
+            tcp: false,
+        });
+        assert_eq!(b.warned().len(), words);
+    }
+}

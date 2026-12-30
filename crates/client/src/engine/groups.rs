@@ -1,7 +1,7 @@
 //! Groups: what their administrators change, who joins and who leaves.
 
 use super::*;
-use crate::group::{GroupEdit, MAX_CHANNELS, Person};
+use crate::group::{GroupEdit, Person};
 use crate::picture::is_picture;
 
 /// How far ahead of our clock the number of a change may be. The numbers are
@@ -10,19 +10,19 @@ use crate::picture::is_picture;
 const CHANGES_AHEAD: u64 = 24 * 3600 * 1000;
 /// People a group ever had for administrators, at most.
 const MAX_ADMINS: usize = 4 * MAX_RECIPIENTS;
-/// Longest name of a group, in characters.
-const MAX_NAME: usize = 64;
 
 impl Engine {
     pub(super) fn create_group(&mut self, name: &str, members: Vec<IdentityKey>) {
         let me = self.me();
         let mut all: Vec<IdentityKey> = vec![me];
         for m in members {
-            if !all.contains(&m) && all.len() < MAX_RECIPIENTS {
+            if !all.contains(&m) {
                 all.push(m);
             }
         }
-        let mut name = clean(name, MAX_NAME, false);
+        self.members_left_out(all.len());
+        all.truncate(MAX_MEMBERS);
+        let mut name = clean(name, MAX_GROUP_NAME, false);
         if name.is_empty() {
             name = "Group".into();
         }
@@ -94,7 +94,7 @@ impl Engine {
     }
 
     pub(super) fn rename_group(&mut self, g: GroupId, name: &str) {
-        self.edit_group(g, GroupEdit::Rename(clean(name, MAX_NAME, false)));
+        self.edit_group(g, GroupEdit::Rename(clean(name, MAX_GROUP_NAME, false)));
     }
 
     pub(super) fn set_group_picture(&mut self, g: GroupId, picture: Option<Vec<u8>>) {
@@ -106,8 +106,28 @@ impl Engine {
     }
 
     pub(super) fn add_channel(&mut self, g: GroupId, name: &str) {
-        let name = clean(name, 32, false).to_lowercase().replace(' ', "-");
+        let name = clean(name, MAX_CHANNEL_NAME, false);
+        let name = name.to_lowercase().replace(' ', "-");
+        let me = self.me();
+        let full = |s: &GroupState| s.rank(&me).is_some() && s.channels.len() >= MAX_CHANNELS;
+        if self.st.groups.get(&g).is_some_and(|gr| full(&gr.state)) {
+            self.error(text!(
+                "A group has at most %{max} channels.",
+                max = MAX_CHANNELS
+            ));
+            return;
+        }
         self.edit_group(g, GroupEdit::AddChannel(name));
+    }
+
+    pub(super) fn add_members(&mut self, g: GroupId, new: Vec<IdentityKey>) {
+        let me = self.me();
+        let gr = self.st.groups.get(&g);
+        if let Some(gr) = gr.filter(|gr| gr.state.rank(&me).is_some()) {
+            let there: HashSet<_> = gr.state.members.iter().chain(&new).collect();
+            self.members_left_out(there.len());
+        }
+        self.edit_group(g, GroupEdit::Add(new));
     }
 
     pub(super) fn set_group_admin(&mut self, g: GroupId, member: IdentityKey, on: bool) {
@@ -275,7 +295,7 @@ impl Engine {
         }
         self.st.joining.insert(group, admins);
         self.dirty = true;
-        let name = clean(&invite.name, MAX_NAME, false);
+        let name = clean(&invite.name, MAX_GROUP_NAME, false);
         self.emit(Event::Notice(match name.is_empty() {
             true => text!(
                 "Asked to join the group. It appears here once one of its administrators is online."
@@ -298,8 +318,11 @@ impl Engine {
                 self.send_direct(from, DirectContent::GroupState(state), None);
                 return;
             }
-            if gr.state.link == Some(link) && self.edit_group(group, GroupEdit::Add(vec![from])) {
-                return;
+            if gr.state.link == Some(link) {
+                if self.edit_group(group, GroupEdit::Add(vec![from])) {
+                    return;
+                }
+                self.no_place_for(&from, &group);
             }
         }
         self.send_direct(from, DirectContent::JoinRefused { group }, None);
@@ -398,17 +421,17 @@ impl Engine {
 /// Whether a state that a peer sent can be a group's, once what it shows is
 /// cut to size.
 fn sensible(s: &mut GroupState) -> bool {
-    s.name = clean(&s.name, MAX_NAME, false);
+    s.name = clean(&s.name, MAX_GROUP_NAME, false);
     s.lifetime = lifetime::bounded(s.lifetime);
     s.picture = s.picture.take().filter(|p| is_picture(p));
-    let channels = s.channels.iter().map(|c| clean(c, 32, false));
+    let channels = s.channels.iter().map(|c| clean(c, MAX_CHANNEL_NAME, false));
     s.channels = channels
         .filter(|c| !c.is_empty())
         .take(MAX_CHANNELS)
         .collect();
     let mut once = HashSet::new();
     s.members.retain(|m| once.insert(*m));
-    s.members.truncate(MAX_RECIPIENTS);
+    s.members.truncate(MAX_MEMBERS);
     let mut once = HashSet::new();
     let latest = now_millis() + CHANGES_AHEAD;
     !s.channels.is_empty()

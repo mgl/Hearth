@@ -8,6 +8,11 @@ use crate::api::{Alert, AlertSettings};
 /// make one. It doubles until the user reads them, up to [`ALERT_GAP_MAX`].
 const ALERT_GAP: Duration = Duration::from_secs(5);
 const ALERT_GAP_MAX: Duration = Duration::from_secs(300);
+/// Alerts in a row, of any conversations, before the next ones make one: many
+/// people who write at once would bury the screen.
+const ALERTS_AT_ONCE: usize = 5;
+/// How long they stay in a row.
+const BURST: Duration = Duration::from_secs(10);
 /// Longest text shown in an alert, in characters.
 const ALERT_TEXT: usize = 200;
 /// Knocks on wood and a pause (`cargo run -p hearth-voice --example sounds`).
@@ -22,6 +27,15 @@ pub(super) struct Told {
     more: Option<(u32, Alert)>,
 }
 
+/// The last alerts of all, and those that came too soon after them.
+#[derive(Default)]
+pub(super) struct Burst {
+    shown: Vec<Instant>,
+    /// For each conversation, or `None` for the requests, how many messages and
+    /// the alert of the last one. The last to change is at the end.
+    held: Vec<(Option<ConvId>, u32, Alert)>,
+}
+
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Ring {
     #[default]
@@ -31,8 +45,30 @@ pub(super) enum Ring {
     Failed,
 }
 
+/// Whether an alert this old still counts among those in a row.
+fn in_a_row(age: Duration) -> bool {
+    age < BURST
+}
+
+/// What one alert says of `n` messages of a conversation, or `n` requests.
+fn told_together(key: Option<ConvId>, n: u32, title: Text) -> (Text, Text) {
+    match key {
+        Some(_) => {
+            let n = n.into();
+            (
+                title,
+                Text::counted("1 new message", "%{count} new messages", n),
+            )
+        }
+        None => (
+            "Hearth".to_string().into(),
+            Text::counted("1 new request", "%{count} new requests", n.into()),
+        ),
+    }
+}
+
 impl Engine {
-    fn name_of(&self, id: &IdentityKey) -> String {
+    pub(super) fn name_of(&self, id: &IdentityKey) -> String {
         let known = self.st.contacts.get(id);
         known.map_or_else(|| short(id), |c| c.name.clone())
     }
@@ -80,7 +116,7 @@ impl Engine {
             title: title.into(),
             body,
         };
-        self.alert(key, alert);
+        self.alert(key, 1, alert);
     }
 
     /// Tell of a stranger's invitation to a group.
@@ -92,17 +128,17 @@ impl Engine {
                 title: self.name_of(from).into(),
                 body: text!("Invites you to “%{group}”.", group = gr.state.name),
             };
-            self.alert(None, alert);
+            self.alert(None, 1, alert);
         }
     }
 
-    fn alert(&mut self, key: Option<ConvId>, a: Alert) {
+    fn alert(&mut self, key: Option<ConvId>, count: u32, a: Alert) {
         if self.st.alerts.do_not_disturb {
             return;
         }
         let gap = match self.told.get_mut(&key) {
             Some(t) if t.at.elapsed() < t.gap => {
-                let n = t.more.take().map_or(1, |(n, _)| n + 1);
+                let n = t.more.take().map_or(0, |(n, _)| n) + count;
                 t.more = Some((n, a));
                 return;
             }
@@ -112,7 +148,53 @@ impl Engine {
         };
         let (at, more) = (Instant::now(), None);
         self.told.insert(key, Told { at, gap, more });
+        self.show_alert(key, count, a);
+    }
+
+    /// Show an alert about `count` messages, unless many just were.
+    fn show_alert(&mut self, key: Option<ConvId>, count: u32, a: Alert) {
+        let burst = &mut self.burst;
+        burst.shown.retain(|at| in_a_row(at.elapsed()));
+        if burst.held.is_empty() && burst.shown.len() < ALERTS_AT_ONCE {
+            burst.shown.push(Instant::now());
+            self.emit(Event::Alert(a));
+            return;
+        }
+        let before = burst.held.iter().position(|(k, ..)| *k == key);
+        let before = before.map_or(0, |i| burst.held.remove(i).1);
+        burst.held.push((key, before + count, a));
+    }
+
+    /// One alert of all those held, once the others are old enough.
+    fn alert_burst(&mut self) {
+        let burst = &mut self.burst;
+        if burst.shown.iter().any(|at| in_a_row(at.elapsed())) {
+            return;
+        }
+        let held = std::mem::take(&mut burst.held);
+        let n: u32 = held.iter().map(|(_, n, _)| n).sum();
+        let many = held.len();
+        let Some((last, _, mut a)) = held.into_iter().next_back() else {
+            return;
+        };
+        burst.shown = vec![Instant::now()];
+        if many > 1 {
+            a.title = "Hearth".to_string().into();
+            a.body = Text::counted(
+                "New messages in 1 conversation",
+                "New messages in %{count} conversations",
+                many as u64,
+            );
+        } else if n > 1 {
+            (a.title, a.body) = told_together(last, n, a.title);
+        }
         self.emit(Event::Alert(a));
+    }
+
+    /// The messages of a conversation were read, or raise no alert any more.
+    pub(super) fn forget_alerts(&mut self, conv: &ConvId) {
+        self.told.remove(&Some(*conv));
+        self.burst.held.retain(|(key, ..)| *key != Some(*conv));
     }
 
     /// Alert of the messages that came too soon after the last alert.
@@ -126,16 +208,11 @@ impl Engine {
         for (key, (n, mut a)) in due {
             match key {
                 _ if n == 1 => {}
-                Some(_) => {
-                    a.body = Text::counted("1 new message", "%{count} new messages", n.into());
-                }
-                None => {
-                    a.title = "Hearth".to_string().into();
-                    a.body = Text::counted("1 new request", "%{count} new requests", n.into());
-                }
+                _ => (a.title, a.body) = told_together(key, n, a.title),
             }
-            self.alert(key, a);
+            self.alert(key, n, a);
         }
+        self.alert_burst();
     }
 
     pub(super) fn set_alerts(&mut self, a: AlertSettings) {
@@ -143,6 +220,7 @@ impl Engine {
             self.st.alerts = a;
             self.dirty = true;
             self.told.clear();
+            self.burst = Burst::default();
             self.ring();
             self.share_presence();
         }
@@ -156,7 +234,7 @@ impl Engine {
         };
         let Some(was) = was else { return };
         *was = muted;
-        self.told.remove(&Some(conv));
+        self.forget_alerts(&conv);
         self.dirty = true;
         self.emit_conv(&conv);
     }
@@ -219,6 +297,9 @@ mod tests {
         fn later(&mut self) {
             for t in self.e.told.values_mut() {
                 t.at -= t.gap;
+            }
+            for at in &mut self.e.burst.shown {
+                *at -= BURST;
             }
             self.e.alert_more();
         }
@@ -287,6 +368,56 @@ mod tests {
             b.later();
             assert_eq!(b.alerts(), []);
         }
+    }
+
+    #[test]
+    fn alerts_are_in_a_row_for_ten_seconds() {
+        assert!(in_a_row(Duration::from_millis(9_999)));
+        assert!(!in_a_row(Duration::from_secs(10)));
+    }
+
+    #[tokio::test]
+    async fn many_who_write_at_once_do_not_make_as_many_alerts() {
+        let mut b = Bench::new("alert-burst");
+        let people: Vec<IdentityKey> = (0..20).map(|_| random()).collect();
+        for (i, id) in people.iter().enumerate() {
+            let (id, name) = (*id, format!("P{i}"));
+            b.e.command(Command::AddContact { id, name });
+        }
+        for id in &people {
+            b.text(*id, "hello");
+        }
+        assert_eq!(b.alerts().len(), ALERTS_AT_ONCE);
+        b.e.alert_more();
+        assert_eq!(b.alerts(), [], "too soon");
+        b.later();
+        let rest = alert("Hearth", "New messages in 15 conversations");
+        assert_eq!(b.alerts(), [rest]);
+        b.later();
+        assert_eq!(b.alerts(), []);
+
+        // those read meanwhile are not counted
+        b.e.told.clear();
+        for id in &people[..8] {
+            b.text(*id, "hello");
+        }
+        assert_eq!(b.alerts().len(), ALERTS_AT_ONCE);
+        for id in &people[5..7] {
+            b.e.command(Command::MarkRead(ConvId::Direct(*id)));
+        }
+        b.later();
+        assert_eq!(b.alerts(), [alert("P7", "hello")]);
+
+        // one of them who goes on
+        b.later();
+        b.e.told.clear();
+        for id in &people[..6] {
+            b.text(*id, "hello");
+        }
+        b.text(people[5], "are you there?");
+        assert_eq!(b.alerts().len(), ALERTS_AT_ONCE);
+        b.later();
+        assert_eq!(b.alerts(), [alert("P5", "2 new messages")]);
     }
 
     #[tokio::test]

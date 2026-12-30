@@ -76,9 +76,11 @@ impl<'a> Control<'a> {
         while let Some(msg) = read_frame::<_, ClientMsg>(recv, &mut scratch).await? {
             // attachment transfers are paced by their bytes instead
             let transfer = matches!(msg, ClientMsg::BlobPut { .. } | ClientMsg::BlobGet { .. });
-            if !transfer && !frames.take(1.0) {
-                self.refuse(0, ErrorCode::RateLimited)?;
-                continue;
+            if !transfer {
+                // Later rather than never: a client may have hundreds of
+                // messages to send at once, as when it leaves a call in a
+                // large group. It is not read meanwhile, which slows it down.
+                frames.take_when_ready(1.0).await;
             }
             match (msg, me) {
                 (

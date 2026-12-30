@@ -18,6 +18,8 @@ path = "src/main.rs"
 hearth-client = { path = "../client", default-features = false }
 gpui = "0.3"
 gpui-component = "1"
+# text that can be selected: what the component library builds it with
+gpui-base = "1"
 gpui-kit-assets = "1"
 # names, categories and skin tones, for the picker
 emojis = "0.9"
@@ -71,3 +73,6 @@ log = "0.4"
 winresource = "0.1.34"
 
 # Desktop packages (Linux tarball, macOS .app, Windows zip): scripts/package-desktop.sh
+
+[lints]
+workspace = true

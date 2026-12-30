@@ -79,8 +79,12 @@ Until you accept, they cannot call you, the pictures they send are not
 downloaded, and the name they announce is shown with a **(?)**. At most 100 requests
 wait at once: those of new strangers are dropped until you answer some.
 
-**Block someone**: in their details (<kbd>Ctrl</kbd>+<kbd>I</kbd>), or in the
-list of a group's members. You receive nothing from them any more: no
+**See who someone is**: click their face or their name, in a message, a group or
+a voice room. Their profile has a button to write to them, which adds them to
+your contacts, and one to call a contact. A right click offers the same, and to
+rename them.
+
+**Block someone**: in their profile, or in the list of a group's members. You receive nothing from them any more: no
 messages, calls or invitations, and in the groups you share, neither what
 they write nor their voice. They are not told, and still receive what you
 write in those groups. **Settings › Privacy and security** lists them and

@@ -10,6 +10,7 @@ use gpui::{
     Anchor, EventEmitter, Pixels, Point, ScrollStrategy, StyleRefinement, UniformListScrollHandle,
     anchored, deferred, uniform_list,
 };
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -418,11 +419,30 @@ impl Render for Picker {
                 cx.emit(PickerEvent::Dismissed);
                 cx.stop_propagation();
             }))
-            .child(div().p(px(PAD)).child(Input::new(&self.search).prefix(icon(
-                I::Search,
-                14.,
-                p.muted_fg,
-            ))))
+            .child(
+                h_flex()
+                    .p(px(PAD))
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.search).prefix(icon(
+                                I::Search,
+                                14.,
+                                p.muted_fg,
+                            ))),
+                    )
+                    .child(
+                        Button::new("close-picker")
+                            .icon(I::X)
+                            .quiet(p)
+                            .tooltip(t!("Close"))
+                            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                cx.emit(PickerEvent::Dismissed)
+                            })),
+                    ),
+            )
             .when(!searches, |d| d.child(self.render_categories(p, cx)))
             .child(match self.shown.lines.is_empty() {
                 true => div()
@@ -432,16 +452,22 @@ impl Render for Picker {
                     .text_color(p.muted_fg)
                     .child(SharedString::from(t!("No emoji has this name.")))
                     .into_any_element(),
-                false => lines
-                    .track_scroll(&self.scroll)
-                    .flex_1()
-                    .min_h_0()
-                    // the category in view follows
-                    .on_scroll(cx.listener(|this, _, _, cx| {
-                        this.hovered = None; // another is under the pointer
-                        cx.notify();
-                    }))
-                    .into_any_element(),
+                false => {
+                    lines
+                        .track_scroll(&self.scroll)
+                        .size_full()
+                        // the category in view follows
+                        .on_scroll(cx.listener(|this, _, _, cx| {
+                            this.hovered = None; // another is under the pointer
+                            cx.notify();
+                        }))
+                        .map(|lines| {
+                            div().relative().flex_1().min_h_0().child(lines).child(
+                                Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always),
+                            )
+                        })
+                        .into_any_element()
+                }
             })
             .child(self.render_footer(p, cx))
     }
@@ -520,9 +546,10 @@ impl HearthApp {
         }
     }
 
-    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picking.take().is_some() {
-            self.composer.update(cx, |s, cx| s.focus(window, cx));
+            tracing::debug!("ui: emoji picker closed");
+            self.focus_composer(window, cx);
             cx.notify();
         }
     }
@@ -544,12 +571,11 @@ impl HearthApp {
         // a click elsewhere only closes it
         let behind = div()
             .id("picker-behind")
-            .absolute()
-            .inset_0()
+            .w(window.viewport_size().width)
+            .h(window.viewport_size().height)
             .occlude()
-            .on_click(
-                cx.listener(|this, _: &ClickEvent, window, cx| this.close_picker(window, cx)),
-            );
+            .on_any_mouse_down(cx.listener(|this, _, window, cx| this.close_picker(window, cx)));
+        let behind = anchored().position(Point::default()).child(behind);
         Some(
             div()
                 .child(deferred(behind))

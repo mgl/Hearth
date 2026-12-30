@@ -45,6 +45,7 @@
         "slider.background": "#c2410c",
         "slider.thumb.background": "#ffffff",
         "switch.background": "#a9afbd",
+        "switch.thumb.background": "#ffffff",
         "progress.bar.background": "#c2410c",
         "overlay": "#14151a66"
       }
@@ -93,6 +94,7 @@
         "slider.background": "#ff8f45",
         "slider.thumb.background": "#ffffff",
         "switch.background": "#555b6b",
+        "switch.thumb.background": "#ffffff",
         "progress.bar.background": "#ff8f45",
         "overlay": "#08090c99"
       }

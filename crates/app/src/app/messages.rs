@@ -2,8 +2,9 @@
 //! react to it, edit it, delete it.
 
 use super::picker::PickFor;
+use super::text::Words;
 use super::*;
-use gpui::{Anchor, ClipboardEntry, HighlightStyle, InteractiveText, StyledText, UnderlineStyle};
+use gpui::{Anchor, ClipboardEntry, HighlightStyle, MouseButton, MouseDownEvent, UnderlineStyle};
 use gpui_component::popover::Popover;
 use std::ops::Range;
 
@@ -144,6 +145,23 @@ pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
     }
 }
 
+/// Above the oldest message, when there were others before it.
+fn forgotten_line(p: Pal) -> Div {
+    small(
+        t!(
+            "Older messages are gone: this device keeps the last %{max} of each conversation.",
+            max = HISTORY_PER_CONV
+        ),
+        p,
+    )
+    .w_full()
+    .max_w(px(COLUMN_W))
+    .mx_auto()
+    .px_5()
+    .pt_4()
+    .text_center()
+}
+
 /// The day of the messages below.
 fn day_line(ts: u64, p: Pal) -> Div {
     let line = || div().flex_1().h_px().bg(p.border);
@@ -228,6 +246,11 @@ impl HearthApp {
         }
     }
 
+    /// Whether a message is being edited, rather than a new one written.
+    pub(super) fn editing(&self) -> bool {
+        matches!(self.composing, Some(Composing::Edit(_)))
+    }
+
     fn find(&self, id: MsgId) -> Option<&MessageView> {
         self.visible.iter().rev().find(|m| m.id == id)
     }
@@ -252,14 +275,7 @@ impl HearthApp {
         if body.is_empty() && !captioned {
             return;
         }
-        if body.chars().count() > MAX_MESSAGE_CHARS {
-            window.push_notification(
-                Notification::warning(t!(
-                    "Message too long (at most %{max} characters).",
-                    max = MAX_MESSAGE_CHARS
-                )),
-                cx,
-            );
+        if !fits(&body, MAX_MESSAGE, window, cx) {
             return;
         }
         if let Some(Composing::Edit(id)) = self.composing {
@@ -313,7 +329,7 @@ impl HearthApp {
     }
 
     /// Answer or edit a message in the composer.
-    fn compose(&mut self, what: Composing, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn compose(&mut self, what: Composing, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_composing(window, cx);
         if let Composing::Edit(id) = what {
             let Some(body) = self.find(id).map(|m| m.body.clone()) else {
@@ -379,17 +395,24 @@ impl HearthApp {
                 .max_w(px(COLUMN_W))
                 .mx_auto()
                 .mb_1()
-                .px_8()
-                .gap_2()
+                // the icon and the text above those of the composer
+                .px(px(if self.narrow { 22. } else { 30. }))
+                .gap_1p5()
                 .text_xs()
                 .text_color(p.muted_fg)
-                .child(icon(what, 13., p.muted_fg))
+                .child(
+                    h_flex()
+                        .w(px(36.))
+                        .flex_none()
+                        .justify_center()
+                        .child(icon(what, 14., p.muted_fg)),
+                )
                 .child(div().flex_none().text_color(p.fg).child(title))
                 .child(div().flex_1().min_w_0().truncate().child(excerpt(m, &[])))
                 .child(
                     Button::new("stop-composing")
                         .icon(I::X)
-                        .ghost()
+                        .quiet(p)
                         .xsmall()
                         .tooltip(t!("Cancel (Esc)"))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -429,6 +452,7 @@ impl HearthApp {
         };
         v_flex()
             .w_full()
+            .when(ix == 0 && self.forgets(), |d| d.child(forgotten_line(p)))
             .when(new_day, |d| d.child(day_line(ts, p)))
             .child(row)
             .into_any_element()
@@ -463,7 +487,7 @@ impl HearthApp {
                         d.child(
                             div()
                                 .text_color(if pending { p.muted_fg } else { p.fg })
-                                .child(self.render_text(&m, cx)),
+                                .child(self.render_text(ix, &m, cx)),
                         )
                     })
                     .children(attachment)
@@ -488,10 +512,11 @@ impl HearthApp {
                 d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg)))
             });
         let row = h_flex()
-            .w_full()
             .items_start()
             .gap_3()
-            .px(px(if self.narrow { 12. } else { 20. }))
+            // what is lit under the pointer stays off the edges
+            .mx(px(if self.narrow { 4. } else { 8. }))
+            .px(px(if self.narrow { 8. } else { 12. }))
             .rounded(p.radius)
             .relative()
             .id(format!("message-{}", hex(&id)))
@@ -504,6 +529,7 @@ impl HearthApp {
                 this.panes.draw_main(cx);
             }))
             .when(self.marked == Some(m.id), |d| d.bg(p.warning.opacity(0.12)))
+            .on_mouse_down(MouseButton::Right, Self::shows_menu(id, cx))
             .hover(move |s| s.bg(hover));
         let row = if grouped {
             row.py_0p5()
@@ -513,7 +539,12 @@ impl HearthApp {
             let name = self.name_of(&m.from);
             row.pt_3()
                 .pb_0p5()
-                .child(div().pt_0p5().child(self.face(&m.from, 40.)))
+                .child(div().pt_0p5().child(self.person(
+                    format!("face-{}", hex(&id)),
+                    m.from,
+                    self.face(&m.from, 40.),
+                    cx,
+                )))
                 .child(
                     v_flex()
                         .flex_1()
@@ -521,14 +552,18 @@ impl HearthApp {
                         .gap_0p5()
                         .child(
                             h_flex()
+                                .items_baseline()
                                 .gap_2()
+                                .line_height(px(22.))
                                 .child(
-                                    div()
+                                    self.person(format!("name-{}", hex(&id)), m.from, name, cx)
+                                        .min_w_0()
+                                        .truncate()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.fg)
-                                        .child(name),
+                                        .hover(|s| s.underline()),
                                 )
-                                .child(small(fmt_clock(m.ts), p)),
+                                .child(small(fmt_clock(m.ts), p).flex_none()),
                         )
                         .children(m.reply.map(|to| self.render_quote(ix, to, p, cx)))
                         .child(body),
@@ -561,6 +596,7 @@ impl HearthApp {
         h_flex()
             .id(format!("call-{}", hex(&id)))
             .group(MESSAGE)
+            .on_mouse_down(MouseButton::Right, Self::shows_menu(id, cx))
             .px_5()
             .py_1p5()
             .gap_3()
@@ -580,7 +616,7 @@ impl HearthApp {
                     .child(
                         Button::new(format!("forget-{}", hex(&id)))
                             .icon(I::Trash)
-                            .ghost()
+                            .quiet(p)
                             .xsmall()
                             .tooltip(t!("Delete for me"))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
@@ -590,8 +626,47 @@ impl HearthApp {
             )
     }
 
-    /// A message's text, whose links open.
-    fn render_text(&self, m: &MessageView, cx: &mut Context<Self>) -> AnyElement {
+    /// What a right click on a message does.
+    fn shows_menu(
+        id: MsgId,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+            this.open_message_menu(id, e.position, window, cx)
+        })
+    }
+
+    /// Follow a link of a message.
+    pub(super) fn open_link(&mut self, link: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match Link::parse(link) {
+            Some(invite) => self.open_add_contact(Some(invite), window, cx),
+            None if link.starts_with("hearth") => {}
+            None => cx.open_url(link),
+        }
+    }
+
+    pub(super) fn delete_message(
+        &mut self,
+        m: &MessageView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (conv, id) = (m.conv, m.id);
+        if m.outgoing && m.call.is_none() {
+            self.open_modal(Modal::DeleteMessage(conv, id), window, cx);
+        } else {
+            self.client.send(Command::DeleteMessage { conv, id });
+        }
+    }
+
+    /// The text of the message at `ix`, whose links open.
+    fn render_text(&self, ix: usize, m: &MessageView, cx: &mut Context<Self>) -> Words {
+        let words = Words::new(
+            format!("text-{}", hex(&m.id)),
+            m.body.clone(),
+            ix,
+            self.aimed.clone(),
+        );
         let links = links(&m.body);
         let mut named = self.mentions_in(&m.body);
         named.retain(|(r, _)| !links.iter().any(|l| l.contains(&r.start)));
@@ -601,7 +676,7 @@ impl HearthApp {
             !styled.into_iter().any(|s| s.contains(&r.start))
         });
         if links.is_empty() && named.is_empty() && colored.is_empty() {
-            return m.body.clone().into_any_element();
+            return words;
         }
         let warning = cx.theme().warning;
         let named = named.into_iter().map(|(r, us)| {
@@ -624,30 +699,22 @@ impl HearthApp {
         // a font is for a whole run: each of these is one
         styles.extend((colored.iter()).map(|(r, _)| (r.clone(), HighlightStyle::default())));
         styles.sort_by_key(|(r, _)| r.start);
-        let text = StyledText::new(m.body.clone())
-            .with_highlights(styles)
-            .with_font_family_overrides(colored);
-        let urls: Vec<_> = links
-            .iter()
-            .map(|l| m.body[l.clone()].to_string())
-            .collect();
         let view = cx.entity();
-        InteractiveText::new(format!("text-{}", hex(&m.id)), text)
-            .on_click(links, move |i, window, cx| match Link::parse(&urls[i]) {
-                Some(invite) => view.update(cx, |this, cx| {
-                    this.open_add_contact(Some(invite), window, cx)
-                }),
-                None if urls[i].starts_with("hearth") => {}
-                None => cx.open_url(&urls[i]),
+        words
+            .styled(|text| {
+                text.with_highlights(styles)
+                    .with_font_family_overrides(colored)
             })
-            .into_any_element()
+            .links(links, move |link, window, cx| {
+                view.update(cx, |this, cx| this.open_link(link, window, cx))
+            })
     }
 
     /// Picks an emoji for the composer.
     pub(super) fn emoji_button(&self, cx: &mut Context<Self>) -> Button {
         Button::new("emoji")
             .icon(I::FaceSlightlySmilingPlus)
-            .ghost()
+            .quiet(Pal::of(cx))
             .tooltip(t!("Emoji"))
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 this.open_picker(PickFor::Composer, ev.position(), window, cx)
@@ -730,14 +797,19 @@ impl HearthApp {
                 Button::new(format!("reaction-{}-{i}", hex(&m.id)))
                     .child(
                         h_flex()
-                            .gap_1()
+                            .gap_1p5()
                             .child(self::emoji(emoji))
                             .child(who.len().to_string()),
                     )
-                    .xsmall()
                     .outline()
+                    .h(px(26.))
+                    .px_2()
+                    .text_size(px(13.))
+                    .rounded(px(13.))
                     .selected(ours)
-                    .when(ours, |b| b.border_color(p.primary))
+                    .when(ours, |b| {
+                        b.border_color(p.primary).bg(p.primary.opacity(0.15))
+                    })
                     .tooltip(names.join(", "))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.react(&m, &what)))
             }))
@@ -751,8 +823,9 @@ impl HearthApp {
         let button = |name: &str, what: I, tip: Cow<'static, str>| {
             Button::new(format!("{name}-{}", hex(&id)))
                 .icon(what)
-                .ghost()
+                .quiet(p)
                 .small()
+                .size(px(28.))
                 .tooltip(tip)
         };
         let compose = |b: Button, what| {
@@ -799,31 +872,27 @@ impl HearthApp {
             });
         let copy = (!m.body.is_empty()).then(|| {
             let body = m.body.clone();
-            button("copy", I::Copy, t!("Copy the text")).on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
-            })
+            button("copy", I::Copy, t!("Copy the text"))
+                .on_click(move |_, _, cx| menus::copy(body.clone(), cx))
         });
-        let delete = button(
-            "delete",
-            I::Trash,
-            if outgoing {
-                t!("Delete")
-            } else {
-                t!("Delete for me")
-            },
-        )
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            let (conv, id) = (m.conv, m.id);
-            if m.outgoing {
-                this.open_modal(Modal::DeleteMessage(conv, id), window, cx);
-            } else {
-                this.client.send(Command::DeleteMessage { conv, id });
-            }
-        }));
+        let delete =
+            button(
+                "delete",
+                I::Trash,
+                if outgoing {
+                    t!("Delete")
+                } else {
+                    t!("Delete for me")
+                },
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.delete_message(&m, window, cx)
+            }));
         h_flex()
             .absolute()
             .top(px(top))
-            .right(px(16.))
+            .right(px(8.))
+            .p_0p5()
             .rounded(p.radius)
             .border_1()
             .border_color(p.border)

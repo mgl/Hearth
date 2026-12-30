@@ -42,6 +42,7 @@ mod devices;
 mod files;
 mod groups;
 mod lifetime;
+mod limits;
 mod linking;
 mod messages;
 mod notes;
@@ -53,15 +54,15 @@ mod sounds;
 mod status;
 mod sync;
 mod views;
-use alerts::Told;
+use alerts::{Burst, Told};
 use call::{Call, Talk};
 use files::{Saving, Sending, Upload};
+use limits::Warned;
 use linking::{Joining, Linking};
 use notes::Notes;
 use sounds::Sound;
 use status::Statuses;
 
-const MAX_BODY: usize = 8000;
 /// How often what changed is saved, unless something waits to be sent.
 const SAVE_EVERY: Duration = Duration::from_millis(150);
 /// How long after a save that failed, as when the disk is full.
@@ -71,8 +72,6 @@ const EPHEMERAL_TTL_MS: u64 = 60_000;
 /// How long we count on the relay to keep the handshake of a session, which
 /// is several kB: the messages after it cannot be read without.
 const HANDSHAKE_AGAIN_MS: u64 = 3600 * 1000;
-/// Longest name of a person, in characters.
-const MAX_PERSON_NAME: usize = 48;
 
 pub enum Internal {
     /// The prekeys of a device.
@@ -223,6 +222,8 @@ pub struct Engine {
     notes: Notes,
     /// Alerts given lately, by conversation; those of strangers share one.
     told: HashMap<Option<ConvId>, Told>,
+    burst: Burst,
+    warned: Warned,
     /// A code of ours that adds a device.
     linking: Option<Linking>,
     /// A code typed here, to be a device of someone.
@@ -243,7 +244,9 @@ pub struct Engine {
 }
 
 fn clean(s: &str, max: usize, multiline: bool) -> String {
-    s.chars()
+    // first, or the blanks around it would count
+    s.trim()
+        .chars()
         .filter(|c| !c.is_control() || (multiline && (*c == '\n' || *c == '\t')))
         .take(max)
         .collect::<String>()
@@ -347,6 +350,8 @@ impl Engine {
             files_dir,
             notes: Notes::default(),
             told: HashMap::new(),
+            burst: Burst::default(),
+            warned: Warned::default(),
             linking: None,
             joining: None,
             joined: false,
@@ -732,7 +737,7 @@ impl Engine {
             Command::SetGroupLink { group, on } => self.set_group_link(group, on),
             Command::JoinGroup(invite) => self.join_group(invite),
             Command::AddGroupMembers { group, members } => {
-                self.edit_group(group, GroupEdit::Add(members));
+                self.add_members(group, members);
             }
             Command::SetGroupAdmin {
                 group,

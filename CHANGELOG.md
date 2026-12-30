@@ -11,12 +11,15 @@ The first release. Hearth has:
 - **Conversations** between two people, and groups with text channels, several
   administrators, invite links and pictures.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
-  replied to, or set to disappear. Mentions, requests from strangers, and every
-  emoji, found by name.
+  replied to, selected and copied, or set to disappear. Mentions, requests from
+  strangers, and every emoji, found by name.
+- **Profiles**: click a face or a name to see who it is, write to them or call
+  them. A right click offers what can be done with a person, a message or a
+  picture.
 - **Statuses**: a few words beside your name, and who is online among your
   contacts and in your groups. Showing when you are online is off by default.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
-  restart. Images, GIFs that play, and voice messages.
+  restart. Images to look at up close, GIFs that play, and voice messages.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing
   with its sound, push-to-talk, echo cancellation and neural noise suppression.
   Video takes the best codec that everyone in the call reads (AV1, HEVC or

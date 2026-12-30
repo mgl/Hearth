@@ -20,8 +20,6 @@ const UPDATES: bool = false;
 /// share the sound of a screen.
 const DESKTOP: bool = cfg!(not(target_arch = "wasm32"));
 
-/// Width of the list of parts, beside the one shown.
-const PARTS_W: f32 = 240.;
 /// Lines longer than that are hard to read.
 const PART_W: f32 = 640.;
 
@@ -260,6 +258,7 @@ impl HearthApp {
         if self.settings.is_some() {
             return;
         }
+        self.close_viewer(window, cx);
         let name = Self::text_input(t!("Your name"), Some(self.display_name.clone()), window, cx);
         let relay = self.relay.as_ref().map(|r| r.addr.clone());
         let relay = Self::text_input(relay_example(), relay, window, cx);
@@ -423,7 +422,7 @@ impl HearthApp {
             // there is always one
             let name = self.display_name.clone();
             s.name.update(cx, |s, cx| s.set_value(name, window, cx));
-        } else if name != self.display_name {
+        } else if name != self.display_name && fits(&name, MAX_PERSON_NAME, window, cx) {
             self.client.send(Command::SetDisplayName(name));
         }
     }
@@ -582,7 +581,7 @@ impl HearthApp {
             .child(
                 Button::new("settings-back")
                     .icon(I::ArrowLeft)
-                    .ghost()
+                    .quiet(p)
                     .small()
                     .tooltip(t!("Back (Esc)"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -617,7 +616,10 @@ impl HearthApp {
             .bg(p.side)
             .map(|d| match self.narrow {
                 true => d.w_full(),
-                false => d.w(px(PARTS_W)).border_r_1().border_color(p.side_border),
+                false => d
+                    .w(px(sidebar::SIDEBAR_W))
+                    .border_r_1()
+                    .border_color(p.side_border),
             })
             .child(self.settings_bar(t!("Settings"), p, cx))
             .child(
@@ -1101,7 +1103,7 @@ impl HearthApp {
             .text_color(p.fg)
             .child(dot(color, 8.))
             .child(div().flex_1().min_w_0().child(status))
-            .children(self.reconnect_button(cx));
+            .children(self.reconnect_button(p, cx));
         let trouble = self.trouble.clone().map(|t| small(t, p));
         let status = v_flex().gap_1().child(status).children(trouble);
         let mut rows = vec![status.into_any_element()];

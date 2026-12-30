@@ -108,7 +108,10 @@ impl HearthApp {
     pub(super) fn render_call_panel(&self, call: &CallView, p: Pal, cx: &mut Context<Self>) -> Div {
         let title = self.conv_title(&call.conv);
         let title = match &call.conv {
-            ConvId::Group(_) => t!("%{group} · Voice", group = title).into(),
+            ConvId::Group(_) => {
+                let n = call.participants.len() + 1;
+                t!("Voice · %{n} · %{group}", n = n, group = title).into()
+            }
             ConvId::Direct(_) => title,
         };
         let alone = call.participants.is_empty();
@@ -148,7 +151,14 @@ impl HearthApp {
             .when(!alone, |d| {
                 let people = call.participants.iter();
                 let people = people.map(|m| self.render_participant(*m, call.connected(m), p, cx));
-                d.child(h_flex().flex_wrap().gap_1().children(people))
+                // three lines of them and a part of the next, and it scrolls
+                d.child(
+                    div()
+                        .id("in-call")
+                        .max_h(px(134.))
+                        .overflow_y_scroll()
+                        .child(h_flex().flex_wrap().gap_1().children(people)),
+                )
             })
             .when(self.push_to_talk.on, |d| {
                 d.child(match self.talking.any() {
@@ -225,16 +235,21 @@ impl HearthApp {
             true => (I::Video, t!("Turn the camera off")),
             false => (I::VideoOff, t!("Turn the camera on")),
         };
-        let camera = button("camera", icon)
-            .selected(call.camera)
+        // lit while others see it
+        let shown = |b: Button, on: bool| {
+            b.with_variant(match on {
+                true => ButtonVariant::Primary,
+                false => ButtonVariant::Secondary,
+            })
+        };
+        let camera = shown(button("camera", icon), call.camera)
             .tooltip_with_action(tip, &ToggleCamera, context)
             .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.toggle_camera()));
         let (icon, tip) = match call.screen {
             true => (I::ScreenShareOff, t!("Stop sharing the screen")),
             false => (I::ScreenShare, t!("Share the screen")),
         };
-        let screen = button("share-screen", icon)
-            .selected(call.screen)
+        let screen = shown(button("share-screen", icon), call.screen)
             .tooltip(tip)
             .on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_screen(window, cx)),
@@ -275,9 +290,13 @@ impl HearthApp {
             }))
             .trigger(
                 Button::new(format!("in-call-{}", hex(&id)))
-                    .child(avatar.when(percent == 0 || !connected, |d| d.opacity(0.4)))
+                    .child(
+                        self.person_menu(avatar, id, cx)
+                            .when(percent == 0 || !connected, |d| d.opacity(0.4)),
+                    )
                     .ghost()
-                    .compact()
+                    .size(px(36.))
+                    .p_0()
                     .tooltip(tip),
             )
             .content(move |_, _, _| {
@@ -327,6 +346,10 @@ impl HearthApp {
     ) -> Option<impl IntoElement> {
         let (call, from) = *self.incoming.last()?;
         let name = self.name_of(&from);
+        let what = match self.incoming.len() - 1 {
+            0 => t!("Incoming call"),
+            n => t!("Incoming call · %{n} more waiting", n = n),
+        };
         let banner = h_flex()
             .absolute()
             .top_4()
@@ -363,7 +386,7 @@ impl HearthApp {
                                     .text_xs()
                                     .text_color(p.muted_fg)
                                     .child(icon(I::PhoneIncoming, 12., p.muted_fg))
-                                    .child(t!("Incoming call")),
+                                    .child(what),
                             ),
                     )
                     .child(

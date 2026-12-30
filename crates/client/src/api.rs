@@ -25,6 +25,28 @@ pub const MAX_IN_MEMORY: u64 = 100 << 20;
 /// The loudest someone can be made in calls, in percent.
 pub const MAX_VOLUME: u8 = 200;
 
+/// Longest message or caption, in characters.
+pub const MAX_MESSAGE: usize = 8000;
+/// Longest name of a person, in characters.
+pub const MAX_PERSON_NAME: usize = 48;
+/// Longest custom status, in characters.
+pub const MAX_STATUS: usize = 80;
+/// Longest name of a group, in characters.
+pub const MAX_GROUP_NAME: usize = 64;
+/// Longest name of a channel, in characters.
+pub const MAX_CHANNEL_NAME: usize = 32;
+/// Members of a group, at most.
+pub const MAX_MEMBERS: usize = hearth_proto::MAX_RECIPIENTS;
+/// Channels of a group, at most.
+pub const MAX_CHANNELS: usize = 50;
+/// Different reactions a message may have.
+pub const MAX_REACTIONS: usize = 20;
+/// Requests of strangers waiting for an answer: IDs are free, so past this
+/// many, those of new strangers are turned away.
+pub const REQUESTS_MAX: usize = 100;
+/// Messages kept of each conversation: the last ones.
+pub const HISTORY_PER_CONV: usize = 5000;
+
 /// Messages of each conversation in a [`Snapshot`].
 pub const SNAPSHOT_HISTORY: usize = 500;
 

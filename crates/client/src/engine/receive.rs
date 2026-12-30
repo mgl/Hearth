@@ -25,7 +25,9 @@ impl Engine {
             Ok((device, plain)) => self.said(ts, device, &plain),
             // a group whose invite has not arrived yet, perhaps
             Err(CryptoError::NoSession) => {
-                self.st.keep_sealed(PendingSealed { ts, payload });
+                if !self.st.keep_sealed(PendingSealed { ts, payload }) {
+                    self.never_read();
+                }
                 self.dirty = true;
             }
             Err(CryptoError::Duplicate) => {}
@@ -93,6 +95,7 @@ impl Engine {
                     .push_back(PendingGroup { msg: gm, ts });
                 if self.st.pending_group.len() > PENDING_GROUP_MAX {
                     self.st.pending_group.pop_front();
+                    self.never_read();
                 }
             }
             Err(e) => tracing::debug!("group message rejected: {e}"),
@@ -145,9 +148,16 @@ impl Engine {
 
     /// `c` arrives from a device of `from`.
     pub(super) fn direct(&mut self, from: IdentityKey, ts: u64, c: DirectContent) {
-        if from == self.me() || self.st.ignores(&from, &c) {
+        if from == self.me() {
             return;
         }
+        if self.st.ignores(&from, &c) {
+            if !self.st.blocked.contains_key(&from) {
+                self.turned_away();
+            }
+            return;
+        }
+        self.let_in();
         match c {
             DirectContent::Message(m) => self.incoming(ConvId::Direct(from), None, from, ts, m),
             DirectContent::Change { id, change } => {

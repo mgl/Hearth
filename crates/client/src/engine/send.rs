@@ -196,6 +196,7 @@ impl Engine {
             });
             if waiting.len() > PENDING_ENVELOPES_MAX {
                 waiting.pop_front();
+                self.falls_behind(ConvId::Group(g));
             }
             self.dirty = true;
         }

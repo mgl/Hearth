@@ -29,5 +29,9 @@ libm = "0.2"
 cc = "1.2"
 
 [lints.rust]
+unsafe_code = "deny"
 # set by cargo-fuzz (fuzz/)
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"

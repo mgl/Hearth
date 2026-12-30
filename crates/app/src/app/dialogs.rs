@@ -10,6 +10,7 @@ use std::cell::Cell;
 mod devices;
 mod groups;
 mod people;
+mod picker;
 mod profile;
 mod setup;
 mod status;
@@ -18,6 +19,7 @@ pub(super) use devices::ShownLink;
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
 use people::AddContactDialog;
+pub(super) use picker::Picker;
 use profile::PassphraseDialog;
 use setup::SetupDialog;
 pub(super) use setup::{relay_example, relay_help};
@@ -30,6 +32,7 @@ pub(super) enum Modal {
     AddMembers {
         group: GroupId,
         selected: BTreeSet<IdentityKey>,
+        among: Picker,
     },
     AddChannel {
         group: GroupId,
@@ -37,6 +40,10 @@ pub(super) enum Modal {
     },
     RenameGroup {
         group: GroupId,
+        name: Entity<InputState>,
+    },
+    RenameContact {
+        id: IdentityKey,
         name: Entity<InputState>,
     },
     /// Remove a channel, for everyone.
@@ -57,7 +64,9 @@ pub(super) enum Modal {
     /// Become a device of someone: the code, and the name of this one.
     Join([Entity<InputState>; 2]),
     ContactInfo(IdentityKey),
-    GroupInfo(GroupId),
+    GroupInfo(GroupId, Picker),
+    /// Refuse all these requests.
+    RefuseAll(Vec<ConvId>),
     /// Take back a message we sent.
     DeleteMessage(ConvId, MsgId),
     ClearHistory(ConvId),
@@ -71,7 +80,9 @@ impl Modal {
         match self {
             Self::AddContact(d) => Some(&d.id),
             Self::CreateGroup(d) => Some(&d.name),
-            Self::AddChannel { name, .. } | Self::RenameGroup { name, .. } => Some(name),
+            Self::AddChannel { name, .. }
+            | Self::RenameGroup { name, .. }
+            | Self::RenameContact { name, .. } => Some(name),
             Self::Setup(d) => Some(&d.name),
             Self::Restore { passphrase, .. } => Some(passphrase),
             Self::Passphrase(d) => Some(&d.new[0]),
@@ -82,7 +93,8 @@ impl Modal {
             | Self::ShareScreen
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
-            | Self::GroupInfo(_)
+            | Self::GroupInfo(..)
+            | Self::RefuseAll(_)
             | Self::DeleteMessage(..)
             | Self::ClearHistory(_)
             | Self::Paste(_) => None,
@@ -107,6 +119,33 @@ impl Modal {
 /// What a text field holds, without the spaces around it.
 fn typed(field: &Entity<InputState>, cx: &App) -> String {
     field.read(cx).value().trim().to_string()
+}
+
+/// Whether `text` has at most `max` characters; says so if it has more.
+pub(super) fn fits(text: &str, max: usize, window: &mut Window, cx: &mut App) -> bool {
+    let count = text.chars().count();
+    if count > max {
+        let told = t!(
+            "Too long: %{n} characters, and at most %{max} fit.",
+            n = count,
+            max = max
+        );
+        window.push_notification(Notification::warning(told), cx);
+    }
+    count <= max
+}
+
+/// Whether a group can have `count` members; says so if not.
+fn members_fit(count: usize, window: &mut Window, cx: &mut App) -> bool {
+    if count > MAX_MEMBERS {
+        let told = t!(
+            "A group has at most %{max} members, and that would be %{n}.",
+            max = MAX_MEMBERS,
+            n = count
+        );
+        window.push_notification(Notification::warning(told), cx);
+    }
+    count <= MAX_MEMBERS
 }
 
 /// A dialog's explanation.
@@ -137,7 +176,7 @@ impl RenderOnce for Body {
         }
         // the scroll bar goes in the margin of the dialog, and the ring
         // around a focused field needs room
-        div().mx(px(-16.)).my(px(-3.)).child(
+        div().mx(px(-16.)).mt(px(3.)).mb(px(3.)).child(
             v_flex()
                 .max_h((height - px(AROUND_BODY)).max(px(120.)))
                 .overflow_y_scrollbar()
@@ -240,6 +279,23 @@ impl HearthApp {
         close
     }
 
+    /// Do `command` with the name typed. Whether there was one, short enough.
+    fn with_name(
+        &self,
+        name: &Entity<InputState>,
+        max: usize,
+        window: &mut Window,
+        cx: &mut App,
+        command: impl FnOnce(String) -> Command,
+    ) -> bool {
+        let name = typed(name, cx);
+        let given = !name.is_empty() && fits(&name, max, window, cx);
+        if given {
+            self.client.send(command(name));
+        }
+        given
+    }
+
     /// Do what the dialog asks. Returns whether it is over.
     fn apply_modal(
         &mut self,
@@ -247,33 +303,39 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // a name to give: nothing happens without one
-        let named = |name: &Entity<InputState>, command: &dyn Fn(String) -> Command| {
-            let name = typed(name, cx);
-            let given = !name.is_empty();
-            if given {
-                self.client.send(command(name));
-            }
-            given
-        };
         match modal {
             Modal::AddContact(d) => return self.apply_add_contact(d, window, cx),
-            Modal::Setup(d) => return self.apply_setup(d, cx),
+            Modal::Setup(d) => return self.apply_setup(d, window, cx),
             Modal::Passphrase(d) => return self.apply_passphrase(d, cx),
-            Modal::Status(d) => self.apply_status(d, cx),
+            Modal::Status(d) => return self.apply_status(d, window, cx),
             Modal::CreateGroup(d) => {
-                return named(&d.name, &|name| Command::CreateGroup {
-                    name,
-                    members: d.selected.iter().copied().collect(),
+                if !members_fit(1 + d.selected.len(), window, cx) {
+                    return false;
+                }
+                return self.with_name(&d.name, MAX_GROUP_NAME, window, cx, |name| {
+                    Command::CreateGroup {
+                        name,
+                        members: d.selected.iter().copied().collect(),
+                    }
                 });
             }
             Modal::AddChannel { group, name } => {
                 let group = *group;
-                return named(name, &|name| Command::AddChannel { group, name });
+                return self.with_name(name, MAX_CHANNEL_NAME, window, cx, |name| {
+                    Command::AddChannel { group, name }
+                });
             }
             Modal::RenameGroup { group, name } => {
                 let group = *group;
-                return named(name, &|name| Command::RenameGroup { group, name });
+                return self.with_name(name, MAX_GROUP_NAME, window, cx, |name| {
+                    Command::RenameGroup { group, name }
+                });
+            }
+            Modal::RenameContact { id, name } => {
+                let id = *id;
+                return self.with_name(name, MAX_PERSON_NAME, window, cx, |name| {
+                    Command::RenameContact { id, name }
+                });
             }
             Modal::Restore { backup, passphrase } => {
                 self.client.send(Command::Restore {
@@ -287,7 +349,13 @@ impl HearthApp {
                 self.client.send(Command::JoinIdentity { code, name });
                 return false; // until the profile is there
             }
-            Modal::AddMembers { group, selected } => {
+            Modal::AddMembers {
+                group, selected, ..
+            } => {
+                let there = self.groups.get(group).map_or(0, |g| g.members.len());
+                if !members_fit(there + selected.len(), window, cx) {
+                    return false;
+                }
                 if !selected.is_empty() {
                     self.client.send(Command::AddGroupMembers {
                         group: *group,
@@ -306,7 +374,16 @@ impl HearthApp {
             }),
             Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
             Modal::Paste(pasted) => self.send_pasted(pasted, window, cx),
-            Modal::ContactInfo(_) | Modal::GroupInfo(_) | Modal::ShareScreen => {}
+            Modal::RefuseAll(all) => {
+                // but those answered since
+                for conv in all.iter().filter(|c| self.is_request(**c)) {
+                    self.client.send(match *conv {
+                        ConvId::Direct(id) => Command::RemoveContact(id),
+                        ConvId::Group(g) => Command::LeaveGroup(g),
+                    });
+                }
+            }
+            Modal::ContactInfo(_) | Modal::GroupInfo(..) | Modal::ShareScreen => {}
         }
         true
     }
@@ -314,7 +391,8 @@ impl HearthApp {
     /// Draw the open dialog.
     fn show_modal(&mut self, dialog: Dialog, cx: &mut Context<Self>) -> Dialog {
         let p = Pal::of(cx);
-        let dialog = dialog.w(px(480.));
+        // its title on the line of the button that closes it
+        let dialog = dialog.w(px(480.)).pt(px(10.));
         // put back below: drawing it needs the rest of the view
         let Some(modal) = self.modal.take() else {
             return dialog;
@@ -322,9 +400,11 @@ impl HearthApp {
         let dialog = match &modal {
             Modal::AddContact(d) => self.add_contact_dialog(dialog, d, p, cx),
             Modal::CreateGroup(d) => self.new_group_dialog(dialog, d, p, cx),
-            Modal::AddMembers { group, selected } => {
-                self.add_members_dialog(dialog, group, selected, p, cx)
-            }
+            Modal::AddMembers {
+                group,
+                selected,
+                among,
+            } => self.add_members_dialog(dialog, group, selected, among, p, cx),
             Modal::AddChannel { name, .. } => dialog
                 .title(t!("New channel"))
                 .body(field(t!("Channel name"), Input::new(name), p))
@@ -332,6 +412,10 @@ impl HearthApp {
             Modal::RenameGroup { name, .. } => dialog
                 .title(t!("Rename the group"))
                 .body(field(t!("Group name"), Input::new(name), p))
+                .footer(self.footer(Some(t!("Rename")), cx)),
+            Modal::RenameContact { name, .. } => dialog
+                .title(t!("Rename the contact"))
+                .body(field(t!("Name (only you see it)"), Input::new(name), p))
                 .footer(self.footer(Some(t!("Rename")), cx)),
             Modal::RemoveChannel(_, name) => dialog
                 .title(t!("Remove #%{channel}?", channel = name))
@@ -363,7 +447,21 @@ impl HearthApp {
                 .footer(self.danger_footer(t!("Remove"), cx)),
             Modal::Join(fields) => self.join_dialog(dialog, fields, p, cx),
             Modal::ContactInfo(id) => self.contact_dialog(dialog, *id, p, cx),
-            Modal::GroupInfo(g) => self.group_dialog(dialog, *g, p, cx),
+            Modal::GroupInfo(g, among) => self.group_dialog(dialog, *g, among, p, cx),
+            Modal::RefuseAll(all) => dialog
+                .title(counted(
+                    "Refuse 1 request?",
+                    "Refuse %{count} requests?",
+                    all.len() as u64,
+                ))
+                .body(note(
+                    t!(
+                        "Their messages and invitations go. Nobody is told, and they may ask \
+                         again: to hear nothing more from someone, block them."
+                    ),
+                    p,
+                ))
+                .footer(self.danger_footer(t!("Refuse all"), cx)),
             Modal::DeleteMessage(..) => dialog
                 .title(t!("Delete this message?"))
                 .body(note(

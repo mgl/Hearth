@@ -77,11 +77,11 @@ impl HearthApp {
     }
 
     /// Record a voice message, outside a call.
-    pub(super) fn record_button(&self, conv: ConvId) -> Button {
+    pub(super) fn record_button(&self, conv: ConvId, p: Pal) -> Button {
         let busy = self.call.is_some() || self.recording.is_some();
         Button::new("record")
             .icon(I::Mic)
-            .ghost()
+            .quiet(p)
             .tooltip(if self.call.is_some() {
                 t!("No voice messages during a call")
             } else {

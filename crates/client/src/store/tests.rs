@@ -1,7 +1,9 @@
 use super::cut;
 use super::seal::argon2_key;
 use super::*;
-use crate::api::{AttachmentView, Audience, ConvId, MessageStatus, MessageView, Status};
+use crate::api::{
+    AttachmentView, Audience, ConvId, HISTORY_PER_CONV, MessageStatus, MessageView, Status,
+};
 use crate::content::{FileRef, GroupState, Message, Part};
 use crate::group::{Group, GroupEdit};
 use hearth_crypto::prims::random;

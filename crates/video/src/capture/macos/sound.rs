@@ -1,6 +1,8 @@
 //! What the other programs play, with ScreenCaptureKit: it goes with a
 //! screen, and can leave out the sound of the program that asks.
 
+#![expect(unsafe_code, reason = "calls ScreenCaptureKit")]
+
 use crate::capture::Listener;
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -124,8 +126,10 @@ define_class!(
     #[ivars = Mutex<Listener>]
     struct Output;
 
+    // SAFETY: NSObject has all that it asks
     unsafe impl NSObjectProtocol for Output {}
 
+    // SAFETY: the method has the signature of the protocol
     unsafe impl SCStreamOutput for Output {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         fn heard(&self, _: &SCStream, buffer: &CMSampleBuffer, kind: SCStreamOutputType) {

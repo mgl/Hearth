@@ -20,12 +20,22 @@ impl HearthApp {
             .unwrap_or_else(|| short(id))
     }
 
+    /// Whether they have a name of ours, whatever they call themselves.
+    pub(super) fn knows(&self, id: &IdentityKey) -> bool {
+        *id == self.me || self.contacts.contains_key(id) || self.blocked.contains_key(id)
+    }
+
     /// What someone we do not know calls themselves in a group, with a doubt:
     /// they could take the name of anyone.
     fn name_in_groups(&self, id: &IdentityKey) -> Option<String> {
+        self.own_name(id).map(|name| format!("{name} (?)"))
+    }
+
+    /// What someone calls themselves in a group.
+    pub(super) fn own_name(&self, id: &IdentityKey) -> Option<String> {
         let mut people = self.groups.values().flat_map(|g| &g.people);
         let (_, who) = people.find(|(p, who)| p == id && !who.name.is_empty())?;
-        Some(format!("{} (?)", who.name))
+        Some(who.name.clone())
     }
 
     /// Whether a stranger waits there for an answer.

@@ -54,7 +54,7 @@ impl Faces {
 
 impl HearthApp {
     /// Someone's picture, or their initials.
-    pub(super) fn face(&self, id: &IdentityKey, size: f32) -> Avatar {
+    pub(super) fn face(&self, id: &IdentityKey, size: f32) -> Div {
         let shown = match *id == self.me {
             true => self.faces.me.as_ref(),
             // they are not to be seen any more
@@ -64,10 +64,9 @@ impl HearthApp {
                 contact.or_else(|| self.faces.members.get(id))
             }
         };
-        let avatar = avatar(&self.name_of(id), size);
         match shown {
-            Some(f) => avatar.src(f.image.clone()),
-            None => avatar,
+            Some(f) => portrait(f.image.clone(), size),
+            None => avatar(&self.name_of(id), size),
         }
     }
 
@@ -78,16 +77,14 @@ impl HearthApp {
     /// A group's picture, or an icon for all of those without.
     pub(super) fn group_face(&self, g: &GroupId, size: f32, p: Pal) -> AnyElement {
         match self.faces.groups.get(g) {
-            Some(f) => avatar(&self.conv_title(&ConvId::Group(*g)), size)
-                .src(f.image.clone())
-                .into_any_element(),
+            Some(f) => portrait(f.image.clone(), size).into_any_element(),
             // as wide as a picture, for the names to line up
             None => h_flex()
                 .flex_none()
                 .size(px(size))
                 .justify_center()
                 .rounded_full()
-                .bg(p.muted)
+                .bg(p.muted_fg.opacity(0.18))
                 .child(icon(I::Users, (size * 0.5).round(), p.muted_fg))
                 .into_any_element(),
         }
@@ -149,7 +146,7 @@ impl HearthApp {
                 d.child(
                     Button::new("picture-remove")
                         .icon(I::Trash)
-                        .ghost()
+                        .quiet(Pal::of(cx))
                         .tooltip(t!("Remove the picture"))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
                             this.client.send(set_picture(group, None))

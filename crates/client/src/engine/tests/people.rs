@@ -358,3 +358,40 @@ async fn what_emojis_are_picked_with_is_kept() {
     assert!(b.changed());
     assert_eq!(b.e.snapshot().picker, picker);
 }
+
+#[tokio::test]
+async fn what_cannot_wait_passes_before_most_of_what_is_left_to_send() {
+    let mut b = Bench::new("outbox");
+    let item = |req: u32| OutboxItem {
+        req,
+        to: vec![*PEER],
+        payload: vec![1],
+        msg: None,
+        created: now_millis(),
+        ephemeral: false,
+        handshake: None,
+        sent: false,
+    };
+    b.e.st.outbox.extend((1..=200).map(item));
+    let carried = |b: &mut Bench| -> Vec<u32> {
+        let sent = std::iter::from_fn(|| b.anon_out.try_recv().ok());
+        let sent = sent.filter_map(|m| match m {
+            ClientMsg::Send { req, .. } => Some(req),
+            _ => None,
+        });
+        sent.collect()
+    };
+    b.e.send_outbox();
+    b.e.send_outbox();
+    assert_eq!(carried(&mut b), Vec::from_iter(1..=64), "once each");
+    // each answer makes room for the next
+    b.e.server_msg(ServerMsg::Sent { req: 5 });
+    let (req, code) = (6, ErrorCode::QueueFull);
+    b.e.server_msg(ServerMsg::Error { req, code });
+    assert_eq!(carried(&mut b), [65, 66]);
+    for req in 1..=200 {
+        b.e.server_msg(ServerMsg::Sent { req });
+    }
+    assert_eq!(carried(&mut b), Vec::from_iter(67..=200), "all in the end");
+    assert!(b.e.st.outbox.is_empty());
+}

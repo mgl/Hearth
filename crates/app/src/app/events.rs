@@ -222,6 +222,7 @@ impl HearthApp {
         for h in self.history.values_mut() {
             h.sort_by_key(|m| m.ts);
         }
+        self.fold_groups();
         // reopen the most recently active conversation
         let latest = self
             .history

@@ -122,16 +122,20 @@ impl HearthApp {
         self.hotkey = Some((key, heard, task));
     }
 
-    pub(super) fn talk_key_down(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+    /// Whether it was the key to hold.
+    pub(super) fn talk_key_down(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         if !self.push_to_talk.on || self.call.is_none() {
-            return;
+            return false;
         }
         let key = parse_key(&self.push_to_talk.key);
-        if key.is_some_and(|k| k.key == e.keystroke.key && k.modifiers == e.keystroke.modifiers) {
+        let held =
+            key.is_some_and(|k| k.key == e.keystroke.key && k.modifiers == e.keystroke.modifiers);
+        if held {
             self.talk(Held::Here, true);
             cx.stop_propagation();
             cx.notify();
         }
+        held
     }
 
     /// The modifiers may be released before the key, or after.

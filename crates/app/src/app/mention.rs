@@ -32,9 +32,18 @@ impl HearthApp {
         let Some(ConvId::Group(g)) = self.current else {
             return Vec::new();
         };
-        let members = self.groups.get(&g).into_iter().flat_map(|g| &g.members);
-        let contacts = members.filter_map(|m| self.contacts.get(m));
-        contacts.filter_map(|c| c.announced_name.clone()).collect()
+        let Some(group) = self.groups.get(&g) else {
+            return Vec::new();
+        };
+        // a group with many has more than our contacts
+        let say: HashMap<_, _> = group.people.iter().map(|(id, who)| (id, who)).collect();
+        let name = |m: &IdentityKey| {
+            let to_us = self.contacts.get(m).and_then(|c| c.announced_name.clone());
+            to_us.or_else(|| Some(say.get(m)?.name.clone()))
+        };
+        let others = group.members.iter().filter(|m| **m != self.me);
+        let names = others.filter_map(name);
+        names.filter(|n| !n.is_empty()).collect()
     }
 
     /// Where a message names someone of its group, and whether it is us.
@@ -51,6 +60,32 @@ impl HearthApp {
         all.sort_by_key(|(r, us)| (r.start, std::cmp::Reverse(r.end), !us));
         all.dedup_by_key(|(r, _)| r.start);
         all
+    }
+
+    /// What to write to name a member of the open group.
+    pub(super) fn mentioned_as(&self, who: &IdentityKey) -> Option<String> {
+        let ConvId::Group(g) = self.current.filter(|c| !self.is_request(*c))? else {
+            return None;
+        };
+        let member = self.groups.get(&g)?.members.contains(who);
+        self.contacts
+            .get(who)
+            .filter(|_| member)?
+            .announced_name
+            .clone()
+    }
+
+    /// Name someone where the cursor is.
+    pub(super) fn mention_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_modal(window, cx); // that of the group, maybe
+        self.composer.update(cx, |s, cx| {
+            let before = &s.value()[..s.cursor()];
+            let apart = before.is_empty() || before.ends_with(char::is_whitespace);
+            let space = if apart { "" } else { " " };
+            s.insert(format!("{space}@{name} "), window, cx);
+            s.focus(window, cx);
+        });
+        self.mention = None;
     }
 
     /// The `@` being typed and the names that would complete it.

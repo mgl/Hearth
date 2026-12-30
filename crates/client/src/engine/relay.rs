@@ -7,6 +7,11 @@ pub(super) const MIN_ONE_TIME: u32 = 40;
 
 pub(super) const ONE_TIME_BATCH: usize = 100;
 
+/// Messages that the relay has not answered yet. It reads in order, and 60 a
+/// second once it had 300: what cannot wait, such as entering a call, comes
+/// after these at most, however many are left to send.
+pub(super) const SENDS_AT_ONCE: usize = 64;
+
 impl Engine {
     /// Connect to the profile's relay, which just changed.
     pub(super) fn relay_changed(&mut self) {
@@ -79,6 +84,7 @@ impl Engine {
                 tcp,
             } => {
                 self.connected = true;
+                self.back_after(self.st.prekeys.age(now_millis()).unwrap_or(0));
                 self.share_presence_again();
                 self.over_tcp = tcp;
                 // those for the last connection
@@ -167,7 +173,8 @@ impl Engine {
         self.send_outbox();
     }
 
-    /// Send what this connection has not carried yet and is saved.
+    /// Send what this connection has not carried yet and is saved, a part at a
+    /// time.
     pub(super) fn send_outbox(&mut self) {
         if !self.anon_connected {
             return;
@@ -177,7 +184,9 @@ impl Engine {
             held.any(|h| h.outbox.contains(&r))
         };
         let ready = |o: &&mut OutboxItem| !o.sent && !unsaved(o.req);
-        for o in self.st.outbox.iter_mut().filter(ready) {
+        let unanswered = self.st.outbox.iter().filter(|o| o.sent).count();
+        let room = SENDS_AT_ONCE.saturating_sub(unanswered);
+        for o in self.st.outbox.iter_mut().filter(ready).take(room) {
             o.sent = self.anon.send(ClientMsg::Send {
                 req: o.req,
                 to: o.to.clone(),
@@ -198,6 +207,7 @@ impl Engine {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     let o = self.st.outbox.remove(pos).unwrap();
                     self.dirty = true;
+                    self.taken(&o);
                     if let Some(h) = o.handshake {
                         let sessions = &mut self.st.sessions;
                         sessions.handshake_kept(&o.to[0], h, now_millis());
@@ -205,6 +215,7 @@ impl Engine {
                     if let Some((conv, id)) = o.msg {
                         self.set_status(conv, id, MessageStatus::Sent);
                     }
+                    self.send_outbox();
                 }
             }
             ServerMsg::Error { req, code } => {
@@ -213,12 +224,10 @@ impl Engine {
                         // tried again by maintenance
                         ErrorCode::RateLimited => self.st.outbox[pos].sent = false,
                         _ => {
-                            self.st.outbox.remove(pos);
+                            let o = self.st.outbox.remove(pos).unwrap();
                             self.dirty = true;
-                            self.error(text!(
-                                "Message refused by the server (%{error})",
-                                error = format!("{code:?}")
-                            ));
+                            self.refused(o, code);
+                            self.send_outbox();
                         }
                     }
                 } else if code == ErrorCode::RoomFull {

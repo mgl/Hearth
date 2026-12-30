@@ -5,15 +5,14 @@
 
 use crate::admins;
 use crate::api::Status;
+use crate::api::{MAX_CHANNELS, MAX_MEMBERS};
 use crate::content::GroupState;
 use hearth_crypto::prims::random;
-use hearth_proto::{IdentityKey, MAX_RECIPIENTS};
+use hearth_proto::IdentityKey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Channels of a group, at most.
-pub const MAX_CHANNELS: usize = 50;
 /// Secrets of a group kept after it changes ([`Group::old_secrets`]).
 pub const OLD_SECRETS: usize = 2;
 /// Our last changes, kept to make them again ([`Group::redo`]).
@@ -66,7 +65,7 @@ impl GroupEdit {
             Self::Add(members) => {
                 let before = s.members.len();
                 for m in members {
-                    if !s.members.contains(m) && s.members.len() < MAX_RECIPIENTS {
+                    if !s.members.contains(m) && s.members.len() < MAX_MEMBERS {
                         s.members.push(*m);
                     }
                 }

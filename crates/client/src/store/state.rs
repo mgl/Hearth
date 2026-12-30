@@ -3,8 +3,9 @@
 use super::history::{History, Pages};
 use super::seal::Sealer;
 use crate::api::{
-    AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, MessageStatus, MessageView,
-    MsgId, PickerSettings, ProxySettings, PushToTalk, Relay, Sharing, Status, VoiceSettings,
+    AlertSettings, Appearance, AttachmentView, ConvId, DeviceChoice, HISTORY_PER_CONV,
+    MessageStatus, MessageView, MsgId, PickerSettings, ProxySettings, PushToTalk, REQUESTS_MAX,
+    Relay, Sharing, Status, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -24,14 +25,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-pub const HISTORY_PER_CONV: usize = 5000;
 /// Envelopes no group could open yet, kept until the invite arrives: at most
 /// this many, and this many bytes.
 pub const PENDING_SEALED_MAX: usize = 256;
 pub const PENDING_SEALED_BYTES: usize = 4 << 20;
-/// Requests of strangers waiting for an answer ([`State::requests`]): IDs
-/// are free, so past this many, those of new strangers are dropped.
-pub const REQUESTS_MAX: usize = 100;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Contact {
@@ -437,14 +434,16 @@ impl State {
 
     /// Keep an envelope that none of our groups opened, dropping the oldest
     /// past [`PENDING_SEALED_MAX`] envelopes or [`PENDING_SEALED_BYTES`].
-    pub fn keep_sealed(&mut self, p: PendingSealed) {
+    /// Whether all are still there.
+    pub fn keep_sealed(&mut self, p: PendingSealed) -> bool {
         let q = &mut self.pending_sealed;
         q.push_back(p);
-        let mut bytes: usize = q.iter().map(|p| p.payload.len()).sum();
+        let (mut bytes, before) = (q.iter().map(|p| p.payload.len()).sum::<usize>(), q.len());
         while q.len() > PENDING_SEALED_MAX || bytes > PENDING_SEALED_BYTES {
             let Some(old) = q.pop_front() else { break };
             bytes -= old.payload.len();
         }
+        q.len() == before
     }
 
     /// The message inside a group envelope, if one of our groups sealed it

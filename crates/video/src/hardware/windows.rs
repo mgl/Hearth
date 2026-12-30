@@ -2,6 +2,8 @@
 //! Foundation: each driver installs a transform, which works at its own pace
 //! and tells by events when it wants a picture and when it has a frame.
 
+#![expect(unsafe_code, reason = "calls Media Foundation")]
+
 mod decode;
 
 pub use decode::decoders;

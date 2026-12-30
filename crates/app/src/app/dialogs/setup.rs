@@ -43,7 +43,12 @@ impl HearthApp {
         self.open_modal(Modal::Setup(dialog), window, cx);
     }
 
-    pub(super) fn apply_setup(&mut self, d: &mut SetupDialog, cx: &mut Context<Self>) -> bool {
+    pub(super) fn apply_setup(
+        &mut self,
+        d: &mut SetupDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let (name, relay) = (typed(&d.name, cx), typed(&d.relay, cx));
         d.error = if name.is_empty() {
             Some(t!("Type the name your friends will see.").into())
@@ -52,7 +57,7 @@ impl HearthApp {
         } else {
             None
         };
-        if d.error.is_some() {
+        if d.error.is_some() || !fits(&name, MAX_PERSON_NAME, window, cx) {
             return false;
         }
         // first: the relay is then not reached another way

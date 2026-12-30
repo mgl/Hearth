@@ -15,6 +15,7 @@ use std::sync::LazyLock;
 mod call;
 mod files;
 mod groups;
+mod limits;
 mod people;
 
 fn connected() -> NetEvent {

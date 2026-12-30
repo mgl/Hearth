@@ -31,3 +31,6 @@ uniffi = "0.33"
 anyhow.workspace = true
 hearth-server = { path = "../server" }
 tokio.workspace = true
+
+[lints]
+workspace = true

@@ -2,6 +2,8 @@
 //! libaom encodes, in its real-time mode; rav1d decodes, since what comes
 //! from others is better read by Rust.
 
+#![expect(unsafe_code, reason = "calls libaom and rav1d")]
+
 use crate::Source;
 use crate::picture::{Colors, I420, Planes};
 use libaom_sys as aom;

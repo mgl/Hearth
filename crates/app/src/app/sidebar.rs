@@ -2,11 +2,117 @@
 //! our own state.
 
 use super::*;
+use gpui::ScrollStrategy;
 use gpui_component::menu::ContextMenuExt;
+use gpui_component::scroll::ScrollableElement;
+use gpui_component::{VirtualListScrollHandle, v_virtual_list};
+use std::rc::Rc;
 
 pub(super) const SIDEBAR_W: f32 = 288.;
 /// Height of a row with a face, for one line of text or two.
 const FACE_ROW: f32 = 44.;
+/// Requests and contacts shown until all are asked for: what comes after them
+/// stays within reach, however many they are.
+const FEW_REQUESTS: usize = 3;
+const FEW_PEOPLE: usize = 12;
+/// With more groups than that, they start folded.
+const OPEN_GROUPS: usize = 8;
+
+/// The parts of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Section {
+    Requests,
+    People,
+    Groups,
+    Messages,
+}
+
+/// A line of the list. Only those on screen are drawn, so each says how high
+/// it is.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Row {
+    /// `folds`: some are left out until all are asked for.
+    Title {
+        of: Section,
+        folds: bool,
+    },
+    Nothing(SharedString),
+    /// No more requests come in.
+    Full,
+    /// Those left out, and their unread messages.
+    More {
+        of: Section,
+        count: usize,
+        unread: u32,
+    },
+    Request(ConvId),
+    Person(IdentityKey),
+    Group(GroupId),
+    Channel(GroupId, usize),
+    Voice(GroupId),
+    InVoice(GroupId, IdentityKey),
+    /// A person or a channel that the search finds, and its name.
+    Named(usize, ConvId, Option<String>, String),
+    /// A message that it finds.
+    Found(usize),
+    /// Below the last one.
+    End,
+}
+
+impl Row {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Title { .. } => 48.,
+            Self::Request(_) | Self::Person(_) => FACE_ROW,
+            Self::Group(_) => 36.,
+            Self::More { .. } | Self::Nothing(_) | Self::Channel(..) | Self::Voice(_) => 34.,
+            Self::InVoice(..) => 30.,
+            Self::Named(..) => 38.,
+            Self::Found(_) => 54.,
+            Self::Full => 58.,
+            Self::End => 8.,
+        }
+    }
+}
+
+/// The list and what is unfolded in it.
+pub(super) struct Nav {
+    scroll: VirtualListScrollHandle,
+    whole: HashSet<Section>,
+    /// The open conversation is to be scrolled to.
+    reveal: std::cell::Cell<bool>,
+}
+
+impl Default for Nav {
+    fn default() -> Self {
+        Self {
+            scroll: VirtualListScrollHandle::new(),
+            whole: HashSet::new(),
+            reveal: false.into(),
+        }
+    }
+}
+
+impl Nav {
+    pub(super) fn reveal(&self) {
+        self.reveal.set(true);
+    }
+
+    pub(super) fn to_top(&self) {
+        self.scroll.set_offset(gpui::point(px(0.), px(0.)));
+    }
+}
+
+/// The first of `all`, and `open` wherever it is, then those left out. One is
+/// never left out alone: it would take its own place.
+fn few<T: Copy + PartialEq>(all: &[T], count: usize, open: Option<T>) -> (Vec<T>, Vec<T>) {
+    if all.len() <= count + 1 {
+        return (all.to_vec(), Vec::new());
+    }
+    let (first, rest) = all.split_at(count);
+    let (kept, left): (Vec<T>, Vec<T>) = rest.iter().partition(|c| Some(**c) == open);
+    ([first, &kept].concat(), left)
+}
 
 impl HearthApp {
     pub(super) fn render_sidebar(&self, p: Pal, cx: &mut Context<Self>) -> Div {
@@ -31,166 +137,364 @@ impl HearthApp {
                     ),
             })
             .child(self.render_search(cx))
-            .child(
-                v_flex()
-                    .id("nav")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_2()
-                    .pb_2()
-                    .map(|d| match self.render_found(p, cx) {
-                        Some(found) => d.child(found),
-                        None => d
-                            .children(self.render_requests(p, cx))
-                            .child(self.render_dm_section(p, cx))
-                            .child(self.render_group_section(p, cx)),
-                    }),
-            )
+            .child(self.render_nav(p, cx))
             .children(self.call.as_ref().map(|c| self.render_call_panel(c, p, cx)))
             .child(self.render_user_panel(p, cx))
     }
 
-    /// Strangers who wrote, and the groups they invite us to.
-    fn render_requests(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
+    /// When something was last said there.
+    fn last(&self, conv: &ConvId) -> u64 {
+        let last = self.history.get(conv).and_then(|h| h.last());
+        last.map_or(0, |m| m.ts)
+    }
+
+    fn unread_in(&self, conv: &ConvId) -> u32 {
+        match conv {
+            ConvId::Direct(id) => self.contacts.get(id).map_or(0, |c| c.unread),
+            ConvId::Group(g) => self.groups.get(g).map_or(0, |g| g.unread),
+        }
+    }
+
+    /// Strangers who wrote, and the groups they invite us to, the last first.
+    pub(super) fn requests(&self) -> Vec<ConvId> {
         let people = self.contacts.values().filter(|c| !c.accepted);
+        let people = people.map(|c| ConvId::Direct(c.id));
         let groups = self.groups.values().filter(|g| !g.accepted);
-        let mut rows = people
-            .map(|c| (ConvId::Direct(c.id), c.name.clone(), None, c.unread))
-            .chain(groups.map(|g| {
+        let mut all: Vec<_> = people.chain(groups.map(|g| ConvId::Group(g.id))).collect();
+        all.sort_by_key(|c| std::cmp::Reverse(self.last(c)));
+        all
+    }
+
+    /// With many groups, only the open one shows its channels at first.
+    pub(super) fn fold_groups(&mut self) {
+        let accepted = self.groups.values().filter(|g| g.accepted);
+        let all: BTreeSet<_> = accepted.map(|g| g.id).collect();
+        if all.len() > OPEN_GROUPS {
+            self.collapsed = all;
+        }
+    }
+
+    /// The conversations, or what the search finds in their place.
+    fn rows(&self, cx: &App) -> Vec<Row> {
+        let mut rows = self.found_rows(cx).unwrap_or_else(|| {
+            let mut rows = Vec::new();
+            let requests = self.requests();
+            if !requests.is_empty() {
+                self.fold(Section::Requests, &requests, FEW_REQUESTS, &mut rows);
+                if requests.len() >= REQUESTS_MAX {
+                    // under the title
+                    rows.insert(1, Row::Full);
+                }
+            }
+            let accepted = self.contacts.values().filter(|c| c.accepted);
+            let mut people: Vec<_> = accepted.collect();
+            people.sort_by_cached_key(|c| {
+                let last = self.last(&ConvId::Direct(c.id));
+                (std::cmp::Reverse((c.pinned, last)), c.name.to_lowercase())
+            });
+            let people: Vec<_> = people.iter().map(|c| ConvId::Direct(c.id)).collect();
+            self.fold(Section::People, &people, FEW_PEOPLE, &mut rows);
+            if people.is_empty() {
+                rows.push(Row::Nothing(t!("No contacts yet.").into()));
+            }
+            self.group_rows(&mut rows);
+            rows
+        });
+        rows.push(Row::End);
+        rows
+    }
+
+    /// The title of `of` and the first `count` of `all`, or all of them once
+    /// asked for.
+    fn fold(&self, of: Section, all: &[ConvId], count: usize, rows: &mut Vec<Row>) {
+        let (some, left) = few(all, count, self.current);
+        let folds = !left.is_empty();
+        let whole = folds && self.nav.whole.contains(&of);
+        rows.push(Row::Title { of, folds });
+        let shown = if whole { all } else { &some };
+        rows.extend(shown.iter().map(|c| match (of, *c) {
+            (Section::People, ConvId::Direct(id)) => Row::Person(id),
+            (_, conv) => Row::Request(conv),
+        }));
+        if folds && !whole {
+            let unread = left.iter().map(|c| self.unread_in(c)).sum();
+            let count = left.len();
+            rows.push(Row::More { of, count, unread });
+        }
+    }
+
+    fn group_rows(&self, rows: &mut Vec<Row>) {
+        rows.push(Row::Title {
+            of: Section::Groups,
+            folds: false,
+        });
+        let accepted = self.groups.values().filter(|g| g.accepted);
+        let mut groups: Vec<_> = accepted.collect();
+        groups.sort_by_cached_key(|g| (!g.pinned, g.name.to_lowercase()));
+        if groups.is_empty() {
+            rows.push(Row::Nothing(t!("No groups.").into()));
+        }
+        for g in groups {
+            rows.push(Row::Group(g.id));
+            if !self.collapsed.contains(&g.id) {
+                rows.extend((0..g.channels.len()).map(|i| Row::Channel(g.id, i)));
+                rows.push(Row::Voice(g.id));
+                rows.extend(g.voice.iter().map(|m| Row::InVoice(g.id, *m)));
+            }
+        }
+    }
+
+    /// Whether a row is the open conversation.
+    fn is_open(&self, row: &Row) -> bool {
+        match row {
+            Row::Request(conv) => self.current == Some(*conv),
+            Row::Person(id) => self.current == Some(ConvId::Direct(*id)),
+            Row::Channel(g, i) => {
+                let name = self.groups.get(g).and_then(|g| g.channels.get(*i));
+                self.current == Some(ConvId::Group(*g)) && self.channel.as_ref() == name
+            }
+            _ => false,
+        }
+    }
+
+    fn render_nav(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        let rows = Rc::new(self.rows(cx));
+        if self.nav.reveal.take()
+            && let Some(ix) = rows.iter().position(|r| self.is_open(r))
+        {
+            self.nav.scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        }
+        let sizes = rows.iter().map(|r| gpui::size(px(0.), px(r.height())));
+        let sizes = Rc::new(sizes.collect());
+        let list = v_virtual_list(cx.entity(), "nav", sizes, move |this, range, _, cx| {
+            let rows = rows[range].iter();
+            let draw = |r: &Row| {
+                div()
+                    .w_full()
+                    .h(px(r.height()))
+                    .px_2()
+                    .children(this.render_nav_row(r, p, cx))
+            };
+            rows.map(draw).collect()
+        });
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(list.track_scroll(&self.nav.scroll))
+            .vertical_scrollbar(&self.nav.scroll)
+    }
+
+    /// Nothing for what went since the list was made.
+    fn render_nav_row(&self, row: &Row, p: Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        Some(match row {
+            Row::Title { of, folds } => self.render_title(*of, *folds, p, cx).into_any_element(),
+            Row::Nothing(text) => h_flex()
+                .h_full()
+                .px_2()
+                .text_sm()
+                .text_color(p.muted_fg)
+                .child(text.clone())
+                .into_any_element(),
+            Row::Full => h_flex()
+                .h_full()
+                .px_2()
+                .gap_2()
+                .text_xs()
+                .text_color(p.warning)
+                .child(icon(I::CircleAlert, 14., p.warning).flex_none())
+                .child(div().flex_1().min_w_0().child(t!(
+                    "%{max} requests are waiting: new ones are turned away until you \
+                     accept or refuse some.",
+                    max = REQUESTS_MAX
+                )))
+                .into_any_element(),
+            Row::More { of, count, unread } => self
+                .render_more(*of, *count, *unread, p, cx)
+                .into_any_element(),
+            Row::Request(conv) => self.render_request_row(*conv, p, cx)?.into_any_element(),
+            Row::Person(id) => {
+                let c = self.contacts.get(id)?;
+                self.render_person(c, p, cx).into_any_element()
+            }
+            Row::Group(g) => {
+                let g = self.groups.get(g)?;
+                self.render_group(g, p, cx).into_any_element()
+            }
+            Row::Channel(g, i) => {
+                let name = self.groups.get(g)?.channels.get(*i)?;
+                self.render_channel(*g, *i, name, self.is_open(row), p, cx)
+                    .into_any_element()
+            }
+            Row::Voice(g) => {
+                let g = self.groups.get(g)?;
+                self.render_voice_channel(g, p).into_any_element()
+            }
+            Row::InVoice(g, m) => self.render_in_voice(g, m, p, cx).into_any_element(),
+            Row::Named(i, conv, channel, name) => self
+                .render_named(*i, *conv, channel.clone(), name.clone(), p, cx)
+                .into_any_element(),
+            Row::Found(i) => {
+                let m = self.found.get(*i)?;
+                self.render_found(*i, m, p, cx).into_any_element()
+            }
+            Row::End => return None,
+        })
+    }
+
+    fn unfold(&mut self, of: Section, cx: &mut Context<Self>) {
+        if !self.nav.whole.remove(&of) {
+            self.nav.whole.insert(of);
+        }
+        cx.notify();
+    }
+
+    /// The name of a part, and what can be added to it. A click on that of a
+    /// long one shows all of it, or the first ones again.
+    fn render_title(&self, of: Section, folds: bool, p: Pal, cx: &mut Context<Self>) -> Div {
+        let context = Some("HearthApp");
+        let button = |id, icon| Button::new(id).icon(icon).quiet(p).small();
+        let (label, button) = match of {
+            Section::Requests => {
+                let refuse = button("refuse-all", I::Trash).tooltip(t!("Refuse all…"));
+                let refuse = refuse.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_modal(Modal::RefuseAll(this.requests()), window, cx)
+                }));
+                (
+                    t!("Requests"),
+                    (self.requests().len() > 1).then_some(refuse),
+                )
+            }
+            Section::People => {
+                let add = button("add-contact", I::Plus);
+                let add = add.tooltip_with_action(t!("Add contact"), &AddContact, context);
+                let add = add.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.open_add_contact(None, window, cx)
+                }));
+                (t!("Direct messages"), Some(add))
+            }
+            Section::Groups => {
+                let add = button("add-group", I::Plus);
+                let add = add.tooltip_with_action(t!("New group"), &NewGroup, context);
+                let add =
+                    add.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_new_group(window, cx)
+                    }));
+                (t!("Groups"), Some(add))
+            }
+            Section::Messages => (t!("Messages"), None),
+        };
+        let arrow = match self.nav.whole.contains(&of) {
+            true => I::ChevronDown,
+            false => I::ChevronRight,
+        };
+        let name = h_flex()
+            .id(("title", of as usize))
+            .gap_1()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(p.muted_fg)
+            .child(label)
+            .when(folds, |d| {
+                d.cursor_pointer()
+                    .hover(move |s| s.text_color(p.side_fg))
+                    .child(icon(arrow, 14., p.muted_fg))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.unfold(of, cx)))
+            });
+        h_flex()
+            .h_full()
+            .pl_2()
+            .pr(px(6.))
+            .pt_4()
+            .pb_1()
+            .justify_between()
+            .child(name)
+            .children(button)
+    }
+
+    fn render_more(
+        &self,
+        of: Section,
+        count: usize,
+        unread: u32,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        nav_row(("more", of as usize), false, p)
+            .h_full()
+            .text_color(p.muted_fg)
+            .child(h_flex().w(px(32.)).justify_center().child(icon(
+                I::ChevronDown,
+                14.,
+                p.muted_fg,
+            )))
+            .child(div().flex_1().child(t!("%{n} more", n = count)))
+            .when(unread > 0, |d| d.child(count_pill(unread, p)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.unfold(of, cx)))
+    }
+
+    fn render_request_row(
+        &self,
+        conv: ConvId,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let (id, face, name, channel, unread) = match conv {
+            ConvId::Direct(id) => {
+                let c = self.contacts.get(&id)?;
+                let face = self.face(&id, 32.).into_any_element();
+                (hex(&id), face, c.name.clone(), None, c.unread)
+            }
+            ConvId::Group(id) => {
+                let g = self.groups.get(&id)?;
                 let channel = g.channels.first().cloned();
-                (ConvId::Group(g.id), g.name.clone(), channel, g.unread)
-            }))
-            .peekable();
-        rows.peek()?;
+                let face = self.group_face(&id, 32., p);
+                (hex(&id), face, g.name.clone(), channel, g.unread)
+            }
+        };
+        let row = nav_row(
+            ElementId::Name(format!("r-{id}").into()),
+            self.current == Some(conv),
+            p,
+        );
         Some(
-            v_flex()
-                .child(section(t!("Requests"), p))
-                .children(rows.map(|(conv, name, channel, unread)| {
-                    let id = match conv {
-                        ConvId::Direct(id) => hex(&id),
-                        ConvId::Group(id) => hex(&id),
-                    };
-                    nav_row(
-                        ElementId::Name(format!("r-{id}").into()),
-                        self.current == Some(conv),
-                        p,
-                    )
-                    .h(px(FACE_ROW))
-                    .gap_3()
-                    .child(match conv {
-                        ConvId::Direct(id) => self.face(&id, 32.).into_any_element(),
-                        ConvId::Group(g) => self.group_face(&g, 32., p),
-                    })
-                    .child(div().flex_1().min_w_0().truncate().child(name))
-                    .when(unread > 0, |d| d.child(count_pill(unread, p)))
-                    .on_click(cx.listener(
-                        move |this, _: &ClickEvent, window, cx| {
-                            this.select(Some(conv), channel.clone(), window, cx);
-                        },
-                    ))
+            row.h_full()
+                .gap_3()
+                .child(face)
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .when(unread > 0, |d| d.child(count_pill(unread, p)))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.select(Some(conv), channel.clone(), window, cx);
                 })),
         )
     }
 
-    fn render_dm_section(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
-        let accepted = self.contacts.values().filter(|c| c.accepted);
-        let mut contacts: Vec<&ContactView> = accepted.collect();
-        let last = |c: &ContactView| {
-            self.history
-                .get(&ConvId::Direct(c.id))
-                .and_then(|h| h.last())
-                .map(|m| m.ts)
-                .unwrap_or(0)
-        };
-        contacts.sort_by(|a, b| {
-            (b.pinned, last(b))
-                .cmp(&(a.pinned, last(a)))
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        let current = self.current;
-        v_flex()
-            .child(
-                section(t!("Direct messages"), p).child(
-                    Button::new("add-contact")
-                        .icon(I::Plus)
-                        .ghost()
-                        .small()
-                        .tooltip_with_action(t!("Add contact"), &AddContact, Some("HearthApp"))
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.open_add_contact(None, window, cx)
-                        })),
-                ),
-            )
-            .when(contacts.is_empty(), |d| {
-                d.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .text_sm()
-                        .text_color(p.muted_fg)
-                        .child(t!("No contacts yet.")),
-                )
-            })
-            .children(contacts.into_iter().map(|c| {
-                let id = c.id;
-                let selected = current == Some(ConvId::Direct(id));
-                let around = if selected { p.side_active } else { p.side };
-                nav_row(
-                    ElementId::Name(format!("c-{}", hex(&id)).into()),
-                    selected,
-                    p,
-                )
-                .h(px(FACE_ROW))
-                .gap_3()
-                .child(self.present_face(&id, 32., around, p))
-                .child(status::two_lines(
-                    div()
-                        .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
-                        .child(c.name.clone()),
-                    c.status.as_ref().map(|s| s.text.clone()),
-                    p,
-                ))
-                .when(c.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
-                .when(c.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
-                .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.select(Some(ConvId::Direct(id)), None, window, cx);
-                }))
-                .context_menu(self.conversation_menu(ConvId::Direct(id), cx))
-            }))
-    }
-
-    fn render_group_section(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
-        let accepted = self.groups.values().filter(|g| g.accepted);
-        let mut groups: Vec<&GroupView> = accepted.collect();
-        groups.sort_by_key(|g| !g.pinned);
-        let mut col = v_flex().child(
-            section(t!("Groups"), p).child(
-                Button::new("add-group")
-                    .icon(I::Plus)
-                    .ghost()
-                    .small()
-                    .tooltip_with_action(t!("New group"), &NewGroup, Some("HearthApp"))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_new_group(window, cx)
-                    })),
-            ),
-        );
-        if groups.is_empty() {
-            col = col.child(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_sm()
-                    .text_color(p.muted_fg)
-                    .child(t!("No groups.")),
-            );
-        }
-        for g in groups {
-            col = col.child(self.render_group(g, p, cx));
-        }
-        col
+    fn render_person(&self, c: &ContactView, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = c.id;
+        let selected = self.current == Some(ConvId::Direct(id));
+        let around = if selected { p.side_active } else { p.side };
+        nav_row(
+            ElementId::Name(format!("c-{}", hex(&id)).into()),
+            selected,
+            p,
+        )
+        .h_full()
+        .gap_3()
+        .child(self.present_face(&id, 32., around, p))
+        .child(status::two_lines(
+            div()
+                .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .child(c.name.clone()),
+            c.status.as_ref().map(|s| s.text.clone()),
+            p,
+        ))
+        .when(c.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
+        .when(c.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
+        .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.select(Some(ConvId::Direct(id)), None, window, cx);
+        }))
+        .context_menu(self.conversation_menu(ConvId::Direct(id), cx))
     }
 
     fn render_group(&self, group: &GroupView, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
@@ -198,125 +502,128 @@ impl HearthApp {
         let open = !self.collapsed.contains(&g);
         let hover = p.side_active.opacity(0.6);
         let online = self.online_in(group).len();
-        v_flex()
+        let talking = group.voice.len();
+        let count = |mark: AnyElement, n: usize| {
+            let n = small(n.to_string(), p);
+            h_flex().flex_none().gap_1().child(mark).child(n)
+        };
+        h_flex()
+            .id(ElementId::Name(format!("g-{}", hex(&g)).into()))
+            .gap_1p5()
+            .px_2()
+            .h_full()
+            .rounded(p.radius)
+            .cursor_pointer()
+            .text_sm()
+            .font_weight(match group.unread {
+                0 => FontWeight::MEDIUM,
+                _ => FontWeight::SEMIBOLD,
+            })
+            .text_color(p.side_fg)
+            .hover(move |s| s.bg(hover))
+            .child(icon(
+                if open {
+                    I::ChevronDown
+                } else {
+                    I::ChevronRight
+                },
+                14.,
+                p.muted_fg,
+            ))
+            .when(group.picture.is_some(), |d| {
+                d.child(self.group_face(&g, 20., p))
+            })
             .child(
-                h_flex()
-                    .id(ElementId::Name(format!("g-{}", hex(&g)).into()))
-                    .gap_1p5()
-                    .px_2()
-                    .h(px(36.))
-                    .rounded(p.radius)
-                    .cursor_pointer()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.side_fg)
-                    .hover(move |s| s.bg(hover))
-                    .child(icon(
-                        if open {
-                            I::ChevronDown
-                        } else {
-                            I::ChevronRight
-                        },
-                        14.,
-                        p.muted_fg,
-                    ))
-                    .when(group.picture.is_some(), |d| {
-                        d.child(self.group_face(&g, 20., p))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(group.name.clone()),
-                    )
-                    .when(online > 0, |d| {
-                        let count = small(online.to_string(), p);
-                        d.child(h_flex().gap_1().child(dot(p.success, 7.)).child(count))
-                    })
-                    .when(group.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
-                    .when(group.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
-                    .when(!open && group.unread > 0, |d| {
-                        d.child(count_pill(group.unread, p))
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if !this.collapsed.remove(&g) {
-                            this.collapsed.insert(g);
-                        }
-                        cx.notify();
-                    }))
-                    .context_menu(self.conversation_menu(ConvId::Group(g), cx)),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(group.name.clone()),
             )
-            .when(open, |d| d.child(self.render_channels(group, p, cx)))
+            // open, the channel shows who is there
+            .when(!open && talking > 0, |d| {
+                let mark = icon(I::AudioLines, 14., p.success).into_any_element();
+                d.child(count(mark, talking))
+            })
+            .when(online > 0, |d| {
+                d.child(count(dot(p.success, 7.).into_any_element(), online))
+            })
+            .when(group.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
+            .when(group.muted, |d| d.child(icon(I::BellOff, 14., p.muted_fg)))
+            .when(group.unread > 0, |d| d.child(count_pill(group.unread, p)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if !this.collapsed.remove(&g) {
+                    this.collapsed.insert(g);
+                }
+                cx.notify();
+            }))
+            .context_menu(self.conversation_menu(ConvId::Group(g), cx))
     }
 
-    /// The channels of a group, its voice channel, and who is in it.
-    fn render_channels(&self, group: &GroupView, p: Pal, cx: &mut Context<Self>) -> Div {
-        let g = group.id;
-        let in_voice = self
-            .call
-            .as_ref()
-            .is_some_and(|c| c.conv == ConvId::Group(g));
-        let current_channel = (self.current == Some(ConvId::Group(g)))
-            .then(|| self.channel.clone())
-            .flatten();
-        v_flex()
-            .pl_3()
-            .children(group.channels.iter().enumerate().map(|(i, ch)| {
-                let selected = current_channel.as_ref() == Some(ch);
-                let ch2 = ch.clone();
-                nav_row(
-                    ElementId::Name(format!("ch-{}-{i}", hex(&g)).into()),
-                    selected,
-                    p,
-                )
-                .h(px(34.))
-                .child(icon(I::Hash, 16., p.muted_fg))
-                .child(div().flex_1().min_w_0().truncate().child(ch.clone()))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.select(Some(ConvId::Group(g)), Some(ch2.clone()), window, cx);
-                }))
+    fn render_channel(
+        &self,
+        g: GroupId,
+        i: usize,
+        name: &str,
+        selected: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let channel = name.to_string();
+        let id = ElementId::Name(format!("ch-{}-{i}", hex(&g)).into());
+        nav_row(id, selected, p)
+            .ml_3()
+            .h_full()
+            .child(icon(I::Hash, 16., p.muted_fg))
+            .child(div().flex_1().min_w_0().truncate().child(channel.clone()))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.select(Some(ConvId::Group(g)), Some(channel.clone()), window, cx);
             }))
-            .child(
-                nav_row(
-                    ElementId::Name(format!("v-{}", hex(&g)).into()),
-                    in_voice,
-                    p,
-                )
-                .h(px(34.))
-                .child(icon(
-                    I::AudioLines,
-                    16.,
-                    if group.voice.is_empty() {
-                        p.muted_fg
-                    } else {
-                        p.success
-                    },
-                ))
-                .child(div().flex_1().child(t!("Voice")))
-                .when(!group.voice.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_xs()
-                            .text_color(p.muted_fg)
-                            .child(group.voice.len().to_string()),
-                    )
-                })
-                .on_click(self.sends(Command::JoinVoice(g))),
-            )
-            .children(group.voice.iter().map(|m| {
-                let speaking = self.level_of(m) > SPEAKING;
-                let name = self.name_of(m);
-                h_flex()
-                    .gap_2()
-                    // the face lines up with the names of the channels
-                    .pl(px(30.))
-                    .h(px(30.))
-                    .text_sm()
-                    .text_color(if speaking { p.side_fg } else { p.muted_fg })
-                    .child(self.voice_face(m, 22., speaking, p))
-                    .child(div().truncate().child(name))
-            }))
+    }
+
+    /// The voice channel of a group.
+    fn render_voice_channel(&self, group: &GroupView, p: Pal) -> Stateful<Div> {
+        let conv = ConvId::Group(group.id);
+        let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
+        let id = ElementId::Name(format!("v-{}", hex(&group.id)).into());
+        let color = match group.voice.is_empty() {
+            true => p.muted_fg,
+            false => p.success,
+        };
+        nav_row(id, in_voice, p)
+            .ml_3()
+            .h_full()
+            .child(icon(I::AudioLines, 16., color))
+            .child(div().flex_1().child(t!("Voice")))
+            .when(!group.voice.is_empty(), |d| {
+                d.child(small(group.voice.len().to_string(), p))
+            })
+            .on_click(self.sends(Command::JoinVoice(group.id)))
+    }
+
+    /// Someone in it.
+    fn render_in_voice(
+        &self,
+        g: &GroupId,
+        id: &IdentityKey,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let speaking = self.level_of(id) > SPEAKING;
+        let hover = p.side_active.opacity(0.6);
+        let who = h_flex()
+            .gap_2()
+            .h_full()
+            .child(self.voice_face(id, 22., speaking, p))
+            .child(div().min_w_0().truncate().child(self.name_of(id)));
+        self.person(format!("in-voice-{}-{}", hex(g), hex(id)), *id, who, cx)
+            // the face lines up with the names of the channels
+            .pl(px(42.))
+            .h_full()
+            .rounded(p.radius)
+            .hover(move |s| s.bg(hover))
+            .text_sm()
+            .text_color(if speaking { p.side_fg } else { p.muted_fg })
     }
 
     /// How the connection is, and its color.
@@ -345,12 +652,12 @@ impl HearthApp {
     }
 
     /// Try again now, while offline.
-    pub(super) fn reconnect_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+    pub(super) fn reconnect_button(&self, p: Pal, cx: &mut Context<Self>) -> Option<Button> {
         let offline = matches!(self.conn, ConnState::Offline { .. }) && !self.removed;
         offline.then(|| {
             Button::new("reconnect")
                 .icon(I::RefreshCw)
-                .ghost()
+                .quiet(p)
                 .tooltip(t!("Reconnect"))
                 .on_click(cx.listener(|this, _: &ClickEvent, _, _| this.client.reconnect_now()))
         })
@@ -363,7 +670,9 @@ impl HearthApp {
         let face = status::marked(face, 32., p.card, |width| Some(dot(color, width)));
         let face = voice_ring(face, speaking, p);
         let about = self.own_state().unwrap_or(status);
-        let me = self.status_button(face, about, p, cx);
+        let reconnect = self.reconnect_button(p, cx);
+        let offline = reconnect.is_some();
+        let me = self.status_button(face, about, p, cx).into_any_element();
         h_flex()
             .h(px(64.))
             .flex_none()
@@ -375,7 +684,7 @@ impl HearthApp {
             .border_t_1()
             .border_color(p.side_border)
             .child(div().flex_1().min_w_0().child(me))
-            .children(self.reconnect_button(cx))
+            .children(reconnect)
             .child(
                 Button::new("do-not-disturb")
                     .icon(if self.alerts.do_not_disturb {
@@ -383,7 +692,7 @@ impl HearthApp {
                     } else {
                         I::Bell
                     })
-                    .ghost()
+                    .quiet(p)
                     .tooltip(if self.alerts.do_not_disturb {
                         t!("Do not disturb is on: no notifications, calls do not ring")
                     } else {
@@ -394,25 +703,39 @@ impl HearthApp {
                         ..self.alerts
                     }))),
             )
-            .child(
-                Button::new("copy-id")
-                    .icon(I::Copy)
-                    .ghost()
-                    .tooltip(t!("Copy my invite link"))
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.copy_invite(window, cx)
-                        }),
-                    ),
-            )
+            // offline, the button above takes its place: what is said there
+            // needs the room
+            .when(!offline, |d| {
+                let copy = Button::new("copy-id").icon(I::Copy).quiet(p);
+                d.child(copy.tooltip(t!("Copy my invite link")).on_click(
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx)),
+                ))
+            })
             .child(
                 Button::new("settings")
                     .icon(I::Settings)
-                    .ghost()
+                    .quiet(p)
                     .tooltip_with_action(t!("Settings"), &OpenSettings, Some("HearthApp"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_settings(window, cx)
                     })),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::few;
+
+    #[test]
+    fn a_long_list_shows_its_first_ones_and_the_open_one() {
+        let all: Vec<u8> = (0..10).collect();
+        assert_eq!(few(&all, 3, None), (vec![0, 1, 2], (3..10).collect()));
+        let (shown, left) = few(&all, 3, Some(7));
+        assert_eq!((shown, left), (vec![0, 1, 2, 7], vec![3, 4, 5, 6, 8, 9]));
+        assert_eq!(few(&all, 3, Some(1)).0, [0, 1, 2]);
+        // not one row to say that there is one more
+        assert_eq!(few(&all[..4], 3, None), (vec![0, 1, 2, 3], vec![]));
+        assert_eq!(few(&all[..5], 3, None), (vec![0, 1, 2], vec![3, 4]));
     }
 }

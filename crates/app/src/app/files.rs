@@ -110,6 +110,10 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Option<(ConvId, String, Option<MsgId>)> {
         let conv = self.current.filter(|c| !self.is_request(*c))?;
+        let caption = self.composer.read(cx).value();
+        if !fits(caption.trim(), MAX_MESSAGE, window, cx) {
+            return None;
+        }
         // the text being edited is another message's
         if matches!(self.composing, Some(Composing::Edit(_))) {
             self.stop_composing(window, cx);
@@ -269,6 +273,28 @@ impl HearthApp {
         }
     }
 
+    /// The picture of a message, once it is there.
+    pub(super) fn picture_of(&self, id: &MsgId) -> Option<&Picture> {
+        match self.files.get(id)? {
+            FileSlot::Ready { image, .. } => image.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether the clipboard takes it: one that moves would lose that.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn copies_picture(&self, id: &MsgId) -> bool {
+        matches!(self.picture_of(id), Some(Picture::Still(_)))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn copy_picture(&self, id: &MsgId, cx: &mut App) {
+        if let Some(Picture::Still(image)) = self.picture_of(id) {
+            tracing::debug!("ui: picture copied");
+            cx.write_to_clipboard(ClipboardItem::new_image(image));
+        }
+    }
+
     fn fetch(&mut self, m: &MessageView) {
         let total = m.attachment.as_ref().map_or(0, |a| a.size);
         self.files
@@ -394,12 +420,14 @@ impl HearthApp {
             self.fetch(m);
         }
         let slot = self.files.get(&m.id);
+        // not over a menu, nor over the picture itself
+        let named = self.menu.is_none() && self.viewer.is_none();
         if inline && let Some(size) = a.dims.map(preview_size) {
             let frame = picture_frame(size, p);
             match slot {
                 Some(FileSlot::Ready {
                     image: Some(image), ..
-                }) => return picture(m, a, image, frame, p, cx),
+                }) => return picture(m, a, image, frame, named, cx),
                 Some(FileSlot::Transfer { done, total }) => {
                     let pct = percent(*done, *total);
                     return frame
@@ -434,21 +462,18 @@ fn picture_frame((w, h): (f32, f32), p: Pal) -> Div {
         .bg(p.muted.opacity(0.5))
 }
 
-/// A picture in the conversation: a click saves it.
+/// A picture in the conversation: a click makes it larger. `named`, its name
+/// shows under the pointer.
 fn picture(
     m: &MessageView,
     a: &AttachmentView,
     image: &Picture,
     frame: Div,
-    p: Pal,
+    named: bool,
     cx: &mut Context<HearthApp>,
 ) -> AnyElement {
-    let msg = m.clone();
-    let tip = SharedString::from(t!(
-        "%{name} · %{size} · click to save",
-        name = a.name,
-        size = fmt_size(a.size)
-    ));
+    let (id, p) = (m.id, Pal::of(cx));
+    let tip = SharedString::from(format!("{} · {}", a.name, fmt_size(a.size)));
     let broken = move || {
         div()
             .size_full()
@@ -466,12 +491,16 @@ fn picture(
         Picture::Moving(moving) if moving.read(cx).broken() => broken(),
         Picture::Moving(moving) => moving.clone().into_any_element(),
     };
-    div()
+    frame
         .id(SharedString::from(format!("img-{}", hex(&m.id))))
         .cursor_pointer()
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.save(&msg, window, cx)))
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(frame.child(image))
+        .on_click(
+            cx.listener(move |this, _: &ClickEvent, window, cx| this.open_viewer(id, window, cx)),
+        )
+        .when(named, |d| {
+            d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        })
+        .child(image)
         .into_any_element()
 }
 
@@ -547,7 +576,7 @@ fn file_card(
         .child(
             Button::new(SharedString::from(format!("save-{}", hex(&m.id))))
                 .icon(if moving { I::X } else { I::Download })
-                .ghost()
+                .quiet(p)
                 .tooltip(if moving { t!("Cancel") } else { t!("Save") })
                 .disabled(m.status == MessageStatus::Failed)
                 .on_click(

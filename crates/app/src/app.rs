@@ -12,10 +12,9 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt,
-    avatar::Avatar,
     button::{Button, ButtonVariants},
     h_flex,
-    input::{Escape, Input, InputEvent, InputState, MoveUp, Textarea, TextareaState},
+    input::{self, Escape, Input, InputEvent, InputState, MoveUp, Textarea, TextareaState},
     notification::Notification,
     popover::Popover,
     slider::SliderState,
@@ -37,7 +36,9 @@ mod events;
 mod faces;
 mod files;
 mod invites;
+mod keys;
 mod mention;
+mod menus;
 mod messages;
 mod moving;
 mod names;
@@ -51,11 +52,13 @@ mod sidebar;
 mod stage;
 mod status;
 mod talk;
+mod text;
+mod viewer;
 mod voice_notes;
 use alerts::About;
 use calls::SPEAKING;
 use conversation::COLUMN_W;
-use dialogs::{Modal, ShownLink, fmt_lifetime, relay_example, relay_help};
+use dialogs::{Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
 use files::{FileSlot, PREVIEW_H};
 use messages::{Composing, Pasted};
@@ -78,12 +81,10 @@ actions!(
         ToggleMute,
         ToggleDeafen,
         ToggleCamera,
+        CopySelection,
         Back
     ]
 );
-
-/// Longest message the composer accepts (the protocol caps payloads anyway).
-const MAX_MESSAGE_CHARS: usize = 8000;
 
 /// Narrower than that, the window shows the conversations or the open one.
 const NARROW: f32 = 720.;
@@ -125,6 +126,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k!("shift-m"), ToggleMute, Some("HearthApp")),
         KeyBinding::new(k!("shift-d"), ToggleDeafen, Some("HearthApp")),
         KeyBinding::new(k!("shift-e"), ToggleCamera, Some("HearthApp")),
+        KeyBinding::new(k!("c"), CopySelection, Some("HearthApp")),
         KeyBinding::new("escape", Back, Some("HearthSettings")),
     ]);
 }
@@ -185,6 +187,7 @@ pub struct HearthApp {
     saying: Option<Status>,
     sharing: Sharing,
     collapsed: BTreeSet<GroupId>,
+    nav: sidebar::Nav,
     history: HashMap<ConvId, Vec<MessageView>>,
     current: Option<ConvId>,
     channel: Option<String>,
@@ -209,6 +212,12 @@ pub struct HearthApp {
     /// The emoji being picked, for the composer or as a reaction.
     picking: Option<Picking>,
     picker_settings: PickerSettings,
+    /// What a right click offers.
+    menu: Option<menus::Opened>,
+    /// The link it was on.
+    aimed: text::Aimed,
+    /// The picture seen on its own.
+    viewer: Option<viewer::Viewer>,
     /// Which of the names offered for an `@` is selected, `None` once they
     /// are refused.
     mention: Option<usize>,
@@ -365,6 +374,7 @@ impl HearthApp {
             saying: None,
             sharing: Sharing::default(),
             collapsed: BTreeSet::new(),
+            nav: sidebar::Nav::default(),
             history: HashMap::new(),
             current: None,
             channel: None,
@@ -381,6 +391,9 @@ impl HearthApp {
             hovered: None,
             picking: None,
             picker_settings: PickerSettings::default(),
+            menu: None,
+            aimed: text::Aimed::default(),
+            viewer: None,
             mention: None,
             modal: None,
             settings: None,
@@ -452,6 +465,8 @@ impl Render for HearthApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
         let picker = self.render_picker(window, cx);
+        let menu = self.render_menu(window);
+        let viewer = self.render_viewer(window, cx);
         let titled = crate::frame::has_title_bar(window);
         if std::mem::replace(&mut self.titled, titled) != titled {
             self.panes.draw_sidebar(cx);
@@ -475,7 +490,27 @@ impl Render for HearthApp {
             .child(div().flex_1().min_h_0().w_full().child(body))
             .key_context("HearthApp")
             .track_focus(&self.focus)
-            .capture_key_down(cx.listener(|this, e, _, cx| this.talk_key_down(e, cx)))
+            .capture_key_down(cx.listener(|this, e, window, cx| {
+                if !this.talk_key_down(e, cx) {
+                    this.key_down(e, window, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.close_top(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &input::Copy, window, cx| {
+                // nothing is selected where one writes: what is, elsewhere
+                let none = this.composer.read(cx).selected_range().is_empty()
+                    && this.search.read(cx).selected_range().is_empty();
+                if none && this.reads() && this.copy_selection(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CopySelection, window, cx| {
+                this.copy_selection(window, cx);
+            }))
             .capture_key_up(cx.listener(|this, e, _, cx| this.talk_key_up(e, cx)))
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
@@ -515,7 +550,9 @@ impl Render for HearthApp {
             .relative()
             .bg(p.bg)
             .text_color(p.fg)
+            .children(viewer)
             .children(picker)
+            .children(menu)
             .children(incoming)
     }
 }

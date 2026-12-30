@@ -6,6 +6,8 @@
 //! the real-time path needs. Every handle is owned, freed on drop, and only
 //! used from one thread at a time (`Send`, not `Sync`).
 
+#![expect(unsafe_code, reason = "calls libopus")]
+
 use crate::ffi;
 use std::ffi::{CStr, c_int};
 use std::ptr::NonNull;
