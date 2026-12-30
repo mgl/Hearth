@@ -330,7 +330,9 @@ impl Certs {
     pub fn binding_ok(&self, binding: &WebBinding) -> bool {
         match (&*self.web.read(), binding) {
             (Web::Auto(a), WebBinding::CertHashes(list)) => {
-                list.len() <= 16 && list.iter().any(|h| a.accepted.contains(h))
+                // every one: a list that also names another server's certificate
+                // was signed for a connection that may not end here
+                (1..=16).contains(&list.len()) && list.iter().all(|h| a.accepted.contains(h))
             }
             (Web::Pki { hosts, .. }, WebBinding::Host(h)) => {
                 hosts.iter().any(|n| n.eq_ignore_ascii_case(h))
@@ -529,7 +531,10 @@ mod tests {
         assert_eq!(h.len(), 2);
         assert_ne!(h[0], h[1]);
         assert!(certs.binding_ok(&WebBinding::CertHashes(vec![h[1]])));
+        assert!(certs.binding_ok(&WebBinding::CertHashes(h.clone())));
         assert!(!certs.binding_ok(&WebBinding::CertHashes(vec![[7; 32]])));
+        assert!(!certs.binding_ok(&WebBinding::CertHashes(vec![h[0], [7; 32]])));
+        assert!(!certs.binding_ok(&WebBinding::CertHashes(vec![])));
         assert!(!certs.binding_ok(&WebBinding::Host("localhost".into())));
         // persisted: a restart serves the same certificates
         let again = Certs::new(Some(&dir), &Browsers::default(), None).unwrap();
@@ -698,12 +703,14 @@ mod tests {
                 vec![s, s + 1, s + 2]
             );
         });
-        // a binding naming many hashes is refused even with a good one
-        let mut many = vec![[9; 32]; 16];
+        // a binding that names many hashes is refused, and so is one that
+        // names a certificate of someone else
+        let mut many = vec![first[1]; 16];
+        assert!(certs.binding_ok(&WebBinding::CertHashes(many.clone())));
+        many[15] = [9; 32];
         assert!(!certs.binding_ok(&WebBinding::CertHashes(many.clone())));
         many[15] = first[1];
-        assert!(certs.binding_ok(&WebBinding::CertHashes(many.clone())));
-        many.push([9; 32]);
+        many.push(first[1]);
         assert!(!certs.binding_ok(&WebBinding::CertHashes(many)));
         // what the relay calls now and then goes to the present slot
         certs.rotate().unwrap();
