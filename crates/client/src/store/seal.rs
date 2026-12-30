@@ -6,7 +6,10 @@ use anyhow::{Context, Result, bail};
 use hearth_crypto::prims::{Aead, random};
 use zeroize::Zeroizing;
 
-const MAGIC: &[u8; 5] = b"HRTH\x07";
+const NAME: &[u8] = b"HRTH";
+/// What a state starts with: the last byte is the version of its format, to
+/// raise with every change of what [`State`] holds.
+pub(super) const MAGIC: &[u8; 5] = b"HRTH\x08";
 
 /// Why a profile did not open, when the right passphrase opens it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -24,6 +27,19 @@ impl Locked {
         [Self::NeedsPassphrase, Self::WrongPassphrase]
             .into_iter()
             .find(|l| error == l.to_string())
+    }
+}
+
+/// The profile is whole, but it has the format of another version, older or
+/// newer.
+#[derive(Debug, thiserror::Error)]
+#[error("this profile was made by another version of Hearth")]
+pub struct OtherVersion;
+
+impl OtherVersion {
+    /// Whether an error reports it, from its text as [`Locked::of`].
+    pub fn is(error: &str) -> bool {
+        error == Self.to_string()
     }
 }
 
@@ -97,8 +113,11 @@ impl Sealer {
         passphrase: Option<&str>,
         key: impl FnOnce(&[u8; 16]) -> Option<Vec<u8>>,
     ) -> Result<(Self, Pages, State)> {
-        if bytes.len() < 5 + 1 + 16 + 12 + 16 || &bytes[..5] != MAGIC {
+        if bytes.len() < 5 + 1 + 16 + 12 + 16 || !bytes.starts_with(NAME) {
             bail!("state file corrupted");
+        }
+        if !bytes.starts_with(MAGIC) {
+            bail!(OtherVersion);
         }
         let kdf = bytes[5];
         let salt: [u8; 16] = bytes[6..22].try_into().unwrap();
@@ -119,7 +138,12 @@ impl Sealer {
                 _ => anyhow::anyhow!("cannot decrypt the state with its key"),
             })?;
         let pt = Zeroizing::new(pt);
-        let (pages, st): (Pages, State) = postcard::from_bytes(&pt).context("decode state")?;
+        // it is as it was written, since it decrypts: what changed is the
+        // format, even if its version was left as it was
+        let (pages, st): (Pages, State) = postcard::from_bytes(&pt).map_err(|e| {
+            tracing::warn!("could not decode the state: {e}");
+            OtherVersion
+        })?;
         Ok((Self { key, kdf, salt }, pages, st))
     }
 

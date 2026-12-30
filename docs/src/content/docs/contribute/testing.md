@@ -65,6 +65,8 @@ scripts/web-e2e.sh
   golden files.
 - **Cryptography**: `crypto/tests/known_answers.rs` compares both backends,
   aws-lc-rs and RustCrypto, with recorded values.
+- **Profiles**: `client/src/store/tests.rs` reads a recorded profile and writes
+  it again, so that its format never changes without a new version.
 
 After an intended change, record them again and review the diff:
 

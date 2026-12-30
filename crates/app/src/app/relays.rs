@@ -232,8 +232,9 @@ impl Relays {
         });
         let keys = cx.observe_keystrokes(|this, _, window, cx| this.seen(window, cx));
         Self {
-            profiles: launch.profiles,
+            profiles: launch.profiles.clone(),
             opener: Opener {
+                profiles: launch.profiles,
                 start: launch.start,
                 on_start: launch.on_start,
                 together,

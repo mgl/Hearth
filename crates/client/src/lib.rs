@@ -66,7 +66,7 @@ pub use hearth_video::Source;
 pub use photo::{Look, look};
 pub use picture::make_picture;
 pub use profiles::{MAX_RELAYS, Profiles};
-pub use store::Locked;
+pub use store::{Locked, OtherVersion};
 pub use text::Text;
 pub use together::{Settings, Together};
 pub use video::{Picture, Pictures, Shown};

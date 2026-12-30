@@ -9,13 +9,14 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme, Icon,
+    ActiveTheme, Disableable, Icon,
     button::{Button, ButtonVariants},
+    h_flex,
     input::{Input, InputEvent, InputState},
     v_flex,
 };
 use gpui_kit_assets::IconName as I;
-use hearth_client::{ClientHandle, Command, Locked, Together};
+use hearth_client::{ClientHandle, Command, Locked, OtherVersion, Profiles, Together};
 use rust_i18n::t;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -35,6 +36,11 @@ enum Stage {
         busy: bool,
         _enter: Subscription,
     },
+    /// Another version made it: it can only be erased, once `sure`.
+    OtherVersion {
+        sure: bool,
+        busy: bool,
+    },
     Failed(SharedString),
     Ready(Entity<HearthApp>),
 }
@@ -42,6 +48,7 @@ enum Stage {
 /// What all the profiles are opened with.
 #[derive(Clone)]
 pub struct Opener {
+    pub profiles: Profiles,
     pub start: Starter,
     pub on_start: OnStart,
     pub together: Together,
@@ -160,7 +167,7 @@ impl Boot {
         match &self.stage {
             Stage::Ready(app) => app.update(cx, |app, cx| app.come(listing, window, cx)),
             Stage::Unlock { input, .. } => input.update(cx, |s, cx| s.focus(window, cx)),
-            Stage::Opening | Stage::Failed(_) => {}
+            Stage::Opening | Stage::OtherVersion { .. } | Stage::Failed(_) => {}
         }
     }
 
@@ -283,6 +290,13 @@ impl Boot {
                         _enter: enter,
                     }
                 }
+                None if OtherVersion::is(&e) => {
+                    tracing::debug!("ui: profile of another version");
+                    Stage::OtherVersion {
+                        sure: false,
+                        busy: false,
+                    }
+                }
                 None => {
                     tracing::error!("hearth: could not start: {e}");
                     Stage::Failed(t!("Hearth could not start: %{error}", error = e).into())
@@ -290,6 +304,89 @@ impl Boot {
             },
         };
         cx.notify();
+    }
+
+    /// Asks once more, then erases the profile and opens a new one.
+    fn start_afresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Stage::OtherVersion { sure, busy } = &mut self.stage else {
+            return;
+        };
+        cx.notify();
+        if !std::mem::replace(sure, true) || std::mem::replace(busy, true) {
+            return;
+        }
+        let (profiles, profile) = (self.opener.profiles.clone(), self.profile.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let erased = profiles.erase(&profile).await;
+            this.update_in(cx, |this, window, cx| {
+                match erased {
+                    Ok(()) => {
+                        this.stage = Stage::Opening;
+                        this.open(None, window, cx);
+                    }
+                    Err(e) => {
+                        tracing::error!("could not erase a profile: {e:#}");
+                        let e = format!("{e:#}");
+                        let e = t!("Hearth could not start: %{error}", error = e);
+                        this.stage = Stage::Failed(e.into());
+                    }
+                }
+                cx.notify();
+            })
+        })
+        .detach();
+    }
+
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        if let Stage::OtherVersion { sure, busy: false } = &mut self.stage {
+            *sure = false;
+            cx.notify();
+        }
+    }
+
+    fn other_version(&self, sure: bool, busy: bool, cx: &mut Context<Self>) -> Div {
+        let (title, why) = match sure {
+            false => (
+                t!("This profile comes from another version of Hearth"),
+                t!(
+                    "It is not damaged, but this version cannot read it. The version that made it \
+                     still can."
+                ),
+            ),
+            true => (
+                t!("Erase this profile?"),
+                t!(
+                    "Its identity, contacts, groups and messages go from this device for good. Your \
+                     friends will have to add you again."
+                ),
+            ),
+        };
+        let go = cx.listener(|this, _: &ClickEvent, window, cx| this.start_afresh(window, cx));
+        let buttons = h_flex().gap_2();
+        let buttons = match sure {
+            false => buttons.child(
+                Button::new("start-afresh")
+                    .label(t!("Start afresh…"))
+                    .outline()
+                    .on_click(go),
+            ),
+            true => buttons
+                .child(
+                    Button::new("keep")
+                        .label(t!("Cancel"))
+                        .outline()
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.keep(cx))),
+                )
+                .child(
+                    Button::new("erase")
+                        .label(t!("Erase and start afresh"))
+                        .danger()
+                        .loading(busy)
+                        .on_click(go),
+                ),
+        };
+        in_place_of_all(I::TriangleAlert, title, why, cx, |d| d.child(buttons))
     }
 
     fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -320,6 +417,7 @@ impl Render for Boot {
         match &self.stage {
             Stage::Ready(app) => div().size_full().child(app.clone()),
             Stage::Opening => screen.child(t!("Opening profile…")),
+            Stage::OtherVersion { sure, busy } => self.other_version(*sure, *busy, cx),
             Stage::Failed(e) => screen.child(e.clone()),
             Stage::Unlock {
                 input, wrong, busy, ..
@@ -342,6 +440,45 @@ pub(crate) fn lock_screen(
     cx: &App,
 ) -> Div {
     let t = cx.theme();
+    let title = t!("Hearth is locked");
+    let ask = t!("Type the passphrase of this profile to open it.");
+    in_place_of_all(I::Lock, title, ask, cx, |d| {
+        d.children(note.map(|n| div().text_sm().text_color(t.foreground).child(n)))
+            .child(Input::new(input).mask_toggle())
+            .when(wrong, |d| {
+                d.child(
+                    div()
+                        .text_sm()
+                        .text_color(t.danger)
+                        .child(t!("Wrong passphrase.")),
+                )
+            })
+            .child(
+                Button::new("unlock")
+                    .label(t!("Unlock"))
+                    .primary()
+                    .loading(busy)
+                    .on_click(unlock),
+            )
+    })
+}
+
+/// A screen with nothing else than an icon, a title, a text and what `rest`
+/// adds under them.
+fn in_place_of_all(
+    icon: I,
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    cx: &App,
+    rest: impl FnOnce(Div) -> Div,
+) -> Div {
+    let t = cx.theme();
+    let title = div()
+        .text_xl()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.foreground)
+        .child(title.into());
+    let text = div().text_sm().child(text.into());
     v_flex()
         .size_full()
         .items_center()
@@ -349,46 +486,14 @@ pub(crate) fn lock_screen(
         .px_4()
         .bg(t.background)
         .text_color(t.muted_foreground)
-        .child(
+        .child(rest(
             v_flex()
                 .w_full()
                 .max_w(px(360.))
                 .gap_4()
-                .child(Icon::new(I::Lock).size(px(28.)).text_color(t.foreground))
-                .child(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xl()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.foreground)
-                                .child(t!("Hearth is locked")),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .child(t!("Type the passphrase of this profile to open it.")),
-                        ),
-                )
-                .children(note.map(|n| div().text_sm().text_color(t.foreground).child(n)))
-                .child(Input::new(input).mask_toggle())
-                .when(wrong, |d| {
-                    d.child(
-                        div()
-                            .text_sm()
-                            .text_color(t.danger)
-                            .child(t!("Wrong passphrase.")),
-                    )
-                })
-                .child(
-                    Button::new("unlock")
-                        .label(t!("Unlock"))
-                        .primary()
-                        .loading(busy)
-                        .on_click(unlock),
-                ),
-        )
+                .child(Icon::new(icon).size(px(28.)).text_color(t.foreground))
+                .child(v_flex().gap_1().child(title).child(text)),
+        ))
 }
 
 /// Where the passphrase is typed.
