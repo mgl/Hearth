@@ -59,7 +59,12 @@ SH
     codesign --verify --deep --strict "$work/Hearth.app"
     [[ -x $work/Hearth.app/Contents/MacOS/hearth ]] || fail "no program in Hearth.app"
     mkdir "$work/image"
-    hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/image" "$dir/$app.dmg"
+    # the system may still be busy with the image that was just made
+    for try in 1 2 3 4 5; do
+      hdiutil attach -nobrowse -readonly -mountpoint "$work/image" "$dir/$app.dmg" >/dev/null && break
+      [[ $try -lt 5 ]] || fail "$app.dmg does not open"
+      sleep 5
+    done
     ok=true
     codesign --verify --deep --strict "$work/image/Hearth.app" || ok=false
     [[ $(readlink "$work/image/Applications") == /Applications ]] || ok=false
