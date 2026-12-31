@@ -289,6 +289,10 @@ mod tests {
         b.e.command(Command::SetBackups(backups.clone()));
         assert!(b.e.dirty);
         assert_eq!(b.e.snapshot().backups, backups);
+        let by_hand = Passphrase("by hand".into());
+        b.e.command(Command::Backup(by_hand));
+        let mut told = std::iter::from_fn(|| b.events.try_recv().ok());
+        assert!(told.any(|e| matches!(e, Event::Backup(_))));
         let backup = made(&mut b).flatten().unwrap();
         assert_eq!(b.e.st.backups, backups, "the app says when it is written");
         let mut new = Bench::new("backup-daily-new");

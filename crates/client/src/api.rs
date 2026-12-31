@@ -1646,6 +1646,7 @@ mod tests {
 
     #[test]
     fn backups_are_spoken_of_when_it_is_time() {
+        assert_eq!(DAY_MS, 86_400_000);
         let mut b = Backups::new(10);
         assert_eq!((b.last, b.remind), (None, 10 + 3 * DAY_MS));
         b.later(b.remind);
