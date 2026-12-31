@@ -70,7 +70,7 @@ fun HomeScreen(session: Session, waking: Waking, home: Home) {
         if (home.conversations.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), Alignment.Center) {
                 Text(
-                    "No conversations yet. Add a contact on your computer.",
+                    stringResource(R.string.no_conversations),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -101,7 +101,7 @@ private fun Row(session: Session, c: Conversation, modifier: Modifier, onClick: 
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                if (c.accepted) c.preview else "Wants to reach you: answer on your computer",
+                if (c.accepted) c.preview else stringResource(R.string.wants_to_reach_you),
                 color = quiet,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,

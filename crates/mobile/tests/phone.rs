@@ -188,6 +188,19 @@ async fn a_phone_joins_a_computer_and_writes() {
         .await;
     }
 
+    // the names and texts written here follow the language of the phone
+    let author = || {
+        let mine = phone
+            .messages(id.clone(), None)
+            .into_iter()
+            .rfind(|m| m.mine);
+        mine.unwrap().author
+    };
+    assert_eq!(author(), "Me");
+    speak("fr".into());
+    assert_eq!(author(), "Moi");
+    speak("en".into());
+
     // the relay says what it signs with, and takes no address of a service
     // that it does not know
     assert_eq!(phone.wake_key().map(|k| k.len()), Some(65));

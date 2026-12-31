@@ -3655,6 +3655,7 @@ dependencies = [
  "hearth-client",
  "hearth-server",
  "parking_lot 0.13.0",
+ "rust-i18n",
  "thiserror 2.0.27",
  "tokio",
  "uniffi",

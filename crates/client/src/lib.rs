@@ -75,7 +75,7 @@ pub use profiles::{MAX_RELAYS, Profiles};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::write_backup;
 pub use store::{BackupKey, Locked, OtherVersion};
-pub use text::Text;
+pub use text::{Text, plural};
 pub use together::{Settings, Together};
 pub use video::{Picture, Pictures, Shown};
 

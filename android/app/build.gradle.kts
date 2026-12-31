@@ -68,6 +68,8 @@ android {
         }
     }
 
+    // the user can choose another language than that of the phone
+    androidResources.generateLocaleConfig = true
     buildFeatures.compose = true
     packaging.resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
 

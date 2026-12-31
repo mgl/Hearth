@@ -24,6 +24,7 @@ bindgen = ["uniffi/cli"]
 # neither calls nor voice messages yet: no sound, no video
 hearth-client = { path = "../client", default-features = false }
 parking_lot.workspace = true
+rust-i18n = "4.2"
 thiserror.workspace = true
 uniffi = "0.33"
 

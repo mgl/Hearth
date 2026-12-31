@@ -80,7 +80,8 @@ Also run what matches your change:
   `t!("Hello %{name}", name = name)`, or `counted("1 file", "%{count} files", n)`
   for a number; the client core says `text!("…")`, which the interface
   translates. Add the other languages in `crates/app/locales/`: a test fails
-  when one is missing.
+  when one is missing. The texts of the Android app are in
+  `android/app/src/main/res/values*/strings.xml`, and lint checks them.
 - **Nothing blocks the UI thread or an audio callback.** The client core is
   an actor; the UI only sends commands and renders events. The sound card
   callbacks neither lock nor allocate.

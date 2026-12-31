@@ -1,11 +1,13 @@
 //! The profile as the client core tells it, event by event.
 
+use crate::say;
 use crate::view::*;
 use hearth_client::{
     AlertSettings, CallEnd, ConnState, ContactView, ConvId, DeviceView, Event, GroupId, GroupView,
     IdentityKey, LinkStep, MessageStatus, MessageView, Reply, Snapshot, WakeKey,
     identity_to_string,
 };
+use rust_i18n::t;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
@@ -109,8 +111,8 @@ impl State {
                 return Some(Change::Alert {
                     conversation: conv_id(&a.conv),
                     channel: a.channel,
-                    title: a.title.to_string(),
-                    body: a.body.to_string(),
+                    title: say(&a.title),
+                    body: say(&a.body),
                     quiet: a.quiet,
                 });
             }
@@ -133,7 +135,7 @@ impl State {
             }
             Event::NoWaking => return Some(Change::NotWoken),
             Event::Error(e) => {
-                let text = e.to_string();
+                let text = say(&e);
                 return Some(Change::Error { text });
             }
             _ => return None,
@@ -258,7 +260,7 @@ impl State {
             },
             None => Quote {
                 author: String::new(),
-                text: "This message is no longer there".into(),
+                text: t!("A message no longer here").into(),
             },
         };
         Message {
@@ -301,7 +303,7 @@ impl State {
     fn name_of(&self, id: &IdentityKey) -> String {
         if *id == self.me {
             return match self.name.is_empty() {
-                true => "Me".into(),
+                true => t!("Me").into(),
                 false => self.name.clone(),
             };
         }
@@ -332,12 +334,12 @@ fn messages(conv: &ConvId) -> Change {
 /// A message on one line.
 fn summary(m: &MessageView) -> String {
     let text = match (&m.call, &m.attachment) {
-        (Some(CallEnd::Missed), _) => "Missed call",
-        (Some(CallEnd::Declined), _) => "Declined call",
-        (Some(CallEnd::Ended { .. }), _) => "Call",
-        (None, Some(a)) if m.body.is_empty() && a.is_voice() => "Voice message",
-        (None, Some(a)) if m.body.is_empty() => &a.name,
-        _ => &m.body,
+        (Some(CallEnd::Missed), _) => t!("Missed call"),
+        (Some(CallEnd::Declined), _) => t!("Call, declined"),
+        (Some(CallEnd::Ended { .. }), _) => t!("Voice call"),
+        (None, Some(a)) if m.body.is_empty() && a.is_voice() => t!("Voice message"),
+        (None, Some(a)) if m.body.is_empty() => a.name.as_str().into(),
+        _ => m.body.as_str().into(),
     };
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     words.chars().take(PREVIEW).collect()
@@ -728,8 +730,8 @@ mod tests {
         assert_eq!(summary(&m), "note.ogg");
         for (call, text) in [
             (CallEnd::Missed, "Missed call"),
-            (CallEnd::Declined, "Declined call"),
-            (CallEnd::Ended { secs: 3 }, "Call"),
+            (CallEnd::Declined, "Call, declined"),
+            (CallEnd::Ended { secs: 3 }, "Voice call"),
         ] {
             m.call = Some(call);
             assert_eq!(summary(&m), text);

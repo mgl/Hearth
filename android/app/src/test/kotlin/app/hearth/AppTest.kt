@@ -155,6 +155,17 @@ class AppTest {
     }
 
     @Test
+    @Config(qualifiers = "+fr")
+    fun aFrenchPhoneSpeaksFrench() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals("fr", context.getString(R.string.language))
+        val session = Session(folder.root.resolve("profile"), "Phone", Nobody) { "key" }
+        compose.setContent { HearthTheme { App(session, Waking(context)) } }
+        see("Scanner le code")
+        picture("6-french")
+    }
+
+    @Test
     fun aNotificationGoesOnceItsConversationIsRead() {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -191,4 +202,18 @@ class AppTest {
         val pixels = IntArray(size * size) { if (dots[it % size, it / size]) 0 else 0xffffff }
         return RGBLuminanceSource(size, size, pixels)
     }
+}
+
+private object Nobody : Outside {
+    override fun alert(alert: Change.Alert) = Unit
+
+    override fun ringing(call: Change.Ringing) = Unit
+
+    override fun ringingOver(call: String) = Unit
+
+    override fun unread(conversations: Set<String>) = Unit
+
+    override fun wakeKey(key: ByteArray?) = Unit
+
+    override fun notWoken() = Unit
 }

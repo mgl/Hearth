@@ -76,6 +76,9 @@ class Session(
     /** Something to tell the user, until they have seen it. */
     var error by mutableStateOf<String?>(null)
 
+    /** What was scanned or pasted is not the code of a device: as [error]. */
+    var notACode by mutableStateOf(false)
+
     /** The profile does not open, and why. */
     var failure by mutableStateOf<String?>(null)
         private set
@@ -185,7 +188,7 @@ class Session(
             try {
                 it.join(code, phone)
             } catch (_: JoinException) {
-                scope.launch { error = "This is not the code of a Hearth device." }
+                scope.launch { notACode = true }
             }
         }
     }

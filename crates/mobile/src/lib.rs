@@ -13,7 +13,7 @@ mod view;
 pub use view::*;
 
 use hearth_client::{
-    ClientConfig, ClientHandle, Command, DeviceLink, Event, Locked, WakeAddress, WakeKey,
+    ClientConfig, ClientHandle, Command, DeviceLink, Event, Locked, Text, WakeAddress, WakeKey,
 };
 use parking_lot::Mutex;
 use state::State;
@@ -21,6 +21,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 uniffi::setup_scaffolding!();
+// those of the desktop app, for the texts that both show
+rust_i18n::i18n!("../app/locales", fallback = "en");
 
 /// How long [`Client::stop`] waits for the last save.
 const STOP: Duration = Duration::from_secs(5);
@@ -38,6 +40,23 @@ pub enum OpenError {
 pub enum JoinError {
     #[error("this is not the code of a Hearth device")]
     NotACode,
+}
+
+/// The language of the texts written here: the tag of a file in
+/// `crates/app/locales`, or `en`. The app says it before it opens a profile,
+/// and when it changes.
+#[uniffi::export]
+pub fn speak(language: String) {
+    rust_i18n::set_locale(&language);
+}
+
+/// A text of the core, in the language.
+fn say(text: &Text) -> String {
+    say_in(&rust_i18n::locale(), text)
+}
+
+fn say_in(tag: &str, text: &Text) -> String {
+    text.said(tag, |key| _rust_i18n_try_translate(tag, key))
 }
 
 /// A profile, open and connected.
@@ -186,5 +205,25 @@ impl Client {
     /// the disk: not for the thread that draws.
     pub fn stop(&self) {
         self.handle.stop(STOP);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_texts_of_the_core_are_translated() {
+        let text = |key: &str, n: Option<u64>| Text {
+            key: key.into(),
+            values: vec![("count".into(), n.unwrap_or(0).to_string())],
+            count: n.map(|n| (n, "%{count} minute".into())),
+        };
+        let missed = text("Missed call", None);
+        assert_eq!(say_in("fr", &missed), "Appel manqué");
+        assert_eq!(say_in("en", &missed), "Missed call");
+        let minutes = text("%{count} minutes", Some(2));
+        assert_eq!(say_in("de", &minutes), "2 Minuten");
+        assert_eq!(say_in("en", &minutes), "2 minutes");
     }
 }

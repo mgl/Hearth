@@ -1,8 +1,10 @@
 package app.hearth
 
 import android.app.Application
+import android.content.res.Configuration
 import android.os.Build
 import app.hearth.core.Change
+import app.hearth.core.speak
 
 /** The profile stays open as long as the process, whatever its screens do. */
 class Hearth : Application(), Outside {
@@ -15,6 +17,16 @@ class Hearth : Application(), Outside {
 
     /** Whether the user looks at Hearth: they need no notification then. */
     var visible = false
+
+    override fun onCreate() {
+        super.onCreate()
+        speak(getString(R.string.language))
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        speak(getString(R.string.language))
+    }
 
     override fun alert(alert: Change.Alert) {
         if (waking.on == true && !visible) notices.alert(alert)
