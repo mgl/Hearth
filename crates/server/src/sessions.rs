@@ -15,6 +15,9 @@ use std::time::Duration;
 /// Messages remembered per client, to tell the copies of its two owners apart:
 /// more than both queues hold.
 const REMEMBERED: usize = 3 * MAX_QUEUE_MSGS;
+/// A client that signs in and then takes none of what waited for it for this
+/// long is cut off: the relay holds its messages in memory meanwhile.
+const STALLED: Duration = Duration::from_secs(60);
 
 impl From<Queued> for ServerMsg {
     fn from(
@@ -153,7 +156,7 @@ impl Session {
         }
         loop {
             for m in pending {
-                self.tx.send(m.into()).await?;
+                tokio::time::timeout(STALLED, self.tx.send(m.into())).await??;
             }
             let mut inbox = self.inbox.lock();
             pending = inbox.held.take().unwrap_or_default();
@@ -329,6 +332,16 @@ pub(crate) mod tests {
         pub fn earlier(&self, conn_id: u64, tx: Outbox) -> Arc<Self> {
             Self::new(self.identity, conn_id, 0, tx, self.conn.clone(), self.twice)
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_takes_nothing_of_its_queue_is_given_up() {
+        let (s, _rx) = session(1, false);
+        let started = tokio::time::Instant::now();
+        let caught = s.catch_up(vec![message(1), message(2)]);
+        let caught = tokio::time::timeout(10 * STALLED, caught).await;
+        assert!(caught.expect("it waits for ever").is_err());
+        assert_eq!(started.elapsed(), STALLED);
     }
 
     fn got(rx: &mut Waiting) -> Vec<u64> {
