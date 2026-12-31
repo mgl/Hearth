@@ -10,6 +10,7 @@ pub mod api;
 mod audio;
 mod backups;
 mod calls;
+pub mod caution;
 mod clean;
 pub mod commands;
 mod congestion;

@@ -88,6 +88,18 @@ is shown so, if it starts with `https://` and leads to the internet, not to your
 own network, and a link in a hidden passage never is. The browser version shows
 these cards but cannot make them.
 
+Before it opens a link that may lead elsewhere than it seems to, Hearth shows the
+site it really leads to, and asks. It does so when:
+
+- the link starts with the name of another site, as `https://bank.com@evil.io` and
+  `https://bank.com.evil.io` do;
+- letters of the site pass for others, such as a Cyrillic `а` in place of an `a`;
+- the site is a number of the internet, without a name.
+
+The rest opens at once: Hearth keeps no list of dangerous sites, and asks nobody
+about the links you open. The links of a stranger open only once you accept their
+request.
+
 To send links alone, turn off **Show what your links lead to** in **Settings**,
 **Messages**.
 
@@ -204,6 +216,13 @@ To keep a file, click **Save**, or **Save as…** after a right click on a
 picture: the desktop app asks where, or puts it in the folder you chose in
 **Settings**, **Messages**; the browser puts it in your downloads. The cross on
 a file stops its transfer.
+
+Hearth warns you before it saves a file from someone else that can run a program:
+a program or a script, but also a shortcut, the image of a disk or an Office document
+with macros. It says so too when the name passes for that of a
+document, as `bill.pdf.exe` does. On Windows, each file saved is marked as coming
+from the internet, as browsers do, so that Windows and Office check it before they
+open it. Hearth cannot look for viruses: only your device can read the file.
 
 Transfers go on by themselves after a disconnection. In the desktop app, they
 also go on after you close Hearth and start it again, as long as you leave the

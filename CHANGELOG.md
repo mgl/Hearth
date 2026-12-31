@@ -82,7 +82,8 @@ The first release. Hearth has:
 - **Protection against abuse**: limits for each network on the relay, a mailbox
   that strangers cannot fill, and an app that neither a flood nor a message made
   to crash it stops. Whoever sends or misses a message that a limit stopped is
-  told.
+  told. Hearth warns before it opens a link that passes for another site, or saves
+  a file that can run a program.
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
   names a whole group, and each member decides whether it counts. Browsers and

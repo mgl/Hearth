@@ -46,6 +46,10 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 web-time = "1.1"
 unicode-segmentation = "1.13"
 url = "2"
+# the letters of a site's name, and the alphabet they are of: a link may pass
+# for another
+idna = "1"
+unicode-script = "0.5"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 hearth-proto = { workspace = true, features = ["quic", "tcp"] }

@@ -6,6 +6,7 @@ use super::sending::ToSend;
 use super::*;
 use gpui_component::TITLE_BAR_HEIGHT;
 use gpui_component::dialog::{Dialog, DialogFooter};
+use hearth_client::caution::{Doubt, Program, Target};
 use std::cell::Cell;
 
 mod devices;
@@ -19,6 +20,7 @@ mod profile;
 mod rights;
 mod setup;
 mod status;
+mod warnings;
 
 use forward::ForwardDialog;
 use groups::NewGroupDialog;
@@ -103,6 +105,10 @@ pub(super) enum Modal {
     Send(ToSend),
     /// Choose where a message goes too.
     Forward(ForwardDialog),
+    /// Open a link that may not lead where it seems to.
+    Link(Target),
+    /// Save a file that is a program.
+    Program(Box<MessageView>, Program),
 }
 
 impl Modal {
@@ -140,7 +146,9 @@ impl Modal {
             | Self::DeleteMessage(..)
             | Self::ClearHistory(_)
             | Self::KeepFewer(_)
-            | Self::Send(_) => None,
+            | Self::Send(_)
+            | Self::Link(_)
+            | Self::Program(..) => None,
         }
     }
 
@@ -449,6 +457,8 @@ impl HearthApp {
             Modal::KeepFewer(max) => self.keep_history(*max, window, cx),
             Modal::Send(to) => return self.send_files(to, window, cx),
             Modal::Forward(d) => return self.apply_forward(d, window, cx),
+            Modal::Link(to) => cx.open_url(&to.url),
+            Modal::Program(m, _) => self.save_now(m, window, cx),
             Modal::RefuseAll(all) => {
                 // but those answered since
                 for conv in all.iter().filter(|c| self.is_request(**c)) {
@@ -598,6 +608,8 @@ impl HearthApp {
             Modal::KeepFewer(max) => self.keep_fewer_dialog(dialog, *max, p, cx),
             Modal::Send(to) => self.send_dialog(dialog, to, p, cx),
             Modal::Forward(d) => self.forward_dialog(dialog, d, p, cx),
+            Modal::Link(to) => self.link_dialog(dialog, to, p, cx),
+            Modal::Program(m, program) => self.program_dialog(dialog, m, program, p, cx),
         };
         self.modal = Some(modal);
         dialog
