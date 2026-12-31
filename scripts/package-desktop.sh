@@ -10,6 +10,7 @@
 #            notarized)
 #     Windows: -setup.exe, the installer (needs Inno Setup 6)
 #   hearth-relay-<version>-<platform>.tar.gz|.zip  hearth-server and hearth-web
+#   hearth-bot-<version>-<platform>.tar.gz|.zip    hearth-bot and a sample bot
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=${1:?usage: package-desktop.sh <version> <platform> <out-dir>}
@@ -36,9 +37,11 @@ zipdir() { # <dir-in-work> <archive>
 
 app=hearth-$version-$platform
 relay=hearth-relay-$version-$platform
-mkdir -p "$work/$app" "$work/$relay"
+bot=hearth-bot-$version-$platform
+mkdir -p "$work/$app" "$work/$relay" "$work/$bot"
 cp "${docs[@]}" "$work/$app/"
 cp "${docs[@]}" "$work/$relay/"
+cp LICENSE crates/bot/bot.toml crates/bot/examples/dice.py "$work/$bot/"
 
 case $platform in
   linux-*)
@@ -52,8 +55,10 @@ case $platform in
     done
     cp packaging/install.sh "$work/$app/"
     cp "$bin/hearth-server" "$bin/hearth-web" "$work/$relay/"
+    cp "$bin/hearth-bot" "$work/$bot/"
     tgz "$app" "$app.tar.gz"
     tgz "$relay" "$relay.tar.gz"
+    tgz "$bot" "$bot.tar.gz"
     ;;
   macos-*)
     bundle=$work/$app/Hearth.app
@@ -112,15 +117,19 @@ PLIST
       sleep 5
     done
     cp "$bin/hearth-server" "$bin/hearth-web" "$work/$relay/"
+    cp "$bin/hearth-bot" "$work/$bot/"
     tgz "$relay" "$relay.tar.gz"
+    tgz "$bot" "$bot.tar.gz"
     ;;
   windows-*)
     cp "$bin/hearth.exe" "$work/$app/"
     cp "$bin/hearth-server.exe" "$bin/hearth-web.exe" "$work/$relay/"
+    cp "$bin/hearth-bot.exe" "$work/$bot/"
     # Windows paths, and options that MSYS must not take for paths
     MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Qp "/DVersion=$version" \
       "/DApp=$(cygpath -w "$work/$app")" "/O$(cygpath -w "$out")" "/F$app-setup" packaging/hearth.iss
     zipdir "$relay" "$relay.zip"
+    zipdir "$bot" "$bot.zip"
     ;;
   *) echo "unknown platform $platform" >&2; exit 1 ;;
 esac

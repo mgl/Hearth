@@ -177,9 +177,11 @@ impl Engine {
         }
     }
 
-    fn name_in(&self, conv: &ConvId, person: &IdentityKey) -> String {
+    pub(super) fn name_in(&self, conv: &ConvId, person: &IdentityKey) -> String {
         if let Some(c) = self.st.contacts.get(person) {
-            return c.name.clone();
+            // the user may have given them none
+            let own = c.announced.clone().filter(|_| c.name == short(person));
+            return own.unwrap_or_else(|| c.name.clone());
         }
         let ConvId::Group(g) = conv else {
             return short(person);

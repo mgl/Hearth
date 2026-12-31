@@ -55,7 +55,7 @@ Linux. The same code runs in Chromium browsers.
 - Everyone in a conversation uses the same relay, or
   [several run together](../../relay/cluster/) by the same people. One app can
   be on [several relays](../../use/relays/).
-- There are no bots and no public communities.
+- There are no public communities.
 
 See also the [known limits](../../security/limits/) and the
 [roadmap](https://github.com/mgl/hearth/blob/main/ROADMAP.md).

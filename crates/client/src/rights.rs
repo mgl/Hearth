@@ -38,6 +38,25 @@ pub enum Access {
     Only(BTreeSet<RoleId>),
 }
 
+/// A member that is a bot. It is in no call, and gets what is addressed to
+/// it: its commands, its name, answers to what it said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotAccess {
+    pub id: IdentityKey,
+    /// It gets the messages of the channels as the others do.
+    pub reads_all: bool,
+}
+
+impl BotAccess {
+    /// As it is when it comes.
+    pub fn limited(id: IdentityKey) -> Self {
+        Self {
+            id,
+            reads_all: false,
+        }
+    }
+}
+
 /// A text channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Channel {
@@ -100,8 +119,17 @@ impl GroupState {
             }
     }
 
+    pub fn bot(&self, who: &IdentityKey) -> Option<&BotAccess> {
+        self.bots.iter().find(|b| b.id == *who)
+    }
+
     /// Whether `who` gets the messages of this channel.
     pub fn reads(&self, who: &IdentityKey, channel: &str) -> bool {
+        self.bot(who).is_none_or(|b| b.reads_all) && self.hears(who, channel)
+    }
+
+    /// Whether `who` may be told what is addressed to them in this channel.
+    pub fn hears(&self, who: &IdentityKey, channel: &str) -> bool {
         self.channel(channel)
             .is_some_and(|c| self.admits(who, &c.read))
     }
@@ -114,7 +142,7 @@ impl GroupState {
 
     /// Whether `who` may enter this voice room.
     pub fn enters(&self, who: &IdentityKey, room: &str) -> bool {
-        self.room(room).is_some_and(|r| self.admits(who, &r.enter))
+        self.bot(who).is_none() && self.room(room).is_some_and(|r| self.admits(who, &r.enter))
     }
 
     /// Whether `by` may delete the messages of `whom`, remove and ban them: an

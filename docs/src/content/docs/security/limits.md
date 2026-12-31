@@ -72,6 +72,15 @@ known; to report anything else, see
   which is not written in Rust and runs in the app. **Hardware acceleration for
   video**, in the settings, turns that off.
 
+## Bots
+
+- What a [bot](../../use/bots/) reads, whoever runs it can read. A bot limited to
+  what is addressed to it still knows who is in the group, its name and its
+  channels. It reads as a person would until its program first says that it is a
+  bot, when it is added to a group right after it became a contact.
+- The badge is for bots that say they are: nothing tells a person from a program
+  that uses a person's identity.
+
 ## Floods
 
 - An attack from many networks at once can delay the requests of strangers

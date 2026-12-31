@@ -906,6 +906,7 @@ fn a_device_takes_the_whole_copy() {
     st.typing = true;
     st.device_names.insert(other.me, "Laptop".into());
     st.blocked.insert(other.me, "Eve".into());
+    st.bots.insert(other.me, Vec::new());
     group(&mut st, "a");
     let m = message(1, None);
     let file = FileRef {
@@ -928,6 +929,7 @@ fn a_device_takes_the_whole_copy() {
     let mut new = State::new(0);
     new.list_sent.insert(other.me, 1);
     new.entered = Some([2; 16]);
+    new.bot = Some(Vec::new());
     new.uploads.insert([1; 16], outgoing());
     new.saves.insert([1; 16], (A, "b".into()));
     let key = SharedSeal::status(&[1; 32]);
@@ -946,7 +948,7 @@ fn a_device_takes_the_whole_copy() {
     assert!(new.status.is_some() && new.sharing == st.sharing);
     assert!(new.receipts && new.typing);
     assert!(new.copy() == st.copy());
-    assert!(new.root.is_none() && new.entered.is_none());
+    assert!(new.root.is_none() && new.entered.is_none() && new.bot.is_none());
     assert!(new.list_sent.is_empty(), "nobody knows the new list");
     assert!(new.uploads.is_empty() && new.saves.is_empty());
     let keys = (new.status_given.len(), new.status_keys.len());

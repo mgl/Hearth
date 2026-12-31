@@ -170,7 +170,7 @@ impl Engine {
         // not in a channel that is no longer for us
         let read = |m: &&MessageView| match (&m.conv, &m.channel) {
             (ConvId::Group(g), Some(c)) => {
-                (self.st.groups.get(g)).is_some_and(|gr| gr.state.reads(&me, c))
+                (self.st.groups.get(g)).is_some_and(|gr| gr.state.hears(&me, c))
             }
             _ => true,
         };
@@ -299,7 +299,8 @@ impl Engine {
         message: Message,
         forwarded: bool,
     ) {
-        let msg = Some((conv, message.id));
+        let id = message.id;
+        let msg = Some((conv, id));
         match (conv, channel) {
             (ConvId::Direct(peer), _) => {
                 let content = match forwarded {
@@ -314,7 +315,9 @@ impl Engine {
                     true => GroupContent::Forwarded { channel, message },
                     false => GroupContent::Message { channel, message },
                 };
-                self.group_send(g, &there, content, msg)
+                let shown = self.message(&conv, &id).cloned();
+                let bots = shown.map_or_else(Vec::new, |m| self.bots_for(&g, &m));
+                self.group_send_with(g, &there, bots, content, msg)
             }
             (ConvId::Group(_), None) => {}
         }
@@ -623,6 +626,7 @@ impl Engine {
             return;
         };
         let channel = m.channel.clone();
+        let before = m.clone();
         let ours = m.from == me && m.call.is_none() && m.removed.is_none();
         let unsent = m.status == MessageStatus::Failed;
         let had = |e: &String| m.reactions.iter().any(|(r, _)| r == e);
@@ -656,6 +660,11 @@ impl Engine {
         if !unsent && !self.may_send(conv, 1.0) {
             return;
         }
+        // those that have it: an edit may no longer name them
+        let bots = match conv {
+            ConvId::Group(g) => self.bots_for(&g, &before),
+            ConvId::Direct(_) => Vec::new(),
+        };
         if !self.changed(conv, me, id, &change) || unsent {
             return;
         }
@@ -664,7 +673,8 @@ impl Engine {
             ConvId::Direct(p) => self.send_direct(p, DirectContent::Change { id, change }, None),
             ConvId::Group(g) => {
                 let channel = channel.unwrap_or_default();
-                self.group_send(g, &channel, GroupContent::Change { id, change }, None);
+                let content = GroupContent::Change { id, change };
+                self.group_send_with(g, &channel, bots, content, None);
             }
         }
         if edited {

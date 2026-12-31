@@ -26,7 +26,12 @@ impl Engine {
         if name.is_empty() {
             name = "Group".into();
         }
-        let state = GroupState::new(name, me, all);
+        let mut state = GroupState::new(name, me, all);
+        let bots = state
+            .members
+            .iter()
+            .filter(|m| self.st.bots.contains_key(*m));
+        state.bots = bots.map(|m| BotAccess::limited(*m)).collect();
         let g = state.id;
         self.st.groups.insert(g, Group::new(state, me, true));
         self.dirty = true;
@@ -81,6 +86,7 @@ impl Engine {
         }
         self.forget_channel_keys(g, before);
         self.sort_out_call(g);
+        self.bots_changed(g, before);
         if rekeyed {
             self.follow_group_call(*g);
         }
@@ -97,9 +103,9 @@ impl Engine {
             let key = before.key_of(c);
             if !there.contains(&key) {
                 self.st.forget_keys(&key);
-            } else if key != *g {
-                let read = |m: &&IdentityKey| before.reads(m, &c.name) && !now.reads(m, &c.name);
-                if before.members.iter().any(|m| read(&m)) {
+            } else {
+                let out = |m: &&IdentityKey| before.reads(m, &c.name) && !now.reads(m, &c.name);
+                if before.members.iter().any(|m| out(&m)) {
                     self.st.own_keys.remove(&key);
                 }
             }
@@ -192,7 +198,11 @@ impl Engine {
     /// Whether some of `new` are in the group now.
     fn let_in_group(&mut self, g: GroupId, new: Vec<IdentityKey>) -> bool {
         let before = self.st.groups.get(&g).map(|gr| gr.state.members.clone());
-        if !self.edit_group(g, GroupEdit::Add(new)) {
+        let bot = |m: &IdentityKey| self.st.bots.contains_key(m);
+        let (bots, people): (Vec<_>, Vec<_>) = new.into_iter().partition(bot);
+        let people = self.edit_group(g, GroupEdit::Add(people));
+        let bots = !bots.is_empty() && self.edit_group(g, GroupEdit::AddBots(bots));
+        if !people && !bots {
             return false;
         }
         let members = self.st.groups[&g].state.members.iter();
@@ -260,7 +270,7 @@ impl Engine {
             let s = &gr.state;
             // the last administrator names another first
             let alone = s.rank(&me).is_some() && s.active().count() == 1;
-            let next = s.members.iter().find(|m| **m != me).copied();
+            let next = s.heir(&me);
             // our other devices are leaving it too, and need not hear of it
             let named = next.filter(|_| alone);
             let named = named.is_some_and(|member| {
@@ -460,6 +470,7 @@ impl Engine {
             hello,
         };
         self.send_direct(to, me, None);
+        self.tell_bot(to);
     }
 
     /// A member of a group says who they are.
@@ -561,6 +572,11 @@ fn sensible(s: &mut GroupState) -> bool {
     s.banned
         .retain(|b| !s.members.contains(b) && once.insert(*b));
     s.banned.truncate(MAX_BANNED);
+    let mut once = HashSet::new();
+    // whoever runs the group is no bot
+    let admins: Vec<_> = s.active().copied().collect();
+    s.bots
+        .retain(|b| s.members.contains(&b.id) && !admins.contains(&b.id) && once.insert(b.id));
     let mut once = HashSet::new();
     let latest = now_millis() + CHANGES_AHEAD;
     s.has_open_channel()
@@ -1016,6 +1032,15 @@ mod tests {
         assert_eq!(roles, [(1, "one", 1), (3, "one", 1)]);
         assert_eq!(s.holders, [([2; 32], held(&[1]))].into());
         assert_eq!(s.banned, [gone, [9; 32]]);
+    }
+
+    #[test]
+    fn a_peer_marks_as_bots_only_members_that_run_nothing_and_once() {
+        let mut s = GroupState::new("team".into(), [1; 32], vec![[1; 32], [2; 32], [3; 32]]);
+        let marked = [[1; 32], [2; 32], [2; 32], [8; 32], [3; 32]];
+        s.bots = marked.map(BotAccess::limited).to_vec();
+        assert!(sensible(&mut s));
+        assert_eq!(s.bots, [[2; 32], [3; 32]].map(BotAccess::limited));
     }
 
     #[tokio::test]

@@ -176,7 +176,7 @@ jobs:
       - name: Build
         run: >-
           scripts/ci-run.sh cargo build --profile ci --locked
-          -p hearth-app -p hearth-server -p hearth-web --features hearth-server/otel
+          -p hearth-app -p hearth-server -p hearth-web -p hearth-bot --features hearth-server/otel
       - name: Package
         run: |
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2

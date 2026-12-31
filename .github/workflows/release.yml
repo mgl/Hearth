@@ -123,7 +123,7 @@ jobs:
           HEARTH_UPDATE_KEY: ${{ vars.HEARTH_UPDATE_KEY }}
         run: >-
           scripts/ci-run.sh cargo build --release --locked
-          -p hearth-app -p hearth-server -p hearth-web --features hearth-server/otel
+          -p hearth-app -p hearth-server -p hearth-web -p hearth-bot --features hearth-server/otel
       - name: Package
         run: |
           [[ $RUNNER_OS != Linux ]] || go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
@@ -298,6 +298,7 @@ jobs:
           - **Desktop**: Windows: run \`Hearth-Setup.exe\`. Linux and macOS: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/get-hearth.sh | sh\`. Or the \`.deb\`, the \`.rpm\` or \`Hearth.dmg\`: see [Install](https://${OWNER,,}.github.io/Hearth/start/install/).
           - **Relay**: \`docker run -p 7443:7443/udp -p 7443:7443/tcp -v hearth:/data ghcr.io/${OWNER,,}/hearth-relay:$VERSION\`, or \`helm install hearth oci://ghcr.io/${OWNER,,}/charts/hearth --version $VERSION\`
           - **Web client**: \`ghcr.io/${OWNER,,}/hearth-web:$VERSION\`, or serve \`hearth-web-client-$VERSION.tar.gz\`
+          - **Bots**: \`hearth-bot-$VERSION-<platform>\`: see [Bots](https://${OWNER,,}.github.io/Hearth/use/bots/).
 
           Verify downloads with \`sha256sum -c SHA256SUMS\`.
           EOF

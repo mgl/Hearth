@@ -8,6 +8,7 @@ use crate::api::{
     PickerSettings, Preferences, Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay,
     RelayNames, Sharing, Status, VoiceSettings,
 };
+use crate::commands::BotCommand;
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
 use crate::seen::{self, Seen};
@@ -243,6 +244,10 @@ pub struct State {
     pub entered: Option<GroupId>,
     pub backups: Backups,
     pub loudness: Loudness,
+    /// Our commands, if this profile is a bot's.
+    pub bot: Option<Vec<BotCommand>>,
+    /// Those of who told us that they are bots, contacts or members.
+    pub bots: HashMap<IdentityKey, Vec<BotCommand>>,
 }
 
 /// A file being uploaded; announced once the relay holds all of it.
@@ -286,6 +291,7 @@ pub struct ProfileCopy {
     pub(super) files: HashMap<MsgId, FileRef>,
     seen: Seen,
     in_voice: HashMap<GroupId, BTreeMap<IdentityKey, String>>,
+    bots: HashMap<IdentityKey, Vec<BotCommand>>,
 }
 
 /// The largest [`ProfileCopy`], as encoded; older messages stay out of it.
@@ -376,6 +382,8 @@ impl State {
             in_voice: HashMap::new(),
             entered: None,
             backups: Backups::new(now),
+            bot: None,
+            bots: HashMap::new(),
         }
     }
 
@@ -434,6 +442,7 @@ impl State {
             history,
             seen: self.seen.clone(),
             in_voice: self.in_voice.clone(),
+            bots: self.bots.clone(),
         }
     }
 
@@ -471,6 +480,8 @@ impl State {
             files: c.files,
             seen: c.seen,
             in_voice: c.in_voice,
+            bots: c.bots,
+            bot: None,
             entered: None,
             uploads: HashMap::new(),
             saves: HashMap::new(),

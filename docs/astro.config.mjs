@@ -52,6 +52,7 @@ export default defineConfig({
 						'use/contacts',
 						'use/messages',
 						'use/groups',
+						'use/bots',
 						'use/calls',
 						'use/status',
 						'use/relays',

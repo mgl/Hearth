@@ -1,5 +1,5 @@
-//! Naming someone of a group, or an emoji: who an `@` may be about, and which
-//! emojis a `:` may, while it is typed.
+//! What completes a message while it is typed: the name of someone of a group
+//! after an `@`, an emoji after a `:`, or a command of a bot after a `/`.
 
 use super::picker::begun;
 use super::*;
@@ -36,6 +36,7 @@ fn short_name(text: &str, cursor: usize) -> Option<Range<usize>> {
 enum Choice {
     Name(String),
     Emoji(&'static Emoji, &'static str),
+    Command(bots::Offer),
 }
 
 /// Those of `names` that `query` begins, in any case, then everyone: a
@@ -117,12 +118,17 @@ impl HearthApp {
         self.mention = None;
     }
 
-    /// What is being typed after an `@` or a `:`, and what would complete it.
+    /// What is being typed after an `@`, a `:` or a `/`, and what would complete it.
     fn offer(&self, cx: &App) -> Option<(Range<usize>, Vec<Choice>)> {
         self.mention?;
         let composer = self.composer.read(cx);
         let text = composer.value();
         let cursor = composer.cursor();
+        let commands = self.commands_for(&text, cursor);
+        if !commands.is_empty() {
+            let choices = commands.into_iter().map(Choice::Command).collect();
+            return Some((0..cursor, choices));
+        }
         if let Some(range) = short_name(&text, cursor).filter(|r| r.len() > 2) {
             let found = begun(&text[range.start + 1..range.end], OFFERED);
             let choices: Vec<_> = found
@@ -176,6 +182,7 @@ impl HearthApp {
         let text = match &choices[ix] {
             Choice::Name(name) => format!("@{name} "),
             Choice::Emoji(e, _) => format!("{} ", self.use_emoji(e)),
+            Choice::Command(c) => format!("{} ", c.text),
         };
         self.composer.update(cx, |s, cx| {
             s.set_selected_range(range, cx);
@@ -236,12 +243,20 @@ impl HearthApp {
                     let told = match &choice {
                         Choice::Emoji(_, name) => format!(":{name}:"),
                         Choice::Name(name) => name.clone(),
+                        Choice::Command(c) => format!("{}, {}, {}", c.text, c.about, c.bot),
                     };
                     nav_row(("mention", ix), told, ix == selected, p)
                         .map(|d| match choice {
                             Choice::Emoji(e, name) => d
                                 .child(div().w(px(22.)).child(messages::emoji(e.as_str())))
                                 .child(div().flex_1().truncate().child(format!(":{name}:"))),
+                            Choice::Command(c) => {
+                                let text = div().flex_none().font_weight(FontWeight::MEDIUM);
+                                d.child(avatar(&c.bot, 22.))
+                                    .child(text.child(c.text))
+                                    .child(small(c.about, p).flex_1().min_w_0().truncate())
+                                    .child(small(c.bot, p).flex_none())
+                            }
                             Choice::Name(name) if name == EVERYONE => d
                                 .child(div().w(px(22.)).child(icon(I::Users, 18., p.muted_fg)))
                                 .child(div().flex_none().child(name))

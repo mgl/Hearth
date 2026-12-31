@@ -468,7 +468,12 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Div {
-        let status = self.status_of(&m).map(str::to_string);
+        let bot = group.bot(&m);
+        // what a bot reads matters more than what it says of itself
+        let status = match bot {
+            Some(bot) => Some(bots::access(bot).into_owned()),
+            None => self.status_of(&m).map(str::to_string),
+        };
         let name = div().child(self.name_of(&m));
         let who = h_flex()
             .gap_3()
@@ -486,6 +491,7 @@ impl HearthApp {
             .when(group.admins.contains(&m), |d| {
                 d.child(small(t!("Admin"), p))
             })
+            .when(bot.is_some(), |d| d.child(bots::badge(p)))
             // the first says enough: the menu shows them all
             .children(group.roles_of(&m).next().map(|r| role_chip(r, p)))
             .when(m != self.me || self.gives_roles(group), |d| {
@@ -508,7 +514,7 @@ impl HearthApp {
     }
 
     /// What we may do of someone's place in a group: name them administrator,
-    /// or not any more, give them roles, and remove them.
+    /// or not any more, give them roles, choose what a bot reads, and remove them.
     pub(in crate::app) fn about_member(
         &self,
         g: GroupId,
@@ -537,7 +543,12 @@ impl HearthApp {
             member: m,
             admin,
         };
-        if overrules(&group.admins, &self.me, &m) {
+        let bot = group.bot(&m);
+        if let Some(bot) = bot.filter(|_| group.admins.contains(&self.me)) {
+            items.push(self.access_item(g, bot));
+        }
+        // a bot is no administrator
+        if bot.is_none() && overrules(&group.admins, &self.me, &m) {
             items.push(menus::item(I::Crown, label).on_click(self.sends(command)));
         }
         if group.under_us.contains(&m) {

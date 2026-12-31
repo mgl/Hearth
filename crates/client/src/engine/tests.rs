@@ -11,6 +11,7 @@ use hearth_crypto::media::{MediaSender, OwnKey};
 use hearth_proto::media::MAX_PROOFS;
 use std::sync::LazyLock;
 
+mod bots;
 mod call;
 mod channels;
 mod club;

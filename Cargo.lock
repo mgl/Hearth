@@ -3543,6 +3543,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "hearth-bot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "clap",
+ "hearth-client",
+ "hearth-crypto",
+ "hearth-proto",
+ "hearth-server",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "mimalloc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "hearth-client"
 version = "0.1.0"
 dependencies = [

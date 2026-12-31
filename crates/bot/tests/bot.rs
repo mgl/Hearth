@@ -1,0 +1,438 @@
+//! A bot on a real relay, between two people, with a program and webhooks.
+
+use hearth_bot::{Bot, Config};
+use hearth_client::*;
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::oneshot;
+
+/// The program of the bot under test: this very file, run by the bot.
+#[test]
+#[ignore = "run by the bot of the other tests"]
+fn program() {
+    let ask = |v: Value| {
+        // on a line of its own: the test harness writes too
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "\n{v}").unwrap();
+        out.flush().unwrap();
+    };
+    for line in std::io::stdin().lock().lines() {
+        let e: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let reply = |text: String| ask(json!({"do": "reply", "to": e["message"], "text": text}));
+        match e["event"].as_str().unwrap() {
+            "message" => match e["command"]["name"].as_str() {
+                Some("echo") => reply(format!(
+                    "{} in {}/{}: {}",
+                    e["from"]["name"].as_str().unwrap(),
+                    e["group"].as_str().unwrap_or("private"),
+                    e["channel"].as_str().unwrap_or("-"),
+                    e["command"]["args"].as_str().unwrap()
+                )),
+                Some("poll") => ask(json!({
+                    "do": "send", "in": e["in"], "text": "votes: 0", "tag": "poll"
+                })),
+                Some("bad") => {
+                    ask(json!({"do": "send", "in": "nowhere", "text": "x"}));
+                    ask(json!({
+                        "do": "send", "in": e["in"], "text": "x".repeat(9000), "tag": e["in"]
+                    }));
+                }
+                Some("die") => std::process::exit(1),
+                Some("file") => {
+                    std::fs::write("given.txt", "from the bot").unwrap();
+                    ask(json!({
+                        "do": "send_file", "in": e["in"], "path": "given.txt", "text": "here"
+                    }));
+                }
+                Some(other) => panic!("not a command of ours: {other}"),
+                None if e["file"].is_object() => ask(json!({
+                    "do": "save_file", "message": e["message"], "path": "taken.txt"
+                })),
+                None if e["mentioned"] == true => {
+                    ask(json!({"do": "react", "message": e["message"], "emoji": "👋"}));
+                }
+                None if e["text"] == "psst" => reply("I read that".into()),
+                None => {}
+            },
+            "done" if e["tag"] == "poll" => {
+                ask(json!({"do": "react", "message": e["message"], "emoji": "👍"}));
+            }
+            "changed" if e["mine"] == true => {
+                let votes = e["reactions"][0]["by"].as_array().map_or(0, Vec::len);
+                if votes == 2 {
+                    ask(json!({
+                        "do": "edit", "message": e["message"], "text": "votes: 1"
+                    }));
+                }
+            }
+            "failed" if e["tag"].is_string() => ask(json!({
+                "do": "send", "in": e["tag"], "text": format!("failed: {}", e["why"])
+            })),
+            _ => {}
+        }
+    }
+}
+
+struct Peer(ClientHandle);
+
+impl Peer {
+    fn start(relay: &str, dir: &Path, name: &str) -> Self {
+        let c = start_in_runtime(ClientConfig {
+            server: Some(relay.into()),
+            data_dir: dir.join(name),
+            passphrase: None,
+            audio: false,
+        })
+        .unwrap();
+        c.send(Command::SetDisplayName(name.into()));
+        Self(c)
+    }
+
+    fn knows(&self, id: IdentityKey) {
+        let name = String::new();
+        self.0.send(Command::AddContact { id, name });
+    }
+
+    fn says(&self, conv: ConvId, channel: Option<&str>, body: &str) {
+        self.0.send(Command::SendText {
+            conv,
+            channel: channel.map(Into::into),
+            body: body.into(),
+            reply: None,
+        });
+    }
+
+    async fn wait<T>(&self, what: &str, mut f: impl FnMut(Event) -> Option<T>) -> T {
+        let found = async {
+            loop {
+                if let Some(t) = f(self.0.events.recv().await.unwrap()) {
+                    return t;
+                }
+            }
+        };
+        let limit = Duration::from_secs(30);
+        let found = tokio::time::timeout(limit, found).await;
+        found.unwrap_or_else(|_| panic!("timeout waiting for {what}"))
+    }
+
+    async fn reads(&self, body: &str) -> MessageView {
+        self.wait(body, |e| match e {
+            Event::Message(m) if !m.outgoing && m.body == body => Some(m),
+            _ => None,
+        })
+        .await
+    }
+
+    async fn group(&self, members: usize) -> GroupView {
+        self.wait("the group", |e| match e {
+            Event::Group(g) if g.members.len() == members => Some(g),
+            _ => None,
+        })
+        .await
+    }
+}
+
+struct Running {
+    link: Invite,
+    hooks: Option<std::net::SocketAddr>,
+    stop: oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<anyhow::Result<()>>,
+}
+
+impl Running {
+    async fn start(dir: &Path, text: &str) -> Self {
+        let config = Config::parse(text, dir).unwrap();
+        let bot = Bot::start(config, None).await.unwrap();
+        let (stop, stopped) = oneshot::channel();
+        Self {
+            link: Invite::parse(&bot.link).unwrap(),
+            hooks: bot.webhooks,
+            stop,
+            task: tokio::spawn(bot.run(async {
+                let _ = stopped.await;
+            })),
+        }
+    }
+
+    async fn stop(self) {
+        self.stop.send(()).unwrap();
+        self.task.await.unwrap().unwrap();
+    }
+}
+
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("hearth-bot-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+async fn relay() -> (hearth_server::ServerHandle, String) {
+    let config = hearth_server::Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        ..Default::default()
+    };
+    let relay = hearth_server::start(config).await.unwrap();
+    let addr = relay.addr.to_string();
+    (relay, addr)
+}
+
+fn config(relay: &str, owner: &Peer, more: &str) -> String {
+    let me = std::env::current_exe().unwrap();
+    format!(
+        "name = 'Echo Bot'\ndata = 'bot'\nrelay = '{relay}'\nowners = ['{}']\n\
+         run = ['{}', '--ignored', '--exact', 'program', '--nocapture']\n{more}\n\
+         [commands]\necho = ''\npoll = ''\nbad = ''\ndie = ''\nfile = ''\n",
+        identity_to_string(&owner.0.me),
+        me.display()
+    )
+}
+
+async fn http(to: std::net::SocketAddr, path: &str, body: &str) -> String {
+    let mut s = tokio::net::TcpStream::connect(to).await.unwrap();
+    let n = body.len();
+    let r = format!(
+        "POST {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-length: {n}\r\n\r\n{body}"
+    );
+    s.write_all(r.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).await.unwrap();
+    answer
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bot_among_people() {
+    let dir = folder("people");
+    let (_relay, at) = relay().await;
+    let (ann, bob) = (Peer::start(&at, &dir, "Ann"), Peer::start(&at, &dir, "Bob"));
+    let bot = Running::start(&dir, &config(&at, &ann, "")).await;
+    let id = bot.link.id;
+    assert_eq!(bot.link.name, "Echo Bot");
+    ann.knows(id);
+    ann.knows(bob.0.me);
+    bob.knows(ann.0.me);
+
+    // its owner writes to it, and to nobody else's surprise it answers
+    let alone = ConvId::Direct(id);
+    ann.says(alone, None, "/echo hi");
+    ann.reads("Ann in private/-: hi").await;
+
+    // it takes no call
+    ann.0.send(Command::StartCall(id));
+    ann.wait("a refusal", |e| match e {
+        Event::Message(m) if m.call == Some(CallEnd::Declined) => Some(()),
+        _ => None,
+    })
+    .await;
+
+    let members = vec![id, bob.0.me];
+    let name = "Games".to_string();
+    ann.0.send(Command::CreateGroup { name, members });
+    let g = bob.group(3).await.id;
+    let games = ConvId::Group(g);
+    let name = "dice".to_string();
+    ann.0.send(Command::AddChannel { group: g, name });
+    bob.wait("the channel", |e| match e {
+        Event::Group(g) if g.channels.len() == 2 => Some(()),
+        _ => None,
+    })
+    .await;
+
+    // in the channel where it was asked, as an answer
+    bob.says(games, Some("dice"), "/unknown");
+    bob.says(games, Some("dice"), "/echo@Somebody no");
+    bob.says(games, Some("dice"), "/Echo@echo bot  a  b ");
+    let answer = bob.reads("Bob in Games/dice: a  b").await;
+    assert_eq!(answer.channel.as_deref(), Some("dice"));
+    assert!(answer.reply.is_some());
+
+    // named, it waves
+    bob.says(games, None, "thanks @Echo Bot");
+    bob.wait("a reaction", |e| match e {
+        Event::MessageChanged(m) if m.outgoing && m.reactions == [("👋".into(), vec![id])] => {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+
+    // it follows a message of its own
+    bob.says(games, None, "/poll");
+    let poll = bob.reads("votes: 0").await;
+    bob.0.send(Command::React {
+        conv: games,
+        id: poll.id,
+        emoji: "👍".into(),
+        on: true,
+    });
+    bob.wait("the count", |e| match e {
+        Event::MessageChanged(m) if m.id == poll.id && m.body == "votes: 1" => Some(()),
+        _ => None,
+    })
+    .await;
+
+    // what cannot be done is told to the program
+    bob.says(games, None, "/bad");
+    let failed = bob.wait("a failure", |e| match e {
+        Event::Message(m) if m.body.starts_with("failed: ") => Some(m.body),
+        _ => None,
+    });
+    assert!(failed.await.contains("8000"));
+
+    // files, both ways
+    bob.says(games, None, "/file");
+    let file = bob.reads("here").await.attachment.unwrap();
+    assert_eq!((file.name.as_str(), file.size), ("given.txt", 12));
+    bob.0.send(Command::SendFile {
+        conv: games,
+        channel: None,
+        name: "notes.txt".into(),
+        data: b"from Bob".to_vec(),
+        caption: "for @Echo Bot".into(),
+        reply: None,
+        original: true,
+    });
+    let taken = async {
+        while std::fs::read(dir.join("taken.txt")).ok().as_deref() != Some(b"from Bob") {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let taken = tokio::time::timeout(Duration::from_secs(30), taken).await;
+    taken.expect("the file is saved");
+
+    // what is not for it, only once an administrator lets it
+    bob.says(games, None, "psst");
+    bob.says(games, None, "/echo next");
+    let next = |m: &MessageView| m.body.ends_with(": next") || m.body == "I read that";
+    let first = bob.wait("an answer", |e| match e {
+        Event::Message(m) if next(&m) => Some(m.body),
+        _ => None,
+    });
+    assert_eq!(first.await, "Bob in Games/general: next");
+    ann.0.send(Command::SetBotAccess {
+        group: g,
+        bot: id,
+        reads_all: true,
+    });
+    bob.wait("its new access", |e| match e {
+        Event::Group(g) if g.bot(&id).is_some_and(|b| b.reads_all) => Some(()),
+        _ => None,
+    })
+    .await;
+    bob.says(games, None, "psst");
+    bob.reads("I read that").await;
+
+    // its program starts again when it stops
+    bob.says(games, None, "/die");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    bob.says(games, None, "/echo again");
+    bob.reads("Bob in Games/general: again").await;
+
+    // while the bot is stopped, its messages wait
+    bot.stop().await;
+    bob.says(games, None, "/echo later");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let bot = Running::start(&dir, &config(&at, &ann, "")).await;
+    assert_eq!(bot.link.id, id, "the same bot");
+    bob.reads("Bob in Games/general: later").await;
+    bot.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_its_owners_use_it_unless_it_is_open() {
+    let dir = folder("owners");
+    let (_relay, at) = relay().await;
+    let (ann, bob) = (Peer::start(&at, &dir, "Ann"), Peer::start(&at, &dir, "Bob"));
+    let bot = Running::start(&dir, &config(&at, &ann, "")).await;
+    let conv = ConvId::Direct(bot.link.id);
+    for p in [&ann, &bob] {
+        p.knows(bot.link.id);
+        p.says(conv, None, "/echo one");
+    }
+    ann.reads("Ann in private/-: one").await;
+    let nothing = tokio::time::timeout(
+        Duration::from_secs(2),
+        bob.wait("nothing", |e| match e {
+            Event::Message(m) if !m.outgoing => Some(m.body),
+            _ => None,
+        }),
+    );
+    assert!(nothing.await.is_err());
+    bot.stop().await;
+
+    let bot = Running::start(&dir, &config(&at, &ann, "open = true")).await;
+    bob.says(conv, None, "/echo two");
+    // by its ID: what it said of itself was turned away with the rest
+    bob.wait("an answer", |e| match e {
+        Event::Message(m) if m.body.ends_with(" in private/-: two") => Some(()),
+        _ => None,
+    })
+    .await;
+    bot.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bot_says_what_webhooks_are_given() {
+    let dir = folder("hooks");
+    let (_relay, at) = relay().await;
+    let ann = Peer::start(&at, &dir, "Ann");
+    let text = format!(
+        "name = 'CI'\ndata = 'bot'\nrelay = '{at}'\nowners = ['{}']\n\
+         [webhooks]\nlisten = '127.0.0.1:0'\n\
+         [[webhooks.to]]\nsecret = 'builds-0123456789'\ngroup = 'Team'\nchannel = 'builds'\n\
+         [[webhooks.to]]\nsecret = 'others-0123456789'\ngroup = 'Team'\n",
+        identity_to_string(&ann.0.me)
+    );
+    let bot = Running::start(&dir, &text).await;
+    let hooks = bot.hooks.unwrap();
+    let answer = http(hooks, "/builds-0123456789", "passed").await;
+    assert!(
+        answer.starts_with("HTTP/1.1 422") && answer.contains("no group"),
+        "{answer}"
+    );
+
+    ann.knows(bot.link.id);
+    let (name, members) = ("Team".to_string(), vec![bot.link.id]);
+    ann.0.send(Command::CreateGroup { name, members });
+    let g = ann.group(2).await.id;
+    let first = async {
+        while !http(hooks, "/others-0123456789", r#"{"content": "hello"}"#)
+            .await
+            .starts_with("HTTP/1.1 200")
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let first = tokio::time::timeout(Duration::from_secs(30), first).await;
+    first.expect("the bot joins the group");
+    assert_eq!(ann.reads("hello").await.channel.as_deref(), Some("general"));
+
+    let answer = http(hooks, "/builds-0123456789", "passed").await;
+    assert!(answer.contains("no such channel"), "{answer}");
+    let name = "builds".to_string();
+    ann.0.send(Command::AddChannel { group: g, name });
+    let there = async {
+        while !http(hooks, "/builds-0123456789", "passed")
+            .await
+            .contains("200 OK")
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let there = tokio::time::timeout(Duration::from_secs(30), there).await;
+    there.expect("the bot learns of the channel");
+    assert_eq!(ann.reads("passed").await.channel.as_deref(), Some("builds"));
+
+    let long = http(hooks, "/builds-0123456789", &"x".repeat(9000)).await;
+    assert!(
+        long.starts_with("HTTP/1.1 422") && long.contains("8000"),
+        "{long}"
+    );
+    bot.stop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

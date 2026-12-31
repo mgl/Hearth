@@ -39,6 +39,7 @@ pub mod bench;
 mod absence;
 mod alerts;
 mod backup;
+mod bots;
 mod call;
 mod calllog;
 mod devices;
@@ -935,6 +936,14 @@ impl Engine {
             Command::RemoveMessage { group, id } => self.remove_messages(group, &[id]),
             Command::GivePast { group, on } => {
                 self.edit_group(group, GroupEdit::Past(on));
+            }
+            Command::ActAsBot(commands) => self.act_as_bot(commands),
+            Command::SetBotAccess {
+                group,
+                bot,
+                reads_all,
+            } => {
+                self.edit_group(group, GroupEdit::Bot { bot, reads_all });
             }
             Command::LeaveCall => self.end_call(),
             Command::SetMuted(m) => self.set_muted(m),

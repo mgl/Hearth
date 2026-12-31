@@ -133,6 +133,7 @@ impl Engine {
                 status,
             };
             self.send_direct(peer, profile, None);
+            self.tell_bot(peer);
         }
     }
 

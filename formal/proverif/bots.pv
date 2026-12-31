@@ -1,0 +1,80 @@
+(* A bot in a group: what its members do not give it.
+
+   Code: GroupState::reads in crates/client/src/rights.rs, group_send in
+   crates/client/src/engine/send.rs, bots_for and group_send_with in
+   crates/client/src/engine/bots.rs, forget_channel_keys in
+   crates/client/src/engine/groups.rs.
+
+   Alice writes in a group with Bob and a bot, over the envelopes and sender
+   keys of groups.pv. The bot is malicious from the start: what it receives,
+   the attacker has. As a member, it knows the secret of the group, and the
+   relay is the attacker: it has every envelope, whoever it is for.
+   Alice says m1 to the group; m2 to the bot, as a message to it alone. An
+   administrator then lets the bot read everything: it gets Alice's chain as
+   it is by then, and reads m3. The administrator takes this back: Alice
+   draws a new sender key, and says m4. The secret of the group stays.
+
+   Properties: m1 and m4 stay secret, from the bot too.
+
+   Mutants: m-given (the bot is given Alice's key like anyone else, and is
+   trusted to ignore what is not for it), m-no-rotation (Alice keeps her
+   sender key once the bot reads no more). *)
+
+free m1, m2, m3, m4: bitstring [private].
+free toBob: channel [private].
+const group, alice, info_key, info_hint, one, two, ctx_group,
+      i1, i3, i4: bitstring.
+
+event Read(bitstring).
+
+query m: bitstring;
+  attacker(m1);
+  attacker(m4);
+  attacker(m2);
+  attacker(m3);
+  event(Read(m1));
+  event(Read(m4)).
+
+letfun next(ck: key) = hmac(ck, two).
+letfun mkey(ck: key) = hmac(ck, one).
+
+(* Without the tags of the readers: groups.pv has them. *)
+letfun group_message(gsec: key, ck: key, i: bitstring, m: bitstring, nonce: bitstring) =
+  let ct = aead(mkey(ck), (ctx_group, group, alice, i), m) in
+  let hint = hmac(hmac(gsec, info_hint), nonce) in
+  (nonce, k2b(hint), aead(hmac(gsec, info_key), (nonce, hint), (group, alice, i, ct))).
+
+let Alice(gs: key) =
+  new ck1: key; new ck2: key;
+  new n1: bitstring; new n3: bitstring; new n4: bitstring;
+  (*+m-no-rotation
+  let ck2 = next(next(ck1)) in
+  *)
+  out(toBob, (ck1, ck2));
+  (*+m-given
+  out(c, k2b(ck1));
+  *)
+  out(c, group_message(gs, ck1, i1, m1, n1));
+  out(c, m2);
+  (* the bot may read everything, from now on *)
+  out(c, k2b(next(ck1)));
+  out(c, group_message(gs, next(ck1), i3, m3, n3));
+  (* and no longer *)
+  out(c, group_message(gs, ck2, i4, m4, n4)).
+
+let Bob(gs: key) =
+  in(toBob, (cka: key, ckb: key));
+  ! in(c, (nonce: bitstring, hint: bitstring, sealed: bitstring));
+    in(c, which: bool);
+    let ck = if which then cka else ckb in
+    let (=group, =alice, i: bitstring, ct: bitstring) =
+      open(hmac(gs, info_key), (nonce, hmac(hmac(gs, info_hint), nonce)), sealed) in
+    let m = open(mkey(ck), (ctx_group, group, alice, i), ct) in
+    event Read(m).
+
+process
+  new gs: key;
+  (  Alice(gs) | Bob(gs)
+   (* the bot is the attacker: what is sent to it goes to c, and it knows the
+      secret of the group *)
+   | out(c, gs))

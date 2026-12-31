@@ -163,6 +163,10 @@ impl Bench {
             assert!(s.members.len() <= MAX_RECIPIENTS);
             assert!(s.has_open_channel() && !s.rooms.is_empty());
             assert!(s.holders.keys().all(|h| s.members.contains(h)));
+            let bots: BTreeSet<_> = s.bots.iter().map(|b| b.id).collect();
+            assert_eq!(bots.len(), s.bots.len(), "each bot once");
+            assert!(bots.iter().all(|b| s.members.contains(b)));
+            assert!(s.active().all(|a| !bots.contains(a)), "no bot runs them");
             assert!(s.banned.iter().all(|b| !s.members.contains(b)));
         }
         for (g, there) in &st.in_voice {

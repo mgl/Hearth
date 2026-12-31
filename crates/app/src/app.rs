@@ -32,6 +32,7 @@ use std::sync::Arc;
 mod about;
 mod alerts;
 mod backup;
+mod bots;
 mod calls;
 mod conversation;
 #[cfg(not(target_arch = "wasm32"))]
