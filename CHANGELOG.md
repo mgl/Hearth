@@ -16,6 +16,9 @@ The first release. Hearth has:
   page that opens the app or the browser version, with the invitation filled in.
   On first launch it leaves only a name to type. Without one, Hearth takes the
   address of a relay, or shows how to set one up in five minutes.
+- **Roles and moderation** in groups: roles with a color, channels that only some
+  read or write in, moderators who delete messages, remove and ban members. Who
+  joins gets the last 200 messages and the pinned ones, if the group wants it.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, quoted, selected and copied, marked as unread, or set to disappear.
   Read receipts, off by default. The pictures, files and pinned messages of each
@@ -44,11 +47,12 @@ The first release. Hearth has:
   Something can be said with a photo before it leaves.
   Photos lose the place where they were taken and what else they hide, and large
   ones are made smaller, unless you send the original.
-- **Calls** between two and voice rooms in groups, with camera, screen sharing
-  with its sound, push-to-talk, echo cancellation and neural noise suppression.
-  A trial of the microphone plays what the others would hear, and the microphone
-  and the speakers each have a volume. In the apps, a video can have its own
-  window. A shared screen is sharp, for text, or smooth, for a film or a game.
+- **Calls** between two, and several voice rooms in each group, with camera,
+  screen sharing with its sound, push-to-talk, echo cancellation and neural noise
+  suppression. A trial of the microphone plays what the others would hear, and
+  the microphone and the speakers each have a volume. In the apps, a video can
+  have its own window. A shared screen is sharp, for text, or smooth, for a film
+  or a game.
   Video takes the best codec that everyone in the call reads (AV1, HEVC or
   H.264), on the graphics card when it can. They hold on slow and lossy
   networks, without UDP, and through an HTTP proxy, that of the system or

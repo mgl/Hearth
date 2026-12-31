@@ -30,6 +30,18 @@ impl HearthApp {
         self.open_modal(Modal::Forward(dialog), window, cx);
     }
 
+    /// The conversations found where the user may write.
+    fn forwards_to(&self, query: &str) -> Vec<(ConvId, Option<String>, String)> {
+        let mut found = self.named(query);
+        found.retain(|(conv, channel, _)| {
+            let ConvId::Group(g) = conv else { return true };
+            let channels = self.groups.get(g).into_iter().flat_map(|g| &g.channels);
+            let mut writable = channels.filter(|c| c.writable);
+            writable.any(|c| Some(&c.name) == channel.as_ref())
+        });
+        found
+    }
+
     /// Enter takes the first one found.
     pub(super) fn apply_forward(
         &mut self,
@@ -38,7 +50,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let query = typed(&d.search, cx).to_lowercase();
-        let first = self.named(&query).into_iter().next();
+        let first = self.forwards_to(&query).into_iter().next();
         let Some((to, channel, name)) = first.filter(|_| !query.is_empty()) else {
             return false;
         };
@@ -76,7 +88,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let query = typed(&d.search, cx).to_lowercase();
-        let named = self.named(&query);
+        let named = self.forwards_to(&query);
         let none = named.is_empty();
         let rows = named.into_iter().take(SHOWN).enumerate();
         let rows = rows.map(|(i, (to, channel, name))| {

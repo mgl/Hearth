@@ -1,5 +1,6 @@
 //! What the user interface is shown of the state.
 
+use super::moderation::NOBODY;
 use super::*;
 
 impl Engine {
@@ -29,6 +30,9 @@ impl Engine {
 
     pub(super) fn group_view(&self, g: &GroupId) -> Option<GroupView> {
         let gr = self.st.groups.get(g)?;
+        let me = self.me();
+        // what we no longer read does not call us
+        let unread = || (gr.unread.iter()).filter(|(c, _)| gr.state.reads(&me, c));
         Some(GroupView {
             id: *g,
             name: gr.state.name.clone(),
@@ -39,9 +43,26 @@ impl Engine {
             people: gr.people.iter().map(|(p, who)| (*p, who.clone())).collect(),
             accepted: gr.accepted,
             members: gr.state.members.clone(),
-            channels: gr.state.channels.clone(),
-            unread: gr.unread.values().sum(),
-            unread_in: (gr.unread.iter())
+            channels: (gr.state.channels.iter())
+                .filter(|c| gr.state.reads(&me, &c.name))
+                .map(|c| ChannelView {
+                    name: c.name.clone(),
+                    read: c.read.clone(),
+                    write: c.write.clone(),
+                    writable: gr.state.writes(&me, &c.name),
+                })
+                .collect(),
+            roles: gr.state.roles.clone(),
+            holders: gr.state.holders.clone(),
+            banned: gr.state.banned.clone(),
+            under_us: (gr.state.members.iter())
+                .filter(|m| gr.state.moderates(&me, m))
+                .copied()
+                .collect(),
+            moderates: gr.state.moderates(&me, &NOBODY),
+            past: gr.state.past,
+            unread: unread().map(|(_, n)| n).sum(),
+            unread_in: unread()
                 .filter(|(_, n)| **n > 0)
                 .map(|(c, n)| (c.clone(), *n))
                 .collect(),
@@ -50,20 +71,29 @@ impl Engine {
             pinned: gr.pinned,
             lifetime: gr.state.lifetime,
             left_out: self.left_out_of(&ConvId::Group(*g)),
-            voice: self.in_voice(g).into_iter().collect(),
+            rooms: (gr.state.rooms.iter())
+                .filter(|r| gr.state.enters(&me, &r.name))
+                .map(|r| RoomView {
+                    name: r.name.clone(),
+                    enter: r.enter.clone(),
+                    people: self.in_voice(g, &r.name).into_iter().collect(),
+                })
+                .collect(),
         })
     }
 
-    /// Who said they are in a group's voice channel, and who the relay says is
-    /// there while we are: someone may not say it, only to listen.
-    fn in_voice(&self, g: &GroupId) -> BTreeSet<IdentityKey> {
-        let mut there = self.st.in_voice.get(g).cloned().unwrap_or_default();
-        if let Some(c) = &self.call
-            && c.conv == ConvId::Group(*g)
-        {
-            there.extend(&c.in_room);
-        }
-        there
+    /// Who said they are in a voice room, and who the relay says is there
+    /// while we are: someone may not say it, only to listen.
+    pub(super) fn in_voice(&self, g: &GroupId, room: &str) -> BTreeSet<IdentityKey> {
+        let here = self.call.as_ref().filter(|c| c.is_in(g));
+        let ours = here.filter(|c| c.name.as_deref() == Some(room));
+        let said = self.st.in_voice.get(g).into_iter().flatten();
+        let said = said.filter(|(p, r)| {
+            // the relay knows better where those we hear are
+            *r == room && (ours.is_some() || here.is_none_or(|c| !c.in_room.contains(*p)))
+        });
+        let heard = ours.into_iter().flat_map(|c| &c.in_room);
+        said.map(|(p, _)| p).chain(heard).copied().collect()
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {
@@ -142,6 +172,7 @@ impl Engine {
         let v = self.call.as_ref().map(|c| CallView {
             id: c.id,
             conv: c.conv,
+            room: c.name.clone(),
             phase: c.phase.clone(),
             participants: c.in_room.iter().copied().collect(),
             connecting: (c.in_room.iter().copied())

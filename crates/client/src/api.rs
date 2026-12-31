@@ -9,10 +9,12 @@ use hearth_proto::hex;
 pub use links::{DeviceLink, GroupInvite, Invite, Link, page};
 
 use crate::group::Person;
+use crate::rights::{Access, Role, RoleId};
 use hearth_crypto::sender_key::GroupId;
 use hearth_proto::{IdentityKey, WakeAddress, WakeKey};
 use hearth_video::Source;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -41,6 +43,18 @@ pub const MAX_CHANNEL_NAME: usize = 32;
 pub const MAX_MEMBERS: usize = hearth_proto::MAX_RECIPIENTS;
 /// Channels of a group, at most.
 pub const MAX_CHANNELS: usize = 50;
+/// Voice rooms of a group, at most.
+pub const MAX_ROOMS: usize = 20;
+/// Roles of a group, at most.
+pub const MAX_ROLES: usize = 20;
+/// Longest name of a role, in characters.
+pub const MAX_ROLE_NAME: usize = 32;
+/// People banned from a group, at most: past it, the first ones are
+/// forgotten.
+pub const MAX_BANNED: usize = 300;
+/// The last messages of a group that who joins is given, besides those that
+/// are pinned.
+pub const PAST_MESSAGES: usize = 200;
 /// Different reactions a message may have.
 pub const MAX_REACTIONS: usize = 20;
 /// Longest passage of a message that a reply quotes, in characters.
@@ -459,7 +473,7 @@ pub enum Command {
     StartCall(IdentityKey),
     AcceptCall(CallId),
     DeclineCall(CallId),
-    /// Join the persistent voice channel of a group.
+    /// Enter the first voice room of a group that we may.
     JoinVoice(GroupId),
     LeaveCall,
     SetMuted(bool),
@@ -576,6 +590,74 @@ pub enum Command {
     /// Whether the user compared our safety number with that of a contact.
     SetVerified {
         id: IdentityKey,
+        on: bool,
+    },
+    /// Enter a voice room of a group.
+    JoinRoom {
+        group: GroupId,
+        room: String,
+    },
+    AddRoom {
+        group: GroupId,
+        name: String,
+    },
+    /// A group keeps one.
+    RemoveRoom {
+        group: GroupId,
+        name: String,
+    },
+    /// Whom a voice room is for.
+    SetRoomAccess {
+        group: GroupId,
+        name: String,
+        enter: Access,
+    },
+    /// Whom a channel is for: a group keeps one that everyone reads. Who may
+    /// read it from now on gets what is said from then on.
+    SetChannelAccess {
+        group: GroupId,
+        name: String,
+        read: Access,
+        write: Access,
+    },
+    /// Make a role, or change the one of this id.
+    SetRole {
+        group: GroupId,
+        id: Option<RoleId>,
+        name: String,
+        color: u8,
+        moderates: bool,
+    },
+    RemoveRole {
+        group: GroupId,
+        id: RoleId,
+    },
+    GiveRole {
+        group: GroupId,
+        id: RoleId,
+        member: IdentityKey,
+        on: bool,
+    },
+    /// Remove someone from a group for good, as an administrator or a
+    /// moderator; with `messages`, delete the last ones they wrote too.
+    BanGroupMember {
+        group: GroupId,
+        member: IdentityKey,
+        messages: bool,
+    },
+    UnbanGroupMember {
+        group: GroupId,
+        member: IdentityKey,
+    },
+    /// Delete a message of someone else for the whole group, as an
+    /// administrator or a moderator. All see who did.
+    RemoveMessage {
+        group: GroupId,
+        id: MsgId,
+    },
+    /// Whether who joins a group is given its last messages.
+    GivePast {
+        group: GroupId,
         on: bool,
     },
 }
@@ -797,7 +879,19 @@ pub struct GroupView {
     /// False for a stranger's invitation until the user takes it.
     pub accepted: bool,
     pub members: Vec<IdentityKey>,
-    pub channels: Vec<String>,
+    /// Those we read.
+    pub channels: Vec<ChannelView>,
+    pub roles: Vec<Role>,
+    /// Who has roles, and theirs.
+    pub holders: BTreeMap<IdentityKey, BTreeSet<RoleId>>,
+    pub banned: Vec<IdentityKey>,
+    /// The members whose messages we may delete, and whom we may remove and
+    /// ban.
+    pub under_us: Vec<IdentityKey>,
+    /// Whether we may delete the messages of those who are gone, too.
+    pub moderates: bool,
+    /// Whether who joins is given the last messages.
+    pub past: bool,
     /// Of all its channels.
     pub unread: u32,
     /// The channels with unread messages, and how many.
@@ -810,8 +904,59 @@ pub struct GroupView {
     pub lifetime: Option<u32>,
     /// What was dropped of it, as for a contact.
     pub left_out: u32,
-    /// Members currently in the group's voice channel (as announced, E2E).
-    pub voice: Vec<IdentityKey>,
+    /// The voice rooms we may enter.
+    pub rooms: Vec<RoomView>,
+}
+
+impl GroupView {
+    pub fn channel(&self, name: &str) -> Option<&ChannelView> {
+        self.channels.iter().find(|c| c.name == name)
+    }
+
+    /// The channel to open first.
+    pub fn first_channel(&self) -> Option<String> {
+        self.channels.first().map(|c| c.name.clone())
+    }
+
+    /// The voice room to enter when none is named: where most people are.
+    pub fn busiest_room(&self) -> Option<&RoomView> {
+        // the first of those with as many
+        self.rooms.iter().rev().max_by_key(|r| r.people.len())
+    }
+
+    /// The roles of a member, in the order of the group.
+    pub fn roles_of(&self, member: &IdentityKey) -> impl Iterator<Item = &Role> {
+        let held = self.holders.get(member);
+        let has = move |r: &&Role| held.is_some_and(|held| held.contains(&r.id));
+        self.roles.iter().filter(has)
+    }
+
+    /// Whether we may delete the messages of `from` for everyone.
+    pub fn may_delete(&self, from: &IdentityKey) -> bool {
+        self.under_us.contains(from) || self.moderates && !self.members.contains(from)
+    }
+
+    /// Who is in some voice room.
+    pub fn talking(&self) -> impl Iterator<Item = &IdentityKey> {
+        self.rooms.iter().flat_map(|r| &r.people)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelView {
+    pub name: String,
+    pub read: Access,
+    pub write: Access,
+    /// Whether we may write there.
+    pub writable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomView {
+    pub name: String,
+    pub enter: Access,
+    /// Who is there (as announced, E2E).
+    pub people: Vec<IdentityKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -844,6 +989,12 @@ pub struct MessageView {
     pub preview: Option<Preview>,
     /// It comes from another conversation.
     pub forwarded: bool,
+    /// It was deleted by this other member of the group, who may: nothing is
+    /// left of it but who wrote it, and when.
+    pub removed: Option<IdentityKey>,
+    /// Said before we joined the group, as this member told it when they let
+    /// us in: nothing else proves it.
+    pub given: Option<IdentityKey>,
 }
 
 /// What a link leads to, as whoever sent it saw it: they may say anything, so
@@ -898,7 +1049,9 @@ impl MessageView {
 
     /// Whether it counts as unread until seen.
     pub fn is_news(&self) -> bool {
-        !self.outgoing && matches!(self.call, None | Some(CallEnd::Missed))
+        !self.outgoing
+            && self.removed.is_none()
+            && matches!(self.call, None | Some(CallEnd::Missed))
     }
 }
 
@@ -969,6 +1122,8 @@ pub enum CallPhase {
 pub struct CallView {
     pub id: CallId,
     pub conv: ConvId,
+    /// The voice room of a group.
+    pub room: Option<String>,
     pub phase: CallPhase,
     /// Everyone else in the call. All of them have our key and may hear us, so
     /// all of them are to be shown.

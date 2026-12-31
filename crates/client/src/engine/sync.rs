@@ -99,18 +99,11 @@ impl Engine {
                     self.mirror(|e| e.leave_call());
                 }
             }
-            Own::Voice { group, joined } => {
-                let me = self.me();
-                if self.st.groups.contains_key(&group) {
-                    let there = self.st.in_voice.entry(group).or_default();
-                    if joined {
-                        there.insert(me);
-                    } else {
-                        there.remove(&me);
-                    }
-                    self.dirty = true;
-                    self.emit_group(&group);
-                }
+            Own::Voice { group, room } => self.is_in_voice(self.me(), group, room),
+            // it leaves a group by other means
+            Own::Expelled { member, .. } if member == self.me() => {}
+            Own::Expelled { group, member } => {
+                self.goes(member, group, GroupEdit::Remove(member));
             }
             Own::Names(names) => {
                 self.st.device_names = names;
@@ -138,7 +131,7 @@ impl Engine {
             } => {
                 let known = self.st.groups.get(&group);
                 if known.is_some_and(|g| g.state.members.contains(&from)) {
-                    self.group_content(group, from, ts, content);
+                    self.group_content(group, from, ts, content, &group);
                 }
             }
         }
@@ -282,6 +275,8 @@ fn passed_on(c: &DirectContent) -> bool {
             | GroupState(_)
             | GroupLeave { .. }
             | NotJoining { .. }
+            | Expel { .. }
+            | Past { .. }
     )
 }
 
@@ -690,7 +685,7 @@ mod tests {
         main.e.command(Command::CreateGroup { name, members });
         carry(&mut [&mut bob, &mut main, &mut second]).await;
         let g = *main.e.st.groups.keys().next().unwrap();
-        let there = |b: &Bench| b.e.st.in_voice.get(&g).is_some_and(|v| v.contains(&us));
+        let there = |b: &Bench| b.e.st.in_voice.get(&g).is_some_and(|v| v.contains_key(&us));
         main.e.command(Command::JoinVoice(g));
         carry(&mut [&mut bob, &mut main, &mut second]).await;
         assert!(there(&main) && there(&bob) && there(&second));

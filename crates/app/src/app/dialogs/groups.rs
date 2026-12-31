@@ -1,10 +1,12 @@
 //! Dialogs about groups: make one, choose its members, its channels, who
 //! administers it and its link. And what is chosen for any conversation.
 
+use super::rights::{access_line, role_chip, room_line};
 use super::*;
 use crate::app::status::two_lines;
 use gpui_component::checkbox::Checkbox;
 use gpui_component::menu::PopupMenuItem;
+use gpui_component::switch::Switch;
 
 /// How long messages may be asked to live.
 const LIFETIMES: [Option<u32>; 5] = [None, Some(3600), Some(DAY), Some(7 * DAY), Some(30 * DAY)];
@@ -51,7 +53,45 @@ impl HearthApp {
 
     fn open_new_channel(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
         let name = Self::text_input(t!("new-channel"), None, window, cx);
-        self.open_modal(Modal::AddChannel { group, name }, window, cx);
+        let voice = false;
+        self.open_modal(Modal::AddChannel { group, name, voice }, window, cx);
+    }
+
+    pub(super) fn new_channel_dialog(
+        &self,
+        dialog: Dialog,
+        name: &Entity<InputState>,
+        voice: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Dialog {
+        let kinds = [
+            ("text", I::Hash, t!("Text"), false),
+            ("voice", I::AudioLines, t!("Voice"), true),
+        ];
+        let kinds = kinds.map(|(id, icon, label, kind)| {
+            let b = Button::new(id).icon(icon).label(label);
+            let b = if kind == voice {
+                b.primary()
+            } else {
+                b.outline()
+            };
+            b.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if let Some(Modal::AddChannel { voice, .. }) = &mut this.modal {
+                    *voice = kind;
+                }
+                cx.notify();
+            }))
+        });
+        dialog
+            .titled(t!("New channel"))
+            .body(
+                v_flex()
+                    .gap_4()
+                    .child(h_flex().gap_2().children(kinds))
+                    .child(entry(t!("Channel name"), Input::new(name), p)),
+            )
+            .footer(self.footer(Some(t!("Create")), cx))
     }
 
     fn open_rename_group(&mut self, group: GroupId, window: &mut Window, cx: &mut Context<Self>) {
@@ -194,6 +234,30 @@ impl HearthApp {
                     this.open_modal(modal, window, cx)
                 }))
         });
+        let new_role = admin.then(|| {
+            Button::new("add-role")
+                .label(t!("New role"))
+                .icon(I::Plus)
+                .ghost()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_role(g, None, window, cx)
+                }))
+        });
+        let past = Switch::new("past")
+            .label(SharedString::from(t!(
+                "Give the last messages to new members"
+            )))
+            .checked(group.past)
+            .disabled(!admin)
+            .on_click({
+                let client = self.client.clone();
+                move |on: &bool, _, _| client.send(Command::GivePast { group: g, on: *on })
+            });
+        let past_help = t!(
+            "Who joins gets the last %{n} messages of the channels they read, and the pinned \
+             ones, from whoever lets them in.",
+            n = PAST_MESSAGES
+        );
         let rename = admin.then(|| {
             Button::new("rename-group")
                 .label(t!("Rename"))
@@ -251,6 +315,29 @@ impl HearthApp {
                             .child(titled(t!("Channels").into(), new_channel))
                             .child(self.channel_list(group, admin, p, cx)),
                     )
+                    .when(admin || !group.roles.is_empty(), |d| {
+                        d.child(
+                            v_flex()
+                                .child(titled(t!("Roles").into(), new_role))
+                                .when(group.roles.is_empty(), |d| {
+                                    d.child(small(
+                                        t!("A role gives its members a color, a place in \
+                                             channels that not everyone reads, or the right to \
+                                             moderate."),
+                                        p,
+                                    ))
+                                })
+                                .child(self.role_list(group, admin, p, cx)),
+                        )
+                    })
+                    .when(admin && !group.banned.is_empty(), |d| {
+                        d.child(
+                            v_flex()
+                                .child(titled(t!("Banned").into(), None))
+                                .child(self.banned_list(group)),
+                        )
+                    })
+                    .child(v_flex().gap_1().child(past).child(small(past_help, p)))
                     .child(self.lifetime_field(conv, admin, p))
                     .child(div().h_px().bg(p.border))
                     .child(
@@ -272,31 +359,71 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let g = group.id;
-        // a group keeps one
-        let removable = admin && group.channels.len() > 1;
-        v_flex()
-            .id("channels")
-            .children(group.channels.iter().enumerate().map(|(i, c)| {
-                let name = c.clone();
-                h_flex()
-                    .gap_2()
-                    .h(scaled(34.))
-                    .text_sm()
-                    .child(icon(I::Hash, 14., p.muted_fg))
-                    .child(div().flex_1().min_w_0().truncate().child(c.clone()))
-                    .when(removable, |d| {
-                        d.child(
-                            Button::new(("remove-channel", i))
-                                .icon(I::Trash)
-                                .quiet(p)
-                                .tooltip(t!("Remove this channel"))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                    let modal = Modal::RemoveChannel(g, name.clone());
-                                    this.open_modal(modal, window, cx)
-                                })),
-                        )
-                    })
-            }))
+        // a group keeps one of each kind
+        let (channel_goes, room_goes) = (group.channels.len() > 1, group.rooms.len() > 1);
+        let line = |what: I, name: &str, about: Option<String>| {
+            let name = div().truncate().child(name.to_string());
+            h_flex()
+                .gap_2()
+                .min_h(scaled(34.))
+                .text_sm()
+                .child(icon(what, 14., p.muted_fg).flex_none())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(name)
+                        .children(about.map(|a| small(a, p).truncate())),
+                )
+        };
+        let settings = |id: (&'static str, usize)| {
+            let b = Button::new(id).icon(I::Settings).quiet(p);
+            b.tooltip(t!("Who it is for"))
+        };
+        let remove = |id: (&'static str, usize)| {
+            let b = Button::new(id).icon(I::Trash).quiet(p);
+            b.tooltip(t!("Remove this channel"))
+        };
+        let channels = group.channels.iter().enumerate().map(|(i, c)| {
+            let (name, channel) = (c.name.clone(), c.clone());
+            line(I::Hash, &c.name, access_line(c, &group.roles))
+                .when(admin, |d| {
+                    d.child(settings(("channel-access", i)).on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.open_channel_access(g, &channel, window, cx)
+                        },
+                    )))
+                })
+                .when(admin && channel_goes, |d| {
+                    d.child(remove(("remove-channel", i)).on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            let modal = Modal::RemoveChannel(g, name.clone());
+                            this.open_modal(modal, window, cx)
+                        },
+                    )))
+                })
+        });
+        let channels: Vec<_> = channels.collect();
+        let rooms = group.rooms.iter().enumerate().map(|(i, r)| {
+            let (name, room) = (r.name.clone(), r.clone());
+            line(I::AudioLines, &r.name, room_line(r, &group.roles))
+                .when(admin, |d| {
+                    d.child(settings(("room-access", i)).on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.open_room_access(g, &room, window, cx)
+                        },
+                    )))
+                })
+                .when(admin && room_goes, |d| {
+                    d.child(remove(("remove-room", i)).on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            let modal = Modal::RemoveRoom(g, name.clone());
+                            this.open_modal(modal, window, cx)
+                        },
+                    )))
+                })
+        });
+        v_flex().id("channels").children(channels).children(rooms)
     }
 
     /// The members, those online first, and what we may do with each.
@@ -359,7 +486,9 @@ impl HearthApp {
             .when(group.admins.contains(&m), |d| {
                 d.child(small(t!("Admin"), p))
             })
-            .when(m != self.me, |d| {
+            // the first says enough: the menu shows them all
+            .children(group.roles_of(&m).next().map(|r| role_chip(r, p)))
+            .when(m != self.me || self.gives_roles(group), |d| {
                 let name = self.name_of(&m);
                 d.child(
                     Button::new(format!("member-menu-{}", hex(&m)))
@@ -374,8 +503,12 @@ impl HearthApp {
             })
     }
 
+    fn gives_roles(&self, group: &GroupView) -> bool {
+        group.admins.contains(&self.me) && !group.roles.is_empty()
+    }
+
     /// What we may do of someone's place in a group: name them administrator,
-    /// or not any more, and remove them.
+    /// or not any more, give them roles, and remove them.
     pub(in crate::app) fn about_member(
         &self,
         g: GroupId,
@@ -383,9 +516,17 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Vec<PopupMenuItem> {
         let group = self.groups.get(&g);
-        let Some(group) = group.filter(|g| overrules(&g.admins, &self.me, &m)) else {
+        let Some(group) = group.filter(|g| g.members.contains(&m)) else {
             return Vec::new();
         };
+        let mut items = Vec::new();
+        if self.gives_roles(group) {
+            items.push(Self::acts(
+                menus::item(I::Tag, t!("Roles…")),
+                move |this, window, cx| this.open_modal(Modal::MemberRoles(g, m), window, cx),
+                cx,
+            ));
+        }
         let admin = !group.admins.contains(&m);
         let label = match admin {
             true => t!("Make admin"),
@@ -396,14 +537,17 @@ impl HearthApp {
             member: m,
             admin,
         };
-        vec![
-            menus::item(I::Crown, label).on_click(self.sends(command)),
-            Self::acts(
+        if overrules(&group.admins, &self.me, &m) {
+            items.push(menus::item(I::Crown, label).on_click(self.sends(command)));
+        }
+        if group.under_us.contains(&m) {
+            items.push(Self::acts(
                 menus::danger(I::UserMinus, t!("Remove from group…"), Pal::of(cx)),
-                move |this, window, cx| this.open_modal(Modal::RemoveMember(g, m), window, cx),
+                move |this, window, cx| this.open_put_out(g, m, window, cx),
                 cx,
-            ),
-        ]
+            ));
+        }
+        items
     }
 
     /// The invite link of a group: anyone in it may pass it on, its

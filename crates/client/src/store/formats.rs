@@ -1,7 +1,6 @@
 //! The formats of profiles and backups. Each one that Hearth ever wrote from
-//! version 11 on opens for good, and the next save writes that of today.
-//! Those before have IDs made another way, which nothing can make again:
-//! they are refused as those of another version.
+//! version 12 on opens for good, and the next save writes that of today.
+//! Those before are refused as those of another version.
 //!
 //! To change what a profile holds, from version `n`:
 //!
@@ -27,7 +26,7 @@ use std::collections::VecDeque;
 
 /// The version of the format written, to raise with every change of what
 /// [`State`] or its pages hold.
-pub const VERSION: u8 = 11;
+pub const VERSION: u8 = 12;
 
 /// A state as one version saved it.
 pub trait Format: DeserializeOwned + Into<State> {

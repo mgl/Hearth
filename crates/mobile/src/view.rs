@@ -116,6 +116,20 @@ pub enum Joining {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Channel {
+    pub name: String,
+    /// Whether the user may write there.
+    pub writable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Room {
+    pub name: String,
+    /// How many are in it.
+    pub talking: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Conversation {
     pub id: String,
     pub title: String,
@@ -128,9 +142,9 @@ pub struct Conversation {
     pub pinned: bool,
     pub has_picture: bool,
     /// Those of a group; empty for a person.
-    pub channels: Vec<String>,
-    /// How many talk in the voice channel of a group.
-    pub talking: u32,
+    pub channels: Vec<Channel>,
+    /// The voice rooms of a group that the user may enter.
+    pub rooms: Vec<Room>,
     /// False for a stranger, or an invitation to a group, until the user
     /// accepts it on another device.
     pub accepted: bool,

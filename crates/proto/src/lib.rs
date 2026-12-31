@@ -102,7 +102,9 @@ pub type BlobId = [u8; 16];
 /// Version 19: read receipts, pinned messages and quotes. Version 21: relays
 /// wake the devices that are away ([`WakeAddress`]). Version 22: IDs
 /// are points of a curve, and a [`Record`] is kept where its writer says.
-pub const PROTOCOL_VERSION: u16 = 22;
+/// Version 23: roles, restricted channels, voice rooms and moderation in
+/// groups.
+pub const PROTOCOL_VERSION: u16 = 23;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
 pub const ALPN: &[u8] = b"hearth/1";

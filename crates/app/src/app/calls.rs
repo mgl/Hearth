@@ -106,7 +106,10 @@ impl HearthApp {
     ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, _: &ClickEvent, window, cx| {
             let already = match (&this.call, &next) {
-                (Some(c), Command::JoinVoice(g)) => c.conv == ConvId::Group(*g),
+                // from one room of a group to another
+                (Some(c), Command::JoinVoice(group) | Command::JoinRoom { group, .. }) => {
+                    c.conv == ConvId::Group(*group)
+                }
                 _ => false,
             };
             if this.call.is_some() && !already {
@@ -154,7 +157,8 @@ impl HearthApp {
         let title = match &call.conv {
             ConvId::Group(_) => {
                 let n = call.participants.len() + 1;
-                t!("Voice · %{n} · %{group}", n = n, group = title).into()
+                let room = call.room.as_deref().unwrap_or_default();
+                format!("{room} · {n} · {title}")
             }
             ConvId::Direct(_) => title,
         };

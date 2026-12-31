@@ -256,7 +256,7 @@ mod tests {
         fn hears_in(&mut self, channel: &str, id: u8) {
             let (channel, message) = (channel.into(), Message::text([id; 16], 1, "hi".into()));
             let content = GroupContent::Message { channel, message };
-            self.e.group_content(G, *PEER, 1, content);
+            self.e.group_content(G, *PEER, 1, content, &G);
         }
 
         fn hears_text(&mut self, id: u8) {

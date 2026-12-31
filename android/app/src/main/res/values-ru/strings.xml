@@ -58,5 +58,6 @@
     <string name="edited">изменено</string>
     <string name="forwarded">Переслано</string>
     <string name="message">Сообщение</string>
+    <string name="read_only">В этом канале пишут только некоторые участники.</string>
     <string name="send">Отправить</string>
 </resources>

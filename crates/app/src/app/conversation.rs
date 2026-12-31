@@ -1,7 +1,7 @@
 //! The open conversation: which one, its header, its messages and the
 //! composer.
 
-use super::dialogs::Picker;
+use super::dialogs::{Picker, note};
 use super::menus::item;
 use super::*;
 use gpui::Anchor;
@@ -45,16 +45,13 @@ impl HearthApp {
                 call.map(|c| (I::Phone, t!("Voice call"), c))
             }
             ConvId::Group(g) => {
-                let join = self.call.is_none().then_some(Command::JoinVoice(g));
+                let join = self.call.is_none().then(|| self.joins_voice(g)).flatten();
                 join.map(|c| (I::Headphones, t!("Join voice"), c))
             }
         };
         let read = self.read_item(conv, None);
         let first = match conv {
-            ConvId::Group(g) => self
-                .groups
-                .get(&g)
-                .and_then(|g| g.channels.first().cloned()),
+            ConvId::Group(g) => self.groups.get(&g).and_then(GroupView::first_channel),
             ConvId::Direct(_) => None,
         };
         move |menu, window, cx| {
@@ -185,7 +182,7 @@ impl HearthApp {
             self.load_older();
         }
         let placeholder = self.composer_hint();
-        let writable = conv.is_some_and(|c| !self.is_request(c)) && self.reads();
+        let writable = conv.is_some_and(|c| self.writes_in(c)) && self.reads();
         self.composer.update(cx, |s, cx| {
             s.set_placeholder(placeholder, window, cx);
             if writable {
@@ -200,6 +197,26 @@ impl HearthApp {
             self.look(window, cx);
         }
         cx.notify();
+    }
+
+    /// Whether we may write in the channel of `conv` that is open, or was
+    /// asked for.
+    pub(super) fn writes_in(&self, conv: ConvId) -> bool {
+        let ConvId::Group(g) = conv else {
+            return !self.is_request(conv);
+        };
+        let group = self.groups.get(&g).filter(|g| g.accepted);
+        let channel = group.zip(self.channel.as_ref());
+        channel.is_some_and(|(g, name)| g.channel(name).is_some_and(|c| c.writable))
+    }
+
+    /// To enter the voice room where the others are.
+    fn joins_voice(&self, group: GroupId) -> Option<Command> {
+        let room = self.groups.get(&group)?.busiest_room()?;
+        Some(Command::JoinRoom {
+            group,
+            room: room.name.clone(),
+        })
     }
 
     /// What the composer says while it is empty.
@@ -655,13 +672,14 @@ impl HearthApp {
             }
             ConvId::Group(g) => {
                 let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
-                (!in_voice && !request).then(|| {
+                let enter = self.joins_voice(g).filter(|_| !in_voice && !request);
+                enter.map(|enter| {
                     let join = Button::new("join-voice").icon(I::Headphones);
                     let join = match self.narrow {
                         true => join.quiet(p).tooltip(t!("Join voice")),
                         false => join.label(t!("Join voice")).outline(),
                     };
-                    join.on_click(self.enters(Command::JoinVoice(g), cx))
+                    join.on_click(self.enters(enter, cx))
                 })
             }
         }
@@ -692,7 +710,7 @@ impl HearthApp {
     }
 
     /// The composer, or what takes its place: the length of the voice message
-    /// being recorded, or the answers to a stranger.
+    /// being recorded, the answers to a stranger, or why we do not write.
     fn render_composer(&self, conv: ConvId, p: Pal, cx: &mut Context<Self>) -> Div {
         let row = h_flex()
             .items_center()
@@ -705,6 +723,11 @@ impl HearthApp {
             .bg(p.card);
         let row = if self.is_request(conv) {
             row.child(self.render_request(conv, p).pl_2())
+        } else if !self.writes_in(conv) {
+            row.pl_3()
+                .gap_2()
+                .child(icon(I::Lock, 14., p.muted_fg).flex_none())
+                .child(note(t!("Only some members write in this channel."), p).flex_1())
         } else if let Some(r) = self.recording.filter(|r| r.conv == conv) {
             row.child(self.render_recorder(r.ms, p).pl_2())
         } else {

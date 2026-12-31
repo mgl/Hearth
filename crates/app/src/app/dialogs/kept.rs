@@ -312,16 +312,18 @@ impl HearthApp {
                 true => t!("Pinned by you"),
                 false => t!("Pinned by %{name}", name = self.name_of(&pin.by)),
             });
-            let unpin = Button::new(SharedString::from(format!("unpin-{}", hex(&id))))
-                .icon(I::PinOff)
-                .quiet(p)
-                .small()
-                .tooltip(t!("Unpin"))
-                .on_click(self.sends(Command::PinMessage {
-                    conv,
-                    id,
-                    on: false,
-                }));
+            let unpin = self.writes_in(conv).then(|| {
+                Button::new(SharedString::from(format!("unpin-{}", hex(&id))))
+                    .icon(I::PinOff)
+                    .quiet(p)
+                    .small()
+                    .tooltip(t!("Unpin"))
+                    .on_click(self.sends(Command::PinMessage {
+                        conv,
+                        id,
+                        on: false,
+                    }))
+            });
             h_flex()
                 .items_start()
                 .gap_2()
@@ -339,7 +341,7 @@ impl HearthApp {
                         .child(div().text_sm().line_clamp(4).child(text))
                         .children(by.map(|by| small(by, p))),
                 )
-                .child(unpin)
+                .children(unpin)
         });
         let lines: Vec<_> = lines.collect();
         v_flex().gap_2().children(lines)
@@ -381,6 +383,8 @@ mod tests {
             call: None,
             preview: None,
             forwarded: false,
+            removed: None,
+            given: None,
         };
         let all = [
             message("image/png", None, 0),

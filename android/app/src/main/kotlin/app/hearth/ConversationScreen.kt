@@ -19,6 +19,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +51,7 @@ import app.hearth.core.Conversation
 import app.hearth.core.Home
 import app.hearth.core.Message
 import app.hearth.core.Quote
+import app.hearth.core.Room
 import app.hearth.core.Status
 import java.util.Date
 
@@ -80,12 +83,12 @@ fun ConversationScreen(session: Session, c: Conversation, place: Place, home: Ho
             )
             if (c.accepted && home.inCall?.conversation != c.id) {
                 val microphone = withMicrophone(session)
-                val group = c.channels.isNotEmpty()
-                // how many talk there already
-                if (c.talking > 0u) Text("${c.talking}", color = MaterialTheme.colorScheme.primary)
-                IconButton({ microphone { session.call(c.id) } }) {
-                    val what = if (group) R.string.join_voice else R.string.call_them
-                    Icon(painterResource(R.drawable.phone), stringResource(what))
+                if (c.channels.isEmpty()) {
+                    IconButton({ microphone { session.call(c.id) } }) {
+                        Icon(painterResource(R.drawable.phone), stringResource(R.string.call_them))
+                    }
+                } else {
+                    Rooms(c.rooms) { room -> microphone { session.enter(c.id, room) } }
                 }
             }
         }
@@ -96,15 +99,51 @@ fun ConversationScreen(session: Session, c: Conversation, place: Place, home: Ho
                 Arrangement.spacedBy(8.dp),
             ) {
                 for (channel in c.channels) {
-                    FilterChip(channel == place.channel, { session.open(c, channel) }, { Text("#$channel") })
+                    val name = channel.name
+                    FilterChip(name == place.channel, { session.open(c, name) }, { Text("#$name") })
                 }
             }
         }
         Messages(session.messages, c.channels.isNotEmpty(), Modifier.weight(1f)) { reply = it }
-        if (c.accepted) {
+        val channel = c.channels.find { it.name == place.channel }
+        if (c.accepted && channel?.writable == false) {
+            Text(
+                stringResource(R.string.read_only),
+                Modifier.fillMaxWidth().padding(16.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        } else if (c.accepted) {
             Composer(place, reply, { reply = null }) {
                 session.send(it, reply)
                 reply = null
+            }
+        }
+    }
+}
+
+/** The voice rooms of a group: a menu, unless there is but one. */
+@Composable
+private fun Rooms(rooms: List<Room>, enter: (String) -> Unit) {
+    if (rooms.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    // how many talk there already
+    val talking = rooms.sumOf { it.talking }
+    if (talking > 0u) Text("$talking", color = MaterialTheme.colorScheme.primary)
+    Box {
+        IconButton({ rooms.singleOrNull()?.let { enter(it.name) } ?: run { open = true } }) {
+            Icon(painterResource(R.drawable.phone), stringResource(R.string.join_voice))
+        }
+        DropdownMenu(open, { open = false }) {
+            for (room in rooms) {
+                DropdownMenuItem(
+                    { Text(room.name) },
+                    {
+                        open = false
+                        enter(room.name)
+                    },
+                    trailingIcon = { if (room.talking > 0u) Text("${room.talking}") },
+                )
             }
         }
     }

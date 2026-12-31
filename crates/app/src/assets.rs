@@ -90,6 +90,7 @@ gpui_kit_assets::icon_assets!(
         SignalMedium,
         Square,
         SunMoon,
+        Tag,
         Trash,
         User,
         UserMinus,

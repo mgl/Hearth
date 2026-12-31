@@ -236,10 +236,10 @@ pub struct State {
     pub device_names: HashMap<IdentityKey, String>,
     /// The main device took this one off the list.
     pub removed: bool,
-    /// Who is in the voice channel of each group, as they said: it is said
-    /// once, so an app that starts again has to know it still.
-    pub in_voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
-    /// The voice channel this device is in.
+    /// Who is in a voice room of each group and in which, as they said: it is
+    /// said once, so an app that starts again has to know it still.
+    pub in_voice: HashMap<GroupId, BTreeMap<IdentityKey, String>>,
+    /// The group this device is in a voice room of.
     pub entered: Option<GroupId>,
     pub backups: Backups,
     pub loudness: Loudness,
@@ -285,7 +285,7 @@ pub struct ProfileCopy {
     pub(super) history: HashMap<ConvId, Vec<MessageView>>,
     pub(super) files: HashMap<MsgId, FileRef>,
     seen: Seen,
-    in_voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
+    in_voice: HashMap<GroupId, BTreeMap<IdentityKey, String>>,
 }
 
 /// The largest [`ProfileCopy`], as encoded; older messages stay out of it.
@@ -588,7 +588,11 @@ impl State {
         use DirectContent::*;
         let blocked = self.blocked.contains_key(from);
         match content {
-            GroupLeave { .. } | NotJoining { .. } | SenderKey(_) | VoicePresence { .. } => false,
+            GroupLeave { .. }
+            | NotJoining { .. }
+            | SenderKey(_)
+            | VoicePresence { .. }
+            | Expel { .. } => false,
             GroupState(s) if self.groups.contains_key(&s.id) => false,
             GroupState(s) if self.asked_to_join(&s.id, from) => false,
             GroupState(_) => {
@@ -644,7 +648,7 @@ impl State {
     /// The message inside a group envelope, if one of our groups sealed it
     /// (found by its hint) and it is a message of that group.
     pub fn open_group(&self, payload: &[u8]) -> Option<GroupMessage> {
-        self.groups.iter().find_map(|(g, gr)| {
+        self.groups.values().find_map(|gr| {
             let seal = gr
                 .secrets()
                 .map(SharedSeal::group)
@@ -652,8 +656,33 @@ impl State {
             let inner = seal.open(payload).ok()?;
             postcard::from_bytes::<GroupMessage>(&inner)
                 .ok()
-                .filter(|gm| gm.group == *g)
+                .filter(|gm| gr.state.keys().contains(&gm.group))
         })
+    }
+
+    /// The group of ours that has sender keys of this name: its own, or those
+    /// of a channel that not everyone reads.
+    pub fn group_of_key(&self, key: &GroupId) -> Option<GroupId> {
+        if self.groups.contains_key(key) {
+            return Some(*key);
+        }
+        let mut groups = self.groups.iter();
+        let (g, _) = groups.find(|(_, gr)| gr.state.keys().contains(key))?;
+        Some(*g)
+    }
+
+    /// Forget the sender keys of this name, ours and those of the others.
+    pub fn forget_keys(&mut self, key: &GroupId) {
+        self.own_keys.remove(key);
+        self.group_keys.remove_group(key);
+    }
+
+    /// Put these messages in the history of `conv`, by their time.
+    pub fn insert_past(&mut self, conv: ConvId, past: Vec<MessageView>) {
+        let h = self.history.remove(&conv).unwrap_or_default();
+        let mut all: Vec<_> = past.into_iter().chain(h).collect();
+        all.sort_by_key(|m| m.ts);
+        self.history.insert(conv, VecDeque::from(all).into());
     }
 
     /// The kept envelopes that a group of ours now opens, in the order they

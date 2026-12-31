@@ -58,5 +58,6 @@
     <string name="edited">編集済み</string>
     <string name="forwarded">転送済み</string>
     <string name="message">メッセージ</string>
+    <string name="read_only">このチャンネルに書き込めるのは一部のメンバーだけです。</string>
     <string name="send">送信</string>
 </resources>

@@ -17,10 +17,10 @@ async fn who_leaves_a_group_leaves_its_voice_channel() {
             0,
             DirectContent::VoicePresence {
                 group: group_id,
-                joined: true,
+                room: Some("general".into()),
             },
         );
-        assert!(b.e.st.in_voice[&group_id].contains(&*OTHER));
+        assert!(b.e.st.in_voice[&group_id].contains_key(&*OTHER));
         state.admins[0].changes = 2;
         match how {
             0 => {
@@ -94,14 +94,14 @@ async fn a_voice_channel_is_joined_once_and_left_aloud() {
         b.waiting(*PEER)
             .iter()
             .filter_map(|c| match c {
-                DirectContent::VoicePresence { joined, .. } => Some(*joined),
+                DirectContent::VoicePresence { room, .. } => Some(room.is_some()),
                 _ => None,
             })
             .collect()
     };
     b.e.command(Command::JoinVoice(g));
     assert_eq!(b.e.call.as_ref().unwrap().allowed, [*PEER, *OTHER].into());
-    assert!(b.e.st.in_voice[&g].contains(&me));
+    assert!(b.e.st.in_voice[&g].contains_key(&me));
     assert_eq!(presence(&mut b), [true]);
     b.e.command(Command::JoinVoice(g));
     assert_eq!(presence(&mut b), [false; 0], "already there");
@@ -111,7 +111,7 @@ async fn a_voice_channel_is_joined_once_and_left_aloud() {
     b.waiting(*PEER);
     b.e.command(Command::LeaveCall);
     assert_eq!(presence(&mut b), [false]);
-    assert!(!b.e.st.in_voice[&g].contains(&me));
+    assert!(!b.e.st.in_voice[&g].contains_key(&me));
     b.e.st.groups.get_mut(&g).unwrap().state.secret = random();
     b.e.command(Command::StartCall(*PEER));
     b.e.command(Command::JoinVoice(g));
@@ -236,11 +236,12 @@ async fn a_call_stays_in_its_room_across_connections() {
 #[tokio::test]
 async fn each_group_has_its_calls_which_change_with_its_secret() {
     let g = group(&Bench::new("group-call"));
-    let call = group_call(&g);
-    assert_eq!(call, group_call(&g));
+    let call = group_call(&g, "general");
+    assert_eq!(call, group_call(&g, "general"));
+    assert_ne!(call, group_call(&g, "games"));
     let (id, secret) = (random(), random());
-    assert_ne!(call, group_call(&GroupState { id, ..g.clone() }));
-    assert_ne!(call, group_call(&GroupState { secret, ..g }));
+    assert_ne!(call, group_call(&GroupState { id, ..g.clone() }, "general"));
+    assert_ne!(call, group_call(&GroupState { secret, ..g }, "general"));
 }
 
 #[tokio::test]
@@ -341,7 +342,7 @@ async fn who_gets_our_key_is_shown_even_if_they_keep_theirs() {
     assert!(sent.iter().any(key), "they can hear us");
     let told = b.told();
     let group = told.iter().rev().find_map(|e| match e {
-        Event::Group(g) => Some(g.voice.iter().copied().collect::<BTreeSet<_>>()),
+        Event::Group(g) => Some(g.talking().copied().collect::<BTreeSet<_>>()),
         _ => None,
     });
     assert_eq!(group, Some([me, *OTHER].into()));
@@ -355,7 +356,7 @@ async fn who_gets_our_key_is_shown_even_if_they_keep_theirs() {
     // only the call we are in says so
     b.e.command(Command::StartCall(*PEER));
     b.in_room(&[*PEER]);
-    assert!(b.e.group_view(&g).unwrap().voice.is_empty());
+    assert!(b.e.group_view(&g).unwrap().rooms[0].people.is_empty());
 }
 
 #[tokio::test]
@@ -645,9 +646,10 @@ async fn who_is_in_a_voice_channel_is_known_after_a_restart() {
     let mut b = Bench::new("still-there");
     let g = b.join_group(false);
     let me = b.e.me();
-    let says = |b: &mut Bench, joined| {
+    let says = |b: &mut Bench, joined: bool| {
         b.changed();
-        b.e.direct(*PEER, 0, DirectContent::VoicePresence { group: g, joined });
+        let room = joined.then(|| "general".to_string());
+        b.e.direct(*PEER, 0, DirectContent::VoicePresence { group: g, room });
         assert!(b.changed(), "saved");
     };
     says(&mut b, true);
@@ -661,20 +663,20 @@ async fn who_is_in_a_voice_channel_is_known_after_a_restart() {
     b.changed();
     b.e.not_in_voice();
     assert!(b.changed());
-    assert_eq!(b.e.group_view(&g).unwrap().voice, [*PEER]);
+    assert_eq!(b.e.group_view(&g).unwrap().rooms[0].people, [*PEER]);
     let said = b.waiting(*OTHER);
     assert!(matches!(
         said[..],
-        [DirectContent::VoicePresence { group, joined: false }] if group == g
+        [DirectContent::VoicePresence { group, room: None }] if group == g
     ));
     b.e.not_in_voice();
     assert!(b.waiting(*OTHER).is_empty() && !b.changed(), "once");
     says(&mut b, false);
-    assert!(b.e.group_view(&g).unwrap().voice.is_empty());
+    assert!(b.e.group_view(&g).unwrap().rooms[0].people.is_empty());
 
     // one who leaves has nothing to say later
     b.e.command(Command::JoinVoice(g));
-    assert!(b.e.group_view(&g).unwrap().voice.contains(&me));
+    assert!(b.e.group_view(&g).unwrap().rooms[0].people.contains(&me));
     b.changed();
     b.e.command(Command::LeaveCall);
     assert!(b.changed() && b.e.st.entered.is_none());
@@ -695,7 +697,7 @@ async fn who_is_new_in_a_group_learns_who_is_in_its_voice_channel() {
         };
         b.e.direct(*OTHER, 0, hello);
         let here =
-            |c: &DirectContent| matches!(c, DirectContent::VoicePresence { joined: true, .. });
+            |c: &DirectContent| matches!(c, DirectContent::VoicePresence { room: Some(_), .. });
         b.waiting(*OTHER).iter().filter(|c| here(c)).count()
     };
     assert_eq!(told(&mut b), 0);

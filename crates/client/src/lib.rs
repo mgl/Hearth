@@ -38,6 +38,7 @@ pub mod player;
 #[cfg(not(target_arch = "wasm32"))]
 mod preview;
 mod profiles;
+mod rights;
 mod rt;
 mod seen;
 mod store;
@@ -58,7 +59,7 @@ mod web;
 pub mod fuzz {
     pub use crate::admins::Admin;
     pub use crate::content::{
-        Beat, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part,
+        Beat, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part, Said,
     };
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;
@@ -78,6 +79,7 @@ pub use hearth_video::Source;
 pub use photo::{Look, look};
 pub use picture::{make_picture, preview};
 pub use profiles::{MAX_RELAYS, Profiles};
+pub use rights::{Access, Channel, ROLE_COLORS, Role, RoleId, Room};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::write_backup;
 pub use store::{BackupKey, Locked, OtherVersion};

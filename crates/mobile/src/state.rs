@@ -225,7 +225,13 @@ impl State {
     fn in_call(&self, c: &CallView) -> InCall {
         let title = match c.conv {
             ConvId::Direct(id) => self.name_of(&id),
-            ConvId::Group(g) => (self.groups.get(&g)).map_or_default(|g| g.name.clone()),
+            ConvId::Group(g) => {
+                let name = (self.groups.get(&g)).map_or_default(|g| g.name.clone());
+                match &c.room {
+                    Some(room) => format!("{name} · {room}"),
+                    None => name,
+                }
+            }
         };
         let talker = |id| Talker {
             name: self.name_of(id),
@@ -253,8 +259,16 @@ impl State {
         let mut out = self.conversation(ConvId::Group(g.id), g.name.clone());
         (out.unread, out.muted, out.pinned) = (g.unread, g.muted, g.pinned);
         (out.accepted, out.has_picture) = (g.accepted, g.picture.is_some());
-        out.channels = g.channels.clone();
-        out.talking = g.voice.len() as u32;
+        let channels = g.channels.iter().map(|c| Channel {
+            name: c.name.clone(),
+            writable: c.writable,
+        });
+        out.channels = channels.collect();
+        let rooms = g.rooms.iter().map(|r| Room {
+            name: r.name.clone(),
+            talking: r.people.len() as u32,
+        });
+        out.rooms = rooms.collect();
         out
     }
 
@@ -276,7 +290,7 @@ impl State {
             pinned: false,
             has_picture: false,
             channels: Vec::new(),
-            talking: 0,
+            rooms: Vec::new(),
             accepted: true,
         }
     }
@@ -311,12 +325,16 @@ impl State {
                 text: t!("A message no longer here").into(),
             },
         };
+        let body = match m.removed {
+            Some(_) => t!("Deleted message"),
+            None => m.body.as_str().into(),
+        };
         Message {
             id: hex(&m.id),
             author: self.name_of(&m.from),
             mine: m.outgoing,
-            body: plain(&m.body),
-            blocks: blocks(&m.body),
+            body: plain(&body),
+            blocks: blocks(&body),
             preview: m.preview.as_ref().map(|p| Preview {
                 url: p.url.clone(),
                 title: p.title.clone(),
@@ -430,6 +448,7 @@ fn blocks(body: &str) -> Vec<Block> {
 /// A message on one line.
 fn summary(m: &MessageView) -> String {
     let text = match (&m.call, &m.attachment) {
+        _ if m.removed.is_some() => t!("Deleted message"),
         (Some(CallEnd::Missed), _) => t!("Missed call"),
         (Some(CallEnd::Declined), _) => t!("Call, declined"),
         (Some(CallEnd::Ended { .. }), _) => t!("Voice call"),
@@ -444,7 +463,7 @@ fn summary(m: &MessageView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_client::{Alert, AttachmentView, ConvAlerts, Person};
+    use hearth_client::{Access, Alert, AttachmentView, ChannelView, ConvAlerts, Person, RoomView};
     use std::sync::Arc;
 
     fn key(n: u8) -> IdentityKey {
@@ -481,7 +500,18 @@ mod tests {
             people,
             accepted: true,
             members: vec![by],
-            channels: vec!["general".into()],
+            channels: vec![ChannelView {
+                name: "general".into(),
+                read: Access::Everyone,
+                write: Access::Everyone,
+                writable: true,
+            }],
+            roles: Vec::new(),
+            holders: Default::default(),
+            banned: Vec::new(),
+            under_us: Vec::new(),
+            moderates: false,
+            past: true,
             unread: 3,
             unread_in: vec![("general".into(), 3)],
             left_out: 0,
@@ -489,7 +519,11 @@ mod tests {
             alerts: ConvAlerts::default(),
             pinned: false,
             lifetime: None,
-            voice: Vec::new(),
+            rooms: vec![RoomView {
+                name: "Voice".into(),
+                enter: Access::Everyone,
+                people: vec![key(2), key(3)],
+            }],
         }
     }
 
@@ -513,6 +547,8 @@ mod tests {
             call: None,
             preview: None,
             forwarded: false,
+            removed: None,
+            given: None,
         }
     }
 
@@ -723,6 +759,7 @@ mod tests {
         let mut call = CallView {
             id: [7; 32],
             conv,
+            room: None,
             phase: CallPhase::Outgoing,
             participants: Vec::new(),
             connecting: Vec::new(),
@@ -738,6 +775,12 @@ mod tests {
         let shown = s.home().in_call.unwrap();
         assert_eq!((&*shown.title, shown.calling), ("Bob", true));
         assert_eq!(shown.conversation, conv_id(&conv));
+
+        s.apply(Event::Group(group(key(2), Vec::new())));
+        let mut room = call.clone();
+        (room.conv, room.room) = (ConvId::Group([9; 16]), Some("Voice".into()));
+        s.apply(Event::Call(Some(room)));
+        assert_eq!(s.home().in_call.unwrap().title, "Hiking · Voice");
 
         call.phase = CallPhase::Active;
         call.participants = vec![key(2), key(3)];
@@ -838,7 +881,16 @@ mod tests {
         assert_eq!((first.unread, first.at), (2, None));
         assert_eq!((all[1].unread, all[1].at), (3, Some(2)));
         assert!(!all[1].has_picture && all[1].accepted);
-        assert_eq!(all[1].channels, ["general"]);
+        let name = "general".into();
+        assert_eq!(
+            all[1].channels,
+            [Channel {
+                name,
+                writable: true
+            }]
+        );
+        let name = "Voice".into();
+        assert_eq!(all[1].rooms, [Room { name, talking: 2 }]);
         // who wrote it, in a group only
         assert_eq!(all[1].preview, "Bob: a b");
         assert_eq!(all[2].preview, "hi");
@@ -949,5 +1001,15 @@ mod tests {
                 .count(),
             PREVIEW
         );
+    }
+
+    #[test]
+    fn a_message_a_moderator_deleted_says_so() {
+        let (me, ada) = (key(1), key(2));
+        let conv = ConvId::Direct(ada);
+        let mut m = message(conv, 1, ada, "");
+        m.removed = Some(me);
+        assert_eq!(summary(&m), "Deleted message");
+        assert_eq!(State::new(me).shown(&m, &[]).body, "Deleted message");
     }
 }

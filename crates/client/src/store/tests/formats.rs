@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 /// The oldest one that opens.
-pub const FIRST: u8 = 11;
+pub const FIRST: u8 = 12;
 
 /// A state with one of each, as a map gives its entries in no set order.
 fn filled() -> State {
@@ -91,7 +91,7 @@ fn filled() -> State {
     st.volumes.insert(other, 50);
     st.language = Some("fr".into());
     st.device_names.insert(other, "Laptop".into());
-    st.in_voice.insert(id, [other].into());
+    st.in_voice.insert(id, [(other, "general".into())].into());
     st.seen = std::collections::VecDeque::from([id]).into();
     let me = Identity::from_secret(&st.identity).unwrap();
     // with ourselves, for want of another
@@ -181,7 +181,13 @@ fn profiles_of_all_versions_open() {
         assert_eq!(st.display_name, "Ada");
         assert_eq!(st.contacts[&[9; 32]].name, "Bob");
         assert!(st.contacts[&[9; 32]].verified);
-        assert_eq!(st.groups[&id].state.name, "a");
+        let group = &st.groups[&id].state;
+        assert_eq!(group.name, "a");
+        assert_eq!(group.channels, ["general".into()]);
+        assert_eq!(group.rooms, ["general".into()]);
+        assert!(group.past);
+        assert_eq!(st.in_voice[&id][&[9; 32]], "general");
+        assert_eq!(st.entered, Some(id));
         assert_eq!(st.blocked[&[8; 32]], "Eve");
         assert_eq!(st.history[&ConvId::Direct([9; 32])][0].body, "m1");
         assert!(st.seen.ids().contains(&id));

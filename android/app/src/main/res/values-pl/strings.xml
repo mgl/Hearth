@@ -58,5 +58,6 @@
     <string name="edited">edytowano</string>
     <string name="forwarded">Przekazane</string>
     <string name="message">Wiadomość</string>
+    <string name="read_only">Na tym kanale piszą tylko niektórzy członkowie.</string>
     <string name="send">Wyślij</string>
 </resources>

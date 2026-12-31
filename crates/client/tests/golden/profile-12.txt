@@ -42,6 +42,11 @@ struct Beat
   presence: Presence
   ask: bool
 
+struct Channel
+  name: str
+  read: Access
+  write: Access
+
 struct Contact
   name: str
   announced: option str
@@ -125,10 +130,15 @@ struct GroupState
   picture: option [u8]
   admins: [Admin]
   members: [[u8; 32]]
-  channels: [str]
+  channels: [Channel]
+  rooms: [Room]
+  roles: [Role]
+  holders: {[u8; 32]: [u32]}
+  banned: [[u8; 32]]
   secret: [u8; 32]
   lifetime: option u32
   link: option [u8; 16]
+  past: bool
 
 struct IdentitySecret
   seed: [u8; 32]
@@ -177,6 +187,8 @@ struct MessageView
   call: option CallEnd
   preview: option Preview
   forwarded: bool
+  removed: option [u8; 32]
+  given: option [u8; 32]
 
 struct Messages
   page: Page
@@ -365,9 +377,29 @@ struct Reply
   to: [u8; 16]
   quote: option str
 
+struct Role
+  id: u32
+  name: str
+  color: u8
+  moderates: bool
+
+struct Room
+  name: str
+  enter: Access
+
 struct Root
   seed: [u8; 32]
   public: [u8; 32]
+
+struct Said
+  from: [u8; 32]
+  channel: str
+  message: Message
+  edited: bool
+  reactions: [(str, [[u8; 32]])]
+  pin: option Pin
+  preview: option Preview
+  forwarded: bool
 
 struct SenderKeyDistribution
   group: [u8; 16]
@@ -472,7 +504,7 @@ struct State
   restored: bool
   device_names: {[u8; 32]: str}
   removed: bool
-  in_voice: {[u8; 16]: [[u8; 32]]}
+  in_voice: {[u8; 16]: {[u8; 32]: str}}
   entered: option [u8; 16]
   backups: Backups
   loudness: Loudness
@@ -502,6 +534,10 @@ struct WakeAddress
 struct XKeyPair
   secret: [u8; 32]
   public: [u8; 32]
+
+enum Access
+  0 Everyone
+  1 Only [u32]
 
 enum Appearance
   0 System
@@ -637,6 +673,18 @@ enum Command
   104 SetLinkPreviews bool
   105 WakeAt option WakeAddress
   106 SetVerified { id: [u8; 32], on: bool }
+  107 JoinRoom { group: [u8; 16], room: str }
+  108 AddRoom { group: [u8; 16], name: str }
+  109 RemoveRoom { group: [u8; 16], name: str }
+  110 SetRoomAccess { group: [u8; 16], name: str, enter: Access }
+  111 SetChannelAccess { group: [u8; 16], name: str, read: Access, write: Access }
+  112 SetRole { group: [u8; 16], id: option u32, name: str, color: u8, moderates: bool }
+  113 RemoveRole { group: [u8; 16], id: u32 }
+  114 GiveRole { group: [u8; 16], id: u32, member: [u8; 32], on: bool }
+  115 BanGroupMember { group: [u8; 16], member: [u8; 32], messages: bool }
+  116 UnbanGroupMember { group: [u8; 16], member: [u8; 32] }
+  117 RemoveMessage { group: [u8; 16], id: [u8; 16] }
+  118 GivePast { group: [u8; 16], on: bool }
 
 enum ConvId
   0 Direct [u8; 32]
@@ -663,9 +711,11 @@ enum DirectContent
   17 CallCancel { call: [u8; 32] }
   18 CallDecline { call: [u8; 32] }
   19 CallKey { call: [u8; 32], epoch: u32, key: MediaKey }
-  20 VoicePresence { group: [u8; 16], joined: bool }
+  20 VoicePresence { group: [u8; 16], room: option str }
   21 NotJoining { group: [u8; 16] }
   22 Forwarded Message
+  23 Expel { group: [u8; 16], member: [u8; 32], ban: bool }
+  24 Past { group: [u8; 16], messages: [Said] }
 
 enum Exchange
   0 Rest u32
@@ -677,6 +727,7 @@ enum GroupContent
   0 Message { channel: str, message: Message }
   1 Change { id: [u8; 16], change: Change }
   2 Forwarded { channel: str, message: Message }
+  3 Remove { ids: [[u8; 16]] }
 
 enum GroupEdit
   0 Rename str
@@ -690,6 +741,16 @@ enum GroupEdit
   8 AddChannel str
   9 RemoveChannel str
   10 Link option [u8; 16]
+  11 Ban [u8; 32]
+  12 Unban [u8; 32]
+  13 SetChannel Channel
+  14 AddRoom str
+  15 RemoveRoom str
+  16 SetRoom Room
+  17 SetRole Role
+  18 RemoveRole u32
+  19 GiveRole { role: u32, member: [u8; 32], on: bool }
+  20 Past bool
 
 enum Holds
   0 Picture
@@ -717,11 +778,12 @@ enum Own
   2 Deleted { conv: ConvId, id: [u8; 16] }
   3 Group GroupState
   4 Call [u8; 32]
-  5 Voice { group: [u8; 16], joined: bool }
+  5 Voice { group: [u8; 16], room: option str }
   6 Names {[u8; 32]: str}
   7 Restored
   8 Heard { from: [u8; 32], content: [u8] }
   9 HeardGroup { group: [u8; 16], from: [u8; 32], content: GroupContent }
+  10 Expelled { group: [u8; 16], member: [u8; 32] }
 
 enum Presence
   0 Offline

@@ -12,9 +12,13 @@ use hearth_proto::media::MAX_PROOFS;
 use std::sync::LazyLock;
 
 mod call;
+mod channels;
+mod club;
 mod files;
 mod groups;
 mod limits;
+mod moderation;
+mod past;
 mod people;
 
 fn connected() -> NetEvent {

@@ -13,7 +13,7 @@ const LETTERS: &str = "ℹⓂ🅰🅱🅾🅿";
 
 /// How far ahead of ours the clock of who pins a message may be: nobody could
 /// take down one pinned at the end of times.
-const PIN_AHEAD_MS: u64 = 86_400_000;
+pub(super) const PIN_AHEAD_MS: u64 = 86_400_000;
 
 /// Characters of a draft: more than a message, to cut it.
 const MAX_DRAFT: usize = 4 * MAX_MESSAGE;
@@ -27,6 +27,9 @@ const MAX_FOUND: usize = 100;
 /// Apply what `from` did to `m`. Whether that changed it: only its author
 /// edits a message, and [`Change::Delete`] is not for here.
 fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
+    if m.removed.is_some() {
+        return false;
+    }
     match change {
         Change::Edit(body) => {
             let body = written(body);
@@ -136,6 +139,20 @@ pub(super) fn written(body: &str) -> String {
     }
 }
 
+/// Reactions as someone tells them, without those that cannot be.
+pub(super) fn clean_reactions(
+    all: Vec<(String, Vec<IdentityKey>)>,
+) -> Vec<(String, Vec<IdentityKey>)> {
+    let mut once = HashSet::new();
+    let all = all.into_iter().filter_map(|(emoji, mut who)| {
+        let mut each = HashSet::new();
+        who.retain(|w| each.insert(*w));
+        who.truncate(MAX_MEMBERS);
+        (is_emoji(&emoji) && !who.is_empty() && once.insert(emoji.clone())).then_some((emoji, who))
+    });
+    all.take(MAX_REACTIONS).collect()
+}
+
 /// What a reply quotes, short and without what cannot be shown.
 pub(super) fn clean_reply(r: Reply) -> Reply {
     let quote = r.quote.map(|q| clean(&q, MAX_QUOTE, true));
@@ -149,7 +166,15 @@ impl Engine {
     pub(super) fn find(&self, query: Query) {
         let lower = query.text.to_lowercase();
         let words: Vec<&str> = lower.split_whitespace().collect();
-        let all = self.st.history.values().flatten();
+        let me = self.me();
+        // not in a channel that is no longer for us
+        let read = |m: &&MessageView| match (&m.conv, &m.channel) {
+            (ConvId::Group(g), Some(c)) => {
+                (self.st.groups.get(g)).is_some_and(|gr| gr.state.reads(&me, c))
+            }
+            _ => true,
+        };
+        let all = self.st.history.values().flatten().filter(read);
         let wanted = |m: &&MessageView| {
             query.from.is_none_or(|p| m.from == p)
                 && query.since.is_none_or(|at| m.ts >= at)
@@ -184,9 +209,16 @@ impl Engine {
                 Some(None)
             }
             ConvId::Group(g) => {
-                let channels = &self.st.groups.get(g)?.state.channels;
-                let channel = channel.filter(|c| channels.contains(c));
-                Some(Some(channel.unwrap_or_else(|| channels[0].clone())))
+                let me = self.me();
+                let state = &self.st.groups.get(g)?.state;
+                let there = channel.filter(|c| state.channel(c).is_some());
+                let ours = || state.channels.iter().find(|c| state.writes(&me, &c.name));
+                let channel = there.or_else(|| Some(ours()?.name.clone()));
+                let writes = channel.filter(|c| state.writes(&me, c));
+                if writes.is_none() {
+                    self.error(text!("Not sent: you may not write in this channel."));
+                }
+                Some(Some(writes?))
             }
         }
     }
@@ -219,6 +251,8 @@ impl Engine {
             call: None,
             preview: None,
             forwarded,
+            removed: None,
+            given: None,
         };
         self.st.mark_seen(m.id);
         self.st.push_history(view.clone());
@@ -275,11 +309,12 @@ impl Engine {
                 self.send_direct(peer, content, msg)
             }
             (ConvId::Group(g), Some(channel)) => {
+                let there = channel.clone();
                 let content = match forwarded {
                     true => GroupContent::Forwarded { channel, message },
                     false => GroupContent::Message { channel, message },
                 };
-                self.group_send(g, content, msg)
+                self.group_send(g, &there, content, msg)
             }
             (ConvId::Group(_), None) => {}
         }
@@ -420,6 +455,8 @@ impl Engine {
             call: None,
             preview: None,
             forwarded,
+            removed: None,
+            given: None,
         };
         self.st.push_history(view.clone());
         self.typed(from, conv, view.channel.as_ref());
@@ -448,7 +485,8 @@ impl Engine {
             return false;
         };
         if matches!(change, Change::Delete) {
-            if m.from != from {
+            // that a moderator deleted it stays told
+            if m.from != from || m.removed.is_some() {
                 return false;
             }
             self.delete(conv, id);
@@ -487,8 +525,17 @@ impl Engine {
         let Some(m) = self.message(&conv, &id).filter(|m| m.pinned() != on) else {
             return;
         };
+        let (pin, channel) = (m.pin, m.channel.clone());
+        if let (ConvId::Group(g), Some(channel)) = (&conv, channel)
+            && !self.st.groups[g].state.writes(&self.me(), &channel)
+        {
+            self.error(text!(
+                "Only those who write in this channel pin its messages."
+            ));
+            return;
+        }
         // after the last one, even by a clock that is behind
-        let at = m.pin.map_or(0, |p| p.at + 1).max(now_millis());
+        let at = pin.map_or(0, |p| p.at + 1).max(now_millis());
         self.change(conv, id, Change::Pin { on, at });
     }
 
@@ -528,13 +575,18 @@ impl Engine {
         self.st.forget(conv);
     }
 
-    /// Forget a message here, with its file.
-    pub(super) fn delete(&mut self, conv: ConvId, id: MsgId) {
+    /// Forget the file of a message that goes.
+    pub(super) fn forget_file(&mut self, conv: ConvId, id: MsgId) {
         if self.notes.playing == Some((conv, id)) || self.notes.fetching == Some((conv, id)) {
             self.stop_voice();
         }
         self.stop_transfers(id);
         self.st.files.remove(&id);
+    }
+
+    /// Forget a message here, with its file.
+    pub(super) fn delete(&mut self, conv: ConvId, id: MsgId) {
+        self.forget_file(conv, id);
         let Some(h) = self.st.history.get_mut(&conv) else {
             return;
         };
@@ -542,12 +594,20 @@ impl Engine {
             return;
         };
         let Some(gone) = h.remove(at) else { return };
-        let same = |m: &&MessageView| m.is_news() && m.channel == gone.channel;
-        let after = h.range(at..).filter(same).count();
         self.dirty = true;
         self.emit(Event::MessageDeleted { conv, id });
-        if gone.is_news()
-            && let Some(unread) = self.unread(&conv, gone.channel.as_deref())
+        self.nothing_to_read(conv, &gone, at);
+    }
+
+    /// `gone` was a message of `conv`, before those from `after` on: if it
+    /// was unread, it no longer counts.
+    pub(super) fn nothing_to_read(&mut self, conv: ConvId, gone: &MessageView, after: usize) {
+        let Some(h) = self.st.history.get(&conv).filter(|_| gone.is_news()) else {
+            return;
+        };
+        let same = |m: &&MessageView| m.is_news() && m.channel == gone.channel;
+        let after = h.range(after..).filter(same).count();
+        if let Some(unread) = self.unread(&conv, gone.channel.as_deref())
             && *unread as usize > after
         {
             *unread -= 1;
@@ -562,7 +622,8 @@ impl Engine {
         let Some(m) = self.message(&conv, &id) else {
             return;
         };
-        let ours = m.from == me && m.call.is_none();
+        let channel = m.channel.clone();
+        let ours = m.from == me && m.call.is_none() && m.removed.is_none();
         let unsent = m.status == MessageStatus::Failed;
         let had = |e: &String| m.reactions.iter().any(|(r, _)| r == e);
         let one_too_many = m.reactions.len() >= MAX_REACTIONS
@@ -601,7 +662,10 @@ impl Engine {
         let edited = matches!(change, Change::Edit(_));
         match conv {
             ConvId::Direct(p) => self.send_direct(p, DirectContent::Change { id, change }, None),
-            ConvId::Group(g) => self.group_send(g, GroupContent::Change { id, change }, None),
+            ConvId::Group(g) => {
+                let channel = channel.unwrap_or_default();
+                self.group_send(g, &channel, GroupContent::Change { id, change }, None);
+            }
         }
         if edited {
             self.look_at_link(conv, id);

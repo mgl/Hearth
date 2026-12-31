@@ -13,9 +13,10 @@ nobody answered. One you missed counts as unread.
 
 ## Voice rooms
 
-Each group has one. Click **Join voice** to enter it: the others in the room
-hear you at once, and anyone can join or leave at any time. When someone enters
-an empty one, those who chose **All messages** for the group
+Each group has one or more, in the list under its channels. Click one to enter it,
+or **Join voice** to go where most people are: the others in the room hear you at
+once, and anyone can join or leave at any time. When someone enters an empty one,
+those who chose **All messages** for the group
 [are told, without a sound](../status/#choose-which-messages-notify-you).
 
 ## During a call

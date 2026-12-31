@@ -58,5 +58,6 @@
     <string name="edited">editada</string>
     <string name="forwarded">Encaminhada</string>
     <string name="message">Mensagem</string>
+    <string name="read_only">Só alguns membros escrevem neste canal.</string>
     <string name="send">Enviar</string>
 </resources>

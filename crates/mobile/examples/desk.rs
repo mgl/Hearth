@@ -48,6 +48,7 @@ async fn main() -> Result<()> {
         name: "Hiking".into(),
         members: vec![sam.me],
     });
+    let mut hiking = None;
     let hello = "Are you coming on Sunday?".to_string();
     say(&sam, ConvId::Direct(alex.me), None, hello);
 
@@ -84,6 +85,12 @@ async fn main() -> Result<()> {
             Event::Message(_) if !asked => {
                 asked = true;
                 alex.send(Command::LinkDevice);
+            }
+            // several voice rooms, one with someone in it
+            Event::Group(g) if hiking.is_none() => {
+                hiking = Some(g.id);
+                let (group, name) = (g.id, "Planning".into());
+                alex.send(Command::AddRoom { group, name });
             }
             Event::Linking(LinkStep::Code(code)) => {
                 let mut relay = pinned.clone().context("no relay yet")?;

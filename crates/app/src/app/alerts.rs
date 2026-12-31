@@ -182,7 +182,7 @@ impl HearthApp {
             (ConvId::Direct(p), _) => self.contacts.contains_key(p),
             (ConvId::Group(g), None) => self.groups.contains_key(g),
             (ConvId::Group(g), Some(c)) => {
-                self.groups.get(g).is_some_and(|g| g.channels.contains(c))
+                self.groups.get(g).is_some_and(|g| g.channel(c).is_some())
             }
         }
     }

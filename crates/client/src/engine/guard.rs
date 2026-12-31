@@ -150,7 +150,7 @@ impl Engine {
     /// Whether we keep a key that `device` gives us for `group`.
     pub(super) fn takes_key(&self, device: &IdentityKey, group: &GroupId) -> bool {
         let keys = &self.st.group_keys;
-        let ours = |g: &GroupId| self.st.groups.contains_key(g);
+        let ours = |g: &GroupId| self.st.group_of_key(g).is_some();
         ours(group)
             || keys.has(group, device)
             || keys.groups_of(device).filter(|g| !ours(g)).count() < KEYS_TO_COME

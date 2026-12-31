@@ -52,8 +52,9 @@ relay refuses anything on the wrong one (`BadRequest`).
 3. **Groups** use **Sender Keys**: each device of a member has one hash chain
    per group, and a key for each reader that proves who writes, sent to the
    others over the pairwise sessions. The keys rotate whenever membership changes, so a removed member
-   cannot read later messages. The group itself (name, members, channels,
-   administrators) is a state that administrators send to everyone, ordered so
+   cannot read later messages. A channel that not everyone reads has
+   [chains of its own](../../security/encryption/#roles-and-channels). The group itself (name, members, channels,
+   roles, administrators) is a state that administrators send to everyone, ordered so
    that members agree without the relay's help
    ([how](../../security/encryption/#group-administrators)).
 4. The client seals the result ([sealed envelopes](../../security/metadata/#sealed-envelopes)):

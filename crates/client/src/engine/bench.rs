@@ -161,13 +161,15 @@ impl Bench {
             let once: BTreeSet<_> = s.members.iter().collect();
             assert_eq!(once.len(), s.members.len(), "each member once");
             assert!(s.members.len() <= MAX_RECIPIENTS);
-            assert!(!s.channels.is_empty());
+            assert!(s.has_open_channel() && !s.rooms.is_empty());
+            assert!(s.holders.keys().all(|h| s.members.contains(h)));
+            assert!(s.banned.iter().all(|b| !s.members.contains(b)));
         }
         for (g, there) in &st.in_voice {
             let members = st.groups.get(g).map(|gr| &gr.state.members);
             assert!(
-                there.iter().all(|p| members.is_some_and(|m| m.contains(p))),
-                "only members are shown in a voice channel"
+                there.keys().all(|p| members.is_some_and(|m| m.contains(p))),
+                "only members are shown in a voice room"
             );
         }
         for (conv, messages) in &st.history {

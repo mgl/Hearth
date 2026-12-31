@@ -48,7 +48,7 @@ pub(super) enum Row {
     Person(IdentityKey),
     Group(GroupId),
     Channel(GroupId, usize),
-    Voice(GroupId),
+    Voice(GroupId, usize),
     InVoice(GroupId, IdentityKey),
     /// A person or a channel that the search finds, and its name.
     Named(usize, ConvId, Option<String>, String),
@@ -64,7 +64,7 @@ impl Row {
             Self::Title { .. } => 48.,
             Self::Request(_) | Self::Person(_) => FACE_ROW,
             Self::Group(_) => 36.,
-            Self::More { .. } | Self::Nothing(_) | Self::Channel(..) | Self::Voice(_) => 34.,
+            Self::More { .. } | Self::Nothing(_) | Self::Channel(..) | Self::Voice(..) => 34.,
             Self::InVoice(..) => 30.,
             Self::Named(..) => 38.,
             Self::Found(_) => 54.,
@@ -260,8 +260,10 @@ impl HearthApp {
             rows.push(Row::Group(g.id));
             if !self.collapsed.contains(&g.id) {
                 rows.extend((0..g.channels.len()).map(|i| Row::Channel(g.id, i)));
-                rows.push(Row::Voice(g.id));
-                rows.extend(g.voice.iter().map(|m| Row::InVoice(g.id, *m)));
+                for (i, room) in g.rooms.iter().enumerate() {
+                    rows.push(Row::Voice(g.id, i));
+                    rows.extend(room.people.iter().map(|m| Row::InVoice(g.id, *m)));
+                }
             }
         }
     }
@@ -272,8 +274,9 @@ impl HearthApp {
             Row::Request(conv) => self.current == Some(*conv),
             Row::Person(id) => self.current == Some(ConvId::Direct(*id)),
             Row::Channel(g, i) => {
-                let name = self.groups.get(g).and_then(|g| g.channels.get(*i));
-                self.current == Some(ConvId::Group(*g)) && self.channel.as_ref() == name
+                let channel = self.groups.get(g).and_then(|g| g.channels.get(*i));
+                self.current == Some(ConvId::Group(*g))
+                    && self.channel.as_ref() == channel.map(|c| &c.name)
             }
             _ => false,
         }
@@ -361,13 +364,13 @@ impl HearthApp {
         let (conv, channel) = match rows[next] {
             Row::Request(conv @ ConvId::Group(g)) => {
                 let g = self.groups.get(g);
-                (*conv, g.and_then(|g| g.channels.first().cloned()))
+                (*conv, g.and_then(|g| g.first_channel()))
             }
             Row::Request(conv) => (*conv, None),
             Row::Person(id) => (ConvId::Direct(*id), None),
             Row::Channel(g, i) => {
                 let name = self.groups.get(g).and_then(|g| g.channels.get(*i));
-                (ConvId::Group(*g), name.cloned())
+                (ConvId::Group(*g), name.map(|c| c.name.clone()))
             }
             _ => return,
         };
@@ -411,13 +414,13 @@ impl HearthApp {
                 self.render_group(g, p, cx).into_any_element()
             }
             Row::Channel(g, i) => {
-                let name = self.groups.get(g)?.channels.get(*i)?;
-                self.render_channel(*g, *i, name, self.is_open(row), p, cx)
+                let channel = self.groups.get(g)?.channels.get(*i)?;
+                self.render_channel(*g, *i, channel, self.is_open(row), p, cx)
                     .into_any_element()
             }
-            Row::Voice(g) => {
-                let g = self.groups.get(g)?;
-                self.render_voice_channel(g, p, cx).into_any_element()
+            Row::Voice(g, i) => {
+                let room = self.groups.get(g)?.rooms.get(*i)?;
+                self.render_room(*g, *i, room, p, cx).into_any_element()
             }
             Row::InVoice(g, m) => self.render_in_voice(g, m, p, cx).into_any_element(),
             Row::Named(i, conv, channel, name) => self
@@ -543,7 +546,7 @@ impl HearthApp {
             }
             ConvId::Group(id) => {
                 let g = self.groups.get(&id)?;
-                let channel = g.channels.first().cloned();
+                let channel = g.first_channel();
                 let face = self.group_face(&id, 32., p);
                 (hex(&id), face, g.name.clone(), channel, g.unread)
             }
@@ -642,7 +645,7 @@ impl HearthApp {
         let open = !self.collapsed.contains(&g);
         let hover = p.side_active.opacity(0.6);
         let online = self.online_in(group).len();
-        let talking = group.voice.len();
+        let talking = group.talking().count();
         let count = |mark: AnyElement, n: usize| {
             let n = small(n.to_string(), p);
             h_flex().flex_none().gap_1().child(mark).child(n)
@@ -708,16 +711,17 @@ impl HearthApp {
         &self,
         g: GroupId,
         i: usize,
-        name: &str,
+        channel: &ChannelView,
         selected: bool,
         p: Pal,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let channel = name.to_string();
-        let unread = self.unread_there(&ConvId::Group(g), Some(name));
-        let menu = self.channel_menu(g, name, cx);
+        let closed = channel.read != Access::Everyone;
+        let channel = channel.name.clone();
+        let unread = self.unread_there(&ConvId::Group(g), Some(&channel));
+        let menu = self.channel_menu(g, &channel, cx);
         let id = ElementId::Name(format!("ch-{}-{i}", hex(&g)).into());
-        nav_row(id, with_unread(name, unread), selected, p)
+        nav_row(id, with_unread(&channel, unread), selected, p)
             .ml_3()
             .h_full()
             .child(icon(I::Hash, 16., p.muted_fg))
@@ -729,6 +733,7 @@ impl HearthApp {
                     .when(unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(channel.clone()),
             )
+            .when(closed, |d| d.child(icon(I::Lock, 12., p.muted_fg)))
             .when(unread > 0, |d| d.child(count_pill(unread, p)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.select(Some(ConvId::Group(g)), Some(channel.clone()), window, cx);
@@ -736,33 +741,45 @@ impl HearthApp {
             .context_menu(menu)
     }
 
-    /// The voice channel of a group.
-    fn render_voice_channel(
+    /// A voice room of a group.
+    fn render_room(
         &self,
-        group: &GroupView,
+        group: GroupId,
+        i: usize,
+        room: &RoomView,
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let conv = ConvId::Group(group.id);
-        let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
-        let id = ElementId::Name(format!("v-{}", hex(&group.id)).into());
-        let color = match group.voice.is_empty() {
+        let conv = ConvId::Group(group);
+        let here = |c: &CallView| c.conv == conv && c.room.as_ref() == Some(&room.name);
+        let inside = self.call.as_ref().is_some_and(here);
+        let id = ElementId::Name(format!("v-{}-{i}", hex(&group)).into());
+        let color = match room.people.is_empty() {
             true => p.muted_fg,
             false => p.success,
         };
-        let said = match group.voice.len() {
-            0 => t!("Voice").to_string(),
-            n => format!("{}, {n}", t!("Voice")),
+        let said = match room.people.len() {
+            0 => format!("{}, {}", t!("Voice"), room.name),
+            n => format!("{}, {}, {n}", t!("Voice"), room.name),
         };
-        nav_row(id, said, in_voice, p)
+        nav_row(id, said, inside, p)
             .ml_3()
             .h_full()
             .child(icon(I::AudioLines, 16., color))
-            .child(div().flex_1().child(t!("Voice")))
-            .when(!group.voice.is_empty(), |d| {
-                d.child(small(group.voice.len().to_string(), p))
+            .child(div().flex_1().min_w_0().truncate().child(room.name.clone()))
+            .when(room.enter != Access::Everyone, |d| {
+                d.child(icon(I::Lock, 12., p.muted_fg))
             })
-            .on_click(self.enters(Command::JoinVoice(group.id), cx))
+            .when(!room.people.is_empty(), |d| {
+                d.child(small(room.people.len().to_string(), p))
+            })
+            .on_click(self.enters(
+                Command::JoinRoom {
+                    group,
+                    room: room.name.clone(),
+                },
+                cx,
+            ))
     }
 
     /// Someone in it.

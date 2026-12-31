@@ -193,7 +193,7 @@ async fn a_group_has_at_most_fifty_channels_each_once() {
         b.state().channels.len()
     };
     assert_eq!(add(&mut b, "New Room"), 2);
-    assert_eq!(b.state().channels[1], "new-room");
+    assert_eq!(b.state().channels[1], "new-room".into());
     assert_eq!(b.our_changes(), 2);
     assert_eq!(add(&mut b, "new room"), 2);
     assert_eq!(add(&mut b, " "), 2);
@@ -271,13 +271,14 @@ async fn a_channel_goes_with_its_messages() {
                 b.e.command(Command::RemoveChannel { group, name });
             } else {
                 state.admins[0].changes += 1;
-                state.channels.retain(|c| c != gone);
+                state.channels.retain(|c| c.name != gone);
                 b.e.direct(*PEER, 0, DirectContent::GroupState(state.clone()));
             }
             let left = b.e.st.history[&conv].iter().map(|m| m.body.clone());
             let mut there = vec!["general".to_string()];
             there.extend((gone == "none").then(name));
             assert_eq!(left.collect::<Vec<_>>(), there);
+            let there: Vec<_> = there.iter().map(|c| Channel::from(&c[..])).collect();
             assert_eq!(b.state().channels, there);
         }
     }

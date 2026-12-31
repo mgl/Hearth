@@ -207,6 +207,7 @@ async fn what_waits_for_someone_never_seen_is_not_lost_without_a_word() {
     for _ in 0..PENDING_ENVELOPES_MAX {
         b.e.group_send(
             g,
+            "general",
             GroupContent::Change {
                 id: [1; 16],
                 change: Change::Delete,

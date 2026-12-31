@@ -164,9 +164,9 @@ impl Engine {
         }
     }
 
-    /// Tell, without a sound, that someone entered the empty voice room of a
+    /// Tell, without a sound, that someone entered an empty voice room of a
     /// group all of whose messages notify: they may wait for company.
-    pub(super) fn alert_voice(&mut self, from: &IdentityKey, g: &GroupId) {
+    pub(super) fn alert_voice(&mut self, from: &IdentityKey, g: &GroupId, room: &str) {
         let alerts = self.st.alerts;
         let quiet = !alerts.enabled || alerts.do_not_disturb || self.locked;
         let lately = |at: &Instant| told_lately(at.elapsed());
@@ -182,7 +182,7 @@ impl Engine {
             conv,
             channel: None,
             title: self.name_in_group(from, gr).into(),
-            body: text!("Is in the voice room."),
+            body: text!("Is in the voice room “%{room}”.", room = room),
             quiet: true,
         };
         self.voice_told.insert(*g, Instant::now());
@@ -414,9 +414,10 @@ mod tests {
         let group = b.join_group(false);
         let conv = ConvId::Group(group);
         let other = b.e.st.groups[&group].state.members[1];
-        let says = |b: &mut Bench, who, ago, joined| {
+        let says = |b: &mut Bench, who, ago, joined: bool| {
             let ts = now_millis() - ago;
-            b.e.direct(who, ts, DirectContent::VoicePresence { group, joined });
+            let room = joined.then(|| "general".into());
+            b.e.direct(who, ts, DirectContent::VoicePresence { group, room });
             b.alerts().len()
         };
         assert!(told_lately(ALERT_GAP_MAX / 2) && !told_lately(ALERT_GAP_MAX));
@@ -440,8 +441,8 @@ mod tests {
         b.e.locked = false;
 
         let now = now_millis();
-        let joined = true;
-        b.e.direct(*PEER, now, DirectContent::VoicePresence { group, joined });
+        let room = Some("general".into());
+        b.e.direct(*PEER, now, DirectContent::VoicePresence { group, room });
         let told: Vec<_> = std::iter::from_fn(|| b.events.try_recv().ok())
             .filter_map(|e| match e {
                 Event::Alert(a) => Some(a),
@@ -449,7 +450,7 @@ mod tests {
             })
             .collect();
         assert!(matches!(&told[..], [a] if a.quiet && a.conv == conv));
-        assert_eq!(told[0].body.to_string(), "Is in the voice room.");
+        assert_eq!(told[0].body.to_string(), "Is in the voice room “general”.");
         assert_eq!(says(&mut b, other, 0, true), 0, "not alone");
         says(&mut b, *PEER, 0, false);
         says(&mut b, other, 0, false);
@@ -462,6 +463,24 @@ mod tests {
         b.e.voice_told.clear();
         b.e.command(Command::JoinVoice(group));
         assert_eq!(says(&mut b, other, 0, true), 0);
+
+        // another room is empty still, but only told of to those it is for
+        for (enter, count) in [(Access::Only([1].into()), 0), (Access::Everyone, 1)] {
+            let state = &mut b.e.st.groups.get_mut(&group).unwrap().state;
+            state.set_admin(other, true);
+            let name = "Games".to_string();
+            state.rooms.truncate(1);
+            state.rooms.push(Room { name, enter });
+            b.e.voice_told.clear();
+            let room = Some("Games".into());
+            b.e.direct(
+                other,
+                now_millis(),
+                DirectContent::VoicePresence { group, room },
+            );
+            assert_eq!(b.alerts().len(), count);
+            says(&mut b, other, 0, false);
+        }
     }
 
     #[tokio::test]

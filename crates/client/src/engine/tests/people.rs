@@ -171,11 +171,11 @@ async fn requests_are_kept_up_to_a_limit() {
     assert_eq!(b.contact(asking).unread, 2);
     let joined = DirectContent::VoicePresence {
         group: g,
-        joined: true,
+        room: Some("general".into()),
     };
     b.e.direct(*OTHER, 0, joined);
     assert!(
-        b.e.st.in_voice[&g].contains(&*OTHER),
+        b.e.st.in_voice[&g].contains_key(&*OTHER),
         "a member who is no contact"
     );
 }
@@ -218,10 +218,10 @@ async fn nothing_more_is_heard_from_who_is_blocked() {
     assert_eq!(b.state().name, "Renamed");
     let joined = DirectContent::VoicePresence {
         group: g,
-        joined: true,
+        room: Some("general".into()),
     };
     b.e.direct(*PEER, 0, joined);
-    assert!(b.e.st.in_voice[&g].contains(&*PEER));
+    assert!(b.e.st.in_voice[&g].contains_key(&*PEER));
     let mut key = OwnSenderKey::generate();
     b.knows(*PEER);
     b.e.sender_key(*PEER, &key.distribution(g, &b.e.me()));

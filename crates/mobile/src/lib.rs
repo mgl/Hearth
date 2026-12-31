@@ -221,14 +221,18 @@ impl Client {
         self.handle.send(Command::WakeAt(None));
     }
 
-    /// Call the person of a conversation, or join the voice channel of a group.
-    /// The app then opens the microphone and the speaker, for as long as
+    /// Call the person of a conversation. The app then opens the microphone and the speaker, for as long as
     /// [`Home::in_call`]: see [`heard`] and [`play`].
     pub fn call(&self, conversation: String) {
-        match parse_conv(&conversation) {
-            Some(ConvId::Direct(id)) => self.handle.send(Command::StartCall(id)),
-            Some(ConvId::Group(g)) => self.handle.send(Command::JoinVoice(g)),
-            None => {}
+        if let Some(ConvId::Direct(id)) = parse_conv(&conversation) {
+            self.handle.send(Command::StartCall(id));
+        }
+    }
+
+    /// Enter a voice room of a group, as a call.
+    pub fn enter(&self, conversation: String, room: String) {
+        if let Some(ConvId::Group(group)) = parse_conv(&conversation) {
+            self.handle.send(Command::JoinRoom { group, room });
         }
     }
 

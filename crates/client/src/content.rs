@@ -5,7 +5,8 @@
 //! its group's key. Nothing tells the relay which of the two it is.
 
 use crate::admins::{self, Admin};
-use crate::api::{CallId, Command, ConvId, MsgId, Presence, Preview, Reply, Status};
+use crate::api::{CallId, Command, ConvId, MsgId, Pin, Presence, Preview, Reply, Status};
+use crate::rights::{Channel, Role, RoleId, Room};
 use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::media::MediaKey;
 use hearth_crypto::prims::{random, sha256};
@@ -13,7 +14,7 @@ use hearth_crypto::sender_key::{GroupId, SenderKeyDistribution};
 use hearth_proto::{BlobId, IdentityKey, Pass};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,7 +27,15 @@ pub struct GroupState {
     /// named: no administrator overrules those before them.
     pub admins: Vec<Admin>,
     pub members: Vec<IdentityKey>,
-    pub channels: Vec<String>,
+    /// Text channels, one of them at least for everyone.
+    pub channels: Vec<Channel>,
+    /// Voice rooms.
+    pub rooms: Vec<Room>,
+    pub roles: Vec<Role>,
+    /// The members with roles, and theirs.
+    pub holders: BTreeMap<IdentityKey, BTreeSet<RoleId>>,
+    /// They do not come back, whoever adds them or whatever link they have.
+    pub banned: Vec<IdentityKey>,
     /// Shared secret of the members: the key of the group's envelopes and of
     /// its calls, so the relay can link neither to the group.
     pub secret: [u8; 32],
@@ -34,6 +43,8 @@ pub struct GroupState {
     pub lifetime: Option<u32>,
     /// What an invite link to the group has to show, if there is one.
     pub link: Option<[u8; 16]>,
+    /// Whether who joins is given the last messages.
+    pub past: bool,
 }
 
 impl GroupState {
@@ -50,9 +61,14 @@ impl GroupState {
             }],
             members,
             channels: vec!["general".into()],
+            rooms: vec!["general".into()],
+            roles: Vec::new(),
+            holders: BTreeMap::new(),
+            banned: Vec::new(),
             secret: random(),
             lifetime: None,
             link: None,
+            past: true,
         }
     }
 
@@ -117,6 +133,7 @@ impl GroupState {
     pub fn depart(&mut self, who: &IdentityKey) -> bool {
         let before = self.members.len();
         self.members.retain(|m| m != who);
+        self.holders.remove(who);
         admins::leave(&mut self.admins, who);
         if self.active().next().is_none()
             && let Some(first) = self.members.first().copied()
@@ -310,10 +327,11 @@ pub enum DirectContent {
         /// Not the same for each participant: see [`MediaKey`].
         key: MediaKey,
     },
-    /// Voice-channel presence for a group (E2E, so the relay can't link rooms to groups).
+    /// The voice room of a group we are in, if any (E2E, so the relay can't
+    /// link rooms to groups).
     VoicePresence {
         group: GroupId,
-        joined: bool,
+        room: Option<String>,
     },
     /// We were added to this group by a contact, and let nobody do so: we are
     /// not in it.
@@ -322,6 +340,32 @@ pub enum DirectContent {
     },
     /// A message that comes from another conversation.
     Forwarded(Message),
+    /// We remove this member, as a moderator ([`GroupState::moderates`]). The
+    /// first administrator to hear of it changes the state of the group.
+    Expel {
+        group: GroupId,
+        member: IdentityKey,
+        ban: bool,
+    },
+    /// What was said in a group before they joined, from who let them in.
+    Past {
+        group: GroupId,
+        messages: Vec<Said>,
+    },
+}
+
+/// A message of a group, as one member tells it to another who was not there.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Said {
+    pub from: IdentityKey,
+    pub channel: String,
+    /// It lives for as long as it had left.
+    pub message: Message,
+    pub edited: bool,
+    pub reactions: Vec<(String, Vec<IdentityKey>)>,
+    pub pin: Option<Pin>,
+    pub preview: Option<Preview>,
+    pub forwarded: bool,
 }
 
 /// What a device tells another as a signal: gone if nobody is there.
@@ -367,8 +411,11 @@ pub enum Own {
     Group(GroupState),
     /// It answered, refused or entered this call.
     Call(CallId),
-    /// It entered or left the voice channel of a group.
-    Voice { group: GroupId, joined: bool },
+    /// It entered a voice room of a group, or left it.
+    Voice {
+        group: GroupId,
+        room: Option<String>,
+    },
     /// What the user calls our devices.
     Names(HashMap<IdentityKey, String>),
     /// Its profile came back from a backup.
@@ -380,6 +427,8 @@ pub enum Own {
         from: IdentityKey,
         content: GroupContent,
     },
+    /// It removed this member of a group, as a moderator.
+    Expelled { group: GroupId, member: IdentityKey },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -396,6 +445,11 @@ pub enum GroupContent {
     Forwarded {
         channel: String,
         message: Message,
+    },
+    /// These messages of others are deleted, by whoever may
+    /// ([`GroupState::moderates`]).
+    Remove {
+        ids: Vec<MsgId>,
     },
 }
 
