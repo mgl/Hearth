@@ -137,6 +137,7 @@ exclude_re = [
     # helpers of the tests in modules under `cfg(all(test, ...))`, which
     # cargo-mutants does not recognise as tests
     " in tests::",
+    "replace tests::",
     # a check for the tests and the fuzz target only
     "Seen::consistent",
     # the defaults of the trait, which only the browser's links use
@@ -233,4 +234,13 @@ exclude_re = [
     "replace Engine::ask_system ",
     # equivalent: no two clock readings are the same
     "replace > with >= in Engine::unused$",
+    # the same block of code is found again without end, and kept each time:
+    # the memory of the machine runs out before a test can fail
+    "replace fenced -> .* with Some",
+    # the same signs are read again without end: the tests wait for ever
+    "replace \\+= with [*-]= in cuts",
+    "replace \\+ with [*-] in cuts",
+    "replace \\+ with [*-] in code_end",
+    # equivalent: a picture of just that size comes out the same
+    "replace > with >= in preview$",
 ]

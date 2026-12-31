@@ -722,7 +722,7 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     st.preferences.downloads = Some("here".into());
     st.pass_told.insert([1; 32]);
     let pass = st.pass;
-    let backup = st.backup("pass").unwrap();
+    let backup = st.backup(&BackupKey::new("pass").unwrap(), 0).unwrap();
     s.set_passphrase(Some("pass")).unwrap();
     s.save(&mut st).unwrap();
     let profile = std::fs::read(dir.join("state.hearth")).unwrap();
@@ -1114,4 +1114,18 @@ fn what_is_pinned_outlives_older_messages() {
     assert_eq!(st.trim_history(), [conv]);
     assert_eq!((first(&st), pinned(&st)), (1, MAX_PINS));
     assert_eq!(st.history[&conv].len(), 60);
+}
+
+#[test]
+fn a_backup_takes_the_place_of_the_last_one() {
+    let dir = std::env::temp_dir().join(format!("hearth-backup-{}", hex(&random::<8>())));
+    std::fs::create_dir(&dir).unwrap();
+    let file = dir.join("b.hearth");
+    assert!(write_backup(&dir.join("no folder").join("b"), b"1").is_err());
+    for data in [b"1", b"2"] {
+        write_backup(&file, data).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), data);
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
 }

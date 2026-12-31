@@ -137,6 +137,18 @@ fn open_picker() -> Result<
     Ok((input, rx))
 }
 
+/// Ask the browser not to erase the profile when it runs out of room: some do
+/// so without a word, and some ask the user.
+pub fn keep_profile() {
+    let asked = web_sys::window().map(|w| w.navigator().storage().persist());
+    let Some(Ok(asked)) = asked else { return };
+    wasm_bindgen_futures::spawn_local(async move {
+        let kept = wasm_bindgen_futures::JsFuture::from(asked).await;
+        let kept = kept.is_ok_and(|k| k.is_truthy());
+        tracing::info!("the browser may erase the profile to make room: {}", !kept);
+    });
+}
+
 /// Start over, with the profile as it is now saved.
 pub fn reload() {
     if let Some(w) = web_sys::window() {

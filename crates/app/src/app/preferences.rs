@@ -6,6 +6,7 @@ use super::settings::{Part, card, row, wide};
 use super::*;
 use crate::i18n::thousands;
 use gpui_component::dialog::Dialog;
+use std::path::PathBuf;
 
 /// In percent.
 const TEXT_SIZES: [u8; 5] = [90, 100, 110, 125, 150];
@@ -24,7 +25,13 @@ fn enter_sends(alone: bool, shift: bool, secondary: bool) -> bool {
 
 impl HearthApp {
     pub(super) fn enter_sends(&self, shift: bool, secondary: bool) -> bool {
-        enter_sends(self.preferences.enter_sends, shift, secondary)
+        enter_sends(self.enter_alone_sends(), shift, secondary)
+    }
+
+    /// The keyboard of a phone has no Shift+Enter, and its page has a button
+    /// that sends.
+    fn enter_alone_sends(&self) -> bool {
+        self.preferences.enter_sends && !crate::on_touch_screen()
     }
 
     fn prefer(
@@ -55,7 +62,7 @@ impl HearthApp {
             }
             _ => {}
         }
-        let enter_sends = p.enter_sends;
+        let enter_sends = self.enter_alone_sends();
         self.composer
             .update(cx, |s, cx| s.set_submit_on_enter(enter_sends, cx));
         crate::theme::size_texts(p.text_size, window, cx);
@@ -185,7 +192,8 @@ impl HearthApp {
         );
         v_flex()
             .gap_4()
-            .child(card([enter, pictures], p))
+            .when(!crate::on_touch_screen(), |d| d.child(card([enter], p)))
+            .child(card([pictures], p))
             // a browser has its own setting for this
             .when(cfg!(not(target_arch = "wasm32")), |d| {
                 d.child(card([self.folder_row(p, cx)], p))
@@ -200,31 +208,37 @@ impl HearthApp {
             Some(folder) => folder.display().to_string().into(),
             None => t!("Hearth asks where to save each file."),
         };
-        let buttons =
-            h_flex()
-                .gap_1()
-                .when(folder.is_some(), |d| {
-                    d.child(
-                        Button::new("folder-ask")
-                            .label(t!("Ask each time"))
-                            .outline()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.prefer(|p| p.downloads = None, window, cx)
-                            })),
-                    )
-                })
-                .child(
-                    Button::new("folder-choose")
-                        .label(t!("Choose…"))
+        let buttons = h_flex()
+            .gap_1()
+            .when(folder.is_some(), |d| {
+                d.child(
+                    Button::new("folder-ask")
+                        .label(t!("Ask each time"))
                         .outline()
-                        .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
-                            Self::choose_folder(window, cx)
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.prefer(|p| p.downloads = None, window, cx)
                         })),
-                );
+                )
+            })
+            .child(
+                Button::new("folder-choose")
+                    .label(t!("Choose…"))
+                    .outline()
+                    .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+                        Self::choose_folder(window, cx, |this, folder, window, cx| {
+                            this.prefer(|p| p.downloads = Some(folder), window, cx)
+                        })
+                    })),
+            );
         row(t!("Folder of saved files"), help, buttons, p)
     }
 
-    fn choose_folder(window: &mut Window, cx: &mut Context<Self>) {
+    /// Have the user choose a folder, then do `then` with it.
+    pub(super) fn choose_folder(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -235,9 +249,7 @@ impl HearthApp {
             if let Ok(Ok(Some(folders))) = picked.await
                 && let Some(folder) = folders.into_iter().next()
             {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.prefer(|p| p.downloads = Some(folder), window, cx)
-                });
+                let _ = this.update_in(cx, |this, window, cx| then(this, folder, window, cx));
             }
         })
         .detach();
@@ -256,7 +268,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         dialog
-            .title(t!("Keep only %{n} messages?", n = thousands(n)))
+            .titled(t!("Keep only %{n} messages?", n = thousands(n)))
             .body(note(
                 t!(
                     "In each longer conversation, the oldest are deleted from this device now, \

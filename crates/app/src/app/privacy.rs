@@ -1,6 +1,8 @@
-//! The part of the settings about privacy: who may reach us, who sees when we
-//! are online, the passphrase and the lock.
+//! The parts of the settings about security, with the passphrase, the backup
+//! and the lock, and about privacy: who may reach us, who sees when we are
+//! online.
 
+use super::dialogs::Sealed;
 use super::settings::{card, row, wide};
 use super::*;
 use gpui_component::switch::Switch;
@@ -9,68 +11,42 @@ use gpui_component::switch::Switch;
 const LOCK_AFTER: [Option<u16>; 5] = [None, Some(1), Some(5), Some(15), Some(60)];
 
 impl HearthApp {
-    pub(super) fn privacy_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+    pub(super) fn security_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let button = |id, label| Button::new(id).label(label).outline();
         let passphrase = match self.passphrase {
             true => button("passphrase-open", t!("Change…")),
             false => button("passphrase-open", t!("Set…")),
         }
-        .on_click(
-            cx.listener(|this, _: &ClickEvent, window, cx| this.open_passphrase(false, window, cx)),
-        );
-        let backup = button("backup-open", t!("Back up…")).on_click(
-            cx.listener(|this, _: &ClickEvent, window, cx| this.open_passphrase(true, window, cx)),
-        );
-        let restore = self.is_new().then(|| {
-            let restore = button("restore-open", t!("Restore…")).on_click(
-                cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
-            );
-            row(
-                t!("Restore a backup"),
-                t!("Its profile takes the place of this new one."),
-                restore,
-                p,
-            )
-        });
-        let mut rows = vec![
-            row(
-                t!("Passphrase"),
-                match self.passphrase {
-                    true => t!("Hearth asks for it at each start."),
-                    false => t!(
-                        "Without one, anyone who can read this device's files can open your \
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.open_passphrase(Sealed::Profile, window, cx)
+        }));
+        let rows = [row(
+            t!("Passphrase"),
+            match self.passphrase {
+                true => t!("Hearth asks for it at each start."),
+                false => t!(
+                    "Without one, anyone who can read this device's files can open your \
                               profile."
-                    ),
-                },
-                passphrase,
-                p,
-            ),
-            row(
-                t!("Backup"),
-                match self.client.together().several() {
-                    true => t!(
-                        "A file with your identities, contacts and messages on all your relays, \
-                         in case you lose this device."
-                    ),
-                    false => t!(
-                        "A file with your identity, contacts and messages, in case you lose this \
-                         device."
-                    ),
-                },
-                backup,
-                p,
-            ),
-        ];
-        rows.extend(restore);
-        // the rest is not the same on each relay
+                ),
+            },
+            passphrase,
+            p,
+        )];
+        v_flex()
+            .gap_4()
+            .child(self.backup_card(p, cx))
+            .child(card(rows, p))
+            .child(self.lock_card(p, cx))
+    }
+
+    pub(super) fn privacy_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        // not the same on each relay
         let here = |title: Cow<'static, str>| match self.client.together().several() {
             true => section_title(format!("{title} · {}", self.relay_title()), p),
             false => section_title(title, p),
         };
         v_flex()
             .gap_4()
-            .child(card(rows, p))
-            .child(self.lock_card(p, cx))
             .child(here(t!("Who can reach me")))
             .child(self.reach_card(p, cx))
             .child(here(t!("Status")))

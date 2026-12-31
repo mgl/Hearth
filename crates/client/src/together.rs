@@ -10,6 +10,7 @@ use tokio::sync::mpsc::UnboundedSender;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub voice: VoiceSettings,
+    pub loudness: Loudness,
     pub push_to_talk: PushToTalk,
     pub updates: bool,
     pub graphics_card: bool,
@@ -23,12 +24,14 @@ pub struct Settings {
     pub alerts: AlertSettings,
     pub auto_lock: Option<u16>,
     pub background: Option<bool>,
+    pub backups: Backups,
 }
 
 impl From<&Snapshot> for Settings {
     fn from(s: &Snapshot) -> Self {
         Self {
             voice: s.voice,
+            loudness: s.loudness,
             push_to_talk: s.push_to_talk.clone(),
             updates: s.updates,
             graphics_card: s.graphics_card,
@@ -42,6 +45,7 @@ impl From<&Snapshot> for Settings {
             alerts: s.alerts,
             auto_lock: s.auto_lock,
             background: s.background,
+            backups: s.backups.clone(),
         }
     }
 }
@@ -51,6 +55,7 @@ impl Settings {
     fn follow(&mut self, c: &Command) -> bool {
         match c {
             Command::SetVoiceSettings(v) => self.voice = *v,
+            Command::SetLoudness(l) => self.loudness = *l,
             Command::SetPushToTalk(p) => self.push_to_talk.clone_from(p),
             Command::SetUpdates(on) => self.updates = *on,
             Command::SetGraphicsCard(on) => self.graphics_card = *on,
@@ -64,6 +69,7 @@ impl Settings {
             Command::SetAlerts(a) => self.alerts = *a,
             Command::SetAutoLock(minutes) => self.auto_lock = *minutes,
             Command::SetBackground(on) => self.background = *on,
+            Command::SetBackups(b) => self.backups.clone_from(b),
             _ => return false,
         }
         true
@@ -73,6 +79,7 @@ impl Settings {
     fn instead_of(&self, other: &Self) -> Vec<Command> {
         let all = [
             Command::SetVoiceSettings(self.voice),
+            Command::SetLoudness(self.loudness),
             Command::SetPushToTalk(self.push_to_talk.clone()),
             Command::SetUpdates(self.updates),
             Command::SetGraphicsCard(self.graphics_card),
@@ -86,6 +93,7 @@ impl Settings {
             Command::SetAlerts(self.alerts),
             Command::SetAutoLock(self.auto_lock),
             Command::SetBackground(self.background),
+            Command::SetBackups(self.backups.clone()),
         ];
         let changes = |c: &Command| {
             let mut changed = other.clone();
@@ -113,6 +121,12 @@ impl Together {
     /// The settings, once a client is ready.
     pub fn settings(&self) -> Option<Settings> {
         self.0.lock().settings.clone()
+    }
+
+    /// Of [`Self::settings`].
+    pub fn backups(&self) -> Option<Backups> {
+        let shared = self.0.lock();
+        shared.settings.as_ref().map(|s| s.backups.clone())
     }
 
     /// What opens the profiles, and protects the next one, once one of them
@@ -206,6 +220,7 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             voice: VoiceSettings::default(),
+            loudness: Loudness::default(),
             push_to_talk: PushToTalk::default(),
             updates: true,
             graphics_card: true,
@@ -219,6 +234,7 @@ mod tests {
             alerts: AlertSettings::default(),
             auto_lock: None,
             background: None,
+            backups: Backups::default(),
         }
     }
 
@@ -230,6 +246,10 @@ mod tests {
         };
         Settings {
             voice: VoiceSettings::from_bits(0),
+            loudness: Loudness {
+                microphone: 150,
+                speakers: 50,
+            },
             push_to_talk: PushToTalk {
                 on: true,
                 key: "f9".into(),
@@ -261,6 +281,7 @@ mod tests {
             },
             auto_lock: Some(5),
             background: Some(false),
+            backups: Backups::made(1),
         }
     }
 
@@ -294,7 +315,7 @@ mod tests {
             assert!(theirs.follow(&c));
             n += 1;
         }
-        assert_eq!((theirs, n), (others(), 14));
+        assert_eq!((theirs, n), (others(), 16));
         // only what differs
         let mut nearly = others();
         nearly.updates = true;
@@ -312,6 +333,10 @@ mod tests {
         all.tell(&Command::SetUpdates(false), &a.0);
         assert_eq!(told(&mut b), ["SetUpdates(false)"]);
         assert!(!all.settings().unwrap().updates);
+        let backups = Backups::made(1);
+        all.tell(&Command::SetBackups(backups.clone()), &a.0);
+        assert_eq!(told(&mut b).len(), 1);
+        assert_eq!(all.backups(), Some(backups));
         all.tell(&Command::SetPassphrase(Some(Passphrase("p".into()))), &b.0);
         assert_eq!(told(&mut a).len(), 1);
         all.tell(&Command::SetDisplayName("Al".into()), &a.0);

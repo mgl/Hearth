@@ -1,6 +1,7 @@
 //! A profile that comes back from a backup.
 
 use super::*;
+use crate::store::BackupKey;
 
 impl Engine {
     /// Whether the profile of `backup` took the place of this one, which
@@ -40,6 +41,27 @@ impl Engine {
                 false
             }
         }
+    }
+
+    pub(super) fn back_up(&mut self, passphrase: &Passphrase) {
+        let key = BackupKey::new(&passphrase.0);
+        match key.and_then(|k| self.st.backup(&k, now_millis())) {
+            Ok(b) => self.emit(Event::Backup(b)),
+            Err(e) => self.error(text!(
+                "Could not back up: %{error}",
+                error = format!("{e:#}")
+            )),
+        }
+    }
+
+    pub(super) fn back_up_daily(&mut self) {
+        let daily = self.st.backups.daily.as_ref();
+        let made = daily.and_then(|d| {
+            let made = self.st.backup(&d.key, now_millis());
+            made.inspect_err(|e| tracing::error!("no backup today: {e:#}"))
+                .ok()
+        });
+        self.emit(Event::DailyBackup(made));
     }
 
     /// After a restoration, tell those we know. It also gives them a session
@@ -225,8 +247,8 @@ mod tests {
         let none = postcard::to_allocvec(&*b.e.st.tokens.lock()).unwrap();
         let some = [&[7; 32][..], &none[32..]].concat();
         *b.e.st.tokens.lock() = postcard::from_bytes(&some).unwrap();
-        assert!(b.e.st.backup("").is_err());
-        let backup = b.e.st.backup("open").unwrap();
+        let key = BackupKey::new("open").unwrap();
+        let backup = b.e.st.backup(&key, 0).unwrap();
         assert!(!b.e.restore(&backup, "open", &[]), "in use");
         let mut new = Bench::new("backup-new");
         assert!(!new.e.restore(&backup, "wrong", &[]));
@@ -243,5 +265,40 @@ mod tests {
         let tokens = postcard::to_allocvec(&*new.e.st.tokens.lock()).unwrap();
         assert_eq!(tokens, none, "they serve once");
         assert!(new.e.storage.sealer.has_passphrase());
+    }
+
+    #[tokio::test]
+    async fn the_backup_of_the_day_needs_nobody() {
+        let mut b = Bench::new("backup-daily");
+        let made = |b: &mut Bench| {
+            b.e.command(Command::BackUpDaily);
+            let mut told = std::iter::from_fn(|| b.events.try_recv().ok());
+            told.find_map(|e| match e {
+                Event::DailyBackup(made) => Some(made),
+                _ => None,
+            })
+        };
+        assert_eq!(made(&mut b), Some(None), "none was asked for");
+        let key = BackupKey::new("open").unwrap();
+        assert!(key.opens_with("open") && !key.opens_with("Open"));
+        assert_eq!(format!("{key:?}"), "BackupKey(…)");
+        let backups = Backups {
+            daily: Some(DailyBackup::new("folder".as_ref(), key, 0)),
+            ..Backups::default()
+        };
+        b.e.command(Command::SetBackups(backups.clone()));
+        assert!(b.e.dirty);
+        assert_eq!(b.e.snapshot().backups, backups);
+        let by_hand = Passphrase("by hand".into());
+        b.e.command(Command::Backup(by_hand));
+        let mut told = std::iter::from_fn(|| b.events.try_recv().ok());
+        assert!(told.any(|e| matches!(e, Event::Backup(_))));
+        let backup = made(&mut b).flatten().unwrap();
+        assert_eq!(b.e.st.backups, backups, "the app says when it is written");
+        let mut new = Bench::new("backup-daily-new");
+        assert!(!new.e.restore(&backup, "wrong", &[]));
+        assert!(new.e.restore(&backup, "open", &[]));
+        assert_eq!(new.e.st.backups.daily, None, "that folder is elsewhere");
+        assert!(new.e.st.backups.last.is_some());
     }
 }

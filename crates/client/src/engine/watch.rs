@@ -14,6 +14,7 @@ impl Engine {
             if self.notes.recording.is_some() {
                 self.stop_recording(false);
             }
+            self.end_trial();
             self.stop_voice();
             self.cancel_linking();
             return;

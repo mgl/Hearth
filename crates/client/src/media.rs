@@ -32,6 +32,26 @@ pub struct IncomingFrame {
     pub payload: Vec<u8>,
 }
 
+/// How loud, in percent.
+pub struct Loud(AtomicU8);
+
+impl Default for Loud {
+    fn default() -> Self {
+        Self(AtomicU8::new(100))
+    }
+}
+
+#[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
+impl Loud {
+    pub fn set(&self, percent: u8) {
+        self.0.store(percent, Ordering::Relaxed);
+    }
+
+    pub fn gain(&self) -> f32 {
+        f32::from(self.0.load(Ordering::Relaxed)) / 100.0
+    }
+}
+
 #[derive(Default)]
 #[cfg_attr(not(any(native_audio, target_arch = "wasm32")), allow(dead_code))]
 pub struct MediaShared {
@@ -80,6 +100,9 @@ pub struct MediaShared {
     pub mic_level: AtomicU32,
     /// [`crate::api::VoiceSettings`] bits, read by the audio threads.
     pub voice: AtomicU8,
+    /// [`crate::api::Loudness`], for the audio threads.
+    pub microphone: Loud,
+    pub speakers: Loud,
     /// How much louder or quieter to play people, when that changed: the
     /// mixer takes it.
     pub gains: Mutex<Option<HashMap<IdentityKey, f32>>>,

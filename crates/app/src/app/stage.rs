@@ -15,6 +15,28 @@ pub(super) struct Stage {
     large: Option<Shown>,
     /// It takes the place of the conversation.
     whole: bool,
+    /// Those in a window of their own.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) detached: HashMap<Shown, super::detached::Open>,
+}
+
+impl Stage {
+    /// Whether a video is in a window of its own.
+    fn is_detached(&self, of: &Shown) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.detached.contains_key(of);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = of;
+            false
+        }
+    }
+
+    /// The conversation comes back once nothing is above it.
+    pub(super) fn leave_room(&mut self, all: &[(Shown, bool)]) {
+        self.large = self.large.filter(|of| !self.is_detached(of));
+        self.whole &= !all.iter().all(|(of, _)| self.is_detached(of));
+    }
 }
 
 /// As many columns as rows, or one more: `n` tiles in rows of this many.
@@ -44,8 +66,12 @@ impl HearthApp {
                         // one may still come after its video ended
                         if on_stage.iter().any(|(s, _)| *s == of) {
                             let size = p.size(0);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(open) = this.stage.detached.get(&of) {
+                                open.draw(cx);
+                            }
                             match this.stage.pictures.insert(of, p) {
-                                Some(old) => drop(window.drop_image(old)),
+                                Some(old) => cx.drop_image(old, Some(window)),
                                 None => tracing::debug!(
                                     "ui: {:?} of {}: {} x {}",
                                     of.1,
@@ -81,7 +107,12 @@ impl HearthApp {
 
     /// The call changed: forget the videos that ended, and bring forward a
     /// screen that someone starts to show.
-    pub(super) fn set_stage(&mut self, before: &[(Shown, bool)], window: &mut Window) {
+    pub(super) fn set_stage(
+        &mut self,
+        before: &[(Shown, bool)],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let now = self.on_stage();
         let there = |list: &[(Shown, bool)], of: &Shown| list.iter().any(|(s, _)| s == of);
         let gone: Vec<_> = (self.stage.pictures.keys().copied())
@@ -89,7 +120,11 @@ impl HearthApp {
             .collect();
         for of in gone {
             if let Some(p) = self.stage.pictures.remove(&of) {
-                let _ = window.drop_image(p);
+                cx.drop_image(p, Some(window));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(open) = self.stage.detached.remove(&of) {
+                open.close(cx);
             }
         }
         self.stage.large = self.stage.large.filter(|of| there(&now, of));
@@ -100,14 +135,19 @@ impl HearthApp {
         if screen.is_some() {
             self.stage.large = screen;
         }
-        self.stage.whole &= !now.is_empty();
+        self.stage.leave_room(&now);
     }
 
     /// Handles [`Event::Call`].
-    pub(super) fn set_call(&mut self, call: Option<CallView>, window: &mut Window) {
+    pub(super) fn set_call(&mut self, call: Option<CallView>, window: &mut Window, cx: &mut App) {
         let before = self.on_stage();
+        let showed = self.call.as_ref().is_some_and(|c| c.screen);
         self.call = call;
-        self.set_stage(&before, window);
+        if showed && self.call.as_ref().is_none_or(|c| !c.screen) {
+            // the next one is another thing to show
+            self.set_smooth_screen(false);
+        }
+        self.set_stage(&before, window, cx);
     }
 
     pub(super) fn toggle_camera(&mut self) {
@@ -136,18 +176,19 @@ impl HearthApp {
     }
 
     pub(super) fn render_stage(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
-        let all = self.on_stage();
+        let mut all = self.on_stage();
+        all.retain(|(of, _)| !self.stage.is_detached(of));
         if all.is_empty() {
             return None;
         }
         let whole = self.stage.whole;
         let large = self.stage.large;
-        let tile = |of: Shown, stalled, cx: &mut Context<Self>| self.tile(of, stalled, p, cx);
+        let tile = |of: Shown, cx: &mut Context<Self>| self.tile(of, p, cx);
         let tiles = match all.iter().find(|(of, _)| Some(*of) == large) {
-            Some((of, stalled)) => {
+            Some((of, _)) => {
                 let others: Vec<_> = all.iter().filter(|(o, _)| o != of).collect();
                 v_flex()
-                    .child(h_flex().flex_1().min_h_0().child(tile(*of, *stalled, cx)))
+                    .child(h_flex().flex_1().min_h_0().child(tile(*of, cx)))
                     .when(!others.is_empty(), |d| {
                         d.child(
                             h_flex()
@@ -156,23 +197,23 @@ impl HearthApp {
                                 .h(px(STRIP_H))
                                 .gap_2()
                                 .overflow_x_scroll()
-                                .children(others.into_iter().map(|(of, stalled)| {
+                                .children(others.into_iter().map(|(of, _)| {
                                     div()
                                         .flex_none()
                                         .w(px(STRIP_H * 16. / 9.))
                                         .h_full()
                                         .flex()
-                                        .child(tile(*of, *stalled, cx))
+                                        .child(tile(*of, cx))
                                 })),
                         )
                     })
             }
             None => v_flex().children(all.chunks(columns(all.len())).map(|row| {
-                h_flex().flex_1().min_h_0().gap_2().children(
-                    row.iter()
-                        .map(|(of, stalled)| tile(*of, *stalled, cx))
-                        .collect::<Vec<_>>(),
-                )
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .children(row.iter().map(|(of, _)| tile(*of, cx)).collect::<Vec<_>>())
             })),
         };
         Some(
@@ -241,30 +282,55 @@ impl HearthApp {
         self.call.as_ref().map_or_default(|c| c.absence)
     }
 
-    fn tile(&self, of: Shown, stalled: bool, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (who, source) = of;
-        let name = match (who, source) {
-            (Some(id), Source::Camera) => self.name_of(&id),
-            (Some(id), Source::Screen) => t!("%{name} · Screen", name = self.name_of(&id)).into(),
+    pub(super) fn video_name(&self, (who, source): &Shown) -> SharedString {
+        match (who, source) {
+            (Some(id), Source::Camera) => self.name_of(id).into(),
+            (Some(id), Source::Screen) => t!("%{name} · Screen", name = self.name_of(id)).into(),
             (None, Source::Camera) => t!("You").into(),
             (None, Source::Screen) => t!("Your screen").into(),
+        }
+    }
+
+    /// The last picture of a video, what to say in its place or over it, and
+    /// whether it is an old one.
+    pub(super) fn picture_of_video(
+        &self,
+        of: &Shown,
+    ) -> (Option<Arc<RenderImage>>, Option<Cow<'static, str>>, bool) {
+        let stalled = self
+            .on_stage()
+            .iter()
+            .any(|(o, stalled)| o == of && *stalled);
+        let picture = self.stage.pictures.get(of).cloned();
+        let ours = *of == (None, Source::Screen);
+        let absent = self.absence() == Absence::Absent && !ours;
+        let note = match &picture {
+            _ if absent => Some(t!("Paused while you are away")),
+            _ if stalled => Some(t!("Paused: the connection is too weak")),
+            _ if ours => Some(t!("You are sharing your screen")),
+            None => Some(t!("Starting…")),
+            _ => None,
         };
+        (picture, note, stalled || absent)
+    }
+
+    fn tile(&self, of: Shown, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (who, source) = of;
+        let name = self.video_name(&of);
         let id = who.map_or("me".into(), |id| hex(&id));
         let speaking =
             source == Source::Camera && self.level_of(&who.unwrap_or(self.me)) > SPEAKING;
-        let picture = self.stage.pictures.get(&of).cloned();
+        let (picture, note, dim) = self.picture_of_video(&of);
+        let small = self.stage.large.is_some_and(|large| large != of);
         let white = gpui::white();
-        // what to say in place of a picture, or over the last one
-        let absent = self.absence() == Absence::Absent && of != (None, Source::Screen);
-        let note = match (&picture, of) {
-            _ if absent => Some(t!("Paused while you are away")),
-            _ if stalled => Some(t!("Paused: the connection is too weak")),
-            (_, (None, Source::Screen)) => Some(t!("You are sharing your screen")),
-            (None, _) => Some(t!("Starting…")),
-            _ => None,
+        let told = match &note {
+            Some(note) => format!("{name}, {note}"),
+            None => name.to_string(),
         };
         div()
             .id(ElementId::Name(format!("tile-{source:?}-{id}").into()))
+            .pressable(Role::Button, told, p)
+            .ringed(p)
             .relative()
             .flex_1()
             .min_w_0()
@@ -291,7 +357,7 @@ impl HearthApp {
                     .inset_0()
                     .size_full()
                     .object_fit(ObjectFit::Contain)
-                    .when(stalled || absent, |d| d.opacity(0.4))
+                    .when(dim, |d| d.opacity(0.4))
             }))
             .children(note.map(|note| {
                 v_flex()
@@ -303,7 +369,12 @@ impl HearthApp {
                     .text_sm()
                     .text_center()
                     .text_color(white)
+                    .gap_2()
                     .child(note)
+                    // where there is room
+                    .when(of == (None, Source::Screen) && !small, |d| {
+                        d.child(self.screen_look(cx))
+                    })
             }))
             .child(
                 h_flex()
@@ -323,6 +394,75 @@ impl HearthApp {
                     })
                     .child(div().truncate().child(name)),
             )
+            .map(|d| self.with_window_button(d, of, cx))
+    }
+
+    /// A page has no other window.
+    #[cfg(target_arch = "wasm32")]
+    fn with_window_button(
+        &self,
+        tile: Stateful<Div>,
+        _: Shown,
+        _: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        tile
+    }
+
+    /// Not for our own videos, that we need not watch.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn with_window_button(
+        &self,
+        tile: Stateful<Div>,
+        of: Shown,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let button = Button::new("own-window")
+            .icon(I::AppWindow)
+            .xsmall()
+            .tooltip(t!("Open in its own window"))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.detach(of, cx)));
+        tile.when(of.0.is_some(), |d| {
+            d.child(div().absolute().bottom_1().right_1().child(button))
+        })
+    }
+
+    fn set_smooth_screen(&mut self, on: bool) {
+        if self.smooth_screen != on {
+            self.smooth_screen = on;
+            self.client.send(Command::SetSmoothScreen(on));
+        }
+    }
+
+    /// What comes first in the screen we show.
+    pub(super) fn screen_look(&self, cx: &mut Context<Self>) -> Div {
+        let looks = [
+            (
+                false,
+                t!("Sharp"),
+                t!("For text: every detail, fewer pictures a second."),
+            ),
+            (
+                true,
+                t!("Smooth"),
+                t!("For a film or a game: more pictures a second, less detail."),
+            ),
+        ];
+        h_flex()
+            .gap_2()
+            .children(looks.map(|(smooth, label, help)| {
+                Button::new(("look", usize::from(smooth)))
+                    .label(label)
+                    .small()
+                    .tooltip(help)
+                    .map(|b| match self.smooth_screen == smooth {
+                        true => b.primary(),
+                        false => b.outline(),
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_smooth_screen(smooth);
+                        cx.notify();
+                    }))
+            }))
     }
 
     pub(super) fn share_sound(&mut self, on: bool) {

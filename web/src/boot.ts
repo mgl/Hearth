@@ -2,13 +2,17 @@
 // Content-Security-Policy allows scripts from this origin only).
 import init from './pkg/hearth_app.js';
 
+// notifications on a phone; it keeps nothing of the page
+navigator.serviceWorker?.register('sw.js', { type: 'module' }).catch(console.warn);
+
 const boot = document.getElementById('boot')!;
 if (window.top !== window) {
   // a page around this one could have its buttons clicked unseen; a host
   // that sends headers says so with `frame-ancestors`
   boot.textContent = 'Hearth does not run inside another page.';
 } else if (!('WebTransport' in window)) {
-  boot.textContent = 'This browser does not support WebTransport.';
+  boot.textContent =
+    'Hearth needs a recent Chrome, Edge or other Chromium: this browser has no WebTransport.';
 } else {
   try {
     await init();

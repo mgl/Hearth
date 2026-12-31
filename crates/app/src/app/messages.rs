@@ -3,15 +3,10 @@
 
 use super::picker::PickFor;
 use super::sending::Chosen;
-use super::text::Words;
 use super::*;
-use gpui::{Anchor, ClipboardEntry, HighlightStyle, MouseButton, MouseDownEvent, UnderlineStyle};
+use gpui::{Anchor, ClipboardEntry, MouseButton, Point};
 use gpui_component::popover::Popover;
-use std::ops::Range;
-
-/// After a sign, asks for it as an emoji.
-#[cfg(any(target_os = "linux", target_arch = "wasm32"))]
-const IN_COLOR: char = '\u{fe0f}';
+use hearth_client::markup::plain;
 
 /// Lines of a passage quoted that show above an answer.
 const QUOTE_LINES: usize = 6;
@@ -57,21 +52,6 @@ pub(super) fn emoji(text: &str) -> Div {
     e
 }
 
-/// Where a text asks for an emoji in color though its font may have the sign
-/// in black and white, like the heart, with the font that has it.
-fn in_color(text: &str) -> Vec<(Range<usize>, SharedString)> {
-    #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
-    if text.contains(IN_COLOR) {
-        use unicode_segmentation::UnicodeSegmentation;
-        let signs = (text.grapheme_indices(true)).filter(|(_, g)| g.contains(IN_COLOR));
-        return signs
-            .map(|(at, g)| (at..at + g.len(), crate::assets::EMOJI_FONT.into()))
-            .collect();
-    }
-    let _ = text;
-    Vec::new()
-}
-
 /// `emojis` in lines of `width`, each of which calls `pick`.
 fn emoji_grid(
     emojis: &'static [&str],
@@ -104,68 +84,48 @@ fn fmt_length(secs: u32) -> String {
     }
 }
 
-/// Lines and characters of a message shown at first.
-const FOLD_LINES: usize = 30;
-const FOLD_CHARS: usize = 3000;
-
-/// The start of a text too long to show at once.
-fn fold(text: &str) -> Option<&str> {
-    let line = text.match_indices('\n').nth(FOLD_LINES - 1).map(|l| l.0);
-    let char = text.char_indices().nth(FOLD_CHARS).map(|c| c.0);
-    let end = line.into_iter().chain(char).min()?;
-    Some(text[..end].trim_end())
-}
-
-/// Where the links of a text are: web pages, and invites to Hearth.
-fn links(text: &str) -> Vec<Range<usize>> {
-    let mut links: Vec<Range<usize>> = Vec::new();
-    for (start, _) in text.match_indices("://") {
-        let Some(scheme) = ["https", "http", "hearth"]
-            .into_iter()
-            .find(|s| text[..start].ends_with(s))
-        else {
-            continue;
-        };
-        let from = start - scheme.len();
-        let inside = links.last().is_some_and(|l| from < l.end);
-        if inside || text[..from].ends_with(char::is_alphanumeric) {
-            continue;
-        }
-        let rest = &text[from..];
-        let end = rest.find(|c: char| c.is_whitespace() || "<>\"".contains(c));
-        let mut link = &rest[..end.unwrap_or(rest.len())];
-        let count = |c| link.matches(c).count();
-        let mut unopened = count(')').saturating_sub(count('('));
-        // what ends the sentence is not the link's, nor a parenthesis it does
-        // not open
-        while let Some(shorter) = link
-            .strip_suffix(|c| ".,;:!?'*_…»".contains(c))
-            .or_else(|| {
-                let shorter = link.strip_suffix(')').filter(|_| unopened > 0)?;
-                unopened -= 1;
-                Some(shorter)
-            })
-        {
-            link = shorter;
-        }
-        if link.len() > scheme.len() + 3 {
-            links.push(from..from + link.len());
-        }
+/// A call, in the conversation.
+pub(super) fn call_name(end: CallEnd, outgoing: bool) -> Cow<'static, str> {
+    match (end, outgoing) {
+        (CallEnd::Missed, false) => t!("Missed call"),
+        (CallEnd::Missed, true) => t!("Call, no answer"),
+        (CallEnd::Declined, false) => t!("Call, which you declined"),
+        (CallEnd::Declined, true) => t!("Call, declined"),
+        (CallEnd::Ended { secs }, _) => t!("Call, %{time}", time = fmt_length(secs)),
     }
-    links
 }
+
+/// A word found that many characters away may be out of sight.
+const NEAR: usize = 16;
 
 /// The first line of a message with one of `words`, or else its first line,
 /// or the name of its file.
 pub(super) fn excerpt(m: &MessageView, words: &[&str]) -> String {
     let holds = |l: &&str| words.iter().any(|w| l.to_lowercase().contains(w));
-    let line = m.body.lines().find(holds).or(m.body.lines().next());
+    let body = plain(&m.body);
+    let line = body.lines().find(holds).or(body.lines().next());
     match (&m.attachment, line) {
-        (_, Some(line)) => line.chars().take(200).collect(),
+        (_, Some(line)) => near(line, words).chars().take(200).collect(),
         (Some(a), None) if a.is_voice() => t!("Voice message").into(),
         (Some(a), None) => a.name.clone(),
         (None, None) => String::new(),
     }
+}
+
+/// `line`, without its start when the first of `words` is far from it.
+fn near<'a>(line: &'a str, words: &[&str]) -> Cow<'a, str> {
+    let first = form::places(line, words).first().map_or(0, |r| r.start);
+    if line[..first].chars().count() <= NEAR {
+        return line.into();
+    }
+    let (back, _) = (line[..first].char_indices().rev())
+        .nth(NEAR / 2)
+        .expect("there are more");
+    // from the start of a word, if there is one
+    let from = line[back..first]
+        .find(' ')
+        .map_or(first, |space| back + space + 1);
+    format!("…{}", &line[from..]).into()
 }
 
 /// The day of the messages below.
@@ -392,7 +352,11 @@ impl HearthApp {
             Composing::Reply(r) => {
                 let title = t!("Replying to %{name}", name = self.name_of(&m.from));
                 match m.quoted(r) {
-                    Some(quote) => (I::Quote, title, quote.lines().collect::<Vec<_>>().join(" ")),
+                    Some(quote) => (
+                        I::Quote,
+                        title,
+                        plain(quote).lines().collect::<Vec<_>>().join(" "),
+                    ),
                     None => (I::Reply, title, excerpt(m, &[])),
                 }
             }
@@ -471,6 +435,28 @@ impl HearthApp {
             .into_any_element()
     }
 
+    /// A message, as a screen reader says it.
+    fn told(&self, m: &MessageView) -> String {
+        let from = match m.outgoing {
+            true => t!("You").into(),
+            false => self.name_of(&m.from),
+        };
+        let text = match m.body.is_empty() {
+            true => excerpt(m, &[]),
+            false => plain(&m.body),
+        };
+        let mut told = format!("{from}, {}: {text}", fmt_clock(m.ts));
+        let state = match m.status {
+            MessageStatus::Failed => Some(t!("Not sent")),
+            _ if m.edited => Some(t!("Edited")),
+            _ => None,
+        };
+        if let Some(state) = state {
+            told += &format!(" ({state})");
+        }
+        told
+    }
+
     /// A message; `grouped` with the one before, it does not name its author.
     fn render_row(
         &mut self,
@@ -500,7 +486,7 @@ impl HearthApp {
                         d.child(
                             div()
                                 .text_color(if pending { p.muted_fg } else { p.fg })
-                                .child(self.render_text(ix, &m, cx)),
+                                .child(self.render_text(ix, &m, p, cx)),
                         )
                     })
                     .children(attachment)
@@ -544,8 +530,27 @@ impl HearthApp {
             .rounded(p.radius)
             .relative()
             .id(format!("message-{}", hex(&id)))
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                if *over {
+            .reached(Role::ListItem, self.told(&m), p)
+            // what is typed after a click is for the composer
+            .on_mouse_down(MouseButton::Left, {
+                let focus = self.focus.clone();
+                move |_, window, cx| {
+                    if !window.default_prevented() {
+                        window.focus(&focus, cx);
+                        window.prevent_default();
+                    }
+                }
+            })
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                // Enter does what a right click does
+                if let ClickEvent::Keyboard(e) = e {
+                    let at = e.bounds.origin + gpui::point(px(64.), px(24.));
+                    this.open_message_menu(id, at, window, cx);
+                }
+            }))
+            // a finger is over nothing: a long press opens the menu instead
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
+                if *over && !window.last_input_was_touch() {
                     this.hovered = Some(id);
                 } else {
                     this.hovered.take_if(|h| *h == id);
@@ -553,7 +558,7 @@ impl HearthApp {
                 this.panes.draw_main(cx);
             }))
             .when(self.marked == Some(m.id), |d| d.bg(p.warning.opacity(0.12)))
-            .on_mouse_down(MouseButton::Right, Self::shows_menu(id, cx))
+            .on_menu(Self::shows_menu(id, cx))
             .hover(move |s| s.bg(hover));
         let row = if grouped {
             row.py_0p5()
@@ -563,7 +568,7 @@ impl HearthApp {
             let name = self.name_of(&m.from);
             row.pt_3()
                 .pb_0p5()
-                .child(div().pt_0p5().child(self.person(
+                .child(div().pt_0p5().child(self.person_beside(
                     format!("face-{}", hex(&id)),
                     m.from,
                     self.face(&m.from, 40.),
@@ -607,20 +612,18 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (what, color) = match (end, m.outgoing) {
-            (CallEnd::Missed, false) => (t!("Missed call"), p.danger),
-            (CallEnd::Missed, true) => (t!("Call, no answer"), p.muted_fg),
-            (CallEnd::Declined, false) => (t!("Call, which you declined"), p.muted_fg),
-            (CallEnd::Declined, true) => (t!("Call, declined"), p.muted_fg),
-            (CallEnd::Ended { secs }, _) => {
-                (t!("Call, %{time}", time = fmt_length(secs)), p.muted_fg)
-            }
+        let what = call_name(end, m.outgoing);
+        let color = match (end, m.outgoing) {
+            (CallEnd::Missed, false) => p.danger,
+            _ => p.muted_fg,
         };
         let (conv, id) = (m.conv, m.id);
         h_flex()
             .id(format!("call-{}", hex(&id)))
+            .role(Role::ListItem)
+            .aria_label(format!("{what}, {}", fmt_clock(m.ts)))
             .group(MESSAGE)
-            .on_mouse_down(MouseButton::Right, Self::shows_menu(id, cx))
+            .on_menu(Self::shows_menu(id, cx))
             .px_5()
             .py_1p5()
             .gap_3()
@@ -650,13 +653,13 @@ impl HearthApp {
             )
     }
 
-    /// What a right click on a message does.
-    fn shows_menu(
+    /// What a right click or a long press on a message does.
+    pub(super) fn shows_menu(
         id: MsgId,
         cx: &mut Context<Self>,
-    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-            this.open_message_menu(id, e.position, window, cx)
+    ) -> impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, at: &Point<Pixels>, window, cx| {
+            this.open_message_menu(id, *at, window, cx)
         })
     }
 
@@ -681,90 +684,6 @@ impl HearthApp {
         } else {
             self.client.send(Command::DeleteMessage { conv, id });
         }
-    }
-
-    /// A message's text, of which only the start shows if it is long.
-    fn render_text(&self, ix: usize, m: &MessageView, cx: &mut Context<Self>) -> AnyElement {
-        let Some(start) = fold(&m.body) else {
-            return self.render_words(ix, m.id, &m.body, cx).into_any_element();
-        };
-        let (id, open) = (m.id, self.unfolded.contains(&m.id));
-        let text = if open { &m.body } else { start };
-        let more = if open {
-            t!("Show less")
-        } else {
-            t!("Show more")
-        };
-        let turn = cx.listener(move |this, _: &ClickEvent, _, cx| {
-            if !this.unfolded.remove(&id) {
-                this.unfolded.insert(id);
-            }
-            this.remeasure(id);
-            cx.notify();
-        });
-        v_flex()
-            .items_start()
-            .gap_1()
-            .child(self.render_words(ix, id, text, cx))
-            .child(
-                Button::new(SharedString::from(format!("fold-{}", hex(&id))))
-                    .label(more)
-                    .link()
-                    .small()
-                    .on_click(turn),
-            )
-            .into_any_element()
-    }
-
-    /// The text `body` of the message at `ix`, whose links open.
-    fn render_words(&self, ix: usize, id: MsgId, body: &str, cx: &mut Context<Self>) -> Words {
-        let words = Words::new(
-            format!("text-{}-{}", hex(&id), body.len()),
-            body.to_string(),
-            ix,
-            self.aimed.clone(),
-        );
-        let links = links(body);
-        let mut named = self.mentions_in(body);
-        named.retain(|(r, _)| !links.iter().any(|l| l.contains(&r.start)));
-        let mut colored = in_color(body);
-        colored.retain(|(r, _)| {
-            let styled = links.iter().chain(named.iter().map(|(r, _)| r));
-            !styled.into_iter().any(|s| s.contains(&r.start))
-        });
-        if links.is_empty() && named.is_empty() && colored.is_empty() {
-            return words;
-        }
-        let warning = cx.theme().warning;
-        let named = named.into_iter().map(|(r, us)| {
-            let style = HighlightStyle {
-                font_weight: Some(FontWeight::SEMIBOLD),
-                background_color: us.then(|| warning.opacity(0.25)),
-                ..Default::default()
-            };
-            (r, style)
-        });
-        let style = HighlightStyle {
-            underline: Some(UnderlineStyle {
-                thickness: px(1.),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let mut styles: Vec<_> = links.iter().map(|l| (l.clone(), style)).collect();
-        styles.extend(named);
-        // a font is for a whole run: each of these is one
-        styles.extend((colored.iter()).map(|(r, _)| (r.clone(), HighlightStyle::default())));
-        styles.sort_by_key(|(r, _)| r.start);
-        let view = cx.entity();
-        words
-            .styled(|text| {
-                text.with_highlights(styles)
-                    .with_font_family_overrides(colored)
-            })
-            .links(links, move |link, window, cx| {
-                view.update(cx, |this, cx| this.open_link(link, window, cx))
-            })
     }
 
     /// Picks an emoji for the composer.
@@ -818,7 +737,10 @@ impl HearthApp {
             .border_color(p.border)
             .text_xs()
             .text_color(p.muted_fg);
-        let go = cx.listener(move |this, _: &ClickEvent, _, cx| this.show_message(to, cx));
+        let go = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.show_message(to, cx)
+        });
         let Some(m) = self.find(to) else {
             return if self.has_older() {
                 quote
@@ -843,7 +765,7 @@ impl HearthApp {
                 .w_full()
                 .text_sm()
                 .line_clamp(QUOTE_LINES)
-                .child(passage.to_string());
+                .child(plain(passage));
             return quote
                 .flex_col()
                 .items_start()
@@ -997,6 +919,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_excerpt_starts_near_what_was_sought() {
+        let line = "we could all meet for a dinner on friday";
+        assert_eq!(near(line, &[]), line);
+        assert_eq!(near(line, &["meet"]), line);
+        assert_eq!(near(line, &["dinner"]), "…for a dinner on friday");
+        assert_eq!(near(&"é".repeat(30), &["x"]), "é".repeat(30));
+        let long = format!("{}x", "é".repeat(30));
+        assert_eq!(near(&long, &["x"]), "…x");
+    }
+
+    #[test]
     fn calls_have_a_readable_length() {
         for (secs, expected) in [
             (0, "0 s"),
@@ -1006,61 +939,6 @@ mod tests {
             (3900, "1 h 05"),
         ] {
             assert_eq!(fmt_length(secs), expected);
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn signs_are_in_color_only_when_asked_for_and_whole() {
-        let text = "é ❤ ❤️ 🔥 👩‍❤️‍👨 1️⃣";
-        let found = in_color(text);
-        let signs: Vec<_> = found.iter().map(|(r, _)| &text[r.clone()]).collect();
-        assert_eq!(signs, ["❤️", "👩‍❤️‍👨", "1️⃣"]);
-        assert!(in_color("plain ❤").is_empty());
-    }
-
-    #[test]
-    fn a_long_message_shows_its_start() {
-        assert_eq!(fold("hello\nyou"), None);
-        assert_eq!(fold(&"a\n".repeat(FOLD_LINES - 1)), None);
-        let lines = "a\n".repeat(4000);
-        assert_eq!(fold(&lines).unwrap().lines().count(), FOLD_LINES);
-        assert_eq!(fold(&"é".repeat(FOLD_CHARS)), None);
-        let long = "é".repeat(8000);
-        assert_eq!(fold(&long).unwrap().chars().count(), FOLD_CHARS);
-        assert_eq!(fold(&"\n".repeat(40)), Some(""));
-    }
-
-    #[test]
-    fn a_link_with_a_long_tail_is_found_at_once() {
-        let text = format!("http://a.b/(x){}", ")".repeat(1_000_000));
-        let found = links(&text);
-        assert_eq!(found.len(), 1);
-        assert_eq!(&text[found[0].clone()], "http://a.b/(x)");
-    }
-
-    #[test]
-    fn links_end_where_people_expect() {
-        for (text, expected) in [
-            ("see https://a.b/c?d=e#f.", &["https://a.b/c?d=e#f"][..]),
-            (
-                "(http://a.b) and https://w/X_(y)",
-                &["http://a.b", "https://w/X_(y)"],
-            ),
-            (
-                "<https://é.fr/ü>, «https://a.b»",
-                &["https://é.fr/ü", "https://a.b"],
-            ),
-            ("hearth://add/7Hq?name=Bob!", &["hearth://add/7Hq?name=Bob"]),
-            (
-                "https://a.b/?u=https://c.d",
-                &["https://a.b/?u=https://c.d"],
-            ),
-            ("ftp://a xhttp://b https:// http://...", &[]),
-            ("://", &[]),
-        ] {
-            let found: Vec<_> = links(text).into_iter().map(|l| &text[l]).collect();
-            assert_eq!(found, expected, "{text}");
         }
     }
 }

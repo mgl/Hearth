@@ -82,20 +82,18 @@ fn load(cx: &mut App) {
     }
 }
 
-/// Start with `forced` (`HEARTH_THEME=light|dark`), or as the system is, and
-/// follow its changes.
+/// A window opens: with what was chosen in the one before it, or else with
+/// `forced` (`HEARTH_THEME=light|dark`), or as the system is. It follows the
+/// changes of the system.
 pub fn start(forced: Option<Appearance>, window: &mut Window, cx: &mut App) {
-    cx.set_global(Chosen {
-        appearance: forced.unwrap_or_default(),
-        forced: forced.is_some(),
-        ..Chosen::default()
-    });
-    load(cx);
-    follow(window, cx);
-}
-
-/// Show what was chosen in this window too.
-pub fn follow(window: &mut Window, cx: &mut App) {
+    if !cx.has_global::<Chosen>() {
+        cx.set_global(Chosen {
+            appearance: forced.unwrap_or_default(),
+            forced: forced.is_some(),
+            ..Chosen::default()
+        });
+        load(cx);
+    }
     apply(window, cx);
     window.observe_window_appearance(apply).detach();
 }

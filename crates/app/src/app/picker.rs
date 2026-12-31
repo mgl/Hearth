@@ -98,6 +98,21 @@ fn find(text: &str) -> Vec<&'static Emoji> {
     found.into_iter().map(|(_, e)| e).collect()
 }
 
+/// The emojis with a short name that begins with `text`, or with a word that
+/// does, and that name; the best first.
+pub(super) fn begun(text: &str, max: usize) -> Vec<(&'static Emoji, &'static str)> {
+    let words = [text.to_lowercase()];
+    let best = |e: &'static Emoji| {
+        let names = e.shortcodes().filter_map(|s| Some((rank(s, &words)?, s)));
+        names.min_by_key(|(rank, name)| (*rank, name.len()))
+    };
+    let named = ALL.iter().filter_map(|e| Some((best(e)?, *e)));
+    let mut found: Vec<_> = named.filter(|((rank, _), _)| *rank < 4).collect();
+    found.sort_by_key(|((rank, name), _)| (*rank, name.len()));
+    found.truncate(max);
+    found.into_iter().map(|((_, name), e)| (e, name)).collect()
+}
+
 /// `e` with a skin tone, if it takes one.
 fn toned(e: &'static Emoji, tone: u8) -> &'static Emoji {
     let tone = TONES
@@ -266,6 +281,7 @@ impl Picker {
                 let (icon, name, line) = (*icon, name.clone(), *line);
                 div()
                     .id(("category", i))
+                    .pressable(Role::Button, name.clone(), p)
                     .size(px(30.))
                     .flex()
                     .items_center()
@@ -301,6 +317,7 @@ impl Picker {
             let e = toned(self.shown.emojis[i], self.settings.tone);
             div()
                 .id(("emoji", i))
+                .pressable(Role::Button, e.name(), p)
                 .size(px(CELL))
                 .flex()
                 .items_center()
@@ -326,13 +343,12 @@ impl Picker {
 
     /// The name of the emoji under the pointer, and the skin tones.
     fn render_footer(&self, p: Pal, cx: &mut Context<Self>) -> Div {
-        let hand = |tone| {
-            let hand = emojis::get("✋").expect("an emoji");
-            messages::emoji(toned(hand, tone).as_str())
-        };
+        let hand_of = |tone| toned(emojis::get("✋").expect("an emoji"), tone);
+        let hand = |tone| messages::emoji(hand_of(tone).as_str());
         let tone_button = |id: &'static str, tone: u8| {
             div()
                 .id((id, tone as usize))
+                .pressable(Role::Button, hand_of(tone).name(), p)
                 .size(px(30.))
                 .flex()
                 .flex_none()
@@ -490,6 +506,15 @@ pub(super) struct Picking {
 }
 
 impl HearthApp {
+    /// An emoji as the user has them, now one of those used last.
+    pub(super) fn use_emoji(&mut self, e: &'static Emoji) -> &'static str {
+        let e = toned(e, self.picker_settings.tone).as_str();
+        used(&mut self.picker_settings.recent, e);
+        let settings = self.picker_settings.clone();
+        self.client.send(Command::SetPicker(settings));
+        e
+    }
+
     /// Show the picker beside `at`, where the user clicked.
     pub(super) fn open_picker(
         &mut self,
@@ -556,7 +581,8 @@ impl HearthApp {
 
     pub(super) fn render_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let picking = self.picking.as_ref().filter(|_| self.reads())?;
-        let room = window.viewport_size() - gpui::size(px(2. * MARGIN), px(2. * MARGIN));
+        let around = gpui::size(px(2. * MARGIN), px(2. * MARGIN + ABOVE));
+        let room = window.fully_visible_bounds().size - around;
         let size = StyleRefinement::default()
             .w(px(WIDTH).min(room.width))
             .h(px(HEIGHT).min(room.height));
@@ -566,7 +592,11 @@ impl HearthApp {
             .snap_to_window_with_margin(px(MARGIN))
             .child(appear(
                 "picker",
-                div().child(picking.picker.clone().cached(size)),
+                div().child(gpui_base::cached_unless_a11y(
+                    picking.picker.clone().into(),
+                    size,
+                    window,
+                )),
             ));
         // a click elsewhere only closes it
         let behind = div()
@@ -590,6 +620,15 @@ mod tests {
 
     fn first(text: &str) -> Option<&'static str> {
         find(text).first().map(|e| e.as_str())
+    }
+
+    #[test]
+    fn a_short_name_begun_offers_emojis() {
+        let of = |text| -> Vec<_> { begun(text, 3).iter().map(|(e, _)| e.as_str()).collect() };
+        assert_eq!(of("fire")[0], "🔥");
+        assert_eq!(of("smil")[0], begun("smile", 1)[0].0.as_str());
+        assert_eq!(begun("a", 8).len(), 8);
+        assert!(of("ngry").is_empty() && of("qzx").is_empty());
     }
 
     #[test]

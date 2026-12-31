@@ -11,7 +11,7 @@ use super::*;
 use crate::boot::{Boot, Opened, Opener};
 use gpui::Focusable;
 use gpui_component::dialog::{Dialog, DialogFooter};
-use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu};
 use std::cell::Cell;
 
 mod backups;
@@ -168,7 +168,7 @@ pub(crate) struct Relays {
     unread: u32,
     idle: lock::Idle,
     /// Links and clicks on notifications, heard while the window is there.
-    _heard: [Task<()>; 2],
+    _heard: Vec<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -205,7 +205,7 @@ impl Relays {
                         None if link.is_empty() => {}
                         None => tracing::warn!("not a valid invite link"),
                     }
-                    window.activate_window();
+                    come_forward(window);
                 });
                 if followed.is_err() {
                     break;
@@ -257,7 +257,12 @@ impl Relays {
             closing: false,
             unread: 0,
             idle: lock::Idle::default(),
-            _heard: [links, clicks],
+            _heard: vec![
+                links,
+                clicks,
+                #[cfg(target_arch = "wasm32")]
+                Self::follow_page(window, cx),
+            ],
             _subs: vec![resized, keys],
         }
     }
@@ -461,6 +466,34 @@ impl Relays {
         }
     }
 
+    /// The "back" of the phone, and the page that shows again.
+    #[cfg(target_arch = "wasm32")]
+    fn follow_page(window: &Window, cx: &Context<Self>) -> Task<()> {
+        use crate::page::{self, Said};
+        let said = page::listen();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(said) = said.recv().await {
+                let heard = this.update_in(cx, |this, window, cx| match said {
+                    Said::Back => {
+                        let app = this.spaces.get(this.current).and_then(|s| s.app(cx));
+                        if let Some(app) = app.cloned() {
+                            app.update(cx, |app, cx| app.go_back(window, cx));
+                        }
+                        cx.notify();
+                    }
+                    Said::Shown => {
+                        for app in this.spaces.iter().filter_map(|s| s.app(cx)) {
+                            app.read(cx).client.reconnect_now();
+                        }
+                    }
+                });
+                if heard.is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
     // ---- Links ----
 
     /// Go to whom a link is about: on their relay, which it may be the first
@@ -620,6 +653,11 @@ impl Relays {
         first.push(Command::SetRelay(relay.to_string()));
         first.extend(link.map(Link::open));
         self.open(Profiles::fresh(), first, window, cx);
+        // the last backup does not have it
+        let app = self.spaces.get(self.current).and_then(|s| s.app(cx));
+        if let Some(app) = app {
+            app.read(cx).change_backups(Backups::sooner);
+        }
         self.save_order(cx).detach();
         self.show(self.spaces.len() - 1, false, window, cx);
         true
@@ -777,16 +815,16 @@ impl Relays {
                 });
                 let address = v_flex()
                     .gap_1()
-                    .child(Input::new(&d.address))
+                    .child(Input::new(&d.address).aria_label(t!("Relay")))
                     .child(small(relay_help(), p));
                 dialog
-                    .title(title)
+                    .titled(title)
                     .body(
                         v_flex()
                             .gap_4()
                             .child(note(why, p))
                             .child(field(t!("Relay"), address, p))
-                            .child(field(t!("Display name"), Input::new(&d.name), p))
+                            .child(entry(t!("Display name"), Input::new(&d.name), p))
                             .children(refusal(d.error.clone(), p)),
                     )
                     .footer(
@@ -797,11 +835,11 @@ impl Relays {
                     )
             }
             Some(Modal::Rename(_, name)) => dialog
-                .title(t!("Rename the relay"))
+                .titled(t!("Rename the relay"))
                 .body(
                     v_flex()
                         .gap_1()
-                        .child(field(t!("Name (only you see it)"), Input::new(name), p))
+                        .child(entry(t!("Name (only you see it)"), Input::new(name), p))
                         .child(small(
                             t!("Leave it empty for the name the relay gives itself."),
                             p,
@@ -815,7 +853,7 @@ impl Relays {
             Some(Modal::Remove(profile)) => {
                 let name = self.place(profile).map(|i| self.spaces[i].seen.title());
                 dialog
-                    .title(t!(
+                    .titled(t!(
                         "Remove “%{name}”?",
                         name = name.unwrap_or_default()
                     ))
@@ -855,8 +893,7 @@ impl Relays {
             view.update(cx, |this, _| this.menu = Some(shown));
             let item = |icon, label: Cow<'static, str>, on: bool, act: Do| {
                 let (view, profile) = (view.clone(), profile.clone());
-                PopupMenuItem::new(label)
-                    .icon(Icon::new(icon))
+                menus::item(icon, label)
                     .disabled(!on)
                     .on_click(move |_, window, cx| {
                         view.update(cx, |this, cx| act(this, &profile, window, cx))
@@ -995,6 +1032,8 @@ impl Relays {
         let profile = self.spaces[i].profile.clone();
         div()
             .id(ElementId::Name(format!("relay-{profile}").into()))
+            .pressable(Role::Tab, with_unread(&seen.title(), seen.unread), p)
+            .aria_selected(i == self.current)
             .relative()
             .flex()
             .flex_none()
@@ -1129,6 +1168,14 @@ impl Render for Relays {
         let p = Pal::of(cx);
         let space = self.spaces.get(self.current);
         let app = space.and_then(|s| s.app(cx)).cloned();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let depth = app
+                .as_ref()
+                .map(|a| a.update(cx, |a, cx| a.depth(window, cx)));
+            crate::page::set_depth(depth.unwrap_or_default());
+        }
+        let covered = covered(window);
         // where there is room for one thing, the rail goes with the
         // conversations
         let lists = app.as_ref().is_none_or(|a| a.read(cx).shows_list());
@@ -1174,6 +1221,10 @@ impl Render for Relays {
         v_flex()
             .size_full()
             .relative()
+            .pt(covered.top)
+            .pr(covered.right)
+            .pb(covered.bottom)
+            .pl(covered.left)
             .bg(p.bg)
             .text_color(p.fg)
             .key_context("HearthRelays")

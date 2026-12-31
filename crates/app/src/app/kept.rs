@@ -25,9 +25,24 @@ pub(crate) struct Kept {
     pub open: Option<(ConvId, Option<String>)>,
     drafts: HashMap<(ConvId, Option<String>), SharedString>,
     collapsed: BTreeSet<GroupId>,
+    /// Whether anything comes from its relay.
+    pub receives: bool,
 }
 
 impl Kept {
+    /// Of a profile that was opened without a window.
+    pub fn started(profile: &str, s: Snapshot) -> Self {
+        let contacts = s.contacts.iter();
+        let groups = s.groups.iter();
+        Self {
+            notices: Notices::new(profile.to_string()),
+            names: contacts.clone().map(|c| (c.id, c.name.clone())).collect(),
+            unread: to_read(contacts, groups),
+            receives: !s.display_name.is_empty() && s.relay.is_some() && !s.removed,
+            ..Self::default()
+        }
+    }
+
     pub fn answered(&mut self, call: CallId, cx: &App) {
         self.ringing.retain(|(c, _)| *c != call);
         self.notices.dismiss(|a| *a == About::Call(call), cx);
@@ -46,6 +61,16 @@ impl Kept {
     }
 }
 
+fn to_read<'a>(
+    contacts: impl Iterator<Item = &'a ContactView>,
+    groups: impl Iterator<Item = &'a GroupView>,
+) -> HashMap<ConvId, u32> {
+    contacts
+        .map(|c| (ConvId::Direct(c.id), c.to_read()))
+        .chain(groups.map(|g| (ConvId::Group(g.id), g.to_read())))
+        .collect()
+}
+
 impl HearthApp {
     /// The window is closed: what must be kept.
     pub(super) fn leave(&mut self, cx: &mut Context<Self>) -> (ClientHandle, Kept) {
@@ -61,10 +86,7 @@ impl HearthApp {
             notices: std::mem::take(&mut self.notices),
             ringing: std::mem::take(&mut self.incoming),
             names: contacts.clone().map(|c| (c.id, c.name.clone())).collect(),
-            unread: contacts
-                .map(|c| (ConvId::Direct(c.id), c.to_read()))
-                .chain(groups.map(|g| (ConvId::Group(g.id), g.to_read())))
-                .collect(),
+            unread: to_read(contacts, groups),
             muted: self.call.as_ref().map(|c| c.muted),
             talk_key: self.hotkey.take().map(|(key, _)| key),
             missed: std::mem::take(&mut self.lock.held),
@@ -73,6 +95,7 @@ impl HearthApp {
             open: self.current.map(|c| (c, self.channel.take())),
             drafts: std::mem::take(&mut self.drafts),
             collapsed: std::mem::take(&mut self.collapsed),
+            receives: self.receives(),
         };
         (self.client.clone(), kept)
     }

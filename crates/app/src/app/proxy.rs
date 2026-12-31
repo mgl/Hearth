@@ -157,14 +157,14 @@ impl Render for ProxyForm {
                     .error
                     .clone()
                     .map(|e| div().text_sm().text_color(p.danger).child(e));
-                d.child(field(t!("Address"), Input::new(&self.address), p).children(error))
+                d.child(entry(t!("Address"), Input::new(&self.address), p).children(error))
                     .child(
-                        field(t!("User name"), Input::new(&self.user), p).child(small(
+                        entry(t!("User name"), Input::new(&self.user), p).child(small(
                             t!("For a Windows account, type its domain too: DOMAIN\\name."),
                             p,
                         )),
                     )
-                    .child(field(
+                    .child(entry(
                         t!("Password"),
                         Input::new(&self.password).mask_toggle(),
                         p,

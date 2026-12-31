@@ -15,6 +15,8 @@ fn render_quality(q: CallQuality, p: Pal) -> Stateful<Div> {
     };
     div()
         .id("call-quality")
+        .role(Role::Image)
+        .aria_label(label.clone())
         .child(icon(signal, 14., color))
         .tooltip(move |window, cx| {
             let lines = quality_details(&q, &label);
@@ -75,7 +77,46 @@ fn call_status(call: &CallView, p: Pal) -> (Cow<'static, str>, Hsla) {
     }
 }
 
+/// What is cut in a call, in words: a red icon does not say which side.
+fn cut_off(call: &CallView) -> Option<Cow<'static, str>> {
+    match (call.deafened, call.muted) {
+        (true, true) => Some(t!("You hear nobody, and nobody hears you")),
+        (true, false) => Some(t!("You hear nobody, but they hear you")),
+        (false, true) => Some(t!("Microphone off: nobody hears you")),
+        (false, false) => None,
+    }
+}
+
+/// From nothing to twice as loud.
+pub(super) fn volume_slider(percent: u8, cx: &mut App) -> Entity<SliderState> {
+    cx.new(|_| {
+        SliderState::new()
+            .max(MAX_VOLUME.into())
+            .step(5.)
+            .default_value(f32::from(percent))
+    })
+}
+
 impl HearthApp {
+    /// Enter a call; from another one, once the user agrees to leave it.
+    pub(super) fn enters(
+        &self,
+        next: Command,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &ClickEvent, window, cx| {
+            let already = match (&this.call, &next) {
+                (Some(c), Command::JoinVoice(g)) => c.conv == ConvId::Group(*g),
+                _ => false,
+            };
+            if this.call.is_some() && !already {
+                this.open_modal(Modal::LeaveCall(next.clone()), window, cx);
+            } else {
+                this.client.send(next.clone());
+            }
+        })
+    }
+
     /// Answer or decline a call that rings; one that no longer does is left.
     pub(super) fn answer(&mut self, call: CallId, yes: bool, cx: &mut Context<Self>) {
         if self.incoming.iter().any(|(c, _)| *c == call) {
@@ -163,7 +204,8 @@ impl HearthApp {
                         .child(h_flex().flex_wrap().gap_1().children(people)),
                 )
             })
-            .when(self.push_to_talk.on, |d| {
+            .children(cut_off(call).map(|cut| small(cut, p).text_color(p.danger)))
+            .when(self.push_to_talk.on && cut_off(call).is_none(), |d| {
                 d.child(match self.talking.any() {
                     true => small(t!("You are heard"), p).text_color(p.success),
                     false => {
@@ -183,6 +225,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (status, color) = call_status(call, p);
+        let status = cut_off(call).unwrap_or(status);
         let bar = h_flex()
             .flex_none()
             .w_full()
@@ -263,7 +306,9 @@ impl HearthApp {
             .on_click(self.sends(Command::LeaveCall));
         h_flex()
             .gap_1()
-            .children([mute, deafen, camera, screen, hangup])
+            .children([mute, deafen, camera])
+            .when(crate::shares_screen(), |d| d.child(screen))
+            .child(hangup)
     }
 
     /// Someone in the call; a click shows their volume. Who is not `connected`
@@ -314,7 +359,11 @@ impl HearthApp {
                             .child(div().truncate().child(name.clone()))
                             .child(format!("{percent} %")),
                     )
-                    .children(slider.as_ref().map(Slider::new))
+                    .children(
+                        slider
+                            .as_ref()
+                            .map(|s| Slider::new(s).accessibility_label(name.clone())),
+                    )
             })
     }
 
@@ -324,12 +373,7 @@ impl HearthApp {
         percent: u8,
         cx: &mut Context<Self>,
     ) -> Entity<SliderState> {
-        let slider = cx.new(|_| {
-            SliderState::new()
-                .max(MAX_VOLUME.into())
-                .step(5.)
-                .default_value(f32::from(percent))
-        });
+        let slider = volume_slider(percent, cx);
         cx.subscribe(&slider, move |this, _, e: &SliderEvent, cx| {
             let (SliderEvent::Change(v) | SliderEvent::Release(v)) = e;
             let percent = v.end() as u8;
@@ -350,6 +394,7 @@ impl HearthApp {
         let (call, from) = *self.incoming.last()?;
         let name = self.name_of(&from);
         let what = match self.incoming.len() - 1 {
+            _ if self.call.is_some() => t!("Answering leaves the call you are in"),
             0 => t!("Incoming call"),
             n => t!("Incoming call · %{n} more waiting", n = n),
         };

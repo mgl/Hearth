@@ -1,11 +1,16 @@
-//! What a right click offers: on a message, on someone.
+//! What a right click or a long press offers: on a message, on someone.
 
 use super::picker::PickFor;
 use super::*;
 use crate::frame::ABOVE_DIALOGS;
-use gpui::{MouseButton, MouseDownEvent, Point, anchored, deferred};
+use gpui::{
+    HitboxBehavior, LongPressEvent, MouseButton, MouseDownEvent, Point, TouchPhase, anchored,
+    canvas, deferred,
+};
 use gpui_base::TextSelection;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use hearth_client::markup::plain;
+use std::rc::Rc;
 
 /// The menu on screen.
 pub(super) struct Opened {
@@ -14,8 +19,42 @@ pub(super) struct Opened {
     _closed: Subscription,
 }
 
+/// A row of a menu, as tall as is easy to aim at: those of the library are
+/// lower than all the rest of the app.
+pub(super) fn entry(label: impl Into<SharedString>) -> PopupMenuItem {
+    written(label.into(), None)
+}
+
+fn written(label: SharedString, color: Option<Hsla>) -> PopupMenuItem {
+    let shown = label.clone();
+    let row = PopupMenuItem::element(move |_, _| {
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .h(scaled(ENTRY_H))
+            .when_some(color, |d, color| d.text_color(color))
+            .child(div().min_w_0().truncate().child(shown.clone()))
+    });
+    row.accessibility_label(label)
+}
+
+/// The height of a row.
+const ENTRY_H: f32 = 30.;
+
 pub(super) fn item(what: I, label: impl Into<SharedString>) -> PopupMenuItem {
-    PopupMenuItem::new(label).icon(Icon::new(what))
+    entry(label).icon(Icon::new(what).size(px(16.)))
+}
+
+/// An item that destroys something, or shuts someone out.
+pub(super) fn danger(what: I, label: impl Into<SharedString>, p: Pal) -> PopupMenuItem {
+    written(label.into(), Some(p.danger)).icon(icon(what, 16., p.danger))
+}
+
+/// The icon of an item that opens another menu: it makes the row as tall as
+/// the others.
+pub(super) fn submenu_icon(what: I) -> Icon {
+    let around = scaled((ENTRY_H - 16.) / 2.);
+    Icon::new(what).size(px(16.)).my(around)
 }
 
 fn copies(item: PopupMenuItem, text: impl Into<String>) -> PopupMenuItem {
@@ -38,6 +77,34 @@ fn fill(menu: PopupMenu, groups: Groups) -> PopupMenu {
         group.into_iter().fold(menu, PopupMenu::item)
     })
 }
+
+/// What opens a menu at a place: a right click, or a long press on a touch
+/// screen.
+pub(super) trait OnMenu: InteractiveElement + ParentElement + Sized {
+    fn on_menu(self, open: impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        let open = Rc::new(open);
+        let held = open.clone();
+        // before what else is in it, which hears of the press first
+        let press = canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    let starts = phase.bubble() && e.phase == TouchPhase::Started;
+                    if starts && !window.default_prevented() && hitbox.is_hovered(window) {
+                        window.prevent_default();
+                        held(&e.start_position, window, cx);
+                    }
+                });
+            },
+        );
+        self.on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, window, cx| {
+            open(&e.position, window, cx)
+        })
+        .child(press.absolute().inset_0())
+    }
+}
+
+impl<E: InteractiveElement + ParentElement> OnMenu for E {}
 
 impl HearthApp {
     /// An item that acts on the app.
@@ -105,9 +172,24 @@ impl HearthApp {
         )
     }
 
-    /// Someone's face or name: a click shows who they are, a right click what
-    /// can be done.
+    /// Someone's face or name: a click shows who they are, a right click or a
+    /// long press what can be done.
     pub(super) fn person(
+        &self,
+        id: impl Into<ElementId>,
+        who: IdentityKey,
+        shown: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        self.person_beside(id, who, shown, cx).pressable(
+            Role::Button,
+            self.name_of(&who),
+            Pal::of(cx),
+        )
+    }
+
+    /// The same for the pointer alone, beside a name that does it for all.
+    pub(super) fn person_beside(
         &self,
         id: impl Into<ElementId>,
         who: IdentityKey,
@@ -122,20 +204,17 @@ impl HearthApp {
     }
 
     /// `e` with the menu of someone.
-    pub(super) fn person_menu<E: InteractiveElement>(
+    pub(super) fn person_menu<E: InteractiveElement + ParentElement>(
         &self,
         e: E,
         who: IdentityKey,
         cx: &mut Context<Self>,
     ) -> E {
-        e.on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                let groups = this.about_person(who, cx);
-                this.open_menu(e.position, groups, window, cx);
-            }),
-        )
+        e.on_menu(cx.listener(move |this, at: &Point<Pixels>, window, cx| {
+            cx.stop_propagation();
+            let groups = this.about_person(who, cx);
+            this.open_menu(*at, groups, window, cx);
+        }))
     }
 
     fn about_person(&self, who: IdentityKey, cx: &mut Context<Self>) -> Groups {
@@ -149,6 +228,7 @@ impl HearthApp {
             let id = copies(item(I::Copy, t!("Copy my ID")), id);
             return vec![vec![profile], vec![id]];
         }
+        let p = Pal::of(cx);
         let blocked = self.blocked.contains_key(&who);
         let mut first = vec![profile];
         if !blocked {
@@ -180,9 +260,26 @@ impl HearthApp {
         second.push(copies(item(I::Copy, t!("Copy the ID")), id));
         let block = match blocked {
             true => self.sends_item(item(I::Ban, t!("Unblock")), Command::Unblock(who)),
-            false => self.sends_item(item(I::Ban, t!("Block")).danger(), Command::Block(who)),
+            false => self.sends_item(danger(I::Ban, t!("Block"), p), Command::Block(who)),
         };
         vec![first, second, vec![block]]
+    }
+
+    /// The menu of a member of a group: what concerns the group before what
+    /// keeps them away from us.
+    pub(super) fn open_member_menu(
+        &mut self,
+        group: GroupId,
+        who: IdentityKey,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut groups = self.about_person(who, cx);
+        let block = groups.pop();
+        groups.push(self.about_member(group, who, cx));
+        groups.extend(block);
+        self.open_menu(at, groups, window, cx);
     }
 
     /// The menu of a message, at `at`.
@@ -240,11 +337,10 @@ impl HearthApp {
             ));
         }
         let selected = TextSelection::selected_text(window, cx);
+        let says = |some: &str| m.body.contains(some) || plain(&m.body).contains(some);
         // a passage of this message, or all of it
         let (quote, label) = match selected.trim() {
-            some if !some.is_empty() && m.body.contains(some) => {
-                (some.to_string(), t!("Quote the selection"))
-            }
+            some if !some.is_empty() && says(some) => (some.to_string(), t!("Quote the selection")),
             _ => (m.body.trim().to_string(), t!("Quote")),
         };
         let mut texts = Vec::new();
@@ -310,7 +406,7 @@ impl HearthApp {
                 false => t!("Delete for me"),
             };
             delete.push(Self::acts(
-                item(I::Trash, label).danger(),
+                danger(I::Trash, label, Pal::of(cx)),
                 move |this, window, cx| this.delete_message(&m, window, cx),
                 cx,
             ));

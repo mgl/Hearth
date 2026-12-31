@@ -4,10 +4,10 @@
 //! what must reach the user: alerts, calls, the icon near the clock. The
 //! window opens again as it was left.
 
-use crate::app::{About, COMMAND_KEY, Left, Quit, Relays, ToRead, Was, whose};
+use crate::app::{About, COMMAND_KEY, Kept, Left, Quit, Relays, ToRead, Was, whose};
 use crate::i18n::say;
 use crate::tray::{self, Tray};
-use crate::{Launch, updates};
+use crate::{Launch, daily, updates};
 use gpui::*;
 use gpui_component::Root;
 use hearth_client::*;
@@ -20,6 +20,8 @@ pub struct Setup {
     pub window: fn(&App) -> WindowOptions,
     /// Gives memory that is no longer used back to the system.
     pub trim: fn(),
+    /// Start without the window, unless it has something to ask.
+    pub hidden: bool,
 }
 
 /// Who listens to the clients: the window, or what stands in for it.
@@ -48,6 +50,7 @@ const FREED: Duration = Duration::from_secs(2);
 
 /// Open the window, and look after the app until it quits.
 pub fn run(setup: Setup, cx: &mut App) {
+    let hidden = setup.hidden;
     cx.set_quit_mode(QuitMode::Explicit);
     let (tray, asked) = Tray::new(cx);
     cx.set_global(Shell {
@@ -74,7 +77,65 @@ pub fn run(setup: Setup, cx: &mut App) {
     })
     .detach();
     updates::follow(cx);
-    open(None, cx);
+    daily::follow(cx);
+    match hidden {
+        true => cx.spawn(async move |cx| start_away(cx).await).detach(),
+        false => open(None, cx),
+    }
+}
+
+/// Open the profiles without a window, then go on as if it had been closed.
+async fn start_away(cx: &mut AsyncApp) {
+    let launch = cx.update(|cx| cx.global::<Shell>().setup.launch.clone());
+    let together = Together::default();
+    let mut spaces = Vec::new();
+    // without a list, the window says why
+    for profile in launch.profiles.list().await.unwrap_or_default() {
+        let was = open_profile(&profile, &launch, &together, cx).await;
+        spaces.push((profile, was));
+    }
+    cx.update(|cx| {
+        let left = Left::started(together, spaces);
+        if let Some(settings) = left.together.settings() {
+            crate::i18n::saved(settings.language);
+        }
+        if left.spaces.is_empty() {
+            return open(None, cx);
+        }
+        let goes_on = left.goes_on();
+        go_away(left, cx);
+        if goes_on {
+            disconnect(cx);
+            free(cx);
+        } else {
+            open(None, cx);
+        }
+    });
+}
+
+/// A profile that cannot be opened is left to the window, which says why.
+async fn open_profile(
+    profile: &str,
+    launch: &Launch,
+    together: &Together,
+    cx: &mut AsyncApp,
+) -> Was {
+    let passphrase = together.passphrase().or_else(|| launch.passphrase.clone());
+    let started = cx.update(|cx| (launch.start)(profile, passphrase.clone(), cx));
+    if let Ok(client) = started.await {
+        let client = client.with(together);
+        cx.update(|cx| (launch.on_start.borrow_mut())(profile, &client, cx));
+        while let Ok(e) = client.events.recv().await {
+            if let Event::Ready(s) = e {
+                client.settle(&s, passphrase);
+                return Was::Open(client, Box::new(Kept::started(profile, *s)));
+            }
+        }
+    }
+    Was::Closed {
+        first: Vec::new(),
+        restored: None,
+    }
 }
 
 /// The user closes the window. Returns whether it closes now; it may wait a
@@ -148,16 +209,11 @@ fn open_window(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Root>>> {
             Shown::Away(away) => Some(away.update(cx, |away, _| away.ends())),
             _ => None,
         };
-        let view = match left {
-            Some(left) => {
-                crate::theme::follow(window, cx);
-                cx.new(|cx| Relays::again(launch, left, window, cx))
-            }
-            None => {
-                crate::theme::start(launch.theme, window, cx);
-                cx.new(|cx| Relays::new(launch, window, cx))
-            }
-        };
+        crate::theme::start(launch.theme, window, cx);
+        let view = cx.new(|cx| match left {
+            Some(left) => Relays::again(launch, left, window, cx),
+            None => Relays::new(launch, window, cx),
+        });
         cx.global_mut::<Shell>().shown = Shown::Window(view.clone());
         window.on_window_should_close(cx, |_, cx| may_close(cx));
         crate::framed(view, window, cx)
@@ -209,6 +265,11 @@ fn disconnect(cx: &mut App) {
 fn closed(cx: &mut App) {
     let shell = cx.global_mut::<Shell>();
     shell.window = None;
+    // those of the videos: what they show goes with it
+    for window in cx.windows() {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    let shell = cx.global_mut::<Shell>();
     let left = match std::mem::replace(&mut shell.shown, Shown::Nothing) {
         Shown::Window(relays) => relays.update(cx, |relays, cx| relays.leave(cx)),
         _ => None,
@@ -216,10 +277,20 @@ fn closed(cx: &mut App) {
     let Some(left) = left else {
         return cx.quit();
     };
+    go_away(left, cx);
+    disconnect(cx);
+    free(cx);
+}
+
+/// No window shows what goes on.
+fn go_away(left: Left, cx: &mut App) {
     let away = cx.new(|cx| Away::new(left, cx));
     cx.global_mut::<Shell>().shown = Shown::Away(away.clone());
     away.update(cx, |away, cx| away.explain(cx));
-    disconnect(cx);
+}
+
+/// Give the memory of the window back.
+fn free(cx: &App) {
     let (timer, trim) = (
         cx.background_executor().timer(FREED),
         cx.global::<Shell>().setup.trim,
@@ -232,12 +303,26 @@ fn closed(cx: &mut App) {
 }
 
 /// The client in a call.
-fn calling(cx: &App) -> Option<ClientHandle> {
+pub(crate) fn calling(cx: &App) -> Option<ClientHandle> {
     match &cx.global::<Shell>().shown {
         Shown::Nothing => None,
         Shown::Window(relays) => relays.read(cx).calling(cx),
         Shown::Away(away) => away.read(cx).left.calling().cloned(),
     }
+}
+
+/// Each profile, with its client if it is open.
+pub(crate) fn clients(cx: &App) -> Vec<(String, Option<ClientHandle>)> {
+    match &cx.global::<Shell>().shown {
+        Shown::Nothing => Vec::new(),
+        Shown::Window(relays) => relays.read(cx).clients(cx),
+        Shown::Away(away) => away.read(cx).left.clients(),
+    }
+}
+
+/// Whether the icon near the clock is there, when it should.
+pub(crate) fn has_icon(cx: &App) -> bool {
+    !cx.global::<Shell>().tray.is_missing()
 }
 
 fn on_tray(asked: tray::Asked, cx: &mut App) {
@@ -360,7 +445,8 @@ impl Away {
         let body = match cx.global::<Shell>().tray.is_there() {
             true => t!("You still get calls and messages. To quit, use its icon near the clock."),
             false => t!(
-                "You still get calls and messages. To quit, open it again and press %{key}+Q.",
+                "You still get calls and messages. This desktop shows no icon for it: start Hearth \
+                 again to see its window, and press %{key}+Q there to quit.",
                 key = COMMAND_KEY
             ),
         };
@@ -392,7 +478,9 @@ impl Away {
         };
         match e {
             Event::Alert(a) => {
-                client.send(Command::MessageSound);
+                if !a.quiet {
+                    client.send(Command::MessageSound);
+                }
                 let (title, body) = (say(&a.title), say(&a.body));
                 let about = About::Conv(a.conv, a.channel);
                 kept.notices.show(about, title, body, cx);
@@ -430,6 +518,11 @@ impl Away {
             | Event::Removed
             | Event::FileSaved { .. }
             | Event::FileFailed { .. } => return kept.miss(e),
+            Event::DailyBackup(part) => {
+                let profile = self.left.spaces[i].0.clone();
+                // once this is no longer in use
+                return cx.defer(move |cx| daily::part(&profile, part, cx));
+            }
             Event::Restored => {
                 self.left.restored(i);
                 return cx.defer(|cx| open(None, cx));

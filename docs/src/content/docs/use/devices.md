@@ -8,7 +8,7 @@ description: Use Hearth on several devices, back up your profile and move it.
 One person can use up to eight devices. All of them get your messages and
 calls, and show what you send, read or change on the others.
 
-1. On the device you already use, open **Settings › Devices**, then **Add a
+1. On your main device, the one you started with, open **Settings › Devices**, then **Add a
    device**. It shows a code, which serves once and for ten minutes.
 2. On the new device, start Hearth. If it asks for a relay, give the same one.
    Before you add anyone, choose **Link to my other device** and type the code.
@@ -35,12 +35,23 @@ on each device. Set a passphrase on those that others could open.
 
 ## Back up and move your profile
 
-**Settings › Privacy and security › Backup** makes a file with your identity,
+**Settings › Security › Backup** makes a file with your identity,
 contacts, groups and messages, sealed with a passphrase you choose. Files you received
 are not in it. Take a long passphrase: whoever has the file and guesses it
 becomes you. Keep a recent backup: messages since the last one are lost with
-the device. Do not copy the profile folder in its place: a copy put back later
+the device. Hearth reminds you of it above your name when you have none after
+three days, or when the last one is a month old. Do not copy the profile folder in its place: a copy put back later
 would encrypt with keys that have already served, which a backup never does.
+
+In the desktop app, **Back up every day** makes one by itself while Hearth runs,
+in a folder you choose. Take one on another disk, or that is synchronised with
+another computer. Each backup takes the place of the last, and is sealed with
+the passphrase you chose then: Hearth asks after a week, then twice a year,
+whether you still know it. If a backup cannot be made, the settings say why, and
+Hearth tells you after three days.
+
+In a browser, the profile is in the data of the site: clearing them erases it,
+and a private window forgets it once closed. A backup matters even more there.
 
 With [several relays](../relays/), one file holds your identity on each of them.
 An identity that is already in Hearth where you restore it stays as it is there.

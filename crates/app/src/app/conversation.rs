@@ -2,6 +2,7 @@
 //! composer.
 
 use super::dialogs::Picker;
+use super::menus::item;
 use super::*;
 use gpui::Anchor;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
@@ -53,8 +54,6 @@ impl HearthApp {
             ConvId::Direct(_) => None,
         };
         move |menu, window, cx| {
-            let item =
-                |icon, label: Cow<'static, str>| PopupMenuItem::new(label).icon(Icon::new(icon));
             let sends = |item: PopupMenuItem, command: Command| {
                 let client = client.clone();
                 item.on_click(move |_, _, _| client.send(command.clone()))
@@ -105,7 +104,7 @@ impl HearthApp {
                     },
                 ))
                 .submenu_with_icon(
-                    Some(Icon::new(I::Bell)),
+                    Some(menus::submenu_icon(I::Bell)),
                     t!("Notifications"),
                     window,
                     cx,
@@ -496,7 +495,7 @@ impl HearthApp {
                     ],
                 };
                 let face = self.present_face(&peer, 36., p.bg, p);
-                let face = self.person("header-face", peer, face, cx);
+                let face = self.person_beside("header-face", peer, face, cx);
                 (face.into_any_element(), self.name_of(&peer), about)
             }
             ConvId::Group(g) => {
@@ -537,6 +536,7 @@ impl HearthApp {
                             .child(
                                 div()
                                     .id("title")
+                                    .pressable(Role::Button, title.clone(), p)
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -552,6 +552,8 @@ impl HearthApp {
                             .child(
                                 div()
                                     .id("encrypted")
+                                    .role(Role::Image)
+                                    .aria_label(t!("End-to-end encrypted"))
                                     .flex_none()
                                     .child(icon(I::Lock, 12., p.muted_fg))
                                     .tooltip(|window, cx| {
@@ -570,7 +572,7 @@ impl HearthApp {
                     .when(!request && !self.narrow, |d| {
                         d.child(self.kept_button(p, cx))
                     })
-                    .children(self.call_button(conv, request, p))
+                    .children(self.call_button(conv, request, p, cx))
                     .child(self.info_button(conv, p, cx))
                     .when(!request, |d| {
                         d.child(
@@ -593,25 +595,36 @@ impl HearthApp {
             .icon(I::ArrowLeft)
             .quiet(p)
             .tooltip(t!("Conversations"))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.listing = true;
-                window.focus(&this.focus, cx);
-                cx.notify();
-            }))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.list_again(window, cx)))
+    }
+
+    pub(super) fn list_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.listing = true;
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     /// Call them, or join the voice channel of the group.
-    fn call_button(&self, conv: ConvId, request: bool, p: Pal) -> Option<Button> {
-        let busy = self.call.is_some();
+    fn call_button(
+        &self,
+        conv: ConvId,
+        request: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
         match conv {
-            ConvId::Direct(peer) => Some(
-                Button::new("call")
-                    .icon(I::Phone)
-                    .quiet(p)
-                    .tooltip(t!("Voice call"))
-                    .disabled(request || busy)
-                    .on_click(self.sends(Command::StartCall(peer))),
-            ),
+            ConvId::Direct(peer) => {
+                let call = Button::new("call").icon(I::Phone);
+                let call = match self.narrow {
+                    true => call.quiet(p).tooltip(t!("Voice call")),
+                    false => call.label(t!("Voice call")).outline(),
+                };
+                let with_them = self.call.as_ref().is_some_and(|c| c.conv == conv);
+                Some(
+                    call.disabled(request || with_them)
+                        .on_click(self.enters(Command::StartCall(peer), cx)),
+                )
+            }
             ConvId::Group(g) => {
                 let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
                 (!in_voice && !request).then(|| {
@@ -620,8 +633,7 @@ impl HearthApp {
                         true => join.quiet(p).tooltip(t!("Join voice")),
                         false => join.label(t!("Join voice")).outline(),
                     };
-                    join.disabled(busy)
-                        .on_click(self.sends(Command::JoinVoice(g)))
+                    join.on_click(self.enters(Command::JoinVoice(g), cx))
                 })
             }
         }
@@ -696,6 +708,7 @@ impl HearthApp {
                         },
                     ),
                 ))
+                .when(!self.narrow, |d| d.child(self.form_button(p, cx)))
                 .child(self.emoji_button(cx))
                 .child(self.record_button(conv, p))
                 .child(

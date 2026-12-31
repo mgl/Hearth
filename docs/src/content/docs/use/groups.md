@@ -23,12 +23,12 @@ unread. A right click on it marks it as read or unread, or shows its
 
 Open **Members and settings** to see who is in the group. Those who are not
 your contacts are shown under the name they gave themselves, with a **(?)**.
-Admins can **Add members** and **Remove from group**; anyone can **Leave**. A
-removed member no longer receives the group's messages.
+Admins can **Add members**, and **Remove from group** in the **⋮** menu of a
+member; anyone can **Leave**. A removed member no longer receives the group's messages.
 
 ## Several admins
 
-The crown next to a member makes them an admin, or takes the role back. All
+**⋮** next to a member makes them an admin, or takes the role back. All
 admins have the same rights over the group and its members, but over each
 other the oldest decides: an admin can remove, or take the role from, only
 those who became admins after them. If two admins change the group at the same

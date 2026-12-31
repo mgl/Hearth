@@ -11,12 +11,14 @@ description: Every part of the settings, and every keyboard shortcut.
 |---|---|
 | **Profile** | your name, your status, your picture (cropped to a square and made small on your device) and your ID |
 | **Devices** | the devices that share your identity |
-| **Privacy and security** | passphrase, lock, backup, who can reach you, who sees when you are online, read receipts, blocked people |
+| **Security** | passphrase, lock, backup |
+| **Privacy** | who can reach you, who sees when you are online, read receipts, blocked people |
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser; the size of texts, a 12-hour clock, fewer animations |
 | **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, the folder of saved files, how many messages each conversation keeps |
-| **Voice and video** | microphone, speakers, camera, voice processing, push to talk, the quality of your videos |
-| **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume |
+| **Voice and video** | microphone, speakers, their volumes, a trial of the microphone, camera, voice processing, push to talk, the quality of your videos |
+| **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume, whether Hearth goes on without its window and starts when you log in |
 | **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |
+| **Keyboard shortcuts** | the list below, also with <kbd>Ctrl</kbd>+<kbd>/</kbd> |
 | **About** | the version, whether there is a newer one, where to report a problem, and the [log](../../start/install/#when-something-goes-wrong) |
 
 What you change applies at once, to the call in progress too. With
@@ -25,7 +27,13 @@ online are for the one on screen, and the rest is for all of them.
 
 **Microphone** and **Speakers** are the devices for calls, or the system's
 default. Hearth switches back on its own when a device you chose is unplugged
-and plugged in again. Three switches process your voice:
+and plugged in again. Each has a volume, from nothing to twice as loud: that of
+the microphone is how loud the others hear you, and that of Hearth is for all
+that it plays. **Try the microphone** listens to you for five seconds, shows how
+loud you are, then plays what the others would hear. Nothing of it is kept or
+sent.
+
+Three switches process your voice:
 
 - **Echo cancellation** removes your speakers' sound from the microphone. Not
   needed with a headset.
@@ -55,8 +63,8 @@ one; the arrow at the top left goes back to the list.
 
 ## Lock Hearth
 
-With a passphrase, Hearth can lock while it runs: **Settings › Privacy and
-security**, **Lock when I am away**, after 1, 5 or 15 minutes, or an hour,
+With a passphrase, Hearth can lock while it runs: **Settings ›
+Security**, **Lock when I am away**, after 1, 5 or 15 minutes, or an hour,
 without the mouse or the keyboard in its window. Off by default.
 <kbd>Ctrl</kbd>+<kbd>L</kbd> locks it at once.
 
@@ -79,6 +87,7 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> | send / new line (can be changed in the settings) |
 | <kbd>↑</kbd> in an empty composer | edit your last message |
 | <kbd>Esc</kbd> | stop replying, editing or searching; go back in the settings |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> | previous or next conversation in the list |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | go to another [relay](../relays/) |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | search |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | mute or unmute your microphone, in a call |
@@ -89,5 +98,26 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | new group |
 | <kbd>Ctrl</kbd>+<kbd>I</kbd> | conversation details: safety number, members |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | settings |
+| <kbd>Ctrl</kbd>+<kbd>/</kbd> | this list, in the app |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | lock Hearth, if it has a passphrase |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | quit |
+
+## Without the mouse
+
+- <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd> go from one element to the
+  next, <kbd>Enter</kbd> or <kbd>Space</kbd> presses it. A line shows where you
+  are.
+- In the list of conversations, <kbd>↑</kbd> and <kbd>↓</kbd> go from row to row.
+- <kbd>Shift</kbd>+<kbd>Tab</kbd> from where you write goes up through the
+  messages. <kbd>Enter</kbd> on one opens its menu: reply, react, copy, delete.
+
+## With a screen reader
+
+The apps for Windows, macOS and Linux tell a screen reader (NVDA, Narrator,
+VoiceOver, Orca) the name and the role of what is on screen, the text of each
+message, and who wrote it and when. Two limits:
+
+- A new message is not read aloud by itself: its notification is, if your system
+  reads notifications.
+- The page in a browser draws everything as one picture, which a screen reader
+  cannot read. Use one of the apps.

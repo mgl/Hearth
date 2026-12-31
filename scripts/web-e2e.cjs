@@ -13,6 +13,69 @@
 // Screenshots go to OUT.
 const { chromium } = require('playwright');
 
+// The page on a phone: a long press opens the menu of a message, and the
+// button "back" of the browser closes what is open, one step at a time.
+async function phone(url, peer, out) {
+  // without the scale that the other browser is started with
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({
+    viewport: { width: 412, height: 760 },
+    deviceScaleFactor: 1,
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await ctx.newPage();
+  const cdp = await ctx.newCDPSession(page);
+  const log = [];
+  page.on('console', (m) => log.push(m.text()));
+  const logged = async (what, from, ms = 60000) => {
+    for (const end = Date.now() + ms; !log.slice(from).some((l) => l.includes(what)); ) {
+      if (Date.now() > end) throw new Error(`phone: no "${what}"\n${log.slice(-12).join('\n')}`);
+      await page.waitForTimeout(50);
+    }
+  };
+  const drawn = async () => {
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+  const depth = (n) => page.waitForFunction((n) => (history.state ?? 0) === n, n, { timeout: 20000 });
+
+  await page.goto(url.replace('profile=e2e', 'profile=phone'));
+  await logged('ui: dialog open', 0);
+  await page.keyboard.type('Phone');
+  await page.keyboard.press('Enter');
+  await logged('ui: dialog done', 0);
+  await drawn(); // the dialog is gone, and the page has the focus again
+  let at = log.length;
+  await page.keyboard.press('Control+n');
+  await logged('ui: dialog open', at);
+  await page.keyboard.type(peer);
+  at = log.length;
+  await page.keyboard.press('Enter');
+  await logged('ui: conversation open', at);
+  await depth(1);
+  await drawn();
+  await page.touchscreen.tap(200, 722);
+  await page.keyboard.type('Hello from a phone');
+  await drawn();
+  at = log.length;
+  await page.touchscreen.tap(374, 722);
+  await page.waitForTimeout(3000); // the echo
+  const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await touch('touchStart', [{ x: 100, y: 640 }]);
+  await logged('ui: menu', at);
+  await touch('touchEnd', []);
+  await depth(2);
+  await page.screenshot({ path: `${out}/web-phone.png` });
+  await page.goBack();
+  await depth(1);
+  await page.goBack();
+  await depth(0);
+  await page.screenshot({ path: `${out}/web-phone-list.png` });
+  await browser.close();
+  console.log('phone: long press and back work');
+}
+
 (async () => {
   const [url, peer, out, relay2] = process.argv.slice(2);
   // HiDPI at 2x. Playwright's deviceScaleFactor emulation makes headless
@@ -119,7 +182,7 @@ const { chromium } = require('playwright');
   const reopened = /microphone reopened/;
   // The settings: a list of parts at the left, the one shown beside it. In a
   // call, its bar is above them.
-  const PARTS = ['Profile', 'Devices', 'Privacy', 'Appearance', 'Messages', 'Calls'];
+  const PARTS = ['Profile', 'Devices', 'Security', 'Privacy', 'Appearance', 'Messages', 'Calls'];
   let bar = 0;
   const settings = async (part) => {
     let at = mark();
@@ -309,6 +372,9 @@ const { chromium } = require('playwright');
   await click(255, 657); // "Share the screen", in the call bar
   await received('Screen', 'our screen');
   await shot(page, `${out}/web-video.png`);
+  await click(801, 270); // our screen, in large: sharp or smooth
+  await page.waitForTimeout(1000);
+  await shot(page, `${out}/web-own-screen.png`);
   await press('Control+Shift+KeyE');
   await click(255, 657); // "Stop sharing the screen"
   await page.waitForTimeout(1000);
@@ -323,13 +389,13 @@ const { chromium } = require('playwright');
   await settings('Calls');
   await waitLog(/ui: device lists \(2 inputs, 2 outputs\)/, 'the lists of devices', at);
   let before = mark();
-  await click(1054, 369 + bar); // "Noise suppression" switch
+  await click(1054, 613 + bar); // "Noise suppression" switch
   await waitLog(reopened, 'the microphone to reopen without noise suppression', before);
   before = mark();
-  await click(943, 164 + bar); // "Speakers" list
+  await click(943, 321 + bar); // "Speakers" list
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-devices.png`);
-  await click(916, 270 + bar); // its third entry: "Fake Audio Output 2"
+  await click(916, 427 + bar); // its third entry: "Fake Audio Output 2"
   await waitLog(/speakers set to/, 'the call to move to the chosen speakers', before);
   before = mark();
   await click(943, 107 + bar); // "Microphone" list
@@ -378,7 +444,10 @@ const { chromium } = require('playwright');
     return +/, sent (\d+)/.exec(pageLog.slice(from).filter((l) => /voice: mic/.test(l)).pop())[1];
   };
   await settings('Calls');
-  await click(1054, 523 + bar); // "Push to talk" switch
+  await page.mouse.move(776, 400);
+  await page.mouse.wheel(0, 2000); // to the end, which the bar does not move
+  await page.waitForTimeout(500);
+  await click(1054, 364); // "Push to talk" switch
   await leaveSettings();
   await page.waitForTimeout(1000);
   const silent = await sent();
@@ -429,12 +498,20 @@ const { chromium } = require('playwright');
   await page.reload();
   await waitLog(/ui: ready/, 'the page to reload', at, 60000);
 
+  // The microphone, tried without a call: heard, then played.
+  bar = 0;
+  await settings('Calls');
+  at = mark();
+  await click(1056, 240); // "Try"
+  await waitLog(/ui: microphone trial Some\(Playing\)/, 'the microphone to be heard', at);
+  await waitLog(/ui: microphone trial None/, 'what it heard to be played', at);
+  await leaveSettings();
+
   // Passphrase: set one in the settings, then reload: the profile asks for
   // it, refuses a wrong one and opens with the right one.
-  bar = 0;
-  await settings('Privacy');
+  await settings('Security');
   at = mark();
-  await click(1043, 113); // "Passphrase", "Set…"
+  await click(1043, 308); // "Passphrase", "Set…"
   await waitLog(/ui: dialog open/, 'the passphrase dialog', at);
   await type('correct horse');
   await press('Tab'); // "Repeat it" (the eye buttons take no focus)
@@ -474,9 +551,9 @@ const { chromium } = require('playwright');
 
   // Backup: save one of both relays, then open it in a new profile, which
   // takes over the contact and the messages, and the second relay.
-  await settings('Privacy');
+  await settings('Security');
   at = mark();
-  await click(1024, 191); // "Back up…"
+  await click(1034, 125); // "Back up…"
   await waitLog(/ui: dialog open/, 'the backup dialog', at);
   await type('battery staple');
   await press('Tab');
@@ -532,7 +609,7 @@ const { chromium } = require('playwright');
   await press('Control+Comma');
   await waitLog(/ui: settings open/, 'the settings, in a narrow window', at);
   at = mark();
-  await click(164, 215); // the fourth part
+  await click(164, 261); // the fifth part
   await waitLog(/ui: settings Appearance/, 'the theme', at);
   await click(325, 151); // "Dark"
   await page.waitForTimeout(500);
@@ -550,6 +627,8 @@ const { chromium } = require('playwright');
   const french = await abroad.newPage();
   await french.goto(url.replace('profile=e2e', 'profile=french'));
   await french.waitForFunction(() => document.documentElement.lang === 'fr', null, { timeout: 60000 });
+  await abroad.close();
+  await phone(url, peer, out);
   require('fs').writeFileSync(`${out}/voice.log`, voiceLog.join('\n') + '\n');
   await browser.close();
 
@@ -579,7 +658,7 @@ const { chromium } = require('playwright');
   console.log('unplug: ' + mics.slice(-3).join(' -> '));
 
   // the browser must have decoded the peer (a talker with a clear level) and sent
-  const last = voiceLog.filter((l) => /voice: mic/.test(l)).pop() || ''; // during the call
+  const last = voiceLog.filter((l) => /voice: mic.*sent [1-9]/.test(l)).pop() || ''; // during the call
   const m = /talkers (\d+) \(loudest ([\d.]+) over 1 s\), sent (\d+), received (\d+)/.exec(last);
   if (!m || +m[1] < 1 || +m[2] < 0.05 || +m[3] < 100 || +m[4] < 300) {
     console.error('browser voice check failed: ' + (last || 'no voice stats') + '\n' + voiceLog.slice(-8).join('\n'));

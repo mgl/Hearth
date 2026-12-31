@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::proxy::ProxyForm;
+use gpui_component::switch::Switch;
 
 pub(in crate::app) fn relay_example() -> Cow<'static, str> {
     t!("relay.example.org:7443, or an invite link")
@@ -22,6 +23,8 @@ pub(in crate::app) struct SetupDialog {
     relay: Entity<InputState>,
     /// Shown when asked for.
     proxy: Option<Entity<ProxyForm>>,
+    /// Start with the computer (desktop).
+    login: bool,
     error: Option<SharedString>,
 }
 
@@ -38,6 +41,10 @@ impl HearthApp {
             name: Self::text_input(t!("Your name"), name, window, cx),
             relay: Self::text_input(relay_example(), relay, window, cx),
             proxy: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            login: crate::autostart::is_on(),
+            #[cfg(target_arch = "wasm32")]
+            login: false,
             error: None,
         };
         self.open_modal(Modal::Setup(dialog), window, cx);
@@ -68,7 +75,29 @@ impl HearthApp {
             self.client.send(Command::SetDisplayName(name));
         }
         self.use_relay(&relay, cx);
+        #[cfg(not(target_arch = "wasm32"))]
+        if d.login != crate::autostart::is_on() {
+            crate::app::settings::set_autostart(d.login, window, cx);
+        }
+        #[cfg(target_arch = "wasm32")]
+        crate::web::keep_profile();
         true
+    }
+
+    /// Whether to start with the computer.
+    fn login_switch(on: bool, cx: &mut Context<Self>) -> Div {
+        let label = t!("Start Hearth when I log in");
+        let switch = Switch::new("setup-login")
+            .checked(on)
+            .accessibility_label(label.clone())
+            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                if let Some(Modal::Setup(d)) = &mut this.modal {
+                    d.login = *on;
+                }
+                cx.notify();
+            }));
+        let label = div().flex_1().min_w_0().text_sm().child(label);
+        h_flex().gap_4().child(label).child(switch)
     }
 
     fn show_proxy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -108,7 +137,7 @@ impl HearthApp {
             .small()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_proxy(window, cx)));
         dialog
-            .title(t!("Welcome to Hearth"))
+            .titled(t!("Welcome to Hearth"))
             .body(
                 v_flex()
                     .gap_4()
@@ -116,11 +145,11 @@ impl HearthApp {
                         t!("No account, no email: your identity is a key made on this device."),
                         p,
                     ))
-                    .child(field(t!("Display name"), Input::new(&d.name), p))
+                    .child(entry(t!("Display name"), Input::new(&d.name), p))
                     .when(crate::asks_relay(), |v| {
                         let relay = v_flex()
                             .gap_1()
-                            .child(Input::new(&d.relay))
+                            .child(Input::new(&d.relay).aria_label(t!("Relay")))
                             .child(small(relay_help(), p));
                         v.child(field(t!("Relay"), relay, p))
                     })
@@ -128,6 +157,9 @@ impl HearthApp {
                     .when(ASKS_PROXY, |v| match &d.proxy {
                         Some(form) => v.child(field(t!("Proxy"), form.clone(), p)),
                         None => v.child(h_flex().child(proxy)),
+                    })
+                    .when(cfg!(not(target_arch = "wasm32")), |v| {
+                        v.child(Self::login_switch(d.login, cx))
                     })
                     .when(self.is_new(), |v| {
                         v.child(div().h_px().bg(p.border)).child(field(

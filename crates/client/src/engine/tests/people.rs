@@ -284,6 +284,17 @@ async fn a_screen_is_heard_unless_turned_off() {
 }
 
 #[tokio::test]
+async fn a_screen_is_smooth_when_asked_and_only_for_now() {
+    let mut b = Bench::new("smooth");
+    b.changed();
+    for on in [true, false] {
+        b.e.command(Command::SetSmoothScreen(on));
+        assert_eq!(b.e.media.video.smooth.load(Ordering::Relaxed), on);
+        assert!(!b.changed());
+    }
+}
+
+#[tokio::test]
 async fn settings_are_saved_when_they_change() {
     let mut b = Bench::new("settings");
     let voice = VoiceSettings {
@@ -347,7 +358,10 @@ async fn the_proxy_is_kept_but_not_in_a_backup() {
     assert!(!format!("{proxy:?}").contains("sesame"));
 
     // another network may have another
-    let backup = b.e.st.backup("pass").unwrap();
+    let backup =
+        b.e.st
+            .backup(&crate::store::BackupKey::new("pass").unwrap(), 0)
+            .unwrap();
     let mut c = Bench::new("proxy-restored");
     let inside = c.e.storage.restore(&backup, "pass", &[]).unwrap();
     assert_eq!(inside.proxy, ProxySettings::default());

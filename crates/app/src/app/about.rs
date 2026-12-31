@@ -216,6 +216,7 @@ fn links<const N: usize>(pages: [Page; N], p: Pal) -> impl Iterator<Item = AnyEl
     let rows = pages.map(|(face, title, text, url)| {
         h_flex()
             .id(SharedString::from(url.clone()))
+            .pressable(Role::Link, title.clone(), p)
             .gap_3()
             .cursor_pointer()
             .child(icon(face, 18., p.muted_fg))

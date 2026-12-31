@@ -59,6 +59,8 @@ Name: "{autoprograms}\Hearth"; Filename: "{app}\hearth.exe"
 Root: HKCU; Subkey: "Software\Classes\hearth"; ValueType: string; ValueData: "URL:Hearth"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\hearth"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\hearth\shell\open\command"; ValueType: string; ValueData: """{app}\hearth.exe"" ""%1"""
+; the choice to start with Windows, which the app writes
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Hearth"; Flags: uninsdeletevalue dontcreatekey
 
 [Run]
 ; not when an administrator deploys it quietly, but when the app updates itself

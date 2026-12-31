@@ -31,15 +31,25 @@ const SCREEN: Steps = [
     step(700_000, 1920, 1080, 15),
     step(1_800_000, 2560, 1440, 24),
 ];
+/// A screen that shows a film or a game: movement comes first.
+const MOVING_SCREEN: Steps = [
+    step(0, 640, 360, 15),
+    step(400_000, 960, 540, 24),
+    step(900_000, 1280, 720, 30),
+    step(2_200_000, 1920, 1080, 30),
+];
 
-/// The largest format of a source: what to capture.
+/// The largest format of a source, and the most frames: what to capture.
 pub fn largest(source: Source) -> Format {
-    steps(source)[3].1
+    let most = steps(source, false)[3].1;
+    let fps = most.fps.max(steps(source, true)[3].1.fps);
+    Format { fps, ..most }
 }
 
-fn steps(source: Source) -> &'static Steps {
+fn steps(source: Source, smooth: bool) -> &'static Steps {
     match source {
         Source::Camera => &CAMERA,
+        Source::Screen if smooth => &MOVING_SCREEN,
         Source::Screen => &SCREEN,
     }
 }
@@ -72,6 +82,8 @@ enum Processor {
 
 pub struct Ladder {
     source: Source,
+    /// Movement comes before what is written, on a screen.
+    smooth: bool,
     at: usize,
     /// The steps this machine did not encode in time.
     away: [Option<Away>; 4],
@@ -82,9 +94,10 @@ pub struct Ladder {
 }
 
 impl Ladder {
-    pub fn new(source: Source, bps: u32) -> Self {
+    pub fn new(source: Source, smooth: bool, bps: u32) -> Self {
         let mut l = Self {
             source,
+            smooth,
             at: 0,
             away: [None; 4],
             processor: Processor::Fine,
@@ -96,12 +109,25 @@ impl Ladder {
     }
 
     pub fn format(&self) -> Format {
-        steps(self.source)[self.at].1
+        steps(self.source, self.smooth)[self.at].1
+    }
+
+    /// Whether movement comes first may change while it is shown: whether the
+    /// format does.
+    pub fn set_smooth(&mut self, smooth: bool, bps: u32) -> bool {
+        let before = self.format();
+        if self.smooth != smooth {
+            *self = Self::new(self.source, smooth, bps);
+        }
+        self.format() != before
     }
 
     fn fitting(&self, bps: u32) -> usize {
         let fits = |(min, _): &(u32, Format)| *min <= bps;
-        steps(self.source).iter().rposition(fits).unwrap_or(0)
+        steps(self.source, self.smooth)
+            .iter()
+            .rposition(fits)
+            .unwrap_or(0)
     }
 
     /// The highest step below those to stay away from.
@@ -185,7 +211,7 @@ mod tests {
     fn steps_down_at_once_and_up_after_a_while() {
         let t = Instant::now();
         let secs = |s: u64| t + Duration::from_secs(s);
-        let mut l = Ladder::new(Source::Camera, 500_000);
+        let mut l = Ladder::new(Source::Camera, false, 500_000);
         assert_eq!(l.format().height, 540);
         assert!(!l.rate(450_000, t));
         assert!(l.rate(449_999, t));
@@ -201,10 +227,25 @@ mod tests {
         assert_eq!(l.format().height, 540, "a step at a time");
         assert!(l.rate(0, secs(17)));
         assert_eq!(l.format().height, 180);
-        assert_eq!(
-            Ladder::new(Source::Screen, u32::MAX).format(),
-            largest(Source::Screen)
-        );
+    }
+
+    #[test]
+    fn a_screen_is_sharp_or_smooth() {
+        let get = |f: Format| (f.height, f.fps);
+        let mut l = Ladder::new(Source::Screen, false, 1_000_000);
+        assert_eq!(get(l.format()), (1080, 15));
+        assert!(!l.set_smooth(false, 1_000_000));
+        assert!(l.set_smooth(true, 1_000_000));
+        assert_eq!(get(l.format()), (720, 30));
+        assert!(!l.set_smooth(true, 1_000_000));
+        assert!(l.set_smooth(false, 1_000_000));
+        assert_eq!(get(l.format()), (1080, 15));
+        // enough is captured for both
+        let most = largest(Source::Screen);
+        assert_eq!((most.width, get(most)), (2560, (1440, 30)));
+        // a camera moves anyway
+        let mut l = Ladder::new(Source::Camera, false, 1_000_000);
+        assert!(!l.set_smooth(true, 1_000_000));
     }
 
     /// Encodes `TIMED` frames, each in so many µs: how many changed the format.
@@ -222,7 +263,7 @@ mod tests {
     #[test]
     fn a_slow_machine_gets_a_smaller_picture() {
         let t = Instant::now();
-        let mut l = Ladder::new(Source::Camera, 4_000_000);
+        let mut l = Ladder::new(Source::Camera, false, 4_000_000);
         // 30 frames per second: 23.3 ms each is 70 %
         assert_eq!(run(&mut l, 23_000, false, t), 0);
         assert!(!l.processor_too_slow());
@@ -231,17 +272,17 @@ mod tests {
         assert!(l.encoded(Duration::from_millis(33), false, t));
         assert!(l.processor_too_slow());
         assert_eq!(l.format().height, 540);
-        let mut other = Ladder::new(Source::Camera, 4_000_000);
+        let mut other = Ladder::new(Source::Camera, false, 4_000_000);
         let changes = run(&mut other, 24_000, false, t);
         assert_eq!(changes, 1, "once in {TIMED} frames");
-        let mut l = Ladder::new(Source::Camera, 0);
+        let mut l = Ladder::new(Source::Camera, false, 0);
         assert_eq!(run(&mut l, 500_000, false, t), 0, "nothing smaller");
     }
 
     #[test]
     fn a_step_too_slow_is_tried_again_less_and_less_often() {
         let mut now = Instant::now();
-        let mut l = Ladder::new(Source::Camera, 4_000_000);
+        let mut l = Ladder::new(Source::Camera, false, 4_000_000);
         for away in [30, 60, 120, 240, 480, 480] {
             assert_eq!(run(&mut l, 30_000, false, now), 1);
             assert_eq!(l.format().height, 540);
@@ -260,7 +301,7 @@ mod tests {
     fn nothing_above_a_step_too_slow_is_tried() {
         let t = Instant::now();
         let secs = |s: u64| t + Duration::from_secs(s);
-        let mut l = Ladder::new(Source::Camera, 4_000_000);
+        let mut l = Ladder::new(Source::Camera, false, 4_000_000);
         run(&mut l, 30_000, false, t);
         run(&mut l, 30_000, false, secs(20));
         assert_eq!(l.format().height, 360);
@@ -274,7 +315,7 @@ mod tests {
     #[test]
     fn the_card_starts_afresh_after_the_processor() {
         let t = Instant::now();
-        let mut l = Ladder::new(Source::Camera, 4_000_000);
+        let mut l = Ladder::new(Source::Camera, false, 4_000_000);
         run(&mut l, 30_000, false, t);
         run(&mut l, 30_000, false, t);
         assert_eq!(l.format().height, 360);
@@ -291,7 +332,7 @@ mod tests {
 
     #[test]
     fn a_slow_card_says_nothing_of_the_processor() {
-        let mut l = Ladder::new(Source::Camera, 4_000_000);
+        let mut l = Ladder::new(Source::Camera, false, 4_000_000);
         assert_eq!(run(&mut l, 30_000, true, Instant::now()), 1);
         assert!(!l.processor_too_slow());
     }

@@ -161,13 +161,16 @@ fn free_path(
 impl HearthApp {
     /// What the button that sends files says.
     pub(super) fn attach_tip(&self) -> Cow<'static, str> {
-        let max = self.max_file.map(|max| match cfg!(target_arch = "wasm32") {
-            true => max.min(MAX_IN_MEMORY),
-            false => max,
-        });
-        max.map_or(t!("Send files"), |max| {
-            t!("Send files (up to %{size})", size = fmt_size(max))
-        })
+        let web = cfg!(target_arch = "wasm32");
+        match self.max_file {
+            Some(max) if web && max > MAX_IN_MEMORY => t!(
+                "Send files (up to %{size} here, %{more} from the desktop app)",
+                size = fmt_size(MAX_IN_MEMORY),
+                more = fmt_size(max)
+            ),
+            Some(max) => t!("Send files (up to %{size})", size = fmt_size(max)),
+            None => t!("Send files"),
+        }
     }
 
     pub(super) fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -292,7 +295,7 @@ impl HearthApp {
         match self.files.get(&m.id) {
             Some(FileSlot::Ready { data, .. }) => {
                 let data = data.clone();
-                self.write_file(&a.name, &a.mime, data, window, cx);
+                self.write_file(&a.name, &a.mime, data, |_, _, _| {}, window, cx);
             }
             Some(FileSlot::Transfer { .. }) => {
                 self.save_when_ready.insert(m.id);
@@ -452,7 +455,7 @@ impl HearthApp {
         if self.save_when_ready.remove(&id)
             && let Some(a) = &att
         {
-            self.write_file(&a.name, &a.mime, data.clone(), window, cx);
+            self.write_file(&a.name, &a.mime, data.clone(), |_, _, _| {}, window, cx);
         }
         if image.is_some() {
             tracing::debug!("ui: picture shown");
@@ -473,6 +476,7 @@ impl HearthApp {
         name: &str,
         #[cfg_attr(not(target_arch = "wasm32"), allow(unused))] mime: &str,
         data: Arc<Vec<u8>>,
+        then: fn(&mut Self, &mut Window, &mut Context<Self>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -486,23 +490,23 @@ impl HearthApp {
                 let written = cx
                     .background_spawn(async move { std::fs::write(&path, &*data) })
                     .await;
-                if let Err(e) = written {
-                    let _ = this.update_in(cx, |_, window, cx| {
-                        window.push_notification(
-                            Notification::error(t!("Could not save the file: %{error}", error = e)),
-                            cx,
-                        )
-                    });
-                }
+                let _ = this.update_in(cx, |this, window, cx| match written {
+                    Ok(()) => then(this, window, cx),
+                    Err(e) => window.push_notification(
+                        Notification::error(t!("Could not save the file: %{error}", error = e)),
+                        cx,
+                    ),
+                });
             })
             .detach();
         }
         #[cfg(target_arch = "wasm32")]
-        if let Err(e) = crate::web::download(name, &data, mime) {
-            window.push_notification(
+        match crate::web::download(name, &data, mime) {
+            Ok(()) => then(self, window, cx),
+            Err(e) => window.push_notification(
                 Notification::error(t!("Could not save the file: %{error}", error = e)),
                 cx,
-            );
+            ),
         }
     }
 
@@ -618,10 +622,13 @@ fn picture(
     };
     frame
         .id(SharedString::from(format!("img-{}", hex(&m.id))))
+        .pressable(Role::Button, tip.clone(), p)
+        .ringed(p)
         .cursor_pointer()
-        .on_click(
-            cx.listener(move |this, _: &ClickEvent, window, cx| this.open_viewer(id, window, cx)),
-        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            this.open_viewer(id, window, cx)
+        }))
         .when(named, |d| {
             d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         })

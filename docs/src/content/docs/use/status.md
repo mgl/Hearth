@@ -10,8 +10,8 @@ Click your name at the bottom of the sidebar.
 - **Set a status**: a few words beside your name, such as "In a meeting", for an
   hour, four hours, the day, or until you change it. Your contacts and the
   members of your groups see it.
-- **Show when I am online** is off at first. In **Settings › Privacy and
-  security**, choose who sees it: nobody, your contacts, or also the members of
+- **Show when I am online** is off at first. In **Settings ›
+  Privacy**, choose who sees it: nobody, your contacts, or also the members of
   your groups. It works both ways: with nobody, you do not see who is online
   either.
 - Then choose **Online**, **Do not disturb**, or **Invisible**: you appear
@@ -60,6 +60,9 @@ all.
 To hear from a few people only, choose **Nothing** for contacts and groups, then
 **All messages** in the menu of each conversation that matters.
 
+A group on **All messages** also tells you, without a sound, when someone enters
+its voice room while nobody is there: at most once in five minutes.
+
 Messages that do not notify you are still counted beside the conversation, and
 its calls still ring. With **Nothing** for contacts or groups, new requests or
 invitations do not notify you either: they wait in the sidebar.
@@ -81,9 +84,20 @@ running when the window is closed**.
 
 Some Linux desktops show no such icons: GNOME needs the
 [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
-Start Hearth again to open the window.
+Start Hearth again to open the window. The settings say so where it is the case.
+
+## When you log in
+
+**Settings › Notifications › Start Hearth when I log in** has it start with your
+session, without its window, so that messages and calls reach you. The first
+window offers it too. The window opens if the profile has a passphrase, to ask
+for it, or if Hearth quits when its window is closed. Off by default; Windows,
+macOS and the Linux desktops list it with the other programs that start by
+themselves.
 
 ## In the browser
 
-Hearth asks for the permission to show notifications when you
-send your first message, and shows them while its tab is open.
+Hearth asks for the permission to show notifications when you send your first
+message, and shows them while its tab is open. Once it is closed, neither
+messages nor calls reach you there: messages wait on the relay until you open it
+again.

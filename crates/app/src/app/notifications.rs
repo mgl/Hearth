@@ -3,7 +3,7 @@
 
 use super::settings::{card, wide};
 use super::*;
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::menu::PopupMenu;
 use hearth_client::{ConvAlerts, Tell};
 
 const LEVELS: [Tell; 3] = [Tell::All, Tell::Mentions, Tell::Nothing];
@@ -66,7 +66,7 @@ impl HearthApp {
         move |menu, _, _| {
             let item = |label: Cow<'static, str>, checked, alerts: ConvAlerts| {
                 let client = client.clone();
-                PopupMenuItem::new(label)
+                menus::entry(label)
                     .checked(checked)
                     .on_click(move |_, _, _| client.send(Command::SetConvAlerts { conv, alerts }))
             };
@@ -113,7 +113,13 @@ impl HearthApp {
             "alert-enabled",
             (
                 t!("Notifications"),
-                t!("Off, nothing shows outside the window. Calls still ring."),
+                match cfg!(target_arch = "wasm32") {
+                    true => t!(
+                        "Only while Hearth is open in a tab: once it is closed, neither messages nor \
+                         calls reach you here. The app for computers goes on without its window."
+                    ),
+                    false => t!("Off, nothing shows outside the window. Calls still ring."),
+                },
             ),
             a.enabled,
             |a, on| a.enabled = on,
@@ -189,7 +195,7 @@ impl HearthApp {
             |this, tell, _, cx| this.set_alerts(|a| a.groups = tell, cx),
             cx,
         );
-        let own_choice = t!("To choose for one conversation, open its ⋮ menu.");
+        let own_choice = t!("To choose for one conversation, open the menu at its top right.");
         let which = [
             wide(t!("From contacts"), own_choice, contacts, p),
             wide(t!("In groups"), "", groups, p),
@@ -198,7 +204,10 @@ impl HearthApp {
         let exceptions = self.alerts_exceptions(p);
         let part = v_flex().gap_4().child(card([enabled, quiet, preview], p));
         #[cfg(not(target_arch = "wasm32"))]
-        let part = part.child(card([self.background_option(p, cx)], p));
+        let part = part.child(card(
+            [self.background_option(p, cx), self.login_option(p, cx)],
+            p,
+        ));
         part.child(section_title(t!("Messages that notify you"), p))
             .child(card(which, p))
             .when(!exceptions.is_empty(), |d| {

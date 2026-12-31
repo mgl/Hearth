@@ -4,6 +4,7 @@
 use super::*;
 use crate::app::files::{Picture, file_card};
 use crate::app::messages::excerpt;
+use hearth_client::markup::plain;
 
 /// Shown at first, and more each time it is asked: a picture has to be
 /// downloaded to show.
@@ -159,7 +160,7 @@ impl HearthApp {
             (Some(conv), _) => self.conv_title(conv),
             _ => String::new(),
         };
-        dialog.title(place).body(
+        dialog.titled(place).body(
             v_flex()
                 .gap_4()
                 .child(h_flex().flex_wrap().gap_1().children(tabs))
@@ -220,6 +221,8 @@ impl HearthApp {
         };
         let tile = div()
             .id(SharedString::from(format!("media-{}", hex(&id))))
+            .pressable(Role::Button, tip.clone(), p)
+            .ringed(p)
             .aspect_square()
             .rounded(px(8.))
             .overflow_hidden()
@@ -258,6 +261,7 @@ impl HearthApp {
         };
         h_flex()
             .id(SharedString::from(format!("from-{}", hex(&id))))
+            .pressable(Role::Button, format!("{from}, {}", fmt_time(m.ts)), p)
             .min_w_0()
             .gap_2()
             .cursor_pointer()
@@ -294,7 +298,7 @@ impl HearthApp {
             let (conv, id) = (m.conv, m.id);
             let text: String = match m.body.is_empty() {
                 true => excerpt(m, &[]),
-                false => m.body.chars().take(PIN_TEXT).collect(),
+                false => plain(&m.body).chars().take(PIN_TEXT).collect(),
             };
             let by = m.pin.map(|pin| match pin.by == self.me {
                 true => t!("Pinned by you"),

@@ -1,12 +1,12 @@
 //! What a profile holds.
 
 use super::history::{History, Pages};
-use super::seal::Sealer;
+use super::seal::BackupKey;
 use crate::api::{
-    AlertSettings, Appearance, AttachmentView, Callers, ConvAlerts, ConvId, DeviceChoice,
-    HISTORY_OF_REQUEST, Inviters, MAX_PINS, MessageStatus, MessageView, MsgId, PickerSettings,
-    Preferences, Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay, RelayNames, Sharing,
-    Status, VoiceSettings,
+    AlertSettings, Appearance, AttachmentView, Backups, Callers, ConvAlerts, ConvId, DeviceChoice,
+    HISTORY_OF_REQUEST, Inviters, Loudness, MAX_PINS, MessageStatus, MessageView, MsgId,
+    PickerSettings, Preferences, Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay,
+    RelayNames, Sharing, Status, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -223,6 +223,8 @@ pub struct State {
     pub in_voice: HashMap<GroupId, BTreeSet<IdentityKey>>,
     /// The voice channel this device is in.
     pub entered: Option<GroupId>,
+    pub backups: Backups,
+    pub loudness: Loudness,
 }
 
 /// A file being uploaded; announced once the relay holds all of it.
@@ -327,6 +329,7 @@ impl State {
             seen: Seen::default(),
             next_req: 1,
             voice: VoiceSettings::default(),
+            loudness: Loudness::default(),
             push_to_talk: PushToTalk::default(),
             background: None,
             updates: true,
@@ -350,6 +353,7 @@ impl State {
             removed: false,
             in_voice: HashMap::new(),
             entered: None,
+            backups: Backups::new(now),
         }
     }
 
@@ -454,12 +458,11 @@ impl State {
         };
     }
 
-    /// A copy to open elsewhere or later, sealed with `passphrase`. This
+    /// A copy to open elsewhere or later, sealed with `key`. This
     /// profile lives on, so the copy has none of what may serve only once:
     /// the keys that encrypt what we send, and tokens. Nor the proxy, which is
     /// that of this network.
-    pub fn backup(&self, passphrase: &str) -> Result<Vec<u8>> {
-        anyhow::ensure!(!passphrase.is_empty(), "a backup needs a passphrase");
+    pub fn backup(&self, key: &BackupKey, now: u64) -> Result<Vec<u8>> {
         let mut copy = Self {
             tokens: Arc::default(),
             proxy: ProxySettings::default(),
@@ -479,13 +482,14 @@ impl State {
             entered: None,
             uploads: HashMap::new(),
             saves: HashMap::new(),
+            backups: Backups::made(now),
             ..self.clone()
         };
         copy.sessions.stop_sending();
         copy.own_keys.clear();
         // a single file, with the messages and no pages
         let copy = postcard::to_allocvec(&(Pages::default(), &copy))?;
-        Ok(Sealer::create(Some(passphrase))?.seal(copy))
+        Ok(key.sealer().seal(copy))
     }
 
     /// A backup was just opened: it has nothing that belongs to a machine or
@@ -499,6 +503,7 @@ impl State {
         self.entered = None;
         self.uploads.clear();
         self.saves.clear();
+        self.backups.daily = None;
         self.restored = true;
     }
 

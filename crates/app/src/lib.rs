@@ -4,12 +4,20 @@
 mod app;
 mod assets;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod autostart;
+#[cfg(not(target_arch = "wasm32"))]
 mod background;
 mod boot;
+#[cfg(not(target_arch = "wasm32"))]
+mod daily;
 mod frame;
 mod hotkey;
 mod i18n;
 mod notify;
+#[cfg(target_arch = "wasm32")]
+mod page;
+#[cfg(any(target_arch = "wasm32", test))]
+mod steps;
 mod theme;
 #[cfg(not(target_arch = "wasm32"))]
 mod tray;
@@ -50,6 +58,22 @@ fn asks_relay() -> bool {
     return web::relay().is_none();
     #[cfg(not(target_arch = "wasm32"))]
     true
+}
+
+/// Whether the screen can be shared: the browsers of phones cannot.
+fn shares_screen() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return page::shares_screen();
+    #[cfg(not(target_arch = "wasm32"))]
+    true
+}
+
+/// Whether a finger is what points: a phone or a tablet, in its browser.
+fn on_touch_screen() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return page::on_touch_screen();
+    #[cfg(not(target_arch = "wasm32"))]
+    false
 }
 
 /// What the main window opens with.

@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, ensure};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, GenericImageView, ImageReader, Limits, Rgba, RgbaImage};
+use image::{DynamicImage, GenericImageView, ImageReader, Limits, RgbImage, Rgba, RgbaImage};
 use std::io::Cursor;
 
 /// Pixels on each side.
@@ -39,6 +39,28 @@ pub(crate) fn read(image: &[u8]) -> Result<(DynamicImage, Option<Vec<u8>>)> {
     Ok((image, colors.ok().flatten()))
 }
 
+/// Over white: JPEG has no transparency.
+fn flatten(image: &DynamicImage) -> RgbImage {
+    let white = Rgba([255; 4]);
+    let mut flat = RgbaImage::from_pixel(image.width(), image.height(), white);
+    image::imageops::overlay(&mut flat, &image.to_rgba8(), 0, 0);
+    DynamicImage::from(flat).to_rgb8()
+}
+
+/// The whole of an image in a JPEG of at most `side` pixels on each side, or
+/// none if it cannot be read. It takes a moment: not for the UI thread.
+pub fn preview(image: &[u8], side: u32) -> Option<Vec<u8>> {
+    let (image, _) = read(image).ok()?;
+    let small = match image.width().max(image.height()) > side {
+        true => image.thumbnail(side, side),
+        false => image,
+    };
+    let mut out = Vec::new();
+    let encoder = JpegEncoder::new_with_quality(&mut out, 80);
+    flatten(&small).write_with_encoder(encoder).ok()?;
+    Some(out)
+}
+
 /// Make a picture of the middle of an image. It takes a moment: not for the
 /// UI thread.
 pub fn make_picture(image: &[u8]) -> Result<Vec<u8>> {
@@ -48,11 +70,7 @@ pub fn make_picture(image: &[u8]) -> Result<Vec<u8>> {
     ensure!(side > 0, "this image is empty");
     let square = image.crop_imm((w - side) / 2, (h - side) / 2, side, side);
     let small = square.resize_exact(PICTURE_SIDE, PICTURE_SIDE, FilterType::Triangle);
-    // JPEG has no transparency: over white
-    let white = Rgba([255; 4]);
-    let mut flat = RgbaImage::from_pixel(PICTURE_SIDE, PICTURE_SIDE, white);
-    image::imageops::overlay(&mut flat, &small.to_rgba8(), 0, 0);
-    let flat = DynamicImage::from(flat).to_rgb8();
+    let flat = flatten(&small);
     for quality in [85, 70, 50, 30, 10] {
         let mut out = Vec::new();
         flat.write_with_encoder(JpegEncoder::new_with_quality(&mut out, quality))?;
@@ -107,6 +125,21 @@ pub(crate) mod tests {
                 assert!(r < 20 && b > 230, "{at:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_preview_is_the_whole_image_and_no_larger() {
+        let size = |w, h| {
+            let image = RgbaImage::from_pixel(w, h, Rgba([9, 9, 9, 0]));
+            let p = preview(&encoded(image, ImageFormat::Png), 100).unwrap();
+            let p = image::load_from_memory(&p).unwrap().to_rgb8();
+            assert!(p.pixels().all(|p| p.0.iter().all(|c| *c > 250)), "white");
+            p.dimensions()
+        };
+        assert_eq!(size(400, 200), (100, 50));
+        assert_eq!(size(100, 100), (100, 100));
+        assert_eq!(size(30, 20), (30, 20));
+        assert!(preview(b"not an image", 100).is_none());
     }
 
     #[test]

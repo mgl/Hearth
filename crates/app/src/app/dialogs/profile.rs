@@ -1,13 +1,32 @@
 //! Dialogs about the profile: its passphrase, its backups.
 
 use super::*;
+use hearth_client::{BackupKey, DailyBackup};
+use std::path::PathBuf;
+
+/// What a passphrase is for.
+#[derive(Clone, PartialEq)]
+pub(in crate::app) enum Sealed {
+    Profile,
+    Backup,
+    /// The backups of each day, in this folder.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+    Daily(PathBuf),
+}
 
 /// Set, change or remove the passphrase, or give a backup its own: the new
 /// one typed twice.
 pub(in crate::app) struct PassphraseDialog {
-    backup: bool,
+    seals: Sealed,
     pub(super) new: [Entity<InputState>; 2],
     error: Option<SharedString>,
+}
+
+/// Whether the user still knows the passphrase of the backups of each day.
+pub(in crate::app) struct CheckDialog {
+    pub(super) typed: Entity<InputState>,
+    wrong: bool,
+    busy: bool,
 }
 
 fn secret(placeholder: Cow<'static, str>, window: &mut Window, cx: &mut App) -> Entity<InputState> {
@@ -19,16 +38,16 @@ fn secret(placeholder: Cow<'static, str>, window: &mut Window, cx: &mut App) -> 
 }
 
 impl HearthApp {
-    /// Ask for a passphrase: that of the profile, or of a backup to make.
+    /// Ask for a passphrase: that of the profile, or of backups to make.
     pub(in crate::app) fn open_passphrase(
         &mut self,
-        backup: bool,
+        seals: Sealed,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let new = [t!("New passphrase"), t!("Repeat it")].map(|p| secret(p, window, cx));
         let dialog = PassphraseDialog {
-            backup,
+            seals,
             new,
             error: None,
         };
@@ -72,11 +91,105 @@ impl HearthApp {
             return false;
         }
         let new = Passphrase(new);
-        match d.backup {
-            true => cx.emit(Asked::BackUp(new)),
-            false => self.client.send(Command::SetPassphrase(Some(new))),
+        match &d.seals {
+            Sealed::Backup => cx.emit(Asked::BackUp(new)),
+            Sealed::Profile => self.client.send(Command::SetPassphrase(Some(new))),
+            Sealed::Daily(folder) => self.back_up_daily(folder.clone(), new, cx),
         }
         true
+    }
+
+    /// Make a backup in this folder each day from now on.
+    fn back_up_daily(&self, folder: PathBuf, passphrase: Passphrase, cx: &mut Context<Self>) {
+        let key = cx.background_spawn(async move { BackupKey::new(&passphrase.0) });
+        cx.spawn(async move |this, cx| {
+            let key = key.await;
+            let _ = this.update(cx, |this, cx| {
+                let Ok(key) = key else { return };
+                this.change_backups(|b, now| {
+                    b.daily = Some(DailyBackup::new(&folder, key, now));
+                });
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::daily::begin(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::app) fn open_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = CheckDialog {
+            typed: secret(t!("Passphrase"), window, cx),
+            wrong: false,
+            busy: false,
+        };
+        self.open_modal(Modal::Check(dialog), window, cx);
+    }
+
+    /// Try the passphrase typed: the dialog stays until it is the right one.
+    pub(super) fn apply_check(
+        &self,
+        d: &mut CheckDialog,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let typed = Passphrase(d.typed.read(cx).value().to_string());
+        let backups = self.client.together().backups();
+        let Some(daily) = backups.and_then(|b| b.daily).filter(|_| !d.busy) else {
+            return;
+        };
+        (d.busy, d.wrong) = (true, false);
+        let opens = cx.background_spawn(async move { daily.key.opens_with(&typed.0) });
+        cx.spawn_in(window, async move |this, cx| {
+            let opens = opens.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // it may have been closed since
+                let Some(Modal::Check(d)) = &mut this.modal else {
+                    return;
+                };
+                (d.busy, d.wrong) = (false, !opens);
+                if opens {
+                    this.change_backups(|b, now| {
+                        if let Some(daily) = &mut b.daily {
+                            daily.checked(now);
+                        }
+                    });
+                    this.close_modal(window, cx);
+                    let told = t!("That is it: this passphrase opens your backups.");
+                    window.push_notification(Notification::success(told), cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn check_dialog(
+        &self,
+        dialog: Dialog,
+        d: &CheckDialog,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Dialog {
+        let help = t!(
+            "Nobody can recover it. If you no longer know it, close this and choose the folder \
+             again: you then choose another passphrase."
+        );
+        let wrong = d.wrong.then(|| t!("Wrong passphrase.").into());
+        dialog
+            .titled(t!("Check the passphrase of your backups"))
+            .body(
+                v_flex()
+                    .gap_4()
+                    .child(note(help, p))
+                    .child(entry(
+                        t!("Passphrase"),
+                        Input::new(&d.typed).mask_toggle(),
+                        p,
+                    ))
+                    .children(refusal(wrong, p)),
+            )
+            .footer(self.footer((!d.busy).then(|| t!("Check")), cx))
     }
 
     pub(super) fn passphrase_dialog(
@@ -86,7 +199,9 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Dialog {
-        let remove = (self.passphrase && !d.backup).then(|| {
+        let profile = d.seals == Sealed::Profile;
+        let daily = matches!(d.seals, Sealed::Daily(_));
+        let remove = (self.passphrase && profile).then(|| {
             Button::new("passphrase-remove")
                 .label(t!("Remove passphrase"))
                 .danger()
@@ -97,13 +212,19 @@ impl HearthApp {
                 }))
         });
         let several = self.client.together().several();
-        let help = if d.backup && several {
+        let help = if daily {
+            t!(
+                "A file with your identity, contacts and messages is written there each day. Choose \
+                 a long passphrase: whoever has the file and guesses it becomes you. Write it down \
+                 in a safe place: nobody can recover a forgotten one."
+            )
+        } else if !profile && several {
             t!(
                 "A file with your identities, contacts and messages on all your relays, to restore \
              if you lose this device or to move to another. Choose a long passphrase: whoever has \
              the file and guesses it becomes you. Nobody can recover a forgotten one."
             )
-        } else if d.backup {
+        } else if !profile {
             t!(
                 "A file with your identity, contacts and messages, to restore if you lose this device \
              or to move to another. Choose a long passphrase: whoever has the file and guesses it \
@@ -118,7 +239,8 @@ impl HearthApp {
         };
         let [new, again] = d.new.each_ref().map(|f| Input::new(f).mask_toggle());
         dialog
-            .title(match (d.backup, self.passphrase) {
+            .titled(match (!profile, self.passphrase) {
+                (true, _) if daily => t!("Back up every day"),
                 (true, _) if several => t!("Back up all your relays"),
                 (true, _) => t!("Back up this profile"),
                 (false, true) => t!("Change passphrase"),
@@ -128,8 +250,8 @@ impl HearthApp {
                 v_flex()
                     .gap_4()
                     .child(note(help, p))
-                    .child(field(t!("New passphrase"), new, p))
-                    .child(field(t!("Repeat it"), again, p))
+                    .child(entry(t!("New passphrase"), new, p))
+                    .child(entry(t!("Repeat it"), again, p))
                     .children(refusal(d.error.clone(), p)),
             )
             .footer(self.footer_after(remove, Some(t!("Save")), cx))
@@ -148,8 +270,8 @@ impl HearthApp {
         );
         let passphrase = Input::new(passphrase).mask_toggle();
         dialog
-            .title(t!("Restore a backup"))
-            .body(v_flex().gap_4().child(note(help, p)).child(field(
+            .titled(t!("Restore a backup"))
+            .body(v_flex().gap_4().child(note(help, p)).child(entry(
                 t!("Passphrase of the backup"),
                 passphrase,
                 p,

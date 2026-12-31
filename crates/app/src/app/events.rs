@@ -34,6 +34,8 @@ impl HearthApp {
     fn shown(&self, events: &[Event]) -> Shown {
         let of = |e: &Event| match e {
             // who speaks shows around their video too
+            // the settings are in neither
+            Event::Levels(_) if self.trial.is_some() => Shown::Everywhere,
             Event::Levels(_) if self.on_stage().is_empty() => Shown::Sidebar,
             Event::CallQuality(_) => Shown::Sidebar,
             Event::Transfer { .. } | Event::Playing(_) | Event::Recording(_) => Shown::Main,
@@ -91,6 +93,10 @@ impl HearthApp {
             Event::Backup(data) => {
                 cx.emit(Asked::BackedUp(data));
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::DailyBackup(part) => crate::daily::part(&self.start.profile, part, cx),
+            #[cfg(target_arch = "wasm32")]
+            Event::DailyBackup(_) => {}
             Event::OwnDevices(d) => self.own_devices = d,
             Event::Linking(step) => self.linking_changed(step),
             Event::Removed => {
@@ -122,7 +128,12 @@ impl HearthApp {
 
             Event::Message(m) => self.on_message(m, window, cx),
             Event::MessageStatus { conv, id, status } => {
-                self.update_message(conv, id, |m| m.status = status)
+                self.update_message(conv, id, |m| m.status = status);
+                // its picture can show now, if it could not while it left
+                let left = matches!(self.files.get(&id), Some(FileSlot::Transfer { .. }));
+                if left && status == MessageStatus::Sent {
+                    self.files.remove(&id);
+                }
             }
             Event::MessageChanged(m) => self.update_message(m.conv, m.id, |old| *old = m.clone()),
             Event::MessageDeleted { conv, id } => self.remove_message(conv, id, window, cx),
@@ -140,13 +151,20 @@ impl HearthApp {
             Event::Call(c) => self.on_call(c, window, cx),
             Event::CallQuality(q) => self.quality = Some(q),
             Event::Levels(l) => self.levels.extend(l),
+            Event::Trial(trial) => {
+                tracing::debug!("ui: microphone trial {trial:?}");
+                self.trial = trial;
+                if self.call.is_none() {
+                    self.levels.clear();
+                }
+            }
 
             Event::Alert(a) => {
                 let seen = window.is_window_active()
                     && self.reads()
                     && self.current == Some(a.conv)
                     && (a.channel.is_none() || a.channel == self.channel);
-                if !seen {
+                if !seen && !a.quiet {
                     self.client.send(Command::MessageSound);
                 }
                 if !window.is_window_active() {
@@ -293,6 +311,10 @@ impl HearthApp {
         self.use_settings(settings, window, cx);
         self.start.ready = true;
         self.ask_name(window, cx);
+        #[cfg(target_arch = "wasm32")]
+        if self.is_set_up() {
+            crate::web::keep_profile();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.tell_missed(kept, window, cx);
         if self.start.shown {
@@ -320,6 +342,7 @@ impl HearthApp {
         self.updates = s.updates;
         self.lock.after = s.auto_lock;
         self.background = s.background;
+        self.loudness = s.loudness;
         self.graphics_card = s.graphics_card;
         self.screen_sound = s.screen_sound;
         self.apply_preferences(window, cx);
@@ -432,7 +455,7 @@ impl HearthApp {
             let e = t!("Audio unavailable: %{error}", error = e);
             window.push_notification(Notification::error(e), cx);
         }
-        self.set_call(c, window);
+        self.set_call(c, window, cx);
         self.listen_to_talk_key(cx);
     }
 }

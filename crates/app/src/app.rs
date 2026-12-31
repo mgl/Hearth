@@ -5,9 +5,9 @@
 
 use crate::i18n::{counted, decimal};
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
-    FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels, SharedString,
-    Stateful, Subscription, Task, Window, actions, div, list, prelude::*, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Edges, ElementId, Entity,
+    FocusHandle, FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels, Role,
+    SharedString, Stateful, Subscription, Task, Window, actions, div, list, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt,
@@ -29,12 +29,16 @@ use std::sync::Arc;
 
 mod about;
 mod alerts;
+mod backup;
 mod calls;
 mod conversation;
+#[cfg(not(target_arch = "wasm32"))]
+mod detached;
 mod dialogs;
 mod events;
 mod faces;
 mod files;
+mod form;
 mod invites;
 #[cfg(not(target_arch = "wasm32"))]
 mod kept;
@@ -57,6 +61,7 @@ mod relays;
 mod search;
 mod sending;
 mod settings;
+mod shortcuts;
 mod sidebar;
 mod stage;
 mod status;
@@ -67,7 +72,7 @@ mod voice_notes;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use alerts::ToRead;
 pub(crate) use alerts::{About, Notices, whose};
-use calls::SPEAKING;
+use calls::{SPEAKING, volume_slider};
 use conversation::COLUMN_W;
 use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
@@ -75,6 +80,7 @@ use files::FileSlot;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use kept::Kept;
 use lock::Lock;
+use menus::OnMenu;
 use messages::Composing;
 use panes::Panes;
 use parts::*;
@@ -92,6 +98,7 @@ actions!(
     [
         Quit,
         OpenSettings,
+        OpenShortcuts,
         AddContact,
         NewGroup,
         ConversationInfo,
@@ -101,7 +108,9 @@ actions!(
         ToggleCamera,
         CopySelection,
         LockNow,
-        Back
+        Back,
+        PreviousConversation,
+        NextConversation
     ]
 );
 
@@ -112,6 +121,26 @@ const NARROW: f32 = 720. + relays::RAIL_W;
 fn width(window: &Window) -> Pixels {
     let around = window_paddings(window);
     window.viewport_size().width - around.left - around.right
+}
+
+/// What the keyboard of a phone and its system bars hide of the window.
+fn covered(window: &Window) -> Edges<Pixels> {
+    let (all, seen) = (window.viewport_size(), window.fully_visible_bounds());
+    Edges {
+        top: seen.top(),
+        right: all.width - seen.right(),
+        bottom: all.height - seen.bottom(),
+        left: seen.left(),
+    }
+}
+
+/// Bring the window before the others. A browser does it for a page when its
+/// notification is clicked: asking GPUI too would hide from it that the page
+/// has the focus again.
+fn come_forward(window: &Window) {
+    if cfg!(not(target_arch = "wasm32")) {
+        window.activate_window();
+    }
 }
 
 fn is_narrow(window: &Window) -> bool {
@@ -145,6 +174,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(k!("q"), Quit, None),
         KeyBinding::new(k!(","), OpenSettings, Some("HearthApp")),
+        KeyBinding::new(k!("/"), OpenShortcuts, Some("HearthApp")),
         KeyBinding::new(k!("n"), AddContact, Some("HearthApp")),
         KeyBinding::new(k!("shift-n"), NewGroup, Some("HearthApp")),
         KeyBinding::new(k!("i"), ConversationInfo, Some("HearthApp")),
@@ -154,6 +184,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k!("shift-e"), ToggleCamera, Some("HearthApp")),
         KeyBinding::new(k!("c"), CopySelection, Some("HearthApp")),
         KeyBinding::new(k!("l"), LockNow, Some("HearthApp")),
+        KeyBinding::new("alt-up", PreviousConversation, Some("HearthApp")),
+        KeyBinding::new("alt-down", NextConversation, Some("HearthApp")),
         KeyBinding::new("escape", Back, Some("HearthSettings")),
     ]);
     relays::bind_keys(cx);
@@ -237,8 +269,13 @@ pub struct HearthApp {
     /// Look for updates (desktop).
     updates: bool,
     /// The graphics card may encode and decode videos (desktop).
+    loudness: Loudness,
+    /// Where a trial of the microphone is.
+    trial: Option<Trial>,
     graphics_card: bool,
     screen_sound: bool,
+    /// Movement comes before what is written in the screen we show.
+    smooth_screen: bool,
     /// Go on once the window is closed (desktop); `None` until the user was
     /// told that it does.
     background: Option<bool>,
@@ -288,8 +325,12 @@ pub struct HearthApp {
     whole: HashSet<ConvId>,
     /// Long messages shown to their end.
     unfolded: HashSet<MsgId>,
+    /// Messages whose hidden passages were clicked.
+    uncovered: HashSet<MsgId>,
     /// The message we went to, by a search or an answer.
     marked: Option<MsgId>,
+    /// What that search was for, word by word.
+    sought: Vec<String>,
     search: Entity<InputState>,
     /// Messages that match the search.
     found: Vec<MessageView>,
@@ -317,8 +358,8 @@ pub struct HearthApp {
     aimed: text::Aimed,
     /// The picture seen on its own.
     viewer: Option<viewer::Viewer>,
-    /// Which of the names offered for an `@` is selected, `None` once they
-    /// are refused.
+    /// Which of the names offered for an `@`, or of the emojis for a `:`, is
+    /// selected; `None` once they are refused.
     mention: Option<usize>,
     modal: Option<Modal>,
     settings: Option<Settings>,
@@ -380,7 +421,7 @@ impl HearthApp {
                 {
                     this.send_composer(window, cx)
                 }
-                InputEvent::Change => this.mention = Some(0),
+                InputEvent::Change => this.typed_more(window, cx),
                 _ => {}
             },
         );
@@ -458,8 +499,11 @@ impl HearthApp {
             choosing_key: None,
             faces: Faces::default(),
             updates: true,
+            loudness: Loudness::default(),
+            trial: None,
             graphics_card: true,
             screen_sound: true,
+            smooth_screen: false,
             background: None,
             #[cfg(not(target_arch = "wasm32"))]
             kept: None,
@@ -493,7 +537,9 @@ impl HearthApp {
             visible: Vec::new(),
             whole: HashSet::new(),
             unfolded: HashSet::new(),
+            uncovered: HashSet::new(),
             marked: None,
+            sought: Vec::new(),
             search,
             found: Vec::new(),
             list,
@@ -612,7 +658,7 @@ impl Render for HearthApp {
             Some(settings) => appear("settings", settings).into_any_element(),
             None => self
                 .panes
-                .render(self.narrow.then(|| self.lists()))
+                .render(self.narrow.then(|| self.lists()), window)
                 .into_any_element(),
         };
         messages::with_emojis(v_flex().size_full())
@@ -642,6 +688,15 @@ impl Render for HearthApp {
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
             )
+            .on_action(
+                cx.listener(|this, _: &OpenShortcuts, window, cx| this.open_shortcuts(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &PreviousConversation, window, cx| {
+                this.next_conversation(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextConversation, window, cx| {
+                this.next_conversation(true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &AddContact, window, cx| {
                 this.open_add_contact(None, window, cx)
             }))

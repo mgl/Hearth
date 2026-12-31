@@ -5,6 +5,7 @@ use super::history::{self, Changes, PageId, Pages};
 use super::{IdentityKey, state::State};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::prims::{Aead, random};
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 /// What a state starts with, before the version of its format.
@@ -91,6 +92,49 @@ pub(super) fn argon2_key(pass: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 3
     a.hash_password_into(pass.as_bytes(), salt, k.as_mut())
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(k)
+}
+
+/// What seals backups made without the user: the key that their passphrase
+/// gives, once. Kept out of logs, wiped when dropped.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupKey {
+    key: [u8; 32],
+    salt: [u8; 16],
+}
+
+impl BackupKey {
+    /// It takes a moment (Argon2id).
+    pub fn new(passphrase: &str) -> Result<Self> {
+        anyhow::ensure!(!passphrase.is_empty(), "a backup needs a passphrase");
+        let salt = random::<16>();
+        let key = *argon2_key(passphrase, &salt)?;
+        Ok(Self { key, salt })
+    }
+
+    /// Whether `passphrase` opens what it seals. It takes a moment too.
+    pub fn opens_with(&self, passphrase: &str) -> bool {
+        argon2_key(passphrase, &self.salt).is_ok_and(|k| *k == self.key)
+    }
+
+    pub(super) fn sealer(&self) -> Sealer {
+        Sealer {
+            key: Zeroizing::new(self.key),
+            kdf: 1,
+            salt: self.salt,
+        }
+    }
+}
+
+impl std::fmt::Debug for BackupKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BackupKey(…)")
+    }
+}
+
+impl Drop for BackupKey {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.key);
+    }
 }
 
 impl Sealer {

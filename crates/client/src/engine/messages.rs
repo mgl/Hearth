@@ -1000,7 +1000,7 @@ mod tests {
     #[tokio::test]
     async fn a_quote_is_a_passage_of_the_message() {
         let mut b = Bench::new("quote");
-        b.hears(text(1, "at eight, at my place"));
+        b.hears(text(1, "at eight, *at my* place"));
         let quote = |b: &mut Bench, quote: &str| {
             b.e.command(Command::SendText {
                 conv: *DIRECT,
@@ -1014,7 +1014,12 @@ mod tests {
             b.shown().pop().unwrap().reply
         };
         let long = "é".repeat(MAX_QUOTE);
-        for (asked, there) in [("at eight", true), ("at nine", false), (&*long, false)] {
+        for (asked, there) in [
+            ("at eight", true),
+            ("at my place", true),
+            ("at nine", false),
+            (&*long, false),
+        ] {
             let reply = quote(&mut b, asked).unwrap();
             assert_eq!(reply.quote.as_deref(), Some(asked));
             let of = b.shown()[0].quoted(&reply).map(str::to_string);

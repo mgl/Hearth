@@ -191,6 +191,8 @@ struct Go {
     fps: u32,
     read: Codecs,
     slow: bool,
+    /// Movement comes before what is written.
+    smooth: bool,
 }
 
 /// What the encoder is set to.
@@ -202,6 +204,7 @@ struct Config {
     size: (u32, u32),
     fps: u32,
     bps: u32,
+    smooth: bool,
 }
 
 /// Of the last second, for the log.
@@ -361,6 +364,7 @@ impl Sending {
                 fps: number(m, "fps").max(1),
                 read: Codecs::from_bits(number(m, "read") as u8),
                 slow: get(m, "slow").is_truthy(),
+                smooth: get(m, "smooth").is_truthy(),
             });
             state.key |= get(m, "key").as_bool().unwrap_or(false);
         }
@@ -479,6 +483,7 @@ impl State {
             size,
             fps: go.fps,
             bps,
+            smooth: go.smooth,
         };
         if self.config != Some(config) {
             let before = self.config.replace(config);
@@ -530,6 +535,7 @@ impl Config {
     fn to_js(self, source: Source) -> js_sys::Object {
         let hint = match source {
             Source::Camera => "motion",
+            Source::Screen if self.smooth => "motion",
             Source::Screen => "text",
         };
         let codec = (self.codec, self.card);

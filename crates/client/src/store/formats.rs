@@ -16,8 +16,11 @@
 //! Variants added at the end of an enum leave what was written readable: skip
 //! the first two steps, and have [`format`] say `n | VERSION`.
 
+mod v8;
+
 use super::State;
 use super::history::{PageId, Pages};
+use super::state;
 use crate::api::{ConvId, MessageView, MsgId};
 use anyhow::Result;
 use serde::de::DeserializeOwned;
@@ -25,7 +28,7 @@ use std::collections::VecDeque;
 
 /// The version of the format written, to raise with every change of what
 /// [`State`] or its pages hold.
-pub const VERSION: u8 = 8;
+pub const VERSION: u8 = 9;
 
 /// A state as one version saved it.
 pub trait Format: DeserializeOwned + Into<State> {
@@ -84,6 +87,7 @@ pub struct Known {
 pub fn format(version: u8) -> Option<Known> {
     Some(match version {
         VERSION => known::<State>(),
+        8 => known::<v8::State>(),
         #[cfg(test)]
         super::tests::formats::OLD => known::<super::tests::formats::Old>(),
         _ => return None,

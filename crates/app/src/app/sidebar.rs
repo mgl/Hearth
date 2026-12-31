@@ -2,7 +2,7 @@
 //! our own state.
 
 use super::*;
-use gpui::ScrollStrategy;
+use gpui::{KeyDownEvent, ScrollStrategy};
 use gpui_component::menu::ContextMenuExt;
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
@@ -114,6 +114,17 @@ fn few<T: Copy + PartialEq>(all: &[T], count: usize, open: Option<T>) -> (Vec<T>
     ([first, &kept].concat(), left)
 }
 
+/// The one after `open` among `count`, or before it, round the ends.
+fn beside(open: Option<usize>, count: usize, after: bool) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    Some(match (open, after) {
+        (Some(i), true) if i < last => i + 1,
+        (Some(i), false) if i > 0 => i - 1,
+        (_, true) => 0,
+        (_, false) => last,
+    })
+}
+
 impl HearthApp {
     pub(super) fn render_sidebar(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         v_flex()
@@ -150,6 +161,7 @@ impl HearthApp {
             .child(self.render_search(cx))
             .child(self.render_nav(p, cx))
             .children(self.call.as_ref().map(|c| self.render_call_panel(c, p, cx)))
+            .children(self.render_reminder(p, cx))
             .child(self.render_user_panel(p, cx))
     }
 
@@ -268,7 +280,7 @@ impl HearthApp {
         }
     }
 
-    fn render_nav(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+    fn render_nav(&self, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
         let rows = Rc::new(self.rows(cx));
         if self.nav.reveal.take()
             && let Some(ix) = rows.iter().position(|r| self.is_open(r))
@@ -280,22 +292,87 @@ impl HearthApp {
             .map(|r| gpui::size(px(0.), scaled_px(r.height(), cx)));
         let sizes = Rc::new(sizes.collect());
         let list = v_virtual_list(cx.entity(), "nav", sizes, move |this, range, _, cx| {
-            let rows = rows[range].iter();
-            let draw = |r: &Row| {
+            let first = range.start;
+            let last = rows.len() - 2; // before the end
+            let rows = rows[range].iter().enumerate();
+            let draw = |(i, r): (usize, &Row)| {
                 div()
                     .w_full()
                     .h(scaled(r.height()))
                     .px_2()
+                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                        this.nav_key(first + i, last, e, window, cx)
+                    }))
                     .children(this.render_nav_row(r, p, cx))
             };
             rows.map(draw).collect()
         });
         div()
+            .id("conversations")
+            .role(Role::ListBox)
+            .aria_label(t!("Conversations"))
             .relative()
             .flex_1()
             .min_h_0()
             .child(list.track_scroll(&self.nav.scroll))
             .vertical_scrollbar(&self.nav.scroll)
+    }
+
+    /// The arrows go from a row to the next, also to one out of sight.
+    fn nav_key(
+        &self,
+        at: usize,
+        last: usize,
+        e: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = match e.keystroke.key.as_str() {
+            _ if e.keystroke.modifiers.modified() => return,
+            "up" if at > 0 => at - 1,
+            "down" if at < last => at + 1,
+            _ => return,
+        };
+        cx.stop_propagation();
+        // Tab stops are those drawn: draw it first
+        self.nav
+            .scroll
+            .scroll_to_item(next, ScrollStrategy::Nearest);
+        cx.notify();
+        window.on_next_frame(move |window, cx| match next < at {
+            true => window.focus_prev(cx),
+            false => window.focus_next(cx),
+        });
+    }
+
+    /// Open the conversation above or below in the list, round its ends.
+    pub(super) fn next_conversation(
+        &mut self,
+        down: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.rows(cx);
+        let opens = |r: &&Row| matches!(r, Row::Request(_) | Row::Person(_) | Row::Channel(..));
+        let rows: Vec<_> = rows.iter().filter(opens).collect();
+        let open = rows.iter().position(|r| self.is_open(r));
+        let Some(next) = beside(open, rows.len(), down) else {
+            return;
+        };
+        let (conv, channel) = match rows[next] {
+            Row::Request(conv @ ConvId::Group(g)) => {
+                let g = self.groups.get(g);
+                (*conv, g.and_then(|g| g.channels.first().cloned()))
+            }
+            Row::Request(conv) => (*conv, None),
+            Row::Person(id) => (ConvId::Direct(*id), None),
+            Row::Channel(g, i) => {
+                let name = self.groups.get(g).and_then(|g| g.channels.get(*i));
+                (ConvId::Group(*g), name.cloned())
+            }
+            _ => return,
+        };
+        self.select(Some(conv), channel, window, cx);
     }
 
     /// Nothing for what went since the list was made.
@@ -341,7 +418,7 @@ impl HearthApp {
             }
             Row::Voice(g) => {
                 let g = self.groups.get(g)?;
-                self.render_voice_channel(g, p).into_any_element()
+                self.render_voice_channel(g, p, cx).into_any_element()
             }
             Row::InVoice(g, m) => self.render_in_voice(g, m, p, cx).into_any_element(),
             Row::Named(i, conv, channel, name) => self
@@ -407,9 +484,13 @@ impl HearthApp {
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.muted_fg)
-            .child(label)
+            .role(Role::Heading)
+            .aria_label(label.clone())
+            .child(label.clone())
             .when(folds, |d| {
-                d.cursor_pointer()
+                d.pressable(Role::Button, label, p)
+                    .aria_expanded(self.nav.whole.contains(&of))
+                    .cursor_pointer()
                     .hover(move |s| s.text_color(p.side_fg))
                     .child(icon(arrow, 14., p.muted_fg))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.unfold(of, cx)))
@@ -433,7 +514,10 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        nav_row(("more", of as usize), false, p)
+        let label = t!("%{n} more", n = count);
+        let name = with_unread(&label, unread);
+        nav_row(("more", of as usize), name, false, p)
+            .role(Role::Button)
             .h_full()
             .text_color(p.muted_fg)
             .child(h_flex().w(px(32.)).justify_center().child(icon(
@@ -441,7 +525,7 @@ impl HearthApp {
                 14.,
                 p.muted_fg,
             )))
-            .child(div().flex_1().child(t!("%{n} more", n = count)))
+            .child(div().flex_1().child(label))
             .when(unread > 0, |d| d.child(count_pill(unread, p)))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.unfold(of, cx)))
     }
@@ -467,6 +551,7 @@ impl HearthApp {
         };
         let row = nav_row(
             ElementId::Name(format!("r-{id}").into()),
+            with_unread(&name, unread),
             self.current == Some(conv),
             p,
         );
@@ -482,25 +567,66 @@ impl HearthApp {
         )
     }
 
+    /// Someone's name and what they say of themselves, then what was last said
+    /// with them and when.
+    fn last_said(&self, c: &ContactView, p: Pal) -> Div {
+        let last = self
+            .history
+            .get(&ConvId::Direct(c.id))
+            .and_then(|h| h.last());
+        let text = last.map(|m| match (m.call, m.outgoing) {
+            (Some(end), _) => messages::call_name(end, m.outgoing).to_string(),
+            (None, true) => t!("You: %{text}", text = messages::excerpt(m, &[])).into(),
+            (None, false) => messages::excerpt(m, &[]),
+        });
+        let status = c.status.as_ref().map(|s| s.text.clone());
+        // it takes the second line while there is nothing else to show there
+        let (beside, below) = match text {
+            Some(text) => (status, Some(text)),
+            None => (None, status),
+        };
+        let name = h_flex()
+            .gap_1p5()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(c.name.clone()),
+            )
+            .child(
+                small(beside.unwrap_or_default(), p)
+                    .font_weight(FontWeight::NORMAL)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            )
+            .children(last.map(|m| {
+                small(fmt_when(m.ts), p)
+                    .font_weight(FontWeight::NORMAL)
+                    .flex_none()
+            }));
+        status::two_lines(name, below, p)
+    }
+
     fn render_person(&self, c: &ContactView, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let id = c.id;
         let selected = self.current == Some(ConvId::Direct(id));
         let around = if selected { p.side_active } else { p.side };
+        let there = status::presence_name(self.presence_of(&id)).map(|t| t.to_string());
+        let status = c.status.as_ref().map(|s| s.text.clone());
+        let said = [Some(with_unread(&c.name, c.unread)), there, status];
+        let said: Vec<_> = said.into_iter().flatten().collect();
         nav_row(
             ElementId::Name(format!("c-{}", hex(&id)).into()),
+            said.join(", "),
             selected,
             p,
         )
         .h_full()
         .gap_3()
         .child(self.present_face(&id, 32., around, p))
-        .child(status::two_lines(
-            div()
-                .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .child(c.name.clone()),
-            c.status.as_ref().map(|s| s.text.clone()),
-            p,
-        ))
+        .child(self.last_said(c, p))
         .when(c.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
         .children(self.alerts_mark(&ConvId::Direct(id), p))
         .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))
@@ -522,6 +648,8 @@ impl HearthApp {
         };
         h_flex()
             .id(ElementId::Name(format!("g-{}", hex(&g)).into()))
+            .pressable(Role::Button, with_unread(&group.name, group.unread), p)
+            .aria_expanded(open)
             .gap_1p5()
             .px_2()
             .h_full()
@@ -588,7 +716,7 @@ impl HearthApp {
         let unread = self.unread_there(&ConvId::Group(g), Some(name));
         let menu = self.channel_menu(g, name, cx);
         let id = ElementId::Name(format!("ch-{}-{i}", hex(&g)).into());
-        nav_row(id, selected, p)
+        nav_row(id, with_unread(name, unread), selected, p)
             .ml_3()
             .h_full()
             .child(icon(I::Hash, 16., p.muted_fg))
@@ -608,7 +736,12 @@ impl HearthApp {
     }
 
     /// The voice channel of a group.
-    fn render_voice_channel(&self, group: &GroupView, p: Pal) -> Stateful<Div> {
+    fn render_voice_channel(
+        &self,
+        group: &GroupView,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let conv = ConvId::Group(group.id);
         let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
         let id = ElementId::Name(format!("v-{}", hex(&group.id)).into());
@@ -616,7 +749,11 @@ impl HearthApp {
             true => p.muted_fg,
             false => p.success,
         };
-        nav_row(id, in_voice, p)
+        let said = match group.voice.len() {
+            0 => t!("Voice").to_string(),
+            n => format!("{}, {n}", t!("Voice")),
+        };
+        nav_row(id, said, in_voice, p)
             .ml_3()
             .h_full()
             .child(icon(I::AudioLines, 16., color))
@@ -624,7 +761,7 @@ impl HearthApp {
             .when(!group.voice.is_empty(), |d| {
                 d.child(small(group.voice.len().to_string(), p))
             })
-            .on_click(self.sends(Command::JoinVoice(group.id)))
+            .on_click(self.enters(Command::JoinVoice(group.id), cx))
     }
 
     /// Someone in it.
@@ -766,7 +903,17 @@ impl HearthApp {
 
 #[cfg(test)]
 mod tests {
-    use super::few;
+    use super::{beside, few};
+
+    #[test]
+    fn after_the_last_conversation_comes_the_first() {
+        assert_eq!(beside(Some(0), 3, true), Some(1));
+        assert_eq!(beside(Some(2), 3, true), Some(0));
+        assert_eq!(beside(Some(0), 3, false), Some(2));
+        assert_eq!(beside(None, 3, true), Some(0));
+        assert_eq!(beside(None, 3, false), Some(2));
+        assert_eq!(beside(None, 0, true), None);
+    }
 
     #[test]
     fn a_long_list_shows_its_first_ones_and_the_open_one() {

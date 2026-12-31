@@ -179,7 +179,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) {
         if self.lock.on() {
-            window.activate_window();
+            come_forward(window);
             return;
         }
         let Some(about) = self.notices.at(place) else {
@@ -201,7 +201,7 @@ impl HearthApp {
             }
         }
         cx.emit(Asked::Show);
-        window.activate_window();
+        come_forward(window);
     }
 
     pub(super) fn unread(&self) -> u32 {

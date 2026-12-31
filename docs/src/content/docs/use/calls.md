@@ -14,7 +14,9 @@ nobody answered. One you missed counts as unread.
 ## Voice rooms
 
 Each group has one. Click **Join voice** to enter it: the others in the room
-hear you at once, and anyone can join or leave at any time.
+hear you at once, and anyone can join or leave at any time. When someone enters
+an empty one, those who chose **All messages** for the group
+[are told, without a sound](../status/#choose-which-messages-notify-you).
 
 ## During a call
 
@@ -38,6 +40,22 @@ choose the whole screen or one window. Click again to stop.
 Everyone's videos appear above the conversation, yours too. Click one to see it
 large, and click it again to go back. The button in the corner hides the
 conversation to give them more room.
+
+The button in the corner of a video opens it in its own window, to read a screen
+while you write, or on another display. There, <kbd>F11</kbd> or a double click
+fills the display. Close that window to bring the video back. The page in a
+browser has no such button.
+
+### Sharp or smooth
+
+On your own screen, as Hearth shows it above the conversation:
+
+- **Sharp**, the usual choice, keeps text readable, with up to 24 pictures a
+  second;
+- **Smooth** is for a film or a game: up to 30 pictures a second, in 1080p at
+  most.
+
+It changes at once, and the next screen you share is sharp again.
 
 ### The sound of your screen
 

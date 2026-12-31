@@ -2,7 +2,7 @@
 //! are written.
 
 use super::*;
-use gpui::{Animation, AnimationExt, ease_out_quint};
+use gpui::{Animation, AnimationExt, BoxShadow, MouseButton, ease_out_quint};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -149,6 +149,16 @@ pub(super) fn fmt_time(ts: u64) -> String {
             let date = date_name(d, &month_name(d.month(), true), today);
             t!("%{date}, %{time}", date = date, time = time).into()
         }
+    }
+}
+
+/// The time today, else the day.
+pub(super) fn fmt_when(ts: u64) -> String {
+    match local(ts) {
+        Some((t, today)) if t.date() == today => clock_now(t.time()),
+        Some((t, today)) if t.date().tomorrow().is_ok_and(|d| d == today) => t!("Yesterday").into(),
+        Some((t, today)) => date_name(t.date(), &month_name(t.date().month(), true), today),
+        None => String::new(),
     }
 }
 
@@ -320,6 +330,67 @@ fn circle(size: f32) -> Div {
         .overflow_hidden()
 }
 
+/// What a screen reader is told of what is drawn, and how the keyboard gets
+/// there. The buttons and fields of the library do it themselves.
+pub(super) trait Told: StatefulInteractiveElement + Styled {
+    /// Something to press: Tab goes to it, Enter or Space presses it.
+    fn pressable(self, role: Role, name: impl Into<SharedString>, p: Pal) -> Self {
+        self.reached(role, name, p)
+            // a click leaves the focus where one writes
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+    }
+
+    /// Something Tab goes to, with a line around it once there.
+    fn reached(self, role: Role, name: impl Into<SharedString>, p: Pal) -> Self {
+        let ring = ring(p).inset();
+        self.role(role)
+            .aria_label(name)
+            .tab_index(0)
+            .focus_visible(move |s| s.shadow(vec![ring]))
+    }
+
+    /// With that line outside, for a picture, which would hide it.
+    fn ringed(self, p: Pal) -> Self {
+        self.focus_visible(move |s| s.shadow(vec![ring(p)]))
+    }
+}
+
+impl Told for Stateful<Div> {}
+
+/// Around what has the focus.
+fn ring(p: Pal) -> BoxShadow {
+    BoxShadow::new(px(0.), px(0.), p.primary).spread_radius(px(2.))
+}
+
+/// A text that a screen reader reads: a bare string is only drawn.
+pub(super) fn said(text: impl Into<SharedString>) -> gpui::Text {
+    let text = text.into();
+    gpui::Text::new(ElementId::Name(text.clone()), text)
+}
+
+/// The name of a conversation, and how many messages wait there.
+pub(super) fn with_unread(name: &str, unread: u32) -> String {
+    match unread {
+        0 => name.to_string(),
+        n => {
+            let unread = counted("1 unread message", "%{count} unread messages", n.into());
+            format!("{name}, {unread}")
+        }
+    }
+}
+
+pub(super) trait Titled {
+    /// Give a dialog its title, which a screen reader says when it opens: the
+    /// library finds it in a `SharedString`, not in what `t!` gives.
+    fn titled(self, title: impl Into<SharedString>) -> Self;
+}
+
+impl Titled for gpui_component::dialog::Dialog {
+    fn titled(self, title: impl Into<SharedString>) -> Self {
+        self.title(title.into())
+    }
+}
+
 pub(super) trait Quiet {
     /// Stay behind the text, until the pointer is there.
     fn quiet(self, p: Pal) -> Self;
@@ -370,10 +441,19 @@ pub(super) fn dot(color: Hsla, size: f32) -> Div {
     div().flex_none().size(px(size)).rounded_full().bg(color)
 }
 
-pub(super) fn nav_row(id: impl Into<ElementId>, selected: bool, p: Pal) -> Stateful<Div> {
+/// A row of a list, one of which may be the open one. `name` is what a screen
+/// reader says.
+pub(super) fn nav_row(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    selected: bool,
+    p: Pal,
+) -> Stateful<Div> {
     let hover = p.side_active.opacity(0.6);
     h_flex()
         .id(id)
+        .pressable(Role::ListBoxOption, name, p)
+        .aria_selected(selected)
         .gap_2()
         .px_2()
         .h(scaled(38.))
@@ -397,9 +477,15 @@ pub(super) fn field(label: impl Into<SharedString>, body: impl IntoElement, p: P
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.fg)
-                .child(label.into()),
+                .child(said(label.into())),
         )
         .child(body)
+}
+
+/// A field to write in: a screen reader says its label with it.
+pub(super) fn entry(label: impl Into<SharedString>, input: Input, p: Pal) -> Div {
+    let label = label.into();
+    field(label.clone(), input.aria_label(label), p)
 }
 
 pub(super) fn section_title(label: impl AsRef<str>, p: Pal) -> Div {
@@ -407,7 +493,7 @@ pub(super) fn section_title(label: impl AsRef<str>, p: Pal) -> Div {
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.fg)
-        .child(label.as_ref().to_string())
+        .child(said(label.as_ref().to_string()))
 }
 
 pub(super) fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
@@ -421,12 +507,12 @@ pub(super) fn mono_box(text: impl Into<SharedString>, p: Pal) -> Div {
         .font_family(crate::theme::MONO)
         .text_xs()
         .text_color(p.fg)
-        .child(text.into())
+        .child(said(text))
 }
 
 /// Small, less visible text: a help, a detail.
 pub(super) fn small(text: impl Into<SharedString>, p: Pal) -> Div {
-    div().text_xs().text_color(p.muted_fg).child(text.into())
+    div().text_xs().text_color(p.muted_fg).child(said(text))
 }
 
 #[cfg(test)]

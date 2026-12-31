@@ -17,7 +17,7 @@ use js_sys::{Array, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use wasm_bindgen::prelude::*;
@@ -162,7 +162,9 @@ impl Core {
             let mut fields = vec![("source", name(s).into()), ("bps", bps.unwrap_or(0).into())];
             if let Some(bps) = bps {
                 let mut ladder = self.ladders[s as usize].borrow_mut();
-                let ladder = ladder.get_or_insert_with(|| Ladder::new(s, bps));
+                let smooth = video.smooth.load(Ordering::Relaxed);
+                let ladder = ladder.get_or_insert_with(|| Ladder::new(s, smooth, bps));
+                ladder.set_smooth(smooth, bps);
                 ladder.rate(bps, Instant::now());
                 let f = ladder.format();
                 fields.extend([
@@ -172,6 +174,7 @@ impl Core {
                     ("key", video.take_key_wanted(s).into()),
                     ("read", video.read_by_all().bits().into()),
                     ("slow", ladder.processor_too_slow().into()),
+                    ("smooth", smooth.into()),
                 ]);
             }
             WORKER.with(|w| w.post(msg("go", &fields), Array::new()));

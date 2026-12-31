@@ -24,7 +24,8 @@ use kept::KeptDialog;
 pub(super) use kept::KeptPart;
 use people::AddContactDialog;
 pub(super) use picker::Picker;
-use profile::PassphraseDialog;
+pub(super) use profile::Sealed;
+use profile::{CheckDialog, PassphraseDialog};
 use setup::SetupDialog;
 pub(super) use setup::{relay_example, relay_help};
 use status::StatusDialog;
@@ -52,6 +53,10 @@ pub(super) enum Modal {
     },
     /// Remove a channel, for everyone.
     RemoveChannel(GroupId, String),
+    /// Remove someone from a group.
+    RemoveMember(GroupId, IdentityKey),
+    /// Leave the call we are in for what this enters.
+    LeaveCall(Command),
     /// The first questions: a name and a relay.
     Setup(SetupDialog),
     /// Choose the screen or the window to show.
@@ -62,6 +67,7 @@ pub(super) enum Modal {
         passphrase: Entity<InputState>,
     },
     Passphrase(PassphraseDialog),
+    Check(CheckDialog),
     /// What we say of ourselves.
     Status(StatusDialog),
     RemoveDevice(IdentityKey, SharedString),
@@ -94,10 +100,13 @@ impl Modal {
             Self::Setup(d) => Some(&d.name),
             Self::Restore { passphrase, .. } => Some(passphrase),
             Self::Passphrase(d) => Some(&d.new[0]),
+            Self::Check(d) => Some(&d.typed),
             Self::Status(d) => Some(&d.text),
             Self::Join([code, _]) => Some(code),
             Self::AddMembers { .. }
             | Self::RemoveChannel(..)
+            | Self::RemoveMember(..)
+            | Self::LeaveCall(_)
             | Self::ShareScreen
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
@@ -160,12 +169,12 @@ fn members_fit(count: usize, window: &mut Window, cx: &mut App) -> bool {
 
 /// A dialog's explanation.
 pub(super) fn note(text: impl Into<SharedString>, p: Pal) -> Div {
-    div().text_sm().text_color(p.muted_fg).child(text.into())
+    div().text_sm().text_color(p.muted_fg).child(said(text))
 }
 
 /// Why what was typed is refused.
 pub(super) fn refusal(error: Option<SharedString>, p: Pal) -> Option<Div> {
-    error.map(|e| div().text_sm().text_color(p.danger).child(e))
+    error.map(|e| div().text_sm().text_color(p.danger).child(said(e)))
 }
 
 /// What a dialog has around its content: its margins, its title and its
@@ -180,7 +189,8 @@ struct Body(AnyElement);
 impl RenderOnce for Body {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let around = window_paddings(window);
-        let mut height = window.viewport_size().height - around.top - around.bottom;
+        let seen = window.fully_visible_bounds();
+        let mut height = seen.size.height - around.top - around.bottom;
         if crate::frame::has_title_bar(window) {
             height -= TITLE_BAR_HEIGHT;
         }
@@ -269,7 +279,7 @@ impl HearthApp {
     }
 
     /// Validate and apply the open dialog. Returns whether it should close.
-    fn submit_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn submit_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(mut modal) = self.modal.take() else {
             return true;
         };
@@ -318,6 +328,10 @@ impl HearthApp {
             Modal::Setup(d) => return self.apply_setup(d, window, cx),
             Modal::Passphrase(d) => return self.apply_passphrase(d, cx),
             Modal::Status(d) => return self.apply_status(d, window, cx),
+            Modal::Check(d) => {
+                self.apply_check(d, window, cx);
+                return false; // until it was tried
+            }
             Modal::CreateGroup(d) => {
                 if !members_fit(1 + d.selected.len(), window, cx) {
                     return false;
@@ -382,6 +396,12 @@ impl HearthApp {
                 group: *group,
                 name: name.clone(),
             }),
+            Modal::RemoveMember(group, member) => self.client.send(Command::RemoveGroupMember {
+                group: *group,
+                member: *member,
+            }),
+            // which leaves the other
+            Modal::LeaveCall(next) => self.client.send(next.clone()),
             Modal::RemoveDevice(key, _) => self.client.send(Command::RemoveDevice(*key)),
             Modal::DeleteMessage(conv, id) => self.client.send(Command::DeleteMessage {
                 conv: *conv,
@@ -389,7 +409,7 @@ impl HearthApp {
             }),
             Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
             Modal::KeepFewer(max) => self.keep_history(*max, window, cx),
-            Modal::Send(to) => self.send_files(to, window, cx),
+            Modal::Send(to) => return self.send_files(to, window, cx),
             Modal::RefuseAll(all) => {
                 // but those answered since
                 for conv in all.iter().filter(|c| self.is_request(**c)) {
@@ -422,39 +442,68 @@ impl HearthApp {
                 among,
             } => self.add_members_dialog(dialog, group, selected, among, p, cx),
             Modal::AddChannel { name, .. } => dialog
-                .title(t!("New channel"))
-                .body(field(t!("Channel name"), Input::new(name), p))
+                .titled(t!("New channel"))
+                .body(entry(t!("Channel name"), Input::new(name), p))
                 .footer(self.footer(Some(t!("Create")), cx)),
             Modal::RenameGroup { name, .. } => dialog
-                .title(t!("Rename the group"))
-                .body(field(t!("Group name"), Input::new(name), p))
+                .titled(t!("Rename the group"))
+                .body(entry(t!("Group name"), Input::new(name), p))
                 .footer(self.footer(Some(t!("Rename")), cx)),
             Modal::RenameContact { name, .. } => dialog
-                .title(t!("Rename the contact"))
-                .body(field(t!("Name (only you see it)"), Input::new(name), p))
+                .titled(t!("Rename the contact"))
+                .body(entry(t!("Name (only you see it)"), Input::new(name), p))
                 .footer(self.footer(Some(t!("Rename")), cx)),
             Modal::RemoveChannel(_, name) => dialog
-                .title(t!("Remove #%{channel}?", channel = name))
+                .titled(t!("Remove #%{channel}?", channel = name))
                 .body(note(
                     t!("Its messages go with it, for every member of the group."),
                     p,
                 ))
                 .footer(self.danger_footer(t!("Remove"), cx)),
+            Modal::LeaveCall(_) => dialog
+                .titled(t!("Leave the call you are in?"))
+                .body(note(
+                    match &self.call {
+                        Some(c) => t!(
+                            "You are in a call: %{name}. You can be in one at a time.",
+                            name = self.conv_title(&c.conv)
+                        ),
+                        None => t!("That call has ended."),
+                    },
+                    p,
+                ))
+                .footer(self.footer(Some(t!("Leave and join the other")), cx)),
+            Modal::RemoveMember(group, member) => dialog
+                .titled(t!(
+                    "Remove %{name} from %{group}?",
+                    name = self.name_of(member),
+                    group = self.conv_title(&ConvId::Group(*group))
+                ))
+                .body(note(
+                    t!(
+                        "They receive nothing more from it, and keep what they have. The invite \
+                         link changes: to come back, they need the new one."
+                    ),
+                    p,
+                ))
+                .footer(self.danger_footer(t!("Remove from group"), cx)),
             Modal::Setup(d) => self.setup_dialog(dialog, d, p, cx),
             Modal::ShareScreen => dialog
-                .title(t!("Share a screen or a window"))
+                .titled(t!("Share a screen or a window"))
                 .body(
                     v_flex()
                         .gap_3()
                         .child(self.render_screens(p, cx))
+                        .child(self.screen_look(cx))
                         .child(self.sound_switch(cx)),
                 )
                 .footer(self.footer(None, cx)),
             Modal::Restore { passphrase, .. } => self.restore_dialog(dialog, passphrase, p, cx),
             Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),
             Modal::Status(d) => self.status_dialog(dialog, d, p, cx),
+            Modal::Check(d) => self.check_dialog(dialog, d, p, cx),
             Modal::RemoveDevice(_, name) => dialog
-                .title(t!("Remove this device?"))
+                .titled(t!("Remove this device?"))
                 .body(div().text_sm().child(t!(
                     "“%{name}” gets nothing more and stays offline. What it had received stays on \
                      it. To use it again, start it with a new profile and link it again.",
@@ -466,7 +515,7 @@ impl HearthApp {
             Modal::GroupInfo(g, among) => self.group_dialog(dialog, *g, among, p, cx),
             Modal::Kept(d) => self.kept_dialog(dialog, d, p, cx),
             Modal::RefuseAll(all) => dialog
-                .title(counted(
+                .titled(counted(
                     "Refuse 1 request?",
                     "Refuse %{count} requests?",
                     all.len() as u64,
@@ -480,7 +529,7 @@ impl HearthApp {
                 ))
                 .footer(self.danger_footer(t!("Refuse all"), cx)),
             Modal::DeleteMessage(..) => dialog
-                .title(t!("Delete this message?"))
+                .titled(t!("Delete this message?"))
                 .body(note(
                     t!("It goes from everyone's conversation. Those who have read it may have kept a \
                      copy."),
@@ -488,7 +537,7 @@ impl HearthApp {
                 ))
                 .footer(self.danger_footer(t!("Delete"), cx)),
             Modal::ClearHistory(conv) => dialog
-                .title(t!("Clear this conversation?"))
+                .titled(t!("Clear this conversation?"))
                 .body(note(
                     t!(
                         "Every message with %{name} goes from this device, and only from it.",

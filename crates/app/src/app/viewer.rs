@@ -124,12 +124,12 @@ enum Shown {
 
 /// What there is between the title bar and the edges of the window.
 fn room(window: &Window) -> gpui::Bounds<Pixels> {
-    let around = window_paddings(window);
+    let (around, covered) = (window_paddings(window), covered(window));
     let mut room = gpui::Bounds::from_corners(
-        point(around.left, around.top),
+        point(around.left + covered.left, around.top + covered.top),
         point(
-            window.viewport_size().width - around.right,
-            window.viewport_size().height - around.bottom,
+            window.viewport_size().width - around.right - covered.right,
+            window.viewport_size().height - around.bottom - covered.bottom,
         ),
     );
     if crate::frame::has_title_bar(window) {
@@ -431,12 +431,7 @@ impl HearthApp {
                     cx.notify(); // the pointer's shape too
                 }))
                 .on_mouse_up(MouseButton::Left, cx.listener(Self::viewer_released))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                        this.open_message_menu(id, e.position, window, cx)
-                    }),
-                )
+                .on_menu(Self::shows_menu(id, cx))
                 .child(picture)
                 .child(bar)
                 .children(sides.into_iter().flatten()),

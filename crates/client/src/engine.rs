@@ -251,6 +251,8 @@ pub struct Engine {
     /// Alerts given lately, by conversation; those of strangers share one.
     told: HashMap<Option<ConvId>, Told>,
     burst: Burst,
+    /// When we last told of someone in the voice room of a group.
+    voice_told: HashMap<GroupId, Instant>,
     warned: Warned,
     /// A code of ours that adds a device.
     linking: Option<Linking>,
@@ -322,6 +324,8 @@ impl Engine {
         );
         let wallet = Wallet::new(net.clone(), anon.clone(), st.tokens.clone());
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
+        media.microphone.set(st.loudness.microphone);
+        media.speakers.set(st.loudness.speakers);
         media.video.card.store(st.graphics_card, Ordering::Relaxed);
         #[cfg(all(native_audio, native_video))]
         media.video.set_sound(st.screen_sound);
@@ -383,6 +387,7 @@ impl Engine {
             notes: Notes::default(),
             told: HashMap::new(),
             burst: Burst::default(),
+            voice_told: HashMap::new(),
             warned: Warned::default(),
             linking: None,
             joining: None,
@@ -633,6 +638,9 @@ impl Engine {
                 if let Some(c) = self.call.as_mut() {
                     c.audio_error = Some(e);
                     self.emit_call();
+                } else if self.notes.trial.is_some() {
+                    self.end_trial();
+                    self.error(text!("The microphone cannot be used: %{error}", error = e));
                 }
             }
             Internal::Saved(r) => self.saved(r),
@@ -685,13 +693,12 @@ impl Engine {
                 // as a command: our other devices add them too
                 self.command(Command::AddContact { id, name });
             }
-            Command::Backup(p) => match self.st.backup(&p.0) {
-                Ok(b) => self.emit(Event::Backup(b)),
-                Err(e) => self.error(text!(
-                    "Could not back up: %{error}",
-                    error = format!("{e:#}")
-                )),
-            },
+            Command::Backup(p) => self.back_up(&p),
+            Command::BackUpDaily => self.back_up_daily(),
+            Command::SetBackups(b) => {
+                self.st.backups = b;
+                self.dirty = true;
+            }
             Command::SetPassphrase(p) => self.set_passphrase(p),
             Command::SetDisplayName(n) => {
                 self.st.display_name = clean_name(&n);
@@ -827,6 +834,8 @@ impl Engine {
             Command::SetDeafened(d) => self.set_deafened(d),
             Command::SetVolume { id, percent } => self.set_volume(id, percent),
             Command::SetVoiceSettings(v) => self.set_voice_settings(v),
+            Command::SetLoudness(l) => self.set_loudness(l),
+            Command::TryMicrophone(on) => self.try_microphone(on),
             Command::SetPushToTalk(p) => self.set_push_to_talk(p),
             Command::Talk(down) => self.talk(down),
             Command::Watch(on) => self.watch(on),
@@ -843,6 +852,7 @@ impl Engine {
                 self.media.video.set_sound(on);
                 self.dirty = true;
             }
+            Command::SetSmoothScreen(on) => self.media.video.smooth.store(on, Ordering::Relaxed),
             Command::SetGraphicsCard(on) => {
                 self.st.graphics_card = on;
                 self.media.video.card.store(on, Ordering::Relaxed);

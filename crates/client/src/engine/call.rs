@@ -534,12 +534,15 @@ impl Engine {
         }
     }
 
-    pub(super) fn peer_presence(&mut self, from: IdentityKey, g: GroupId, joined: bool) {
+    pub(super) fn peer_presence(&mut self, from: IdentityKey, ts: u64, g: GroupId, joined: bool) {
         let group = self.st.groups.get(&g);
         if !group.is_some_and(|gr| gr.state.members.contains(&from)) {
             return;
         }
         let v = self.st.in_voice.entry(g).or_default();
+        // one delivered after being offline may be long over
+        let now = now_millis().saturating_sub(ts) <= RING_TIMEOUT.as_millis() as u64;
+        let opens = joined && now && v.is_empty();
         if joined {
             v.insert(from);
         } else {
@@ -547,6 +550,9 @@ impl Engine {
         }
         self.dirty = true;
         self.emit_group(&g);
+        if opens {
+            self.alert_voice(&from, &g);
+        }
     }
 
     /// Calls that rang for too long: theirs is missed, ours is given up.
@@ -607,6 +613,17 @@ impl Engine {
             self.media.voice.store(v.to_bits(), Ordering::Relaxed);
         }
         self.emit(Event::VoiceSettings(v));
+    }
+
+    pub(super) fn set_loudness(&mut self, l: Loudness) {
+        let l = Loudness {
+            microphone: l.microphone.min(MAX_VOLUME),
+            speakers: l.speakers.min(MAX_VOLUME),
+        };
+        self.st.loudness = l;
+        self.dirty = true;
+        self.media.microphone.set(l.microphone);
+        self.media.speakers.set(l.speakers);
     }
 
     /// Use other sound devices or another camera, at once in a call.

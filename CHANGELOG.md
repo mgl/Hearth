@@ -16,10 +16,13 @@ The first release. Hearth has:
   replied to, quoted, selected and copied, marked as unread, or set to disappear.
   Read receipts, off by default. The pictures, files and pinned messages of each
   conversation and channel, in one place. Mentions, requests from
-  strangers, and every emoji, found by name.
+  strangers, and every emoji, found by name or typed as `:name:`. Bold, italic,
+  struck out, code, quoted lines, and passages hidden until they are clicked.
 - **Profiles**: click a face or a name to see who it is, write to them or call
   them. A right click offers what can be done with a person, a message or a
   picture.
+- **Groups run by their admins**: name others, or remove someone after a
+  confirmation, from the menu beside each member.
 - **Statuses**: a few words beside your name, and who is online among your
   contacts and in your groups. Showing when you are online is off by default.
 - **Privacy choices**: who can send you a request, add you to a group or call
@@ -29,17 +32,23 @@ The first release. Hearth has:
   you under another identity, and can announce its name.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
+  Something can be said with a photo before it leaves.
   Photos lose the place where they were taken and what else they hide, and large
   ones are made smaller, unless you send the original.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing
   with its sound, push-to-talk, echo cancellation and neural noise suppression.
+  A trial of the microphone plays what the others would hear, and the microphone
+  and the speakers each have a volume. In the apps, a video can have its own
+  window. A shared screen is sharp, for text, or smooth, for a film or a game.
   Video takes the best codec that everyone in the call reads (AV1, HEVC or
   H.264), on the graphics card when it can. They hold on slow and lossy
   networks, without UDP, and through an HTTP proxy, that of the system or
-  another. Everyone who can hear a call is shown in it.
+  another. Everyone who can hear a call is shown in it. Someone who enters an
+  empty voice room is told to the others, without a sound.
 - **Identities** without an account, on up to eight devices, with backups and
-  an optional passphrase. Each version opens the profiles and backups of those
-  before it.
+  an optional passphrase. A backup can be made each day by itself, in a folder
+  you choose, and Hearth reminds you when you have none or an old one. Each
+  version opens the profiles and backups of those before it.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender
   keys and sealed envelopes. Encryption and signatures also hold against quantum
   computers. The relay is not told who sends a message, who
@@ -55,16 +64,22 @@ The first release. Hearth has:
 - **Its window closed**, Hearth goes on: calls are not cut, messages and calls
   still notify, and an icon near the clock, or in the menu bar of macOS, brings
   the window back as it was. It then uses less memory and next to no processor
-  time. A setting makes closing quit instead.
+  time. A setting makes closing quit instead, and another starts Hearth that
+  way when you log in.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
   volume of notifications, quality of videos, and when those of a call stop
-  because you are away.
+  because you are away. Every keyboard shortcut is listed there, and Ctrl+/
+  opens the list.
+- **Without a mouse or a screen**: everything is reached with the keyboard, and
+  the apps for Windows, macOS and Linux tell a screen reader the name and the
+  role of what they show. The page in a browser does not yet.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
   Spanish. A light and a dark theme, sounds for calls and messages, a title
   bar in the app's colors, and one pane at a time in a narrow window.
+  The page also fits a phone: its keyboard, its long press and its back button.
   An Android prototype, in English and to build from source, reads and writes
   messages while it is open.
 - **Installation in one step**: one click on Windows, a disk image or one

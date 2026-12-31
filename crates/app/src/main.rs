@@ -4,6 +4,7 @@ use gpui::{
     App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, px, size,
 };
 use gpui_component::TitleBar;
+use hearth_app::autostart;
 use hearth_client::{
     Appearance, ClientConfig, ClientHandle, Command, Link, Locked, Profiles, instance, logs,
     memory, update,
@@ -103,10 +104,16 @@ fn main() {
         return;
     }
     logs::start();
-    let launch = Launch::new(std::env::args().nth(1), passphrase).unwrap_or_else(|e| {
+    let arg = std::env::args().nth(1);
+    // as the computer starts
+    let hidden = arg.as_deref() == Some(autostart::ARGUMENT);
+    let launch = Launch::new(arg.filter(|_| !hidden), passphrase).unwrap_or_else(|e| {
         eprintln!("Hearth: {e}");
         std::process::exit(2);
     });
+    if hidden && instance::runs(&launch.cfg.data_dir) {
+        return; // the user was faster
+    }
     // Hand the invite to the app already open on this profile, if any.
     if instance::forward(&launch.cfg.data_dir, &launch.message) {
         return;
@@ -127,7 +134,7 @@ fn main() {
             let _ = tx.try_send(u);
         }
     });
-    app.run(move |cx| open(launch, Links { sender, opened }, cx));
+    app.run(move |cx| open(launch, Links { sender, opened }, hidden, cx));
 }
 
 /// On Linux, one that can leave the display while no window is open.
@@ -141,7 +148,7 @@ fn platform() -> gpui::Application {
     gpui_platform::application()
 }
 
-fn open(launch: Launch, links: Links, cx: &mut App) {
+fn open(launch: Launch, links: Links, hidden: bool, cx: &mut App) {
     hearth_app::init(std::env::var("HEARTH_LANG").ok(), cx);
     let clients = Clients::default();
     let Links { sender, opened } = links;
@@ -162,6 +169,7 @@ fn open(launch: Launch, links: Links, cx: &mut App) {
         launch,
         window: window_options,
         trim,
+        hidden,
     };
     hearth_app::run(setup, cx);
 }

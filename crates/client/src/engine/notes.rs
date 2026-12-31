@@ -6,6 +6,9 @@ use super::*;
 /// Shorter recordings are a slip of the finger: dropped.
 const MIN_VOICE_MS: u32 = 500;
 
+/// How long the microphone is listened to when it is tried.
+const TRIAL_MS: u32 = 5000;
+
 /// Voice messages being recorded or played.
 #[derive(Default)]
 pub(super) struct Notes {
@@ -20,6 +23,11 @@ pub(super) struct Notes {
     pub(super) playing: Option<(ConvId, MsgId)>,
     /// Waiting for this message's file to start playing.
     pub(super) fetching: Option<(ConvId, MsgId)>,
+    /// The microphone is being tried. What it heard is played once it
+    /// comes, as [`Trial::Playing`].
+    pub(super) trial: Option<Trial>,
+    /// What it heard came, and is played.
+    pub(super) heard: bool,
     pub(super) ring: Ring,
     /// The last of the app's sounds, until it is over.
     pub(super) sound: Option<Sound>,
@@ -34,6 +42,7 @@ impl Notes {
             && self.finishing.is_none()
             && self.playing.is_none()
             && self.fetching.is_none()
+            && self.trial.is_none()
     }
 
     /// Whether something records, plays or rings, which has to be followed.
@@ -88,6 +97,7 @@ impl Engine {
         if self.notes.recording.is_some() {
             self.stop_recording(false);
         }
+        self.end_trial();
         self.stop_voice();
         let started = self
             .note_audio(true)
@@ -120,6 +130,9 @@ impl Engine {
     }
 
     pub(super) fn recorded(&mut self, r: Result<Option<(Vec<u8>, u32)>, String>) {
+        if self.notes.trial == Some(Trial::Playing) {
+            return self.play_trial(r);
+        }
         let Some((conv, channel)) = self.notes.finishing.take() else {
             return;
         };
@@ -150,6 +163,7 @@ impl Engine {
     }
 
     pub(super) fn play_voice(&mut self, conv: ConvId, id: MsgId) {
+        self.end_trial();
         self.stop_voice();
         let cached = match self.uploads.get(&id).map(|u| &u.source) {
             Some(transfer::Source::Memory(data)) => Some(data.to_vec()),
@@ -225,13 +239,93 @@ impl Engine {
         if self.notes.recording.is_some() {
             self.stop_recording(false);
         }
+        self.end_trial();
         self.stop_voice();
         self.notes.finishing = None;
         self.notes.audio = None;
     }
 
+    pub(super) fn try_microphone(&mut self, on: bool) {
+        self.end_trial();
+        if !on {
+            return;
+        }
+        if self.call.is_some() {
+            self.error(text!("End the call to try the microphone."));
+            return;
+        }
+        self.stop_recording(false);
+        self.stop_voice();
+        let started = self
+            .note_audio(true)
+            .and_then(|a| a.start_recording().map_err(|e| format!("{e:#}").into()));
+        match started {
+            Ok(()) => self.trial(Some(Trial::Listening)),
+            Err(e) => {
+                self.error(e);
+                self.release_note_audio();
+            }
+        }
+    }
+
+    fn trial(&mut self, trial: Option<Trial>) {
+        self.notes.trial = trial;
+        self.emit(Event::Trial(trial));
+    }
+
+    pub(super) fn end_trial(&mut self) {
+        match self.notes.trial {
+            None => return,
+            Some(Trial::Listening) => {
+                if let Some(a) = &self.notes.audio {
+                    a.stop_recording(false);
+                }
+            }
+            Some(Trial::Playing) => self.stop_playing(),
+        }
+        self.trial(None);
+        self.release_note_audio();
+    }
+
+    /// What the microphone heard, played as the others would hear it.
+    fn play_trial(&mut self, heard: Result<Option<(Vec<u8>, u32)>, String>) {
+        match (heard, &self.notes.audio) {
+            (Ok(Some((file, _))), Some(a)) => {
+                a.play(file, 1.0);
+                self.notes.heard = true;
+            }
+            (Err(e), _) => {
+                self.end_trial();
+                self.error(text!("Could not record: %{error}", error = e));
+            }
+            _ => self.end_trial(),
+        }
+    }
+
+    fn trial_progress(&mut self) {
+        let Some(audio) = self.notes.audio.as_ref() else {
+            return self.end_trial();
+        };
+        match self.notes.trial {
+            Some(Trial::Listening) => {
+                if audio.recording_ms().is_none_or(|(ms, _)| ms >= TRIAL_MS) {
+                    audio.stop_recording(true);
+                    self.notes.heard = false;
+                    self.trial(Some(Trial::Playing));
+                }
+            }
+            Some(Trial::Playing) if self.notes.heard && audio.playing().is_none() => {
+                self.end_trial()
+            }
+            _ => {}
+        }
+    }
+
     /// Tell the UI how far recording and playback are, a few times a second.
     pub(super) fn notes_progress(&mut self) {
+        if self.notes.trial.is_some() {
+            self.trial_progress();
+        }
         if let Some((conv, _)) = self.notes.recording {
             match self.notes.audio.as_ref().and_then(|a| a.recording_ms()) {
                 Some((ms, false)) => self.emit(Event::Recording(Some(RecordingView { conv, ms }))),
@@ -251,5 +345,137 @@ impl Engine {
                 None => self.stop_voice(),
             }
         }
+    }
+}
+
+#[cfg(all(test, native_audio))]
+mod tests {
+    use super::super::bench::{Bench, PEER};
+    use super::*;
+
+    /// The microphone is being tried, on devices that hear and play nothing.
+    fn trying(name: &str) -> Bench {
+        let mut b = Bench::new(name);
+        b.friend();
+        let audio = AudioEngine::without_devices(b.e.events.clone(), b.e.internal_tx.clone());
+        b.e.notes.audio = Some(audio);
+        b.e.notes.mic = true;
+        // it keeps the devices open
+        b.e.notes.ring = Ring::On;
+        b.e.command(Command::TryMicrophone(true));
+        b.e.notes.ring = Ring::Off;
+        assert_eq!(told(&mut b), [Some(Trial::Listening)]);
+        b
+    }
+
+    fn told(b: &mut Bench) -> Vec<Option<Trial>> {
+        let told = b.told().into_iter();
+        told.filter_map(|e| match e {
+            Event::Trial(t) => Some(t),
+            _ => None,
+        })
+        .collect()
+    }
+
+    fn hears(b: &mut Bench, ms: u32) {
+        b.e.notes.audio.as_ref().unwrap().hear(ms);
+        b.e.notes_progress();
+    }
+
+    /// What the microphone heard, as the audio threads give it back.
+    fn heard() -> Result<Option<(Vec<u8>, u32)>, String> {
+        let file = include_bytes!("../../assets/message.ogg");
+        Ok(Some((file.to_vec(), TRIAL_MS)))
+    }
+
+    #[tokio::test]
+    async fn what_a_microphone_hears_is_played_once_it_is_tried() {
+        let mut b = trying("trial");
+        assert!(b.e.is_busy());
+        hears(&mut b, TRIAL_MS - 20);
+        assert_eq!(told(&mut b), []);
+        hears(&mut b, 20);
+        assert_eq!(told(&mut b), [Some(Trial::Playing)]);
+        b.e.notes_progress();
+        assert_eq!(told(&mut b), [], "it has not come yet");
+        b.e.recorded(heard());
+        let audio = |b: &Bench| b.e.notes.audio.as_ref().map(|a| a.playing().is_some());
+        assert_eq!(audio(&b), Some(true));
+        b.e.notes_progress();
+        assert_eq!(told(&mut b), [], "it plays");
+        b.e.notes.audio.as_ref().unwrap().stop_playing();
+        b.e.notes_progress();
+        assert_eq!(told(&mut b), [None]);
+        assert_eq!(audio(&b), None, "the microphone is closed");
+        assert!(b.e.st.history.is_empty(), "and nothing is sent");
+    }
+
+    #[tokio::test]
+    async fn a_trial_stops_for_all_that_needs_the_sound() {
+        let stops: [fn(&mut Bench); 5] = [
+            |b| b.e.command(Command::TryMicrophone(false)),
+            |b| b.e.command(Command::Watch(false)),
+            |b| b.e.command(Command::StartCall(*PEER)),
+            |b| b.e.play_voice(ConvId::Direct(*PEER), [1; 16]),
+            |b| b.e.internal(Internal::AudioError("no".into())),
+        ];
+        for (i, stop) in stops.into_iter().enumerate() {
+            for playing in [false, true] {
+                let mut b = trying(&format!("trial-stops-{i}-{playing}"));
+                if playing {
+                    hears(&mut b, TRIAL_MS);
+                    b.e.recorded(heard());
+                    told(&mut b);
+                }
+                stop(&mut b);
+                assert_eq!(told(&mut b), [None], "{i}");
+                assert!(b.e.notes.trial.is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn no_microphone_is_tried_during_a_call() {
+        let mut b = Bench::new("trial-call");
+        b.friend();
+        b.e.command(Command::StartCall(*PEER));
+        b.told();
+        b.e.command(Command::TryMicrophone(true));
+        assert_eq!(told(&mut b), []);
+        assert!(b.e.notes.trial.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_trial_that_heard_nothing_ends() {
+        for nothing in [Ok(None), Err("no".to_string())] {
+            let mut b = trying("trial-nothing");
+            hears(&mut b, TRIAL_MS);
+            told(&mut b);
+            let fails = nothing.is_err();
+            b.e.recorded(nothing);
+            let told = b.told();
+            let has = |f: fn(&Event) -> bool| told.iter().any(f);
+            assert!(has(|e| matches!(e, Event::Trial(None))));
+            assert_eq!(has(|e| matches!(e, Event::Error(_))), fails, "and says why");
+        }
+    }
+
+    #[tokio::test]
+    async fn how_loud_it_is_reaches_the_sound_and_is_kept() {
+        let mut b = Bench::new("loudness");
+        let gains = |b: &Bench| (b.e.media.microphone.gain(), b.e.media.speakers.gain());
+        assert_eq!(gains(&b), (1.0, 1.0));
+        b.changed();
+        b.e.command(Command::SetLoudness(Loudness {
+            microphone: 50,
+            speakers: 255,
+        }));
+        assert_eq!(gains(&b), (0.5, 2.0), "no more than twice");
+        assert!(b.changed(), "saved");
+        let kept = Loudness {
+            microphone: 50,
+            speakers: MAX_VOLUME,
+        };
+        assert_eq!(b.e.snapshot().loudness, kept);
     }
 }

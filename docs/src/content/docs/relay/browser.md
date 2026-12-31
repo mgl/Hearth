@@ -17,6 +17,16 @@ GitHub serves the code of that page but sees nothing of your conversations:
 they go to your relay, and your identity stays in the browser's storage. To
 depend on nobody for the code, host the page yourself.
 
+## On a phone
+
+The page works in Chrome on Android: conversations, files and calls. In the
+menu of Chrome, *Add to Home screen* makes it open like an app. Nothing tells
+you of a message or a call while it is closed, or once Android has put it to
+sleep, a few minutes after you leave it.
+
+A phone cannot share its screen from a browser. A long press does what a right
+click does on a computer.
+
 ## Hosting
 
 ```bash

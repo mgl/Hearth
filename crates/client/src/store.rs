@@ -29,7 +29,7 @@ mod tests;
 use anyhow::Result;
 use hearth_proto::IdentityKey;
 
-pub use seal::{AlreadyHere, Locked, OtherVersion, Sealer};
+pub use seal::{AlreadyHere, BackupKey, Locked, OtherVersion, Sealer};
 pub use state::*;
 
 #[cfg(target_arch = "wasm32")]
@@ -38,6 +38,18 @@ pub use browser::Storage;
 pub use disk::Storage;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use disk::{in_use, replace as write_over, write_private};
+
+/// Write a backup in the place of the last one: whatever stops it, one of them
+/// is there. The folder has to exist.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_backup(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    write_over(path, data)?;
+    // some network drives and sticks cannot: the file is there all the same
+    if let Some(folder) = path.parent() {
+        let _ = disk::sync_dir(folder);
+    }
+    Ok(())
+}
 
 /// Outcome of [`Storage::persist`].
 pub enum Persist {
