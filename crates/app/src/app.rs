@@ -70,7 +70,7 @@ mod voice_notes;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use alerts::ToRead;
 pub(crate) use alerts::{About, Notices, whose};
-use calls::SPEAKING;
+use calls::{SPEAKING, volume_slider};
 use conversation::COLUMN_W;
 use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
@@ -263,6 +263,9 @@ pub struct HearthApp {
     /// Look for updates (desktop).
     updates: bool,
     /// The graphics card may encode and decode videos (desktop).
+    loudness: Loudness,
+    /// Where a trial of the microphone is.
+    trial: Option<Trial>,
     graphics_card: bool,
     screen_sound: bool,
     /// Go on once the window is closed (desktop); `None` until the user was
@@ -488,6 +491,8 @@ impl HearthApp {
             choosing_key: None,
             faces: Faces::default(),
             updates: true,
+            loudness: Loudness::default(),
+            trial: None,
             graphics_card: true,
             screen_sound: true,
             background: None,

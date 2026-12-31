@@ -373,7 +373,7 @@ impl Bench {
     }
 
     /// What the user was told since the last call.
-    fn told(&mut self) -> Vec<Event> {
+    pub(super) fn told(&mut self) -> Vec<Event> {
         std::iter::from_fn(|| self.events.try_recv().ok()).collect()
     }
 
@@ -385,7 +385,7 @@ impl Bench {
     }
 
     /// Whether the profile was to be saved.
-    fn changed(&mut self) -> bool {
+    pub(super) fn changed(&mut self) -> bool {
         std::mem::take(&mut self.e.dirty)
     }
 

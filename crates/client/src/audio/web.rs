@@ -89,6 +89,8 @@ struct Inner {
     /// (send, deaf) as last told to the voice worker.
     flags: Cell<Option<(bool, bool)>>,
     tuned: Cell<Option<(u32, u32, u32)>>,
+    /// How loud, as last told too.
+    loudness: Cell<Option<(f32, f32)>>,
     scratch: RefCell<Vec<u8>>,
     reports: Cell<u32>,
     loudest: Cell<f32>,
@@ -179,6 +181,7 @@ impl AudioEngine {
             ready: Cell::new(false),
             flags: Cell::new(None),
             tuned: Cell::new(None),
+            loudness: Cell::new(None),
             scratch: RefCell::new(Vec::with_capacity(1500)),
             reports: Cell::new(0),
             loudest: Cell::new(0.0),
@@ -246,6 +249,17 @@ impl Inner {
                 &[
                     ("ids", Uint8Array::from(ids.as_flattened()).into()),
                     ("gains", Float32Array::from(&gains[..]).into()),
+                ],
+            ));
+        }
+        let loudness = (m.microphone.gain(), m.speakers.gain());
+        if self.loudness.get() != Some(loudness) {
+            self.loudness.set(Some(loudness));
+            let _ = worker.post_message(&msg(
+                "loudness",
+                &[
+                    ("microphone", loudness.0.into()),
+                    ("speakers", loudness.1.into()),
                 ],
             ));
         }

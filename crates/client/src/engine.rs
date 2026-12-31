@@ -322,6 +322,8 @@ impl Engine {
         );
         let wallet = Wallet::new(net.clone(), anon.clone(), st.tokens.clone());
         media.voice.store(st.voice.to_bits(), Ordering::Relaxed);
+        media.microphone.set(st.loudness.microphone);
+        media.speakers.set(st.loudness.speakers);
         media.video.card.store(st.graphics_card, Ordering::Relaxed);
         #[cfg(all(native_audio, native_video))]
         media.video.set_sound(st.screen_sound);
@@ -633,6 +635,9 @@ impl Engine {
                 if let Some(c) = self.call.as_mut() {
                     c.audio_error = Some(e);
                     self.emit_call();
+                } else if self.notes.trial.is_some() {
+                    self.end_trial();
+                    self.error(text!("The microphone cannot be used: %{error}", error = e));
                 }
             }
             Internal::Saved(r) => self.saved(r),
@@ -826,6 +831,8 @@ impl Engine {
             Command::SetDeafened(d) => self.set_deafened(d),
             Command::SetVolume { id, percent } => self.set_volume(id, percent),
             Command::SetVoiceSettings(v) => self.set_voice_settings(v),
+            Command::SetLoudness(l) => self.set_loudness(l),
+            Command::TryMicrophone(on) => self.try_microphone(on),
             Command::SetPushToTalk(p) => self.set_push_to_talk(p),
             Command::Talk(down) => self.talk(down),
             Command::Watch(on) => self.watch(on),

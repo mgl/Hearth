@@ -12,7 +12,7 @@
 //! are recorded from the same frames and played over the mix.
 
 use crate::note::{self, NoteEncoder, Player};
-use crate::pipeline::{Mixer, VoiceEncoder};
+use crate::pipeline::{Mixer, VoiceEncoder, amplify};
 use crate::{FRAME, codec};
 use js_sys::{Array, Float32Array, Float64Array, Object, Reflect, Uint8Array};
 use std::cell::RefCell;
@@ -56,6 +56,11 @@ extern "C" {
     fn ids(this: &Message) -> Vec<u8>;
     #[wasm_bindgen(method, getter)]
     fn gains(this: &Message) -> Vec<f32>;
+    // loudness: how much louder or quieter the microphone and all that plays
+    #[wasm_bindgen(method, getter)]
+    fn microphone(this: &Message) -> f32;
+    #[wasm_bindgen(method, getter)]
+    fn speakers(this: &Message) -> f32;
     // tune: Opus bitrate (b/s) and loss expected on the path (%)
     #[wasm_bindgen(method, getter)]
     fn bitrate(this: &Message) -> u32;
@@ -156,6 +161,8 @@ struct Voice {
     /// `send` is false when muted or not in a call, `deaf` when deafened.
     send: bool,
     deaf: bool,
+    microphone: f32,
+    speakers: f32,
     /// Loss on our path, as measured by the client.
     path_loss: u32,
     /// The voice message being recorded, and the one being played, with the
@@ -180,6 +187,8 @@ impl Voice {
             out: [0.0; FRAME],
             send: false,
             deaf: false,
+            microphone: 1.0,
+            speakers: 1.0,
             path_loss: 0,
             recorder: None,
             player: None,
@@ -199,6 +208,7 @@ impl Voice {
             return Err(format!("a capture frame of {} samples", pcm.length()));
         }
         pcm.copy_to(&mut self.pcm);
+        amplify(&mut self.pcm, self.microphone);
         let failed = |e: codec::Error| format!("opus: {e}");
         if let Some(r) = &mut self.recorder {
             r.push(&self.pcm).map_err(failed)?;
@@ -215,6 +225,7 @@ impl Voice {
         if let Some(p) = &mut self.player {
             p.mix_into(&mut self.out);
         }
+        amplify(&mut self.out, self.speakers);
         if (self.reported).is_none_or(|t| t.elapsed() >= REPORT_EVERY) {
             self.reported = Some(Instant::now());
             self.report();
@@ -275,6 +286,10 @@ impl Voice {
                 let ids = ids.as_chunks::<32>().0.iter();
                 let both = |(id, g)| [((id, false), g), ((id, true), g)];
                 self.mixer.gains = ids.copied().zip(m.gains()).flat_map(both).collect();
+            }
+            "loudness" => {
+                self.microphone = m.microphone();
+                self.speakers = m.speakers();
             }
             "tune" => {
                 self.enc.set_bitrate(m.bitrate());

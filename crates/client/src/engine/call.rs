@@ -609,6 +609,17 @@ impl Engine {
         self.emit(Event::VoiceSettings(v));
     }
 
+    pub(super) fn set_loudness(&mut self, l: Loudness) {
+        let l = Loudness {
+            microphone: l.microphone.min(MAX_VOLUME),
+            speakers: l.speakers.min(MAX_VOLUME),
+        };
+        self.st.loudness = l;
+        self.dirty = true;
+        self.media.microphone.set(l.microphone);
+        self.media.speakers.set(l.speakers);
+    }
+
     /// Use other sound devices or another camera, at once in a call.
     pub(super) fn set_devices(&mut self, d: DeviceChoice) {
         if d != self.st.devices {

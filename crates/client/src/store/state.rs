@@ -4,9 +4,9 @@ use super::history::{History, Pages};
 use super::seal::BackupKey;
 use crate::api::{
     AlertSettings, Appearance, AttachmentView, Backups, Callers, ConvAlerts, ConvId, DeviceChoice,
-    HISTORY_OF_REQUEST, Inviters, MAX_PINS, MessageStatus, MessageView, MsgId, PickerSettings,
-    Preferences, Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay, RelayNames, Sharing,
-    Status, VoiceSettings,
+    HISTORY_OF_REQUEST, Inviters, Loudness, MAX_PINS, MessageStatus, MessageView, MsgId,
+    PickerSettings, Preferences, Privacy, ProxySettings, PushToTalk, REQUESTS_MAX, Relay,
+    RelayNames, Sharing, Status, VoiceSettings,
 };
 use crate::content::{DirectContent, FileRef, Message, Part};
 use crate::group::Group;
@@ -184,6 +184,7 @@ pub struct State {
     pub seen: Seen,
     pub next_req: u32,
     pub voice: VoiceSettings,
+    pub loudness: Loudness,
     pub push_to_talk: PushToTalk,
     /// Whether the desktop app goes on once its window is closed.
     pub background: Option<bool>,
@@ -328,6 +329,7 @@ impl State {
             seen: Seen::default(),
             next_req: 1,
             voice: VoiceSettings::default(),
+            loudness: Loudness::default(),
             push_to_talk: PushToTalk::default(),
             background: None,
             updates: true,

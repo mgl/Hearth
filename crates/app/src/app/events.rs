@@ -34,6 +34,8 @@ impl HearthApp {
     fn shown(&self, events: &[Event]) -> Shown {
         let of = |e: &Event| match e {
             // who speaks shows around their video too
+            // the settings are in neither
+            Event::Levels(_) if self.trial.is_some() => Shown::Everywhere,
             Event::Levels(_) if self.on_stage().is_empty() => Shown::Sidebar,
             Event::CallQuality(_) => Shown::Sidebar,
             Event::Transfer { .. } | Event::Playing(_) | Event::Recording(_) => Shown::Main,
@@ -149,6 +151,13 @@ impl HearthApp {
             Event::Call(c) => self.on_call(c, window, cx),
             Event::CallQuality(q) => self.quality = Some(q),
             Event::Levels(l) => self.levels.extend(l),
+            Event::Trial(trial) => {
+                tracing::debug!("ui: microphone trial {trial:?}");
+                self.trial = trial;
+                if self.call.is_none() {
+                    self.levels.clear();
+                }
+            }
 
             Event::Alert(a) => {
                 let seen = window.is_window_active()
@@ -333,6 +342,7 @@ impl HearthApp {
         self.updates = s.updates;
         self.lock.after = s.auto_lock;
         self.background = s.background;
+        self.loudness = s.loudness;
         self.graphics_card = s.graphics_card;
         self.screen_sound = s.screen_sound;
         self.apply_preferences(window, cx);

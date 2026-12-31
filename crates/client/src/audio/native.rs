@@ -26,7 +26,7 @@ use crate::text::text;
 use anyhow::{Result, anyhow};
 use hearth_proto::IdentityKey;
 use hearth_voice::note::{self, NoteEncoder, Player};
-use hearth_voice::pipeline::{Mixer, VoiceEncoder, desktop_complexity};
+use hearth_voice::pipeline::{Mixer, VoiceEncoder, amplify, desktop_complexity};
 use hearth_voice::{FRAME, RATE, codec};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -74,6 +74,16 @@ impl AudioEngine {
             notes: Arc::default(),
             events,
             internal,
+        }
+    }
+
+    /// That long of silence from the microphone.
+    #[cfg(test)]
+    pub fn hear(&self, ms: u32) {
+        if let Some(r) = self.notes.recorder.lock().as_mut() {
+            for _ in 0..ms / 20 {
+                r.push(&[0.0; FRAME]).unwrap();
+            }
         }
     }
 
@@ -324,6 +334,8 @@ fn encoder_thread(
                 tracing::warn!("voice processing: {e:#}");
             }
         }
+        // last: the automatic gain would undo it
+        amplify(&mut pcm, media.microphone.gain());
         if let Some(r) = notes.recorder.lock().as_mut()
             && let Err(e) = r.push(&pcm)
         {
@@ -395,6 +407,7 @@ fn mixer_thread(
             if let Playback::Playing(p) = &mut *notes.player.lock() {
                 p.mix_into(&mut mix);
             }
+            amplify(&mut mix, media.speakers.gain());
             let r = mixer.recovered;
             media.set_recovered(r.fec, r.dred, r.concealed);
             let _ = prod.push_entire_slice(&mix);

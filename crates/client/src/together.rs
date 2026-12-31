@@ -10,6 +10,7 @@ use tokio::sync::mpsc::UnboundedSender;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub voice: VoiceSettings,
+    pub loudness: Loudness,
     pub push_to_talk: PushToTalk,
     pub updates: bool,
     pub graphics_card: bool,
@@ -30,6 +31,7 @@ impl From<&Snapshot> for Settings {
     fn from(s: &Snapshot) -> Self {
         Self {
             voice: s.voice,
+            loudness: s.loudness,
             push_to_talk: s.push_to_talk.clone(),
             updates: s.updates,
             graphics_card: s.graphics_card,
@@ -53,6 +55,7 @@ impl Settings {
     fn follow(&mut self, c: &Command) -> bool {
         match c {
             Command::SetVoiceSettings(v) => self.voice = *v,
+            Command::SetLoudness(l) => self.loudness = *l,
             Command::SetPushToTalk(p) => self.push_to_talk.clone_from(p),
             Command::SetUpdates(on) => self.updates = *on,
             Command::SetGraphicsCard(on) => self.graphics_card = *on,
@@ -76,6 +79,7 @@ impl Settings {
     fn instead_of(&self, other: &Self) -> Vec<Command> {
         let all = [
             Command::SetVoiceSettings(self.voice),
+            Command::SetLoudness(self.loudness),
             Command::SetPushToTalk(self.push_to_talk.clone()),
             Command::SetUpdates(self.updates),
             Command::SetGraphicsCard(self.graphics_card),
@@ -216,6 +220,7 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             voice: VoiceSettings::default(),
+            loudness: Loudness::default(),
             push_to_talk: PushToTalk::default(),
             updates: true,
             graphics_card: true,
@@ -241,6 +246,10 @@ mod tests {
         };
         Settings {
             voice: VoiceSettings::from_bits(0),
+            loudness: Loudness {
+                microphone: 150,
+                speakers: 50,
+            },
             push_to_talk: PushToTalk {
                 on: true,
                 key: "f9".into(),
@@ -306,7 +315,7 @@ mod tests {
             assert!(theirs.follow(&c));
             n += 1;
         }
-        assert_eq!((theirs, n), (others(), 15));
+        assert_eq!((theirs, n), (others(), 16));
         // only what differs
         let mut nearly = others();
         nearly.updates = true;

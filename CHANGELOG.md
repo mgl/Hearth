@@ -37,6 +37,8 @@ The first release. Hearth has:
   ones are made smaller, unless you send the original.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing
   with its sound, push-to-talk, echo cancellation and neural noise suppression.
+  A trial of the microphone plays what the others would hear, and the microphone
+  and the speakers each have a volume.
   Video takes the best codec that everyone in the call reads (AV1, HEVC or
   H.264), on the graphics card when it can. They hold on slow and lossy
   networks, without UDP, and through an HTTP proxy, that of the system or

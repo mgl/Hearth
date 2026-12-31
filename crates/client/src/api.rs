@@ -529,6 +529,12 @@ pub enum Command {
     /// Make the backup of the day, sealed with the key of
     /// [`Backups::daily`]: answered by [`Event::DailyBackup`].
     BackUpDaily,
+    /// Applies at once, including to a call in progress, and is saved with
+    /// the profile.
+    SetLoudness(Loudness),
+    /// Listen to the microphone for a few seconds, then play what it heard;
+    /// `false` stops there. Not during a call. Answered by [`Event::Trial`].
+    TryMicrophone(bool),
 }
 
 /// The system asks what to show in a dialog of its own (Linux desktops,
@@ -1106,6 +1112,32 @@ impl VideoQuality {
     }
 }
 
+/// How loud our microphone is for the others, and all that Hearth plays is for
+/// us, in percent, up to [`MAX_VOLUME`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Loudness {
+    pub microphone: u8,
+    pub speakers: u8,
+}
+
+impl Default for Loudness {
+    fn default() -> Self {
+        Self {
+            microphone: 100,
+            speakers: 100,
+        }
+    }
+}
+
+/// Where a trial of the microphone is ([`Command::TryMicrophone`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Trial {
+    /// Speak: [`Event::Levels`] tells how loud.
+    Listening,
+    /// What was said is played.
+    Playing,
+}
+
 /// What people like differently. Most of it is for the app to apply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
@@ -1408,6 +1440,7 @@ pub struct Snapshot {
     pub relay: Option<Relay>,
     pub relay_names: RelayNames,
     pub voice: VoiceSettings,
+    pub loudness: Loudness,
     pub push_to_talk: PushToTalk,
     /// Whether the desktop app goes on once its window is closed. `None`: it
     /// does, and the user was not told yet.
@@ -1549,6 +1582,8 @@ pub enum Event {
     /// Smoothed audio levels 0..1 (`None` = local microphone).
     Levels(Vec<(Option<IdentityKey>, f32)>),
     VoiceSettings(VoiceSettings),
+    /// `None`: it is over.
+    Trial(Option<Trial>),
     PushToTalk(PushToTalk),
     /// Devices present now, in the platform's order (default device excluded:
     /// "system default" is [`DeviceChoice`]'s `None`).

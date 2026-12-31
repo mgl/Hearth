@@ -15,7 +15,7 @@ description: Every part of the settings, and every keyboard shortcut.
 | **Privacy** | who can reach you, who sees when you are online, read receipts, blocked people |
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser; the size of texts, a 12-hour clock, fewer animations |
 | **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, the folder of saved files, how many messages each conversation keeps |
-| **Voice and video** | microphone, speakers, camera, voice processing, push to talk, the quality of your videos |
+| **Voice and video** | microphone, speakers, their volumes, a trial of the microphone, camera, voice processing, push to talk, the quality of your videos |
 | **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume, whether Hearth goes on without its window and starts when you log in |
 | **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |
 | **Keyboard shortcuts** | the list below, also with <kbd>Ctrl</kbd>+<kbd>/</kbd> |
@@ -27,7 +27,13 @@ online are for the one on screen, and the rest is for all of them.
 
 **Microphone** and **Speakers** are the devices for calls, or the system's
 default. Hearth switches back on its own when a device you chose is unplugged
-and plugged in again. Three switches process your voice:
+and plugged in again. Each has a volume, from nothing to twice as loud: that of
+the microphone is how loud the others hear you, and that of Hearth is for all
+that it plays. **Try the microphone** listens to you for five seconds, shows how
+loud you are, then plays what the others would hear. Nothing of it is kept or
+sent.
+
+Three switches process your voice:
 
 - **Echo cancellation** removes your speakers' sound from the microphone. Not
   needed with a headset.

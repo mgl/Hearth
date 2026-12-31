@@ -85,6 +85,16 @@ fn cut_off(call: &CallView) -> Option<Cow<'static, str>> {
     }
 }
 
+/// From nothing to twice as loud.
+pub(super) fn volume_slider(percent: u8, cx: &mut App) -> Entity<SliderState> {
+    cx.new(|_| {
+        SliderState::new()
+            .max(MAX_VOLUME.into())
+            .step(5.)
+            .default_value(f32::from(percent))
+    })
+}
+
 impl HearthApp {
     /// Answer or decline a call that rings; one that no longer does is left.
     pub(super) fn answer(&mut self, call: CallId, yes: bool, cx: &mut Context<Self>) {
@@ -338,12 +348,7 @@ impl HearthApp {
         percent: u8,
         cx: &mut Context<Self>,
     ) -> Entity<SliderState> {
-        let slider = cx.new(|_| {
-            SliderState::new()
-                .max(MAX_VOLUME.into())
-                .step(5.)
-                .default_value(f32::from(percent))
-        });
+        let slider = volume_slider(percent, cx);
         cx.subscribe(&slider, move |this, _, e: &SliderEvent, cx| {
             let (SliderEvent::Change(v) | SliderEvent::Release(v)) = e;
             let percent = v.end() as u8;

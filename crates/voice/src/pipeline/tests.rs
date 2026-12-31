@@ -850,3 +850,14 @@ fn mixer_loss_is_the_worst_recent_talker() {
     mixer.streams.get_mut(&1).unwrap().loss = 0.123;
     assert_eq!(mixer.loss_pct(), 12);
 }
+
+#[test]
+fn a_louder_sound_stays_within_what_a_sample_holds() {
+    let mut pcm = [0.25, -0.75, 0.75];
+    amplify(&mut pcm, 1.0);
+    assert_eq!(pcm, [0.25, -0.75, 0.75]);
+    amplify(&mut pcm, 2.0);
+    assert_eq!(pcm, [0.5, -1.0, 1.0]);
+    amplify(&mut pcm, 0.0);
+    assert!(pcm.iter().all(|v| *v == 0.0));
+}

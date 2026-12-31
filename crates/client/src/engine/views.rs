@@ -81,6 +81,7 @@ impl Engine {
             relay: self.st.relay.clone(),
             relay_names: self.st.relay_names.clone(),
             voice: self.st.voice,
+            loudness: self.st.loudness,
             push_to_talk: self.st.push_to_talk.clone(),
             background: self.st.background,
             backups: self.st.backups.clone(),

@@ -386,13 +386,13 @@ async function phone(url, peer, out) {
   await settings('Calls');
   await waitLog(/ui: device lists \(2 inputs, 2 outputs\)/, 'the lists of devices', at);
   let before = mark();
-  await click(1054, 369 + bar); // "Noise suppression" switch
+  await click(1054, 613 + bar); // "Noise suppression" switch
   await waitLog(reopened, 'the microphone to reopen without noise suppression', before);
   before = mark();
-  await click(943, 164 + bar); // "Speakers" list
+  await click(943, 321 + bar); // "Speakers" list
   await page.waitForTimeout(600);
   await shot(page, `${out}/web-devices.png`);
-  await click(916, 270 + bar); // its third entry: "Fake Audio Output 2"
+  await click(916, 427 + bar); // its third entry: "Fake Audio Output 2"
   await waitLog(/speakers set to/, 'the call to move to the chosen speakers', before);
   before = mark();
   await click(943, 107 + bar); // "Microphone" list
@@ -441,7 +441,10 @@ async function phone(url, peer, out) {
     return +/, sent (\d+)/.exec(pageLog.slice(from).filter((l) => /voice: mic/.test(l)).pop())[1];
   };
   await settings('Calls');
-  await click(1054, 523 + bar); // "Push to talk" switch
+  await page.mouse.move(776, 400);
+  await page.mouse.wheel(0, 2000); // to the end, which the bar does not move
+  await page.waitForTimeout(500);
+  await click(1054, 364); // "Push to talk" switch
   await leaveSettings();
   await page.waitForTimeout(1000);
   const silent = await sent();
@@ -492,9 +495,17 @@ async function phone(url, peer, out) {
   await page.reload();
   await waitLog(/ui: ready/, 'the page to reload', at, 60000);
 
+  // The microphone, tried without a call: heard, then played.
+  bar = 0;
+  await settings('Calls');
+  at = mark();
+  await click(1056, 240); // "Try"
+  await waitLog(/ui: microphone trial Some\(Playing\)/, 'the microphone to be heard', at);
+  await waitLog(/ui: microphone trial None/, 'what it heard to be played', at);
+  await leaveSettings();
+
   // Passphrase: set one in the settings, then reload: the profile asks for
   // it, refuses a wrong one and opens with the right one.
-  bar = 0;
   await settings('Security');
   at = mark();
   await click(1043, 308); // "Passphrase", "Set…"
@@ -644,7 +655,7 @@ async function phone(url, peer, out) {
   console.log('unplug: ' + mics.slice(-3).join(' -> '));
 
   // the browser must have decoded the peer (a talker with a clear level) and sent
-  const last = voiceLog.filter((l) => /voice: mic/.test(l)).pop() || ''; // during the call
+  const last = voiceLog.filter((l) => /voice: mic.*sent [1-9]/.test(l)).pop() || ''; // during the call
   const m = /talkers (\d+) \(loudest ([\d.]+) over 1 s\), sent (\d+), received (\d+)/.exec(last);
   if (!m || +m[1] < 1 || +m[2] < 0.05 || +m[3] < 100 || +m[4] < 300) {
     console.error('browser voice check failed: ' + (last || 'no voice stats') + '\n' + voiceLog.slice(-8).join('\n'));
