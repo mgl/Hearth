@@ -8,6 +8,7 @@ use common::Peer;
 use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::{
     ClientMsg, ErrorCode, MAX_ONE_TIME_PREKEYS, MAX_PAYLOAD, MAX_RECIPIENTS, Recipient, ServerMsg,
+    WakeAddress, WakeKey,
 };
 
 async fn relay() -> hearth_server::ServerHandle {
@@ -37,6 +38,7 @@ async fn publish(p: &mut Peer, spoil_key: bool, spoil_spk: bool) {
         key,
         signed_prekey: Box::new(signed_prekey),
         pass: common::PASS,
+        wake: None,
     })
     .await;
 }
@@ -81,6 +83,40 @@ async fn bundles_need_the_right_key_and_signature() {
     publish(&mut a, false, false).await;
     assert_eq!(a.sync().await, vec![]);
     assert!(fetch(&mut b, a.id.public).await);
+    server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_says_where_to_wake_it() {
+    let server = relay().await;
+    let mut a = Peer::new(server.addr).await;
+    let prekeys = PrekeyStore::new(hearth_proto::now_millis());
+    let address = |url: &str| {
+        let url = url.to_string();
+        let (key, auth) = (WakeKey([4; 65]), [1; 16]);
+        Some(Box::new(WakeAddress { url, key, auth }))
+    };
+    for (url, taken) in [
+        ("https://fcm.googleapis.com/fcm/send/x", true),
+        ("https://10.0.0.1/x", false),
+    ] {
+        let publish = ClientMsg::PublishBundle {
+            key: Box::new(a.id.key().clone()),
+            signed_prekey: Box::new(prekeys.signed_prekey(&a.id)),
+            pass: common::PASS,
+            wake: address(url),
+        };
+        a.send(&publish).await;
+        let answers = a.sync().await;
+        assert_eq!(answers.is_empty(), taken);
+        assert!(answers.iter().all(error(ErrorCode::NoWaking)));
+        a = Peer::with(server.addr, a.into_identity()).await;
+        let ServerMsg::Welcome { pass, wake, .. } = &a.welcome else {
+            panic!("{:?}", a.welcome);
+        };
+        assert_eq!(pass, &Some(common::PASS), "the rest is kept");
+        assert_eq!(wake, &address(url).filter(|_| taken));
+    }
     server.shutdown().await;
 }
 

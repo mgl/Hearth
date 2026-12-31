@@ -256,6 +256,14 @@ impl Certs {
         config
     }
 
+    /// What the relay signs with when it asks a push service to wake a
+    /// device: the same at each start, and on every relay of a cluster.
+    pub fn wake_key(&self) -> [u8; 32] {
+        let mut key = [0; 32];
+        hkdf(&[], &self.seed, b"hearth-wake-v1", &mut key);
+        key
+    }
+
     /// For the stateless resets, and for the connection ids.
     fn endpoint_keys(&self, node: &str) -> ([u8; 32], [u8; 32]) {
         let mut keys = ([0; 32], [0; 32]);
@@ -759,6 +767,16 @@ mod tests {
             assert!(other.0 != first.0 && other.1 != first.1);
         }
         assert_ne!(first.0, first.1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_relay_wakes_devices_with_a_key_of_its_own() {
+        let dir = temp_dir("wake");
+        let new = |dir| Certs::new(dir, &Browsers::default(), None).unwrap();
+        let first = new(Some(&*dir)).wake_key();
+        assert_eq!(new(Some(&*dir)).wake_key(), first, "after a restart");
+        assert_ne!(new(None).wake_key(), first);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

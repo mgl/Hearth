@@ -23,7 +23,7 @@ impl Engine {
         msg: Option<(ConvId, MsgId)>,
         ephemeral: bool,
     ) {
-        self.enqueue_with(to, payload, msg, ephemeral, None);
+        self.enqueue_with(to, payload, msg, ephemeral, None, false);
     }
 
     fn enqueue_with(
@@ -33,6 +33,7 @@ impl Engine {
         msg: Option<(ConvId, MsgId)>,
         ephemeral: bool,
         handshake: Option<[u8; 32]>,
+        rings: bool,
     ) {
         if !payload_fits(payload.len()) {
             self.error(text!("Message too large."));
@@ -50,6 +51,7 @@ impl Engine {
                 ephemeral,
                 handshake,
                 sent: false,
+                rings,
             });
         }
         self.dirty = true;
@@ -86,6 +88,7 @@ impl Engine {
             return;
         }
         let ephemeral = is_ephemeral(&content);
+        let rings = matches!(content, DirectContent::CallInvite { .. });
         let claim = self.claim_for(&device, ephemeral);
         let pass = self.pass_for(&device, ephemeral);
         let person = self.owner(&device);
@@ -102,7 +105,7 @@ impl Engine {
         };
         let handshake = self.st.sessions.handshake(&device).filter(|_| !ephemeral);
         match self.st.sessions.seal(&device, &plain) {
-            Ok(sealed) => self.enqueue_with(vec![device], sealed, msg, ephemeral, handshake),
+            Ok(sealed) => self.enqueue_with(vec![device], sealed, msg, ephemeral, handshake, rings),
             Err(e) => self.error(text!("Could not encrypt: %{error}", error = e)),
         }
     }

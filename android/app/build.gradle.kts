@@ -112,6 +112,8 @@ dependencies {
     implementation(variantOf(libs.jna) { artifactType("aar") })
     implementation(libs.lifecycle)
     implementation(libs.material3)
+    implementation(libs.unifiedpush)
+    implementation(libs.unifiedpush.fcm)
     implementation(libs.zxing)
     debugImplementation(libs.ui.test.manifest)
 

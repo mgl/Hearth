@@ -1,5 +1,7 @@
 package app.hearth
 
+import android.app.Application
+import android.app.NotificationManager
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -13,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import app.hearth.core.Change
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.LuminanceSource
 import com.google.zxing.RGBLuminanceSource
@@ -27,11 +31,12 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The whole app but the camera and the key store, against a real relay. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w400dp-h800dp-xhdpi", application = android.app.Application::class)
+@Config(sdk = [36], qualifiers = "w400dp-h800dp-xhdpi", application = Application::class)
 class AppTest {
     @get:Rule val compose = createComposeRule()
     @get:Rule val folder = TemporaryFolder()
@@ -72,8 +77,34 @@ class AppTest {
 
     @Test
     fun aPhoneJoinsAndWrites() {
-        val session = Session(folder.root.resolve("profile"), "Phone") { "key" }
-        compose.setContent { HearthTheme { App(session) } }
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val notices = Notices(context)
+        val waking = Waking(context)
+        var refused = false
+        val outside =
+            object : Outside {
+                lateinit var session: Session
+
+                override fun alert(alert: Change.Alert) = notices.alert(alert)
+
+                override fun ringing(call: Change.Ringing) = notices.ringing(call)
+
+                override fun ringingOver(call: String) = notices.ringingOver(call)
+
+                override fun unread(conversations: Set<String>) = notices.keepOnly(conversations)
+
+                override fun wakeKey(key: ByteArray?) {
+                    assertEquals(65, key?.size)
+                    waking.relay(session, key)
+                }
+
+                override fun notWoken() {
+                    refused = true
+                }
+            }
+        val session = Session(folder.root.resolve("profile"), "Phone", outside) { "key" }
+        outside.session = session
+        compose.setContent { HearthTheme { App(session, waking) } }
         see("Scan the code")
         picture("1-join")
 
@@ -92,6 +123,19 @@ class AppTest {
         see("Are you coming on Sunday?")
         picture("3-home")
 
+        // no push service here: the user is told
+        compose.onNodeWithText("Turn on").performClick()
+        compose.onNodeWithContentDescription("Notifications").performClick()
+        see("This phone has no push service")
+        picture("5-notifications")
+        compose.onNodeWithText("Close").performClick()
+        // an address that the relay does not take
+        session.wakeAt("https://example.org/", ByteArray(65) { 4 }, ByteArray(16))
+        compose.waitUntil("the relay to refuse", 10_000) {
+            compose.waitForIdle()
+            refused
+        }
+
         compose.onNodeWithText("Sam").performClick()
         see("Are you coming on Sunday?")
         compose.onNode(hasSetTextAction()).performTextInput("Yes, see you there!")
@@ -108,6 +152,29 @@ class AppTest {
         compose.onNodeWithContentDescription("Back").performClick()
         see("Hiking")
         assertNull(session.failure)
+    }
+
+    @Test
+    fun aNotificationGoesOnceItsConversationIsRead() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun shown() = manager.activeNotifications.map { it.tag }.toSet()
+        val notices = Notices(context)
+        for (body in listOf("hello", "are you there?")) {
+            notices.alert(Change.Alert("@sam", null, "Sam", body, false))
+        }
+        notices.alert(Change.Alert("#hiking", "general", "Alex, Hiking", "Sunday?", false))
+        notices.ringing(Change.Ringing("07", "Sam"))
+        assertEquals(setOf("@sam", "#hiking", "07"), shown())
+
+        val group = manager.activeNotifications.single { it.tag == "#hiking" }.notification
+        val opens = shadowOf(group.contentIntent).savedIntent
+        assertEquals(Place("#hiking", "general"), Notices.place(opens))
+
+        notices.keepOnly(setOf("#hiking"))
+        assertEquals(setOf("#hiking", "07"), shown())
+        notices.ringingOver("07")
+        assertEquals(setOf("#hiking"), shown())
     }
 
     @Test

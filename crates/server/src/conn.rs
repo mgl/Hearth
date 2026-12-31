@@ -224,15 +224,18 @@ where
         let (messages, files) = (config.messages.keep, config.files.keep);
         (messages.as_secs(), files.as_secs(), config.name.clone())
     };
+    let published = mailbox.bundle.is_some();
     let greeting = async {
         tx.send(ServerMsg::Welcome {
             one_time_remaining: mailbox.one_time,
-            signed_prekey: mailbox.bundle.map(|b| b.signed_prekey),
-            pass: mailbox.bundle.map(|b| b.pass),
+            signed_prekey: mailbox.bundle.as_ref().map(|b| b.signed_prekey),
+            pass: mailbox.bundle.as_ref().map(|b| b.pass),
             max_file,
             keep_messages,
             keep_files,
             name,
+            wake_key: shared.waker.key(),
+            wake: mailbox.bundle.and_then(|b| b.wake),
         })
         .await?;
         if web {
@@ -257,7 +260,7 @@ where
             let client = Client {
                 conn_id,
                 network,
-                published: mailbox.bundle.is_some(),
+                published,
             };
             let control = Control::new(&shared, &conn, client, &tx, &bulk_tx, &room);
             control.run(session.as_deref(), &mut recv).await

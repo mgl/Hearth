@@ -12,7 +12,9 @@ mod view;
 
 pub use view::*;
 
-use hearth_client::{ClientConfig, ClientHandle, Command, DeviceLink, Event, Locked};
+use hearth_client::{
+    ClientConfig, ClientHandle, Command, DeviceLink, Event, Locked, WakeAddress, WakeKey,
+};
 use parking_lot::Mutex;
 use state::State;
 use std::sync::Arc;
@@ -153,6 +155,31 @@ impl Client {
     /// and the phone may have cut the connection meanwhile.
     pub fn reconnect(&self) {
         self.handle.reconnect_now();
+    }
+
+    /// The key that the relay signs with when it asks a push service to wake
+    /// this phone: it wants an address made for that key. None before the
+    /// first connection, or when the relay wakes nobody.
+    pub fn wake_key(&self) -> Option<Vec<u8>> {
+        self.state.lock().wake_key().map(|k| k.0.to_vec())
+    }
+
+    /// Have the relay wake this phone at `url`, an address of its push
+    /// service, with the key and the secret that seal what it sends there
+    /// (RFC 8291). Whether they have the right sizes.
+    pub fn wake_at(&self, url: String, key: Vec<u8>, auth: Vec<u8>) -> bool {
+        let (Ok(key), Ok(auth)) = (key.try_into(), auth.try_into()) else {
+            return false;
+        };
+        let key = WakeKey(key);
+        let at = WakeAddress { url, key, auth };
+        self.handle.send(Command::WakeAt(Some(Box::new(at))));
+        true
+    }
+
+    /// Have the relay no longer wake this phone.
+    pub fn never_wake(&self) {
+        self.handle.send(Command::WakeAt(None));
     }
 
     /// Save and stop; the profile can then be opened again. This waits for

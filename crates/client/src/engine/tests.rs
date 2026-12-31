@@ -25,6 +25,7 @@ fn connected() -> NetEvent {
         max_file: MAX_FILE,
         keep_messages: 2_592_000,
         keep_files: 2_592_000,
+        waking: Default::default(),
         name: String::new(),
         tcp: false,
     }
@@ -520,6 +521,7 @@ async fn the_relay_gets_one_time_keys_when_it_runs_low() {
             max_file: MAX_FILE,
             keep_messages: 2_592_000,
             keep_files: 2_592_000,
+            waking: Default::default(),
             name: String::new(),
             tcp: false,
         });

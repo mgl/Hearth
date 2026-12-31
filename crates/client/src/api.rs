@@ -10,7 +10,7 @@ pub use links::{DeviceLink, GroupInvite, Invite, Link};
 
 use crate::group::Person;
 use hearth_crypto::sender_key::GroupId;
-use hearth_proto::IdentityKey;
+use hearth_proto::{IdentityKey, WakeAddress, WakeKey};
 use hearth_video::Source;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -569,6 +569,10 @@ pub enum Command {
     /// Whether our messages show what their link leads to: this device then
     /// opens it, and those who get the message do not (desktop).
     SetLinkPreviews(bool),
+    /// Where to wake this device when it is away, for the key of
+    /// [`Event::WakeKey`]; `None`: nowhere. Not saved: until the app says so
+    /// after a start, the relay keeps what it has.
+    WakeAt(Option<Box<WakeAddress>>),
 }
 
 /// Which messages to find ([`Command::Find`]).
@@ -1731,6 +1735,11 @@ pub enum Event {
     /// As [`Event::Backup`], for [`Command::BackUpDaily`]; `None` if it could
     /// not be made.
     DailyBackup(Option<Vec<u8>>),
+    /// What the relay wakes devices with, once connected; `None` if it wakes
+    /// nobody.
+    WakeKey(Option<WakeKey>),
+    /// The relay cannot wake this device where [`Command::WakeAt`] said.
+    NoWaking,
 }
 
 #[cfg(test)]

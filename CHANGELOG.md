@@ -63,7 +63,9 @@ The first release. Hearth has:
   told.
 - **Notifications** for all messages, only those that mention you, or none: in
   general for contacts and for groups, and for one conversation. `@everyone`
-  names a whole group, and each member decides whether it counts.
+  names a whole group, and each member decides whether it counts. Browsers and
+  the Android app notify when Hearth is closed too, if you turn it on: the relay
+  wakes them through their push service, which learns nothing of the messages.
 - **Its window closed**, Hearth goes on: calls are not cut, messages and calls
   still notify, and an icon near the clock, or in the menu bar of macOS, brings
   the window back as it was. It then uses less memory and next to no processor
@@ -84,7 +86,7 @@ The first release. Hearth has:
   bar in the app's colors, and one pane at a time in a narrow window.
   The page also fits a phone: its keyboard, its long press and its back button.
   An Android prototype, in English and to build from source, reads and writes
-  messages while it is open.
+  messages, and notifies of messages and calls.
 - **Installation in one step**: one click on Windows, a disk image or one
   command on macOS, one command or a package on Linux.
 - **Updates that install themselves**: signed, downloaded in the background,

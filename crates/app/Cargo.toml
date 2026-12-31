@@ -79,6 +79,8 @@ web-sys = { version = "0.3", features = [
     "Url", "Notification", "NotificationOptions", "NotificationPermission", "Event", "History", "PopStateEvent",
     "VisibilityState", "MediaQueryList", "Navigator", "MediaDevices", "MessageEvent", "ServiceWorkerContainer",
     "ServiceWorkerRegistration", "EventTarget", "AddEventListenerOptions", "StorageManager",
+    "PushManager", "PushSubscription", "PushSubscriptionOptions", "PushSubscriptionOptionsInit",
+    "PushEncryptionKeyName", "RegistrationOptions", "ServiceWorker",
 ] }
 log = "0.4"
 

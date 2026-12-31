@@ -2,8 +2,9 @@
 
 use crate::view::*;
 use hearth_client::{
-    CallEnd, ConnState, ContactView, ConvId, DeviceView, Event, GroupId, GroupView, IdentityKey,
-    LinkStep, MessageStatus, MessageView, Reply, Snapshot, identity_to_string,
+    AlertSettings, CallEnd, ConnState, ContactView, ConvId, DeviceView, Event, GroupId, GroupView,
+    IdentityKey, LinkStep, MessageStatus, MessageView, Reply, Snapshot, WakeKey,
+    identity_to_string,
 };
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -24,6 +25,9 @@ pub(crate) struct State {
     groups: HashMap<GroupId, GroupView>,
     blocked: HashMap<IdentityKey, String>,
     history: HashMap<ConvId, Vec<MessageView>>,
+    wake_key: Option<WakeKey>,
+    /// The user does not want to hear of calls.
+    quiet: bool,
 }
 
 impl State {
@@ -41,6 +45,8 @@ impl State {
             groups: HashMap::new(),
             blocked: HashMap::new(),
             history: HashMap::new(),
+            wake_key: None,
+            quiet: false,
         }
     }
 
@@ -99,6 +105,33 @@ impl State {
                 self.history.remove(&conv)?;
                 return Some(messages(&conv));
             }
+            Event::Alert(a) => {
+                return Some(Change::Alert {
+                    conversation: conv_id(&a.conv),
+                    channel: a.channel,
+                    title: a.title.to_string(),
+                    body: a.body.to_string(),
+                    quiet: a.quiet,
+                });
+            }
+            Event::AlertSettings(a) => {
+                self.quiet = quiet(&a);
+                return None;
+            }
+            Event::IncomingCall { .. } if self.quiet => return None,
+            Event::IncomingCall { call, from } => {
+                let (call, from) = (hex(&call), self.name_of(&from));
+                return Some(Change::Ringing { call, from });
+            }
+            Event::IncomingCallCancelled { call } => {
+                let call = hex(&call);
+                return Some(Change::RingingOver { call });
+            }
+            Event::WakeKey(key) => {
+                self.wake_key = key;
+                return Some(Change::Waking);
+            }
+            Event::NoWaking => return Some(Change::NotWoken),
             Event::Error(e) => {
                 let text = e.to_string();
                 return Some(Change::Error { text });
@@ -118,6 +151,7 @@ impl State {
         self.groups = s.groups.into_iter().map(|g| (g.id, g)).collect();
         self.blocked = s.blocked.into_iter().collect();
         self.history = s.history.into_iter().collect();
+        self.quiet = quiet(&s.alerts);
     }
 
     fn message(&mut self, m: MessageView) -> Change {
@@ -128,6 +162,10 @@ impl State {
             None => all.push(m),
         }
         messages(&conv)
+    }
+
+    pub fn wake_key(&self) -> Option<WakeKey> {
+        self.wake_key
     }
 
     pub fn home(&self) -> Home {
@@ -281,6 +319,11 @@ impl State {
     }
 }
 
+/// A phone in a pocket has only notifications to say that it rings.
+fn quiet(a: &AlertSettings) -> bool {
+    a.do_not_disturb || !a.enabled
+}
+
 fn messages(conv: &ConvId) -> Change {
     let conversation = conv_id(conv);
     Change::Messages { conversation }
@@ -303,7 +346,7 @@ fn summary(m: &MessageView) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hearth_client::{AttachmentView, ConvAlerts, Person};
+    use hearth_client::{Alert, AttachmentView, ConvAlerts, Person};
     use std::sync::Arc;
 
     fn key(n: u8) -> IdentityKey {
@@ -456,6 +499,65 @@ mod tests {
         let text = "wrong code".to_string();
         let error = Change::Error { text: text.clone() };
         assert_eq!(s.apply(Event::Error(text.into())), Some(error));
+    }
+
+    #[test]
+    fn the_user_is_told_who_writes_and_who_calls() {
+        let (mut s, conv) = with_bob();
+        let alert = Event::Alert(Alert {
+            conv,
+            channel: None,
+            title: "Bob".to_string().into(),
+            body: "hello".to_string().into(),
+            quiet: false,
+        });
+        let told = Change::Alert {
+            conversation: conv_id(&conv),
+            channel: None,
+            title: "Bob".into(),
+            body: "hello".into(),
+            quiet: false,
+        };
+        assert_eq!(s.apply(alert), Some(told));
+        let (id, from) = ([7; 32], key(2));
+        let call = "07".repeat(32);
+        let ringing = Change::Ringing {
+            call: call.clone(),
+            from: "Bob".into(),
+        };
+        assert_eq!(
+            s.apply(Event::IncomingCall { call: id, from }),
+            Some(ringing)
+        );
+        let over = s.apply(Event::IncomingCallCancelled { call: id });
+        assert_eq!(over, Some(Change::RingingOver { call }));
+
+        for (enabled, do_not_disturb, rings) in [
+            (true, true, false),
+            (false, false, false),
+            (true, false, true),
+        ] {
+            let choice = AlertSettings {
+                enabled,
+                do_not_disturb,
+                ..AlertSettings::default()
+            };
+            assert_eq!(s.apply(Event::AlertSettings(choice)), None);
+            let told = s.apply(Event::IncomingCall { call: id, from });
+            assert_eq!(told.is_some(), rings);
+        }
+    }
+
+    #[test]
+    fn the_key_that_wakes_the_phone_is_kept() {
+        let mut s = State::new(key(1));
+        assert_eq!(s.wake_key(), None);
+        let k = WakeKey([4; 65]);
+        assert_eq!(s.apply(Event::WakeKey(Some(k))), Some(Change::Waking));
+        assert_eq!(s.wake_key(), Some(k));
+        assert_eq!(s.apply(Event::NoWaking), Some(Change::NotWoken));
+        assert_eq!(s.apply(Event::WakeKey(None)), Some(Change::Waking));
+        assert_eq!(s.wake_key(), None);
     }
 
     #[test]

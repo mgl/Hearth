@@ -509,6 +509,7 @@ pub(crate) mod tests {
             };
             c.cluster.nodes = addrs.iter().map(ToString::to_string).collect();
             c.cluster.node = addr.to_string();
+            c.wake.services = vec!["127.0.0.1".into()];
             c.cluster.secret = Some(path.clone());
             relays.push(crate::start(c).await?);
         }
@@ -544,6 +545,7 @@ pub(crate) mod tests {
             ts: 0,
             payload: vec![1].into(),
             stranger: false,
+            wake: false,
         }
     }
 

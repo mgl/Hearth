@@ -16,6 +16,30 @@ pub enum Change {
     },
     /// The profile is now that of the identity we joined: open it again.
     Joined,
+    /// Something to notify the user of, who may not be looking. The choices
+    /// they made about notifications already apply.
+    Alert {
+        conversation: String,
+        channel: Option<String>,
+        title: String,
+        body: String,
+        /// Without a sound.
+        quiet: bool,
+    },
+    /// Someone calls.
+    Ringing {
+        call: String,
+        from: String,
+    },
+    /// They no longer do, or another device answered.
+    RingingOver {
+        call: String,
+    },
+    /// What the relay needs to wake this phone may have changed
+    /// ([`Client::wake_key`](crate::Client::wake_key)).
+    Waking,
+    /// The relay does not wake phones through the push service that we gave.
+    NotWoken,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]

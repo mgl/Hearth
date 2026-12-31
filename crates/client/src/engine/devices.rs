@@ -361,6 +361,7 @@ pub(super) mod tests {
                 max_file: MAX_FILE,
                 keep_messages: 2_592_000,
                 keep_files: 2_592_000,
+                waking: Default::default(),
                 name: String::new(),
                 tcp: false,
             });
@@ -698,6 +699,7 @@ pub(super) mod tests {
                     max_file: MAX_FILE,
                     keep_messages: 2_592_000,
                     keep_files: 2_592_000,
+                    waking: Default::default(),
                     name: String::new(),
                     tcp: false,
                 });
@@ -1114,6 +1116,7 @@ pub(super) mod tests {
             max_file: MAX_FILE,
             keep_messages: 2_592_000,
             keep_files: 2_592_000,
+            waking: Default::default(),
             name: String::new(),
             tcp: false,
         });

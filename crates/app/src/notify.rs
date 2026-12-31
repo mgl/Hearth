@@ -147,25 +147,32 @@ mod imp {
             n.close();
             return;
         }
-        let filter = NotificationOptions::new();
-        filter.set_tag(tag);
+        let tag = tag.to_string();
         spawn_local(async move {
-            let Some(r) = registration().await else {
-                return;
-            };
-            let get = js_sys::Reflect::get(&r, &"getNotifications".into());
-            let Ok(get) = get.and_then(|f| f.dyn_into::<js_sys::Function>()) else {
-                return;
-            };
-            let Ok(all) = get.call1(&r, &filter) else {
-                return;
-            };
-            if let Ok(all) = JsFuture::from(js_sys::Promise::resolve(&all)).await {
-                for n in js_sys::Array::from(&all).iter() {
-                    n.unchecked_into::<Notification>().close();
-                }
+            if let Some(r) = registration().await {
+                close_all(&r, Some(&tag)).await;
             }
         });
+    }
+
+    /// Take away what a worker shows, or what it shows with that tag.
+    pub async fn close_all(r: &ServiceWorkerRegistration, tag: Option<&str>) {
+        let filter = NotificationOptions::new();
+        if let Some(tag) = tag {
+            filter.set_tag(tag);
+        }
+        let get = js_sys::Reflect::get(r, &"getNotifications".into());
+        let Ok(get) = get.and_then(|f| f.dyn_into::<js_sys::Function>()) else {
+            return;
+        };
+        let Ok(all) = get.call1(r, &filter) else {
+            return;
+        };
+        if let Ok(all) = JsFuture::from(js_sys::Promise::resolve(&all)).await {
+            for n in js_sys::Array::from(&all).iter() {
+                n.unchecked_into::<Notification>().close();
+            }
+        }
     }
 
     /// Ask to show notifications, unless the user already answered: call it
@@ -177,5 +184,7 @@ mod imp {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub use imp::close_all;
 use imp::listen;
 pub use imp::{ask, dismiss, show};

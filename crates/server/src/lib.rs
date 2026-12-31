@@ -27,6 +27,7 @@ mod tasks;
 mod telemetry;
 mod tls;
 mod tokens;
+mod wake;
 mod websocket;
 mod wire;
 
@@ -66,6 +67,7 @@ pub(crate) struct Shared {
     pub config: RwLock<Config>,
     pub certs: Arc<tls::Certs>,
     pub blobs: blobs::Blobs,
+    pub waker: wake::Waker,
     pub tokens: tokens::Tokens,
     /// Cancelled when the relay shuts down: connections close.
     pub closing: tokio_util::sync::CancellationToken,
@@ -249,6 +251,7 @@ async fn run(config: Config) -> Result<ServerHandle> {
         None => blobs::Blobs::memory(config.files.clone()),
     };
     blobs.bucket = bucket;
+    let waker = wake::Waker::new(&config.wake, &certs.wake_key())?;
     let shared = Arc::new(Shared {
         store,
         sessions: Default::default(),
@@ -262,6 +265,7 @@ async fn run(config: Config) -> Result<ServerHandle> {
         config: RwLock::new(config.clone()),
         certs,
         blobs,
+        waker,
         tokens: tokens::Tokens::new(hearth_proto::now_millis(), secret),
         closing: Default::default(),
         conns: Default::default(),

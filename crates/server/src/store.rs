@@ -19,7 +19,7 @@ use anyhow::Result;
 use bytes::{BufMut, Bytes};
 use hearth_proto::{
     ErrorCode, IdentityKey, MAX_ONE_TIME_PREKEYS, OneTimePrekey, Pass, PrekeyBundle, PublicKey,
-    Recipient, Record, RecordSlot, SignedPrekey, now_millis,
+    Recipient, Record, RecordSlot, SignedPrekey, WakeAddress, now_millis,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -64,6 +64,8 @@ pub struct StoredBundle {
     /// Of the copies on several relays, the one published last counts.
     pub published: u64,
     pub last_seen: u64,
+    /// Where to wake it when it is away.
+    pub wake: Option<Box<WakeAddress>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +77,9 @@ pub struct Queued {
     pub payload: Bytes,
     /// Whoever sent it did not show the recipient's pass.
     pub stranger: bool,
+    /// Whether it is worth waking the recipient, when it comes.
+    #[serde(skip)]
+    pub wake: bool,
 }
 
 /// A [`Record`] whose signature was checked.
@@ -98,12 +103,13 @@ impl StoredRecord {
 }
 
 /// What a client knows of its bundle here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Published {
     pub at: u64,
     /// The X25519 key.
     pub signed_prekey: [u8; 32],
     pub pass: Pass,
+    pub wake: Option<Box<WakeAddress>>,
 }
 
 /// Where a bundle is.
@@ -390,6 +396,7 @@ impl Share {
                     ts: w.ts,
                     payload,
                     stranger: w.stranger,
+                    wake: false,
                 },
             ));
         })?;
@@ -467,7 +474,26 @@ impl Share {
             at: b.published,
             signed_prekey: b.spk.key,
             pass: b.pass,
+            wake: b.wake,
         }))
+    }
+
+    /// Where to wake `who`.
+    pub fn wake_address(&self, who: &IdentityKey) -> Stored<Option<WakeAddress>> {
+        Ok(self.bundle(who)?.and_then(|b| b.wake).map(|w| *w))
+    }
+
+    /// Nobody is at `address` any more, unless `who` has given another.
+    pub fn forget_wake(&mut self, who: &IdentityKey, address: &WakeAddress) -> Stored<()> {
+        let Some(mut b) = self.bundle(who)? else {
+            return Ok(());
+        };
+        if b.wake.as_deref() == Some(address) {
+            b.wake = None;
+            let write = Write(Table::Bundles, who.to_vec(), encode(&b));
+            self.kv.write(vec![write])?;
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -1027,6 +1053,7 @@ pub(crate) mod tests {
             pass: [x; 16],
             published: 0,
             last_seen,
+            wake: None,
         }
     }
 
@@ -1078,6 +1105,7 @@ pub(crate) mod tests {
             ts,
             payload: Bytes::from(payload.into()),
             stranger: false,
+            wake: false,
         }
     }
 
@@ -1255,10 +1283,15 @@ pub(crate) mod tests {
         let publish = |s: &mut Share| s.publish_bundle(&A, &bundle(9, 0));
         store.with(&A, publish).await.unwrap();
         let shown = [None, Some([9; 16]), Some([8; 16])];
-        let to = shown.map(|pass| Recipient { who: A, pass });
+        let to = shown.map(|pass| Recipient {
+            who: A,
+            pass,
+            wake: false,
+        });
         let unknown = Recipient {
             who: B,
             pass: Some([9; 16]),
+            wake: false,
         };
         let messages = to.into_iter().chain([unknown]).zip(0..);
         let messages = messages.map(|(to, id)| {

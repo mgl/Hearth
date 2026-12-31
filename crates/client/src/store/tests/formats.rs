@@ -67,6 +67,7 @@ fn filled() -> State {
         ephemeral: false,
         handshake: None,
         sent: false,
+        rings: false,
     });
     let part = Part {
         blob: id,

@@ -27,6 +27,12 @@ impl Notices {
         Self { profile, shown }
     }
 
+    /// Whose they are.
+    #[cfg(target_arch = "wasm32")]
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
     pub fn show(
         &mut self,
         about: About,

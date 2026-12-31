@@ -188,7 +188,30 @@ async fn a_phone_joins_a_computer_and_writes() {
         .await;
     }
 
+    // the relay says what it signs with, and takes no address of a service
+    // that it does not know
+    assert_eq!(phone.wake_key().map(|k| k.len()), Some(65));
+    let wake_at = |key: usize, auth: usize| {
+        let url = "https://example.org/".into();
+        phone.wake_at(url, vec![4; key], vec![1; auth])
+    };
+    assert!(!wake_at(64, 16) && !wake_at(65, 15));
+    assert!(wake_at(65, 16));
+    soon("the refusal", async {
+        while phone.next().await.expect("the client stopped") != Change::NotWoken {}
+    })
+    .await;
+
     say(&bob, main.me, "nice");
+    let told = soon("the alert", async {
+        loop {
+            if let Change::Alert { title, body, .. } = phone.next().await.unwrap() {
+                return (title, body);
+            }
+        }
+    })
+    .await;
+    assert_eq!(told, ("Bob".to_string(), "nice".to_string()));
     shows(&phone, "one unread", |c| {
         let news = last(c, &id).is_some_and(|(body, _)| body == "nice");
         (news && c.home().conversations[0].unread > 0).then_some(())

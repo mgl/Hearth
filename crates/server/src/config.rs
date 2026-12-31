@@ -30,6 +30,7 @@ pub struct Config {
     pub files: Files,
     pub bucket: Bucket,
     pub browsers: Browsers,
+    pub wake: Wake,
     pub cluster: Cluster,
     pub log: Log,
 }
@@ -105,6 +106,13 @@ pub struct Browsers {
     pub key: Option<PathBuf>,
     /// Bound into the browsers' authentication.
     pub hosts: Vec<String>,
+}
+
+/// Waking the devices that are away ([`crate::wake`]).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Wake {
+    pub enabled: bool,
+    pub services: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -455,6 +463,17 @@ mod tests {
                     ..Default::default()
                 },
                 browsers: Browsers::default(),
+                wake: Wake {
+                    enabled: true,
+                    services: [
+                        "fcm.googleapis.com",
+                        "push.services.mozilla.com",
+                        "push.apple.com",
+                        "notify.windows.com",
+                    ]
+                    .map(Into::into)
+                    .into(),
+                },
                 cluster: Cluster {
                     nodes: vec![],
                     node: String::new(),

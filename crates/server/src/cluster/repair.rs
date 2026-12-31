@@ -681,6 +681,7 @@ mod tests {
             ts: 0,
             payload: vec![0; BATCH / 2].into(),
             stranger: false,
+            wake: false,
         };
         let all = batches((0..7).map(message).collect());
         let ids: Vec<Vec<u64>> = all
@@ -693,6 +694,7 @@ mod tests {
             ts: 0,
             payload: vec![0; BATCH - 32].into(),
             stranger: false,
+            wake: false,
         };
         assert_eq!(batches(vec![full; 3]).len(), 2, "one more than fits");
         let empty = Queued {
@@ -700,6 +702,7 @@ mod tests {
             ts: 0,
             payload: vec![].into(),
             stranger: false,
+            wake: false,
         };
         let all = batches(vec![empty; 40_000]);
         assert_eq!(all.len(), 2, "empty payloads count");

@@ -470,6 +470,7 @@ impl Relays {
     #[cfg(target_arch = "wasm32")]
     fn follow_page(window: &Window, cx: &Context<Self>) -> Task<()> {
         use crate::page::{self, Said};
+        crate::wake::seen_soon();
         let said = page::listen();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(said) = said.recv().await {
@@ -482,6 +483,7 @@ impl Relays {
                         cx.notify();
                     }
                     Said::Shown => {
+                        crate::wake::seen_soon();
                         for app in this.spaces.iter().filter_map(|s| s.app(cx)) {
                             app.read(cx).client.reconnect_now();
                         }
@@ -694,6 +696,8 @@ impl Relays {
         let (profiles, profile) = (self.profiles.clone(), profile.to_string());
         cx.spawn_in(window, async move |_, cx| {
             let stopped = stop(client, cx).await;
+            #[cfg(target_arch = "wasm32")]
+            let _ = crate::wake::stop(&profile).await;
             let erased = match stopped {
                 true => profiles.erase(&profile).await.map_err(|e| format!("{e:#}")),
                 false => Err("busy".to_string()),

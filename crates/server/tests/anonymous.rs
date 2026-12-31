@@ -27,6 +27,8 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
     let mut anon = Peer::anonymous(server.addr).await;
+    let key = common::wake_key(&a);
+    assert!(key.is_some());
     assert_eq!(
         anon.welcome,
         ServerMsg::Welcome {
@@ -37,6 +39,8 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
             keep_messages: 30 * 86_400,
             keep_files: 2_592_000,
             name: String::new(),
+            wake_key: key,
+            wake: None,
         }
     );
 
@@ -65,6 +69,7 @@ async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
         key: Box::new(a.id.key().clone()),
         signed_prekey: Box::new(prekeys.signed_prekey(&a.id)),
         pass: common::PASS,
+        wake: None,
     })
     .await;
     assert_eq!(a.sync().await, vec![]);
@@ -310,6 +315,7 @@ async fn an_anonymous_connection_cannot_act_as_an_identity() {
             key: Box::new(anon.id.key().clone()),
             signed_prekey: Box::new(prekeys.signed_prekey(&anon.id)),
             pass: common::PASS,
+            wake: None,
         },
         ClientMsg::UploadOneTime { keys: vec![] },
         ClientMsg::Ack { ids: vec![1] },

@@ -24,6 +24,8 @@ mod tray;
 #[cfg(not(target_arch = "wasm32"))]
 mod updates;
 #[cfg(target_arch = "wasm32")]
+mod wake;
+#[cfg(target_arch = "wasm32")]
 mod web;
 
 pub use assets::Assets;

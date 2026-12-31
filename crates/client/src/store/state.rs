@@ -83,6 +83,16 @@ pub struct OutboxItem {
     /// refuses.
     #[serde(skip)]
     pub sent: bool,
+    /// It makes a phone ring.
+    #[serde(skip)]
+    pub rings: bool,
+}
+
+impl OutboxItem {
+    /// Whether to wake those it is for: they are told of it at once.
+    pub fn wakes(&self) -> bool {
+        self.msg.is_some() || self.rings
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]

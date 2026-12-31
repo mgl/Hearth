@@ -96,6 +96,22 @@ certificate = ""
 key = ""
 hosts = []
 
+[wake]
+# Wake the phones and browsers that are away when a message or a call comes,
+# if they ask for it. The relay asks the push service of their system, which
+# learns when a device is woken, and never by whom or for what. Changes need a
+# restart.
+enabled = true
+# The push services it may ask, and all hosts below them: those of Google,
+# Mozilla, Apple and Microsoft. Add the host of any other that people use on
+# Android, such as "ntfy.sh": the relay sends requests to nobody else.
+services = [
+    "fcm.googleapis.com",
+    "push.services.mozilla.com",
+    "push.apple.com",
+    "notify.windows.com",
+]
+
 [cluster]
 # Several relays that make one service: clients connect to any of them, and it
 # goes on without one that stops. The addresses (host:port) at which the relays

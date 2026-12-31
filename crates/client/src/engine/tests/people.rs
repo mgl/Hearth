@@ -397,6 +397,7 @@ async fn what_cannot_wait_passes_before_most_of_what_is_left_to_send() {
         ephemeral: false,
         handshake: None,
         sent: false,
+        rings: false,
     };
     b.e.st.outbox.extend((1..=200).map(item));
     let carried = |b: &mut Bench| -> Vec<u32> {

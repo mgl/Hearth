@@ -1,5 +1,18 @@
 <resources>
     <string name="app_name">Hearth</string>
+    <string name="messages">Messages</string>
+    <string name="calls">Calls</string>
+    <string name="incoming_call">Incoming call. Answer on your computer.</string>
+    <string name="notifications">Notifications</string>
+    <string name="notify_me">Notify me of messages and calls</string>
+    <string name="how_waking_works">When Hearth is closed, your relay wakes this phone through the push service of its system, usually Google\'s. That service learns when, not who writes or what.</string>
+    <string name="turn_on">Turn on</string>
+    <string name="not_now">Not now</string>
+    <string name="close">Close</string>
+    <string name="not_allowed">Allow the notifications of Hearth in the settings of Android first.</string>
+    <string name="relay_wakes_nobody">Your relay cannot wake this phone: you only hear of messages for a few minutes after you leave Hearth.</string>
+    <string name="no_push_service">This phone has no push service: you only hear of messages for a few minutes after you leave Hearth.</string>
+    <string name="push_service_failed">The push service of this phone does not answer. Hearth tries again when you next open it.</string>
     <style name="Hearth" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>

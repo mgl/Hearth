@@ -279,7 +279,7 @@ impl Engine {
         if let Some((seal, _)) = given {
             let payload = seal.seal(&sealable(&Word::Beat(beat)));
             self.anon.send(ClientMsg::Signal {
-                to: vec![self.recipient(d)],
+                to: vec![self.recipient(d, false)],
                 payload,
             });
         } else if !leaving {
@@ -298,7 +298,7 @@ impl Engine {
         if let Some((seal, _)) = given.filter(|(_, at)| serves(*at, now)) {
             let payload = seal.seal(&sealable(word));
             self.anon.send(ClientMsg::Signal {
-                to: vec![self.recipient(d)],
+                to: vec![self.recipient(d, false)],
                 payload,
             });
             return true;

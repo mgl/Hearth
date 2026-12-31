@@ -285,6 +285,7 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
         key: Box::new(alice.id.key().clone()),
         signed_prekey,
         pass: common::PASS,
+        wake: None,
     };
     alice.send(&publish).await;
     let keys = store.generate_one_time(30);
@@ -308,6 +309,8 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
     // 18 are left: she is told
     while alice.next().await != (ServerMsg::OneTimeLow { remaining: 18 }) {}
     // and also when she signs in, at another relay
+    let wake_key = common::wake_key(&alice);
+    assert!(wake_key.is_some(), "the same at each relay");
     let alice = Peer::with(c.addr(2), alice.into_identity()).await;
     let welcome = ServerMsg::Welcome {
         one_time_remaining: 18,
@@ -317,6 +320,8 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
         keep_messages: 30 * 86_400,
         keep_files: 2_592_000,
         name: String::new(),
+        wake_key,
+        wake: None,
     };
     assert_eq!(alice.welcome, welcome);
     // whichever relay stops, the bundle is there; and none comes back

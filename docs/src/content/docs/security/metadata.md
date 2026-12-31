@@ -75,6 +75,29 @@ background when they connect: most uploads do not follow a request for tokens.
 The first one does, and so do those of more than 128 MB, which ask for more as
 they go.
 
+## Waking a device
+
+A phone closes the connection of an app that is not on screen, and a browser
+that of a page. Only the push service of its system can wake it: that of Google,
+Apple, Mozilla or Microsoft. Someone turns this on for each device. Computers
+keep their connection, and need none of it.
+
+- The device gets an address from its push service, for the key of one relay,
+  and gives it to that relay. It has another address for each relay.
+- When something waits for a device that is away, the relay asks its push
+  service to wake it ([Web Push](https://www.rfc-editor.org/rfc/rfc8030)), with
+  nobody in between. What it sends has always the same size, and says that there
+  is something, not what.
+- **The push service** learns which device is woken, when, and by which relay.
+- **The relay** learns which push service a device uses. Senders tell it which
+  messages are worth waking someone, messages and calls alike: a relay can so
+  tell them from receipts and the like, but not a message from a call.
+- Strangers wake nobody, and a device is woken six times in a row at most, then
+  once every 20 seconds.
+
+The operator chooses the services that the relay may ask, or none
+([`wake`](../../relay/configuration/#every-setting)).
+
 ## Who can reach someone
 
 Someone can refuse requests from strangers, being added to groups, or calls

@@ -252,6 +252,13 @@ impl HearthApp {
             e @ (Event::Notice(_) | Event::Error(_)) if self.lock.on() => self.lock.hold(e),
             Event::Notice(s) => self.tell(Notification::info(say(&s)), window, cx),
             Event::Error(s) => self.tell(Notification::error(say(&s)), window, cx),
+            #[cfg(target_arch = "wasm32")]
+            Event::WakeKey(key) => self.wake_key(key, window, cx),
+            #[cfg(target_arch = "wasm32")]
+            Event::NoWaking => self.not_woken(window, cx),
+            // a computer that is on keeps its connection
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::WakeKey(_) | Event::NoWaking => {}
         }
     }
 

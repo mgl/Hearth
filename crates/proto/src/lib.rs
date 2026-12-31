@@ -44,20 +44,62 @@ pub struct Recipient {
     pub who: IdentityKey,
     /// Theirs, if they gave it to us.
     pub pass: Option<Pass>,
+    /// Whether to wake their device if it is away ([`WakeAddress`]): only
+    /// with their pass.
+    pub wake: bool,
 }
 
 impl From<IdentityKey> for Recipient {
     fn from(who: IdentityKey) -> Self {
-        Self { who, pass: None }
+        Self {
+            who,
+            pass: None,
+            wake: false,
+        }
     }
 }
+
+/// The key a relay signs with when it asks a push service to wake a device:
+/// an uncompressed P-256 point. The service takes no other for an address
+/// made with it (RFC 8292).
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WakeKey(#[serde(with = "BigArray")] pub [u8; 65]);
+
+impl std::fmt::Debug for WakeKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "WakeKey({:02x?}..)", &self.0[1..5])
+    }
+}
+
+/// Where a push service reaches a device that is away, as the system of the
+/// device gave it: a Web Push subscription (RFC 8030).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WakeAddress {
+    /// At most [`MAX_WAKE_URL`] bytes.
+    pub url: String,
+    /// What is sent there is sealed for these (RFC 8291).
+    pub key: WakeKey,
+    pub auth: [u8; 16],
+}
+
+impl std::fmt::Debug for WakeAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // whoever has the rest could wake the device
+        let host = self.url.split('/').nth(2).unwrap_or_default();
+        write!(f, "WakeAddress({host}..)")
+    }
+}
+
+/// The longest address of a push service.
+pub const MAX_WAKE_URL: usize = 1024;
 
 /// An attachment stored on the relay: random, chosen by the relay. Whoever
 /// knows it can download the blob, which is end-to-end ciphertext.
 pub type BlobId = [u8; 16];
 
 /// Version 14: passes ([`Pass`]). Version 18: the name of a relay.
-/// Version 19: read receipts, pinned messages and quotes.
+/// Version 19: read receipts, pinned messages and quotes. Version 21: relays
+/// wake the devices that are away ([`WakeAddress`]).
 pub const PROTOCOL_VERSION: u16 = 21;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
@@ -235,6 +277,10 @@ pub enum ClientMsg {
         signed_prekey: Box<SignedPrekey>,
         /// In place of any other we had.
         pass: Pass,
+        /// Where to wake us when we are away, in place of any other.
+        /// [`ErrorCode::NoWaking`] if the relay does not reach it: it keeps
+        /// the rest.
+        wake: Option<Box<WakeAddress>>,
     },
     /// Once we have a bundle there.
     UploadOneTime {
@@ -410,6 +456,8 @@ pub enum ErrorCode {
     BadToken,
     /// The network of the client has had what one may have in a day.
     NetworkLimit,
+    /// The relay wakes no device at such an address.
+    NoWaking,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,6 +480,11 @@ pub enum ServerMsg {
         /// What the relay calls itself, at most [`MAX_RELAY_NAME`]
         /// characters; empty if its operator gave it no name.
         name: String,
+        /// What an address where it wakes us must be made for. `None`: it
+        /// wakes nobody.
+        wake_key: Option<WakeKey>,
+        /// Where it wakes us.
+        wake: Option<Box<WakeAddress>>,
     },
     Bundle {
         req: u32,

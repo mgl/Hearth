@@ -70,6 +70,8 @@ mod text;
 mod typing;
 mod viewer;
 mod voice_notes;
+#[cfg(target_arch = "wasm32")]
+mod waking;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use alerts::ToRead;
 pub(crate) use alerts::{About, Notices, whose};
@@ -297,6 +299,8 @@ pub struct HearthApp {
     volume: Option<(IdentityKey, Entity<SliderState>)>,
     /// The notifications of the system.
     notices: Notices,
+    #[cfg(target_arch = "wasm32")]
+    waking: waking::Waking,
     /// What can be shown, once known, in the dialog that asks.
     screens: Option<Vec<ScreenView>>,
     conn: ConnState,
@@ -532,6 +536,8 @@ impl HearthApp {
             volumes: HashMap::new(),
             volume: None,
             notices: Notices::new(profile),
+            #[cfg(target_arch = "wasm32")]
+            waking: Default::default(),
             screens: None,
             conn: ConnState::Connecting { attempt: 0 },
             trouble: None,

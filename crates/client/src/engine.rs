@@ -61,6 +61,7 @@ mod status;
 mod sync;
 mod typing;
 mod views;
+mod waking;
 mod watch;
 use absence::Absent;
 use alerts::{Burst, Told};
@@ -240,6 +241,10 @@ pub struct Engine {
     conn: ConnState,
     /// Whether a window shows what we tell.
     watched: bool,
+    /// Where the app wants this device to be woken, once it said so.
+    wake_at: Option<Option<Box<hearth_proto::WakeAddress>>>,
+    /// Where the relay wakes it.
+    woken_at: Option<Box<hearth_proto::WakeAddress>>,
     /// For how many seconds the relay keeps messages, once it said so.
     relay_keeps: Option<u64>,
     relay_keeps_files: Option<u64>,
@@ -383,6 +388,8 @@ impl Engine {
             connected: false,
             conn: ConnState::Connecting { attempt: 0 },
             watched: true,
+            wake_at: None,
+            woken_at: None,
             relay_keeps: None,
             relay_keeps_files: None,
             anon_connected: false,
@@ -753,6 +760,7 @@ impl Engine {
                 from,
             } => self.mark_unread(conv, channel, from),
             Command::SetReceipts(on) => self.set_receipts(on),
+            Command::WakeAt(at) => self.set_wake(at),
             Command::PinMessage { conv, id, on } => self.pin_message(conv, id, on),
             Command::SendText {
                 conv,

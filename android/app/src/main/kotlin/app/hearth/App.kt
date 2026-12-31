@@ -26,7 +26,7 @@ import app.hearth.core.Account
 import app.hearth.core.Connection
 
 @Composable
-fun App(session: Session) {
+fun App(session: Session, waking: Waking) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(session.error) {
         session.error?.let {
@@ -54,7 +54,7 @@ fun App(session: Session) {
                     BackHandler { session.leave() }
                     ConversationScreen(session, open, place, home.connection)
                 }
-                else -> HomeScreen(session, home)
+                else -> HomeScreen(session, waking, home)
             }
             // not at the bottom, where people write
             SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter))

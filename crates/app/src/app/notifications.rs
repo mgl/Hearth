@@ -208,6 +208,8 @@ impl HearthApp {
             [self.background_option(p, cx), self.login_option(p, cx)],
             p,
         ));
+        #[cfg(target_arch = "wasm32")]
+        let part = part.children(self.wake_option(p, cx).map(|o| card([o], p)));
         part.child(section_title(t!("Messages that notify you"), p))
             .child(card(which, p))
             .when(!exceptions.is_empty(), |d| {

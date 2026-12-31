@@ -20,9 +20,13 @@ depend on nobody for the code, host the page yourself.
 ## On a phone
 
 The page works in Chrome on Android: conversations, files and calls. In the
-menu of Chrome, *Add to Home screen* makes it open like an app. Nothing tells
-you of a message or a call while it is closed, or once Android has put it to
-sleep, a few minutes after you leave it.
+menu of Chrome, *Add to Home screen* makes it open like an app.
+
+Android puts it to sleep a few minutes after you leave it. To hear of messages
+and calls then, turn on **Notify me when Hearth is closed** in **Settings ›
+Notifications**, for each of your relays. The page itself cannot run then, so
+the notification only says that something came, for muted conversations too
+([what others learn](../../security/metadata/#waking-a-device)).
 
 A phone cannot share its screen from a browser. A long press does what a right
 click does on a computer.
