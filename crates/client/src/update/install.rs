@@ -128,7 +128,8 @@ fn replace(dir: &Path, update: &Update, place: &Path) -> Result<()> {
     trial.write(dir)?;
     let file = dir.join(&update.file);
     if cfg!(windows) {
-        // it closes the app if it is still there, and starts the new one
+        // it closes the app if it is still there, and starts the new one,
+        // which finds the passphrase where this one did
         Command::new(file)
             .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=yes"])
             .spawn()?;
@@ -269,7 +270,7 @@ fn unpack_over(file: &Path, work: &Path, place: &Path) -> Result<()> {
     // one folder, named after the version
     let mut entries = std::fs::read_dir(work)?;
     let folder = entries.next().context("the archive is empty")??.path();
-    let done = Command::new("/bin/sh")
+    let done = helper("/bin/sh")
         .arg(folder.join("install.sh"))
         .env("PREFIX", prefix)
         .status()?;
@@ -327,11 +328,17 @@ fn swap(_: &Path, _: &Path) -> Result<()> {
     anyhow::bail!("only on macOS")
 }
 
+/// A program that helps to install. It does not get the passphrase that the
+/// environment may hold; what starts the app again does, or the app would ask
+/// for it.
+fn helper(program: &str) -> Command {
+    let mut helper = Command::new(program);
+    helper.env_remove("HEARTH_PASSPHRASE");
+    helper
+}
+
 fn tool(name: &str, args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Result<()> {
-    let done = Command::new(name)
-        .args(args)
-        .status()
-        .context(name.to_owned())?;
+    let done = helper(name).args(args).status().context(name.to_owned())?;
     ensure!(done.success(), "{name}: {done}");
     Ok(())
 }
@@ -363,6 +370,14 @@ fn run(place: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_that_helps_to_install_does_not_get_the_passphrase() {
+        let helper = helper("tar");
+        assert_eq!(helper.get_program(), "tar");
+        let envs: Vec<_> = helper.get_envs().collect();
+        assert_eq!(envs, [("HEARTH_PASSPHRASE".as_ref(), None)]);
+    }
 
     fn folder(name: &str) -> PathBuf {
         let dir =
