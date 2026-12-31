@@ -74,10 +74,13 @@ mod tests {
             None => assert_eq!(envs, []),
         }
         // what the app starts otherwise finds nothing
-        let inherits = Command::new("/bin/sh")
-            .args(["-c", &format!("printf %s \"${NAME}\"")])
-            .output()
-            .unwrap();
-        assert_eq!(inherits.stdout, b"");
+        #[cfg(unix)]
+        {
+            let inherits = Command::new("/bin/sh")
+                .args(["-c", &format!("printf %s \"${NAME}\"")])
+                .output()
+                .unwrap();
+            assert_eq!(inherits.stdout, b"");
+        }
     }
 }
