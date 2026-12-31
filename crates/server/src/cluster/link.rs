@@ -319,7 +319,8 @@ pub async fn accept(shared: Arc<Shared>, conn: quinn::Connection) {
         Ok(node) => node,
         Err(e) => {
             crate::telemetry::rejected("cluster", "protocol");
-            tracing::warn!("refused a link from {}: {e:#}", conn.remote_address());
+            tracing::warn!("refused a link from another relay: {e:#}");
+            tracing::debug!("the refused link came from {}", conn.remote_address());
             conn.close(1u32.into(), b"refused");
             return;
         }
