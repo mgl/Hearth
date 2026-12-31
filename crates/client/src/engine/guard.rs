@@ -124,6 +124,17 @@ impl Engine {
         }
     }
 
+    /// Who counted, as a contact or as a member of a group, and no longer
+    /// does, is a stranger again: forgotten in turn.
+    pub(super) fn part_from_the_gone(&mut self) {
+        let listed: HashSet<_> = self.st.strangers.iter().copied().collect();
+        let people = self.st.people.keys().copied();
+        let others: Vec<_> = people.filter(|p| !listed.contains(p)).collect();
+        for p in others {
+            self.met(p);
+        }
+    }
+
     fn forget_person(&mut self, person: &IdentityKey) {
         let devices = self.devices_of(person).to_vec();
         self.devices_left(person, &devices);
@@ -249,6 +260,35 @@ mod tests {
         assert_eq!(b.e.floods.0.len(), 1, "who sent little is forgotten");
         b.e.floods.forget(now + 20 * MINUTE);
         assert!(b.e.floods.0.is_empty());
+    }
+
+    #[tokio::test]
+    async fn who_counts_no_more_is_a_stranger_again() {
+        let mut b = Bench::new("gone-people");
+        let [friend, member, nobody] = [1, 2, 3].map(person);
+        for p in [friend, member, nobody] {
+            b.knows(p);
+        }
+        b.befriends_id(friend);
+        let g = b.invited(member);
+        b.e.maintenance(now_millis());
+        assert_eq!(b.e.st.strangers, [nobody]);
+        b.e.maintenance(now_millis());
+        assert_eq!(b.e.st.strangers, [nobody], "once");
+        b.e.command(Command::RemoveContact(friend));
+        b.e.command(Command::LeaveGroup(g));
+        b.e.maintenance(now_millis());
+        assert_eq!(b.e.st.strangers.len(), 2, "they are still to be told");
+        b.e.st.pending_plain.clear();
+        b.e.maintenance(now_millis());
+        let gone: BTreeSet<_> = b.e.st.strangers.iter().copied().collect();
+        assert_eq!(gone, [friend, member, nobody].into());
+        // and forgotten in turn
+        for n in 10..10 + STRANGERS_MAX as u32 {
+            b.knows(person(n));
+        }
+        b.e.maintenance(now_millis());
+        assert_eq!(b.e.st.people.len(), STRANGERS_MAX);
     }
 
     static DIRECT_OTHER: std::sync::LazyLock<IdentityKey> = std::sync::LazyLock::new(random);

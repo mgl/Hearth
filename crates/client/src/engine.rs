@@ -587,6 +587,7 @@ impl Engine {
         self.expire_statuses(now);
         self.expire_presences(Instant::now());
         self.floods.forget(now);
+        self.part_from_the_gone();
         self.say_refused();
         self.share_presence();
         self.expire_linking();
