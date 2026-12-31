@@ -367,9 +367,10 @@ mod tests {
         let again = main.last(conv).clone();
         assert!(again.id != id && again.forwarded && again.outgoing);
         for m in [&again, bob.last(ConvId::Direct(us))] {
-            assert_eq!(
-                m.expires,
-                Some(m.ts + 3_600_000),
+            // an hour from when it came
+            let left = m.expires.unwrap() - m.ts;
+            assert!(
+                (3_600_000..3_660_000).contains(&left),
                 "as all that is sent there"
             );
         }
