@@ -1,5 +1,9 @@
 (Pages, State, MessageView, [u8; 16], [([u8; 32], [Session])])
 
+struct ActOn
+  message: [u8; 16]
+  act: [u8; 16]
+
 struct Admin
   id: [u8; 32]
   changes: u64
@@ -49,16 +53,33 @@ struct BotAccess
 struct BotCommand
   name: str
   about: str
+  options: [Opt]
+
+struct Button
+  label: str
+  look: Look
+  does: Does
+  off: bool
 
 struct Card
   id: [u8; 32]
   name: str
   commands: option [BotCommand]
 
+struct Card
+  title: str
+  color: option u8
+  fields: [Field]
+
 struct Channel
   name: str
   read: Access
   write: Access
+
+struct Choice
+  value: str
+  label: str
+  about: str
 
 struct Contact
   name: str
@@ -98,6 +119,11 @@ struct Devices
   version: u64
   keys: [[u8; 32]]
 
+struct Field
+  name: str
+  value: str
+  short: bool
+
 struct FileRef
   parts: [Part]
   size: u64
@@ -105,6 +131,11 @@ struct FileRef
   mime: str
   dims: option [u32; 2]
   duration_ms: option u32
+
+struct Form
+  key: str
+  title: str
+  questions: [Question]
 
 struct Group
   state: GroupState
@@ -206,6 +237,14 @@ struct MediaKey
   secret: [u8; 32]
   proof: option ProofKey
 
+struct Menu
+  key: str
+  hint: str
+  options: [Choice]
+  least: u8
+  most: u8
+  off: bool
+
 struct Message
   id: [u8; 16]
   ts: u64
@@ -213,6 +252,7 @@ struct Message
   reply: option Reply
   file: option FileRef
   lifetime: option u32
+  parts: option Parts
 
 struct MessageView
   id: [u8; 16]
@@ -235,6 +275,7 @@ struct MessageView
   forwarded: bool
   removed: option [u8; 32]
   given: option [u8; 32]
+  parts: option Parts
 
 struct Messages
   page: Page
@@ -243,6 +284,12 @@ struct OnDisk
   path: str
   size: u64
   modified: u128
+
+struct Opt
+  name: str
+  about: str
+  kind: Kind
+  required: bool
 
 struct OutboxItem
   req: u32
@@ -287,6 +334,10 @@ struct Pages
 struct Part
   blob: [u8; 16]
   key: [u8; 32]
+
+struct Parts
+  card: option Card
+  rows: [Row]
 
 struct Pending
   header: PrekeyHeader
@@ -393,6 +444,14 @@ struct Query
   since: option u64
   with: option Holds
 
+struct Question
+  key: str
+  label: str
+  hint: str
+  value: str
+  required: bool
+  long: bool
+
 struct Ratchet
   dhs: XKeyPair
   dhr: option [u8; 32]
@@ -432,6 +491,7 @@ struct Role
   name: str
   color: u8
   moderates: bool
+  by_bots: bool
 
 struct Room
   name: str
@@ -588,6 +648,11 @@ struct WakeAddress
   key: [u8; 65]
   auth: [u8; 16]
 
+struct Wish
+  role: u32
+  member: [u8; 32]
+  on: bool
+
 struct XKeyPair
   secret: [u8; 32]
   public: [u8; 32]
@@ -595,6 +660,15 @@ struct XKeyPair
 enum Access
   0 Everyone
   1 Only [u32]
+
+enum Act
+  0 Press str
+  1 Choose { key: str, values: [str] }
+  2 Fill { key: str, answers: [[str; 2]] }
+
+enum Answer
+  0 Aside str
+  1 Ask Form
 
 enum Appearance
   0 System
@@ -621,6 +695,7 @@ enum Change
   2 React { emoji: str, on: bool }
   3 Pin { on: bool, at: u64 }
   4 Preview Preview
+  5 Parts { body: str, parts: option Parts }
 
 enum Command
   0 SetDisplayName str
@@ -735,7 +810,7 @@ enum Command
   109 RemoveRoom { group: [u8; 16], name: str }
   110 SetRoomAccess { group: [u8; 16], name: str, enter: Access }
   111 SetChannelAccess { group: [u8; 16], name: str, read: Access, write: Access }
-  112 SetRole { group: [u8; 16], id: option u32, name: str, color: u8, moderates: bool }
+  112 SetRole { group: [u8; 16], id: option u32, name: str, color: u8, moderates: bool, by_bots: bool }
   113 RemoveRole { group: [u8; 16], id: u32 }
   114 GiveRole { group: [u8; 16], id: u32, member: [u8; 32], on: bool }
   115 BanGroupMember { group: [u8; 16], member: [u8; 32], messages: bool }
@@ -744,6 +819,10 @@ enum Command
   118 GivePast { group: [u8; 16], on: bool }
   119 ActAsBot [BotCommand]
   120 SetBotAccess { group: [u8; 16], bot: [u8; 32], reads_all: bool }
+  121 SendParts { conv: ConvId, channel: option str, body: str, reply: option Reply, parts: Parts }
+  122 SetParts { conv: ConvId, id: [u8; 16], body: str, parts: option Parts }
+  123 Act { conv: ConvId, on: ActOn, act: Act }
+  124 Answer { to: [u8; 32], on: ActOn, answer: Answer }
 
 enum ConvId
   0 Direct [u8; 32]
@@ -780,6 +859,13 @@ enum DirectContent
   27 GroupChanged GroupDelta
   28 WhichGroup { group: [u8; 16] }
   29 Cards { group: [u8; 16], cards: [Card] }
+  30 Act { group: option [u8; 16], on: ActOn, act: Act }
+  31 Answer { on: ActOn, answer: option Answer }
+  32 Wish { group: [u8; 16], wish: Wish }
+
+enum Does
+  0 Tell str
+  1 Open str
 
 enum Exchange
   0 Rest u32
@@ -822,6 +908,7 @@ enum GroupEdit
   20 Past bool
   21 AddBots [[u8; 32]]
   22 Bot { bot: [u8; 32], reads_all: bool }
+  23 Grant { bot: [u8; 32], wishes: [Wish] }
 
 enum Holds
   0 Picture
@@ -836,6 +923,17 @@ enum Inviters
 enum KemHalf
   0 Key [u8; 1184]
   1 Ciphertext [u8; 1088]
+
+enum Kind
+  0 Text
+  1 Number
+  2 Person
+  3 Choice [str]
+
+enum Look
+  0 Plain
+  1 Primary
+  2 Danger
 
 enum MessageStatus
   0 Pending
@@ -865,6 +963,10 @@ enum ProxyMode
   0 System
   1 Off
   2 Manual
+
+enum Row
+  0 Buttons [Button]
+  1 Menu Menu
 
 enum ScreenChoice
   0 Ask
