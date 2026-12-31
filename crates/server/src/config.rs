@@ -235,11 +235,21 @@ impl Files {
 /// The storage engine logs each file it writes, and the export says twice that
 /// it failed. `log.level` may ask for it.
 const QUIET: &str = "fjall=warn,lsm_tree=warn,opentelemetry-otlp=error";
+/// The socket names the address that a packet could not be sent to, as a
+/// warning: an address is only shown when `log.level` asks for `debug`.
+const NO_ADDRESS: &str = "quinn_udp=error";
 
 impl Log {
     pub fn filter(&self) -> Result<tracing_subscriber::EnvFilter> {
-        let level = format!("{QUIET},{}", self.level);
-        Ok(tracing_subscriber::EnvFilter::builder().parse(level)?)
+        use tracing_subscriber::{EnvFilter, layer::Filter};
+        let asked = EnvFilter::builder().parse(&self.level)?;
+        let hint = Filter::<tracing_subscriber::Registry>::max_level_hint(&asked);
+        let quiet = match hint {
+            Some(most) if most >= tracing::Level::DEBUG => QUIET.to_owned(),
+            _ => format!("{QUIET},{NO_ADDRESS}"),
+        };
+        let level = format!("{quiet},{}", self.level);
+        Ok(EnvFilter::builder().parse(level)?)
     }
 }
 
@@ -512,6 +522,14 @@ mod tests {
         assert!(usual.contains("info"));
         let asked = filter("info,fjall=debug");
         assert!(asked.contains("fjall=debug") && !asked.contains("fjall=warn"));
+        // what names an address waits for `debug`
+        assert!(usual.contains("quinn_udp=error"));
+        assert!(filter("warn").contains("quinn_udp=error"));
+        for level in ["debug", "trace", "info,hearth_server=debug"] {
+            assert!(!filter(level).contains("quinn_udp"), "{level}");
+        }
+        let asked = filter("info,quinn_udp=warn");
+        assert!(asked.contains("quinn_udp=warn") && !asked.contains("quinn_udp=error"));
     }
 
     #[test]
