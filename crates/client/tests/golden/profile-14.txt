@@ -1,4 +1,4 @@
-(Pages, State, MessageView, [u8; 16])
+(Pages, State, MessageView, [u8; 16], [([u8; 32], [Session])])
 
 struct Admin
   id: [u8; 32]
@@ -49,6 +49,11 @@ struct BotAccess
 struct BotCommand
   name: str
   about: str
+
+struct Card
+  id: [u8; 32]
+  name: str
+  commands: option [BotCommand]
 
 struct Channel
   name: str
@@ -113,6 +118,29 @@ struct Group
   made: u64
   ours: [(u64, GroupEdit)]
   early: [([u8; 32], GroupState)]
+  leaked: option [u8; 32]
+  hearsay: [[u8; 32]]
+
+struct GroupDelta
+  group: [u8; 16]
+  from: [u8; 32]
+  to: [u8; 32]
+  admins: [Admin]
+  name: option str
+  picture: option option [u8]
+  channels: option [Channel]
+  rooms: option [Room]
+  roles: option [Role]
+  secret: option [u8; 32]
+  lifetime: option option u32
+  link: option option [u8; 16]
+  past: option bool
+  members: Listed
+  banned: Listed
+  gone: Listed
+  era: option u32
+  holders: {[u8; 32]: [u32]}
+  bots: option [BotAccess]
 
 struct GroupInvite
   group: [u8; 16]
@@ -130,7 +158,6 @@ struct GroupMessage
   chain_id: u32
   iteration: u32
   ciphertext: bytes
-  tags: [[u8; 16]]
 
 struct GroupState
   id: [u8; 16]
@@ -144,6 +171,8 @@ struct GroupState
   holders: {[u8; 32]: [u32]}
   banned: [[u8; 32]]
   bots: [BotAccess]
+  gone: [[u8; 4]]
+  era: u32
   secret: [u8; 32]
   lifetime: option u32
   link: option [u8; 16]
@@ -160,6 +189,14 @@ struct Invite
   id: [u8; 32]
   name: str
   relay: option Relay
+
+struct Listed
+  out: [[u8; 32]]
+  new: [[u8; 32]]
+
+struct Listed
+  out: [[u8; 4]]
+  new: [[u8; 4]]
 
 struct Loudness
   microphone: u8
@@ -209,7 +246,7 @@ struct OnDisk
 
 struct OutboxItem
   req: u32
-  to: [[u8; 32]]
+  to: [([u8; 32], [u8; 16])]
   payload: bytes
   msg: option (ConvId, [u8; 16])
   created: u64
@@ -245,6 +282,7 @@ struct Pages
   messages: {ConvId: [Messages]}
   seen: [Ids]
   seen_len: u64
+  sessions: [Sessions]
 
 struct Part
   blob: [u8; 16]
@@ -252,15 +290,17 @@ struct Part
 
 struct Pending
   header: PrekeyHeader
-  to: SignedPrekey
+  key: [u8; 32]
+  kem: [u8; 1184]
   kept: option u64
 
 struct PendingEnvelope
   payload: [u8]
+  tagger: Tagger
   msg: option (ConvId, [u8; 16])
 
 struct PendingGroup
-  msg: GroupMessage
+  msg: Tagged
   ts: u64
 
 struct PendingPlain
@@ -270,6 +310,7 @@ struct PendingPlain
 
 struct PendingSealed
   ts: u64
+  tag: [u8; 16]
   payload: bytes
 
 struct Person
@@ -426,6 +467,9 @@ struct Session
 struct SessionStore
   peers: {[u8; 32]: [Session]}
 
+struct Sessions
+  page: Page
+
 struct SharedSeal
   key: [u8; 32]
   hint: [u8; 32]
@@ -438,12 +482,6 @@ struct SignedDevices
   version: u64
   devices: [Device]
   key: PublicKey
-  sig: [u8; 2484]
-
-struct SignedPrekey
-  id: u32
-  key: [u8; 32]
-  kem: [u8; 1184]
   sig: [u8; 2484]
 
 struct State
@@ -527,6 +565,14 @@ struct Status
 struct Stock
   key: [u8; 32]
   tokens: [Token]
+
+struct Tagged
+  message: GroupMessage
+  tag: [u8; 16]
+
+struct Tagger
+  key: [u8; 32]
+  message: [u8; 32]
 
 struct Token
   nonce: [u8; 32]
@@ -731,6 +777,9 @@ enum DirectContent
   24 Past { group: [u8; 16], messages: [Said] }
   25 Bot [BotCommand]
   26 ToBot { group: [u8; 16], content: GroupContent }
+  27 GroupChanged GroupDelta
+  28 WhichGroup { group: [u8; 16] }
+  29 Cards { group: [u8; 16], cards: [Card] }
 
 enum Exchange
   0 Rest u32
@@ -743,6 +792,11 @@ enum GroupContent
   1 Change { id: [u8; 16], change: Change }
   2 Forwarded { channel: str, message: Message }
   3 Remove { ids: [[u8; 16]] }
+  4 Changed GroupDelta
+  5 Member { name: str, picture: option [u8], status: option Status, commands: option [BotCommand] }
+  6 Status option Status
+  7 Cards [Card]
+  8 Voice option str
 
 enum GroupEdit
   0 Rename str
