@@ -5,8 +5,10 @@ description: How messages, groups, calls, files and the profile are encrypted.
 
 ## Identities
 
-An ID is the hash of two public keys, Ed25519 and ML-DSA-44. A signature is one
-of each, and both must be right ([post-quantum](../post-quantum/)).
+An ID stands for two public keys, Ed25519 and ML-DSA-44: it is the Ed25519 key
+moved, as a point of its curve, by a hash of both. Finding other keys for an ID
+takes breaking the hash, with or without a quantum computer. A signature is one
+of each key, and both must be right ([post-quantum](../post-quantum/)).
 
 ## Direct messages
 

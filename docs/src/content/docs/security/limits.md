@@ -32,12 +32,6 @@ known; to report anything else, see
 
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.
-- The relay keeps the list of your devices at a place that follows from your
-  ID, and lets only who wrote there first replace it. Your app writes it at its
-  first connection and at every one after. If the relay forgot it because
-  nobody used it for long, someone who has your ID could write there before you
-  come back: they cannot change your devices, but your contacts would no longer
-  learn of one you add.
 - Only the main device can add and remove devices. If it is lost, only a
   backup of its profile gives this back; the others go on working. If it is
   stolen unlocked, so is the identity.
@@ -78,6 +72,7 @@ known; to report anything else, see
 What one could still do is against the service, and not against what people say
 or to whom. It could pass for the relay, whose TLS certificate is classical like
 all of them: it then sees what the relay sees. It could make itself upload
-tokens, or replace the sealed device list of someone on the relay with bytes
-that nobody accepts, which a relay can do anyway. Updates of the desktop app are
+tokens. From the ID of someone, it could compute the key that writes their
+sealed device list on the relay, and replace that list with bytes that nobody
+accepts, which a relay can do anyway. Updates of the desktop app are
 signed as identities sign, with both algorithms.
