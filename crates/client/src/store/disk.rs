@@ -18,6 +18,22 @@ const STATE: &str = "state.hearth";
 /// The order of the profiles, beside the first.
 const ORDER: &str = "relays.list";
 
+/// The lock of a profile. Closing the file is not enough to release it: a
+/// program that is being started holds the open files too, for an instant.
+struct Lock(File);
+
+impl Lock {
+    fn take(file: File) -> Option<Self> {
+        file.try_lock().is_ok().then_some(Self(file))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub struct Storage {
     dir: PathBuf,
     pub sealer: Sealer,
@@ -27,7 +43,7 @@ pub struct Storage {
     key_changed: bool,
     /// The save under way: the pages that go with its state, and how it ends.
     saving: Option<(Pages, oneshot::Receiver<Written>)>,
-    lock: Arc<File>,
+    lock: Arc<Lock>,
     /// How long the disk takes.
     #[cfg(test)]
     pub(crate) slow: std::time::Duration,
@@ -43,7 +59,7 @@ struct Write {
     /// The key of the state, if it has a file.
     key: Option<(PathBuf, Zeroizing<[u8; 32]>)>,
     key_changed: bool,
-    _lock: Arc<File>,
+    _lock: Arc<Lock>,
     #[cfg(test)]
     slow: std::time::Duration,
 }
@@ -209,7 +225,7 @@ fn read_pages(dir: &Path, saved: Saved) -> Result<(Pages, State)> {
 
 /// Whether an app has opened the profile in `dir`.
 pub fn in_use(dir: &Path) -> bool {
-    File::open(dir.join("lock")).is_ok_and(|lock| lock.try_lock().is_err())
+    File::open(dir.join("lock")).is_ok_and(|lock| Lock::take(lock).is_none())
 }
 
 impl Storage {
@@ -221,10 +237,9 @@ impl Storage {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
-        let lock = File::create(dir.join("lock"))?;
-        if lock.try_lock().is_err() {
+        let Some(lock) = Lock::take(File::create(dir.join("lock"))?) else {
             bail!("another Hearth instance is already using {}", dir.display());
-        }
+        };
         std::fs::create_dir_all(dir.join("history"))?;
         let path = dir.join(STATE);
         if path.exists() {
@@ -423,5 +438,24 @@ impl Write {
         for id in ids {
             let _ = cut::step().and_then(|()| std::fs::remove_file(page_file(&self.dir, id)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hearth_crypto::prims::random;
+
+    #[test]
+    fn a_profile_opens_again_though_a_program_that_starts_has_its_files() {
+        let dir = std::env::temp_dir().join(format!("hearth-lock-{}", hex(&random())));
+        let (s, _) = Storage::open(&dir, None, 0).unwrap();
+        let copy = s.lock.0.try_clone().unwrap();
+        assert!(in_use(&dir));
+        drop(s);
+        assert!(!in_use(&dir));
+        assert!(Storage::open(&dir, None, 0).is_ok());
+        drop(copy);
+        std::fs::remove_dir_all(dir).ok();
     }
 }
