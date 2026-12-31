@@ -496,7 +496,7 @@ mod tests {
     #[tokio::test]
     async fn only_who_was_on_a_link_that_is_down_is_woken() {
         use crate::cluster::{front, tests};
-        use crate::wake::tests::{address, asked_soon, service};
+        use crate::wake::tests::{address, asked_at_last, asked_soon, service};
         let relays = tests::relays(3).await;
         let (here, owner) = (&relays[0].shared, &relays[1].shared);
         let (url, mut asked) = service("201 Created").await;
@@ -504,7 +504,7 @@ mod tests {
             let who = tests::owned_by(&relays[0], [1, 2]);
             let (s, _out) = crate::sessions::tests::session(100, true);
             let s = s.of(who);
-            let mut b = crate::store::tests::bundle(1, 0);
+            let mut b = crate::store::tests::bundle(1, now_millis());
             b.wake = Some(Box::new(address(&url)));
             front::publish(here, who, b).await;
             front::sign_in(here, &s).await;
@@ -517,7 +517,11 @@ mod tests {
             let its_own = owner.attached.lock()[&who].link.clone().unwrap();
             for (link, woken) in [(other, false), (its_own, wake)] {
                 detach_all(owner, &link);
-                assert_eq!(asked_soon(&mut asked).await.is_some(), woken);
+                if woken {
+                    asked_at_last(&mut asked).await;
+                } else {
+                    assert_eq!(asked_soon(&mut asked).await, None);
+                }
             }
         }
     }

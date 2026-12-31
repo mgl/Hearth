@@ -405,6 +405,13 @@ pub(crate) mod tests {
         (url, rx)
     }
 
+    /// For what must come, on a slow machine too.
+    pub async fn asked_at_last(rx: &mut UnboundedReceiver<Vec<u8>>) -> String {
+        let asked = tokio::time::timeout(Duration::from_secs(20), rx.recv()).await;
+        let asked = asked.expect("nobody was woken").unwrap();
+        String::from_utf8_lossy(&asked).to_ascii_lowercase()
+    }
+
     pub async fn asked_soon(rx: &mut UnboundedReceiver<Vec<u8>>) -> Option<String> {
         let asked = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await;
         asked
@@ -421,7 +428,7 @@ pub(crate) mod tests {
             let (url, mut asked) = service("201 Created").await;
             let (s, mut out) = session(100, !alone);
             let who = s.identity;
-            let mut b = bundle(1, 0);
+            let mut b = bundle(1, now_millis());
             b.wake = Some(Box::new(address(&url)));
             front::publish(here, who, b).await;
             let send = async |pass, wake| {
@@ -430,7 +437,7 @@ pub(crate) mod tests {
             };
             let pass = Some([1; 16]);
             send(pass, true).await;
-            let request = asked_soon(&mut asked).await.expect("woken");
+            let request = asked_at_last(&mut asked).await;
             for header in [
                 "post /device ",
                 "\r\nttl: 86400\r\n",
@@ -455,7 +462,7 @@ pub(crate) mod tests {
             send(pass, true).await;
             assert_eq!(asked_soon(&mut asked).await, None);
             front::sign_out(here, &s);
-            assert!(asked_soon(&mut asked).await.is_some(), "it did not get it");
+            asked_at_last(&mut asked).await;
             // one that it has read
             front::sign_in(here, &s).await;
             here.sessions.open(&s);
@@ -507,11 +514,11 @@ pub(crate) mod tests {
         ] {
             let (url, mut asked) = service(status).await;
             let who: IdentityKey = random();
-            let mut b = bundle(1, 0);
+            let mut b = bundle(1, now_millis());
             b.wake = Some(Box::new(address(&url)));
             front::publish(here, who, b).await;
             wake(here, who);
-            assert!(asked_soon(&mut asked).await.is_some());
+            asked_at_last(&mut asked).await;
             let mut now = None;
             for _ in 0..50 {
                 now = here
