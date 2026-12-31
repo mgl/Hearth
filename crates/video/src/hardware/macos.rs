@@ -36,7 +36,7 @@ use objc2_video_toolbox::{
 };
 use std::ffi::c_void;
 use std::ptr::{NonNull, null, null_mut};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Video of this codec, as the system calls it.
 fn codec_type(codec: Codec) -> u32 {
@@ -63,9 +63,9 @@ struct Session {
     /// `kCVPixelFormatType_…` of the pictures.
     pixels: u32,
     size: (u32, u32),
-    /// Where the callback puts pictures: at an address of its own, which the
-    /// session has.
-    made: Box<Made>,
+    /// Where the callback puts pictures, from whichever thread the system
+    /// calls it: at an address of its own, which the session has.
+    made: Box<Mutex<Made>>,
 }
 
 #[derive(Default)]
@@ -177,10 +177,10 @@ impl Session {
         let card = CFDictionary::<CFString, CFType>::from_slices(&[required], &[card]);
         let kind = CFNumber::new_i32(pixels as i32);
         let kind = CFDictionary::<CFString, CFType>::from_slices(&[pixels_key], &[&kind]);
-        let mut made_in = Box::<Made>::default();
+        let made_in = Box::<Mutex<Made>>::default();
         let to = VTDecompressionOutputCallbackRecord {
             decompressionOutputCallback: Some(take),
-            decompressionOutputRefCon: (&raw mut *made_in).cast(),
+            decompressionOutputRefCon: (&raw const *made_in).cast_mut().cast(),
         };
         let format = format(s)?;
         // SAFETY: valid pointers; the session keeps the address of `made_in`,
@@ -285,9 +285,12 @@ unsafe extern "C-unwind" fn take(
     _: CMTime,
     _: CMTime,
 ) {
-    // SAFETY: the address given to the session, called within `decode_frame`
-    // only, which it is not asked to return from before.
-    let to = unsafe { &mut *to.cast::<Made>() };
+    // SAFETY: null, or the address given to the session, which is over before
+    // what is there goes. It is only read here, and what it holds is locked.
+    let Some(to) = (unsafe { to.cast::<Mutex<Made>>().as_ref() }) else {
+        return;
+    };
+    let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
     match NonNull::new(picture) {
         // SAFETY: a picture that is ours only once retained.
         Some(p) if status == 0 => to.pictures.push(unsafe { CFRetained::retain(p) }),
@@ -306,7 +309,7 @@ impl DecodeWith for Session {
         let status = unsafe {
             (self.session).decode_frame(&sample, VTDecodeFrameFlags(0), null_mut(), null_mut())
         };
-        let made = std::mem::take(&mut *self.made);
+        let made = std::mem::take(&mut *self.made.lock().unwrap_or_else(PoisonError::into_inner));
         done("frame", status)?;
         done("picture", made.error.unwrap_or(0))?;
         match &made.pictures[..] {
