@@ -54,6 +54,7 @@ struct Contact
   lifetime: option u32
   calls: bool
   profile_sent: bool
+  verified: bool
 
 struct ConvAlerts
   messages: option Tell
@@ -489,6 +490,11 @@ struct VoiceSettings
   noise_suppression: bool
   auto_gain: bool
 
+struct WakeAddress
+  url: str
+  key: [u8; 65]
+  auth: [u8; 16]
+
 struct XKeyPair
   secret: [u8; 32]
   public: [u8; 32]
@@ -625,6 +631,8 @@ enum Command
   102 Typing { conv: ConvId, channel: option str }
   103 SetTyping bool
   104 SetLinkPreviews bool
+  105 WakeAt option WakeAddress
+  106 SetVerified { id: [u8; 32], on: bool }
 
 enum ConvId
   0 Direct [u8; 32]

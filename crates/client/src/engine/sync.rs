@@ -261,6 +261,7 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
         LetCall { id, .. } => (11, ConvId::Direct(*id)),
         SetReceipts(_) => (12, ConvId::Direct([0; 32])),
         SetTyping(_) => (13, ConvId::Direct([0; 32])),
+        SetVerified { id, .. } => (14, ConvId::Direct(*id)),
         _ => return None,
     })
 }

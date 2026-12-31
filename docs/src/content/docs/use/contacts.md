@@ -137,3 +137,6 @@ Each conversation has a 60-digit **safety number**, shown in the details
 (<kbd>Ctrl</kbd>+<kbd>I</kbd>). You and your contact see the same number only
 if nobody, the relay included, has put their own keys between you. Compare it
 in person, or over a call where you recognize each other's voice.
+
+If it matches, turn on **We compared it, and it matches** below it. A shield then
+stands beside their name, on all your devices.

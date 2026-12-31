@@ -58,6 +58,8 @@ pub struct Contact {
     /// They may call us, when only some may.
     pub calls: bool,
     pub profile_sent: bool,
+    /// The user compared our safety number with theirs.
+    pub verified: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

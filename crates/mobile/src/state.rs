@@ -417,6 +417,7 @@ mod tests {
             pinned: false,
             lifetime: None,
             calls: false,
+            verified: false,
         }
     }
 

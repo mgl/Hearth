@@ -310,8 +310,9 @@ fn short(id: &IdentityKey) -> String {
 
 /// What someone calls themselves: they could take the name of anyone.
 fn doubted(name: &str) -> String {
-    format!("{name} (?)")
+    format!("{name}{DOUBT}")
 }
+const DOUBT: &str = " (?)";
 
 impl Engine {
     #[allow(clippy::too_many_arguments)]
@@ -737,6 +738,7 @@ impl Engine {
             Command::SetSharing(s) => self.set_sharing(s),
             Command::SetPrivacy(p) => self.set_privacy(p),
             Command::LetCall { id, on } => self.let_call(id, on),
+            Command::SetVerified { id, on } => self.set_verified(id, on),
             Command::SetAutoLock(minutes) => {
                 self.st.auto_lock = minutes;
                 self.dirty = true;

@@ -26,6 +26,7 @@ pub(super) use invite::ShownLink;
 use kept::KeptDialog;
 pub(super) use kept::KeptPart;
 use people::AddContactDialog;
+pub(super) use people::verified_mark;
 pub(super) use picker::Picker;
 pub(super) use profile::Sealed;
 use profile::{CheckDialog, PassphraseDialog};

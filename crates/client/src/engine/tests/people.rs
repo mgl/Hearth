@@ -44,6 +44,23 @@ async fn a_stranger_is_shown_under_the_name_they_give_with_a_doubt() {
     assert_eq!(b.contact(*OTHER).name, short(&OTHER));
     b.e.direct(*OTHER, 0, profile("Eve"));
     assert_eq!(b.contact(*OTHER).name, "Eve (?)");
+    // the user makes sure of who it is
+    let verify = |b: &mut Bench, id, on| b.e.command(Command::SetVerified { id, on });
+    verify(&mut b, *PEER, true);
+    assert_eq!(b.contact(*PEER).name, "Ann (?)", "a stranger still");
+    assert!(!b.contact(*PEER).verified);
+    verify(&mut b, *OTHER, false);
+    assert_eq!(b.contact(*OTHER).name, "Eve (?)");
+    verify(&mut b, *OTHER, true);
+    assert_eq!(b.contact(*OTHER).name, "Eve");
+    assert!(b.contact(*OTHER).verified);
+    verify(&mut b, *OTHER, false);
+    assert!(!b.contact(*OTHER).verified);
+    let third = [77; 32];
+    b.e.ensure_contact(third, true);
+    verify(&mut b, third, true);
+    b.e.direct(third, 0, profile("Zoe"));
+    assert_eq!(b.contact(third).name, "Zoe");
     // a contact keeps the name we gave them
     let name = "Sister".into();
     b.e.command(Command::RenameContact { id: *OTHER, name });

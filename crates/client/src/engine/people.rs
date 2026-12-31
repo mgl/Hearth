@@ -20,12 +20,26 @@ impl Engine {
             lifetime: None,
             calls: false,
             profile_sent: false,
+            verified: false,
         });
         c.accepted |= accepted;
         self.dirty = true;
         if accepted {
             self.unblock(&id);
         }
+    }
+
+    pub(super) fn set_verified(&mut self, id: IdentityKey, on: bool) {
+        let Some(c) = self.st.contacts.get_mut(&id).filter(|c| c.accepted) else {
+            return;
+        };
+        c.verified = on;
+        // the user knows who it is
+        if let Some(name) = c.name.strip_suffix(DOUBT).filter(|_| on) {
+            c.name = name.into();
+        }
+        self.dirty = true;
+        self.emit_contact(&id);
     }
 
     pub(super) fn set_preferences(&mut self, mut p: Preferences) {
@@ -186,7 +200,10 @@ impl Engine {
         if let Some(c) = self.st.contacts.get_mut(&from) {
             // once: they cannot then take the name of someone else
             if c.name == short(&from) && !name.is_empty() {
-                c.name = doubted(&name);
+                c.name = match c.verified {
+                    true => name.clone(),
+                    false => doubted(&name),
+                };
             }
             if c.announced.is_none() {
                 // they may have turned ours away until they added us

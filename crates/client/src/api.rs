@@ -573,6 +573,11 @@ pub enum Command {
     /// [`Event::WakeKey`]; `None`: nowhere. Not saved: until the app says so
     /// after a start, the relay keeps what it has.
     WakeAt(Option<Box<WakeAddress>>),
+    /// Whether the user compared our safety number with that of a contact.
+    SetVerified {
+        id: IdentityKey,
+        on: bool,
+    },
 }
 
 /// Which messages to find ([`Command::Find`]).
@@ -768,6 +773,8 @@ pub struct ContactView {
     pub left_out: u32,
     /// Whether they may call us when only some do ([`Callers::Chosen`]).
     pub calls: bool,
+    /// The user compared our safety number with theirs.
+    pub verified: bool,
 }
 
 /// Messages kept of a stranger, or of a group we have not accepted.

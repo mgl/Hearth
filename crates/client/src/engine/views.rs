@@ -19,6 +19,7 @@ impl Engine {
             lifetime: c.lifetime,
             left_out: self.left_out_of(&ConvId::Direct(*id)),
             calls: c.calls,
+            verified: c.verified,
         })
     }
 

@@ -27,7 +27,7 @@ The first release. Hearth has:
   content. An optional sign that someone is typing.
 - **Profiles**: click a face or a name to see who it is, write to them or call
   them. A right click offers what can be done with a person, a message or a
-  picture.
+  picture. Once you compared your safety numbers, mark a contact as verified.
 - **Groups run by their admins**: name others, or remove someone after a
   confirmation, from the menu beside each member.
 - **Statuses**: a few words beside your name, and who is online among your

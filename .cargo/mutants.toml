@@ -82,6 +82,9 @@ exclude_re = [
     "web::<impl (Link|ByteSink|ByteSource) for Web",
     # the browser's entry point, not compiled natively
     "replace start_web ",
+    # chosen when it is compiled, and not by the tests
+    "match guard !site.is_empty\\(\\)",
+    "links.rs:\\d+:\\d+: delete !$",
     # only the phase differs: the mutant drifts by how late each tick is
     # awaited, which a test cannot time reliably
     "replace \\+= with -= in Interval::tick",

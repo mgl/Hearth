@@ -551,8 +551,11 @@ impl HearthApp {
                                         },
                                     )),
                             )
-                            .child(
-                                div()
+                            .child(match conv {
+                                ConvId::Direct(peer) if self.is_verified(&peer) => {
+                                    dialogs::verified_mark(14., p).into_any_element()
+                                }
+                                _ => div()
                                     .id("encrypted")
                                     .role(Role::Image)
                                     .aria_label(t!("End-to-end encrypted"))
@@ -561,8 +564,9 @@ impl HearthApp {
                                     .tooltip(|window, cx| {
                                         Tooltip::new(SharedString::from(t!("End-to-end encrypted")))
                                             .build(window, cx)
-                                    }),
-                            ),
+                                    })
+                                    .into_any_element(),
+                            }),
                     )
                     .child(small(about, p).truncate().line_height(scaled(16.))),
             )

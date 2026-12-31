@@ -50,6 +50,7 @@ fn filled() -> State {
         lifetime: Some(60),
         calls: true,
         profile_sent: true,
+        verified: true,
     };
     st.contacts.insert(other, contact);
     join(&mut st, "a", id, [3; 32]);
@@ -179,6 +180,7 @@ fn profiles_of_all_versions_open() {
         let id = [1; 16];
         assert_eq!(st.display_name, "Ada");
         assert_eq!(st.contacts[&[9; 32]].name, "Bob");
+        assert!(st.contacts[&[9; 32]].verified);
         assert_eq!(st.groups[&id].state.name, "a");
         assert_eq!(st.blocked[&[8; 32]], "Eve");
         assert_eq!(st.history[&ConvId::Direct([9; 32])][0].body, "m1");

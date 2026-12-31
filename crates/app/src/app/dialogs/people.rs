@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::{menus, names, status};
+use gpui_component::switch::Switch;
 
 /// The link or the ID of someone, or the link of a group.
 pub(in crate::app) struct AddContactDialog {
@@ -212,6 +213,7 @@ impl HearthApp {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(self.name_of(&id)),
                                     )
+                                    .children(self.is_verified(&id).then(|| verified_mark(18., p)))
                                     .children(contact.is_some().then_some(rename)),
                             )
                             .children(about.map(|a| small(a, p)))
@@ -227,6 +229,33 @@ impl HearthApp {
                 let buttons = h_flex().flex_wrap().gap_2().child(write);
                 d.child(buttons.children(known.then_some(call)))
             })
+    }
+
+    pub(in crate::app) fn is_verified(&self, id: &IdentityKey) -> bool {
+        self.contacts.get(id).is_some_and(|c| c.verified)
+    }
+
+    /// Whether the user compared their safety number with a contact.
+    fn verified_field(&self, id: IdentityKey, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
+        let c = self.contacts.get(&id).filter(|c| c.accepted)?;
+        let label = t!("We compared it, and it matches");
+        let switch = Switch::new("verified")
+            .checked(c.verified)
+            .accessibility_label(label.clone())
+            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                if let Some(c) = this.contacts.get_mut(&id) {
+                    c.verified = *on;
+                }
+                this.client.send(Command::SetVerified { id, on: *on });
+                cx.notify();
+            }));
+        let label = div()
+            .flex_1()
+            .min_w_0()
+            .text_sm()
+            .text_color(p.fg)
+            .child(said(label));
+        Some(h_flex().gap_4().child(label).child(switch))
     }
 
     /// The groups we share with someone; a click goes there.
@@ -351,6 +380,7 @@ impl HearthApp {
                                  it matches on both sides, nobody is in the middle."
                             ))),
                     )
+                    .children(self.verified_field(id, p, cx))
                     .child(div().h_px().bg(p.border))
                     .child(
                         h_flex()
@@ -363,4 +393,18 @@ impl HearthApp {
             )
             .footer(self.footer(None, cx))
     }
+}
+
+/// Beside the name of who the user verified.
+pub(in crate::app) fn verified_mark(size: f32, p: Pal) -> impl IntoElement {
+    div()
+        .id("is-verified")
+        .role(Role::Image)
+        .aria_label(t!("Verified: you compared your safety numbers."))
+        .flex_none()
+        .child(icon(I::ShieldCheck, size, p.primary))
+        .tooltip(|window, cx| {
+            let text = t!("Verified: you compared your safety numbers.");
+            Tooltip::new(SharedString::from(text)).build(window, cx)
+        })
 }

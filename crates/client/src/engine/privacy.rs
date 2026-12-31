@@ -354,7 +354,9 @@ mod tests {
         };
         main.wants(p);
         main.e.command(Command::LetCall { id, on: true });
+        main.e.command(Command::SetVerified { id, on: true });
         carry(&mut [&mut main, &mut second]).await;
+        assert!(second.e.st.contacts[&id].verified);
         assert_eq!(second.e.st.privacy, p);
         assert!(second.e.st.rings_for(&PEER));
     }
