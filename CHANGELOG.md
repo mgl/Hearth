@@ -58,6 +58,8 @@ The first release. Hearth has:
   networks, without UDP, and through an HTTP proxy, that of the system or
   another. Everyone who can hear a call is shown in it. Someone who enters an
   empty voice room is told to the others, without a sound.
+- **Discreet connections**: to the network, the app talks to its relay as a
+  browser does to a web site. Nothing in clear names Hearth.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
   you choose, and Hearth reminds you when you have none or an old one. Each

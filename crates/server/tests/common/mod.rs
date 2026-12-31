@@ -46,7 +46,21 @@ impl rustls::client::danger::ServerCertVerifier for AnyCert {
 }
 
 pub fn tls(alpn: &[u8]) -> rustls::ClientConfig {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    tls_with(rustls::crypto::aws_lc_rs::default_provider(), alpn)
+}
+
+/// The cryptography of a browser, which takes no Ed25519 signature.
+pub fn browser() -> rustls::crypto::CryptoProvider {
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    let algorithms = &mut provider.signature_verification_algorithms;
+    let ed25519 = |s: &rustls::SignatureScheme| *s == rustls::SignatureScheme::ED25519;
+    let others = algorithms.mapping.iter().filter(|(s, _)| !ed25519(s));
+    algorithms.mapping = others.copied().collect::<Vec<_>>().leak();
+    provider
+}
+
+fn tls_with(provider: rustls::crypto::CryptoProvider, alpn: &[u8]) -> rustls::ClientConfig {
+    let provider = Arc::new(provider);
     let mut c = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .unwrap()
@@ -80,18 +94,11 @@ pub fn wake_key(p: &Peer) -> Option<hearth_proto::WakeKey> {
 
 /// A QUIC connection to the relay, or why there is none.
 pub async fn quic(addr: SocketAddr) -> Result<quinn::Connection, quinn::ConnectionError> {
-    quic_as(addr, hearth_proto::ALPN).await
-}
-
-/// The same for the protocol `alpn`.
-pub async fn quic_as(
-    addr: SocketAddr,
-    alpn: &[u8],
-) -> Result<quinn::Connection, quinn::ConnectionError> {
     let mut ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
-    let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls(alpn)).unwrap();
+    let crypto =
+        quinn::crypto::rustls::QuicClientConfig::try_from(tls(hearth_proto::ALPN)).unwrap();
     ep.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
-    ep.connect(addr, "hearth").unwrap().await
+    ep.connect(addr, "localhost").unwrap().await
 }
 
 /// A TLS/TCP connection to the relay.
@@ -99,17 +106,17 @@ pub async fn tcp(
     addr: SocketAddr,
 ) -> std::io::Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
     let tcp = tokio::net::TcpStream::connect(addr).await?;
-    tokio_rustls::TlsConnector::from(Arc::new(tls(hearth_proto::ALPN)))
-        .connect("hearth".try_into().unwrap(), tcp)
+    tokio_rustls::TlsConnector::from(Arc::new(tls(hearth_proto::TCP_ALPN[0])))
+        .connect("localhost".try_into().unwrap(), tcp)
         .await
 }
 
-/// The certificate a browser gets over TCP, if the relay has one for it.
+/// The certificate a browser gets over TCP.
 pub async fn browser_certificate(
     addr: SocketAddr,
 ) -> Option<rustls::pki_types::CertificateDer<'static>> {
     let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
-    let tls = tokio_rustls::TlsConnector::from(Arc::new(tls(b"http/1.1")))
+    let tls = tokio_rustls::TlsConnector::from(Arc::new(tls_with(browser(), b"http/1.1")))
         .connect("relay.example".try_into().unwrap(), tcp)
         .await
         .ok()?;

@@ -72,7 +72,7 @@ async fn only_the_owner_of_an_identity_signs_in_with_it() {
 async fn browsers_connect_to_the_path_of_hearth_only() {
     let server = relay().await;
     let connect = async |path: &str| {
-        let conn = common::quic_as(server.addr, WEB_ALPN).await.unwrap();
+        let conn = common::quic(server.addr).await.unwrap();
         let url = format!("https://localhost:{}{path}", server.addr.port());
         web_transport_quinn::Session::connect(conn, url::Url::parse(&url).unwrap()).await
     };

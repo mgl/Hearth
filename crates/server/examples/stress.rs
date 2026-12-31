@@ -317,7 +317,7 @@ impl Endpoints {
     /// Sign in as `who`; `None`: an anonymous connection.
     async fn client(&self, relay: SocketAddr, who: Option<&Identity>) -> Result<Client> {
         let e = &self.0[self.1.fetch_add(1, Relaxed) % self.0.len()];
-        let conn = e.connect(relay, "hearth")?.await?;
+        let conn = e.connect(relay, "localhost")?.await?;
         let version = PROTOCOL_VERSION;
         let hello = match who {
             None => ClientMsg::Anonymous { version },

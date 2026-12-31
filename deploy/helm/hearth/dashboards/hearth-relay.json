@@ -621,7 +621,7 @@
     {
       "type": "timeseries",
       "title": "Rejected before the handshake",
-      "description": "limit: the relay is full; ip_limit: too many connections from one address; tls, protocol, webtransport, timeout: failed or foreign handshakes (scanners, old clients)",
+      "description": "limit: the relay is full; ip_limit: too many connections from one address; tls, protocol, timeout: failed or foreign handshakes (scanners, old clients)",
       "id": 11,
       "datasource": {
         "type": "prometheus",

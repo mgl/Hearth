@@ -25,7 +25,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 use tracing::Instrument;
-use web_transport_quinn::Session;
+use web_transport_quinn::{RecvStream, SendStream, Session};
 
 /// The call this connection is in.
 type CurrentRoom = Arc<Mutex<Option<Arc<Room>>>>;
@@ -50,32 +50,23 @@ pub async fn handle(shared: Arc<Shared>, conn: quinn::Connection, over: Option<&
         return;
     }
     shared.cluster.ready().await;
-    let web = protocol.is_some_and(|p| p == WEB_ALPN);
-    let session = if web {
-        match tokio::time::timeout(HELLO_TIMEOUT, accept_web(conn.clone())).await {
-            Ok(Ok(s)) => s,
-            Ok(Err(e)) => {
-                rejected("webtransport", "webtransport");
-                tracing::debug!(%remote, "webtransport handshake failed: {e:#}");
-                conn.close(1u32.into(), b"bad request");
-                return;
-            }
-            Err(_) => {
-                rejected("webtransport", "timeout");
-                conn.close(1u32.into(), b"timeout");
-                return;
-            }
+    let opened = tokio::time::timeout(HELLO_TIMEOUT, open(&conn)).await;
+    let (session, send, recv, web) = match opened {
+        Ok(Ok(opened)) => opened,
+        Ok(Err(e)) => {
+            rejected("quic", "protocol");
+            tracing::debug!(%remote, "quic: no control stream: {e:#}");
+            conn.close(1u32.into(), b"bad request");
+            return;
         }
-    } else {
-        Session::raw(conn.clone())
+        Err(_) => {
+            rejected("quic", "timeout");
+            conn.close(1u32.into(), b"timeout");
+            return;
+        }
     };
     // native clients bind their signature to the TLS session
     let binding = if web { None } else { exporter(&conn) };
-    let streams = tokio::time::timeout(HELLO_TIMEOUT, session.accept_bi()).await;
-    let Ok(Ok((send, recv))) = streams else {
-        session.close(1, b"no control stream");
-        return;
-    };
     let wire = Wire::Quic(Box::new(session));
     let transport = if web { "webtransport" } else { "quic" };
     let span = tracing::info_span!("relay.connection", transport);
@@ -108,15 +99,13 @@ pub async fn handle_tcp(
 ) {
     shared.cluster.ready().await;
     let (_, session) = tls.get_ref();
-    let web = match session.alpn_protocol() {
-        Some(ALPN) => false,
-        Some(crate::tls::WS_ALPN) => true,
-        _ => {
-            rejected("tcp", "protocol");
-            tracing::debug!(%remote, "tcp: unexpected protocol");
-            return;
-        }
+    let Some(protocol) = session.alpn_protocol() else {
+        rejected("tcp", "protocol");
+        tracing::debug!(%remote, "tcp: no protocol");
+        return;
     };
+    // an app offers the other too, which the relay prefers
+    let web = protocol == TCP_ALPN[1];
     let mut binding = [0u8; 32];
     let binding = session
         .export_keying_material(&mut binding, AUTH_EXPORTER_LABEL, Some(b""))
@@ -158,6 +147,24 @@ pub async fn handle_tcp(
             wire.close(1, b"protocol error");
         }
     }
+}
+
+/// The session of a client, with its control stream, and whether it is a
+/// browser. Both say that they speak HTTP/3. A browser begins with its settings
+/// and waits for ours before it asks for a page; an app opens its stream at once.
+async fn open(conn: &quinn::Connection) -> anyhow::Result<(Session, SendStream, RecvStream, bool)> {
+    let app = Session::raw(conn.clone());
+    // in this order, or the page asked for would be taken for an app's stream
+    let (send, recv) = tokio::select! {
+        biased;
+        browser = accept_web(conn.clone()) => {
+            let browser = browser?;
+            let (send, recv) = browser.accept_bi().await?;
+            return Ok((browser, send, recv, true));
+        }
+        streams = app.accept_bi() => streams?,
+    };
+    Ok((app, send, recv, false))
 }
 
 /// HTTP/3 + WebTransport handshake of a browser session.

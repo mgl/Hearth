@@ -5,7 +5,7 @@ description: What the relay stores, what survives a crash, and how several relay
 
 `hearth-server` is a single Tokio process, or [several](#several-relays):
 
-- It listens on one UDP port (QUIC and WebTransport, told apart by ALPN) and
+- It listens on one UDP port (QUIC and WebTransport) and
   on the same TCP port number (TLS fallback).
 - Connections, frames, queues, rooms and files all have limits. Each refusal is
   counted in a metric.
@@ -52,7 +52,7 @@ without a database or a leader. A relay alone runs the same code, with itself
 as the only owner of everything.
 
 - **Links.** Each relay keeps a QUIC connection to each other, with ALPN
-  `hearth-cluster/1`, on the port clients use. The certificates derive from the
+  `link/1`, on the port clients use. The certificates derive from the
   secret, so they are the same everywhere; the relay that connects proves that
   it knows the secret with a code bound to the TLS session. A relay silent for
   4 s is gone.

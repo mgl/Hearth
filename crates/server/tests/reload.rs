@@ -86,7 +86,7 @@ async fn a_renewed_certificate_is_served() {
     let _ = std::fs::remove_dir_all(&dir);
     let served = |addr| async move { common::browser_certificate(addr).await };
     let server = hearth_server::start(config(9, 9)).await.unwrap();
-    assert_eq!(served(server.addr).await, None, "no CA certificate");
+    let own = served(server.addr).await;
 
     let (browsers, first) = common::certificate(&dir, "relay.example");
     let new = Config {
@@ -95,6 +95,7 @@ async fn a_renewed_certificate_is_served() {
     };
     assert!(server.reload(&new).unwrap());
     assert!(server.web_hashes().is_empty(), "nothing to pin");
+    assert_ne!(own, Some(first.clone()));
     assert_eq!(served(server.addr).await, Some(first.clone()));
     assert!(!server.reload(&new).unwrap(), "the same files");
 

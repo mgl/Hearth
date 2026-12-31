@@ -99,7 +99,7 @@ shows addresses.
 | `hearth_relay_connections` | gauge | `transport` (`quic`, `webtransport`, `tcp`) |
 | `hearth_relay_connection_limit` | gauge | |
 | `hearth_relay_handshakes_total` | counter | `transport`, `result` (`ok`, `failed`) |
-| `hearth_relay_connections_rejected_total` | counter | `transport`, `reason` (`limit`, `ip_limit`, `tls`, `protocol`, `webtransport`, `timeout`) |
+| `hearth_relay_connections_rejected_total` | counter | `transport`, `reason` (`limit`, `ip_limit`, `tls`, `protocol`, `timeout`) |
 | `hearth_relay_messages_total` | counter | `delivery` (`online`, `queued`) |
 | `hearth_relay_message_bytes_total` | counter | |
 | `hearth_relay_refusals_total` | counter | `code` |

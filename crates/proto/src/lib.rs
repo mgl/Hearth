@@ -107,14 +107,17 @@ pub type BlobId = [u8; 16];
 pub const PROTOCOL_VERSION: u16 = 23;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
-pub const ALPN: &[u8] = b"hearth/1";
+/// What every client says it speaks over QUIC, as a browser on a web site
+/// does. It goes in clear, so it names nothing.
+pub const ALPN: &[u8] = b"h3";
+/// The same over TCP, where the first tells the apps from the WebSocket of a
+/// browser: the relay takes it if it is offered.
+pub const TCP_ALPN: [&[u8]; 2] = [b"h2", b"http/1.1"];
 /// Domain-separation label for the TLS exporter used as auth channel binding.
 pub const AUTH_EXPORTER_LABEL: &[u8] = b"EXPORTER-hearth-auth-v1";
 pub const AUTH_SIGN_CONTEXT: &[u8] = b"hearth-auth-v2";
 /// Signature context for browser (WebTransport) sessions, which have no TLS exporter.
 pub const AUTH_WEB_CONTEXT: &[u8] = b"hearth-web-auth-v2";
-/// HTTP/3 ALPN used by browsers for WebTransport.
-pub const WEB_ALPN: &[u8] = b"h3";
 /// Path of the WebTransport endpoint on the relay.
 pub const WEB_PATH: &str = "/hearth";
 
