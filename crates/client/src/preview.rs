@@ -12,8 +12,8 @@ use std::sync::Arc;
 use url::Url;
 
 /// Bytes read of a page: what is wanted is at its start.
-const PAGE_MAX: u64 = 1 << 20;
-const PICTURE_MAX: u64 = 8 << 20;
+const PAGE_MAX: u64 = 1_000_000;
+const PICTURE_MAX: u64 = 8_000_000;
 
 /// It may take several seconds.
 pub fn of(link: &str, proxy: &ProxySettings) -> Option<Preview> {
@@ -27,9 +27,7 @@ pub fn of(link: &str, proxy: &ProxySettings) -> Option<Preview> {
     let picture = about.picture.and_then(|p| {
         let at = public(at.join(&p).ok()?.as_str())?;
         let (data, _) = fetch::page(at.as_str(), PICTURE_MAX, "image/", proxy).ok()?;
-        let small = [PREVIEW_SIDE, PREVIEW_SIDE / 2].into_iter();
-        let mut small = small.filter_map(|side| preview(&data, side));
-        small.find(|p| p.len() <= PREVIEW_MAX).map(Arc::new)
+        small(&data).map(Arc::new)
     });
     Some(Preview {
         url: link.to_string(),
@@ -37,6 +35,13 @@ pub fn of(link: &str, proxy: &ProxySettings) -> Option<Preview> {
         text: about.text,
         picture,
     })
+}
+
+/// The picture of a page as the message carries it.
+fn small(picture: &[u8]) -> Option<Vec<u8>> {
+    let sides = [PREVIEW_SIDE, PREVIEW_SIDE / 2].into_iter();
+    let mut all = sides.filter_map(|side| preview(picture, side));
+    all.find(|p| p.len() <= PREVIEW_MAX)
 }
 
 /// The address of `link`, if it may be on the internet. The proxy may be the
@@ -278,6 +283,16 @@ mod tests {
         assert_eq!(about(text).text, "a");
         let image = "<title>t</title><meta name='twitter:image' content=b>";
         assert_eq!(about(image).picture.as_deref(), Some("b"));
+        let signs = "&lt;&gt;&amp;&quot;&apos;&ndash;&mdash;&hellip;&lsquo;&rsquo;&ldquo;&rdquo;\
+                     &laquo;&raquo;&middot;&eacute;&egrave;&agrave;&ccedil;&uuml;&ouml;&auml;";
+        assert_eq!(tidy(signs), "<>&\"'–—…‘’“”«»·éèàçüöä");
+        assert_eq!(tidy("a&nbsp;b"), "a b");
+        let short = "<title>long</title><meta name='twitter:title' content=short>";
+        assert_eq!(about(short).title, "short");
+        let icon = "<title>Page</title><svg><title>Icon</title></svg>";
+        assert_eq!(about(icon).title, "Page");
+        let script = "<script>x = '<title>bad</title>'</script><title>Page</title>";
+        assert_eq!(about(script).title, "Page");
         for nothing in [
             "",
             "<",
@@ -307,6 +322,24 @@ mod tests {
             read(&piece.repeat(PAGE_MAX as usize / piece.len()));
         }
         assert!(start.elapsed().as_secs() < 20);
+    }
+
+    #[test]
+    fn a_picture_is_made_small_enough() {
+        let made = |noise: u32| {
+            let color = |x: u32, y: u32| {
+                let n = ((x * 7919) ^ (y * 104_729)).wrapping_mul(2_654_435_761) >> 24;
+                image::Rgb([(n % noise) as u8; 3])
+            };
+            let image = image::RgbImage::from_fn(640, 640, color);
+            let mut png = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let small = small(&png.into_inner()).unwrap();
+            assert!(crate::picture::is_preview(&small));
+            imagesize::blob_size(&small).unwrap().width
+        };
+        assert_eq!(made(1), PREVIEW_SIDE as usize);
+        assert_eq!(made(256), 160, "a busy one");
     }
 
     #[test]

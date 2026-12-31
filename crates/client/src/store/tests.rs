@@ -898,6 +898,7 @@ fn a_device_takes_the_whole_copy() {
     st.status = Some(Status { text, until: None });
     st.sharing.with = Audience::Groups;
     st.receipts = true;
+    st.typing = true;
     st.device_names.insert(other.me, "Laptop".into());
     st.blocked.insert(other.me, "Eve".into());
     group(&mut st, "a");
@@ -937,7 +938,7 @@ fn a_device_takes_the_whole_copy() {
     assert!(new.left_out.is_empty() && new.strangers.is_empty());
     assert!(new.pass != old && new.pass_told.is_empty());
     assert!(new.status.is_some() && new.sharing == st.sharing);
-    assert!(new.receipts);
+    assert!(new.receipts && new.typing);
     assert!(new.copy() == st.copy());
     assert!(new.root.is_none() && new.entered.is_none());
     assert!(new.list_sent.is_empty(), "nobody knows the new list");

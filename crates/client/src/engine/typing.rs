@@ -260,7 +260,7 @@ mod tests {
         let now = now_millis();
         b.hears_typing(now, None);
         assert_eq!(b.seen_typing(), [(*DIRECT, None, 1)]);
-        assert!(b.e.is_busy(), "until it is over");
+        assert!(b.e.typing.is_busy(), "until it is over");
         b.hears_typing(now, None);
         b.hears_typing(now + 1, None);
         assert_eq!(b.seen_typing(), []);
@@ -333,8 +333,15 @@ mod tests {
         b.hears_typing(now + 1, Some((G, [0; 8])));
         b.hears_typing(now + 2, Some(([8; 16], tag)));
         assert_eq!(b.seen_typing(), []);
+        // each place for itself
+        b.hears_typing(now + 3, None);
+        b.hears_typing(now + 4, Some((G, channel_tag("general"))));
+        let general = (conv, Some("general".into()), 1);
+        assert_eq!(b.seen_typing(), [(*DIRECT, None, 1), general]);
+        b.e.typed(*PEER, conv, Some(&"plans".into()));
+        assert_eq!(b.seen_typing(), [(conv, Some("plans".into()), 0)]);
         b.e.st.blocked.insert(*PEER, "Eve".into());
-        b.hears_typing(now + 3, Some((G, channel_tag("general"))));
+        b.hears_typing(now + 5, Some((G, channel_tag("general"))));
         assert_eq!(b.seen_typing(), []);
         assert!(b.types(conv, Some("plans")).is_empty());
     }
@@ -363,9 +370,11 @@ mod tests {
     async fn who_has_no_key_gets_one_first() {
         let mut b = bench("typing-key");
         b.e.st.status_given.clear();
+        let before = Instant::now();
         assert!(b.types(*DIRECT, None).is_empty());
         let again = b.e.typing.said.as_ref().unwrap().1;
-        assert!(again <= Instant::now() + SOON, "it did not hear this one");
+        let soon = before + SOON..=Instant::now() + SOON;
+        assert!(soon.contains(&again), "it did not hear this one");
         let given = b.e.st.pending_plain[&*PEER].back().unwrap();
         let DirectContent::Presence { beat, .. } = &given.content else {
             panic!("{:?}", given.content);

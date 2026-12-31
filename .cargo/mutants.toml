@@ -250,6 +250,15 @@ exclude_re = [
     "replace > with >= in preview$",
     # how many unread messages a relay remembers: one is enough to wake
     "replace < with <= in enqueue$",
+    # makes room each time instead of when it is full: the same, but too slow
+    "replace >= with < in Service::pace",
+    # the server of a test then waits for ever
+    "delete ! in page$",
+    "delete ! in <impl Resolver for Names>::resolve",
+    # one millisecond of the clock
+    "replace < with <= in Engine::peer_types",
+    # asks the internet; what it reads and shows is tested apart
+    "replace of -> Option<Preview> with None",
     # sends one command, which the engine's tests cover: only the relay sees it
     "replace Client::never_wake with",
 ]

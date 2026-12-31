@@ -34,10 +34,9 @@ pub fn page(url: &str, max: u64, kind: &str, proxy: &ProxySettings) -> Result<(V
         .max_redirects(5)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(20)));
-    let names = Names {
-        public: !cfg!(test),
-        ..Names::new(proxy)
-    };
+    let mut names = Names::new(proxy);
+    // the server of a test is on this machine
+    names.public = !cfg!(test);
     let response = with(limits, names, proxy).get(url).call()?;
     let mime = response.headers().get(header::CONTENT_TYPE);
     let mime = mime.and_then(|m| m.to_str().ok()).unwrap_or_default();
