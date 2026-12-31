@@ -36,8 +36,9 @@ known; to report anything else, see
   backup of its profile gives this back; the others go on working. If it is
   stolen unlocked, so is the identity.
 - Whoever reads a link code before it is used can ask to join in place of the
-  new device: accept a device only when it is yours. A device that is removed
-  keeps what it had received.
+  new device: accept a device only when it is yours. They can also answer the
+  new device in place of the main one, and give it a profile of theirs: check
+  that it shows your ID. A device that is removed keeps what it had received.
 - A device that is offline for longer than the relay keeps messages misses
   them for good, even if your other devices have them.
 - Contacts can see how many devices someone has, and which one wrote.

@@ -35,7 +35,8 @@ on each device. Set a passphrase on those that others could open.
 contacts, groups and messages, sealed with a passphrase you choose. Files you received
 are not in it. Take a long passphrase: whoever has the file and guesses it
 becomes you. Keep a recent backup: messages since the last one are lost with
-the device.
+the device. Do not copy the profile folder in its place: a copy put back later
+would encrypt with keys that have already served, which a backup never does.
 
 With [several relays](../relays/), one file holds your identity on each of them.
 An identity that is already in Hearth where you restore it stays as it is there.
