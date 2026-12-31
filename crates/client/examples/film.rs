@@ -46,12 +46,15 @@ async fn play(data: Arc<Vec<u8>>, card: bool) {
     player.within(ROOM);
     let (changes, before) = (player.changes(), processor());
     let (mut first, mut shown) = (None, 0);
-    while start.elapsed() < PLAYED && !player.at().over {
+    while start.elapsed() < PLAYED && !player.at().over && player.failed().is_none() {
         let _ = tokio::time::timeout(Duration::from_millis(50), changes.recv()).await;
         if player.picture().is_some() {
             first.get_or_insert_with(|| start.elapsed());
             shown += 1;
         }
+    }
+    if let Some(e) = player.failed() {
+        return println!("  stopped: {e:?}");
     }
     let (played, busy) = (start.elapsed(), processor().saturating_sub(before));
     // a search far ahead, then back

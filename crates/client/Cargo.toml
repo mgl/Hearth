@@ -130,7 +130,7 @@ web-sys = { version = "0.3", features = [
     "AudioWorkletNodeOptions", "ChannelCountMode", "MediaStreamAudioSourceNode",
     "OffscreenCanvas", "MessagePort", "MessageChannel", "MessageEvent", "Worker", "WorkerOptions", "WorkerType",
     "DedicatedWorkerGlobalScope", "WorkerGlobalScope", "WebSocket", "BinaryType",
-    "Document", "Element", "HtmlElement", "HtmlMediaElement", "HtmlVideoElement", "HtmlCanvasElement",
+    "Document", "Element", "HtmlElement", "HtmlMediaElement", "MediaError", "HtmlVideoElement", "HtmlCanvasElement",
     "CanvasRenderingContext2d", "ImageData", "Blob", "Url",
 ] }
 log = "0.4"

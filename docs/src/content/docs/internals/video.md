@@ -77,7 +77,7 @@ HEVC of any size and for the others from 960 × 540. In a file, a frame may be m
 from one that shows later, so the card is tried apart from calls, with a sample of
 such frames: each picture has to come once, right, at its time. If it then fails on a
 file, that file goes on with rav1d or OpenH264 from the picture that was due; HEVC
-has no other decoder, so it stops. An MP4 in fragments does not say its times in
+has no other decoder, so it stops and the message says that it cannot be played. An MP4 in fragments does not say its times in
 a way that we read: its H.264 is left to the processor.
 
 Pictures are made no larger than the place they have in the window. A decoder that

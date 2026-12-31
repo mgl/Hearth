@@ -56,9 +56,8 @@ impl Media {
                 }
             }
             // what read it stopped: the file is broken
-            let _ = this.update(cx, |this, cx| {
-                this.at.playing = false;
-                cx.notify();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.fail(Unplayable::Broken("its thread is over".into()), window, cx);
             });
         });
         Self {
@@ -79,7 +78,25 @@ impl Media {
         }
     }
 
+    /// Its message says why it plays no more, and offers the file.
+    fn fail(&self, e: Unplayable, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, app) = (self.id, self.app.clone());
+        // what follows drops this
+        window.defer(cx, move |_, cx| {
+            let _ = app.update(cx, |app, cx| {
+                if app.media_of(&id, cx).is_some() {
+                    app.stop_media(cx);
+                    app.not_played(id, &e);
+                }
+            });
+        });
+    }
+
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(e) = self.player.failed() {
+            self.fail(e, window, cx);
+            return;
+        }
         self.at = self.player.at();
         if let Some(new) = self.player.picture().and_then(stage::to_image) {
             match self.frame.replace(new) {
@@ -358,8 +375,7 @@ impl HearthApp {
                         this.media = Some(media);
                     }
                     Err(e) => {
-                        tracing::debug!("ui: not played: {e:?}");
-                        this.unplayable.insert(id, why(&e));
+                        this.not_played(id, &e);
                     }
                 }
                 this.remeasure(id);
@@ -367,6 +383,11 @@ impl HearthApp {
             });
         })
         .detach();
+    }
+
+    fn not_played(&mut self, id: MsgId, e: &Unplayable) {
+        tracing::debug!("ui: not played: {e:?}");
+        self.unplayable.insert(id, why(e));
     }
 
     /// It plays no more, and its message shows its file again.

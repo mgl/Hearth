@@ -34,7 +34,8 @@ const LONG: usize = 1000;
 const MATROSKA: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 /// What is read of a sound before the moment searched.
 const BEFORE_MS: u64 = 100;
-/// Packets in a row that cannot be read: it is broken, not scratched.
+/// Packets in a row that cannot be read, of the video if there is one: it is
+/// broken, not scratched.
 const MAX_BAD: u32 = 100;
 const OPUS_RATE: u32 = 48_000;
 /// Of one Opus packet: 120 ms.
@@ -86,6 +87,8 @@ pub(super) struct Reader {
     video: Option<Video>,
     pub info: Info,
     bad: u32,
+    /// It made a picture.
+    seen: bool,
     /// Before that, all is decoded and left out: the last search.
     from_ms: u64,
     /// The same for the sound, which may have been read further.
@@ -94,6 +97,8 @@ pub(super) struct Reader {
     sound_to_ms: u64,
     /// See [`Wanted`].
     pub late: (u64, u64),
+    /// Why it reads no further, before its end.
+    pub failed: Option<Unplayable>,
 }
 
 struct Sound {
@@ -223,10 +228,12 @@ impl Reader {
             video,
             info,
             bad: 0,
+            seen: false,
             from_ms: 0,
             sound_from_ms: 0,
             sound_to_ms: 0,
             late: (0, 0),
+            failed: None,
         })
     }
 
@@ -248,6 +255,8 @@ impl Reader {
         };
         let mut items = Vec::new();
         let wanted = self.wanted();
+        // a video goes on without its sound, not without its pictures
+        let matters = (self.video.as_ref()).is_none_or(|v| v.track == packet.track_id);
         let read = match (&mut self.sound, &mut self.video) {
             (Some(s), _) if s.track == packet.track_id => match s.read(&packet) {
                 Ok(s) => {
@@ -262,10 +271,11 @@ impl Reader {
             _ => Ok(()),
         };
         match read {
-            Ok(()) => self.bad = 0,
+            Ok(()) if matters => self.bad = 0,
+            Ok(()) => {}
             Err(Fault::Packet(e)) => {
                 tracing::debug!("player: {e}");
-                if !self.fails() {
+                if matters && !self.fails() {
                     return None;
                 }
             }
@@ -281,8 +291,9 @@ impl Reader {
             Item::Picture(_) | Item::Early(_) => true,
         });
         for i in &items {
-            if let Item::Sound(s) = i {
-                self.sound_to_ms = s.end_ms();
+            match i {
+                Item::Sound(s) => self.sound_to_ms = s.end_ms(),
+                Item::Picture(_) | Item::Early(_) => self.seen = true,
             }
         }
         Some(items)
@@ -316,6 +327,7 @@ impl Reader {
             Ok(ours) => v.decoder = VideoDecoder::Ours(ours),
             Err(e) => {
                 tracing::warn!("player: nothing else decodes it: {e:?}");
+                self.failed = Some(e);
                 return false;
             }
         }
@@ -331,10 +343,21 @@ impl Reader {
         video.is_some_and(|v| matches!(v.decoder, VideoDecoder::Card(_)))
     }
 
+    /// The next packet as it is, and whether it is of the video.
+    #[cfg(test)]
+    pub fn packet(&mut self) -> Option<(bool, Box<[u8]>)> {
+        let p = self.format.next_packet().ok()??;
+        let video = self.video.as_ref();
+        Some((video.is_some_and(|v| v.track == p.track_id), p.data))
+    }
+
     /// Whether to go on after one more error.
     fn fails(&mut self) -> bool {
         self.bad += 1;
-        self.bad < MAX_BAD
+        if self.bad >= MAX_BAD {
+            self.failed = Some(Unplayable::Broken("too many errors".into()));
+        }
+        self.failed.is_none()
     }
 
     /// The pictures that the decoder still holds, once.
@@ -342,10 +365,17 @@ impl Reader {
         let mut items = Vec::new();
         if let Some(v) = &mut self.video {
             let end = v.finish(self.from_ms, &mut |p| items.push(p));
-            if let Err(e) = end
-                && self.leave_card(&e)
-            {
-                return Some(items);
+            self.seen |= !items.is_empty();
+            if let Err(e) = end {
+                if self.leave_card(&e) {
+                    return Some(items);
+                }
+                // only its last pictures are missing
+                if self.seen {
+                    self.failed = None;
+                }
+            } else if !self.seen && self.bad > 0 {
+                self.failed = Some(Unplayable::Broken("no picture".into()));
             }
         }
         (!items.is_empty()).then_some(items)

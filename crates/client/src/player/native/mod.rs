@@ -61,6 +61,7 @@ fn film(codec: Codec, (w, h): (u32, u32)) -> Option<hardware::OpenFilm> {
 struct Shared {
     at: At,
     picture: Option<Picture>,
+    failed: Option<Unplayable>,
 }
 
 /// A file being played, until it is dropped.
@@ -178,6 +179,11 @@ impl Player {
         self.shared.lock().picture.take()
     }
 
+    /// Why it stopped before the end, if it did: it plays no more.
+    pub fn failed(&self) -> Option<Unplayable> {
+        self.shared.lock().failed.clone()
+    }
+
     /// Told each time that something changes, until the player is dropped.
     pub fn changes(&self) -> async_channel::Receiver<()> {
         self.changed.clone()
@@ -254,6 +260,11 @@ impl Playing {
             }
             if self.at.playing || self.searches {
                 self.fill();
+            }
+            if let Some(e) = self.reader.failed.take() {
+                self.shared.lock().failed = Some(e);
+                let _ = self.tell.try_send(());
+                return;
             }
             self.show();
         }

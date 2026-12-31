@@ -3,6 +3,7 @@
 #![expect(unsafe_code, reason = "calls Media Foundation")]
 
 use std::marker::PhantomData;
+use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -14,20 +15,34 @@ pub fn why(what: &'static str) -> impl Fn(windows::core::Error) -> String {
 }
 
 /// Media Foundation, for this thread: it stays there, as does what holds it.
-pub struct Started(PhantomData<*const ()>);
+pub struct Started {
+    /// Whether COM is to be left: not if another part of the app, such as the
+    /// sound, had started it here in its own way.
+    com: bool,
+    _here: PhantomData<*const ()>,
+}
 
 impl Started {
     pub fn new() -> Result<Self, String> {
         // SAFETY: balanced by `drop`, on the same thread: neither this nor
         // what holds it can be sent to another.
         unsafe {
-            (CoInitializeEx(None, COINIT_MULTITHREADED).ok()).map_err(why("COM"))?;
+            let com = CoInitializeEx(None, COINIT_MULTITHREADED);
+            if com != RPC_E_CHANGED_MODE {
+                com.ok().map_err(why("COM"))?;
+            }
+            let com = com.is_ok();
             if let Err(e) = MFStartup(MF_VERSION, MFSTARTUP_LITE) {
-                CoUninitialize();
+                if com {
+                    CoUninitialize();
+                }
                 return Err(why("Media Foundation")(e));
             }
+            Ok(Self {
+                com,
+                _here: PhantomData,
+            })
         }
-        Ok(Self(PhantomData))
     }
 }
 
@@ -36,7 +51,9 @@ impl Drop for Started {
         // SAFETY: started by `new`.
         unsafe {
             let _ = MFShutdown();
-            CoUninitialize();
+            if self.com {
+                CoUninitialize();
+            }
         }
     }
 }
@@ -73,5 +90,27 @@ pub fn text(a: &IMFActivate, key: &GUID) -> Option<String> {
         let read = text.to_string().unwrap_or_default();
         CoTaskMemFree(Some(text.0.cast()));
         Some(read)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+
+    #[test]
+    fn it_starts_where_the_sound_has_started_com() {
+        let there = std::thread::spawn(|| {
+            // SAFETY: undone below, on the same thread.
+            let sound = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            assert!(sound.is_ok());
+            for _ in 0..2 {
+                assert!(!Started::new().unwrap().com);
+            }
+            // SAFETY: started above.
+            unsafe { CoUninitialize() };
+            assert!(Started::new().unwrap().com);
+        });
+        there.join().unwrap();
     }
 }

@@ -56,7 +56,7 @@ struct Film {
     canvas: Option<(HtmlCanvasElement, CanvasRenderingContext2d)>,
     picture: RefCell<Option<Picture>>,
     /// What was last told, and the time of the last picture copied.
-    told: Cell<(u64, bool, bool)>,
+    told: Cell<(u64, bool, bool, bool)>,
     copied: Cell<f64>,
 }
 
@@ -194,6 +194,12 @@ impl Player {
         self.film.picture.take()
     }
 
+    /// Why it stopped before the end, if it did: it plays no more.
+    pub fn failed(&self) -> Option<Unplayable> {
+        let e = self.film.video.error()?;
+        Some(Unplayable::Broken(e.message()))
+    }
+
     /// Told each time that something changes, until the player is dropped.
     pub fn changes(&self) -> async_channel::Receiver<()> {
         self.changed.clone()
@@ -237,7 +243,8 @@ impl Film {
     /// Copy the picture if it changed; whether there is something to tell.
     fn look(&self) -> bool {
         let at = self.at();
-        let told = (at.ms / 250, at.playing, at.over);
+        let failed = self.video.error().is_some();
+        let told = (at.ms / 250, at.playing, at.over, failed);
         let mut changed = self.told.replace(told) != told;
         let now = self.video.current_time();
         if let Some(canvas) = &self.canvas

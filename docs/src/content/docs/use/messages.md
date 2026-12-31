@@ -229,8 +229,8 @@ On Windows and macOS, the graphics card decodes them when it can, unless you tur
 Without a card, as on Linux, an H.264 video in 4K may be jerky on a slow computer: its
 sound stays in time and some pictures are left out. HEVC, which recent iPhones film in,
 plays only with such a card, and not in HDR. The
-desktop app does not play VP8 and VP9 either. It says so when it cannot play a video:
-you can save it and open it in another app. The same goes for a file above 100 MiB.
+desktop app does not play VP8 and VP9 either. It says so when it cannot play a video,
+or not to its end: you can save it and open it in another app. The same goes for a file above 100 MiB.
 
 ## Voice messages
 

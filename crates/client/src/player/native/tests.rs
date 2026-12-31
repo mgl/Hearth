@@ -294,6 +294,27 @@ fn hevc_is_for_a_card_only() {
     // this one has no decoder: that is the end of it
     assert_eq!(pictures(&mut r), []);
     assert_eq!(opened.load(Ordering::Relaxed), 1);
+    assert_eq!(r.failed, hevc);
+}
+
+#[test]
+fn a_player_says_why_it_stops_before_the_end() {
+    let start = |name, cards| {
+        let no_device = |_| anyhow::bail!("no device");
+        Player::start(sample(name), cards, no_device).unwrap()
+    };
+    // its card gives up, and nothing else decodes it
+    let p = start("hevc.mp4", card(0).0);
+    let since = Instant::now();
+    while p.failed().is_none() && since.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(p.failed(), Some(Unplayable::Codec("HEVC".into())));
+    assert!(!p.at().over);
+    // another decoder goes on
+    let p = start("h264.mp4", card(2).0);
+    until(&p, "h264.mp4", |at| at.over);
+    assert_eq!(p.failed(), None);
 }
 
 /// None may stop the app, whatever a file holds.
@@ -315,6 +336,31 @@ fn a_file_that_is_cut_or_changed_stops_nothing() {
             }
         }
     }
+}
+
+#[test]
+fn a_video_without_pictures_does_not_go_on_with_its_sound() {
+    let whole = sample("h264.mp4");
+    let mut r = open(whole.clone()).unwrap();
+    let mut packets = Vec::new();
+    while let Some(p) = r.packet() {
+        packets.push(p);
+    }
+    let (video, sound): (Vec<_>, Vec<_>) = packets.into_iter().partition(|(is_video, _)| *is_video);
+    let spoil = |packets: &[(bool, Box<[u8]>)]| {
+        let mut data = whole.to_vec();
+        for (_, p) in packets {
+            let at = data.windows(p.len()).position(|w| w == &p[..]).unwrap();
+            data[at..at + p.len()].fill(0xFF);
+        }
+        open(Arc::new(data)).unwrap()
+    };
+    let mut r = spoil(&sound);
+    assert_eq!(pictures(&mut r).len(), video.len());
+    assert_eq!(r.failed, None);
+    let mut r = spoil(&video);
+    assert_eq!(pictures(&mut r), []);
+    assert!(matches!(r.failed, Some(Unplayable::Broken(_))));
 }
 
 /// Plays as a device would, in no hurry.
