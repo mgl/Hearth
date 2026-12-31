@@ -163,7 +163,7 @@ async fn main() -> anyhow::Result<()> {
         channel: None,
         name: "logo.png".into(),
         data: include_bytes!("../../app/icons/hearth.png").to_vec(),
-        caption: "The new logo: a flame, a speech bubble and a keyhole".into(),
+        caption: "The new logo: a room and its door".into(),
         reply: None,
         original: false,
     });

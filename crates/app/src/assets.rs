@@ -217,7 +217,7 @@ gpui_kit_assets::icon_assets!(
     ]
 );
 
-/// Hearth's logo, in color: for `img`.
+/// Hearth's logo, in one color: for `svg`, which gives it that of the text.
 pub const LOGO: &str = "hearth/logo.svg";
 
 pub struct Assets;

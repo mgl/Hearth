@@ -101,23 +101,20 @@ impl HearthApp {
 }
 
 fn name_and_version(p: Pal) -> Div {
-    h_flex()
-        .gap_4()
-        .child(gpui::img(crate::assets::LOGO).size(px(64.)).flex_none())
-        .child(
-            v_flex()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.fg)
-                        .child("Hearth"),
-                )
-                .child(small(t!("Version %{version}", version = VERSION), p))
-                .child(small(t!("Messages and calls encrypted end to end."), p)),
-        )
+    h_flex().gap_4().child(super::parts::mark(64., p.fg)).child(
+        v_flex()
+            .min_w_0()
+            .gap_0p5()
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.fg)
+                    .child("Hearth"),
+            )
+            .child(small(t!("Version %{version}", version = VERSION), p))
+            .child(small(t!("Messages and calls encrypted end to end."), p)),
+    )
 }
 
 /// Whether there is a newer version, and what to do about it.

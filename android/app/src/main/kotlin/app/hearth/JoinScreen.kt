@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -48,7 +49,12 @@ fun JoinScreen(session: Session, joining: Joining, check: String) {
         Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         Alignment.CenterHorizontally,
     ) {
-        Image(painterResource(R.drawable.flame), null, Modifier.size(120.dp))
+        Image(
+            painterResource(R.drawable.flame),
+            null,
+            Modifier.size(120.dp),
+            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
+        )
         if (joining == Joining.COMPARE) {
             Text(check, style = MaterialTheme.typography.displaySmall)
             Text(

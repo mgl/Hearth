@@ -7,36 +7,35 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val Ember = Color(0xFFE8611C)
-
+// The colors of the desktop app (crates/app/assets/theme.json)
 private val Light =
     lightColorScheme(
-        primary = Color(0xFFB8430A),
+        primary = Color(0xFF111213),
         onPrimary = Color.White,
-        primaryContainer = Color(0xFFFFDCCB),
-        onPrimaryContainer = Color(0xFF3A1000),
-        background = Color(0xFFFFFBF8),
-        surface = Color(0xFFFFFBF8),
-        surfaceContainerHigh = Color(0xFFF1EBE7),
-        surfaceContainer = Color(0xFFF6F0EC),
-        onSurface = Color(0xFF1F1A17),
-        onSurfaceVariant = Color(0xFF6B625C),
-        outlineVariant = Color(0xFFE3DAD4),
+        primaryContainer = Color(0xFFE6E7EA),
+        onPrimaryContainer = Color(0xFF111213),
+        background = Color.White,
+        surface = Color.White,
+        surfaceContainerHigh = Color(0xFFEBECEF),
+        surfaceContainer = Color(0xFFF6F6F7),
+        onSurface = Color(0xFF111213),
+        onSurfaceVariant = Color(0xFF5F6168),
+        outlineVariant = Color(0xFFE4E5E8),
     )
 
 private val Dark =
     darkColorScheme(
-        primary = Ember,
-        onPrimary = Color(0xFF1C0A02),
-        primaryContainer = Color(0xFF6B2A0A),
-        onPrimaryContainer = Color(0xFFFFE4D6),
-        background = Color(0xFF171412),
-        surface = Color(0xFF171412),
-        surfaceContainerHigh = Color(0xFF2E2825),
-        surfaceContainer = Color(0xFF231F1C),
-        onSurface = Color(0xFFEFE8E3),
-        onSurfaceVariant = Color(0xFFA89E97),
-        outlineVariant = Color(0xFF3A332F),
+        primary = Color(0xFFEDEDEF),
+        onPrimary = Color(0xFF111213),
+        primaryContainer = Color(0xFF2A2B30),
+        onPrimaryContainer = Color(0xFFEDEDEF),
+        background = Color(0xFF111213),
+        surface = Color(0xFF111213),
+        surfaceContainerHigh = Color(0xFF232428),
+        surfaceContainer = Color(0xFF18191B),
+        onSurface = Color(0xFFEDEDEF),
+        onSurfaceVariant = Color(0xFF9B9DA4),
+        outlineVariant = Color(0xFF26272B),
     )
 
 @Composable

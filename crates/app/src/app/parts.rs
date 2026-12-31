@@ -276,6 +276,15 @@ fn initials(name: &str, max: usize) -> String {
     }
 }
 
+/// Hearth's logo, in the color of the text beside it.
+pub(super) fn mark(size: f32, color: Hsla) -> gpui::Svg {
+    gpui::svg()
+        .path(crate::assets::LOGO)
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
 /// The two ends of the gradient behind white initials, always the same for a
 /// name. The hues are at one lightness, where yellow would be olive.
 fn face_colors(name: &str) -> [Hsla; 2] {
@@ -283,7 +292,7 @@ fn face_colors(name: &str) -> [Hsla; 2] {
     let mix = |n: u32, b: u8| (n ^ u32::from(b)).wrapping_mul(0x0100_0193);
     let hues = [25., 48., 150., 190., 235., 265., 300., 345.];
     let hue = hues[(name.bytes().fold(0x811c_9dc5, mix) >> 16) as usize % hues.len()];
-    [0.57, 0.47].map(|lightness| gpui_component::oklch(lightness, 0.13, hue))
+    [0.57, 0.47].map(|lightness| gpui_component::oklch(lightness, 0.075, hue))
 }
 
 /// Initials in a circle, for who has no picture.

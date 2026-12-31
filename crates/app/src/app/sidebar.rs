@@ -150,7 +150,7 @@ impl HearthApp {
                     .flex_none()
                     .px_4()
                     .gap_2()
-                    .child(gpui::img(crate::assets::LOGO).size(px(24.)))
+                    .child(super::parts::mark(24., p.side_fg))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
