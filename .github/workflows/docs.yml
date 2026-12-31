@@ -53,6 +53,9 @@ jobs:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+        env:
+          # the address of the site when it has its own domain; empty otherwise
+          HEARTH_SITE: ${{ vars.HEARTH_SITE }}
       # whatever became of the other jobs of its run: the browser build is
       # only there once its own tests have passed
       - name: Find the latest browser build of main

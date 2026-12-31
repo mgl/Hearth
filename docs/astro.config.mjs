@@ -4,13 +4,17 @@ import { satteri } from '@astrojs/markdown-satteri';
 import starlight from '@astrojs/starlight';
 import { tableLabels } from './src/plugins/table-labels.mjs';
 
-// Served by GitHub Pages at https://mgl.github.io/Hearth/ (.github/workflows/docs.yml).
+// Served by GitHub Pages at https://mgl.github.io/Hearth/ (.github/workflows/docs.yml),
+// or at the address that HEARTH_SITE names, such as https://hearth.example/.
 // Pages takes the case of the repository's name into account.
+const home = new URL(process.env.HEARTH_SITE || 'https://mgl.github.io/Hearth/');
+const base = home.pathname.replace(/\/+$/, '');
+
 export default defineConfig({
-	site: 'https://mgl.github.io',
-	base: '/Hearth',
+	site: home.origin,
+	base: base || '/',
 	// Named by the notes of a release (.github/workflows/release.yml)
-	redirects: { '/guides/install': '/Hearth/start/install/' },
+	redirects: { '/guides/install': `${base}/start/install/` },
 	markdown: { processor: satteri({ hastPlugins: [tableLabels] }) },
 	integrations: [
 		starlight({
@@ -19,8 +23,8 @@ export default defineConfig({
 			logo: { src: './src/assets/hearth.svg' },
 			favicon: '/favicon.svg',
 			head: [
-				{ tag: 'meta', attrs: { property: 'og:image', content: 'https://mgl.github.io/Hearth/social.png' } },
-				{ tag: 'meta', attrs: { name: 'twitter:image', content: 'https://mgl.github.io/Hearth/social.png' } },
+				{ tag: 'meta', attrs: { property: 'og:image', content: `${home.origin}${base}/social.png` } },
+				{ tag: 'meta', attrs: { name: 'twitter:image', content: `${home.origin}${base}/social.png` } },
 			],
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/mgl/hearth' }],
 			editLink: { baseUrl: 'https://github.com/mgl/hearth/edit/main/docs/' },
