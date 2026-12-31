@@ -208,7 +208,7 @@ impl HearthApp {
                 id, done, total, ..
             } => {
                 if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
-                    self.files.insert(id, FileSlot::Transfer { done, total });
+                    self.transfer(id, done, total, cx);
                     self.remeasure(id);
                 }
             }
@@ -464,7 +464,7 @@ impl HearthApp {
             self.visible.push(m.clone());
             self.list.splice(n..n, 1);
             if m.outgoing {
-                self.watch_leaving(cx);
+                self.draw_once_slow(cx);
                 self.list.scroll_to_end();
             } else {
                 self.mark_read(window, cx);

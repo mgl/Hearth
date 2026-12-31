@@ -338,7 +338,7 @@ impl HearthApp {
             self.play_media(m.id, name.unwrap_or_default(), data, window, cx);
             return;
         }
-        self.fetch(m);
+        self.fetch(m, cx);
     }
 
     /// The file asked for is there.

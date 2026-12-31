@@ -90,7 +90,7 @@ use gpui_component::scroll::ScrollableElement;
 pub(crate) use kept::Kept;
 use lock::Lock;
 use menus::OnMenu;
-use messages::Composing;
+use messages::{Composing, is_slow};
 use panes::Panes;
 use parts::*;
 use picker::Picking;

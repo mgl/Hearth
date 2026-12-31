@@ -18,6 +18,8 @@ pub(super) enum FileSlot {
     Transfer {
         done: u64,
         total: u64,
+        /// When it started.
+        since: u64,
     },
     Ready {
         /// To save it: a desktop app saves files from the client instead.
@@ -278,7 +280,7 @@ impl HearthApp {
         let (conv, id) = (m.conv, m.id);
         if !matches!(self.files.get(&id), Some(FileSlot::Ready { .. })) {
             let total = m.attachment.as_ref().map_or(0, |a| a.size);
-            self.files.insert(id, FileSlot::Transfer { done: 0, total });
+            self.transfer(id, 0, total, cx);
             self.remeasure(id);
         }
         self.client.send(Command::SaveFile { conv, id, to });
@@ -302,7 +304,7 @@ impl HearthApp {
             }
             _ => {
                 self.save_when_ready.insert(m.id);
-                self.fetch(m);
+                self.fetch(m, cx);
             }
         }
     }
@@ -329,10 +331,22 @@ impl HearthApp {
         }
     }
 
-    pub(super) fn fetch(&mut self, m: &MessageView) {
-        let total = m.attachment.as_ref().map_or(0, |a| a.size);
+    /// A file comes or leaves. How far it is shows once it is slow.
+    pub(super) fn transfer(&mut self, id: MsgId, done: u64, total: u64, cx: &mut Context<Self>) {
+        let since = match self.files.get(&id) {
+            Some(FileSlot::Transfer { since, .. }) => *since,
+            _ => {
+                self.draw_once_slow(cx);
+                now_ms()
+            }
+        };
         self.files
-            .insert(m.id, FileSlot::Transfer { done: 0, total });
+            .insert(id, FileSlot::Transfer { done, total, since });
+    }
+
+    pub(super) fn fetch(&mut self, m: &MessageView, cx: &mut Context<Self>) {
+        let total = m.attachment.as_ref().map_or(0, |a| a.size);
+        self.transfer(m.id, 0, total, cx);
         self.client.send(Command::FetchFile {
             conv: m.conv,
             id: m.id,
@@ -344,7 +358,7 @@ impl HearthApp {
         let still = (cx.entity_id(), m.id);
         cx.default_global::<Stills>().aside.remove(&still);
         self.asked.insert(m.id);
-        self.fetch(m);
+        self.fetch(m, cx);
     }
 
     /// The picture seen on its own.
@@ -552,7 +566,7 @@ impl HearthApp {
         }
         let wanted = self.shows_picture(m, a) && !aside;
         if wanted && !self.files.contains_key(&m.id) {
-            self.fetch(m);
+            self.fetch(m, cx);
         }
         let slot = self.files.get(&m.id);
         // not over a menu, nor over the picture itself
@@ -563,9 +577,8 @@ impl HearthApp {
                 Some(FileSlot::Ready {
                     image: Some(image), ..
                 }) => return picture(m, a, image, frame, named, cx),
-                Some(FileSlot::Transfer { done, total }) => {
-                    // most are here at once: a 0% would only blink
-                    let part = (*done > 0).then(|| format!("{}%", percent(*done, *total)));
+                Some(FileSlot::Transfer { done, total, since }) => {
+                    let part = is_slow(*since).then(|| format!("{}%", percent(*done, *total)));
                     return frame
                         .flex()
                         .items_center()
@@ -699,11 +712,12 @@ pub(super) fn file_card(
 ) -> AnyElement {
     let mut moving = false;
     let (status, status_color) = match slot {
-        Some(FileSlot::Transfer { done, total }) if done < total => {
+        Some(FileSlot::Transfer { done, total, since }) if done < total => {
             moving = true;
             let pct = percent(*done, *total);
             let size = fmt_size(a.size);
             let how = match m.outgoing && m.status == MessageStatus::Pending {
+                _ if !is_slow(*since) => size.into(),
                 true => t!("%{size} · Uploading %{pct}%", size = size, pct = pct),
                 false => t!("%{size} · Downloading %{pct}%", size = size, pct = pct),
             };

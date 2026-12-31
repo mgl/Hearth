@@ -151,21 +151,21 @@ fn day_line(ts: u64, p: Pal) -> Div {
         .child(line())
 }
 
-/// Most messages leave at once: the marks of one that waits would only blink.
+/// Most messages leave, and most files come, at once: to say that one is on
+/// its way would only blink.
 const SLOW: Duration = Duration::from_secs(1);
 
-/// Whether a message has been waiting to leave for long enough to say so.
-fn is_slow(m: &MessageView) -> bool {
-    let since = now_ms().saturating_sub(m.ts);
-    m.status == MessageStatus::Pending && u128::from(since) >= SLOW.as_millis()
+/// Whether what started at `since` takes long enough to say so.
+pub(super) fn is_slow(since: u64) -> bool {
+    u128::from(now_ms().saturating_sub(since)) >= SLOW.as_millis()
 }
 
 impl HearthApp {
-    /// Draw the messages again once one that leaves now would be slow to.
-    pub(super) fn watch_leaving(&self, cx: &mut Context<Self>) {
+    /// Draw again once what starts now is slow.
+    pub(super) fn draw_once_slow(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SLOW).await;
-            let _ = this.update(cx, |this, cx| this.panes.draw_main(cx));
+            let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
     }
@@ -552,7 +552,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = m.id;
-        let pending = is_slow(&m);
+        let pending = m.status == MessageStatus::Pending && is_slow(m.ts);
         let failed = m.status == MessageStatus::Failed;
         let hover = p.muted.opacity(0.6);
         let attachment = m

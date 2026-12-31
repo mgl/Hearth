@@ -193,7 +193,7 @@ impl HearthApp {
                 continue;
             };
             if self.shows_picture(m, a) && !self.files.contains_key(&m.id) {
-                self.fetch(m);
+                self.fetch(m, cx);
             }
             tiles.push(self.media_tile(m, a, p, cx));
         }
