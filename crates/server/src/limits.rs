@@ -73,6 +73,9 @@ pub const FILES_WAITING: usize = 32;
 pub const DATAGRAM_RATE: (f64, f64) = (700.0, 1400.0);
 /// Outgoing control frames buffered per connection before it is considered stuck.
 pub const OUTBOX: usize = 4096;
+/// And their bytes: what one sender may send at once ([`BYTES_RATE`]), so
+/// that a client that does not read holds no more than that.
+pub const OUTBOX_BYTES: usize = 8 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests {
@@ -142,5 +145,6 @@ mod tests {
         assert_eq!(BYTES_RATE, (2.0 * MIB, 8.0 * MIB));
         assert_eq!(BYTES_RATE, (2_097_152.0, 8_388_608.0));
         assert_eq!(DATAGRAM_RATE, (700.0, 1400.0));
+        assert_eq!(OUTBOX_BYTES as f64, BYTES_RATE.1);
     }
 }

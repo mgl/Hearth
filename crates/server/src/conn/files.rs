@@ -8,6 +8,7 @@ use super::control::answer;
 use crate::Shared;
 use crate::cluster::front;
 use crate::limits::*;
+use crate::outbox::Outbox;
 use crate::telemetry::METRICS;
 use anyhow::{Result, anyhow};
 use hearth_proto::*;
@@ -36,11 +37,7 @@ pub(super) struct Files(mpsc::Sender<Chunk>);
 
 impl Files {
     /// Answers go to `tx`, and chunks read to `bulk_tx`.
-    pub fn start(
-        shared: Arc<Shared>,
-        tx: mpsc::Sender<ServerMsg>,
-        bulk_tx: mpsc::Sender<ServerMsg>,
-    ) -> Self {
+    pub fn start(shared: Arc<Shared>, tx: Outbox, bulk_tx: mpsc::Sender<ServerMsg>) -> Self {
         let (files, waiting) = mpsc::channel(FILES_WAITING);
         // Not a part of the connection's task: one that ends must not leave a
         // chunk half written.
@@ -63,7 +60,7 @@ impl Files {
 async fn work(
     shared: Arc<Shared>,
     mut waiting: mpsc::Receiver<Chunk>,
-    tx: mpsc::Sender<ServerMsg>,
+    tx: Outbox,
     bulk_tx: mpsc::Sender<ServerMsg>,
 ) -> Result<()> {
     let rate = shared.blobs.limits.read().rate as f64;

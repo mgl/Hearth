@@ -2,6 +2,7 @@
 //! of their identity (`cluster`).
 
 use crate::cluster::{Node, Refused};
+use crate::outbox::Outbox;
 use crate::store::{MAX_QUEUE_MSGS, Queued};
 use crate::wire::Wire;
 use bytes::Bytes;
@@ -10,7 +11,6 @@ use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc;
 
 /// Messages remembered per client, to tell the copies of its two owners apart:
 /// more than both queues hold.
@@ -60,7 +60,7 @@ pub struct Session {
     pub conn_id: u64,
     /// When it signed in, ms.
     pub since: u64,
-    tx: mpsc::Sender<ServerMsg>,
+    tx: Outbox,
     conn: Wire,
     /// Whether two owners send each message.
     twice: bool,
@@ -72,7 +72,7 @@ impl Session {
         identity: IdentityKey,
         conn_id: u64,
         since: u64,
-        tx: mpsc::Sender<ServerMsg>,
+        tx: Outbox,
         conn: Wire,
         twice: bool,
     ) -> Arc<Self> {
@@ -298,6 +298,8 @@ impl Sessions {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::limits::OUTBOX_BYTES;
+    use crate::outbox::{self, Waiting};
 
     fn message(id: u64) -> Queued {
         Queued {
@@ -308,8 +310,8 @@ pub(crate) mod tests {
         }
     }
 
-    pub fn session(room: usize, twice: bool) -> (Arc<Session>, mpsc::Receiver<ServerMsg>) {
-        let (tx, rx) = mpsc::channel(room);
+    pub fn session(room: usize, twice: bool) -> (Arc<Session>, Waiting) {
+        let (tx, rx) = outbox::sized(room, OUTBOX_BYTES);
         let (end, _) = tokio::io::duplex(64);
         let (conn, ..) = hearth_proto::tcp::start(end, 64, Duration::from_secs(60));
         let who = hearth_crypto::prims::random();
@@ -324,12 +326,12 @@ pub(crate) mod tests {
         }
 
         /// Another connection of the same identity, from before.
-        pub fn earlier(&self, conn_id: u64, tx: mpsc::Sender<ServerMsg>) -> Arc<Self> {
+        pub fn earlier(&self, conn_id: u64, tx: Outbox) -> Arc<Self> {
             Self::new(self.identity, conn_id, 0, tx, self.conn.clone(), self.twice)
         }
     }
 
-    fn got(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<u64> {
+    fn got(rx: &mut Waiting) -> Vec<u64> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .map(|m| match m {
                 ServerMsg::Deliver { id, .. } => id,
@@ -451,10 +453,10 @@ pub(crate) mod tests {
         let (old, mut old_rx) = session(10, false);
         all.open(&old);
         let who = old.identity;
-        let (tx, mut rx) = mpsc::channel(10);
+        let (tx, mut rx) = outbox::sized(10, OUTBOX_BYTES);
         let new = Session::new(who, 2, 0, tx, old.conn.clone(), false);
         all.open(&new);
-        assert_eq!(old_rx.recv().await, Some(ServerMsg::Replaced));
+        assert_eq!(old_rx.try_recv(), Ok(ServerMsg::Replaced));
         assert_eq!(all.deliver(&who, 1, message(1)), None);
         all.close(&old);
         new.catch_up(vec![]).await.unwrap();

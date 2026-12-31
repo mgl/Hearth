@@ -18,6 +18,7 @@ mod ids;
 mod kv;
 mod limits;
 mod networks;
+mod outbox;
 mod rooms;
 mod sessions;
 mod socket;
