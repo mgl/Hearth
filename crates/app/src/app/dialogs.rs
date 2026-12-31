@@ -353,8 +353,15 @@ impl HearthApp {
                 return false; // until it opened
             }
             Modal::Join(fields) => {
-                let [code, name] = fields.each_ref().map(|i| i.read(cx).value().to_string());
-                self.client.send(Command::JoinIdentity { code, name });
+                self.client.send(match self.linking {
+                    // the user saw the same number on both devices
+                    LinkStep::Compare { .. } => Command::ConfirmDevice,
+                    _ => {
+                        let [code, name] =
+                            fields.each_ref().map(|i| i.read(cx).value().to_string());
+                        Command::JoinIdentity { code, name }
+                    }
+                });
                 return false; // until the profile is there
             }
             Modal::AddMembers {

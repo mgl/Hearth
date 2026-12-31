@@ -43,13 +43,22 @@ removes the others (`engine/linking.rs`).
 2. The new device, still a new profile, uses the same relay. The user types the
    code there, and it writes to that address: first its keys, then, once it
    knows the ID, that it asks to belong to it, and its name.
-3. The user accepts it on the main device, which signs the new list, tells
+3. Both devices show six digits, which the user compares: the code alone would
+   let whoever read it answer for either device. The digits are a hash of the
+   ID, of the keys of the new device and of 32 random bytes from each device
+   (`hearth_crypto::link::check`). The new device sends the hash of its bytes
+   with its keys, and the bytes themselves only once it has those of the main
+   device; the main device gives its own only after that hash, and holds the
+   new device to it. Neither can so choose its bytes to reach given digits:
+   someone between the two has one chance in a million.
+4. The user accepts it on the main device, which signs the new list, tells
    everyone it knows, and gives a copy of the profile: contacts, groups,
    messages and the keys of files, but none of its own keys. The copy goes
    through the relay as a file does. It has the latest messages that fit in
    16 MiB.
-4. The new device takes the copy, keeps its own keys, and starts again under the
-   ID that these keys have as a device of that person.
+5. Once the user has said on the new device that the digits match, it takes the
+   copy, keeps its own keys, and starts again under the ID that these keys have
+   as a device of that person.
 
 To remove a device, the main one signs a list without it. The device learns it
 from that list and disconnects. Versions of the list follow the clock, so that

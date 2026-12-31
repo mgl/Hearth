@@ -19,6 +19,7 @@ pub(crate) struct State {
     devices: Vec<DeviceView>,
     connection: Connection,
     joining: Joining,
+    check: String,
     contacts: HashMap<IdentityKey, ContactView>,
     groups: HashMap<GroupId, GroupView>,
     blocked: HashMap<IdentityKey, String>,
@@ -35,6 +36,7 @@ impl State {
             devices: Vec::new(),
             connection: Connection::Connecting,
             joining: Joining::No,
+            check: String::new(),
             contacts: HashMap::new(),
             groups: HashMap::new(),
             blocked: HashMap::new(),
@@ -60,7 +62,12 @@ impl State {
             Event::Profile { display_name, .. } => self.name = display_name,
             Event::OwnDevices(d) => self.devices = d,
             Event::Linking(step) => {
+                self.check.clear();
                 self.joining = match step {
+                    LinkStep::Compare { check } => {
+                        self.check = check;
+                        Joining::Compare
+                    }
                     LinkStep::Waiting => Joining::Waiting,
                     LinkStep::Copying => Joining::Copying,
                     _ => Joining::No,
@@ -144,6 +151,7 @@ impl State {
             },
             connection: self.connection.clone(),
             joining: self.joining,
+            check: self.check.clone(),
             conversations,
         }
     }
@@ -431,13 +439,17 @@ mod tests {
     #[test]
     fn joining_shows_its_steps() {
         let mut s = State::new(key(1));
-        for (step, joining) in [
-            (LinkStep::Waiting, Joining::Waiting),
-            (LinkStep::Copying, Joining::Copying),
-            (LinkStep::Idle, Joining::No),
+        let check = "123 456".to_string();
+        for (step, joining, digits) in [
+            (LinkStep::Waiting, Joining::Waiting, ""),
+            (LinkStep::Compare { check }, Joining::Compare, "123 456"),
+            (LinkStep::Waiting, Joining::Waiting, ""),
+            (LinkStep::Copying, Joining::Copying, ""),
+            (LinkStep::Idle, Joining::No, ""),
         ] {
             assert_eq!(s.apply(Event::Linking(step)), Some(Change::Home));
-            assert_eq!(s.home().joining, joining);
+            let home = s.home();
+            assert_eq!((home.joining, &*home.check), (joining, digits));
         }
         let text = "wrong code".to_string();
         let error = Change::Error { text: text.clone() };

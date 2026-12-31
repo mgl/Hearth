@@ -12,10 +12,14 @@ calls, and show what you send, read or change on the others.
    device**. It shows a code, which serves once and for ten minutes.
 2. On the new device, start Hearth. If it asks for a relay, give the same one.
    Before you add anyone, choose **Link to my other device** and type the code.
-3. On the first device, check that the new one is yours and choose **Add it**.
+3. Both devices now show a number of six digits. Check that it is the same on
+   both, then choose **They match** on the new device and **Add it** on the
+   first one, in either order. If the numbers differ, or if the new device
+   shows none, someone else used the code: refuse, and start again with a new
+   code.
 
 On an Android phone, start the app and scan the QR code shown beside the code:
-it holds the relay too.
+it holds the relay too. The phone then shows the number to compare.
 
 The new device then gets your contacts, groups and messages. A file opens on it
 as long as the relay keeps it.

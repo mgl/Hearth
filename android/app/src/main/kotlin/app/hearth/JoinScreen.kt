@@ -29,7 +29,7 @@ import app.hearth.core.Joining
 
 /** A new profile: make this phone a device of someone who is on a computer. */
 @Composable
-fun JoinScreen(session: Session, joining: Joining) {
+fun JoinScreen(session: Session, joining: Joining, check: String) {
     var scanning by rememberSaveable { mutableStateOf(false) }
     var pasted by rememberSaveable { mutableStateOf("") }
     if (scanning && joining == Joining.NO) {
@@ -48,6 +48,17 @@ fun JoinScreen(session: Session, joining: Joining) {
         Alignment.CenterHorizontally,
     ) {
         Image(painterResource(R.drawable.flame), null, Modifier.size(120.dp))
+        if (joining == Joining.COMPARE) {
+            Text(check, style = MaterialTheme.typography.displaySmall)
+            Text(
+                "Your computer shows a number too. Go on only if it is this one: " +
+                    "otherwise someone else is answering.",
+                textAlign = TextAlign.Center,
+            )
+            Button(session::confirmJoin, Modifier.fillMaxWidth()) { Text("They match") }
+            TextButton(session::cancelJoin) { Text("Cancel") }
+            return@Column
+        }
         if (joining != Joining.NO) {
             CircularProgressIndicator()
             Text(

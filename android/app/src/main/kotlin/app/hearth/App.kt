@@ -43,7 +43,7 @@ fun App(session: Session) {
                 session.failure != null ->
                     Notice("This profile does not open", session.failure.orEmpty())
                 home == null || home.account == Account.LOADING -> Loading()
-                home.account == Account.NEW -> JoinScreen(session, home.joining)
+                home.account == Account.NEW -> JoinScreen(session, home.joining, home.check)
                 home.account == Account.REMOVED ->
                     Notice(
                         "This phone was removed",

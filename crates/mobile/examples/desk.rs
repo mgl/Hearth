@@ -78,7 +78,10 @@ async fn main() -> Result<()> {
                 relay.addr = seen.clone().unwrap_or(relay.addr);
                 println!("{}", DeviceLink { code, relay }.link());
             }
-            Event::Linking(LinkStep::Confirm { .. }) => alex.send(Command::ConfirmDevice),
+            Event::Linking(LinkStep::Confirm { check, .. }) => {
+                println!("The phone must show {check}");
+                alex.send(Command::ConfirmDevice);
+            }
             Event::Error(e) => eprintln!("{e}"),
             _ => {}
         }

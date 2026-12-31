@@ -126,10 +126,11 @@ async fn a_phone_joins_a_computer_and_writes() {
         let relay = relay.clone();
         let link = DeviceLink { code, relay }.link();
         phone.join(link, "Phone".into()).unwrap();
-        shows(&phone, "the wait", |c| {
-            (c.home().joining == Joining::Waiting).then_some(())
+        shows(&phone, "the digits", |c| {
+            let home = c.home();
+            (home.joining == Joining::Compare).then_some(home.check)
         })
-        .await;
+        .await
     };
     ask().await;
     phone.cancel_join();
@@ -138,12 +139,19 @@ async fn a_phone_joins_a_computer_and_writes() {
     })
     .await;
     main.send(Command::CancelLinking);
-    ask().await;
-    event(&main, "the request", |e| {
-        matches!(e, Event::Linking(LinkStep::Confirm { name }) if name == "Phone").then_some(())
+    let digits = ask().await;
+    let on_main = event(&main, "the request", |e| match e {
+        Event::Linking(LinkStep::Confirm { name, check }) if name == "Phone" => Some(check),
+        _ => None,
     })
     .await;
+    assert_eq!(digits, on_main);
     main.send(Command::ConfirmDevice);
+    phone.confirm_join();
+    shows(&phone, "the wait or the copy", |c| {
+        (c.home().joining != Joining::Compare).then_some(())
+    })
+    .await;
     joined(&phone).await;
     phone.stop();
     assert!(phone.next().await.is_none(), "it has stopped");

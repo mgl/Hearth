@@ -23,6 +23,9 @@ pub struct Home {
     pub account: Account,
     pub connection: Connection,
     pub joining: Joining,
+    /// The digits to compare with those of the main device, while
+    /// [`Joining::Compare`].
+    pub check: String,
     /// Pinned ones first, then the latest message first.
     pub conversations: Vec<Conversation>,
 }
@@ -48,6 +51,9 @@ pub enum Connection {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Joining {
     No,
+    /// The main device answered: the user compares the digits that both show
+    /// ([`Home::check`]), and says so with `confirm_join`.
+    Compare,
     /// The main device asks its user.
     Waiting,
     Copying,

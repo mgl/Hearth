@@ -183,7 +183,9 @@ pub enum Command {
     /// Show a code that adds a device to this identity, for ten minutes.
     /// Main device only. How it goes: [`Event::Linking`].
     LinkDevice,
-    /// Take the device that asked ([`LinkStep::Confirm`]).
+    /// Both devices show the same digits. Main device: take the one that asked
+    /// ([`LinkStep::Confirm`]). New device: take the profile
+    /// ([`LinkStep::Compare`]).
     ConfirmDevice,
     /// Stop adding a device, or joining an identity.
     CancelLinking,
@@ -1270,8 +1272,12 @@ pub enum LinkStep {
     Idle,
     /// Main device: the code to type on the new one.
     Code(String),
-    /// Main device: this one typed it, and waits for our answer.
-    Confirm { name: String },
+    /// Main device: this one typed it, and waits for our answer. To give only
+    /// if it shows `check` too: six digits, in two groups.
+    Confirm { name: String, check: String },
+    /// New device: the main one answered. To go on with
+    /// [`Command::ConfirmDevice`] only if it shows `check` too.
+    Compare { check: String },
     /// New device: waiting for the main one.
     Waiting,
     /// The profile is being copied.
