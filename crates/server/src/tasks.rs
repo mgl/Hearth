@@ -19,9 +19,9 @@ const MAINTENANCE: Duration = Duration::from_secs(15);
 const BUCKET: Duration = Duration::from_secs(3600);
 
 /// Whether an address has to show that it is its own before anything is spent
-/// on it.
+/// on it: always when it is that of another relay, which no limit keeps out.
 fn must_prove(peer: bool, proved: bool, doubtful: impl FnOnce() -> bool) -> bool {
-    !peer && !proved && doubtful()
+    !proved && (peer || doubtful())
 }
 
 /// Take the QUIC connections of clients and of the other relays.
@@ -187,6 +187,7 @@ mod tests {
         assert!(must_prove(false, false, || true));
         assert!(!must_prove(false, false, || false));
         assert!(!must_prove(false, true, || true), "once is enough");
-        assert!(!must_prove(true, false, || true), "another relay");
+        assert!(must_prove(true, false, || false), "another relay always");
+        assert!(!must_prove(true, true, || true));
     }
 }
