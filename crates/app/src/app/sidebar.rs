@@ -4,7 +4,6 @@
 use super::*;
 use gpui::{KeyDownEvent, ScrollStrategy};
 use gpui_component::menu::ContextMenuExt;
-use gpui_component::scroll::ScrollableElement;
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
 use std::rc::Rc;
 

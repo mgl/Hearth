@@ -259,13 +259,13 @@ impl HearthApp {
     }
 
     /// Our contacts, and whether each may call us.
-    fn callers(&self, p: Pal, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn callers(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let mut contacts: Vec<_> = self.contacts.values().filter(|c| c.accepted).collect();
         contacts.sort_by_key(|c| c.name.to_lowercase());
         v_flex()
             .id("callers-list")
             .max_h(px(260.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .gap_2()
             .when(contacts.is_empty(), |d| {
                 d.child(small(t!("No contacts available."), p))

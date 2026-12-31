@@ -171,6 +171,11 @@ impl HearthApp {
         }
         let older = self.visible.len() - before.len();
         self.list.splice(0..0, older);
+        if older > 0 {
+            // the scroll bar counts them before they are drawn
+            let list = self.list.clone();
+            list.with_uniform_item_height(conversation::MESSAGE_H);
+        }
         // what was first may follow messages of its day, or its author
         if older > 0 && !before.is_empty() {
             self.list.remeasure_items(older..older + 1);

@@ -11,6 +11,10 @@ use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 /// column.
 pub(super) const COLUMN_W: f32 = 960.;
 
+/// The usual height of a message: the scroll bar counts on it for those not
+/// drawn yet.
+pub(super) const MESSAGE_H: Pixels = px(44.);
+
 impl HearthApp {
     pub(super) fn remeasure(&mut self, id: MsgId) {
         if let Some(ix) = self.visible.iter().rposition(|m| m.id == id) {
@@ -133,7 +137,8 @@ impl HearthApp {
 
     pub(super) fn rebuild_visible(&mut self) {
         self.visible = self.open_messages();
-        self.list.reset(self.visible.len());
+        self.list
+            .reset_with_uniform_height(self.visible.len(), MESSAGE_H);
         self.list.scroll_to_end();
     }
 
@@ -168,7 +173,6 @@ impl HearthApp {
         self.current = conv;
         self.channel = channel;
         self.marked = None;
-        self.arrived = None;
         // they were about the messages that leave
         self.reacting = None;
         self.close_picker(window, cx);
@@ -378,17 +382,15 @@ impl HearthApp {
             .when(self.visible.is_empty() && !self.is_request(conv), |d| {
                 d.child(self.render_empty(conv, p))
             })
-            .child(appear(
-                SharedString::from(format!("messages-{conv:?}-{:?}", self.channel)),
-                div().flex_1().min_h_0().w_full().child(
-                    list(
-                        self.list.clone(),
-                        cx.processor(|this, ix: usize, _w, cx| this.render_message(ix, cx)),
-                    )
-                    .size_full()
-                    .pb_3(),
-                ),
-            ))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.render_messages(cx))
+                    .vertical_scrollbar(&self.list),
+            )
             .map(|d| self.mention_keys(d, cx))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.composing.is_some() {
@@ -407,6 +409,25 @@ impl HearthApp {
             .children(self.render_mentions(p, cx))
             .child(self.render_composer(conv, p, cx))
             .into_any_element()
+    }
+
+    fn render_messages(&self, cx: &mut Context<Self>) -> Div {
+        let (all, width) = (self.list.clone(), self.list_width.clone());
+        let messages = list(
+            self.list.clone(),
+            cx.processor(|this, ix: usize, _w, cx| this.render_message(ix, cx)),
+        );
+        div()
+            .size_full()
+            // at another width, the list forgets the heights of those it does
+            // not draw: the scroll bar, drawn next, would jump
+            .on_children_prepainted(move |bounds, _, _| {
+                let now = bounds.first().map(|b| b.size.width);
+                if width.replace(now) != now {
+                    all.clone().with_uniform_item_height(MESSAGE_H);
+                }
+            })
+            .child(messages.size_full().pb_3())
     }
 
     /// How much of a conversation was dropped, until the user has seen it.

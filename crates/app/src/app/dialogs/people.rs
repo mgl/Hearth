@@ -279,7 +279,7 @@ impl HearthApp {
         let rows = v_flex()
             .id("common-groups")
             .max_h(px(160.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .mx(px(-8.))
             .children(rows);
         Some(field(t!("Groups in common"), rows, p))

@@ -7,6 +7,7 @@ use super::*;
 use gpui::{Anchor, ClipboardEntry, MouseButton, Point};
 use gpui_component::popover::Popover;
 use hearth_client::markup::{plain, shows_nothing};
+use std::time::Duration;
 
 /// Lines of a passage quoted that show above an answer.
 const QUOTE_LINES: usize = 6;
@@ -150,7 +151,25 @@ fn day_line(ts: u64, p: Pal) -> Div {
         .child(line())
 }
 
+/// Most messages leave at once: the marks of one that waits would only blink.
+const SLOW: Duration = Duration::from_secs(1);
+
+/// Whether a message has been waiting to leave for long enough to say so.
+fn is_slow(m: &MessageView) -> bool {
+    let since = now_ms().saturating_sub(m.ts);
+    m.status == MessageStatus::Pending && u128::from(since) >= SLOW.as_millis()
+}
+
 impl HearthApp {
+    /// Draw the messages again once one that leaves now would be slow to.
+    pub(super) fn watch_leaving(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW).await;
+            let _ = this.update(cx, |this, cx| this.panes.draw_main(cx));
+        })
+        .detach();
+    }
+
     pub(super) fn update_message(
         &mut self,
         conv: ConvId,
@@ -421,19 +440,13 @@ impl HearthApp {
             && prev.is_some_and(|q| {
                 q.call.is_none() && q.from == m.from && m.ts.saturating_sub(q.ts) < 5 * 60_000
             });
-        let (id, ts) = (m.id, m.ts);
+        let ts = m.ts;
         let row = match m.call {
             Some(end) => self.render_call_line(&m, end, p, cx),
             None => self.render_row(ix, m, grouped, p, cx),
         };
         // the row in the column, under its day if it is the first of it
         let row = div().w_full().max_w(px(COLUMN_W)).mx_auto().child(row);
-        let row = match self.arrived == Some(id) {
-            true => {
-                appear(SharedString::from(format!("arrived-{}", hex(&id))), row).into_any_element()
-            }
-            false => row.into_any_element(),
-        };
         v_flex()
             .w_full()
             .when(ix == 0, |d| d.children(self.forgotten_line(p, cx)))
@@ -539,7 +552,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = m.id;
-        let pending = m.status == MessageStatus::Pending;
+        let pending = is_slow(&m);
         let failed = m.status == MessageStatus::Failed;
         let hover = p.muted.opacity(0.6);
         let attachment = m
@@ -602,10 +615,17 @@ impl HearthApp {
                         )
                     }),
             )
-            .when(pending, |d| {
-                d.child(div().pt_1().child(icon(I::Clock, 12., p.muted_fg)))
-            })
-            .children(self.read_mark(&m, p));
+            // the text keeps its width when one comes
+            .when(m.outgoing, |d| {
+                let clock = || div().pt_1().child(icon(I::Clock, 12., p.muted_fg));
+                let mark = h_flex().flex_none().min_w(px(14.)).justify_end();
+                d.child(
+                    mark.when(pending, |d| d.child(clock()))
+                        .children(self.read_mark(&m, p)),
+                )
+            });
+        // from here on, its row and what can be done with it are one thing
+        let lit = [self.hovered, self.handled, self.reacting].contains(&Some(id));
         let row = h_flex()
             .items_start()
             .gap_3()
@@ -636,15 +656,15 @@ impl HearthApp {
             // a finger is over nothing: a long press opens the menu instead
             .on_hover(cx.listener(move |this, over: &bool, window, cx| {
                 if *over && !window.last_input_was_touch() {
-                    this.hovered = Some(id);
+                    (this.hovered, this.handled) = (Some(id), None);
                 } else {
                     this.hovered.take_if(|h| *h == id);
                 }
                 this.panes.draw_main(cx);
             }))
             .when(self.marked == Some(m.id), |d| d.bg(p.warning.opacity(0.12)))
-            .on_menu(Self::shows_menu(id, cx))
-            .hover(move |s| s.bg(hover));
+            .when(lit, |d| d.bg(hover))
+            .on_menu(Self::shows_menu(id, cx));
         let row = if grouped {
             row.py_0p5()
                 .child(div().w(px(40.)).flex_none())
@@ -684,8 +704,7 @@ impl HearthApp {
                 )
         };
         // only where they show: they would be a third of the work of a frame
-        let shown = [self.hovered, self.reacting].contains(&Some(id));
-        let actions = shown && !self.is_request(m.conv);
+        let actions = lit && !self.is_request(m.conv);
         row.when(actions, |d| d.child(self.render_actions(m, grouped, p, cx)))
     }
 
@@ -899,7 +918,13 @@ impl HearthApp {
 
     /// What can be done with a message, shown under the pointer: beside its
     /// author if there is room, or else over the end of the message before.
-    fn render_actions(&self, m: MessageView, grouped: bool, p: Pal, cx: &mut Context<Self>) -> Div {
+    fn render_actions(
+        &self,
+        m: MessageView,
+        grouped: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let top = if grouped { -14. } else { 4. };
         let (id, outgoing) = (m.id, m.outgoing);
         let button = |name: &str, what: I, tip: Cow<'static, str>| {
@@ -971,6 +996,16 @@ impl HearthApp {
                 this.delete_message(&m, window, cx)
             }));
         h_flex()
+            .id("actions")
+            // it goes over the message before, which must not take the pointer
+            .block_mouse_except_scroll()
+            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                match over {
+                    true => this.handled = Some(id),
+                    false => drop(this.handled.take_if(|h| *h == id)),
+                }
+                this.panes.draw_main(cx);
+            }))
             .absolute()
             .top(px(top))
             .right(px(8.))

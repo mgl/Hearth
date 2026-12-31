@@ -4,8 +4,8 @@
 
 use super::sending::ToSend;
 use super::*;
+use gpui_component::TITLE_BAR_HEIGHT;
 use gpui_component::dialog::{Dialog, DialogFooter};
-use gpui_component::{TITLE_BAR_HEIGHT, scroll::ScrollableElement};
 use std::cell::Cell;
 
 mod devices;

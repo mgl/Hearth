@@ -54,8 +54,7 @@ impl HearthApp {
     pub(super) fn present_face(&self, id: &IdentityKey, size: f32, around: Hsla, p: Pal) -> Div {
         let presence = self.presence_of(id);
         marked(self.face(id, size), size, around, |width| {
-            let mark = mark(presence, width, p)?;
-            Some(appear(format!("here-{}", hex(id)), mark))
+            mark(presence, width, p)
         })
     }
 

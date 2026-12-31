@@ -564,14 +564,15 @@ impl HearthApp {
                     image: Some(image), ..
                 }) => return picture(m, a, image, frame, named, cx),
                 Some(FileSlot::Transfer { done, total }) => {
-                    let pct = percent(*done, *total);
+                    // most are here at once: a 0% would only blink
+                    let part = (*done > 0).then(|| format!("{}%", percent(*done, *total)));
                     return frame
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_xs()
                         .text_color(p.muted_fg)
-                        .child(format!("{pct}%"))
+                        .children(part)
                         .into_any_element();
                 }
                 // failed, or not displayable: the file card
