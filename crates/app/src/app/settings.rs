@@ -232,8 +232,8 @@ pub(super) fn wide(
 fn miniature(dark: bool) -> Div {
     // as in theme.json
     let (bg, side, line) = match dark {
-        true => (0x1e2026, 0x15161b, 0x4b505d),
-        false => (0xffffff, 0xe4e7ee, 0xb9bdc9),
+        true => (0x111213, 0x0b0b0c, 0x3a3c41),
+        false => (0xffffff, 0xf1f1f3, 0xc4c6cc),
     };
     let [bg, side, line] = [bg, side, line].map(gpui::rgb);
     let bar = |w: f32| div().h(px(4.)).w(px(w)).rounded_full().bg(line);

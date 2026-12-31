@@ -92,9 +92,9 @@
         "sidebar.primary.background": "#ededef",
         "sidebar.primary.foreground": "#111213",
         "slider.background": "#ededef",
-        "slider.thumb.background": "#ffffff",
-        "switch.background": "#4a4c52",
-        "switch.thumb.background": "#ffffff",
+        "slider.thumb.background": "#111213",
+        "switch.background": "#5d6067",
+        "switch.thumb.background": "#111213",
         "progress.bar.background": "#ededef",
         "overlay": "#00000099"
       }
