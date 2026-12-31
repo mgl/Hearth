@@ -184,8 +184,9 @@ impl Engine {
         self.ensure_contact(from, false);
         let name = clean_name(name);
         if let Some(c) = self.st.contacts.get_mut(&from) {
-            if !c.accepted && c.name == short(&from) && !name.is_empty() {
-                c.name = format!("{name} (?)");
+            // once: they cannot then take the name of someone else
+            if c.name == short(&from) && !name.is_empty() {
+                c.name = doubted(&name);
             }
             if c.announced.is_none() {
                 // they may have turned ours away until they added us

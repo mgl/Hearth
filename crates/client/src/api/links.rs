@@ -1,4 +1,9 @@
 //! Links that add a contact or join a group.
+//!
+//! They lead to a page of the website, since most messengers make nothing of
+//! a `hearth://` link. That page opens the app, or says how to get it. What
+//! the link says is after its `#`, which browsers send to no server: whoever
+//! hosts the page learns neither who invites nor how to join.
 
 use super::{Command, Relay};
 use hearth_crypto::sender_key::GroupId;
@@ -6,10 +11,39 @@ use hearth_crypto::{identity_to_string, parse_identity};
 use hearth_proto::{IdentityKey, hex};
 use serde::{Deserialize, Serialize};
 
+/// The address of the website, `HEARTH_SITE` when this is compiled.
+const SITE: &str = match option_env!("HEARTH_SITE") {
+    Some(site) if !site.is_empty() => site,
+    _ => "https://mgl.github.io/Hearth/",
+};
+/// How the links that the system opens in the app begin.
+const APP: &str = "hearth://";
+
+/// The address of a page of the website.
+pub fn page(path: &str) -> String {
+    format!("{}/{path}", SITE.trim_end_matches('/'))
+}
+
+/// A link that anyone can open: it leads to the website.
+fn shared(path: &str) -> String {
+    page(&format!("invite/#{path}"))
+}
+
+/// What a link says, whether it opens the app or leads to a page. Any page: the
+/// website may have had another address when the link was made.
+fn said(link: &str) -> Option<&str> {
+    let link = link.trim();
+    link.strip_prefix(APP).or_else(|| {
+        let (_, said) = link.strip_prefix("https://")?.split_once('#')?;
+        Some(said)
+    })
+}
+
 /// What a friend needs to reach you, shared as a link:
-/// `hearth://add/<ID>?relay=<host:port>&pin=<hex>&name=<name>`. Pasted in
-/// the app, it adds the contact and, for a profile without a relay yet,
-/// joins theirs ([`Command::AcceptInvite`]).
+/// `<website>/invite/#add/<ID>?relay=<host:port>&pin=<hex>&name=<name>`, or
+/// `hearth://add/…` for the app alone. Opened, or pasted in the app, it adds
+/// the contact and, for a profile without a relay yet, joins theirs
+/// ([`Command::AcceptInvite`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Invite {
     pub id: IdentityKey,
@@ -18,10 +52,11 @@ pub struct Invite {
 }
 
 impl Invite {
-    const PREFIX: &str = "hearth://add/";
+    const PREFIX: &str = "add/";
 
     pub fn link(&self) -> String {
-        let mut q = Query::new(Self::PREFIX, &identity_to_string(&self.id));
+        let id = identity_to_string(&self.id);
+        let mut q = Query::new(shared(&format!("{}{id}", Self::PREFIX)));
         q.relay(self.relay.as_ref());
         q.name(&self.name);
         q.link
@@ -29,15 +64,14 @@ impl Invite {
 
     /// An invite link, or a bare ID (an invite without a relay or a name).
     pub fn parse(s: &str) -> Option<Self> {
-        let s = s.trim();
-        let Some(rest) = s.strip_prefix(Self::PREFIX) else {
-            return parse_identity(s).map(|id| Self {
+        let Some(said) = said(s) else {
+            return parse_identity(s.trim()).map(|id| Self {
                 id,
                 name: String::new(),
                 relay: None,
             });
         };
-        let (id, params) = Params::parse(rest)?;
+        let (id, params) = Params::parse(said.strip_prefix(Self::PREFIX)?)?;
         Some(Self {
             id: parse_identity(id)?,
             name: params.name,
@@ -47,8 +81,8 @@ impl Invite {
 }
 
 /// What it takes to join a group, shared as a link:
-/// `hearth://join/<group>/<secret>?admin=<ID>&relay=…&pin=…&name=…`. The
-/// administrators it names are asked ([`Command::JoinGroup`]), and any of
+/// `<website>/invite/#join/<group>/<secret>?admin=<ID>&relay=…&pin=…&name=…`,
+/// or `hearth://join/…`. The administrators it names are asked ([`Command::JoinGroup`]), and any of
 /// them lets in whoever has the secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupInvite {
@@ -60,14 +94,14 @@ pub struct GroupInvite {
 }
 
 impl GroupInvite {
-    const PREFIX: &str = "hearth://join/";
+    const PREFIX: &str = "join/";
     /// Administrators named in a link: enough for one to be online, and few
     /// enough for the link to stay short.
     pub const ADMINS: usize = 3;
 
     pub fn link(&self) -> String {
-        let path = format!("{}/{}", hex(&self.group), hex(&self.link));
-        let mut q = Query::new(Self::PREFIX, &path);
+        let (group, link) = (hex(&self.group), hex(&self.link));
+        let mut q = Query::new(shared(&format!("{}{group}/{link}", Self::PREFIX)));
         for a in self.admins.iter().take(Self::ADMINS) {
             q.param("admin", &identity_to_string(a));
         }
@@ -77,7 +111,7 @@ impl GroupInvite {
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        let (path, params) = Params::parse(s.trim().strip_prefix(Self::PREFIX)?)?;
+        let (path, params) = Params::parse(said(s)?.strip_prefix(Self::PREFIX)?)?;
         let (group, link) = path.split_once('/')?;
         if !(1..=Self::ADMINS).contains(&params.admins.len()) {
             return None;
@@ -107,7 +141,7 @@ impl DeviceLink {
     const PREFIX: &str = "hearth://device/";
 
     pub fn link(&self) -> String {
-        let mut q = Query::new(Self::PREFIX, &self.code);
+        let mut q = Query::new(format!("{}{}", Self::PREFIX, self.code));
         q.relay(Some(&self.relay));
         q.link
     }
@@ -143,6 +177,14 @@ impl Link {
         }
     }
 
+    /// What to share it as.
+    pub fn link(&self) -> String {
+        match self {
+            Self::Contact(i) => i.link(),
+            Self::Group(i) => i.link(),
+        }
+    }
+
     pub fn open(self) -> Command {
         match self {
             Self::Contact(i) => Command::AcceptInvite(i),
@@ -158,8 +200,7 @@ struct Query {
 }
 
 impl Query {
-    fn new(prefix: &str, path: &str) -> Self {
-        let link = format!("{prefix}{path}");
+    fn new(link: String) -> Self {
         Self { link, sep: '?' }
     }
 
@@ -183,6 +224,11 @@ impl Query {
     fn name(&mut self, name: &str) {
         if !name.is_empty() {
             self.param("name", name);
+            // messengers leave a dot at the end out of the link
+            if self.link.ends_with('.') {
+                self.link.pop();
+                self.link.push_str("%2E");
+            }
         }
     }
 }
@@ -288,7 +334,7 @@ mod tests {
             (relay.addr.clone(), relay.pins.clone())
         );
         let link = full.link();
-        assert!(link.starts_with("hearth://add/"), "{link}");
+        assert!(link.starts_with(&page("invite/#add/")), "{link}");
         assert!(link.contains("?relay=%5B::1%5D:7443&pin=abab"), "{link}");
         assert!(
             link.ends_with("&name=Zo%C3%A9%20%26%20co%2F100%25"),
@@ -305,7 +351,7 @@ mod tests {
         };
         assert_eq!(
             bare.link(),
-            format!("hearth://add/{}", hearth_crypto::identity_to_string(&id))
+            page(&format!("invite/#add/{}", identity_to_string(&id)))
         );
         assert_eq!(Invite::parse(&bare.link()), Some(bare.clone()));
         // a bare ID is an invite with nothing else
@@ -313,6 +359,19 @@ mod tests {
             Invite::parse(&hearth_crypto::identity_to_string(&id)),
             Some(bare)
         );
+        // the same for the app alone, or from another address of the website
+        let (_, said) = link.split_once('#').unwrap();
+        for start in ["hearth://", "https://hearth.example/app/?lang=fr#"] {
+            let link = format!("{start}{said}");
+            assert_eq!(Invite::parse(&link), Some(full.clone()), "{link}");
+        }
+        // a dot at the end would be left out by who makes the link clickable
+        let jr = Invite {
+            name: "Sam Jr.".into(),
+            ..full
+        };
+        assert!(jr.link().ends_with("&name=Sam%20Jr%2E"));
+        assert_eq!(Invite::parse(&jr.link()), Some(jr));
         // unknown parameters are ignored, a relay without pins is trusted on first use
         let link = format!(
             "hearth://add/{}?v=2&relay=r.example:7443",
@@ -323,12 +382,29 @@ mod tests {
     }
 
     #[test]
+    fn a_page_is_on_the_website() {
+        let page = page("start/relay/");
+        let path = page.strip_prefix("https://").unwrap();
+        assert!(
+            path.ends_with("/start/relay/") && !path.contains("//"),
+            "{page}"
+        );
+        if option_env!("HEARTH_SITE").is_none_or(str::is_empty) {
+            assert_eq!(page, "https://mgl.github.io/Hearth/start/relay/");
+        }
+    }
+
+    #[test]
     fn a_broken_invite_is_refused() {
         let id = hearth_crypto::identity_to_string(&hearth_crypto::Identity::generate().public);
         for bad in [
             format!("hearth://add/{id}?relay=host:1%0D/%0D"),
             format!("hearth://add/{id}?relay=my%20host:1"),
             String::new(),
+            format!("http://hearth.example/invite/#add/{id}"),
+            format!("https://hearth.example/invite/add/{id}"),
+            format!("https://hearth.example/invite/#{id}"),
+            "https://hearth.example/invite/#add/".into(),
             "hearth://add/".into(),
             "hearth://add/notanid".into(),
             // `0` is not a base58 digit: `x` could still decode to a key
@@ -359,16 +435,18 @@ mod tests {
         };
         let link = full.link();
         let start = format!(
-            "hearth://join/{}/{}?admin=",
+            "invite/#join/{}/{}?admin=",
             "ab".repeat(16),
             "01".repeat(16)
         );
+        let start = page(&start);
         assert!(link.starts_with(&start), "{link}");
         assert_eq!(
             GroupInvite::parse(&format!(" {link}\n")),
             Some(full.clone())
         );
         let parsed = Link::parse(&link).unwrap();
+        assert_eq!(parsed.link(), link);
         assert_eq!(parsed.relay(), full.relay.as_ref());
         assert_eq!(parsed, Link::Group(full.clone()));
         let crowd = GroupInvite {
@@ -379,7 +457,9 @@ mod tests {
         let kept = GroupInvite::parse(&crowd.link()).unwrap().admins;
         assert_eq!(kept, crowd.admins[..GroupInvite::ADMINS]);
         let contact = Invite::parse(&identity_to_string(&kept[0])).unwrap();
-        assert_eq!(Link::parse(&contact.link()), Some(Link::Contact(contact)));
+        let parsed = Link::parse(&contact.link()).unwrap();
+        assert_eq!(parsed.link(), contact.link());
+        assert_eq!(parsed, Link::Contact(contact));
 
         let (g, admin) = ("ab".repeat(16), identity_to_string(&kept[0]));
         for bad in [
@@ -411,6 +491,8 @@ mod tests {
         let link = full.link();
         assert!(DeviceLink::parse(&format!(" {link}\n")) == Some(full));
         assert_eq!(Link::parse(&link), None);
+        let shared = link.replace("hearth://", "https://hearth.example/#");
+        assert!(DeviceLink::parse(&shared).is_none(), "{shared}");
         for bad in [
             format!("hearth://device/{code}"),
             format!("hearth://device/{}?relay=r:1", &code[1..]),

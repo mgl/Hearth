@@ -193,7 +193,7 @@ impl Engine {
     fn name_in_group(&self, from: &IdentityKey, g: &Group) -> String {
         let says = g.people.get(from).filter(|p| !p.name.is_empty());
         let name = match says.filter(|_| !self.st.contacts.contains_key(from)) {
-            Some(p) => format!("{} (?)", p.name), // no one vouches for it
+            Some(p) => doubted(&p.name),
             None => self.name_of(from),
         };
         format!("{name} · {}", g.state.name)

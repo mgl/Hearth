@@ -1,0 +1,211 @@
+---
+// Where invite links lead (crates/client/src/api/links.rs): opens the app, or
+// says how to get it. What the link says is after its `#`: it stays in the
+// browser, and this page sends it to nobody.
+import logo from '../assets/hearth.svg';
+import '../styles/custom.css';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="light dark" />
+		<meta name="referrer" content="no-referrer" />
+		<meta name="robots" content="noindex" />
+		<!-- what a messenger shows of the link -->
+		<meta property="og:title" content="You are invited to Hearth" />
+		<meta property="og:description" content="Write, talk and show your screen, encrypted end to end. No account." />
+		<meta property="og:image" content={new URL(`${base}/social.png`, Astro.site).href} />
+		<link rel="icon" href={`${base}/favicon.svg`} />
+		<title>You are invited to Hearth</title>
+	</head>
+	<body>
+		<main data-base={base}>
+			<img src={logo.src} width="64" height="64" alt="Hearth" />
+			<h1 id="title">You are invited to Hearth</h1>
+			<p id="about"></p>
+			<p id="relay" class="quiet" hidden></p>
+			<p id="told" class="told" hidden></p>
+			<ul id="ways" hidden>
+				<li><a id="open" class="button first"></a><small id="openHelp"></small></li>
+				<li><a id="browser" class="button"></a><small id="browserHelp"></small></li>
+				<li><a id="install" class="button" href={`${base}/start/install/`}></a><small id="installHelp"></small></li>
+			</ul>
+			<button id="copy" type="button" hidden></button>
+			<noscript>This page needs JavaScript to read the invitation. You can also paste the link in Hearth.</noscript>
+		</main>
+		<script>
+			import { texts } from '../scripts/invite-texts';
+
+			const tags = Object.keys(texts);
+			const mine = navigator.languages.flatMap((l) => {
+				const same = tags.find((t) => t.toLowerCase() === l.toLowerCase());
+				return same ?? tags.find((t) => t.split('-')[0] === l.toLowerCase().split('-')[0]) ?? [];
+			});
+			const lang = mine[0] ?? 'en';
+			const t = texts[lang];
+			document.documentElement.lang = lang;
+
+			const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+			const say = (id: string, text: string) => {
+				get(id).textContent = text;
+				get(id).hidden = false;
+			};
+			const { base } = document.querySelector('main')!.dataset;
+			const agent = (navigator as { userAgentData?: { mobile: boolean } }).userAgentData;
+			// an iPad says that it is a Mac
+			const phone =
+				agent?.mobile ?? (/Android|iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+
+			/** What the link says, if it is one that Hearth opens. */
+			const read = () => {
+				const said = location.hash.slice(1);
+				const id = '[1-9A-HJ-NP-Za-km-z]{32,64}';
+				const known = new RegExp(`^(add/${id}|join/[0-9a-f]{32}/[0-9a-f]{32})([?]|$)`).test(said);
+				return known ? { said, params: new URLSearchParams(said.split('?')[1] ?? '') } : undefined;
+			};
+
+			const show = () => {
+				const invite = read();
+				const name = invite?.params.get('name')?.trim().slice(0, 64);
+				const relay = invite?.params.get('relay')?.slice(0, 128);
+				const title = !name ? t.nobody : invite?.said.startsWith('add/') ? t.person : t.group;
+				// not `replace` with the name as it is: `$&` means something there
+				say('title', title.replace('{name}', () => name ?? ''));
+				document.title = get('title').textContent!;
+				say('about', t.about);
+				get('relay').hidden = true;
+				get('told').hidden = true;
+				if (!invite) {
+					get('ways').hidden = get('copy').hidden = true;
+					return say('told', t.broken);
+				}
+				if (relay) say('relay', t.relay.replace('{relay}', () => relay));
+				// on a phone, only the browser version, in Chromium
+				if (phone && !agent) say('told', t.phone);
+				get('ways').hidden = phone && !agent;
+				for (const id of ['open', 'install']) get(id).parentElement!.hidden = phone;
+				say('open', t.open);
+				say('openHelp', t.openHelp);
+				say('browser', t.browser);
+				say('browserHelp', agent ? t.browserHelp : t.browserNot);
+				say('install', t.install);
+				say('installHelp', t.installHelp);
+				say('copy', t.copy);
+				const app = `hearth://${invite.said}`;
+				get<HTMLAnchorElement>('open').href = app;
+				if (agent) get<HTMLAnchorElement>('browser').href = `${base}/app/#${invite.said}`;
+				else get('browser').removeAttribute('href');
+				// Chromium asks before it opens an app, and does nothing without
+				// one. Other browsers show an error in place of the page.
+				if (agent && !phone) setTimeout(() => (location.href = app), 300);
+			};
+			// once the page is there: opening an app stops what still loads
+			addEventListener('load', show);
+			addEventListener('hashchange', show);
+			get('copy').addEventListener('click', async () => {
+				await navigator.clipboard.writeText(location.href);
+				get('copy').textContent = t.copied;
+				setTimeout(() => (get('copy').textContent = t.copy), 1500);
+			});
+		</script>
+		<style is:global>
+			:root {
+				color-scheme: light dark;
+			}
+			body {
+				--text: light-dark(#2a1a12, #ffe9d6);
+				--quiet: light-dark(#7a6052, #c9b3a5);
+				--line: light-dark(#ead9cc, #3a2d26);
+				display: grid;
+				min-height: 100dvh;
+				margin: 0;
+				place-items: center;
+				background: light-dark(#fffdfb, #130d0a);
+				color: var(--text);
+				font: 1rem/1.6 Inter, system-ui, sans-serif;
+			}
+			main {
+				display: flex;
+				box-sizing: border-box;
+				width: min(100%, 32rem);
+				flex-direction: column;
+				align-items: center;
+				gap: 1rem;
+				padding: 2rem 1.25rem;
+				text-align: center;
+			}
+			h1,
+			p {
+				margin: 0;
+				overflow-wrap: anywhere;
+				text-wrap: balance;
+			}
+			h1 {
+				font-size: 1.75rem;
+				line-height: 1.25;
+			}
+			.quiet,
+			small {
+				color: var(--quiet);
+				font-size: 0.875rem;
+			}
+			.told {
+				padding: 0.75rem 1rem;
+				border: 1px solid var(--line);
+				border-radius: 0.75rem;
+			}
+			ul {
+				display: grid;
+				width: 100%;
+				margin: 0.5rem 0 0;
+				padding: 0;
+				gap: 1rem;
+				list-style: none;
+			}
+			li {
+				display: grid;
+				gap: 0.35rem;
+			}
+			[hidden] {
+				display: none !important;
+			}
+			.button,
+			button {
+				padding: 0.7rem 1rem;
+				border: 1px solid var(--line);
+				border-radius: 0.65rem;
+				background: transparent;
+				color: inherit;
+				cursor: pointer;
+				font: inherit;
+				font-weight: 600;
+				text-decoration: none;
+			}
+			.button:hover,
+			button:hover {
+				border-color: #e8611c;
+			}
+			.button:not([href]) {
+				cursor: default;
+				opacity: 0.5;
+			}
+			.first {
+				border-color: transparent;
+				background: var(--hearth-flame);
+				color: #17100d;
+			}
+			button {
+				border: 0;
+				color: var(--quiet);
+				font-weight: 500;
+				text-decoration: underline;
+				text-underline-offset: 0.2em;
+			}
+		</style>
+	</body>
+</html>

@@ -2,6 +2,7 @@
 //! `?relay=host:port&pins=<sha256 hex>,<sha256 hex>&profile=<name>[&lang=<tag>][&audio=0][&debug=1]`.
 //! Without `pins`, the relay must present a Web PKI certificate for `host`.
 //! Without `relay`, it is the one the page names, or the one the person types.
+//! After a `#`, what an invite link says: `#add/...` or `#join/...`.
 
 use gpui::{App, Task, WindowOptions};
 use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
@@ -39,6 +40,40 @@ pub fn relay() -> Option<String> {
             Some(format!("{host}:7443"))
         }
     }
+}
+
+/// The invite link that the address of the page holds, which it then no longer
+/// does: it would be followed again when the page is loaded again, and stay in
+/// the browser's history.
+fn take_link() -> Option<String> {
+    let window = web_sys::window()?;
+    let location = window.location();
+    let said = location.hash().ok()?;
+    let link = format!("hearth://{}", said.strip_prefix('#')?);
+    let page = location.pathname().ok()? + &location.search().ok()?;
+    let history = window.history().ok()?;
+    if let Err(e) = history.replace_state_with_url(&JsValue::NULL, "", Some(&page)) {
+        tracing::warn!("the invite link stays in the address: {e:?}");
+    }
+    Some(link)
+}
+
+/// The link the page was opened with, and those opened later in its tab.
+fn links() -> async_channel::Receiver<String> {
+    use wasm_bindgen::JsCast;
+    let (sender, links) = async_channel::unbounded();
+    let take = move || {
+        if let Some(link) = take_link() {
+            let _ = sender.try_send(link);
+        }
+    };
+    take();
+    let changed = Closure::<dyn FnMut()>::new(take);
+    if let Some(w) = web_sys::window() {
+        let _ = w.add_event_listener_with_callback("hashchange", changed.as_ref().unchecked_ref());
+    }
+    changed.forget(); // as long as the page
+    links
 }
 
 fn config() -> Result<ClientConfig, String> {
@@ -240,15 +275,13 @@ pub fn start() {
                     .detach();
                 },
             ));
-            // nothing outside of the page opens links in it
-            let (_, links) = async_channel::unbounded();
             let launch = crate::Launch {
                 profiles,
                 start,
                 on_start,
                 passphrase: None,
                 theme: None,
-                links,
+                links: links(),
             };
             let opened = cx.open_window(WindowOptions::default(), move |window, cx| {
                 crate::main_view(launch, window, cx)

@@ -55,6 +55,8 @@ const net = require('net');
   await waitLog(/ui: dialog open/, 'the first-run dialog', 0, 60000);
   await type('Carol (web, UDP blocked)');
   await press('Tab');
+  await press('Tab');
+  await press('Space'); // "I have no link"
   await type(`localhost:${fwd.address().port}`);
   await settle();
   await page.screenshot({ path: `${out}/web-pages-setup.png` });

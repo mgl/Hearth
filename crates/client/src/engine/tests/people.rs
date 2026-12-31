@@ -39,10 +39,16 @@ async fn a_stranger_is_shown_under_the_name_they_give_with_a_doubt() {
     assert_eq!(b.contact(*PEER).announced.as_deref(), Some("Ann"));
     b.e.direct(*PEER, 0, profile("Bob"));
     assert_eq!(b.contact(*PEER).name, "Ann (?)", "no second chance");
-    // a contact keeps the name we know them by
+    // the same for who we added by their ID alone
     b.e.ensure_contact(*OTHER, true);
-    b.e.direct(*OTHER, 0, profile("Ann"));
     assert_eq!(b.contact(*OTHER).name, short(&OTHER));
+    b.e.direct(*OTHER, 0, profile("Eve"));
+    assert_eq!(b.contact(*OTHER).name, "Eve (?)");
+    // a contact keeps the name we gave them
+    let name = "Sister".into();
+    b.e.command(Command::RenameContact { id: *OTHER, name });
+    b.e.direct(*OTHER, 0, profile("Ann"));
+    assert_eq!(b.contact(*OTHER).name, "Sister");
 }
 
 #[tokio::test]

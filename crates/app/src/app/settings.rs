@@ -798,11 +798,11 @@ impl HearthApp {
             })
             .outline()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_status(window, cx)));
-        let invite = Button::new("copy-my-invite")
-            .icon(I::Link)
-            .label(t!("Copy"))
+        let invite = Button::new("show-my-invite")
+            .icon(I::QrCode)
+            .label(t!("Show…"))
             .outline()
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx)));
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_invite(window, cx)));
         v_flex()
             .gap_4()
             .child(card(

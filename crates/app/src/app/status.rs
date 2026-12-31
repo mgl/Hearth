@@ -107,6 +107,7 @@ impl HearthApp {
         &self,
         face: impl IntoElement,
         about: String,
+        connection: String,
         p: Pal,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -121,6 +122,7 @@ impl HearthApp {
             .h(scaled(48.))
             .px_1p5()
             .accessibility_label(t!("Status"))
+            .tooltip(connection)
             .child(h_flex().w_full().gap(px(10.)).child(face).child(names));
         button.dropdown_menu_with_anchor(Anchor::BottomLeft, self.status_menu(cx))
     }

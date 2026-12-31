@@ -1,7 +1,7 @@
 //! Dialogs about people: add one, who a contact is.
 
 use super::*;
-use crate::app::{menus, status};
+use crate::app::{menus, names, status};
 
 /// The link or the ID of someone, or the link of a group.
 pub(in crate::app) struct AddContactDialog {
@@ -24,7 +24,12 @@ impl HearthApp {
             None => (None, None),
         };
         let dialog = AddContactDialog {
-            id: Self::text_input(t!("hearth://add/… or 7Hq3…"), link, window, cx),
+            id: Self::text_input(
+                t!("%{link}, or an ID", link = hearth_client::page("invite/#…")),
+                link,
+                window,
+                cx,
+            ),
             name: Self::text_input(t!("Display name"), name, window, cx),
             error: None,
         };
@@ -126,7 +131,14 @@ impl HearthApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = Self::text_input(t!("Display name"), Some(self.name_of(&id)), window, cx);
+        // without the doubt that comes with a name we did not give
+        let announced = self.contacts.get(&id);
+        let announced = announced.and_then(|c| c.announced_name.clone());
+        let name = match (self.name_of(&id), announced) {
+            (now, Some(own)) if now == names::doubted(&own) => own,
+            (now, _) => now,
+        };
+        let name = Self::text_input(t!("Display name"), Some(name), window, cx);
         self.open_modal(Modal::RenameContact { id, name }, window, cx);
     }
 
@@ -255,7 +267,7 @@ impl HearthApp {
         let announced = self.contacts.get(&id);
         let announced = announced.and_then(|c| {
             let name = c.announced_name.as_ref()?;
-            (*name != c.name).then_some(name)
+            (*name != c.name && names::doubted(name) != c.name).then_some(name)
         });
         let safety = safety_number(&self.me, &id);
         let blocks = safety.split_whitespace().map(str::to_string);

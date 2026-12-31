@@ -48,6 +48,7 @@ gpui_kit_assets::icon_assets!(
         Info,
         KeyRound,
         Keyboard,
+        Lightbulb,
         Link,
         ListFilter,
         Lock,

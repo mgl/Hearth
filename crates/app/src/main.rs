@@ -35,14 +35,15 @@ struct Launch {
 }
 
 impl Launch {
-    /// The argument: an invite link (`hearth://add/...`, `hearth://join/...`),
+    /// The argument: an invite link (`hearth://add/...`, `https://.../#join/...`),
     /// or a relay, which replaces the one saved in the first profile. Without either, the app asks for one.
     fn new(arg: Option<String>, passphrase: Option<String>) -> Result<Self, &'static str> {
         let scheme = |a: &String| {
             a.get(..7)
                 .is_some_and(|s| s.eq_ignore_ascii_case("hearth:"))
         };
-        let link = arg.clone().filter(scheme);
+        let link = arg.clone();
+        let link = link.filter(|a| scheme(a) || a.contains('#') && Link::parse(a).is_some());
         if link.as_deref().is_some_and(|l| Link::parse(l).is_none()) {
             return Err("not a valid invite link");
         }

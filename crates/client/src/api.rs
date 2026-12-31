@@ -6,7 +6,7 @@ use crate::markup::plain;
 use crate::store::BackupKey;
 use crate::text::Text;
 use hearth_proto::hex;
-pub use links::{DeviceLink, GroupInvite, Invite, Link};
+pub use links::{DeviceLink, GroupInvite, Invite, Link, page};
 
 use crate::group::Person;
 use hearth_crypto::sender_key::GroupId;

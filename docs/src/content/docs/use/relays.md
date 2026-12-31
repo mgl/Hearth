@@ -19,8 +19,9 @@ those that are not on screen too.
 - **A right click** renames a relay for you, moves it, or removes it. Settings,
   **Connection** has the same list.
 
-A relay can [announce its name](../../relay/configuration/). Until then, or until
-you give it one, Hearth shows its address.
+A relay can [announce its name](../../relay/configuration/), and you can give it one
+that only you see, when you add it or later. Without either, Hearth shows its
+address.
 
 ## One identity for each relay
 

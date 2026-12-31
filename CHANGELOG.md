@@ -12,6 +12,10 @@ The first release. Hearth has:
 
 - **Conversations** between two people, and groups with text channels, several
   administrators, invite links and pictures.
+- **Invite links** that open in any messenger, also as a QR code: they lead to a
+  page that opens the app or the browser version, with the invitation filled in.
+  On first launch it leaves only a name to type. Without one, Hearth takes the
+  address of a relay, or shows how to set one up in five minutes.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, quoted, selected and copied, marked as unread, or set to disappear.
   Read receipts, off by default. The pictures, files and pinned messages of each
@@ -80,7 +84,8 @@ The first release. Hearth has:
   the apps for Windows, macOS and Linux tell a screen reader the name and the
   role of what they show. The page in a browser does not yet.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
-  that works with any relay that has a certificate for browsers, in English,
+  that works with any relay that has a certificate for browsers. Other browsers
+  are told what to use instead. All in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and
   Spanish. A light and a dark theme, sounds for calls and messages, a title
   bar in the app's colors, and one pane at a time in a narrow window.

@@ -1,50 +1,8 @@
 //! The settings that add a device to our identity, and the dialog that makes
 //! this one a device of someone who is already on Hearth.
 
+use super::invite::{ShownLink, qr_code};
 use super::*;
-use gpui::{Bounds, canvas, fill, point, size};
-use qrcode::{Color, QrCode};
-
-/// The link that makes a phone one of our devices, and its QR code.
-pub(in crate::app) struct ShownLink {
-    link: String,
-    qr: Arc<QrCode>,
-}
-
-impl ShownLink {
-    fn new(link: String) -> Option<Self> {
-        let qr = Arc::new(QrCode::new(&link).ok()?);
-        Some(Self { link, qr })
-    }
-}
-
-/// Black on white in either theme, as scanners want it.
-fn qr_code(qr: Arc<QrCode>) -> impl IntoElement {
-    // whole pixels at the usual scales of screens, so no line shows between rows
-    const DOT: f32 = 4.;
-    const MARGIN: f32 = 4. * DOT;
-    let side = px(qr.width() as f32 * DOT);
-    let paint = move |b: Bounds<gpui::Pixels>, (), window: &mut Window, _: &mut gpui::App| {
-        for (y, row) in qr.to_colors().chunks(qr.width()).enumerate() {
-            let mut x = 0;
-            for run in row.chunk_by(|a, b| a == b) {
-                if run[0] == Color::Dark {
-                    let at = point(px(x as f32 * DOT), px(y as f32 * DOT));
-                    let dots = size(px(run.len() as f32 * DOT), px(DOT));
-                    window.paint_quad(fill(Bounds::new(b.origin + at, dots), gpui::black()));
-                }
-                x += run.len();
-            }
-        }
-    };
-    h_flex().justify_center().child(
-        div()
-            .p(px(MARGIN))
-            .rounded_md()
-            .bg(gpui::white())
-            .child(canvas(|_, _, _| (), paint).size(side)),
-    )
-}
 
 /// What the main device calls this one unless the user says otherwise.
 fn default_name() -> Cow<'static, str> {

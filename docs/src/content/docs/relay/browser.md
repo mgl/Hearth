@@ -73,6 +73,7 @@ request takes more than 30 seconds to come.
 | `profile=name` | Profile to open (default `default`); each profile is a separate identity in the browser's storage. |
 | `audio=0` | No microphone or speaker: text only. |
 | `lang=fr` | Language of the interface, instead of that of the browser: `en`, `de`, `es`, `fr`, `pl`, `pt-BR`, `ru`, `ja`, `ko` or `zh-CN`. |
+| `#add/…`, `#join/…` | What an [invite link](../../use/contacts/#invite-a-friend) says: the app follows it, and takes it out of the address. |
 | `debug=1` | Debug logs in the console, in release builds too: connection, storage, and per-second voice statistics. |
 
 ### Relay certificates for browsers

@@ -308,6 +308,11 @@ fn short(id: &IdentityKey) -> String {
     identity_to_string(id).chars().take(8).collect()
 }
 
+/// What someone calls themselves: they could take the name of anyone.
+fn doubted(name: &str) -> String {
+    format!("{name} (?)")
+}
+
 impl Engine {
     #[allow(clippy::too_many_arguments)]
     pub fn new(

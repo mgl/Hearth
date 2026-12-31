@@ -38,9 +38,9 @@ so a group always has one.
 
 ## Invite with a link
 
-In **Members and settings**, **Create a link** makes a `hearth://join/…` link
-to the group. Whoever has it can join: they click it, or paste it in **Add
-contact**. They need not be anyone's contact, and see the group as soon as one
+In **Members and settings**, **Create a link** makes a link to the
+group. Whoever has it can join: they open it, or paste it in **Add
+contact**, as [that of a person](../contacts/#invite-a-friend). They need not be anyone's contact, and see the group as soon as one
 of its admins is online. They read what is written from then on, not what was
 before.
 

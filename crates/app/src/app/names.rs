@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// How the client core shows a name that someone gave themselves.
+pub(super) fn doubted(name: &str) -> String {
+    format!("{name} (?)")
+}
+
 impl HearthApp {
     pub(super) fn name_of(&self, id: &IdentityKey) -> String {
         if *id == self.me {
@@ -28,7 +33,7 @@ impl HearthApp {
     /// What someone we do not know calls themselves in a group, with a doubt:
     /// they could take the name of anyone.
     fn name_in_groups(&self, id: &IdentityKey) -> Option<String> {
-        self.own_name(id).map(|name| format!("{name} (?)"))
+        self.own_name(id).map(|name| doubted(&name))
     }
 
     /// What someone calls themselves in a group.

@@ -43,6 +43,7 @@ export default defineConfig({
 						'start/why',
 						'start/quick-start',
 						'start/install',
+						'start/relay',
 					],
 				},
 				{

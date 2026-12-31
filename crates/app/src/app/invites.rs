@@ -6,7 +6,7 @@ use super::*;
 impl HearthApp {
     /// The link a friend pastes to add us and, if they have no relay yet, to
     /// join ours.
-    fn invite_link(&self) -> String {
+    pub(super) fn invite_link(&self) -> String {
         Invite {
             id: self.me,
             name: self.display_name.clone(),
@@ -85,43 +85,16 @@ impl HearthApp {
                                     .label(t!("Choose your name and relay"))
                                     .primary()
                                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.open_setup(window, cx)
+                                        this.open_setup(None, window, cx)
                                     })),
                             ),
                         )
                     })
-                    .child(field(
-                        t!("Invite a friend"),
-                        v_flex()
-                            .gap_1()
-                            .child(
-                                h_flex()
-                                    .gap_2()
-                                    .child(mono_box(self.invite_link(), p).flex_1().min_w_0().truncate())
-                                    .child(
-                                        Button::new("copy-me")
-                                            .icon(I::Copy)
-                                            .outline()
-                                            .tooltip(t!("Copy my invite link"))
-                                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.copy_invite(window, cx))),
-                                    ),
-                            )
-                            .child(div().text_xs().text_color(p.muted_fg).child(
-                                t!("Send this link to a friend. Pasted in Hearth, it adds you as a contact and, \
-                                 on their first launch, joins your relay."),
-                            )),
-                        p,
-                    ))
+                    .when(self.is_set_up(), |d| d.child(self.first_steps(cx)))
                     .child(
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(Button::new("add-first").icon(I::UserPlus).label(t!("Add contact")).primary().on_click(
-                                cx.listener(|this, _: &ClickEvent, window, cx| this.open_add_contact(None, window, cx)),
-                            ))
-                            .child(Button::new("group-first").icon(I::Users).label(t!("Create group")).outline().on_click(
-                                cx.listener(|this, _: &ClickEvent, window, cx| this.open_new_group(window, cx)),
-                            ))
                             .when(self.is_new(), |d| {
                                 d.child(Button::new("restore-first").icon(I::ArchiveRestore).label(t!("Restore a backup")).outline().on_click(
                                     cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
@@ -130,7 +103,47 @@ impl HearthApp {
                                     cx.listener(|this, _: &ClickEvent, window, cx| this.open_join(window, cx)),
                                 ))
                             }),
-                    ),
+                    )
+                    .when(self.is_set_up(), |d| d.child(Self::tips(p))),
             )
+    }
+
+    /// How to find people.
+    fn first_steps(&self, cx: &mut Context<Self>) -> Div {
+        let step = |id, what, label: Cow<'static, str>| Button::new(id).icon(what).label(label);
+        let invite = step("invite-first", I::UserPlus, t!("Invite a friend")).primary();
+        let invite = invite
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_invite(window, cx)));
+        let add = step("add-first", I::Link, t!("I have an invite link")).outline();
+        let add =
+            add.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.open_add_contact(None, window, cx)
+            }));
+        let group = step("group-first", I::Users, t!("Create group")).outline();
+        let group = group.on_click(
+            cx.listener(|this, _: &ClickEvent, window, cx| this.open_new_group(window, cx)),
+        );
+        let steps = h_flex().gap_2().flex_wrap();
+        steps.children([invite, add, group])
+    }
+
+    /// What no button shows.
+    fn tips(p: Pal) -> Div {
+        let tips = [
+            t!("A right click on a message, a person or a group shows what you can do with it."),
+            t!("A click on a face or a name shows who it is, to write to them or call them."),
+            t!(
+                "%{key}+F finds a person, a channel or a message.",
+                key = COMMAND_KEY
+            ),
+        ];
+        let tips = tips.map(|tip| {
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(icon(I::Lightbulb, 14., p.muted_fg).flex_none().mt(px(2.)))
+                .child(small(tip, p).flex_1().min_w_0())
+        });
+        field(t!("Good to know"), v_flex().gap_2().children(tips), p)
     }
 }

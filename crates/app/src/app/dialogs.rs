@@ -11,6 +11,7 @@ use std::cell::Cell;
 mod devices;
 mod forward;
 mod groups;
+mod invite;
 mod kept;
 mod people;
 mod picker;
@@ -18,10 +19,10 @@ mod profile;
 mod setup;
 mod status;
 
-pub(super) use devices::ShownLink;
 use forward::ForwardDialog;
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
+pub(super) use invite::ShownLink;
 use kept::KeptDialog;
 pub(super) use kept::KeptPart;
 use people::AddContactDialog;
@@ -76,6 +77,8 @@ pub(super) enum Modal {
     /// Become a device of someone: the code, and the name of this one.
     Join([Entity<InputState>; 2]),
     ContactInfo(IdentityKey),
+    /// What brings a friend here.
+    Invite(ShownLink),
     GroupInfo(GroupId, Picker),
     /// The media, files and pins of the open conversation.
     Kept(KeptDialog),
@@ -115,6 +118,7 @@ impl Modal {
             | Self::ShareScreen
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
+            | Self::Invite(_)
             | Self::GroupInfo(..)
             | Self::Kept(_)
             | Self::RefuseAll(_)
@@ -425,7 +429,11 @@ impl HearthApp {
                     });
                 }
             }
-            Modal::ContactInfo(_) | Modal::GroupInfo(..) | Modal::Kept(_) | Modal::ShareScreen => {}
+            Modal::ContactInfo(_)
+            | Modal::Invite(_)
+            | Modal::GroupInfo(..)
+            | Modal::Kept(_)
+            | Modal::ShareScreen => {}
         }
         true
     }
@@ -518,6 +526,7 @@ impl HearthApp {
                 .footer(self.danger_footer(t!("Remove"), cx)),
             Modal::Join(fields) => self.join_dialog(dialog, fields, p, cx),
             Modal::ContactInfo(id) => self.contact_dialog(dialog, *id, p, cx),
+            Modal::Invite(link) => self.invite_dialog(dialog, link, p, cx),
             Modal::GroupInfo(g, among) => self.group_dialog(dialog, *g, among, p, cx),
             Modal::Kept(d) => self.kept_dialog(dialog, d, p, cx),
             Modal::RefuseAll(all) => dialog

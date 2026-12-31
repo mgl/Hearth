@@ -370,7 +370,7 @@ impl HearthApp {
     fn ask_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let known = self.start.given || !self.start.ready;
         if self.start.shown && !known && !self.is_set_up() {
-            self.open_setup(window, cx);
+            self.open_setup(None, window, cx);
         }
     }
 

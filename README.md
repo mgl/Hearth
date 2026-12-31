@@ -50,9 +50,9 @@ and about 20 minutes for the first build. There is no release to download yet.
 | | |
 |---|---|
 | **Desktop** | Windows 11, macOS 27 on Apple silicon, Linux on Wayland |
-| **Browser** | [Chrome, Edge and other recent Chromium](https://mgl.github.io/Hearth/app/), with a relay that has a [certificate for browsers](https://mgl.github.io/Hearth/relay/browser/) |
+| **Browser** | [Chrome, Edge and other recent Chromium](https://mgl.github.io/Hearth/app/), with a relay that has a [certificate for browsers](https://mgl.github.io/Hearth/relay/browser/). Not Firefox or Safari |
 | **Android** | [A prototype](https://mgl.github.io/Hearth/contribute/build/#android-app), for messages and voice calls |
-| **Relay** | [Docker, Kubernetes or a binary](https://mgl.github.io/Hearth/relay/deploy/), alone or several as one |
+| **Relay** | [Set up in five minutes](https://mgl.github.io/Hearth/start/relay/), or with [Docker, Kubernetes or a binary](https://mgl.github.io/Hearth/relay/deploy/), alone or several as one |
 
 ## Before you rely on it
 

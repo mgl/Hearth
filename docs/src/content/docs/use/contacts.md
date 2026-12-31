@@ -12,9 +12,9 @@ your contacts and to the members of your groups.
 
 The **relay** is the server that carries your encrypted messages and calls:
 `host:port`, for example `relay.example.org:7443`. You and your contacts must
-use the same one. If a friend sent you an invite link, paste it in the relay
-field: Hearth takes their relay and adds them as a contact. Otherwise
-[run your own](../../relay/deploy/). Change it in the settings; the browser version
+use the same one. If a friend sent you an invite link, open it, or paste it:
+Hearth takes their relay and adds them as a contact. Otherwise
+[set one up in five minutes](../../start/relay/). Change it in the settings; the browser version
 uses the relay of the page it was opened from.
 
 Your **ID** is how people reach you: a base58 string derived from your public
@@ -40,33 +40,40 @@ the programs it opens, a browser for a link, do not get it.
 
 ## Invite a friend
 
-Click **Copy my invite link**, next to your name at the bottom left, and send
-the link to your friend any way you like. It looks like
-`hearth://add/7Hq3…?relay=relay.example.org:7443&pin=…&name=Alice` and holds
-your ID, your relay, the fingerprint of the relay's certificate and your
-name. Your friend pastes it:
+Click **Invite a friend**, next to your name at the bottom left, and send
+the link to your friend any way you like, or show them the QR code. The link
+leads to a page that opens Hearth. If your friend does not have it, the page says
+how to install it, and also opens the browser version. The invitation is then
+filled in:
 
-- on first launch, in the relay field: they join your relay and have you as
-  a contact in one step;
-- later, in **Add contact** (<kbd>Ctrl</kbd>+<kbd>N</kbd>), which also takes
-  a bare ID and [links to groups](../groups/#invite-with-a-link).
+- on first launch, Hearth only asks for their name: they join your relay and have
+  you as a contact in one step;
+- later, it shows whom the link is about, and adds you once they agree. If they
+  use another relay, Hearth offers to [add yours](../relays/) beside it.
 
-With the fingerprint, their app accepts your relay only with that
-certificate, from the first connection. If they already use another relay,
-Hearth offers to [add yours](../relays/) beside it.
+A link can also be pasted, in the first window or in **Add contact**
+(<kbd>Ctrl</kbd>+<kbd>N</kbd>), which takes a bare ID and
+[links to groups](../groups/#invite-with-a-link) too.
 
-On the desktop, clicking the link opens it in Hearth, which starts if it is
-not running. The packages register `hearth://` links: the macOS app on its
-first launch, the Windows app at each start, and `install.sh` on Linux
-(through `xdg-mime`). The link can also be given as the app's argument:
+It looks like `https://mgl.github.io/Hearth/invite/#add/7Hq3…?relay=relay.example.org:7443&pin=…&name=Alice`
+and holds your ID, your relay, the fingerprint of the relay's certificate and your
+name. All this comes after the `#`, which browsers do not send: whoever hosts the
+page learns neither who invites nor whom. With the fingerprint, your friend's app
+accepts your relay only with that certificate, from the first connection.
+
+Without the page, the same link opens the app alone when it starts with
+`hearth://` in place of `https://…/#`. The packages register these links: the
+macOS app on its first launch, the Windows app at each start, and `install.sh` on
+Linux (through `xdg-mime`). Either can be given as the app's argument:
 `hearth 'hearth://add/…'`. Each profile runs in one app at a time: a second
 launch hands its link to the open app and exits.
 
 ## Contacts
 
-**Add a contact**: <kbd>Ctrl</kbd>+<kbd>N</kbd>, paste their ID, and give them
-a name. That name is yours alone; the contact's own name appears next to it
-once they accept.
+**Add a contact**: <kbd>Ctrl</kbd>+<kbd>N</kbd>, paste their link or their ID, and
+give them a name. That name is yours alone. Without one, Hearth shows the name they
+gave themselves, with a **(?)**, once they write: rename them to say that you know
+who it is.
 
 When someone who is not in your contacts writes to you, or adds you to a
 group, it waits under **Requests**, at the top of the sidebar:
