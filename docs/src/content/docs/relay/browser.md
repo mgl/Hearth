@@ -45,6 +45,11 @@ draw comes after 3.1 s.
 `hearth-web serve --relay host:port` (or `HEARTH_WEB_RELAY`) writes the
 default relay into the page, so users do not have to type it.
 
+`hearth-web serve` keeps 1024 connections open at most, and the others wait:
+`HEARTH_WEB_MAX_CONNECTIONS` sets another number, and the log says when it is
+reached. It closes a connection on which nothing moved for a minute, or whose
+request takes more than 30 seconds to come.
+
 ## URL parameters
 
 | Parameter | Effect |
