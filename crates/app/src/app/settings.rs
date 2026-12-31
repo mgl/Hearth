@@ -210,7 +210,7 @@ pub(super) fn row(
                         .text_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.fg)
-                        .child(title.into()),
+                        .child(said(title)),
                 )
                 .when(!help.is_empty(), |d| d.child(small(help, p))),
         )
@@ -670,18 +670,24 @@ impl HearthApp {
 
     fn render_parts(&self, shown: Option<Part>, p: Pal, cx: &mut Context<Self>) -> Div {
         let rows = Part::ALL.map(|part| {
-            nav_row(("part", part as usize), shown == Some(part), p)
-                .h(scaled(36.))
-                .gap_3()
-                .child(icon(part.icon(), 16., p.muted_fg))
-                .child(div().flex_1().min_w_0().truncate().child(part.title()))
-                .when(self.narrow, |d| {
-                    d.h(scaled(44.))
-                        .child(icon(I::ChevronRight, 14., p.muted_fg))
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.show_part(Some(part), window, cx)
-                }))
+            nav_row(
+                ("part", part as usize),
+                part.title(),
+                shown == Some(part),
+                p,
+            )
+            .role(Role::Tab)
+            .h(scaled(36.))
+            .gap_3()
+            .child(icon(part.icon(), 16., p.muted_fg))
+            .child(div().flex_1().min_w_0().truncate().child(part.title()))
+            .when(self.narrow, |d| {
+                d.h(scaled(44.))
+                    .child(icon(I::ChevronRight, 14., p.muted_fg))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.show_part(Some(part), window, cx)
+            }))
         });
         v_flex()
             .h_full()
@@ -698,6 +704,8 @@ impl HearthApp {
             .child(
                 v_flex()
                     .id("parts")
+                    .role(Role::TabList)
+                    .aria_label(t!("Settings"))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -803,7 +811,7 @@ impl HearthApp {
                     wide(
                         t!("Display name"),
                         t!("What your contacts and the members of your groups see."),
-                        Input::new(&s.name),
+                        Input::new(&s.name).aria_label(t!("Display name")),
                         p,
                     ),
                     row(
@@ -841,6 +849,8 @@ impl HearthApp {
             let border = if chosen { p.primary } else { p.border };
             v_flex()
                 .id(("theme", what as usize))
+                .pressable(Role::RadioButton, label.clone(), p)
+                .aria_toggled(chosen.into())
                 .flex_1()
                 .min_w_0()
                 .gap_2()
@@ -875,10 +885,11 @@ impl HearthApp {
                 }))
         });
         let theme = h_flex().w_full().gap_3().children(tiles);
-        let language = div()
-            .w(px(260.))
-            .max_w_full()
-            .child(Select::new(&s.language).menu_max_h(px(360.)));
+        let language = div().w(px(260.)).max_w_full().child(
+            Select::new(&s.language)
+                .accessibility_label(t!("Language"))
+                .menu_max_h(px(360.)),
+        );
         let look = card(
             [
                 wide(t!("Theme"), "", theme, p),
@@ -893,7 +904,7 @@ impl HearthApp {
         let list = |title: Cow<'static, str>, list: &Entity<DeviceSelect>| {
             let list = div().w(px(260.)).max_w_full().child({
                 // what a device is called can be long
-                let select = Select::new(list);
+                let select = Select::new(list).accessibility_label(title.clone());
                 match self.narrow {
                     true => select,
                     false => select.menu_width(px(380.)),
@@ -1123,7 +1134,12 @@ impl HearthApp {
             let new = !typed.is_empty() && self.relay.as_ref().is_none_or(|r| r.addr != typed);
             let relay = h_flex()
                 .gap_2()
-                .child(div().flex_1().min_w_0().child(Input::new(&s.relay)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Input::new(&s.relay).aria_label(t!("Relay"))),
+                )
                 .child(
                     Button::new("relay-use")
                         .label(t!("Connect"))

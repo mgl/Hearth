@@ -622,10 +622,13 @@ fn picture(
     };
     frame
         .id(SharedString::from(format!("img-{}", hex(&m.id))))
+        .pressable(Role::Button, tip.clone(), p)
+        .ringed(p)
         .cursor_pointer()
-        .on_click(
-            cx.listener(move |this, _: &ClickEvent, window, cx| this.open_viewer(id, window, cx)),
-        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            this.open_viewer(id, window, cx)
+        }))
         .when(named, |d| {
             d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         })

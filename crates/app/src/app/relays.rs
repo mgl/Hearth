@@ -815,16 +815,16 @@ impl Relays {
                 });
                 let address = v_flex()
                     .gap_1()
-                    .child(Input::new(&d.address))
+                    .child(Input::new(&d.address).aria_label(t!("Relay")))
                     .child(small(relay_help(), p));
                 dialog
-                    .title(title)
+                    .titled(title)
                     .body(
                         v_flex()
                             .gap_4()
                             .child(note(why, p))
                             .child(field(t!("Relay"), address, p))
-                            .child(field(t!("Display name"), Input::new(&d.name), p))
+                            .child(entry(t!("Display name"), Input::new(&d.name), p))
                             .children(refusal(d.error.clone(), p)),
                     )
                     .footer(
@@ -835,11 +835,11 @@ impl Relays {
                     )
             }
             Some(Modal::Rename(_, name)) => dialog
-                .title(t!("Rename the relay"))
+                .titled(t!("Rename the relay"))
                 .body(
                     v_flex()
                         .gap_1()
-                        .child(field(t!("Name (only you see it)"), Input::new(name), p))
+                        .child(entry(t!("Name (only you see it)"), Input::new(name), p))
                         .child(small(
                             t!("Leave it empty for the name the relay gives itself."),
                             p,
@@ -853,7 +853,7 @@ impl Relays {
             Some(Modal::Remove(profile)) => {
                 let name = self.place(profile).map(|i| self.spaces[i].seen.title());
                 dialog
-                    .title(t!(
+                    .titled(t!(
                         "Remove “%{name}”?",
                         name = name.unwrap_or_default()
                     ))
@@ -1032,6 +1032,8 @@ impl Relays {
         let profile = self.spaces[i].profile.clone();
         div()
             .id(ElementId::Name(format!("relay-{profile}").into()))
+            .pressable(Role::Tab, with_unread(&seen.title(), seen.unread), p)
+            .aria_selected(i == self.current)
             .relative()
             .flex()
             .flex_none()

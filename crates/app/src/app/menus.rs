@@ -181,6 +181,21 @@ impl HearthApp {
         shown: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        self.person_beside(id, who, shown, cx).pressable(
+            Role::Button,
+            self.name_of(&who),
+            Pal::of(cx),
+        )
+    }
+
+    /// The same for the pointer alone, beside a name that does it for all.
+    pub(super) fn person_beside(
+        &self,
+        id: impl Into<ElementId>,
+        who: IdentityKey,
+        shown: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         self.person_menu(div().id(id).cursor_pointer().child(shown), who, cx)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();

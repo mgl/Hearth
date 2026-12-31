@@ -69,6 +69,9 @@ The first release. Hearth has:
   volume of notifications, quality of videos, and when those of a call stop
   because you are away. Every keyboard shortcut is listed there, and Ctrl+/
   opens the list.
+- **Without a mouse or a screen**: everything is reached with the keyboard, and
+  the apps for Windows, macOS and Linux tell a screen reader the name and the
+  role of what they show. The page in a browser does not yet.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and

@@ -69,11 +69,11 @@ impl HearthApp {
     ) -> Dialog {
         let picker = self.contact_picker(&d.selected, &d.among, &[], p, cx);
         dialog
-            .title(t!("New group"))
+            .titled(t!("New group"))
             .body(
                 v_flex()
                     .gap_4()
-                    .child(field(t!("Name"), Input::new(&d.name), p))
+                    .child(entry(t!("Name"), Input::new(&d.name), p))
                     .child(field(members_title(&d.selected), picker, p)),
             )
             .footer(self.footer(Some(t!("Create")), cx))
@@ -90,7 +90,7 @@ impl HearthApp {
     ) -> Dialog {
         let members = self.groups.get(group).map_or(&[][..], |g| &g.members);
         dialog
-            .title(t!("Add members"))
+            .titled(t!("Add members"))
             .body(field(
                 members_title(selected),
                 self.contact_picker(selected, among, members, p, cx),
@@ -157,7 +157,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let Some(group) = self.groups.get(&g) else {
-            return dialog.title(t!("Group"));
+            return dialog.titled(t!("Group"));
         };
         let conv = ConvId::Group(g);
         let admin = group.admins.contains(&self.me);
@@ -224,7 +224,7 @@ impl HearthApp {
                     .pb_2()
                     .gap_3()
                     .child(self.group_face(&g, 40., p))
-                    .child(div().min_w_0().truncate().child(group.name.clone())),
+                    .child(div().min_w_0().truncate().child(said(group.name.clone()))),
             )
             .body(
                 v_flex()

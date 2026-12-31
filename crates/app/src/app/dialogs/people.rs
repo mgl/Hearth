@@ -93,13 +93,13 @@ impl HearthApp {
                     administrators to let you in."
         );
         dialog
-            .title(t!("Add a contact or join a group"))
+            .titled(t!("Add a contact or join a group"))
             .body(
                 v_flex()
                     .gap_4()
                     .child(note(help, p))
-                    .child(field(t!("Invite link or ID"), Input::new(&d.id), p))
-                    .child(field(t!("Name (only you see it)"), Input::new(&d.name), p))
+                    .child(entry(t!("Invite link or ID"), Input::new(&d.id), p))
+                    .child(entry(t!("Name (only you see it)"), Input::new(&d.name), p))
                     .children(refusal(d.error.clone(), p)),
             )
             .footer(self.footer(Some(t!("Add")), cx))
@@ -226,7 +226,8 @@ impl HearthApp {
         common.peek()?;
         let rows = common.map(|g| {
             let (conv, channel) = (ConvId::Group(g.id), g.channels.first().cloned());
-            nav_row(format!("common-{}", hex(&g.id)), false, p)
+            nav_row(format!("common-{}", hex(&g.id)), g.name.clone(), false, p)
+                .role(Role::Button)
                 .child(self.group_face(&g.id, 24., p))
                 .child(div().flex_1().min_w_0().truncate().child(g.name.clone()))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -287,7 +288,7 @@ impl HearthApp {
                 window.push_notification(Notification::success(t!("ID copied.")), cx);
             });
         dialog
-            .title(t!("Profile"))
+            .titled(t!("Profile"))
             .body(
                 v_flex()
                     .gap_4()

@@ -281,6 +281,7 @@ impl Picker {
                 let (icon, name, line) = (*icon, name.clone(), *line);
                 div()
                     .id(("category", i))
+                    .pressable(Role::Button, name.clone(), p)
                     .size(px(30.))
                     .flex()
                     .items_center()
@@ -316,6 +317,7 @@ impl Picker {
             let e = toned(self.shown.emojis[i], self.settings.tone);
             div()
                 .id(("emoji", i))
+                .pressable(Role::Button, e.name(), p)
                 .size(px(CELL))
                 .flex()
                 .items_center()
@@ -341,13 +343,12 @@ impl Picker {
 
     /// The name of the emoji under the pointer, and the skin tones.
     fn render_footer(&self, p: Pal, cx: &mut Context<Self>) -> Div {
-        let hand = |tone| {
-            let hand = emojis::get("✋").expect("an emoji");
-            messages::emoji(toned(hand, tone).as_str())
-        };
+        let hand_of = |tone| toned(emojis::get("✋").expect("an emoji"), tone);
+        let hand = |tone| messages::emoji(hand_of(tone).as_str());
         let tone_button = |id: &'static str, tone: u8| {
             div()
                 .id((id, tone as usize))
+                .pressable(Role::Button, hand_of(tone).name(), p)
                 .size(px(30.))
                 .flex()
                 .flex_none()
@@ -591,7 +592,11 @@ impl HearthApp {
             .snap_to_window_with_margin(px(MARGIN))
             .child(appear(
                 "picker",
-                div().child(picking.picker.clone().cached(size)),
+                div().child(gpui_base::cached_unless_a11y(
+                    picking.picker.clone().into(),
+                    size,
+                    window,
+                )),
             ));
         // a click elsewhere only closes it
         let behind = div()

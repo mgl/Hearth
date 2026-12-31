@@ -495,7 +495,7 @@ impl HearthApp {
                     ],
                 };
                 let face = self.present_face(&peer, 36., p.bg, p);
-                let face = self.person("header-face", peer, face, cx);
+                let face = self.person_beside("header-face", peer, face, cx);
                 (face.into_any_element(), self.name_of(&peer), about)
             }
             ConvId::Group(g) => {
@@ -536,6 +536,7 @@ impl HearthApp {
                             .child(
                                 div()
                                     .id("title")
+                                    .pressable(Role::Button, title.clone(), p)
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -551,6 +552,8 @@ impl HearthApp {
                             .child(
                                 div()
                                     .id("encrypted")
+                                    .role(Role::Image)
+                                    .aria_label(t!("End-to-end encrypted"))
                                     .flex_none()
                                     .child(icon(I::Lock, 12., p.muted_fg))
                                     .tooltip(|window, cx| {

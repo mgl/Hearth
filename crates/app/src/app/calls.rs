@@ -15,6 +15,8 @@ fn render_quality(q: CallQuality, p: Pal) -> Stateful<Div> {
     };
     div()
         .id("call-quality")
+        .role(Role::Image)
+        .aria_label(label.clone())
         .child(icon(signal, 14., color))
         .tooltip(move |window, cx| {
             let lines = quality_details(&q, &label);
@@ -338,7 +340,11 @@ impl HearthApp {
                             .child(div().truncate().child(name.clone()))
                             .child(format!("{percent} %")),
                     )
-                    .children(slider.as_ref().map(Slider::new))
+                    .children(
+                        slider
+                            .as_ref()
+                            .map(|s| Slider::new(s).accessibility_label(name.clone())),
+                    )
             })
     }
 

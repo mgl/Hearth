@@ -177,12 +177,12 @@ impl HearthApp {
         );
         let wrong = d.wrong.then(|| t!("Wrong passphrase.").into());
         dialog
-            .title(t!("Check the passphrase of your backups"))
+            .titled(t!("Check the passphrase of your backups"))
             .body(
                 v_flex()
                     .gap_4()
                     .child(note(help, p))
-                    .child(field(
+                    .child(entry(
                         t!("Passphrase"),
                         Input::new(&d.typed).mask_toggle(),
                         p,
@@ -239,7 +239,7 @@ impl HearthApp {
         };
         let [new, again] = d.new.each_ref().map(|f| Input::new(f).mask_toggle());
         dialog
-            .title(match (!profile, self.passphrase) {
+            .titled(match (!profile, self.passphrase) {
                 (true, _) if daily => t!("Back up every day"),
                 (true, _) if several => t!("Back up all your relays"),
                 (true, _) => t!("Back up this profile"),
@@ -250,8 +250,8 @@ impl HearthApp {
                 v_flex()
                     .gap_4()
                     .child(note(help, p))
-                    .child(field(t!("New passphrase"), new, p))
-                    .child(field(t!("Repeat it"), again, p))
+                    .child(entry(t!("New passphrase"), new, p))
+                    .child(entry(t!("Repeat it"), again, p))
                     .children(refusal(d.error.clone(), p)),
             )
             .footer(self.footer_after(remove, Some(t!("Save")), cx))
@@ -270,8 +270,8 @@ impl HearthApp {
         );
         let passphrase = Input::new(passphrase).mask_toggle();
         dialog
-            .title(t!("Restore a backup"))
-            .body(v_flex().gap_4().child(note(help, p)).child(field(
+            .titled(t!("Restore a backup"))
+            .body(v_flex().gap_4().child(note(help, p)).child(entry(
                 t!("Passphrase of the backup"),
                 passphrase,
                 p,

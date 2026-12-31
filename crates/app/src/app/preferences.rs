@@ -268,7 +268,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         dialog
-            .title(t!("Keep only %{n} messages?", n = thousands(n)))
+            .titled(t!("Keep only %{n} messages?", n = thousands(n)))
             .body(note(
                 t!(
                     "In each longer conversation, the oldest are deleted from this device now, \

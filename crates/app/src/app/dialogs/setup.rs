@@ -137,7 +137,7 @@ impl HearthApp {
             .small()
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_proxy(window, cx)));
         dialog
-            .title(t!("Welcome to Hearth"))
+            .titled(t!("Welcome to Hearth"))
             .body(
                 v_flex()
                     .gap_4()
@@ -145,11 +145,11 @@ impl HearthApp {
                         t!("No account, no email: your identity is a key made on this device."),
                         p,
                     ))
-                    .child(field(t!("Display name"), Input::new(&d.name), p))
+                    .child(entry(t!("Display name"), Input::new(&d.name), p))
                     .when(crate::asks_relay(), |v| {
                         let relay = v_flex()
                             .gap_1()
-                            .child(Input::new(&d.relay))
+                            .child(Input::new(&d.relay).aria_label(t!("Relay")))
                             .child(small(relay_help(), p));
                         v.child(field(t!("Relay"), relay, p))
                     })

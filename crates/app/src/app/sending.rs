@@ -342,7 +342,11 @@ impl HearthApp {
                                 .rounded(p.radius)
                                 .object_fit(gpui::ObjectFit::Contain)
                         });
-                        v_flex().items_start().gap_1().children(small).child(name)
+                        v_flex()
+                            .items_start()
+                            .gap_1()
+                            .children(small)
+                            .child(said(name))
                     }));
                 (title, list.into_any_element())
             }
@@ -350,7 +354,11 @@ impl HearthApp {
         let body = v_flex()
             .gap_4()
             .child(what)
-            .children(to.caption.as_ref().map(Textarea::new))
+            .children(
+                to.caption
+                    .as_ref()
+                    .map(|caption| Textarea::new(caption).aria_label(t!("Say something with it"))),
+            )
             .when(to.changes, |d| {
                 d.child(self.original_choice(to.original, p, cx))
             })
@@ -365,7 +373,7 @@ impl HearthApp {
                 ))
             });
         dialog
-            .title(title)
+            .titled(title)
             .body(body)
             .footer(self.footer(Some(t!("Send")), cx))
     }

@@ -194,6 +194,8 @@ impl HearthApp {
         Some(
             h_flex()
                 .id(SharedString::from(format!("read-{}", hex(&m.id))))
+                .role(Role::Image)
+                .aria_label(tip.clone())
                 .flex_none()
                 .gap_0p5()
                 .pt_1()

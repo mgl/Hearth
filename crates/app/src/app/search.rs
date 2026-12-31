@@ -189,7 +189,7 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        nav_row(("named", i), false, p)
+        nav_row(("named", i), name.clone(), false, p)
             .child(match conv {
                 ConvId::Direct(id) => self.face(&id, 22.).into_any_element(),
                 ConvId::Group(_) => icon(I::Hash, 16., p.muted_fg).into_any_element(),
@@ -219,6 +219,7 @@ impl HearthApp {
             false => self.name_of(&m.from),
         };
         let text = format!("{from}: {}", messages::excerpt(m, &words));
+        let said = format!("{of}, {}, {text}", fmt_time(m.ts));
         let (about, when) = (small(of, p), small(fmt_time(m.ts), p));
         let about = h_flex()
             .gap_2()
@@ -231,7 +232,7 @@ impl HearthApp {
             .child(about)
             .child(div().truncate().child(form::with_sought(text, &words, cx)));
         let m = m.clone();
-        nav_row(("found", i), self.marked == Some(m.id), p)
+        nav_row(("found", i), said, self.marked == Some(m.id), p)
             .h_full()
             .child(lines)
             .on_click(

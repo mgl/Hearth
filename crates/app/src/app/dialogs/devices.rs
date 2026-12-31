@@ -283,14 +283,14 @@ impl HearthApp {
             _ => (None, idle.then_some(t!("Link"))),
         };
         dialog
-            .title(t!("Link to my other device"))
+            .titled(t!("Link to my other device"))
             .body(
                 v_flex()
                     .gap_4()
                     .children(check)
                     .child(note(text, p))
                     .when(idle, |d| {
-                        d.child(field(t!("Code"), Input::new(code), p)).child(field(
+                        d.child(entry(t!("Code"), Input::new(code), p)).child(entry(
                             t!("Name of this device"),
                             Input::new(name),
                             p,

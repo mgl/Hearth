@@ -19,6 +19,10 @@ impl HearthApp {
             false => (with_command("Enter"), "Enter".to_string()),
         };
         let c = with_command;
+        let between = match cfg!(target_os = "macos") {
+            true => "⌥↑ / ⌥↓",
+            false => "Alt+↑ / Alt+↓",
+        };
         let anywhere = vec![
             (c("F"), t!("Search")),
             (c("N"), t!("Add contact")),
@@ -27,6 +31,7 @@ impl HearthApp {
                 c("I"),
                 t!("Details of the conversation, members of the group"),
             ),
+            (between.into(), t!("Previous or next conversation")),
             (c("1–9"), t!("Go to another relay")),
             (c(","), t!("Settings")),
             (c("/"), t!("Keyboard shortcuts")),
@@ -83,7 +88,13 @@ fn shortcut(keys: String, what: Cow<'static, str>, p: Pal) -> Div {
                 .min_w_0()
                 .text_sm()
                 .text_color(p.fg)
-                .child(what),
+                .child(said(what)),
         )
-        .child(Kbd::label(keys))
+        .child(
+            div()
+                .id(ElementId::Name(keys.clone().into()))
+                .role(Role::Label)
+                .aria_value(keys.clone())
+                .child(Kbd::label(keys)),
+        )
 }

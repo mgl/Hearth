@@ -160,7 +160,7 @@ impl HearthApp {
             (Some(conv), _) => self.conv_title(conv),
             _ => String::new(),
         };
-        dialog.title(place).body(
+        dialog.titled(place).body(
             v_flex()
                 .gap_4()
                 .child(h_flex().flex_wrap().gap_1().children(tabs))
@@ -221,6 +221,8 @@ impl HearthApp {
         };
         let tile = div()
             .id(SharedString::from(format!("media-{}", hex(&id))))
+            .pressable(Role::Button, tip.clone(), p)
+            .ringed(p)
             .aspect_square()
             .rounded(px(8.))
             .overflow_hidden()
@@ -259,6 +261,7 @@ impl HearthApp {
         };
         h_flex()
             .id(SharedString::from(format!("from-{}", hex(&id))))
+            .pressable(Role::Button, format!("{from}, {}", fmt_time(m.ts)), p)
             .min_w_0()
             .gap_2()
             .cursor_pointer()

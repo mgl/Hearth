@@ -87,6 +87,7 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Enter</kbd> / <kbd>Shift</kbd>+<kbd>Enter</kbd> | send / new line (can be changed in the settings) |
 | <kbd>↑</kbd> in an empty composer | edit your last message |
 | <kbd>Esc</kbd> | stop replying, editing or searching; go back in the settings |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> | previous or next conversation in the list |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | go to another [relay](../relays/) |
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | search |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | mute or unmute your microphone, in a call |
@@ -100,3 +101,23 @@ On macOS, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>.
 | <kbd>Ctrl</kbd>+<kbd>/</kbd> | this list, in the app |
 | <kbd>Ctrl</kbd>+<kbd>L</kbd> | lock Hearth, if it has a passphrase |
 | <kbd>Ctrl</kbd>+<kbd>Q</kbd> | quit |
+
+## Without the mouse
+
+- <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd> go from one element to the
+  next, <kbd>Enter</kbd> or <kbd>Space</kbd> presses it. A line shows where you
+  are.
+- In the list of conversations, <kbd>↑</kbd> and <kbd>↓</kbd> go from row to row.
+- <kbd>Shift</kbd>+<kbd>Tab</kbd> from where you write goes up through the
+  messages. <kbd>Enter</kbd> on one opens its menu: reply, react, copy, delete.
+
+## With a screen reader
+
+The apps for Windows, macOS and Linux tell a screen reader (NVDA, Narrator,
+VoiceOver, Orca) the name and the role of what is on screen, the text of each
+message, and who wrote it and when. Two limits:
+
+- A new message is not read aloud by itself: its notification is, if your system
+  reads notifications.
+- The page in a browser draws everything as one picture, which a screen reader
+  cannot read. Use one of the apps.

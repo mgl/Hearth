@@ -6,7 +6,7 @@
 use crate::i18n::{counted, decimal};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Edges, ElementId, Entity,
-    FocusHandle, FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels,
+    FocusHandle, FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels, Role,
     SharedString, Stateful, Subscription, Task, Window, actions, div, list, prelude::*, px,
 };
 use gpui_component::{
@@ -106,7 +106,9 @@ actions!(
         ToggleCamera,
         CopySelection,
         LockNow,
-        Back
+        Back,
+        PreviousConversation,
+        NextConversation
     ]
 );
 
@@ -180,6 +182,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(k!("shift-e"), ToggleCamera, Some("HearthApp")),
         KeyBinding::new(k!("c"), CopySelection, Some("HearthApp")),
         KeyBinding::new(k!("l"), LockNow, Some("HearthApp")),
+        KeyBinding::new("alt-up", PreviousConversation, Some("HearthApp")),
+        KeyBinding::new("alt-down", NextConversation, Some("HearthApp")),
         KeyBinding::new("escape", Back, Some("HearthSettings")),
     ]);
     relays::bind_keys(cx);
@@ -649,7 +653,7 @@ impl Render for HearthApp {
             Some(settings) => appear("settings", settings).into_any_element(),
             None => self
                 .panes
-                .render(self.narrow.then(|| self.lists()))
+                .render(self.narrow.then(|| self.lists()), window)
                 .into_any_element(),
         };
         messages::with_emojis(v_flex().size_full())
@@ -682,6 +686,12 @@ impl Render for HearthApp {
             .on_action(
                 cx.listener(|this, _: &OpenShortcuts, window, cx| this.open_shortcuts(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &PreviousConversation, window, cx| {
+                this.next_conversation(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextConversation, window, cx| {
+                this.next_conversation(true, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &AddContact, window, cx| {
                 this.open_add_contact(None, window, cx)
             }))

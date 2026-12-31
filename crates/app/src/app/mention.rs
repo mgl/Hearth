@@ -232,7 +232,11 @@ impl HearthApp {
                 .border_1()
                 .border_color(p.border)
                 .children(choices.into_iter().enumerate().map(|(ix, choice)| {
-                    nav_row(("mention", ix), ix == selected, p)
+                    let told = match &choice {
+                        Choice::Emoji(_, name) => format!(":{name}:"),
+                        Choice::Name(name) => name.clone(),
+                    };
+                    nav_row(("mention", ix), told, ix == selected, p)
                         .map(|d| match choice {
                             Choice::Emoji(e, name) => d
                                 .child(div().w(px(22.)).child(messages::emoji(e.as_str())))

@@ -110,7 +110,7 @@ impl HearthApp {
             ))
             .child(note(help, p));
         dialog
-            .title(t!("Status"))
+            .titled(t!("Status"))
             .body(messages::with_emojis(content))
             .footer(self.footer(Some(t!("Save")), cx))
     }

@@ -70,6 +70,8 @@ impl HearthApp {
             .map(|(i, id)| {
                 let tip = self.name_and_status(id);
                 self.person(("online", i), *id, self.present_face(id, 28., p.bg, p), cx)
+                    .ringed(p)
+                    .rounded_full()
                     // it would go over the menu
                     .when(self.menu.is_none(), |d| {
                         d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))

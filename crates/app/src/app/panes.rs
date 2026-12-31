@@ -7,6 +7,7 @@
 
 use super::*;
 use gpui::{StyleRefinement, WeakEntity};
+use gpui_base::cached_unless_a11y;
 
 /// Half of the window: a view of its own, drawn by the app.
 struct Pane {
@@ -52,7 +53,8 @@ impl Panes {
     }
 
     /// Both, side by side, or in a narrow window the sidebar or the other.
-    pub(super) fn render(&self, sidebar_alone: Option<bool>) -> Div {
+    pub(super) fn render(&self, sidebar_alone: Option<bool>, window: &Window) -> Div {
+        let pane = |of: &Entity<Pane>, style| cached_unless_a11y(of.clone().into(), style, window);
         let main = StyleRefinement::default().flex_1().min_w_0().h_full();
         let sidebar = StyleRefinement::default();
         let sidebar = match sidebar_alone {
@@ -63,10 +65,10 @@ impl Panes {
             .size_full()
             .items_start()
             .when(sidebar_alone != Some(false), |d| {
-                d.child(self.sidebar.clone().cached(sidebar))
+                d.child(pane(&self.sidebar, sidebar))
             })
             .when(sidebar_alone != Some(true), |d| {
-                d.child(self.main.clone().cached(main))
+                d.child(pane(&self.main, main))
             })
     }
 

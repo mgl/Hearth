@@ -263,8 +263,14 @@ impl HearthApp {
             (None, _) => Some(t!("Starting…")),
             _ => None,
         };
+        let told = match &note {
+            Some(note) => format!("{name}, {note}"),
+            None => name.clone(),
+        };
         div()
             .id(ElementId::Name(format!("tile-{source:?}-{id}").into()))
+            .pressable(Role::Button, told, p)
+            .ringed(p)
             .relative()
             .flex_1()
             .min_w_0()

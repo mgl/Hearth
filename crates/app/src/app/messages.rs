@@ -4,7 +4,7 @@
 use super::picker::PickFor;
 use super::sending::Chosen;
 use super::*;
-use gpui::{Anchor, ClipboardEntry, Point};
+use gpui::{Anchor, ClipboardEntry, MouseButton, Point};
 use gpui_component::popover::Popover;
 use hearth_client::markup::plain;
 
@@ -435,6 +435,28 @@ impl HearthApp {
             .into_any_element()
     }
 
+    /// A message, as a screen reader says it.
+    fn told(&self, m: &MessageView) -> String {
+        let from = match m.outgoing {
+            true => t!("You").into(),
+            false => self.name_of(&m.from),
+        };
+        let text = match m.body.is_empty() {
+            true => excerpt(m, &[]),
+            false => plain(&m.body),
+        };
+        let mut told = format!("{from}, {}: {text}", fmt_clock(m.ts));
+        let state = match m.status {
+            MessageStatus::Failed => Some(t!("Not sent")),
+            _ if m.edited => Some(t!("Edited")),
+            _ => None,
+        };
+        if let Some(state) = state {
+            told += &format!(" ({state})");
+        }
+        told
+    }
+
     /// A message; `grouped` with the one before, it does not name its author.
     fn render_row(
         &mut self,
@@ -508,6 +530,24 @@ impl HearthApp {
             .rounded(p.radius)
             .relative()
             .id(format!("message-{}", hex(&id)))
+            .reached(Role::ListItem, self.told(&m), p)
+            // what is typed after a click is for the composer
+            .on_mouse_down(MouseButton::Left, {
+                let focus = self.focus.clone();
+                move |_, window, cx| {
+                    if !window.default_prevented() {
+                        window.focus(&focus, cx);
+                        window.prevent_default();
+                    }
+                }
+            })
+            .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                // Enter does what a right click does
+                if let ClickEvent::Keyboard(e) = e {
+                    let at = e.bounds.origin + gpui::point(px(64.), px(24.));
+                    this.open_message_menu(id, at, window, cx);
+                }
+            }))
             // a finger is over nothing: a long press opens the menu instead
             .on_hover(cx.listener(move |this, over: &bool, window, cx| {
                 if *over && !window.last_input_was_touch() {
@@ -528,7 +568,7 @@ impl HearthApp {
             let name = self.name_of(&m.from);
             row.pt_3()
                 .pb_0p5()
-                .child(div().pt_0p5().child(self.person(
+                .child(div().pt_0p5().child(self.person_beside(
                     format!("face-{}", hex(&id)),
                     m.from,
                     self.face(&m.from, 40.),
@@ -580,6 +620,8 @@ impl HearthApp {
         let (conv, id) = (m.conv, m.id);
         h_flex()
             .id(format!("call-{}", hex(&id)))
+            .role(Role::ListItem)
+            .aria_label(format!("{what}, {}", fmt_clock(m.ts)))
             .group(MESSAGE)
             .on_menu(Self::shows_menu(id, cx))
             .px_5()
@@ -695,7 +737,10 @@ impl HearthApp {
             .border_color(p.border)
             .text_xs()
             .text_color(p.muted_fg);
-        let go = cx.listener(move |this, _: &ClickEvent, _, cx| this.show_message(to, cx));
+        let go = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.show_message(to, cx)
+        });
         let Some(m) = self.find(to) else {
             return if self.has_older() {
                 quote

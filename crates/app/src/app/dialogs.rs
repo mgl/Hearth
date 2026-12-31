@@ -166,12 +166,12 @@ fn members_fit(count: usize, window: &mut Window, cx: &mut App) -> bool {
 
 /// A dialog's explanation.
 pub(super) fn note(text: impl Into<SharedString>, p: Pal) -> Div {
-    div().text_sm().text_color(p.muted_fg).child(text.into())
+    div().text_sm().text_color(p.muted_fg).child(said(text))
 }
 
 /// Why what was typed is refused.
 pub(super) fn refusal(error: Option<SharedString>, p: Pal) -> Option<Div> {
-    error.map(|e| div().text_sm().text_color(p.danger).child(e))
+    error.map(|e| div().text_sm().text_color(p.danger).child(said(e)))
 }
 
 /// What a dialog has around its content: its margins, its title and its
@@ -437,26 +437,26 @@ impl HearthApp {
                 among,
             } => self.add_members_dialog(dialog, group, selected, among, p, cx),
             Modal::AddChannel { name, .. } => dialog
-                .title(t!("New channel"))
-                .body(field(t!("Channel name"), Input::new(name), p))
+                .titled(t!("New channel"))
+                .body(entry(t!("Channel name"), Input::new(name), p))
                 .footer(self.footer(Some(t!("Create")), cx)),
             Modal::RenameGroup { name, .. } => dialog
-                .title(t!("Rename the group"))
-                .body(field(t!("Group name"), Input::new(name), p))
+                .titled(t!("Rename the group"))
+                .body(entry(t!("Group name"), Input::new(name), p))
                 .footer(self.footer(Some(t!("Rename")), cx)),
             Modal::RenameContact { name, .. } => dialog
-                .title(t!("Rename the contact"))
-                .body(field(t!("Name (only you see it)"), Input::new(name), p))
+                .titled(t!("Rename the contact"))
+                .body(entry(t!("Name (only you see it)"), Input::new(name), p))
                 .footer(self.footer(Some(t!("Rename")), cx)),
             Modal::RemoveChannel(_, name) => dialog
-                .title(t!("Remove #%{channel}?", channel = name))
+                .titled(t!("Remove #%{channel}?", channel = name))
                 .body(note(
                     t!("Its messages go with it, for every member of the group."),
                     p,
                 ))
                 .footer(self.danger_footer(t!("Remove"), cx)),
             Modal::RemoveMember(group, member) => dialog
-                .title(t!(
+                .titled(t!(
                     "Remove %{name} from %{group}?",
                     name = self.name_of(member),
                     group = self.conv_title(&ConvId::Group(*group))
@@ -471,7 +471,7 @@ impl HearthApp {
                 .footer(self.danger_footer(t!("Remove from group"), cx)),
             Modal::Setup(d) => self.setup_dialog(dialog, d, p, cx),
             Modal::ShareScreen => dialog
-                .title(t!("Share a screen or a window"))
+                .titled(t!("Share a screen or a window"))
                 .body(
                     v_flex()
                         .gap_3()
@@ -484,7 +484,7 @@ impl HearthApp {
             Modal::Status(d) => self.status_dialog(dialog, d, p, cx),
             Modal::Check(d) => self.check_dialog(dialog, d, p, cx),
             Modal::RemoveDevice(_, name) => dialog
-                .title(t!("Remove this device?"))
+                .titled(t!("Remove this device?"))
                 .body(div().text_sm().child(t!(
                     "“%{name}” gets nothing more and stays offline. What it had received stays on \
                      it. To use it again, start it with a new profile and link it again.",
@@ -496,7 +496,7 @@ impl HearthApp {
             Modal::GroupInfo(g, among) => self.group_dialog(dialog, *g, among, p, cx),
             Modal::Kept(d) => self.kept_dialog(dialog, d, p, cx),
             Modal::RefuseAll(all) => dialog
-                .title(counted(
+                .titled(counted(
                     "Refuse 1 request?",
                     "Refuse %{count} requests?",
                     all.len() as u64,
@@ -510,7 +510,7 @@ impl HearthApp {
                 ))
                 .footer(self.danger_footer(t!("Refuse all"), cx)),
             Modal::DeleteMessage(..) => dialog
-                .title(t!("Delete this message?"))
+                .titled(t!("Delete this message?"))
                 .body(note(
                     t!("It goes from everyone's conversation. Those who have read it may have kept a \
                      copy."),
@@ -518,7 +518,7 @@ impl HearthApp {
                 ))
                 .footer(self.danger_footer(t!("Delete"), cx)),
             Modal::ClearHistory(conv) => dialog
-                .title(t!("Clear this conversation?"))
+                .titled(t!("Clear this conversation?"))
                 .body(note(
                     t!(
                         "Every message with %{name} goes from this device, and only from it.",
