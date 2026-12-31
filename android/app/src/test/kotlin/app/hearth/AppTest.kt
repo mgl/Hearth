@@ -4,6 +4,7 @@ import android.Manifest.permission.RECORD_AUDIO
 import android.app.Application
 import android.app.NotificationManager
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.captureToImage
@@ -15,9 +16,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import app.hearth.core.Block
+import app.hearth.core.BlockKind
 import app.hearth.core.Change
+import app.hearth.core.Passage
+import app.hearth.core.Preview
 import app.hearth.core.Ringing
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.LuminanceSource
@@ -182,6 +188,40 @@ class AppTest {
         compose.onNodeWithContentDescription("Back").performClick()
         see("Hiking")
         assertNull(session.failure)
+    }
+
+    @Test
+    fun aMessageShowsItsFormAndWhatItHidesOnceTouched() {
+        val plain = Passage("", false, false, false, false, false, null)
+        val text =
+            listOf(
+                plain.copy(text = "See "),
+                plain.copy(text = "you", bold = true, italic = true),
+                plain.copy(text = " at "),
+                plain.copy(text = "Sam’s", hidden = true),
+                plain.copy(text = ", "),
+                plain.copy(text = "not mine", struck = true),
+                plain.copy(text = " "),
+                plain.copy(text = "ok()", code = true),
+            )
+        val blocks =
+            listOf(
+                Block(BlockKind.QUOTE, listOf(plain.copy(text = "Where is the party?"))),
+                Block(BlockKind.TEXT, text),
+                Block(BlockKind.CODE, listOf(plain.copy(text = "fun main() {\n    println(1)\n}"))),
+            )
+        compose.setContent {
+            HearthTheme {
+                Column {
+                    MessageText(blocks)
+                    PreviewCard(Preview("https://example.org", "A page", "What it says"))
+                }
+            }
+        }
+        see("See you at ■■■■■, not mine")
+        picture("9-form")
+        compose.onNodeWithText("See you", substring = true).performFirstLinkClick()
+        see("See you at Sam’s, not mine")
     }
 
     @Test

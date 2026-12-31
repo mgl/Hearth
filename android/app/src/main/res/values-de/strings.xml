@@ -56,6 +56,7 @@
     <string name="not_sent">nicht gesendet</string>
     <string name="sending">wird gesendet…</string>
     <string name="edited">bearbeitet</string>
+    <string name="forwarded">Weitergeleitet</string>
     <string name="message">Nachricht</string>
     <string name="send">Senden</string>
 </resources>

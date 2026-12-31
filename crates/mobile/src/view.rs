@@ -141,7 +141,14 @@ pub struct Message {
     pub id: String,
     pub author: String,
     pub mine: bool,
+    /// Without its form, and with what is hidden in it covered.
     pub body: String,
+    /// The same, to show; nothing if there is no text.
+    pub blocks: Vec<Block>,
+    /// The web page it links to.
+    pub preview: Option<Preview>,
+    /// It was written in another conversation.
+    pub forwarded: bool,
     /// In milliseconds since 1970.
     pub at: u64,
     pub status: Status,
@@ -152,6 +159,41 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     /// It is a call, and this is how it went.
     pub call: Option<Call>,
+}
+
+/// Lines of a message that go together.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Block {
+    pub kind: BlockKind,
+    pub passages: Vec<Passage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum BlockKind {
+    Text,
+    Quote,
+    Code,
+}
+
+/// Some text that looks the same from end to end.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Passage {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub struck: bool,
+    pub code: bool,
+    /// Covered until the user asks for it.
+    pub hidden: bool,
+    /// A web page to open.
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Preview {
+    pub url: String,
+    pub title: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

@@ -2,6 +2,7 @@
 
 use crate::say;
 use crate::view::*;
+use hearth_client::markup::{self, plain};
 use hearth_client::{
     AlertSettings, CallEnd, CallId, CallPhase, CallView, ConnState, ContactView, ConvId,
     DeviceView, Event, GroupId, GroupView, IdentityKey, LinkStep, MessageStatus, MessageView,
@@ -9,7 +10,7 @@ use hearth_client::{
 };
 use rust_i18n::t;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Characters of a message shown in a list or a quote.
 const PREVIEW: usize = 120;
@@ -314,7 +315,14 @@ impl State {
             id: hex(&m.id),
             author: self.name_of(&m.from),
             mine: m.outgoing,
-            body: m.body.clone(),
+            body: plain(&m.body),
+            blocks: blocks(&m.body),
+            preview: m.preview.as_ref().map(|p| Preview {
+                url: p.url.clone(),
+                title: p.title.clone(),
+                text: p.text.clone(),
+            }),
+            forwarded: m.forwarded,
             at: m.ts,
             status: match m.status {
                 MessageStatus::Pending => Status::Pending,
@@ -378,6 +386,47 @@ fn messages(conv: &ConvId) -> Change {
     Change::Messages { conversation }
 }
 
+/// A message as it shows, cut wherever its look changes.
+fn blocks(body: &str) -> Vec<Block> {
+    if body.is_empty() {
+        return Vec::new();
+    }
+    let shown = |b: markup::Block| {
+        let forms = b.forms.iter().map(|(r, _)| r);
+        let ends = forms.chain(&b.links).flat_map(|r| [r.start, r.end]);
+        let ends: BTreeSet<usize> = ends.chain([0, b.text.len()]).collect();
+        let ends: Vec<usize> = ends.into_iter().collect();
+        let passage = |ends: &[usize]| {
+            let (start, end) = (ends[0], ends[1]);
+            let form = b.forms.iter().find(|(r, _)| r.contains(&start));
+            let form = form.map(|(_, f)| *f).unwrap_or_default();
+            let link = b.links.iter().find(|r| r.contains(&start));
+            let link = link.map(|r| &b.text[r.clone()]);
+            Passage {
+                text: b.text[start..end].into(),
+                bold: form.bold,
+                italic: form.italic,
+                struck: form.struck,
+                code: form.code,
+                hidden: form.hidden,
+                // the app cannot open an invite yet
+                link: link
+                    .filter(|l| !l.starts_with("hearth:"))
+                    .map(str::to_string),
+            }
+        };
+        Block {
+            kind: match b.kind {
+                markup::Kind::Text => BlockKind::Text,
+                markup::Kind::Quote => BlockKind::Quote,
+                markup::Kind::Code => BlockKind::Code,
+            },
+            passages: ends.windows(2).map(passage).collect(),
+        }
+    };
+    markup::parse(body, false).into_iter().map(shown).collect()
+}
+
 /// A message on one line.
 fn summary(m: &MessageView) -> String {
     let text = match (&m.call, &m.attachment) {
@@ -386,7 +435,7 @@ fn summary(m: &MessageView) -> String {
         (Some(CallEnd::Ended { .. }), _) => t!("Voice call"),
         (None, Some(a)) if m.body.is_empty() && a.is_voice() => t!("Voice message"),
         (None, Some(a)) if m.body.is_empty() => a.name.as_str().into(),
-        _ => m.body.as_str().into(),
+        _ => plain(&m.body).into(),
     };
     let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
     words.chars().take(PREVIEW).collect()
@@ -549,6 +598,68 @@ mod tests {
         let text = "wrong code".to_string();
         let error = Change::Error { text: text.clone() };
         assert_eq!(s.apply(Event::Error(text.into())), Some(error));
+    }
+
+    #[test]
+    fn a_message_is_cut_where_its_look_changes() {
+        let (mut s, conv) = with_bob();
+        let body = "see **https://a.example now** ||é it||\n> hearth://x\n```\nlet a;\n```";
+        let mut m = message(conv, 1, key(2), body);
+        m.forwarded = true;
+        m.preview = Some(hearth_client::Preview {
+            url: "https://a.example".into(),
+            title: "A".into(),
+            text: "page".into(),
+            picture: None,
+        });
+        s.apply(Event::Message(m));
+        s.apply(Event::Message(message(conv, 2, key(2), "")));
+        let all = s.messages(&conv, None);
+        let plain = |text: &str| Passage {
+            text: text.into(),
+            bold: false,
+            italic: false,
+            struck: false,
+            code: false,
+            hidden: false,
+            link: None,
+        };
+        let block = |kind, passages| Block { kind, passages };
+        let link = Some("https://a.example".to_string());
+        let first = vec![
+            plain("see "),
+            Passage {
+                bold: true,
+                link,
+                ..plain("https://a.example")
+            },
+            Passage {
+                bold: true,
+                ..plain(" now")
+            },
+            plain(" "),
+            Passage {
+                hidden: true,
+                ..plain("é it")
+            },
+        ];
+        let blocks = [
+            block(BlockKind::Text, first),
+            block(BlockKind::Quote, vec![plain("hearth://x")]),
+            block(BlockKind::Code, vec![plain("let a;")]),
+        ];
+        assert_eq!(all[0].blocks, blocks);
+        let shown = "see https://a.example now ■ ■■\nhearth://x\nlet a;";
+        assert_eq!(all[0].body, shown);
+        let preview = Preview {
+            url: "https://a.example".into(),
+            title: "A".into(),
+            text: "page".into(),
+        };
+        assert_eq!((all[0].forwarded, &all[0].preview), (true, &Some(preview)));
+        assert_eq!(all[1].blocks, []);
+        let m = message(conv, 3, key(2), "**one** ||two||");
+        assert_eq!(summary(&m), "one ■■■");
     }
 
     #[test]

@@ -56,6 +56,7 @@
     <string name="not_sent">не отправлено</string>
     <string name="sending">отправка…</string>
     <string name="edited">изменено</string>
+    <string name="forwarded">Переслано</string>
     <string name="message">Сообщение</string>
     <string name="send">Отправить</string>
 </resources>

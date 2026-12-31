@@ -165,6 +165,9 @@ private fun Bubble(m: Message, named: Boolean, onReply: () -> Unit) {
             if (named) {
                 Text(m.author, style = MaterialTheme.typography.labelLarge, color = colors.primary)
             }
+            if (m.forwarded) {
+                Text(stringResource(R.string.forwarded), style = MaterialTheme.typography.labelSmall, color = quiet)
+            }
             m.reply?.let { Quoted(it) }
             m.file?.let {
                 val size = Formatter.formatShortFileSize(LocalContext.current, it.size.toLong())
@@ -183,8 +186,9 @@ private fun Bubble(m: Message, named: Boolean, onReply: () -> Unit) {
                 is Call.Missed -> Text(stringResource(R.string.missed_call))
                 is Call.Declined -> Text(stringResource(R.string.declined_call))
                 is Call.Ended -> Text(stringResource(R.string.call, length(call.secs)))
-                null -> if (m.body.isNotEmpty()) Text(m.body)
+                null -> MessageText(m.blocks)
             }
+            m.preview?.let { PreviewCard(it) }
             if (m.reactions.isNotEmpty()) {
                 Text(m.reactions.joinToString("  ") { "${it.emoji} ${it.count}" })
             }
