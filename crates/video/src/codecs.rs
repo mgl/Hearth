@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Largest picture decoded: 4K, and then some for other proportions.
+pub const MAX_PIXELS: u32 = 4096 * 2304;
+
 /// The best first: for the same picture, HEVC takes a third more than AV1, and
 /// H.264 about twice as much.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
