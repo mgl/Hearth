@@ -535,6 +535,9 @@ pub enum Command {
     /// Listen to the microphone for a few seconds, then play what it heard;
     /// `false` stops there. Not during a call. Answered by [`Event::Trial`].
     TryMicrophone(bool),
+    /// Whether movement comes before what is written in the screen we show:
+    /// for a film or a game. Applies at once, and is not saved.
+    SetSmoothScreen(bool),
 }
 
 /// The system asks what to show in a dialog of its own (Linux desktops,

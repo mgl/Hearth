@@ -284,6 +284,17 @@ async fn a_screen_is_heard_unless_turned_off() {
 }
 
 #[tokio::test]
+async fn a_screen_is_smooth_when_asked_and_only_for_now() {
+    let mut b = Bench::new("smooth");
+    b.changed();
+    for on in [true, false] {
+        b.e.command(Command::SetSmoothScreen(on));
+        assert_eq!(b.e.media.video.smooth.load(Ordering::Relaxed), on);
+        assert!(!b.changed());
+    }
+}
+
+#[tokio::test]
 async fn settings_are_saved_when_they_change() {
     let mut b = Bench::new("settings");
     let voice = VoiceSettings {

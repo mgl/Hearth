@@ -218,7 +218,9 @@ impl Job {
             };
             let Some(picture) = &latest else { continue };
             let now = Instant::now();
-            let ladder = ladder.get_or_insert_with(|| Ladder::new(self.source, bps));
+            let smooth = video.smooth.load(Ordering::Relaxed);
+            let ladder = ladder.get_or_insert_with(|| Ladder::new(self.source, smooth, bps));
+            fresh |= ladder.set_smooth(smooth, bps);
             fresh |= ladder.rate(bps, now);
             if !timing.is_time(now, fresh || video.key_wanted(self.source)) {
                 continue;
@@ -236,7 +238,11 @@ impl Job {
                 &scaled
             };
             let config = Config {
-                source: self.source,
+                // what the encoder does for a screen is for what is written
+                source: match smooth {
+                    true => Source::Camera,
+                    false => self.source,
+                },
                 width: size.0,
                 height: size.1,
                 fps: format.fps,

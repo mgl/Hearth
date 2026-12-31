@@ -849,6 +849,7 @@ impl Engine {
                 self.media.video.set_sound(on);
                 self.dirty = true;
             }
+            Command::SetSmoothScreen(on) => self.media.video.smooth.store(on, Ordering::Relaxed),
             Command::SetGraphicsCard(on) => {
                 self.st.graphics_card = on;
                 self.media.video.card.store(on, Ordering::Relaxed);

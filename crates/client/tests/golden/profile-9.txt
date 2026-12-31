@@ -600,6 +600,7 @@ enum Command
   95 BackUpDaily
   96 SetLoudness Loudness
   97 TryMicrophone bool
+  98 SetSmoothScreen bool
 
 enum ConvId
   0 Direct [u8; 32]

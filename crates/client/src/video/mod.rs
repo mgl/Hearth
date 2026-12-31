@@ -234,6 +234,8 @@ pub struct Video {
     proof_bytes: AtomicU32,
     /// Whether the sound of our screen is to be heard with it.
     pub sound_wanted: AtomicBool,
+    /// Whether movement comes before what is written, in our screen.
+    pub smooth: AtomicBool,
     /// Bits per second for that sound, headers aside; 0 when there is none to
     /// send.
     sound_bps: AtomicU32,
