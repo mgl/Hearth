@@ -44,6 +44,17 @@ while you write, or on another display. There, <kbd>F11</kbd> or a double click
 fills the display. Close that window to bring the video back. The page in a
 browser has no such button.
 
+### Sharp or smooth
+
+On your own screen, as Hearth shows it above the conversation:
+
+- **Sharp**, the usual choice, keeps text readable, with up to 24 pictures a
+  second;
+- **Smooth** is for a film or a game: up to 30 pictures a second, in 1080p at
+  most.
+
+It changes at once, and the next screen you share is sharp again.
+
 ### The sound of your screen
 
 From the desktop app, the others also hear what your other programs play:

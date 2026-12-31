@@ -572,7 +572,7 @@ impl HearthApp {
                     .when(!request && !self.narrow, |d| {
                         d.child(self.kept_button(p, cx))
                     })
-                    .children(self.call_button(conv, request, p))
+                    .children(self.call_button(conv, request, p, cx))
                     .child(self.info_button(conv, p, cx))
                     .when(!request, |d| {
                         d.child(
@@ -605,8 +605,13 @@ impl HearthApp {
     }
 
     /// Call them, or join the voice channel of the group.
-    fn call_button(&self, conv: ConvId, request: bool, p: Pal) -> Option<Button> {
-        let busy = self.call.is_some();
+    fn call_button(
+        &self,
+        conv: ConvId,
+        request: bool,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
         match conv {
             ConvId::Direct(peer) => {
                 let call = Button::new("call").icon(I::Phone);
@@ -614,9 +619,10 @@ impl HearthApp {
                     true => call.quiet(p).tooltip(t!("Voice call")),
                     false => call.label(t!("Voice call")).outline(),
                 };
+                let with_them = self.call.as_ref().is_some_and(|c| c.conv == conv);
                 Some(
-                    call.disabled(request || busy)
-                        .on_click(self.sends(Command::StartCall(peer))),
+                    call.disabled(request || with_them)
+                        .on_click(self.enters(Command::StartCall(peer), cx)),
                 )
             }
             ConvId::Group(g) => {
@@ -627,8 +633,7 @@ impl HearthApp {
                         true => join.quiet(p).tooltip(t!("Join voice")),
                         false => join.label(t!("Join voice")).outline(),
                     };
-                    join.disabled(busy)
-                        .on_click(self.sends(Command::JoinVoice(g)))
+                    join.on_click(self.enters(Command::JoinVoice(g), cx))
                 })
             }
         }

@@ -55,6 +55,8 @@ pub(super) enum Modal {
     RemoveChannel(GroupId, String),
     /// Remove someone from a group.
     RemoveMember(GroupId, IdentityKey),
+    /// Leave the call we are in for what this enters.
+    LeaveCall(Command),
     /// The first questions: a name and a relay.
     Setup(SetupDialog),
     /// Choose the screen or the window to show.
@@ -104,6 +106,7 @@ impl Modal {
             Self::AddMembers { .. }
             | Self::RemoveChannel(..)
             | Self::RemoveMember(..)
+            | Self::LeaveCall(_)
             | Self::ShareScreen
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
@@ -397,6 +400,8 @@ impl HearthApp {
                 group: *group,
                 member: *member,
             }),
+            // which leaves the other
+            Modal::LeaveCall(next) => self.client.send(next.clone()),
             Modal::RemoveDevice(key, _) => self.client.send(Command::RemoveDevice(*key)),
             Modal::DeleteMessage(conv, id) => self.client.send(Command::DeleteMessage {
                 conv: *conv,
@@ -455,6 +460,19 @@ impl HearthApp {
                     p,
                 ))
                 .footer(self.danger_footer(t!("Remove"), cx)),
+            Modal::LeaveCall(_) => dialog
+                .titled(t!("Leave the call you are in?"))
+                .body(note(
+                    match &self.call {
+                        Some(c) => t!(
+                            "You are in a call: %{name}. You can be in one at a time.",
+                            name = self.conv_title(&c.conv)
+                        ),
+                        None => t!("That call has ended."),
+                    },
+                    p,
+                ))
+                .footer(self.footer(Some(t!("Leave and join the other")), cx)),
             Modal::RemoveMember(group, member) => dialog
                 .titled(t!(
                     "Remove %{name} from %{group}?",
@@ -476,6 +494,7 @@ impl HearthApp {
                     v_flex()
                         .gap_3()
                         .child(self.render_screens(p, cx))
+                        .child(self.screen_look(cx))
                         .child(self.sound_switch(cx)),
                 )
                 .footer(self.footer(None, cx)),

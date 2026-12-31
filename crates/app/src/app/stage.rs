@@ -141,7 +141,12 @@ impl HearthApp {
     /// Handles [`Event::Call`].
     pub(super) fn set_call(&mut self, call: Option<CallView>, window: &mut Window, cx: &mut App) {
         let before = self.on_stage();
+        let showed = self.call.as_ref().is_some_and(|c| c.screen);
         self.call = call;
+        if showed && self.call.as_ref().is_none_or(|c| !c.screen) {
+            // the next one is another thing to show
+            self.set_smooth_screen(false);
+        }
         self.set_stage(&before, window, cx);
     }
 
@@ -316,6 +321,7 @@ impl HearthApp {
         let speaking =
             source == Source::Camera && self.level_of(&who.unwrap_or(self.me)) > SPEAKING;
         let (picture, note, dim) = self.picture_of_video(&of);
+        let small = self.stage.large.is_some_and(|large| large != of);
         let white = gpui::white();
         let told = match &note {
             Some(note) => format!("{name}, {note}"),
@@ -363,7 +369,12 @@ impl HearthApp {
                     .text_sm()
                     .text_center()
                     .text_color(white)
+                    .gap_2()
                     .child(note)
+                    // where there is room
+                    .when(of == (None, Source::Screen) && !small, |d| {
+                        d.child(self.screen_look(cx))
+                    })
             }))
             .child(
                 h_flex()
@@ -413,6 +424,45 @@ impl HearthApp {
         tile.when(of.0.is_some(), |d| {
             d.child(div().absolute().bottom_1().right_1().child(button))
         })
+    }
+
+    fn set_smooth_screen(&mut self, on: bool) {
+        if self.smooth_screen != on {
+            self.smooth_screen = on;
+            self.client.send(Command::SetSmoothScreen(on));
+        }
+    }
+
+    /// What comes first in the screen we show.
+    pub(super) fn screen_look(&self, cx: &mut Context<Self>) -> Div {
+        let looks = [
+            (
+                false,
+                t!("Sharp"),
+                t!("For text: every detail, fewer pictures a second."),
+            ),
+            (
+                true,
+                t!("Smooth"),
+                t!("For a film or a game: more pictures a second, less detail."),
+            ),
+        ];
+        h_flex()
+            .gap_2()
+            .children(looks.map(|(smooth, label, help)| {
+                Button::new(("look", usize::from(smooth)))
+                    .label(label)
+                    .small()
+                    .tooltip(help)
+                    .map(|b| match self.smooth_screen == smooth {
+                        true => b.primary(),
+                        false => b.outline(),
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_smooth_screen(smooth);
+                        cx.notify();
+                    }))
+            }))
     }
 
     pub(super) fn share_sound(&mut self, on: bool) {

@@ -98,6 +98,25 @@ pub(super) fn volume_slider(percent: u8, cx: &mut App) -> Entity<SliderState> {
 }
 
 impl HearthApp {
+    /// Enter a call; from another one, once the user agrees to leave it.
+    pub(super) fn enters(
+        &self,
+        next: Command,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &ClickEvent, window, cx| {
+            let already = match (&this.call, &next) {
+                (Some(c), Command::JoinVoice(g)) => c.conv == ConvId::Group(*g),
+                _ => false,
+            };
+            if this.call.is_some() && !already {
+                this.open_modal(Modal::LeaveCall(next.clone()), window, cx);
+            } else {
+                this.client.send(next.clone());
+            }
+        })
+    }
+
     /// Answer or decline a call that rings; one that no longer does is left.
     pub(super) fn answer(&mut self, call: CallId, yes: bool, cx: &mut Context<Self>) {
         if self.incoming.iter().any(|(c, _)| *c == call) {
@@ -375,6 +394,7 @@ impl HearthApp {
         let (call, from) = *self.incoming.last()?;
         let name = self.name_of(&from);
         let what = match self.incoming.len() - 1 {
+            _ if self.call.is_some() => t!("Answering leaves the call you are in"),
             0 => t!("Incoming call"),
             n => t!("Incoming call · %{n} more waiting", n = n),
         };

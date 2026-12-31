@@ -418,7 +418,7 @@ impl HearthApp {
             }
             Row::Voice(g) => {
                 let g = self.groups.get(g)?;
-                self.render_voice_channel(g, p).into_any_element()
+                self.render_voice_channel(g, p, cx).into_any_element()
             }
             Row::InVoice(g, m) => self.render_in_voice(g, m, p, cx).into_any_element(),
             Row::Named(i, conv, channel, name) => self
@@ -736,7 +736,12 @@ impl HearthApp {
     }
 
     /// The voice channel of a group.
-    fn render_voice_channel(&self, group: &GroupView, p: Pal) -> Stateful<Div> {
+    fn render_voice_channel(
+        &self,
+        group: &GroupView,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let conv = ConvId::Group(group.id);
         let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
         let id = ElementId::Name(format!("v-{}", hex(&group.id)).into());
@@ -756,7 +761,7 @@ impl HearthApp {
             .when(!group.voice.is_empty(), |d| {
                 d.child(small(group.voice.len().to_string(), p))
             })
-            .on_click(self.sends(Command::JoinVoice(group.id)))
+            .on_click(self.enters(Command::JoinVoice(group.id), cx))
     }
 
     /// Someone in it.

@@ -274,6 +274,8 @@ pub struct HearthApp {
     trial: Option<Trial>,
     graphics_card: bool,
     screen_sound: bool,
+    /// Movement comes before what is written in the screen we show.
+    smooth_screen: bool,
     /// Go on once the window is closed (desktop); `None` until the user was
     /// told that it does.
     background: Option<bool>,
@@ -501,6 +503,7 @@ impl HearthApp {
             trial: None,
             graphics_card: true,
             screen_sound: true,
+            smooth_screen: false,
             background: None,
             #[cfg(not(target_arch = "wasm32"))]
             kept: None,

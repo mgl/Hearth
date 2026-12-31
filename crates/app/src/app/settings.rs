@@ -913,11 +913,12 @@ impl HearthApp {
             row(title, "", list, p)
         };
         let loud = |title: Cow<'static, str>, help, percent: u8, slider: &Entity<SliderState>| {
+            let slider = Slider::new(slider).accessibility_label(title.clone());
             let control = h_flex()
                 .w(px(260.))
                 .max_w_full()
                 .gap_3()
-                .child(Slider::new(slider).flex_1())
+                .child(slider.flex_1())
                 .child(small(format!("{percent} %"), p).w(scaled(40.)).text_right());
             row(title, help, control, p)
         };
