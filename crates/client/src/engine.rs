@@ -64,6 +64,7 @@ mod watch;
 use absence::Absent;
 use alerts::{Burst, Told};
 use call::{Call, Talk};
+use devices::Rekeys;
 use files::{Saving, Sending, Upload};
 use guard::Floods;
 use limits::Warned;
@@ -272,6 +273,8 @@ pub struct Engine {
     floods: Floods,
     /// Since when the relay may have kept messages for us, by our clock.
     backlog_from: u64,
+    /// Who made us give groups a new secret lately.
+    rekeys: Rekeys,
     receipts: Receipts,
     notices: Notices,
     /// The user has to type the passphrase again: alerts tell nothing.
@@ -393,6 +396,7 @@ impl Engine {
             absence: Absent::new(),
             floods: Floods::default(),
             backlog_from: 0,
+            rekeys: Rekeys::default(),
             receipts: Receipts::default(),
             notices: Notices::default(),
             locked: false,
@@ -591,6 +595,7 @@ impl Engine {
         self.expire_presences(Instant::now());
         self.floods.forget(now);
         self.part_from_the_gone();
+        self.rekey_late(Instant::now());
         self.say_refused();
         self.share_presence();
         self.expire_linking();

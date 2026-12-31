@@ -12,6 +12,16 @@ const RECORD_RETRY: Duration = Duration::from_secs(1);
 /// that nobody asks for, long after.
 const RECORD_AGAIN: Duration = Duration::from_hours(24);
 
+/// A member who takes devices off again and again has the administrators
+/// give their groups a new secret at once the first time, then once in so
+/// long: each one is told to every member.
+pub(super) const REKEY_EVERY: Duration = Duration::from_mins(10);
+
+/// Since when each one waits, and the groups that are still to get a new
+/// secret for them, with the one they have.
+#[derive(Default)]
+pub(super) struct Rekeys(pub(super) HashMap<IdentityKey, (Instant, BTreeMap<GroupId, [u8; 32]>)>);
+
 impl Engine {
     /// The devices of `person` we write to; none when we do not know them yet.
     pub(super) fn devices_of(&self, person: &IdentityKey) -> &[IdentityKey] {
@@ -131,6 +141,7 @@ impl Engine {
             .filter(shared)
             .map(|g| g.state.id)
             .collect();
+        let mut ours = BTreeMap::new();
         for g in groups {
             for d in gone {
                 self.st.group_keys.remove_member(&g, d);
@@ -138,8 +149,41 @@ impl Engine {
             self.st.own_keys.remove(&g);
             let state = &self.st.groups[&g].state;
             if state.rank(&me).is_some() {
-                self.edit_group(g, GroupEdit::Rekey(state.secret));
+                ours.insert(g, state.secret);
             }
+        }
+        if ours.is_empty() {
+            return;
+        }
+        // our own devices are ours to take off
+        if *person != me {
+            match self.rekeys.0.get_mut(person) {
+                // the secret of now: another administrator may have given one
+                Some((_, late)) => return late.extend(ours),
+                None => {
+                    let since = (Instant::now(), BTreeMap::new());
+                    self.rekeys.0.insert(*person, since);
+                }
+            }
+        }
+        self.rekey(ours);
+    }
+
+    /// Give these groups another secret than the one they had.
+    fn rekey(&mut self, groups: BTreeMap<GroupId, [u8; 32]>) {
+        for (g, secret) in groups {
+            self.edit_group(g, GroupEdit::Rekey(secret));
+        }
+    }
+
+    /// Give their new secret to the groups that waited for it until `now`.
+    pub(super) fn rekey_late(&mut self, now: Instant) {
+        let due = |_: &IdentityKey, (since, _): &mut (Instant, BTreeMap<GroupId, [u8; 32]>)| {
+            now.duration_since(*since) >= REKEY_EVERY
+        };
+        let due: Vec<_> = self.rekeys.0.extract_if(due).collect();
+        for (_, (_, late)) in due {
+            self.rekey(late);
         }
     }
 
@@ -734,6 +778,68 @@ pub(super) mod tests {
         b.has_devices(person, 3, &[kept, gone]);
         assert!(b.e.st.own_keys.contains_key(&ours));
         assert_eq!(changes(&b, ours), 2);
+    }
+
+    #[tokio::test]
+    async fn who_takes_devices_off_again_and_again_makes_a_new_secret_once_in_a_while() {
+        let mut b = Bench::new("rekeys");
+        let (person, stranger, kept, gone) = (random(), random(), random(), random());
+        let (name, members) = ("ours".to_string(), vec![person]);
+        b.e.command(Command::CreateGroup { name, members });
+        let g = *b.e.st.groups.keys().next().unwrap();
+        let secret = |b: &Bench| b.e.st.groups[&g].state.secret;
+        let mut version = 0;
+        let mut on_and_off = |b: &mut Bench, who| {
+            for devices in [&[kept, gone][..], &[kept]] {
+                version += 1;
+                b.has_devices(who, version, devices);
+            }
+        };
+        on_and_off(&mut b, stranger);
+        assert!(b.e.rekeys.0.is_empty(), "no group of ours has them");
+        let first = secret(&b);
+        on_and_off(&mut b, person);
+        let second = secret(&b);
+        assert_ne!(second, first, "at once");
+        on_and_off(&mut b, person);
+        assert_eq!(secret(&b), second, "not so soon");
+        // another administrator gave one since, which the device knows too
+        b.e.st.groups.get_mut(&g).unwrap().state.secret = [9; 32];
+        on_and_off(&mut b, person);
+        let since = b.e.rekeys.0[&person].0;
+        b.e.rekey_late(since + REKEY_EVERY - Duration::from_millis(1));
+        assert_eq!(secret(&b), [9; 32]);
+        b.e.rekey_late(since + REKEY_EVERY);
+        assert_ne!(secret(&b), [9; 32]);
+        assert!(b.e.rekeys.0.is_empty());
+        // and then nothing waits
+        let third = secret(&b);
+        on_and_off(&mut b, person);
+        let fourth = secret(&b);
+        assert_ne!(fourth, third);
+        let since = b.e.rekeys.0[&person].0;
+        b.e.rekey_late(since + REKEY_EVERY);
+        assert_eq!(secret(&b), fourth);
+        assert!(b.e.rekeys.0.is_empty());
+    }
+
+    #[tokio::test]
+    async fn our_own_devices_are_taken_off_at_once_each_time() {
+        let (mut main, second) = two_devices("own-rekeys");
+        let root = main.e.st.root.clone().unwrap();
+        let (name, members) = ("ours".to_string(), vec![random()]);
+        main.e.command(Command::CreateGroup { name, members });
+        let g = *main.e.st.groups.keys().next().unwrap();
+        let mut last = main.e.st.groups[&g].state.secret;
+        for version in [3, 5] {
+            main.e.own_devices_learnt(listed(&root, version, &[&main]));
+            let now = main.e.st.groups[&g].state.secret;
+            assert_ne!(now, last);
+            last = now;
+            main.e
+                .own_devices_learnt(listed(&root, version + 1, &[&main, &second]));
+        }
+        assert!(main.e.rekeys.0.is_empty());
     }
 
     #[tokio::test]
