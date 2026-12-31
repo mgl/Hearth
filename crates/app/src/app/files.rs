@@ -124,7 +124,7 @@ pub(super) fn image_format(mime: &str) -> Option<gpui::ImageFormat> {
 
 /// The size of an image's preview: at most [`PREVIEW_W`] x [`PREVIEW_H`],
 /// never enlarged.
-fn preview_size((w, h): (u32, u32)) -> (f32, f32) {
+pub(super) fn preview_size((w, h): (u32, u32)) -> (f32, f32) {
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
     let k = (PREVIEW_W / w).min(PREVIEW_H / h).min(1.);
     ((w * k).max(24.), (h * k).max(24.))
@@ -410,10 +410,15 @@ impl HearthApp {
             image.remove_asset(cx);
         }
         self.files.remove(id);
+        self.unplayable.remove(id);
+        if self.media_of(id, cx).is_some() {
+            self.stop_media(cx);
+        }
     }
 
     fn cancel_transfer(&mut self, m: &MessageView) {
         self.save_when_ready.remove(&m.id);
+        self.to_play.take_if(|id| *id == m.id);
         self.client.send(Command::CancelFile {
             conv: m.conv,
             id: m.id,
@@ -459,6 +464,10 @@ impl HearthApp {
         }
         if image.is_some() {
             tracing::debug!("ui: picture shown");
+        }
+        if self.to_play == Some(id) {
+            let name = att.map_or_default(|a| a.name);
+            self.play_media(id, name, data.clone(), window, cx);
         }
         if room {
             let slot = FileSlot::Ready {
@@ -529,6 +538,9 @@ impl HearthApp {
         if let Some(total) = a.duration_ms.filter(|_| a.is_voice()) {
             return self.render_voice(m, total, p);
         }
+        if let Some(media) = self.media_of(&m.id, cx) {
+            return self.render_media(media, p, cx);
+        }
         let inline = shows_inline(a);
         let still = (cx.entity_id(), m.id);
         let stills = cx.default_global::<Stills>();
@@ -572,7 +584,13 @@ impl HearthApp {
             && slot.is_none()
             && expired.is_none()
             && m.status != MessageStatus::Failed;
-        file_card(m, a, slot, expired, offered, p, cx)
+        let failed = m.status == MessageStatus::Failed || expired.is_some();
+        let offers = match media::plays(a) && !failed {
+            true => Offers::Play(self.unplayable.get(&m.id).cloned()),
+            false if offered => Offers::Show,
+            false => Offers::Nothing,
+        };
+        file_card(m, a, slot, expired, offers, p, cx)
     }
 
     /// When the relay deleted the file of a message, unless it is here.
@@ -599,7 +617,7 @@ fn percent(done: u64, total: u64) -> u64 {
 }
 
 /// Where a picture shows, once it is there.
-fn picture_frame((w, h): (f32, f32), p: Pal) -> Div {
+pub(super) fn picture_frame((w, h): (f32, f32), p: Pal) -> Div {
     div()
         .w(px(w))
         .max_w_full()
@@ -654,6 +672,15 @@ fn picture(
         .into_any_element()
 }
 
+/// What a file can do in the conversation, besides being saved.
+pub(super) enum Offers {
+    Nothing,
+    /// Its picture, which waits to be asked for.
+    Show,
+    /// A video or a sound, unless this is why it cannot.
+    Play(Option<Cow<'static, str>>),
+}
+
 /// A file in the conversation: its name, its size or how its transfer goes,
 /// and a button that saves it, after one that shows it if it is a picture
 /// `offered` to be.
@@ -662,7 +689,7 @@ pub(super) fn file_card(
     a: &AttachmentView,
     slot: Option<&FileSlot>,
     expired: Option<u64>,
-    offered: bool,
+    offers: Offers,
     p: Pal,
     cx: &mut Context<HearthApp>,
 ) -> AnyElement {
@@ -691,6 +718,9 @@ pub(super) fn file_card(
             t!("%{size} · Saved", size = fmt_size(a.size)).into(),
             p.muted_fg,
         ),
+        _ if let Offers::Play(Some(why)) = &offers => {
+            (format!("{} · {why}", fmt_size(a.size)).into(), p.muted_fg)
+        }
         _ => (fmt_size(a.size).into(), p.muted_fg),
     };
     let msg = m.clone();
@@ -709,6 +739,10 @@ pub(super) fn file_card(
         .child(icon(
             if a.mime.starts_with("image/") {
                 I::FileImage
+            } else if a.mime.starts_with("video/") {
+                I::Film
+            } else if a.mime.starts_with("audio/") {
+                I::Music
             } else {
                 I::FileText
             },
@@ -735,7 +769,21 @@ pub(super) fn file_card(
                         .child(status),
                 ),
         )
-        .when(offered, |d| {
+        .when(matches!(offers, Offers::Play(None)) && !moving, |d| {
+            let msg = m.clone();
+            d.child(
+                Button::new(SharedString::from(format!("play-{}", hex(&m.id))))
+                    .icon(I::Play)
+                    .quiet(p)
+                    .tooltip(t!("Play"))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.start_media(&msg, window, cx);
+                        this.remeasure(msg.id);
+                        cx.notify();
+                    })),
+            )
+        })
+        .when(matches!(offers, Offers::Show), |d| {
             let msg = m.clone();
             d.child(
                 Button::new(SharedString::from(format!("show-{}", hex(&m.id))))

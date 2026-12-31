@@ -44,6 +44,7 @@ mod invites;
 mod kept;
 mod keys;
 mod lock;
+mod media;
 mod mention;
 mod menus;
 mod messages;
@@ -81,7 +82,7 @@ use calls::{SPEAKING, volume_slider};
 use conversation::COLUMN_W;
 use dialogs::{KeptPart, Modal, ShownLink, fits, fmt_lifetime, relay_example, relay_help};
 use faces::Faces;
-use files::FileSlot;
+use files::{FileSlot, Offers};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use kept::Kept;
 use lock::Lock;
@@ -415,6 +416,11 @@ pub struct HearthApp {
     /// The voice message being recorded, and the one being played.
     recording: Option<RecordingView>,
     playing: Option<PlayingView>,
+    /// The video or the sound being played, the one that will be once it is
+    /// there, and why others are not.
+    media: Option<Entity<media::Media>>,
+    to_play: Option<MsgId>,
+    unplayable: HashMap<MsgId, Cow<'static, str>>,
     focus: FocusHandle,
     /// What listens to the core and to clicks on notifications.
     _pumps: Vec<Task<()>>,
@@ -599,6 +605,9 @@ impl HearthApp {
             stage: stage::Stage::default(),
             recording: None,
             playing: None,
+            media: None,
+            to_play: None,
+            unplayable: HashMap::new(),
             quality: None,
             incoming: Vec::new(),
             levels: HashMap::new(),

@@ -175,20 +175,21 @@ impl Scaler {
         to_i420(scaled, out);
     }
 
-    /// The same from a picture already converted.
-    pub fn shrink(&mut self, src: &I420, (width, height): (u32, u32), out: &mut I420) {
-        let (from_w, from_h) = (src.width as usize, src.height as usize);
+    /// The same from a picture already converted, without its last column or
+    /// row if it is alone.
+    pub fn shrink(&mut self, src: Planes, (width, height): (u32, u32), out: &mut I420) {
+        let (from_w, from_h) = (src.width as usize & !1, src.height as usize & !1);
         let (w, h) = (width as usize, height as usize);
         (out.width, out.height) = (width, height);
         self.pixels.set([from_w, from_h, w, h]);
         out.y.resize(w * h, 0);
         self.pixels
-            .run::<1>(|y| &src.y[y * from_w..][..from_w], &mut out.y);
+            .run::<1>(|y| &src.y[y * src.y_stride..][..from_w], &mut out.y);
         self.chroma.set([from_w / 2, from_h / 2, w / 2, h / 2]);
-        for (from, to) in [(&src.u, &mut out.u), (&src.v, &mut out.v)] {
+        for (from, to) in [(src.u, &mut out.u), (src.v, &mut out.v)] {
             to.resize(w * h / 4, 0);
             self.chroma
-                .run::<1>(|y| &from[y * from_w / 2..][..from_w / 2], to);
+                .run::<1>(|y| &from[y * src.uv_stride..][..from_w / 2], to);
         }
     }
 }
@@ -490,7 +491,7 @@ mod tests {
         s.convert(px, (40, 24), &mut full);
         let (mut direct, mut twice) = (I420::default(), I420::default());
         s.convert(px, (16, 10), &mut direct);
-        s.shrink(&full, (16, 10), &mut twice);
+        s.shrink(full.planes(), (16, 10), &mut twice);
         assert_eq!((twice.width, twice.height), (16, 10));
         for (a, b) in [
             (&direct.y, &twice.y),

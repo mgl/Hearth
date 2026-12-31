@@ -6,7 +6,7 @@
 
 mod decode;
 
-pub use decode::decoders;
+pub use decode::{decoders, films};
 
 use super::{Backend, Encoder, Open};
 use crate::Codec;

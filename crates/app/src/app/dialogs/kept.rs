@@ -287,7 +287,15 @@ impl HearthApp {
                 continue;
             };
             let from = self.kept_from(m, p, cx);
-            let card = file_card(m, a, self.files.get(&m.id), self.expired(m), false, p, cx);
+            let card = file_card(
+                m,
+                a,
+                self.files.get(&m.id),
+                self.expired(m),
+                Offers::Nothing,
+                p,
+                cx,
+            );
             lines.push(v_flex().gap_1().child(from).child(card));
         }
         v_flex().gap_3().children(lines)

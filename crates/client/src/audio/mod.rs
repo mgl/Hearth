@@ -13,6 +13,8 @@ use hearth_proto::IdentityKey;
 
 #[cfg(native_audio)]
 mod native;
+#[cfg(native_player)]
+pub(crate) use native::output;
 #[cfg(native_audio)]
 pub use native::{AudioEngine, lent, list_devices};
 

@@ -2,7 +2,10 @@
 //! `cargo run --release -p hearth-video --features hardware --example card`.
 
 use hearth_video::codec::{self, Config, Decoder};
-use hearth_video::hardware::{Open, OpenDecoder, check, check_decoder, decoders, encoders, start};
+use hearth_video::hardware::{
+    Film, Open, OpenDecoder, OpenFilm, check, check_decoder, check_film, decoders, encoders,
+    film_decoders, start,
+};
 use hearth_video::picture::I420;
 use hearth_video::{Codec, Source};
 use std::time::{Duration, Instant};
@@ -45,6 +48,13 @@ fn tell(codec: Codec) {
             (_, Some((_, from))) => measure(|c| decode_others(codec, &open, from, c)),
             _ => println!("  nothing here makes a video to decode"),
         }
+    }
+    for (name, open) in film_decoders(codec) {
+        match check_film(codec, &open) {
+            Ok(()) => println!("{name}: plays files, and its pictures are right"),
+            Err(e) => println!("{name}: not used to play files: {e}"),
+        }
+        measure(|c| play(codec, &open, encoders.first().map(|e| &e.1), c));
     }
 }
 
@@ -168,6 +178,31 @@ fn encode(open: &Open, c: Config) -> Result<Times, String> {
         (pictures.iter()).try_for_each(|p| t.time(|| encoder.encode(p, false)).map(|_| ()))
     })?;
     Ok(times)
+}
+
+fn play(codec: Codec, open: &OpenFilm, from: Option<&Open>, c: Config) -> Result<Times, String> {
+    let mut frames = Vec::new();
+    if codec == Codec::Av1 {
+        let mut encoder = codec::Encoder::new(c)?;
+        for n in 0..FRAMES {
+            frames.extend(encoder.encode(&picture(&c, n), false)?.map(|(f, _)| f));
+        }
+    } else {
+        let mut encoder = from.ok_or("nothing here makes a video to decode")?(c)?;
+        for n in 0..FRAMES {
+            frames.push(encoder.encode(&picture(&c, n), false)?.0);
+        }
+    }
+    let (mut film, mut times, mut made) = (Film::new(codec, open.clone()), Times::default(), 0);
+    let mut video = (0..).zip((0..TIMES).flat_map(|_| &frames));
+    times.all(|t| {
+        video.try_for_each(|(n, f)| t.time(|| film.decode(f, n * 33, &mut |_, _, _| made += 1)))
+    })?;
+    film.finish(&mut |_, _, _| made += 1)?;
+    match made == times.each.len() {
+        true => Ok(times),
+        false => Err(format!("{made} pictures for {} frames", times.each.len())),
+    }
 }
 
 /// Those that only cards make.

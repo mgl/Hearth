@@ -369,6 +369,9 @@ impl HearthApp {
                 set(&mut this.loudness, v.end() as u8);
                 if this.loudness != before {
                     this.client.send(Command::SetLoudness(this.loudness));
+                    if let Some(media) = &this.media {
+                        media.read(cx).set_volume(this.loudness.speakers);
+                    }
                 }
                 cx.notify();
             }));

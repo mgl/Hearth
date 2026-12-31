@@ -24,12 +24,14 @@ mod none;
 use none as platform;
 mod bits;
 mod decode;
+mod film;
 #[cfg_attr(not(any(windows, target_os = "macos", test)), allow(dead_code))]
 mod nal;
 mod obu;
 
 pub use bits::Sequence;
-pub use decode::{DecodeWith, OpenDecoder, Player, check_decoder, decoders, start};
+pub use decode::{DecodeWith, OpenDecoder, Player, WORTH_IT, check_decoder, decoders, start};
+pub use film::{DecodeFilm, Film, OpenFilm, check_film, film_decoders};
 
 use crate::codec::Config;
 use crate::picture::{I420, Planes};
@@ -151,6 +153,18 @@ static DECODES: [Card<OpenDecoder>; 3] = {
     [card(Codec::Av1), card(Codec::Hevc), card(Codec::H264)]
 };
 
+static FILMS: [Card<OpenFilm>; 3] = {
+    const fn card(codec: Codec) -> Card<OpenFilm> {
+        Card::new(Trial {
+            does: "plays files of",
+            codec,
+            all: film_decoders,
+            check: check_film,
+        })
+    }
+    [card(Codec::Av1), card(Codec::Hevc), card(Codec::H264)]
+};
+
 /// The card, to encode this.
 pub fn encodes(codec: Codec) -> &'static Card<Open> {
     &ENCODES[codec as usize]
@@ -159,6 +173,11 @@ pub fn encodes(codec: Codec) -> &'static Card<Open> {
 /// The card, to decode this.
 pub fn decodes(codec: Codec) -> &'static Card<OpenDecoder> {
     &DECODES[codec as usize]
+}
+
+/// The card, to decode the files of this.
+pub fn films(codec: Codec) -> &'static Card<OpenFilm> {
+    &FILMS[codec as usize]
 }
 
 /// The codecs this machine reads: our own decoder's, and the card's if it may
@@ -224,6 +243,16 @@ impl<T: Clone + Send> Card<T> {
     /// What opens it, once [it works](Self::works).
     pub fn ready(&'static self) -> Option<T> {
         self.works().then(|| self.opener()).flatten()
+    }
+
+    /// What opens it, if it works, once that is known: waits for it, but no
+    /// longer than that.
+    pub fn wait(&'static self, most: Duration) -> Option<T> {
+        let start = Instant::now();
+        while !self.works() && matches!(*self.state(), State::Trying) && start.elapsed() < most {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.opener()
     }
 
     /// What opens it, if it works.

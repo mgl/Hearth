@@ -59,16 +59,36 @@ and gets another one.
   a frame, that video ends and nothing else does. In a debug build run with
   `RUST_BACKTRACE` set, also set `RUST_LIB_BACKTRACE=0`: the decoder otherwise
   captures a backtrace per borrow, about a second per picture.
-- **HEVC and H.264**: the app has no encoder or decoder of its own for them. It
-  only uses those of the system, on the graphics card, and reads the size and
-  the colors in their headers itself, in Rust.
+- **HEVC and H.264** in calls: the app only uses the encoders and decoders of the
+  system, on the graphics card, and reads the size and the colors in their
+  headers itself, in Rust.
 - **Browser**: WebCodecs, in a worker of its own. The browser says what it
   encodes and decodes, and whether the hardware does the work. When it fails
   to decode HEVC or H.264, it reads that codec no more for ten minutes, then
   again, as the app does with the graphics card.
 
-Pictures of more than 4096 × 2304 pixels are refused, and so is an AV1 frame
-that makes more than four pictures.
+The videos of messages are read by `hearth_client::player`: containers and
+sounds with [Symphonia](https://github.com/pdeljanov/Symphonia), in Rust, AV1
+with rav1d, and H.264 with [OpenH264](https://github.com/cisco/openh264), in
+C++, only once someone clicks on the file.
+
+On Windows and macOS, the graphics card comes first (`hardware::films`), for
+HEVC of any size and for the others from 960 × 540. In a file, a frame may be made
+from one that shows later, so the card is tried apart from calls, with a sample of
+such frames: each picture has to come once, right, at its time. If it then fails on a
+file, that file goes on with rav1d or OpenH264 from the picture that was due; HEVC
+has no other decoder, so it stops. An MP4 in fragments does not say its times in
+a way that we read: its H.264 is left to the processor.
+
+Pictures are made no larger than the place they have in the window. A decoder that
+gets late first leaves out the frames from which no other is made, then shows one
+picture in a tenth of a second until it is in time again.
+
+A browser plays them itself, in an
+element out of the page whose pictures are copied to the canvas.
+
+In calls, pictures of more than 4096 × 2304 pixels are refused, and so
+is an AV1 frame that makes more than four pictures.
 
 ### On the graphics card
 

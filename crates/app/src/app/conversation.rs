@@ -163,6 +163,7 @@ impl HearthApp {
         self.switch_draft((conv, &channel), window, cx);
         if self.current != conv || self.channel != channel {
             (self.fresh, self.kept_unread) = (None, None);
+            self.stop_media(cx);
         }
         self.current = conv;
         self.channel = channel;

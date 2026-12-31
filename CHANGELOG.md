@@ -39,6 +39,8 @@ The first release. Hearth has:
   you under another identity, and can announce its name.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
+  Videos and sounds play in the conversation, once clicked, on the graphics card
+  when it can.
   Something can be said with a photo before it leaves.
   Photos lose the place where they were taken and what else they hide, and large
   ones are made smaller, unless you send the original.

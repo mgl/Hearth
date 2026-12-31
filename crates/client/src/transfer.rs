@@ -104,8 +104,12 @@ pub fn sniff(name: &str, data: &[u8]) -> (String, Option<(u32, u32)>) {
         "mp3" => "audio/mpeg",
         "ogg" | "opus" => "audio/ogg",
         "wav" => "audio/wav",
+        "m4a" => "audio/mp4",
+        "flac" => "audio/flac",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     };
@@ -697,6 +701,10 @@ mod tests {
             ("a.wav", "audio/wav"),
             ("a.mp4", "video/mp4"),
             ("a.webm", "video/webm"),
+            ("a.m4a", "audio/mp4"),
+            ("a.flac", "audio/flac"),
+            ("a.mov", "video/quicktime"),
+            ("a.mkv", "video/x-matroska"),
             ("a.svg", "image/svg+xml"),
         ] {
             assert_eq!(sniff(name, b"data").0, mime, "{name}");

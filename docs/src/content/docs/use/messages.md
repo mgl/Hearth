@@ -212,6 +212,26 @@ file you send where it is and as it is.
 In the browser, files are at most 100 MiB, sent or received. The desktop app
 has no such limit.
 
+## Videos and sounds
+
+Click the arrow on a video or a sound: Hearth downloads it, then plays it in the
+conversation. Nothing is downloaded before that click. The bar goes to another
+moment, and the frame at its right makes a video fill the window. One plays at a
+time, and it stops when you go to another conversation.
+
+| | Videos | Sounds |
+|---|---|---|
+| **Desktop app** | MP4, MOV, MKV and WebM, in H.264 or AV1 | MP3, M4A, OGG, Opus, FLAC and WAV |
+| **Browser** | those that your browser plays | those that your browser plays |
+
+On Windows and macOS, the graphics card decodes them when it can, unless you turn off
+**Hardware acceleration for video** in the settings; otherwise the processor does.
+Without a card, as on Linux, an H.264 video in 4K may be jerky on a slow computer: its
+sound stays in time and some pictures are left out. HEVC, which recent iPhones film in,
+plays only with such a card, and not in HDR. The
+desktop app does not play VP8 and VP9 either. It says so when it cannot play a video:
+you can save it and open it in another app. The same goes for a file above 100 MiB.
+
 ## Voice messages
 
 Click the microphone right of the composer (outside a call), speak, then click

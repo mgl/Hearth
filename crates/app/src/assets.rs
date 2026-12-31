@@ -37,6 +37,7 @@ gpui_kit_assets::icon_assets!(
         FileImage,
         FileText,
         Film,
+        Music,
         FolderOpen,
         Forward,
         Globe,

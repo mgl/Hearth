@@ -44,7 +44,7 @@ fn columns(n: usize) -> usize {
     (1..).find(|c| c * c >= n).unwrap_or(1)
 }
 
-fn to_image(p: Picture) -> Option<Arc<RenderImage>> {
+pub(super) fn to_image(p: Picture) -> Option<Arc<RenderImage>> {
     // GPUI takes BGRA in these
     let buffer = image::RgbaImage::from_raw(p.width, p.height, p.bgra)?;
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))

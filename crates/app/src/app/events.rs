@@ -227,6 +227,7 @@ impl HearthApp {
                 if self.save_when_ready.remove(&id) {
                     window.push_notification(Notification::error(say(&reason)), cx);
                 }
+                self.to_play.take_if(|play| *play == id);
                 self.forget_file(&id, cx);
                 self.asked.remove(&id);
                 self.files.insert(id, FileSlot::Failed(reason));
@@ -236,6 +237,9 @@ impl HearthApp {
                 if self.recording.is_none() && r.is_some() {
                     tracing::debug!("ui: recording");
                 }
+                if r.is_some() {
+                    self.pause_media(cx);
+                }
                 self.recording = r;
             }
             Event::Playing(p) => {
@@ -244,6 +248,9 @@ impl HearthApp {
                     && !self.playing.is_some_and(|o| o.id == v.id && o.total_ms > 0)
                 {
                     tracing::debug!("ui: voice message playing, {} ms", v.total_ms);
+                }
+                if p.is_some() {
+                    self.pause_media(cx);
                 }
                 self.playing = p;
             }
