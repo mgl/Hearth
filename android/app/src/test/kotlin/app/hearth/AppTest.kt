@@ -84,9 +84,13 @@ class AppTest {
         // what the scanner does with the code on the computer's screen
         val link = desk.inputStream.bufferedReader().readLine()
         session.join(readCode(qr(link))!!)
+        // both show the same number, and the computer has said yes
+        see("They match")
+        picture("2-compare")
+        compose.onNodeWithText("They match").performClick()
         see("Hiking")
         see("Are you coming on Sunday?")
-        picture("2-home")
+        picture("3-home")
 
         compose.onNodeWithText("Sam").performClick()
         see("Are you coming on Sunday?")
@@ -94,7 +98,7 @@ class AppTest {
         compose.onNodeWithContentDescription("Send").performClick()
         see("You said: Yes, see you there!")
         compose.onNode(hasSetTextAction() and hasText("Message")).assertExists()
-        picture("3-conversation")
+        picture("4-conversation")
 
         compose.waitUntil("the conversation to be read", 10_000) {
             // `home` changes on the main thread, which only runs when asked to
