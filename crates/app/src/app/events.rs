@@ -205,6 +205,8 @@ impl HearthApp {
                 if self.save_when_ready.remove(&id) {
                     window.push_notification(Notification::error(say(&reason)), cx);
                 }
+                self.forget_file(&id, cx);
+                self.asked.remove(&id);
                 self.files.insert(id, FileSlot::Failed(reason));
                 self.remeasure(id);
             }

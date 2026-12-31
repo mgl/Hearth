@@ -13,6 +13,7 @@ mod calls;
 mod clean;
 mod congestion;
 mod content;
+pub mod decoded;
 mod engine;
 mod group;
 mod idle;

@@ -338,6 +338,9 @@ pub struct HearthApp {
     incoming: Vec<(CallId, IdentityKey)>,
     levels: HashMap<Option<IdentityKey>, f32>,
     files: HashMap<MsgId, FileSlot>,
+    /// Pictures asked for: the others give them their room among the decoded
+    /// ones, even those that show.
+    asked: HashSet<MsgId>,
     /// The largest that the relay takes, once known.
     max_file: Option<u64>,
     /// For how many seconds it keeps the messages of who is away.
@@ -521,6 +524,7 @@ impl HearthApp {
             incoming: Vec::new(),
             levels: HashMap::new(),
             files: HashMap::new(),
+            asked: HashSet::new(),
             max_file: None,
             keep_messages: None,
             saving: HashMap::new(),

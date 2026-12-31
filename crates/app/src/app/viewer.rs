@@ -110,7 +110,7 @@ struct Press {
 
 /// The picture on screen.
 pub(super) struct Viewer {
-    id: MsgId,
+    pub(super) id: MsgId,
     picture: Shown,
     place: Place,
     press: Option<Press>,

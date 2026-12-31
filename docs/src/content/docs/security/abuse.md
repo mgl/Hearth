@@ -49,7 +49,10 @@ It:
   the browser);
 - removes from names the invisible characters and those that change the
   direction of the text, stops marks from piling up on a letter, shows only the
-  start of a long message, and does not decode pictures over 64 megapixels.
+  start of a long message, and does not decode pictures over 64 megapixels;
+- keeps at most 1 GiB of decoded pictures: beyond that, those not shown for the
+  longest are decoded again when they come back, and one that has no room
+  shows as a file, with a button to show it.
 
 ## What people are told
 

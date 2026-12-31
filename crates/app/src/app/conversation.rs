@@ -326,6 +326,8 @@ impl HearthApp {
         };
         let offline = !matches!(self.conn, ConnState::Connected { .. });
         let drop_bg = p.primary.opacity(0.06);
+        // the pictures of the messages drawn from here on show at this turn
+        self.next_turn(cx);
         v_flex()
             .id("conversation")
             .relative()
