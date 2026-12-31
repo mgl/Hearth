@@ -40,8 +40,20 @@ pub fn deceives(c: char) -> bool {
 
 /// Whether nothing of `s` shows.
 pub fn blank(s: &str) -> bool {
-    let joins = |c| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0000}'..='\u{e0fff}');
-    s.chars().all(|c| c.is_whitespace() || joins(c))
+    let joins = |c| {
+        matches!(
+            c,
+            '\u{180b}'..='\u{180f}'
+                | '\u{200c}'
+                | '\u{200d}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{fff0}'..='\u{fff8}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+    };
+    s.chars()
+        .all(|c| c.is_whitespace() || c.is_control() || deceives(c) || joins(c))
 }
 
 /// At most `max` characters of `s`, on one line or on several.
@@ -93,6 +105,8 @@ mod tests {
     fn a_message_keeps_the_order_its_language_needs() {
         let text = "שלום \u{200f}(1)\nabc";
         assert_eq!(clean(text, 100, true), text);
-        assert_eq!(clean("\n\u{200d}\n", 100, true), "");
+        for nothing in ["\n\u{200d}\n", "\u{200b}", "\u{2800} \u{3164}", "\u{180b}"] {
+            assert_eq!(clean(nothing, 100, true), "", "{nothing:?}");
+        }
     }
 }

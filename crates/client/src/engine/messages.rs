@@ -29,7 +29,7 @@ const MAX_FOUND: usize = 100;
 fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
     match change {
         Change::Edit(body) => {
-            let body = clean(body, MAX_MESSAGE, true);
+            let body = written(body);
             let allowed = m.from == from && (m.attachment.is_some() || !body.is_empty());
             if !allowed || m.body == body {
                 return false;
@@ -124,6 +124,16 @@ fn is_emoji(s: &str) -> bool {
     let letter = |c: char| c.is_alphanumeric() && !c.is_ascii_digit() && !LETTERS.contains(c);
     let text = |c: char| letter(c) || c.is_whitespace();
     (1..=MAX_EMOJI).contains(&n) && !s.is_ascii() && !s.chars().any(|c| text(c) || c.is_control())
+}
+
+/// The text of a message as it is sent and shown; empty if nothing of it
+/// would show.
+pub(super) fn written(body: &str) -> String {
+    let body = clean(body, MAX_MESSAGE, true);
+    match markup::shows_nothing(&body) {
+        true => String::new(),
+        false => body,
+    }
 }
 
 /// What a reply quotes, short and without what cannot be shown.
@@ -227,7 +237,7 @@ impl Engine {
         if !self.sendable(body) || !self.quotable(reply.as_ref()) {
             return;
         }
-        let body = clean(body, MAX_MESSAGE, true);
+        let body = written(body);
         if body.is_empty() {
             return;
         }
@@ -367,7 +377,13 @@ impl Engine {
         if !self.takes(conv, from, 1.0, ts) || self.st.known(&m.id) {
             return;
         }
+        let body = written(&m.body);
         let attachment = match m.file {
+            // no app of ours sends that
+            None if body.is_empty() => {
+                self.st.mark_seen(m.id);
+                return;
+            }
             None => None,
             Some(file) => {
                 let Some((file, view)) = transfer::accept(file) else {
@@ -390,7 +406,7 @@ impl Engine {
             conv,
             channel,
             from,
-            body: clean(&m.body, MAX_MESSAGE, true),
+            body,
             ts: m.ts.min(ts), // a clock ahead would keep it last
             outgoing: false,
             status: MessageStatus::Received,
@@ -564,7 +580,7 @@ impl Engine {
         // what is still being uploaded goes out as it is by then
         if let Some(u) = self.st.uploads.get_mut(&id) {
             match &change {
-                Change::Edit(body) => u.message.body = clean(body, MAX_MESSAGE, true),
+                Change::Edit(body) => u.message.body = written(body),
                 Change::Delete => {}
                 Change::React { .. } | Change::Pin { .. } | Change::Preview(_) => return,
             }
@@ -830,7 +846,7 @@ mod tests {
         let other: IdentityKey = random();
         b.e.direct(other, 9, DirectContent::Message(with("second")));
         b.hears(with("third"));
-        b.e.said_elsewhere(*DIRECT, None, with("fourth"));
+        b.e.said_elsewhere(*DIRECT, None, with("fourth"), false);
         assert_eq!(b.e.st.files[&[2; 16]].name, "first");
         assert_eq!(b.shown().len(), 1);
         assert!(!b.e.st.history.contains_key(&ConvId::Direct(other)));
@@ -838,6 +854,52 @@ mod tests {
         b.e.direct(other, 9, DirectContent::Message(text(3, "hi")));
         assert!(b.e.st.history.contains_key(&ConvId::Direct(other)));
         assert!(b.e.st.known(&[3; 16]));
+    }
+
+    /// Invisible characters are no message, nor are signs around them.
+    #[tokio::test]
+    async fn a_message_that_shows_nothing_is_none() {
+        let mut b = Bench::new("nothing");
+        let ours = b.say("hello");
+        let mut wrong = Vec::new();
+        for (i, nothing) in [
+            " \n",
+            "\u{200b}",
+            "\u{2800}\u{3164}",
+            "\u{200e}\u{200d}\u{feff}",
+            "**\u{200b}**",
+            "||\u{2060}||",
+            "```\n\u{200b}\n```",
+            "> \u{200b}\n> ",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let count = b.shown().len();
+            b.say(nothing);
+            if b.shown().len() != count {
+                wrong.push(("sent", nothing));
+            }
+            let count = b.shown().len();
+            b.hears(text(100 + i as u8, nothing));
+            if b.shown().len() != count {
+                wrong.push(("received", nothing));
+            }
+            b.e.command(Command::EditMessage {
+                conv: *DIRECT,
+                id: ours,
+                body: nothing.into(),
+            });
+            if b.shown()[0].body != "hello" {
+                wrong.push(("edited", nothing));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+        // with what shows, they stay: some languages need them
+        let there = "a\u{200b}b";
+        let id = b.say(there);
+        assert_eq!(b.shown().last().unwrap().body, there);
+        assert_eq!(b.shown().last().unwrap().id, id);
     }
 
     #[tokio::test]

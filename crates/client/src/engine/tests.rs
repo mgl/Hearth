@@ -63,7 +63,7 @@ fn members(b: &Bench) -> &[IdentityKey] {
 async fn a_message_from_a_clock_ahead_is_dated_when_the_relay_got_it() {
     let mut b = Bench::new("clock");
     for (n, sent) in [(1, 900), (2, u64::MAX)] {
-        let (id, body) = ([n; 16], String::new());
+        let (id, body) = ([n; 16], "hi".into());
         let m = Message::text(id, sent, body);
         b.e.direct(*PEER, 1000, DirectContent::Message(m));
     }
@@ -203,7 +203,7 @@ async fn a_slow_disk_does_not_hold_the_engine() {
     b.e.connected = true;
     b.e.enqueue(vec![*PEER], vec![1], None, false);
     let write = |b: &mut Bench, id| {
-        let m = Message::text([id; 16], 1, String::new());
+        let m = Message::text([id; 16], 1, "hi".into());
         b.e.direct(*PEER, 1, DirectContent::Message(m));
     };
     write(&mut b, 1);

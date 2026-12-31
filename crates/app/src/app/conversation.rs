@@ -684,7 +684,7 @@ impl HearthApp {
         } else {
             let view = cx.entity();
             // nothing to send yet
-            let empty = self.composer.read(cx).value().trim().is_empty() && !self.editing();
+            let empty = markup::shows_nothing(&self.composer.read(cx).value()) && !self.editing();
             let send = Button::new("send").icon(I::SendHorizontal);
             let send = match empty {
                 true => send.quiet(p),

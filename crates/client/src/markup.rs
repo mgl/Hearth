@@ -3,6 +3,7 @@
 //! quote, and blocks of code between two ```` ``` ````. A `\` before a sign has
 //! it show as it is. What is sent is the text with its signs.
 
+use crate::clean::blank;
 use std::ops::Range;
 
 /// How a passage looks.
@@ -341,6 +342,12 @@ pub fn first_link(body: &str) -> Option<String> {
 pub fn plain(body: &str) -> String {
     let texts = parse(body, true).into_iter().map(|b| b.text);
     texts.collect::<Vec<_>>().join("\n")
+}
+
+/// Whether nothing of a message would show: it is empty, or its signs are
+/// around nothing that anyone sees.
+pub fn shows_nothing(body: &str) -> bool {
+    parse(body, false).iter().all(|b| blank(&b.text))
 }
 
 /// Where the links of a text are: web pages, and invites to Hearth.

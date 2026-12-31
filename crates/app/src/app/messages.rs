@@ -6,7 +6,7 @@ use super::sending::Chosen;
 use super::*;
 use gpui::{Anchor, ClipboardEntry, MouseButton, Point};
 use gpui_component::popover::Popover;
-use hearth_client::markup::plain;
+use hearth_client::markup::{plain, shows_nothing};
 
 /// Lines of a passage quoted that show above an answer.
 const QUOTE_LINES: usize = 6;
@@ -231,7 +231,10 @@ impl HearthApp {
     pub(super) fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(conv) = self.current else { return };
         let text = self.composer.read(cx).value();
-        let body = text.trim().to_string();
+        let body = match shows_nothing(&text) {
+            true => String::new(),
+            false => text.trim().to_string(),
+        };
         let captioned = match self.composing {
             Some(Composing::Edit(id)) => self.find(id).is_some_and(|m| m.attachment.is_some()),
             _ => false,

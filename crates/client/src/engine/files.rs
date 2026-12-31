@@ -168,7 +168,7 @@ impl Engine {
         let message = Message {
             reply: to.reply.map(messages::clean_reply),
             lifetime: self.lifetime(&conv),
-            ..Message::text(id, now_millis(), clean(&to.caption, MAX_MESSAGE, true))
+            ..Message::text(id, now_millis(), messages::written(&to.caption))
         };
         self.show_outgoing(conv, channel.clone(), &message, Some(view.clone()), false);
         if !self.may_send(conv, 1.0) {
