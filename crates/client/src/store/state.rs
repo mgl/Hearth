@@ -640,6 +640,14 @@ impl State {
         opened
     }
 
+    /// Whether a message with this id came before: one of the last seen, or
+    /// one that a conversation still holds, however old. An id names one
+    /// message for good, whoever sends it again and wherever.
+    pub fn known(&self, id: &MsgId) -> bool {
+        let held = || self.history.values().any(|h| h.iter().any(|m| m.id == *id));
+        seen::contains(&self.seen, id) || held()
+    }
+
     /// Returns false if the message id was already seen (dedup).
     pub fn mark_seen(&mut self, id: MsgId) -> bool {
         seen::mark(&mut self.seen, id)

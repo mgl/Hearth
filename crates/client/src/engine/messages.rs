@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::content::{Change, Message};
-use crate::seen;
 
 /// How long a reaction may be, in characters: an emoji can take several.
 const MAX_EMOJI: usize = 12;
@@ -220,7 +219,7 @@ impl Engine {
         ts: u64,
         m: Message,
     ) {
-        if !self.takes(conv, from, 1.0, ts) {
+        if !self.takes(conv, from, 1.0, ts) || self.st.known(&m.id) {
             return;
         }
         let attachment = match m.file {
@@ -229,15 +228,11 @@ impl Engine {
                 let Some((file, view)) = transfer::accept(file) else {
                     return;
                 };
-                if !seen::contains(&self.st.seen, &m.id) {
-                    self.st.files.insert(m.id, file);
-                }
+                self.st.files.insert(m.id, file);
                 Some(view)
             }
         };
-        if !self.st.mark_seen(m.id) {
-            return;
-        }
+        self.st.mark_seen(m.id);
         if let ConvId::Direct(peer) = conv {
             self.ensure_contact(peer, false);
             self.send_profile_if_needed(peer);
@@ -656,6 +651,41 @@ mod tests {
         let ours = b.shown()[0].id;
         b.e.command(delete(ours));
         assert_eq!((b.shown().len(), b.sent_changes()), (0, 1));
+    }
+
+    #[tokio::test]
+    async fn an_id_names_one_message_for_good() {
+        let mut b = Bench::new("one-id");
+        let file = |name: &str| FileRef {
+            parts: vec![Part {
+                blob: random(),
+                key: random(),
+            }],
+            size: 1,
+            name: name.into(),
+            mime: "a/b".into(),
+            dims: None,
+            duration_ms: None,
+        };
+        let with = |name: &str| Message {
+            file: Some(file(name)),
+            ..text(2, "")
+        };
+        b.hears(with("first"));
+        // long after, when the last ids seen no longer hold it
+        b.e.st.seen = Default::default();
+        assert!(b.e.st.known(&[2; 16]) && !b.e.st.known(&[3; 16]));
+        let other: IdentityKey = random();
+        b.e.direct(other, 9, DirectContent::Message(with("second")));
+        b.hears(with("third"));
+        b.e.said_elsewhere(*DIRECT, None, with("fourth"));
+        assert_eq!(b.e.st.files[&[2; 16]].name, "first");
+        assert_eq!(b.shown().len(), 1);
+        assert!(!b.e.st.history.contains_key(&ConvId::Direct(other)));
+        // another id of theirs is taken as ever
+        b.e.direct(other, 9, DirectContent::Message(text(3, "hi")));
+        assert!(b.e.st.history.contains_key(&ConvId::Direct(other)));
+        assert!(b.e.st.known(&[3; 16]));
     }
 
     #[tokio::test]
