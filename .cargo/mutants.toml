@@ -234,4 +234,7 @@ exclude_re = [
     "replace Engine::ask_system ",
     # equivalent: no two clock readings are the same
     "replace > with >= in Engine::unused$",
+    # the same block of code is found again without end, and kept each time:
+    # the memory of the machine runs out before a test can fail
+    "replace fenced -> .* with Some",
 ]
