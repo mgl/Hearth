@@ -130,13 +130,19 @@ impl Client {
     }
 
     /// Become a device of the identity whose main device shows the QR code
-    /// that reads `code`, under this `name`. Once that device agrees,
+    /// that reads `code`, under this `name`. Once both devices show the same
+    /// digits and their user said so on each ([`Client::confirm_join`] here),
     /// [`Change::Joined`] says to stop this client and open the profile again.
     pub fn join(&self, code: String, name: String) -> Result<(), JoinError> {
         let DeviceLink { code, relay } = DeviceLink::parse(&code).ok_or(JoinError::NotACode)?;
         self.handle.send(Command::SetRelay(relay.to_string()));
         self.handle.send(Command::JoinIdentity { code, name });
         Ok(())
+    }
+
+    /// The main device shows the digits of [`Home::check`] too.
+    pub fn confirm_join(&self) {
+        self.handle.send(Command::ConfirmDevice);
     }
 
     pub fn cancel_join(&self) {

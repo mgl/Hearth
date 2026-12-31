@@ -170,6 +170,9 @@ impl Player {
     ) -> Result<(), String> {
         let start = start(codec, frame);
         if let Some(s) = &start {
+            // a card that was given up since has been tried again when it
+            // is back
+            self.failed &= card.is_some();
             self.start(s, card.filter(|_| !self.failed));
         } else if self.card.is_some() && card.is_none() {
             self.card = None;
@@ -394,6 +397,25 @@ mod tests {
             seen(&mut Player::default(), &frames[0], Some(&open)).len(),
             1
         );
+    }
+
+    #[test]
+    fn a_card_that_is_back_is_tried_again_on_the_video_it_failed_on() {
+        let frames = video(960, 540, 4, &[1, 2, 3]);
+        let (open, _) = fake(Flaw::FailsAt(1));
+        let mut p = Player::default();
+        assert_eq!(seen(&mut p, &frames[0], Some(&open)).len(), 1);
+        assert!(p.failed && p.lost(Codec::Hevc));
+        // while the card is used for the others, not for this one
+        assert_eq!(seen(&mut p, &frames[1], Some(&open)).len(), 1);
+        assert!(p.failed && p.card.is_none());
+        // given up for all, then back
+        assert_eq!(seen(&mut p, &frames[2], None).len(), 1);
+        assert!(!p.failed && !p.lost(Codec::Hevc));
+        let (mended, opened) = fake(Flaw::None);
+        assert_eq!(seen(&mut p, &frames[3], Some(&mended)).len(), 1);
+        assert!(p.card.is_some());
+        assert_eq!(opened.lock().unwrap().len(), 1);
     }
 
     #[test]

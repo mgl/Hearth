@@ -25,11 +25,28 @@ use web_sys::{MessageEvent, MessagePort};
 
 /// How often the video worker is told what to encode.
 const GO_EVERY: Duration = Duration::from_millis(30);
+/// How long a codec that the browser failed to decode is left alone: as long
+/// as the desktop app leaves a graphics card.
+const AGAIN: Duration = Duration::from_secs(600);
 
 thread_local! {
     static WORKER: VideoWorker = VideoWorker::default();
     /// What the browser decodes: AV1 until it answered.
     static READS: Cell<Codecs> = const { Cell::new(Codecs::AV1) };
+    /// The codecs it failed on since, and when. The video may be all that
+    /// was wrong, and anyone in the call can send one: they are tried
+    /// [again](AGAIN).
+    static FAILED: RefCell<Vec<(Codec, Instant)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What the browser decodes at present.
+fn reads() -> Codecs {
+    FAILED.with(|failed| {
+        let mut failed = failed.borrow_mut();
+        failed.retain(|(_, at)| at.elapsed() < AGAIN);
+        let all = READS.with(Cell::get);
+        failed.iter().fold(all, |reads, (c, _)| reads.without(*c))
+    })
 }
 
 /// The video worker, which the page starts when a first video needs it.
@@ -183,9 +200,14 @@ impl Core {
             }
             ("late", Some(s)) => self.timed(s, true, m),
             ("broken", Some(s)) => {
-                // the others have to send something else
+                // the others have to send something else, for a while
                 if let Some(c) = codec(m).filter(|c| *c != Codec::Av1) {
-                    READS.with(|r| r.set(r.get().without(c)));
+                    tracing::warn!("video: the browser decodes no more {c} for a while");
+                    FAILED.with(|failed| {
+                        let mut failed = failed.borrow_mut();
+                        failed.retain(|(codec, _)| *codec != c);
+                        failed.push((c, Instant::now()));
+                    });
                 }
                 if let Some(who) = get(m, "who").as_string().and_then(|w| unhex(&w)) {
                     self.media.video.start_over(who, s);
@@ -308,7 +330,7 @@ impl DecoderFactory for Decoders {
     }
 
     fn reads(&self) -> Codecs {
-        READS.with(Cell::get)
+        reads()
     }
 }
 

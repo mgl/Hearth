@@ -188,7 +188,9 @@ request and before a release.
 
 The [release workflow](.github/workflows/release.yml) first checks that the
 tag matches both versions, that the changelog has a section for it, that the
-number follows from the changes and that the update key is there. It runs the full CI, then publishes:
+number follows from the changes and that the update key is there. It runs the
+full CI, then publishes, all of it compiled without the build caches of earlier
+runs:
 
 - the desktop packages for Linux, Windows and macOS;
 - the relay binaries and the browser client archive;

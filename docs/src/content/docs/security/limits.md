@@ -32,12 +32,22 @@ known; to report anything else, see
 
 - Without a passphrase, the key of the state is stored beside it: whoever
   can read the profile folder or the browser's storage can open it.
+- The relay keeps the list of your devices at a place that follows from your
+  ID, and lets only who wrote there first replace it. Your app writes it at its
+  first connection and at every one after. If the relay forgot it because
+  nobody used it for long, someone who has your ID could write there before you
+  come back: they cannot change your devices, but your contacts would no longer
+  learn of one you add.
 - Only the main device can add and remove devices. If it is lost, only a
   backup of its profile gives this back; the others go on working. If it is
   stolen unlocked, so is the identity.
 - Whoever reads a link code before it is used can ask to join in place of the
-  new device: accept a device only when it is yours. A device that is removed
-  keeps what it had received.
+  new device, or answer the new device in place of the main one and give it a
+  profile of theirs. The two devices then show different numbers, or the new
+  one none: add a device, and go on with the new one, only when both show the
+  same six digits. Someone who has the code and tries has one chance in a
+  million that they are the same. A device that is removed keeps what it had
+  received.
 - A device that is offline for longer than the relay keeps messages misses
   them for good, even if your other devices have them.
 - Contacts can see how many devices someone has, and which one wrote.

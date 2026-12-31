@@ -191,6 +191,10 @@ impl Engine {
             return;
         }
         for ((author, group), ids) in std::mem::take(&mut self.receipts).read {
+            // blocked since they wrote, in a group or just now
+            if self.st.blocked.contains_key(&author) {
+                continue;
+            }
             for ids in ids.chunks(RECEIPTS_AT_ONCE) {
                 let ids = ids.to_vec();
                 self.send_direct(author, DirectContent::Read { group, ids }, None);
@@ -433,6 +437,21 @@ mod tests {
         b.hears_in("plans", 20);
         b.e.command(Command::MarkRead(GROUP));
         assert_eq!(b.receipts(), [], "an invitation");
+    }
+
+    #[tokio::test]
+    async fn who_is_blocked_is_not_told_what_we_read() {
+        let mut b = Bench::new("receipts-blocked");
+        b.e.command(Command::SetReceipts(true));
+        b.in_group(3);
+        b.hears_in("plans", 1);
+        b.hears_in("general", 2);
+        b.e.command(Command::ReadChannel(G, "plans".into()));
+        b.e.command(Command::Block(*PEER));
+        assert_eq!(b.receipts(), [], "blocked before they were told");
+        b.e.command(Command::MarkRead(GROUP));
+        assert_eq!(b.receipts(), [], "and before we read");
+        assert_eq!(b.e.st.history[&GROUP][1].read_by, [b.e.me()]);
     }
 
     #[tokio::test]

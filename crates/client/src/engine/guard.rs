@@ -13,8 +13,9 @@ pub(super) const STRANGERS_MAX: usize = 500;
 /// Keys that a device may give us for groups we are not in.
 pub(super) const KEYS_TO_COME: usize = 32;
 /// Messages, and changes to them, that one person may send in a conversation
-/// in a row, and per minute after that. By the clock of the relay: those that
-/// waited while we were away are not one burst.
+/// in a row, and per minute after that. By the clock of the relay, for those
+/// that waited while we were away are not one burst, but only between the
+/// time we left and now, by ours: the relay cannot make more of it.
 pub(super) const TALK_BURST: f64 = 300.0;
 /// What we send in a row ourselves: a little less, for the clocks and the
 /// networks between us.
@@ -77,6 +78,7 @@ impl Engine {
     /// Whether we take something from `from`, which costs `cost`. Our other
     /// devices hold themselves to it.
     pub(super) fn takes(&mut self, conv: ConvId, from: IdentityKey, cost: f64, ts: u64) -> bool {
+        let ts = ts.max(self.backlog_from).min(now_millis());
         let takes = from == self.me() || self.floods.take((conv, from), cost, TALK_BURST, ts);
         if !takes {
             self.flooded(conv, from);
@@ -121,6 +123,17 @@ impl Engine {
             if !self.kept(&old) {
                 self.forget_person(&old);
             }
+        }
+    }
+
+    /// Who counted, as a contact or as a member of a group, and no longer
+    /// does, is a stranger again: forgotten in turn.
+    pub(super) fn part_from_the_gone(&mut self) {
+        let listed: HashSet<_> = self.st.strangers.iter().copied().collect();
+        let people = self.st.people.keys().copied();
+        let others: Vec<_> = people.filter(|p| !listed.contains(p)).collect();
+        for p in others {
+            self.met(p);
         }
     }
 
@@ -201,6 +214,7 @@ mod tests {
     use super::*;
 
     const MINUTE: u64 = 60_000;
+    const HOUR: u64 = 60 * MINUTE;
 
     fn person(n: u32) -> IdentityKey {
         sha256(&[&n.to_be_bytes()])
@@ -235,7 +249,7 @@ mod tests {
         let mut b = Bench::new("flood");
         b.knows(*PEER);
         b.befriends_id(*PEER);
-        let now = now_millis();
+        let now = now_millis() - HOUR;
         for _ in 0..TALK_BURST as usize + 5 {
             b.says(*PEER, now);
         }
@@ -249,6 +263,60 @@ mod tests {
         assert_eq!(b.e.floods.0.len(), 1, "who sent little is forgotten");
         b.e.floods.forget(now + 20 * MINUTE);
         assert!(b.e.floods.0.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_relay_makes_no_more_time_than_there_was() {
+        let mut b = Bench::new("flood-clock");
+        b.knows(*PEER);
+        b.befriends_id(*PEER);
+        let now = now_millis();
+        let takes = |b: &mut Bench, since: u64, times: Vec<u64>| {
+            b.e.backlog_from = since;
+            b.e.floods = Floods::default();
+            let before = b.kept_of(*DIRECT);
+            for ts in times {
+                b.says(*PEER, ts);
+            }
+            b.kept_of(*DIRECT) - before
+        };
+        let burst = TALK_BURST as usize;
+        let more = |from: u64| (0..TALK_BURST as u64 + 5).map(move |i| from + i * MINUTE);
+        assert_eq!(takes(&mut b, 0, more(now).collect()), burst, "no future");
+        // we were there all along: no past either
+        assert_eq!(takes(&mut b, now, more(now - 6 * HOUR).collect()), burst);
+        // we left six hours ago
+        let since = now - 6 * HOUR;
+        assert_eq!(takes(&mut b, since, more(since).collect()), burst + 5);
+    }
+
+    #[tokio::test]
+    async fn who_counts_no_more_is_a_stranger_again() {
+        let mut b = Bench::new("gone-people");
+        let [friend, member, nobody] = [1, 2, 3].map(person);
+        for p in [friend, member, nobody] {
+            b.knows(p);
+        }
+        b.befriends_id(friend);
+        let g = b.invited(member);
+        b.e.maintenance(now_millis());
+        assert_eq!(b.e.st.strangers, [nobody]);
+        b.e.maintenance(now_millis());
+        assert_eq!(b.e.st.strangers, [nobody], "once");
+        b.e.command(Command::RemoveContact(friend));
+        b.e.command(Command::LeaveGroup(g));
+        b.e.maintenance(now_millis());
+        assert_eq!(b.e.st.strangers.len(), 2, "they are still to be told");
+        b.e.st.pending_plain.clear();
+        b.e.maintenance(now_millis());
+        let gone: BTreeSet<_> = b.e.st.strangers.iter().copied().collect();
+        assert_eq!(gone, [friend, member, nobody].into());
+        // and forgotten in turn
+        for n in 10..10 + STRANGERS_MAX as u32 {
+            b.knows(person(n));
+        }
+        b.e.maintenance(now_millis());
+        assert_eq!(b.e.st.people.len(), STRANGERS_MAX);
     }
 
     static DIRECT_OTHER: std::sync::LazyLock<IdentityKey> = std::sync::LazyLock::new(random);

@@ -2,6 +2,7 @@
 
 #![expect(unsafe_code, reason = "calls Media Foundation")]
 
+use std::marker::PhantomData;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
@@ -12,8 +13,8 @@ pub fn why(what: &'static str) -> impl Fn(windows::core::Error) -> String {
     move |e| format!("{what}: {e}")
 }
 
-/// Media Foundation, for this thread.
-pub struct Started;
+/// Media Foundation, for this thread: it stays there, as does what holds it.
+pub struct Started(PhantomData<*const ()>);
 
 impl Started {
     pub fn new() -> Result<Self, String> {
@@ -26,7 +27,7 @@ impl Started {
                 return Err(why("Media Foundation")(e));
             }
         }
-        Ok(Self)
+        Ok(Self(PhantomData))
     }
 }
 

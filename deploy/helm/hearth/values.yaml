@@ -171,8 +171,19 @@ serviceAccount:
 # Restrict traffic to what Hearth needs (enforced by the cluster's CNI).
 networkPolicy:
   enabled: false
-  # where the OpenTelemetry Collector runs, when restricting egress
+  # With relay.opentelemetry.endpoint, the relay may reach the OpenTelemetry
+  # Collector, and nothing else of the cluster but DNS:
+  # - the pods that this selects ({}: any pod), e.g.
+  #   { matchLabels: { app.kubernetes.io/name: opentelemetry-collector } },
   otelCollectorSelector: {}
+  # - in the namespaces that this selects ({}: any namespace), e.g.
+  #   { matchLabels: { kubernetes.io/metadata.name: observability } },
+  otelCollectorNamespaceSelector: {}
+  # - on this port: the one the collector's pods listen on. Empty: the port of
+  #   relay.opentelemetry.endpoint (443 or 80 if it names none). Set it when the
+  #   Service of the collector forwards to another port; "any" opens every
+  #   port.
+  otelCollectorPort: ""
 
 podSecurityContext:
   runAsNonRoot: true

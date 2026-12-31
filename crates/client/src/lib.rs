@@ -13,7 +13,10 @@ mod calls;
 mod clean;
 mod congestion;
 mod content;
+pub mod decoded;
 mod engine;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod environment;
 mod group;
 mod idle;
 #[cfg(not(target_arch = "wasm32"))]

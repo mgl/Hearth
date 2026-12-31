@@ -7,8 +7,14 @@
 //! they tell each other. The relay carries the exchange and knows neither.
 //! These keys come from the code alone, with no key agreement: recording the
 //! exchange is of no use to a future quantum computer either.
+//!
+//! Whoever reads the code over a shoulder could answer in place of either
+//! device. So both show six digits ([`check`]) that the user compares, and
+//! that nobody can choose: each device adds a number drawn at random, and the
+//! new one commits to its own before it learns the other.
 
-use crate::identity::Identity;
+use crate::devices::Device;
+use crate::identity::{Identity, IdentityKey};
 use crate::prims::{Aead, hkdf, random, sha256};
 use crate::{CryptoError, Result};
 use zeroize::Zeroizing;
@@ -124,9 +130,71 @@ impl LinkCode {
     }
 }
 
+/// What one device adds to the digits that both show.
+pub type Share = [u8; 32];
+
+/// What the new device says of its [`Share`] before it gives it.
+pub fn commit(share: &Share) -> [u8; 32] {
+    sha256(&[b"hearth-link-commit-v1", share])
+}
+
+/// The six digits that both devices show, in two groups: the same on both
+/// only if each heard the other. `new` is the share of `device`, `main` that
+/// of the device that made the code, whose ID is `root`.
+pub fn check(root: &IdentityKey, device: &Device, new: &Share, main: &Share) -> String {
+    let keys = device.id(root);
+    let hash = sha256(&[b"hearth-link-digits-v1", root, &keys, new, main]);
+    let n = u64::from_be_bytes(*hash.first_chunk().expect("32 bytes")) % 1_000_000;
+    format!("{:03} {:03}", n / 1000, n % 1000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_digits_follow_everything_both_devices_said() {
+        let (root, other): (IdentityKey, IdentityKey) = ([1; 32], [2; 32]);
+        let device = Device::of(&Identity::from_seed([3; 32]).unwrap());
+        let another = Device::of(&Identity::from_seed([4; 32]).unwrap());
+        let (new, main): (Share, Share) = ([5; 32], [6; 32]);
+        let digits = check(&root, &device, &new, &main);
+        assert_eq!(digits, check(&root, &device, &new, &main));
+        let shape: Vec<_> = digits.chars().map(|c| c.is_ascii_digit()).collect();
+        assert_eq!(shape, [true, true, true, false, true, true, true]);
+        // one chance in 166,000 each that the test fails for a real change
+        for changed in [
+            check(&other, &device, &new, &main),
+            check(&root, &another, &new, &main),
+            check(&root, &device, &main, &main),
+            check(&root, &device, &new, &new),
+            check(&root, &device, &main, &new),
+        ] {
+            assert_ne!(changed, digits);
+        }
+    }
+
+    #[test]
+    fn the_digits_are_those_of_a_known_exchange() {
+        let device = Device::of(&Identity::from_seed([3; 32]).unwrap());
+        assert_eq!(check(&[1; 32], &device, &[5; 32], &[6; 32]), "247 256");
+        // small numbers keep their zeros: every one of 200 has 7 characters
+        let short = (0..200u8).map(|i| check(&[i; 32], &device, &[5; 32], &[6; 32]));
+        let mut groups = std::collections::HashSet::new();
+        for digits in short {
+            assert_eq!(digits.len(), 7, "{digits}");
+            groups.extend(digits.split(' ').map(str::to_string));
+        }
+        assert!(groups.iter().any(|g| g.starts_with('0')));
+    }
+
+    #[test]
+    fn a_commitment_says_nothing_else_than_its_share() {
+        assert_eq!(commit(&[1; 32]), commit(&[1; 32]));
+        assert_ne!(commit(&[1; 32]), commit(&[2; 32]));
+        assert_ne!(commit(&[1; 32]), [1; 32]);
+        assert_ne!(commit(&[1; 32]), sha256(&[&[1; 32]]));
+    }
 
     #[test]
     #[cfg_attr(miri, ignore = "minutes under Miri")]

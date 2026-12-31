@@ -20,9 +20,13 @@
 
 ARG RUST_VERSION=1.100.1
 ARG DEBIAN=trixie
+# What that tag of the Rust image was when it was chosen. It moves with the
+# two above, by hand:
+#   docker buildx imagetools inspect docker.io/library/rust:<version>-slim-<debian>
+ARG RUST_IMAGE=sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e
 ARG BINARIES=build
 
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:${RUST_VERSION}-slim-${DEBIAN} AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:${RUST_VERSION}-slim-${DEBIAN}@${RUST_IMAGE} AS build
 ARG TARGETARCH
 ARG RUSTFLAGS
 # the image's toolchain, not rust-toolchain.toml's extras (wasm, clippy)
@@ -60,7 +64,7 @@ WORKDIR /out/data
 FROM ${BINARIES} AS binaries
 
 # the browser build, checked: an image without it would serve a blank page
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:${RUST_VERSION}-slim-${DEBIAN} AS site
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:${RUST_VERSION}-slim-${DEBIAN}@${RUST_IMAGE} AS site
 COPY web/ /site/
 RUN test -f /site/pkg/hearth_app_bg.wasm && test -f /site/boot.js \
     || { echo "the browser build is missing: run scripts/build-web.sh first" >&2; exit 1; }

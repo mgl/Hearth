@@ -331,12 +331,17 @@ async fn an_absence_longer_than_the_relay_keeps_messages_is_told() {
     let first = b.told();
     assert!(matches!(first[..], [Event::KeepsMessages(3600)]));
     assert_eq!(b.e.st.last_there, 10 * HOUR);
+    assert_eq!(b.e.backlog_from, 9 * HOUR, "all that the relay keeps");
     b.e.back_after(3600, 11 * HOUR);
     assert_eq!(away(&b.told()), [], "nothing was lost yet");
+    assert_eq!(b.e.backlog_from, 10 * HOUR);
     b.e.back_after(3600, 12 * HOUR + 1);
     assert_eq!(away(&b.told()), [(11 * HOUR, 11 * HOUR + 1)]);
+    assert_eq!(b.e.backlog_from, 11 * HOUR + 1);
     b.e.back_after(3600, 12 * HOUR + 2);
     assert_eq!(away(&b.told()), [], "once");
+    b.e.back_after(u64::MAX, 13 * HOUR);
+    assert_eq!(b.e.backlog_from, 12 * HOUR + 2, "since we left");
     // another relay had nothing for us
     let relay = "relay.example:4433".to_string();
     b.e.command(Command::SetRelay(relay));

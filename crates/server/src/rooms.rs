@@ -9,6 +9,7 @@ mod downlink;
 
 use crate::config::Calls;
 use crate::networks::Network;
+use crate::outbox::Outbox;
 use bytes::Bytes;
 use downlink::{DownlinkRate, Pace};
 use hearth_proto::media::MediaKind;
@@ -21,7 +22,6 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
-use tokio::sync::mpsc;
 
 pub struct Member {
     pub conn_id: u64,
@@ -30,7 +30,7 @@ pub struct Member {
     /// Who joins with it again replaces this member.
     pub seat: [u8; 16],
     pub conn: crate::wire::Wire,
-    pub tx: mpsc::Sender<ServerMsg>,
+    pub tx: Outbox,
     pub pace: Pace,
     pub rate: Mutex<DownlinkRate>,
     /// When it joined, ms: the last to take a seat has it.
@@ -526,6 +526,7 @@ impl Rooms {
 mod tests {
     use super::downlink::{MAX_VIDEOS, MIN_QUEUE, QUEUE_MS};
     use super::*;
+    use crate::outbox::Waiting;
     use hearth_proto::MAX_ROOM_SIZE;
     use std::time::Duration;
 
@@ -539,18 +540,12 @@ mod tests {
 
     /// A member over an in-memory TLS/TCP session, the peer's end of that
     /// session, and what the relay sends it on its control channel.
-    fn member(
-        conn_id: u64,
-    ) -> (
-        Member,
-        hearth_proto::tcp::TcpSession,
-        mpsc::Receiver<ServerMsg>,
-    ) {
+    fn member(conn_id: u64) -> (Member, hearth_proto::tcp::TcpSession, Waiting) {
         let (a, b) = tokio::io::duplex(1 << 20);
         let idle = Duration::from_secs(60);
         let (relay_end, ..) = hearth_proto::tcp::start(a, 1 << 20, idle);
         let (peer_end, ..) = hearth_proto::tcp::start(b, 1 << 20, idle);
-        let (tx, rx) = mpsc::channel(64);
+        let (tx, rx) = crate::outbox::sized(64, crate::limits::OUTBOX_BYTES);
         let m = Member {
             conn_id,
             network: network(conn_id as u8),
@@ -572,7 +567,7 @@ mod tests {
     }
 
     /// The caps sent so far, newest last.
-    fn caps(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<u32> {
+    fn caps(rx: &mut Waiting) -> Vec<u32> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|m| match m {
                 ServerMsg::RateCap { bps, .. } => Some(bps),
@@ -636,7 +631,7 @@ mod tests {
     }
 
     /// The video caps sent so far, newest last.
-    fn video_caps(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<u32> {
+    fn video_caps(rx: &mut Waiting) -> Vec<u32> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|m| match m {
                 ServerMsg::RateCap { video_bps, .. } => Some(video_bps),
@@ -881,7 +876,7 @@ mod tests {
     }
 
     /// The losses sent so far, newest last.
-    fn losses(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<u8> {
+    fn losses(rx: &mut Waiting) -> Vec<u8> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|m| match m {
                 ServerMsg::RateCap { loss_pct, .. } => Some(loss_pct),
@@ -943,7 +938,7 @@ mod tests {
         rooms.join([2; 16], c).unwrap();
         assert_eq!(rooms.counts(), (2, 3));
         // everyone learns who is in the room
-        let peers = |rx: &mut mpsc::Receiver<ServerMsg>| {
+        let peers = |rx: &mut Waiting| {
             std::iter::from_fn(|| rx.try_recv().ok())
                 .filter_map(|m| match m {
                     ServerMsg::RoomPeers { peers, .. } => Some(peers.len()),
@@ -1085,7 +1080,7 @@ mod tests {
         }
     }
 
-    fn peers(rx: &mut mpsc::Receiver<ServerMsg>) -> Vec<Vec<u8>> {
+    fn peers(rx: &mut Waiting) -> Vec<Vec<u8>> {
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|m| match m {
                 ServerMsg::RoomPeers { peers, .. } => Some(peers.iter().map(|p| p[0]).collect()),

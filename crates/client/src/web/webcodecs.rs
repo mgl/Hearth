@@ -21,6 +21,11 @@ extern "C" {
     pub fn copy_to(this: &VideoFrame, to: &Uint8Array, how: &Object) -> Result<Promise, JsValue>;
     #[wasm_bindgen(method, getter, js_name = visibleRect)]
     pub fn visible_rect(this: &VideoFrame) -> JsValue;
+    /// What the picture takes in memory, more than what shows of it.
+    #[wasm_bindgen(method, getter, js_name = codedWidth)]
+    pub fn coded_width(this: &VideoFrame) -> u32;
+    #[wasm_bindgen(method, getter, js_name = codedHeight)]
+    pub fn coded_height(this: &VideoFrame) -> u32;
     #[wasm_bindgen(method, getter, js_name = displayWidth)]
     pub fn display_width(this: &VideoFrame) -> u32;
     #[wasm_bindgen(method, getter, js_name = displayHeight)]
@@ -54,6 +59,9 @@ extern "C" {
     pub fn configure(this: &VideoDecoder, config: &Object) -> Result<(), JsValue>;
     #[wasm_bindgen(method, catch)]
     pub fn decode(this: &VideoDecoder, chunk: &EncodedVideoChunk) -> Result<(), JsValue>;
+    /// Frames given and not decoded yet.
+    #[wasm_bindgen(method, getter, js_name = decodeQueueSize)]
+    pub fn queue_size(this: &VideoDecoder) -> u32;
     #[wasm_bindgen(method, getter)]
     pub fn state(this: &VideoDecoder) -> String;
     #[wasm_bindgen(method, catch)]

@@ -8,6 +8,7 @@ use crate::Shared;
 use crate::cluster::{self, front};
 use crate::limits::*;
 use crate::networks::Network;
+use crate::outbox::{Waiting, outbox};
 use crate::rooms::Room;
 use crate::sessions::Session as SignedIn;
 use crate::telemetry::{self, METRICS, rejected};
@@ -198,7 +199,7 @@ where
     METRICS.connections.add(1, &transport);
 
     let conn_id = shared.next_conn_id.fetch_add(1, Ordering::Relaxed);
-    let (tx, rx) = mpsc::channel::<ServerMsg>(OUTBOX);
+    let (tx, rx) = outbox();
     // attachment chunks: a separate, short queue, written after any control
     // frame waiting, so that a download never delays a message
     let (bulk_tx, bulk_rx) = mpsc::channel::<ServerMsg>(BULK_OUTBOX);
@@ -281,7 +282,7 @@ where
 /// Writes to the stream what waits in `rx`, then in `bulk`, until `rx` ends.
 async fn write_frames<W: AsyncWrite + Unpin>(
     mut send: W,
-    mut rx: mpsc::Receiver<ServerMsg>,
+    mut rx: Waiting,
     mut bulk: mpsc::Receiver<ServerMsg>,
 ) {
     let mut bulk_open = true;

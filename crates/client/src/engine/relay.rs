@@ -37,6 +37,8 @@ impl Engine {
     pub(super) fn back_after(&mut self, keep: u64, now: u64) {
         let gone = now.saturating_sub(keep.saturating_mul(1000));
         let from = std::mem::replace(&mut self.st.last_there, now);
+        // it has nothing older, and nothing from before we left
+        self.backlog_from = from.max(gone);
         self.dirty = true;
         self.relay_keeps = Some(keep);
         self.emit(Event::KeepsMessages(keep));

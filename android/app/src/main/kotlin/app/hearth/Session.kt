@@ -134,6 +134,8 @@ class Session(
         }
     }
 
+    fun confirmJoin() = tell { it.confirmJoin() }
+
     fun cancelJoin() = tell { it.cancelJoin() }
 
     suspend fun picture(conversation: String): ByteArray? {

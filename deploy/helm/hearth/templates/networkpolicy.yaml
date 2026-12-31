@@ -35,12 +35,19 @@ spec:
     - ports:
         - { port: {{ regexFind ":[0-9]+" (regexReplaceAll "^https?://" . "") | trimPrefix ":" | default (ternary 443 80 (hasPrefix "https://" .)) }}, protocol: TCP }
     {{- end }}
-    {{- if .Values.relay.opentelemetry.endpoint }}
+    {{- with .Values.relay.opentelemetry.endpoint }}
+    {{- $policy := $.Values.networkPolicy }}
+    # the collector's pods, on its port
     - to:
         - podSelector:
-            {{- toYaml (default (dict) .Values.networkPolicy.otelCollectorSelector) | nindent 12 }}
-          namespaceSelector: {}
-{{- end }}
+            {{- toYaml (default (dict) $policy.otelCollectorSelector) | nindent 12 }}
+          namespaceSelector:
+            {{- toYaml (default (dict) $policy.otelCollectorNamespaceSelector) | nindent 12 }}
+      {{- if ne (toString $policy.otelCollectorPort) "any" }}
+      ports:
+        - { port: {{ $policy.otelCollectorPort | default (regexFind ":[0-9]+" (regexReplaceAll "^https?://" . "") | trimPrefix ":") | default (ternary 443 80 (hasPrefix "https://" .)) }}, protocol: TCP }
+      {{- end }}
+    {{- end }}
 {{- end }}
 {{- if .Values.web.enabled }}
 ---

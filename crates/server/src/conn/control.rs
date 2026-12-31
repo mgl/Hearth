@@ -6,12 +6,13 @@ use crate::Shared;
 use crate::cluster::front;
 use crate::limits::*;
 use crate::networks::{MESSAGE_COST, Network};
+use crate::outbox::Outbox;
 use crate::rooms::Member;
 use crate::sessions::Session;
 use crate::store::StoredBundle;
 use crate::telemetry::METRICS;
 use crate::wire::Wire;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use hearth_crypto::token::Grant;
 use hearth_crypto::x3dh::verify_signed_prekey;
 use hearth_proto::frame::read_frame;
@@ -42,7 +43,7 @@ pub(super) struct Control<'a> {
     shared: &'a Arc<Shared>,
     conn: &'a Wire,
     client: Client,
-    tx: &'a mpsc::Sender<ServerMsg>,
+    tx: &'a Outbox,
     /// Attachment chunks, written after what waits in `tx`.
     bulk_tx: &'a mpsc::Sender<ServerMsg>,
     room: &'a CurrentRoom,
@@ -59,7 +60,7 @@ impl<'a> Control<'a> {
         shared: &'a Arc<Shared>,
         conn: &'a Wire,
         client: Client,
-        tx: &'a mpsc::Sender<ServerMsg>,
+        tx: &'a Outbox,
         bulk_tx: &'a mpsc::Sender<ServerMsg>,
         room: &'a CurrentRoom,
     ) -> Self {
@@ -352,11 +353,7 @@ impl<'a> Control<'a> {
 }
 
 /// Send `result`, or why the request `req` is refused.
-pub(super) fn answer(
-    tx: &mpsc::Sender<ServerMsg>,
-    req: u32,
-    result: Result<ServerMsg, ErrorCode>,
-) -> Result<()> {
+pub(super) fn answer(tx: &Outbox, req: u32, result: Result<ServerMsg, ErrorCode>) -> Result<()> {
     let m = result.unwrap_or_else(|code| {
         let label = KeyValue::new("code", format!("{code:?}"));
         METRICS.refusals.add(1, &[label]);
@@ -365,9 +362,10 @@ pub(super) fn answer(
     reply(tx, m)
 }
 
-fn reply(tx: &mpsc::Sender<ServerMsg>, m: ServerMsg) -> Result<()> {
-    tx.try_send(m).map_err(|_| anyhow!("outbox full"))
+fn reply(tx: &Outbox, m: ServerMsg) -> Result<()> {
+    Ok(tx.try_send(m)?)
 }
+
 /// What the metrics call a request whose time says how the relay does: not
 /// those that wait for the client's own rate, nor those done later.
 fn timed(msg: &ClientMsg) -> Option<&'static str> {

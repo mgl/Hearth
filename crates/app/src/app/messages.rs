@@ -215,7 +215,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) {
         for m in self.history.remove(&conv).into_iter().flatten() {
-            self.files.remove(&m.id);
+            self.forget_file(&m.id, cx);
         }
         if self.current == Some(conv) {
             if self.composing.is_some() {
@@ -235,7 +235,7 @@ impl HearthApp {
         if let Some(h) = self.history.get_mut(&conv) {
             h.retain(|m| m.id != id);
         }
-        self.files.remove(&id);
+        self.forget_file(&id, cx);
         if let Some(ix) = self.visible.iter().rposition(|m| m.id == id) {
             self.visible.remove(ix);
             self.list.splice(ix..ix + 1, 0);

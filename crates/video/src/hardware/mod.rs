@@ -35,6 +35,7 @@ use crate::codec::Config;
 use crate::picture::{I420, Planes};
 use crate::{Codec, Codecs, Source};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// One way to encode with a card.
 pub trait Backend {
@@ -103,7 +104,13 @@ enum State<T> {
     Works(T),
     /// There is none, or it failed.
     Useless,
+    /// It failed at this time on a video, which may be all that was wrong:
+    /// it is tried again [later](AGAIN).
+    Failed(Instant),
 }
+
+/// How long a card that failed on a video is left alone.
+const AGAIN: Duration = Duration::from_secs(600);
 
 /// This machine's graphics card, for one of its uses and one codec: what opens
 /// it.
@@ -176,7 +183,14 @@ impl<T: Clone + Send> Card<T> {
     /// Whether the card can be used. Never waits: the first call starts to
     /// try it, and those that follow know more.
     pub fn works(&'static self) -> bool {
+        self.works_at(Instant::now())
+    }
+
+    fn works_at(&'static self, now: Instant) -> bool {
         let mut state = self.state();
+        if matches!(*state, State::Failed(at) if now.saturating_duration_since(at) >= AGAIN) {
+            *state = State::Unknown;
+        }
         if matches!(*state, State::Unknown) {
             *state = State::Trying;
             let tried = std::thread::Builder::new()
@@ -228,6 +242,21 @@ impl<T: Clone + Send> Card<T> {
             self.trial.codec
         );
         *self.state() = State::Useless;
+    }
+
+    /// It failed on a video someone sends, which may be made to: not used
+    /// for a while, then tried again.
+    pub fn failed(&self, why: &str) {
+        self.failed_at(why, Instant::now());
+    }
+
+    fn failed_at(&self, why: &str, now: Instant) {
+        tracing::warn!(
+            "video: the card {} no more {} for a while: {why}",
+            self.trial.does,
+            self.trial.codec
+        );
+        *self.state() = State::Failed(now);
     }
 }
 
@@ -512,6 +541,37 @@ mod tests {
         assert!(CARD.works() && CARD.ready().is_some());
         CARD.give_up("a test");
         assert!(!CARD.works() && CARD.ready().is_none());
+    }
+
+    #[test]
+    fn a_card_that_failed_on_a_video_is_tried_again_later() {
+        static CARD: Card<Open> = Card::new(Trial {
+            does: "encodes",
+            codec: Codec::Av1,
+            all: |_| vec![(String::new(), fake(Flaw::None))],
+            check: |_, _| Ok(()),
+        });
+        let tried = || {
+            for _ in 0..600 {
+                if CARD.works() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            CARD.works()
+        };
+        assert!(tried());
+        CARD.failed("a test");
+        assert!(!CARD.works() && CARD.ready().is_none());
+        let at = Instant::now();
+        CARD.failed_at("a test", at);
+        assert!(!CARD.works_at(at + AGAIN - Duration::from_millis(1)));
+        assert!(matches!(*CARD.state(), State::Failed(_)), "not yet");
+        assert!(!CARD.works_at(at - AGAIN), "a clock that went back");
+        assert!(matches!(*CARD.state(), State::Failed(_)));
+        CARD.works_at(at + AGAIN);
+        assert!(!matches!(*CARD.state(), State::Failed(_)));
+        assert!(tried(), "it is tried as the first time");
     }
 
     /// With a card or without, as on CI. When its trials end is not known:

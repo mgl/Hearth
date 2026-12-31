@@ -36,7 +36,7 @@ struct Launch {
 impl Launch {
     /// The argument: an invite link (`hearth://add/...`, `hearth://join/...`),
     /// or a relay, which replaces the one saved in the first profile. Without either, the app asks for one.
-    fn new(arg: Option<String>) -> Result<Self, &'static str> {
+    fn new(arg: Option<String>, passphrase: Option<String>) -> Result<Self, &'static str> {
         let scheme = |a: &String| {
             a.get(..7)
                 .is_some_and(|s| s.eq_ignore_ascii_case("hearth:"))
@@ -71,9 +71,7 @@ impl Launch {
         Ok(Self {
             message: link.unwrap_or_default(),
             cfg,
-            passphrase: std::env::var("HEARTH_PASSPHRASE")
-                .ok()
-                .filter(|p| !p.is_empty()),
+            passphrase,
             theme: match std::env::var("HEARTH_THEME").as_deref() {
                 Ok("light") => Some(Appearance::Light),
                 Ok("dark") => Some(Appearance::Dark),
@@ -97,13 +95,15 @@ struct Links {
 }
 
 fn main() {
+    // before any thread starts: nothing that the app starts inherits it
+    let passphrase = hearth_client::environment::take_passphrase();
     // also how the installer finds out whether the app can run
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return;
     }
     logs::start();
-    let launch = Launch::new(std::env::args().nth(1)).unwrap_or_else(|e| {
+    let launch = Launch::new(std::env::args().nth(1), passphrase).unwrap_or_else(|e| {
         eprintln!("Hearth: {e}");
         std::process::exit(2);
     });

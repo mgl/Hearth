@@ -3,9 +3,14 @@
 //! The main device shows a code ([`hearth_crypto::link`]) and receives at the
 //! address it gives. The new one, still a profile of nobody, writes there:
 //!
-//! 1. new: where it reads; main: our ID;
-//! 2. new: its keys, and its name; main asks the user, signs
-//!    the new list, and gives a copy of the profile.
+//! 1. new: where it reads, and a commitment to a number of its own; main:
+//!    our ID, and a number of ours;
+//! 2. new: its keys, its name and its number; both show the same six digits
+//!    ([`hearth_crypto::link::check`]) and ask their user, who compares them;
+//!    main signs the new list, and gives a copy of the profile.
+//!
+//! The code alone lets whoever read it answer for either device: the digits
+//! tell the user, on both, that the two talk to each other and to nobody else.
 //!
 //! The copy goes through the relay as a file does. The new device takes it,
 //! keeps its own keys, and starts again as one of ours: under another ID, which
@@ -14,7 +19,7 @@
 use super::*;
 use crate::net;
 use hearth_crypto::devices::{Device, MAX_DEVICES, SignedDevices};
-use hearth_crypto::link::Way;
+use hearth_crypto::link::{Share, Way, check, commit};
 use serde::{Deserialize, Serialize};
 
 /// How long a code serves, and how long a new device waits for an answer.
@@ -23,21 +28,24 @@ const LINK_TIMEOUT: Duration = Duration::from_secs(600);
 /// What a new device says to the one that shows the code.
 #[derive(Serialize, Deserialize)]
 enum Ask {
-    /// `device`, that of `person` until then.
+    /// `device`, that of `person` until then. `commit` holds it to the share
+    /// that [`Ask::Join`] gives.
     Hello {
         device: Device,
         person: IdentityKey,
+        commit: [u8; 32],
     },
     Join {
         device: Device,
         name: String,
+        share: Share,
     },
 }
 
 #[derive(Serialize, Deserialize)]
 enum Answer {
-    /// The ID to belong to.
-    Root(IdentityKey),
+    /// The ID to belong to, and the share of its main device.
+    Root(IdentityKey, Share),
     Refused,
     /// A [`ProfileCopy`].
     Profile(FileRef),
@@ -49,8 +57,10 @@ pub(super) struct Linking {
     /// Signed in as the address of the code.
     pub(super) net: Arc<Net>,
     started: Instant,
-    /// The one device that uses it, and where it reads.
-    device: Option<(Device, IdentityKey)>,
+    /// Ours, for the digits to compare.
+    share: Share,
+    /// The one device that uses it, where it reads, and what it committed to.
+    device: Option<(Device, IdentityKey, [u8; 32])>,
     /// It asks to join, under this name.
     asks: Option<(Device, String)>,
 }
@@ -60,7 +70,13 @@ pub(super) struct Joining {
     code: LinkCode,
     name: String,
     started: Instant,
+    /// Ours, for the digits to compare.
+    share: Share,
     root: Option<IdentityKey>,
+    /// The user saw the same digits on both devices.
+    compared: bool,
+    /// The copy to take once the user has compared.
+    offered: Option<FileRef>,
     /// The copy is on its way.
     copying: Option<rt::Task>,
 }
@@ -106,6 +122,7 @@ impl Engine {
             code,
             net,
             started: Instant::now(),
+            share: random(),
             device: None,
             asks: None,
         });
@@ -123,7 +140,7 @@ impl Engine {
     /// Stop linking, on either side.
     pub(super) fn cancel_linking(&mut self) {
         if let Some(l) = &self.linking
-            && let Some((_, to)) = l.device
+            && let Some((_, to, _)) = l.device
         {
             self.answer(&l.code.clone(), to, &Answer::Refused);
         }
@@ -158,31 +175,43 @@ impl Engine {
             return;
         };
         match decode(&plain) {
-            Ok(Ask::Hello { device, person })
-                if l.device.as_ref().is_none_or(|(d, _)| *d == device) =>
-            {
+            // a commitment that could change would be none
+            Ok(Ask::Hello {
+                device,
+                person,
+                commit,
+            }) if (l.device.as_ref()).is_none_or(|(d, _, c)| (d, c) == (&device, &commit)) => {
                 let to = device.id(&person);
-                l.device = Some((device, to));
-                let code = l.code.clone();
-                self.answer(&code, to, &Answer::Root(me));
+                l.device = Some((device, to, commit));
+                let (code, share) = (l.code.clone(), l.share);
+                self.answer(&code, to, &Answer::Root(me, share));
             }
-            Ok(Ask::Join { device, name })
-                if l.device.as_ref().is_some_and(|(d, _)| *d == device) =>
+            Ok(Ask::Join {
+                device,
+                name,
+                share,
+            }) if (l.device.as_ref())
+                .is_some_and(|(d, _, c)| (d, c) == (&device, &commit(&share))) =>
             {
                 let name = device_name(&name);
+                let check = check(&me, &device, &share, &l.share);
                 l.asks = Some((device, name.clone()));
-                self.emit(Event::Linking(LinkStep::Confirm { name }));
+                self.emit(Event::Linking(LinkStep::Confirm { name, check }));
             }
             _ => {}
         }
     }
 
-    /// The user takes the device that asks.
+    /// The user saw the same digits on both devices: the main one takes the
+    /// device that asks, the new one the copy.
     pub(super) fn confirm_device(&mut self) {
+        if self.joining.is_some() {
+            return self.compared();
+        }
         let asks = self.linking.as_mut().and_then(|l| l.asks.take());
         let Some((device, name)) = asks else { return };
         let linking = self.linking.as_ref().unwrap();
-        let (code, Some((_, to))) = (linking.code.clone(), &linking.device) else {
+        let (code, Some((_, to, _))) = (linking.code.clone(), &linking.device) else {
             return;
         };
         let (key, to) = (device.id(&self.me()), *to);
@@ -338,16 +367,24 @@ impl Engine {
         let Some(code) = LinkCode::parse(code) else {
             return self.error(text!("This is not a code: check what you typed."));
         };
+        let share = random();
         self.joining = Some(Joining {
             code,
             name,
             started: Instant::now(),
+            share,
             root: None,
+            compared: false,
+            offered: None,
             copying: None,
         });
         self.emit(Event::Linking(LinkStep::Waiting));
         let (device, person) = (Device::of(&self.id), self.me());
-        self.ask(&Ask::Hello { device, person });
+        self.ask(&Ask::Hello {
+            device,
+            person,
+            commit: commit(&share),
+        });
     }
 
     fn ask(&mut self, a: &Ask) {
@@ -367,18 +404,20 @@ impl Engine {
             return false;
         };
         match decode(&plain) {
-            Ok(Answer::Root(root)) if j.root.is_none() => {
+            Ok(Answer::Root(root, main)) if j.root.is_none() => {
                 j.root = Some(root);
-                let (device, name) = (Device::of(&self.id), j.name.clone());
-                self.ask(&Ask::Join { device, name });
+                let (device, name, share) = (Device::of(&self.id), j.name.clone(), j.share);
+                let check = check(&root, &device, &share, &main);
+                self.ask(&Ask::Join {
+                    device,
+                    name,
+                    share,
+                });
+                self.emit(Event::Linking(LinkStep::Compare { check }));
             }
-            Ok(Answer::Profile(file)) if j.root.is_some() && j.copying.is_none() => {
-                let (net, tx) = (self.anon.clone(), self.internal_tx.clone());
-                j.copying = Some(rt::spawn(async move {
-                    let copy = transfer::take(&net, &file).await;
-                    let _ = tx.send(Internal::CopyTaken(copy));
-                }));
-                self.emit(Event::Linking(LinkStep::Copying));
+            Ok(Answer::Profile(file)) if j.root.is_some() && j.offered.is_none() => {
+                j.offered = Some(file);
+                self.take_copy();
             }
             Ok(Answer::Refused) => {
                 self.error(text!("Your other device did not accept this one."));
@@ -389,10 +428,39 @@ impl Engine {
         true
     }
 
+    /// The user of the new device saw the same digits on the main one.
+    fn compared(&mut self) {
+        let Some(j) = self.joining.as_mut().filter(|j| j.root.is_some()) else {
+            return;
+        };
+        if !std::mem::replace(&mut j.compared, true) && j.offered.is_none() {
+            self.emit(Event::Linking(LinkStep::Waiting));
+        }
+        self.take_copy();
+    }
+
+    /// Fetch the copy that the main device offers, once the user has compared
+    /// the digits: before that, anybody who knows the code could offer one.
+    fn take_copy(&mut self) {
+        let Some(j) = self.joining.as_mut().filter(|j| j.compared) else {
+            return;
+        };
+        let (None, Some(file)) = (&j.copying, j.offered.clone()) else {
+            return;
+        };
+        let (net, tx) = (self.anon.clone(), self.internal_tx.clone());
+        j.copying = Some(rt::spawn(async move {
+            let copy = transfer::take(&net, &file).await;
+            let _ = tx.send(Internal::CopyTaken(copy));
+        }));
+        self.emit(Event::Linking(LinkStep::Copying));
+    }
+
     /// Take the profile of our main device in place of this one, which then
     /// has to stop: [`Engine::run`] sees that `joined` is set.
     pub(super) fn copy_taken(&mut self, copy: Result<Vec<u8>, Text>) {
-        let Some(root) = self.joining.as_ref().and_then(|j| j.root) else {
+        let joining = self.joining.as_ref().filter(|j| j.compared);
+        let Some(root) = joining.and_then(|j| j.root) else {
             return;
         };
         let device = self.id.owned(&root).public;
@@ -495,7 +563,8 @@ mod tests {
         new.e.id.owned(&main.e.me()).public
     }
 
-    /// `new` typed the code of `main` and waits for its user.
+    /// `new` typed the code of `main`, and both show the same digits and
+    /// wait for their user.
     async fn asking(what: &str) -> (Bench, Bench, LinkCode) {
         let mut main = on_a_relay(&format!("{what}-main"));
         let mut new = on_a_relay(&format!("{what}-new"));
@@ -503,11 +572,48 @@ mod tests {
         new.joins(&code);
         assert_eq!(new.steps(), [LinkStep::Waiting]);
         new.asks(&mut main).await;
+        assert_eq!(main.steps(), [], "nothing to compare yet");
         main.answers(&mut new).await;
+        let [LinkStep::Compare { check }] = &new.steps()[..] else {
+            panic!("no digits");
+        };
         new.asks(&mut main).await;
-        let name = "Phone".into();
-        assert_eq!(main.steps(), [LinkStep::Confirm { name }]);
+        let (name, check) = ("Phone".into(), check.clone());
+        assert_eq!(main.steps(), [LinkStep::Confirm { name, check }]);
         (main, new, LinkCode::parse(&code).unwrap())
+    }
+
+    fn a_file() -> FileRef {
+        FileRef {
+            parts: vec![Part {
+                blob: random(),
+                key: random(),
+            }],
+            size: 1,
+            name: String::new(),
+            mime: String::new(),
+            dims: None,
+            duration_ms: None,
+        }
+    }
+
+    /// A new device that typed `code`, to which someone who knows the code
+    /// gave `root` as the ID to join.
+    fn told(what: &str, code: &LinkCode, root: IdentityKey) -> Bench {
+        let mut new = on_a_relay(what);
+        new.joins(&code.text());
+        new.is_answered(code, &Answer::Root(root, random()));
+        new
+    }
+
+    impl Bench {
+        /// The steps that `a` makes, sealed with `code`.
+        fn is_answered(&mut self, code: &LinkCode, a: &Answer) -> Vec<LinkStep> {
+            self.events();
+            let sealed = code.seal(Way::Answer, &encode(a).unwrap());
+            assert!(self.e.answered(&sealed));
+            self.steps()
+        }
     }
 
     #[tokio::test]
@@ -538,23 +644,16 @@ mod tests {
         assert_eq!(main.waits_for(&device), 2, "the list, and names");
 
         let copy = main.e.st.copy();
-        let file = FileRef {
-            parts: vec![Part {
-                blob: random(),
-                key: random(),
-            }],
-            size: 1,
-            name: String::new(),
-            mime: String::new(),
-            dims: None,
-            duration_ms: None,
-        };
         main.events();
-        main.e.copy_given(device, new.device(), &code, Ok(file));
+        main.e.copy_given(device, new.device(), &code, Ok(a_file()));
         assert_eq!(main.steps(), [LinkStep::Idle]);
         new.events();
         main.answers(&mut new).await;
+        assert_eq!(new.steps(), [], "its user has not compared the digits");
+        new.e.command(Command::ConfirmDevice);
         assert_eq!(new.steps(), [LinkStep::Copying]);
+        new.e.command(Command::ConfirmDevice);
+        assert_eq!(new.steps(), [], "once");
 
         new.e.dirty = false;
         new.e.copy_taken(Ok(copy));
@@ -569,6 +668,8 @@ mod tests {
     #[tokio::test]
     async fn a_profile_that_is_not_the_one_asked_for_is_not_taken() {
         let (main, mut new, _) = asking("damaged").await;
+        new.e.command(Command::ConfirmDevice);
+        assert_eq!(new.steps(), [LinkStep::Waiting]);
         // the list in it does not have the new device
         new.e.copy_taken(Ok(main.e.st.copy()));
         assert!(!new.e.joined);
@@ -587,7 +688,10 @@ mod tests {
                 code,
                 name: String::new(),
                 started: Instant::now(),
+                share: random(),
                 root,
+                compared: true,
+                offered: None,
                 copying: None,
             });
             new.e.copy_taken(copy);
@@ -603,29 +707,24 @@ mod tests {
     async fn answers_count_once_and_in_order() {
         let mut new = on_a_relay("order-new");
         let code = LinkCode::generate();
-        let hears = |new: &mut Bench, a: Answer| {
-            let sealed = code.seal(Way::Answer, &encode(&a).unwrap());
-            assert!(new.e.answered(&sealed));
-            new.steps()
-        };
-        let file = FileRef {
-            parts: vec![Part {
-                blob: random(),
-                key: random(),
-            }],
-            size: 1,
-            name: String::new(),
-            mime: String::new(),
-            dims: None,
-            duration_ms: None,
-        };
+        let hears = |new: &mut Bench, a: Answer| new.is_answered(&code, &a);
+        let file = a_file();
         new.joins(&code.text());
         assert_eq!(new.steps(), [LinkStep::Waiting]);
         assert_eq!(hears(&mut new, Answer::Profile(file.clone())), [], "whose?");
-        let root = random();
-        for r in [root, random()] {
-            hears(&mut new, Answer::Root(r));
-            assert_eq!(new.e.joining.as_ref().unwrap().root, Some(root));
+        new.e.command(Command::ConfirmDevice);
+        assert_eq!(new.steps(), [], "nothing to compare yet");
+        assert!(!new.e.joining.as_ref().unwrap().compared);
+        let (root, share): (IdentityKey, Share) = (random(), random());
+        let (device, own) = (Device::of(&new.e.id), new.e.joining.as_ref().unwrap().share);
+        let check = check(&root, &device, &own, &share);
+        let first = hears(&mut new, Answer::Root(root, share));
+        assert_eq!(first, [LinkStep::Compare { check }]);
+        assert_eq!(hears(&mut new, Answer::Root(random(), random())), []);
+        assert_eq!(new.e.joining.as_ref().unwrap().root, Some(root));
+        for said in [vec![LinkStep::Waiting], vec![]] {
+            new.e.command(Command::ConfirmDevice);
+            assert_eq!(new.steps(), said);
         }
         let copying = hears(&mut new, Answer::Profile(file.clone()));
         assert_eq!(copying, [LinkStep::Copying]);
@@ -633,9 +732,106 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_copy_is_not_taken_before_the_user_has_compared_the_digits() {
+        // someone who read the code answers before the main device does
+        let code = LinkCode::generate();
+        let mut thief = Bench::new("compare-thief");
+        let mut new = told("compare-new", &code, thief.e.me());
+        let mut all = thief.e.st.own_devices.devices().to_vec();
+        all.push(Device::of(&new.e.id));
+        assert!(thief.e.sign_devices(all));
+        let file = a_file();
+        for offered in [file.clone(), a_file()] {
+            assert_eq!(new.is_answered(&code, &Answer::Profile(offered)), []);
+            let joining = new.e.joining.as_ref().unwrap();
+            assert!(joining.copying.is_none());
+            assert_eq!(joining.offered.as_ref(), Some(&file), "the first one");
+        }
+        // even one that came without being fetched
+        new.e.copy_taken(Ok(thief.e.st.copy()));
+        assert!(!new.e.joined && new.e.joining.is_some());
+        assert_eq!(new.steps(), []);
+        // it is the user who says that the digits are the same
+        new.e.command(Command::ConfirmDevice);
+        assert_eq!(new.steps(), [LinkStep::Copying]);
+        new.e.copy_taken(Ok(thief.e.st.copy()));
+        assert!(new.e.joined);
+    }
+
+    #[tokio::test]
+    async fn the_digits_differ_when_someone_stands_between_the_devices() {
+        let mut main = on_a_relay("between-main");
+        let code = LinkCode::parse(&main.code()).unwrap();
+        // the thief says hello first, then tells the new device its own ID
+        let mut thief = on_a_relay("between-thief");
+        thief.joins(&code.text());
+        thief.asks(&mut main).await;
+        main.answers(&mut thief).await;
+        let [.., LinkStep::Compare { check: thiefs }] = &thief.steps()[..] else {
+            panic!("no digits");
+        };
+        thief.asks(&mut main).await;
+        let [LinkStep::Confirm { check: mains, .. }] = &main.steps()[..] else {
+            panic!("no digits");
+        };
+        assert_eq!(mains, thiefs);
+        let mut new = on_a_relay("between-new");
+        new.joins(&code.text());
+        let share = main.e.linking.as_ref().unwrap().share;
+        let shown = new.is_answered(&code, &Answer::Root(thief.e.me(), share));
+        let [LinkStep::Compare { check: news }] = &shown[..] else {
+            panic!("no digits");
+        };
+        assert_ne!(news, mains);
+        // the user stops there
+        new.e.command(Command::CancelLinking);
+        assert_eq!(new.steps(), [LinkStep::Idle]);
+        new.e.command(Command::ConfirmDevice);
+        assert!(new.e.joining.is_none() && new.steps().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_device_is_held_to_the_number_it_committed_to() {
+        let mut main = on_a_relay("held-main");
+        let code = LinkCode::parse(&main.code()).unwrap();
+        let new = on_a_relay("held-new");
+        let (device, person) = (Device::of(&new.e.id), new.e.me());
+        let says = |main: &mut Bench, a: Ask| {
+            main.e.asked(1, &code.seal(Way::Ask, &encode(&a).unwrap()));
+            main.steps()
+        };
+        let hello = |share: &Share| Ask::Hello {
+            device: device.clone(),
+            person,
+            commit: commit(share),
+        };
+        let join = |share: Share| Ask::Join {
+            device: device.clone(),
+            name: "x".into(),
+            share,
+        };
+        let (share, other): (Share, Share) = (random(), random());
+        says(&mut main, hello(&share));
+        let ours = main.e.linking.as_ref().unwrap().share;
+        assert_eq!(main.envelopes().await.len(), 1, "our share");
+        // it knows ours now: another number would let it choose the digits
+        says(&mut main, hello(&other));
+        assert_eq!(main.envelopes().await.len(), 0);
+        assert_eq!(says(&mut main, join(other)), []);
+        says(&mut main, hello(&share));
+        assert_eq!(main.envelopes().await.len(), 1, "said again");
+        let (name, check) = ("x".into(), check(&main.e.me(), &device, &share, &ours));
+        assert_eq!(
+            says(&mut main, join(share)),
+            [LinkStep::Confirm { name, check }]
+        );
+    }
+
+    #[tokio::test]
     async fn a_profile_with_contacts_since_is_kept() {
         let (mut main, mut new, _) = asking("since").await;
         main.e.command(Command::ConfirmDevice);
+        new.e.command(Command::ConfirmDevice);
         let (friend, id) = (random(), new.e.me());
         new.e.ensure_contact(friend, true);
         new.e.copy_taken(Ok(main.e.st.copy()));
@@ -659,6 +855,7 @@ mod tests {
         let join = |b: &Bench| Ask::Join {
             device: Device::of(&b.e.id),
             name: "x".into(),
+            share: b.e.joining.as_ref().unwrap().share,
         };
         let ask = join(&second);
         second.e.ask(&ask);

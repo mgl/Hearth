@@ -63,9 +63,12 @@ and gets another one.
   only uses those of the system, on the graphics card, and reads the size and
   the colors in their headers itself, in Rust.
 - **Browser**: WebCodecs, in a worker of its own. The browser says what it
-  encodes and decodes, and whether the hardware does the work.
+  encodes and decodes, and whether the hardware does the work. When it fails
+  to decode HEVC or H.264, it reads that codec no more for ten minutes, then
+  again, as the app does with the graphics card.
 
-Pictures of more than 4096 × 2304 pixels are refused.
+Pictures of more than 4096 × 2304 pixels are refused, and so is an AV1 frame
+that makes more than four pictures.
 
 ### On the graphics card
 
@@ -93,7 +96,9 @@ trusted:
 - At the first error of the encoder, another one goes on with a key frame, and
   the card encodes that codec no more until the app starts again.
 - When the card fails to decode a video in AV1, rav1d takes that video over from
-  the next key frame.
+  the next key frame. When it fails on HEVC or H.264, which nothing else reads,
+  the card decodes that codec no more for ten minutes, then is checked and used
+  again: the frame may have been what was wrong.
 
 **Hardware acceleration for video**, in the settings, is on by default, and
 recommended. Without it, the processor does both, in AV1. A driver that

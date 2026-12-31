@@ -27,14 +27,17 @@ runs:
       if: runner.os == 'Windows'
       shell: bash
       run: |
-        choco install nasm --yes --no-progress
+        choco install nasm --version=3.2.0 --yes --no-progress
         echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
     - name: Rust toolchain (rust-toolchain.toml)
       shell: bash
       run: |
         rustup toolchain install
         rustc --version
+    # not for a release, tests included: what is published is compiled from
+    # the sources alone, not from what an earlier run left
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: ${{ !contains(github.workflow_ref, '/.github/workflows/release.yml@') }}
       with:
         shared-key: ${{ inputs.cache-key }}
         # keep caches across job failures too, so a failing step does not

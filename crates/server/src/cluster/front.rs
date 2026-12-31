@@ -868,7 +868,7 @@ mod tests {
         let shared = &relay.shared;
         let (new, mut new_rx) = session(9, true);
         sign_in(shared, &new).await;
-        let (tx, mut old_rx) = tokio::sync::mpsc::channel(9);
+        let (tx, mut old_rx) = crate::outbox::sized(9, crate::limits::OUTBOX_BYTES);
         let old = new.earlier(2, tx);
         let owners = shared.cluster.view().owners(&old.identity);
         attach(shared, &old, owners, false).await;

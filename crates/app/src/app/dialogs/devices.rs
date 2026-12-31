@@ -84,6 +84,7 @@ impl HearthApp {
                 LinkStep::Idle => "over",
                 LinkStep::Code(_) => "code",
                 LinkStep::Confirm { .. } => "asked",
+                LinkStep::Compare { .. } => "comparing",
                 LinkStep::Waiting => "waiting",
                 LinkStep::Copying => "copying",
             }
@@ -176,13 +177,21 @@ impl HearthApp {
                                 }))
                         }))
                 }),
-            LinkStep::Confirm { name } => v_flex()
+            LinkStep::Confirm { name, check } => v_flex()
                 .gap_3()
                 .child(note(
                     t!(
                         "“%{name}” typed the code. Add it only if it is yours: it gets your \
                              contacts, groups and messages, and writes in your name.",
                         name = name
+                    ),
+                    p,
+                ))
+                .child(digits(check, p))
+                .child(note(
+                    t!(
+                        "It must show this number too. If it shows another, or none, refuse: \
+                         someone else typed the code."
                     ),
                     p,
                 ))
@@ -205,14 +214,15 @@ impl HearthApp {
             LinkStep::Copying => {
                 v_flex().child(note(t!("Copying your profile to the new device…"), p))
             }
-            LinkStep::Idle | LinkStep::Waiting if main => h_flex().child(
-                Button::new("device-link")
-                    .icon(I::Plus)
-                    .label(t!("Add a device"))
-                    .outline()
-                    .on_click(self.sends(Command::LinkDevice)),
-            ),
-            LinkStep::Idle | LinkStep::Waiting => v_flex().child(note(
+            LinkStep::Idle | LinkStep::Waiting | LinkStep::Compare { .. } if main => h_flex()
+                .child(
+                    Button::new("device-link")
+                        .icon(I::Plus)
+                        .label(t!("Add a device"))
+                        .outline()
+                        .on_click(self.sends(Command::LinkDevice)),
+                ),
+            LinkStep::Idle | LinkStep::Waiting | LinkStep::Compare { .. } => v_flex().child(note(
                 t!("Devices are added and removed from your main device."),
                 p,
             )),
@@ -239,6 +249,10 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> Dialog {
         let text = match self.linking {
+            LinkStep::Compare { .. } => t!(
+                "Your other device shows a number too. Go on only if it is this one: otherwise \
+                 someone else is answering in its place."
+            ),
             LinkStep::Waiting => t!("Now accept this device on the other one."),
             LinkStep::Copying => t!("Copying your profile…"),
             _ => {
@@ -249,15 +263,32 @@ impl HearthApp {
             }
         };
         let idle = self.linking == LinkStep::Idle;
+        let (check, accept) = match &self.linking {
+            LinkStep::Compare { check } => (Some(digits(check, p)), Some(t!("They match"))),
+            _ => (None, idle.then_some(t!("Link"))),
+        };
         dialog
             .title(t!("Link to my other device"))
-            .body(v_flex().gap_4().child(note(text, p)).when(idle, |d| {
-                d.child(field(t!("Code"), Input::new(code), p)).child(field(
-                    t!("Name of this device"),
-                    Input::new(name),
-                    p,
-                ))
-            }))
-            .footer(self.footer(idle.then_some(t!("Link")), cx))
+            .body(
+                v_flex()
+                    .gap_4()
+                    .children(check)
+                    .child(note(text, p))
+                    .when(idle, |d| {
+                        d.child(field(t!("Code"), Input::new(code), p)).child(field(
+                            t!("Name of this device"),
+                            Input::new(name),
+                            p,
+                        ))
+                    }),
+            )
+            .footer(self.footer(accept, cx))
     }
+}
+
+/// The number that both devices show while one is added, to compare.
+fn digits(check: &str, p: Pal) -> Div {
+    h_flex()
+        .justify_center()
+        .child(mono_box(check.to_string(), p).text_2xl())
 }

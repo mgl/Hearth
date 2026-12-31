@@ -24,5 +24,8 @@ http-body-util = "0.1.5"
 brotli = { version = "9", default-features = false, features = ["std"] }
 flate2 = "1.1"
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

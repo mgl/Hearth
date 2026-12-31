@@ -18,7 +18,7 @@ use super::worker::scope;
 use super::{get, js_err, kind, msg, obj};
 use crate::video::platform::{codec, name, number, source};
 use gloo_timers::callback::Interval;
-use hearth_video::codecs::{Load, Means, choose};
+use hearth_video::codecs::{Load, MAX_PIXELS, Means, choose};
 use hearth_video::picture::{fit, mirror};
 use hearth_video::timing::Timing;
 use hearth_video::{Codec, Codecs, Source};
@@ -35,6 +35,9 @@ use web_time::Instant;
 
 /// How often to look whether a frame is due without a new picture.
 const LOOK_EVERY_MS: u32 = 20;
+
+/// Frames a decoder may be late, as in the desktop app.
+const BEHIND: u32 = 24;
 
 /// The member (in hexadecimal) and which of their videos.
 type Of = (String, Source);
@@ -583,9 +586,14 @@ impl Decoding {
                 callbacks: Callbacks::new(
                     move |frame| {
                         let picture = Picture::from(frame);
-                        if let Some(this) = made.upgrade() {
-                            this.show(picture);
+                        let Some(this) = made.upgrade() else { return };
+                        // as the desktop app: copying it would take as much
+                        let (w, h) = (picture.coded_width(), picture.coded_height());
+                        if u64::from(w) * u64::from(h) > u64::from(MAX_PIXELS) {
+                            tracing::debug!("{:?}: a picture of {w}x{h} is too large", this.of.1);
+                            return this.broken(None);
                         }
+                        this.show(picture);
                     },
                     move |e| {
                         if let Some(this) = failed.upgrade() {
@@ -619,6 +627,10 @@ impl Decoding {
                 new
             }
         };
+        // too far behind: it goes on with a key frame, as the desktop app
+        if decoder.queue_size() >= BEHIND {
+            return Ok(false);
+        }
         let time = get(m, "time").as_f64().unwrap_or(0.0) * 1000.0;
         let chunk = EncodedVideoChunk::new(&obj(&[
             ("type", if key { "key" } else { "delta" }.into()),

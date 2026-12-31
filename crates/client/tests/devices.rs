@@ -100,16 +100,32 @@ async fn a_device_joins_an_identity_and_leaves_it() {
         .await;
         let name = "Laptop".to_string();
         new.send(Command::JoinIdentity { code, name });
-        step(&main, "the request", |s| {
-            *s == LinkStep::Confirm {
-                name: "Laptop".into(),
-            }
-        })
-        .await;
+        let digits = |h, own: fn(&LinkStep) -> Option<String>| async move {
+            let shown = |e: &Event| match e {
+                Event::Linking(s) => own(s),
+                Event::Error(e) => panic!("waiting for the digits: {e}"),
+                _ => None,
+            };
+            wait(h, "the digits", shown).await
+        };
+        let on_new = digits(&new, |s| match s {
+            LinkStep::Compare { check } => Some(check.clone()),
+            _ => None,
+        });
+        let on_main = digits(&main, |s| match s {
+            LinkStep::Confirm { name, check } if name == "Laptop" => Some(check.clone()),
+            _ => None,
+        });
+        assert_eq!(on_new.await, on_main.await);
         main.send(match accepted {
             true => Command::ConfirmDevice,
             false => Command::CancelLinking,
         });
+        if accepted {
+            // nothing is taken before the user of the new device agrees too
+            step(&main, "the copy given", |s| *s == LinkStep::Idle).await;
+            new.send(Command::ConfirmDevice);
+        }
         if !accepted {
             wait(&new, "the refusal", |e| {
                 matches!(e, Event::Error(_)).then_some(())

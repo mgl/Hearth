@@ -33,6 +33,48 @@ pub(super) enum FileSlot {
 /// Largest picture that shows: 64 megapixels take 256 MiB.
 const STILL_PIXELS: usize = 64 << 20;
 const STILL_SIDE: usize = 16_384;
+/// Most memory that the pictures of the conversations take together once
+/// decoded: beyond that, those not shown for the longest are decoded again
+/// when they come back.
+const STILLS: usize = 1 << 30;
+// the largest one has room
+const _: () = assert!(STILLS >= STILL_PIXELS * 4);
+
+/// A picture that does not move: the view of a relay, and the message.
+type Still = (gpui::EntityId, MsgId);
+
+/// The pictures that are decoded, of all the relays: GPUI keeps what it
+/// decoded until it is told not to.
+struct Stills {
+    decoded: decoded::Decoded<Still>,
+    images: HashMap<Still, Arc<gpui::Image>>,
+    /// Those that had no room, with what they take: they show when asked
+    /// for, or once there is room.
+    aside: HashMap<Still, usize>,
+    /// How many times a conversation was drawn: what it shows was last
+    /// shown at this turn.
+    turn: u64,
+}
+
+impl Default for Stills {
+    fn default() -> Self {
+        Self {
+            decoded: decoded::Decoded::new(STILLS),
+            images: HashMap::new(),
+            aside: HashMap::new(),
+            turn: 0,
+        }
+    }
+}
+
+impl gpui::Global for Stills {}
+
+/// Which decoded pictures may give their room at this turn: not the one seen
+/// `alone`, and of those that the conversation shows, only for one that was
+/// `asked` for.
+fn may_go(turn: u64, alone: Option<Still>, asked: bool) -> impl Fn(Still, u64) -> bool {
+    move |other, last| Some(other) != alone && (asked || last < turn)
+}
 
 /// A picture of the conversation.
 pub(super) enum Picture {
@@ -40,26 +82,32 @@ pub(super) enum Picture {
     Moving(Entity<Moving>),
 }
 
-impl Picture {
-    fn new(a: &AttachmentView, data: &Arc<Vec<u8>>, scale: f32, cx: &mut App) -> Option<Self> {
+/// A picture that can show, as its file tells.
+enum Found {
+    /// With the bytes it takes once decoded.
+    Still(gpui::ImageFormat, usize),
+    Moving(Moving),
+}
+
+impl Found {
+    fn new(a: &AttachmentView, data: &Arc<Vec<u8>>, scale: f32) -> Option<Self> {
         let format = image_format(&a.mime).filter(|_| a.is_image())?;
         let (w, h) = a.dims.map_or((PREVIEW_W, PREVIEW_H), preview_size);
         let size = ((w * scale).ceil() as u32, (h * scale).ceil() as u32);
         Some(match Moving::new(format, data, size) {
-            Some(moving) => Self::Moving(cx.new(|_| moving)),
-            None if !decodable(data) => return None,
-            None => Self::Still(Arc::new(gpui::Image::from_bytes(format, data.to_vec()))),
+            Some(moving) => Self::Moving(moving),
+            None => Self::Still(format, decoded_size(data)?),
         })
     }
 }
 
-/// Whether a picture can be decoded without taking all the memory: a small
-/// file can hold a huge one, whatever size its message says.
-fn decodable(data: &[u8]) -> bool {
-    imagesize::blob_size(data).is_ok_and(|s| {
-        let pixels = s.width.saturating_mul(s.height);
-        s.width.max(s.height) <= STILL_SIDE && (1..=STILL_PIXELS).contains(&pixels)
-    })
+/// What a picture takes once decoded, if that does not take all the memory:
+/// a small file can hold a huge one, whatever size its message says.
+fn decoded_size(data: &[u8]) -> Option<usize> {
+    let s = imagesize::blob_size(data).ok()?;
+    let pixels = s.width.saturating_mul(s.height);
+    let fits = s.width.max(s.height) <= STILL_SIDE && (1..=STILL_PIXELS).contains(&pixels);
+    fits.then_some(pixels * 4)
 }
 
 pub(super) fn image_format(mime: &str) -> Option<gpui::ImageFormat> {
@@ -288,6 +336,79 @@ impl HearthApp {
         });
     }
 
+    /// Show a picture that was asked for: the others give it their room.
+    fn show_picture(&mut self, m: &MessageView, cx: &mut Context<Self>) {
+        let still = (cx.entity_id(), m.id);
+        cx.default_global::<Stills>().aside.remove(&still);
+        self.asked.insert(m.id);
+        self.fetch(m);
+    }
+
+    /// The picture seen on its own.
+    fn alone(&self, cx: &Context<Self>) -> Option<Still> {
+        self.viewer.as_ref().map(|v| (cx.entity_id(), v.id))
+    }
+
+    /// The conversation is drawn: the pictures of its messages show at a new
+    /// turn. What showed at the last one is known now, so those set aside
+    /// that have room are no more, and are fetched again when they are drawn.
+    pub(super) fn next_turn(&self, cx: &mut Context<Self>) {
+        let alone = self.alone(cx);
+        let stills = cx.default_global::<Stills>();
+        if !stills.aside.is_empty() {
+            let room = stills.decoded.room(may_go(stills.turn, alone, false));
+            stills.aside.retain(|_, size| *size > room);
+        }
+        stills.turn += 1;
+    }
+
+    /// Room among the decoded pictures for one that takes `size` bytes. Those
+    /// that do not show give theirs, and are decoded again when they come
+    /// back. `false`: there is none, and it is set aside.
+    fn make_room(&mut self, id: MsgId, size: usize, cx: &mut Context<Self>) -> bool {
+        let asked = self.asked.remove(&id);
+        let (still, alone) = ((cx.entity_id(), id), self.alone(cx));
+        let stills = cx.default_global::<Stills>();
+        let turn = stills.turn;
+        let may_go = may_go(turn, alone, asked);
+        let Some(gone) = stills.decoded.admit(still, size, turn, may_go) else {
+            stills.aside.insert(still, size);
+            return false;
+        };
+        stills.aside.remove(&still);
+        let mut images = Vec::new();
+        for (other, took, last) in &gone {
+            // it was showing: by itself, it would take its room back
+            if *last == turn {
+                stills.aside.insert(*other, *took);
+            }
+            images.extend(stills.images.remove(other));
+        }
+        for image in images {
+            image.remove_asset(cx);
+        }
+        // those of another relay are seen gone when they are drawn
+        for ((view, other), ..) in gone {
+            if view == still.0 {
+                self.files.remove(&other);
+                self.remeasure(other);
+            }
+        }
+        true
+    }
+
+    /// What the view had of a message's file goes, and what was decoded of it.
+    pub(super) fn forget_file(&mut self, id: &MsgId, cx: &mut Context<Self>) {
+        let still = (cx.entity_id(), *id);
+        let stills = cx.default_global::<Stills>();
+        stills.decoded.remove(still);
+        stills.aside.remove(&still);
+        if let Some(image) = stills.images.remove(&still) {
+            image.remove_asset(cx);
+        }
+        self.files.remove(id);
+    }
+
     fn cancel_transfer(&mut self, m: &MessageView) {
         self.save_when_ready.remove(&m.id);
         self.client.send(Command::CancelFile {
@@ -309,7 +430,24 @@ impl HearthApp {
         let messages = self.history.get(&conv);
         let message = messages.and_then(|h| h.iter().rev().find(|m| m.id == id));
         let att = message.and_then(|m| m.attachment.clone());
-        let image = (att.as_ref()).and_then(|a| Picture::new(a, &data, window.scale_factor(), cx));
+        let found = (att.as_ref()).and_then(|a| Found::new(a, &data, window.scale_factor()));
+        self.forget_file(&id, cx);
+        // without room, its card offers to show it
+        let mut room = true;
+        let image = match found {
+            Some(Found::Moving(moving)) => Some(Picture::Moving(cx.new(|_| moving))),
+            Some(Found::Still(format, size)) => {
+                room = self.make_room(id, size, cx);
+                room.then(|| {
+                    let image = Arc::new(gpui::Image::from_bytes(format, data.to_vec()));
+                    let still = (cx.entity_id(), id);
+                    let stills = cx.default_global::<Stills>();
+                    stills.images.insert(still, image.clone());
+                    Picture::Still(image)
+                })
+            }
+            None => None,
+        };
         #[cfg(target_arch = "wasm32")]
         if self.save_when_ready.remove(&id)
             && let Some(a) = &att
@@ -319,12 +457,14 @@ impl HearthApp {
         if image.is_some() {
             tracing::debug!("ui: picture shown");
         }
-        let slot = FileSlot::Ready {
-            #[cfg(target_arch = "wasm32")]
-            data,
-            image,
-        };
-        self.files.insert(id, slot);
+        if room {
+            let slot = FileSlot::Ready {
+                #[cfg(target_arch = "wasm32")]
+                data,
+                image,
+            };
+            self.files.insert(id, slot);
+        }
         self.remeasure(id);
     }
 
@@ -386,7 +526,15 @@ impl HearthApp {
             return self.render_voice(m, total, p);
         }
         let inline = shows_inline(a);
-        let wanted = self.shows_picture(m, a);
+        let still = (cx.entity_id(), m.id);
+        let stills = cx.default_global::<Stills>();
+        let decoded = stills.decoded.shown(still, stills.turn);
+        let aside = stills.aside.contains_key(&still);
+        // its room went to a picture of another relay
+        if !decoded && matches!(self.picture_of(&m.id), Some(Picture::Still(_))) {
+            self.files.remove(&m.id);
+        }
+        let wanted = self.shows_picture(m, a) && !aside;
         if wanted && !self.files.contains_key(&m.id) {
             self.fetch(m);
         }
@@ -564,7 +712,7 @@ pub(super) fn file_card(
                     .quiet(p)
                     .tooltip(t!("Show the picture"))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.fetch(&msg);
+                        this.show_picture(&msg, cx);
                         this.remeasure(msg.id);
                         cx.notify();
                     })),
@@ -599,11 +747,12 @@ mod tests {
             data.resize(54, 0);
             data
         };
-        assert!(decodable(&bmp(8192, 8192)));
-        assert!(!decodable(&bmp(8193, 8192)));
-        assert!(!decodable(&bmp(16_385, 1)));
-        assert!(!decodable(&bmp(0, 5)));
-        assert!(!decodable(b"not a picture"));
+        assert_eq!(decoded_size(&bmp(8192, 8192)), Some(256 << 20));
+        assert_eq!(decoded_size(&bmp(3, 5)), Some(60));
+        assert_eq!(decoded_size(&bmp(8193, 8192)), None);
+        assert_eq!(decoded_size(&bmp(16_385, 1)), None);
+        assert_eq!(decoded_size(&bmp(0, 5)), None);
+        assert_eq!(decoded_size(b"not a picture"), None);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

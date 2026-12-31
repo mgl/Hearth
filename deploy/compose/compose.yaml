@@ -52,7 +52,7 @@ services:
     security_opt: [no-new-privileges:true]
 
   otel-collector:
-    image: otel/opentelemetry-collector:0.167.0
+    image: otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83
     restart: unless-stopped
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
@@ -60,7 +60,7 @@ services:
     depends_on: [prometheus]
 
   prometheus:
-    image: prom/prometheus:v3.17.0
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yaml
@@ -75,7 +75,7 @@ services:
       - prometheus-data:/prometheus
 
   grafana:
-    image: grafana/grafana:13.4.1
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     restart: unless-stopped
     ports:
       - "127.0.0.1:3000:3000"
