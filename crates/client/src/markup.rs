@@ -200,7 +200,7 @@ fn cuts(text: &str, links: &[Range<usize>]) -> Vec<Cut> {
             let was = open.iter().position(|(s, _)| *s == sign);
             let ends = !blank(before) && !(sign.is_single() && word(after));
             match was {
-                Some(n) if ends && open[n].1.end < at.start => {
+                Some(n) if ends => {
                     let first = open[n].1.clone();
                     // those begun since have no other half
                     open.truncate(n);
@@ -255,7 +255,7 @@ fn inline(kind: Kind, source: &str, covered: bool) -> Block {
         let start = block.text.len();
         let covers = covered && form.hidden;
         // a link has no sign in it
-        while let Some(link) = links.next_if(|l| l.start < cut.at.start) {
+        while let Some(link) = links.next_if(|l| l.end <= cut.at.start) {
             if !covers && !form.code {
                 let to = start + link.start - from;
                 block.links.push(to..to + link.len());
@@ -344,7 +344,7 @@ fn links(text: &str) -> Vec<Range<usize>> {
             continue;
         };
         let from = start - scheme.len();
-        let inside = links.last().is_some_and(|l| from < l.end);
+        let inside = links.last().is_some_and(|l| l.contains(&from));
         if inside || text[..from].ends_with(char::is_alphanumeric) {
             continue;
         }
@@ -419,6 +419,7 @@ mod tests {
             ("un**believ**able", "un<b:believ>able"),
             ("*a *b*", "*a <i:b>"),
             ("**a *b** c*", "<b:a *b> c*"),
+            ("*a* https://b.c/*d* *e*", "<i:a> https://b.c/*d* <i:e>"),
         ] {
             assert_eq!(tagged(body), expected, "{body}");
         }
@@ -532,6 +533,12 @@ mod tests {
         let b = &blocks[0];
         assert_eq!((b.text.as_str(), b.forms.len()), ("ab c", 2));
         assert!(b.forms[1].0 == (3..4) && b.links.is_empty());
+
+        // a form that begins where the text now ends goes too
+        let mut blocks = parse("||ab||*cd*", false);
+        assert_eq!(blocks[0].forms.len(), 2);
+        assert!(fold(&mut blocks, 9, 2));
+        assert_eq!(blocks[0].forms.len(), 1);
         let mut blocks = parse("**ab** *cd* https://a.b ~~e~~", false);
         assert!(fold(&mut blocks, 9, 18));
         assert_eq!((blocks[0].links.len(), blocks[0].forms.len()), (1, 2));
