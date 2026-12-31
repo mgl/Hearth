@@ -34,7 +34,10 @@ runs:
       run: |
         rustup toolchain install
         rustc --version
+    # not for a release, tests included: what is published is compiled from
+    # the sources alone, not from what an earlier run left
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: ${{ !contains(github.workflow_ref, '/.github/workflows/release.yml@') }}
       with:
         shared-key: ${{ inputs.cache-key }}
         # keep caches across job failures too, so a failing step does not
