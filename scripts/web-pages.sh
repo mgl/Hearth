@@ -12,7 +12,7 @@ relay=${2:-}
 site=${HEARTH_SITE:-https://mgl.github.io/Hearth/}
 [[ $site =~ ^https://[A-Za-z0-9.:/_-]+$ ]] || { echo "expected https://…, got $site" >&2; exit 1; }
 [[ $relay =~ ^[]A-Za-z0-9.:_[-]*$ ]] || { echo "expected host:port, got $relay" >&2; exit 1; }
-for f in web/index.html web/boot.js web/unsupported.js web/worker.js web/voice-worklet.js web/pkg/hearth_app_bg.wasm; do
+for f in web/index.html web/boot.js web/worker.js web/voice-worklet.js web/pkg/hearth_app_bg.wasm; do
   [[ -f $f ]] || { echo "missing $f: run scripts/build-web.sh first" >&2; exit 1; }
 done
 mkdir -p "$out"
