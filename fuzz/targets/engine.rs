@@ -9,7 +9,7 @@ use hearth_client::fuzz::{
 };
 use hearth_client::{
     Audience, Callers, Command, ConvAlerts, ConvId, GroupId, GroupInvite, IdentityKey, Inviters,
-    Presence, Privacy, Reply, Sharing, Status, Tell,
+    Presence, Preview, Privacy, Reply, Sharing, Status, Tell,
 };
 use hearth_crypto::media::{MediaKey, ProofKey};
 use hearth_crypto::sender_key::OwnSenderKey;
@@ -61,7 +61,7 @@ fn file(n: u8) -> FileRef {
 
 fn change(n: u8, name: String) -> Change {
     let on = n & 1 == 0;
-    match (n >> 1) % 5 {
+    match (n >> 1) % 6 {
         0 => Change::Edit(name),
         1 => Change::Delete,
         2 => Change::React {
@@ -69,6 +69,12 @@ fn change(n: u8, name: String) -> Change {
             on,
         },
         3 => Change::React { emoji: name, on },
+        4 => Change::Preview(Preview {
+            url: "https://example.org/".into(),
+            title: name.clone(),
+            text: name,
+            picture: on.then(|| vec![n; 64].into()),
+        }),
         _ => Change::Pin { on, at: number(n) },
     }
 }
@@ -346,6 +352,7 @@ fuzz_target!(|steps: &[u8]| -> Corpus {
                             on,
                         },
                         Change::Pin { on, .. } => Command::PinMessage { conv, id, on },
+                        Change::Preview(p) => Command::SetLinkPreviews(p.picture.is_some()),
                     });
                 }
                 24 => {
