@@ -69,7 +69,9 @@ pub use hearth_video::Source;
 pub use photo::{Look, look};
 pub use picture::make_picture;
 pub use profiles::{MAX_RELAYS, Profiles};
-pub use store::{Locked, OtherVersion};
+#[cfg(not(target_arch = "wasm32"))]
+pub use store::write_backup;
+pub use store::{BackupKey, Locked, OtherVersion};
 pub use text::Text;
 pub use together::{Settings, Together};
 pub use video::{Picture, Pictures, Shown};

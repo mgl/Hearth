@@ -2,7 +2,7 @@
 //! each profile, as each has an identity of its own.
 
 use super::*;
-use hearth_client::{join_backups, split_backup};
+use hearth_client::{Backups, join_backups, split_backup};
 use std::collections::VecDeque;
 
 /// The backups that make a file, by profile, as they come.
@@ -69,7 +69,18 @@ impl Relays {
         self.backing_up = None;
         app.update(cx, |app, cx| {
             let mime = "application/octet-stream";
-            app.write_file("hearth-backup.hearth", mime, file, window, cx);
+            let saved = |app: &mut HearthApp, window: &mut Window, cx: &mut Context<HearthApp>| {
+                app.change_backups(|b, now| {
+                    let daily = b.daily.take();
+                    *b = Backups {
+                        daily,
+                        ..Backups::made(now)
+                    };
+                });
+                window.push_notification(Notification::success(t!("Backup saved.")), cx);
+                cx.notify();
+            };
+            app.write_file("hearth-backup.hearth", mime, file, saved, window, cx);
         });
     }
 

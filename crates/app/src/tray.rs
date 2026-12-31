@@ -103,6 +103,11 @@ impl Tray {
         self.said.is_some() && self.icon.is_there()
     }
 
+    /// Whether the user should see it and does not.
+    pub fn is_missing(&self) -> bool {
+        self.said.is_some() && !self.icon.is_there()
+    }
+
     /// `None` removes it.
     pub fn show(&mut self, shown: Option<Shown>) {
         let said = shown.map(Said::new);

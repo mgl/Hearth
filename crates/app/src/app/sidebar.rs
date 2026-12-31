@@ -150,6 +150,7 @@ impl HearthApp {
             .child(self.render_search(cx))
             .child(self.render_nav(p, cx))
             .children(self.call.as_ref().map(|c| self.render_call_panel(c, p, cx)))
+            .children(self.render_reminder(p, cx))
             .child(self.render_user_panel(p, cx))
     }
 

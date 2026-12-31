@@ -83,6 +83,7 @@ impl Engine {
             voice: self.st.voice,
             push_to_talk: self.st.push_to_talk.clone(),
             background: self.st.background,
+            backups: self.st.backups.clone(),
             updates: self.st.updates,
             graphics_card: self.st.graphics_card,
             screen_sound: self.st.screen_sound,

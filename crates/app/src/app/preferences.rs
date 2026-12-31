@@ -6,6 +6,7 @@ use super::settings::{Part, card, row, wide};
 use super::*;
 use crate::i18n::thousands;
 use gpui_component::dialog::Dialog;
+use std::path::PathBuf;
 
 /// In percent.
 const TEXT_SIZES: [u8; 5] = [90, 100, 110, 125, 150];
@@ -207,31 +208,37 @@ impl HearthApp {
             Some(folder) => folder.display().to_string().into(),
             None => t!("Hearth asks where to save each file."),
         };
-        let buttons =
-            h_flex()
-                .gap_1()
-                .when(folder.is_some(), |d| {
-                    d.child(
-                        Button::new("folder-ask")
-                            .label(t!("Ask each time"))
-                            .outline()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.prefer(|p| p.downloads = None, window, cx)
-                            })),
-                    )
-                })
-                .child(
-                    Button::new("folder-choose")
-                        .label(t!("Choose…"))
+        let buttons = h_flex()
+            .gap_1()
+            .when(folder.is_some(), |d| {
+                d.child(
+                    Button::new("folder-ask")
+                        .label(t!("Ask each time"))
                         .outline()
-                        .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
-                            Self::choose_folder(window, cx)
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.prefer(|p| p.downloads = None, window, cx)
                         })),
-                );
+                )
+            })
+            .child(
+                Button::new("folder-choose")
+                    .label(t!("Choose…"))
+                    .outline()
+                    .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
+                        Self::choose_folder(window, cx, |this, folder, window, cx| {
+                            this.prefer(|p| p.downloads = Some(folder), window, cx)
+                        })
+                    })),
+            );
         row(t!("Folder of saved files"), help, buttons, p)
     }
 
-    fn choose_folder(window: &mut Window, cx: &mut Context<Self>) {
+    /// Have the user choose a folder, then do `then` with it.
+    pub(super) fn choose_folder(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
             directories: true,
@@ -242,9 +249,7 @@ impl HearthApp {
             if let Ok(Ok(Some(folders))) = picked.await
                 && let Some(folder) = folders.into_iter().next()
             {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.prefer(|p| p.downloads = Some(folder), window, cx)
-                });
+                let _ = this.update_in(cx, |this, window, cx| then(this, folder, window, cx));
             }
         })
         .detach();

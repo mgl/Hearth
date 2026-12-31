@@ -35,6 +35,36 @@ pub(crate) enum Was {
 }
 
 impl Left {
+    /// What the profiles opened without a window leave to it.
+    pub fn started(together: Together, spaces: Vec<(String, Was)>) -> Self {
+        let mut idle = Idle::default();
+        idle.used();
+        Self {
+            together,
+            spaces,
+            idle,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the app has a use without its window, and nothing to ask in
+    /// it.
+    pub fn goes_on(&self) -> bool {
+        let settings = self.together.settings();
+        settings.is_some_and(|s| s.background != Some(false))
+            && self.open().count() == self.spaces.len()
+            && self.open().any(|(_, kept)| kept.receives)
+    }
+
+    pub fn clients(&self) -> Vec<(String, Option<ClientHandle>)> {
+        let client = |was: &Was| match was {
+            Was::Open(client, _) => Some(client.clone()),
+            Was::Closed { .. } => None,
+        };
+        let spaces = self.spaces.iter();
+        spaces.map(|(p, was)| (p.clone(), client(was))).collect()
+    }
+
     pub fn open(&self) -> impl Iterator<Item = (&ClientHandle, &Kept)> {
         self.spaces.iter().filter_map(|(_, was)| match was {
             Was::Open(client, kept) => Some((client, &**kept)),
@@ -193,6 +223,15 @@ impl Relays {
         let set_up = |a: &Entity<HearthApp>| a.read(cx).is_set_up();
         let settings = self.opener.together.settings()?;
         (settings.updates && self.apps(cx).iter().any(set_up)).then_some(settings.proxy)
+    }
+
+    pub(crate) fn clients(&self, cx: &App) -> Vec<(String, Option<ClientHandle>)> {
+        let client = |s: &Space| {
+            let app = s.app(cx)?.read(cx);
+            app.start.ready.then(|| app.client.clone())
+        };
+        let spaces = self.spaces.iter();
+        spaces.map(|s| (s.profile.clone(), client(s))).collect()
     }
 
     pub(crate) fn calling(&self, cx: &App) -> Option<ClientHandle> {

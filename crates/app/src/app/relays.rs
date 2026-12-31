@@ -653,6 +653,11 @@ impl Relays {
         first.push(Command::SetRelay(relay.to_string()));
         first.extend(link.map(Link::open));
         self.open(Profiles::fresh(), first, window, cx);
+        // the last backup does not have it
+        let app = self.spaces.get(self.current).and_then(|s| s.app(cx));
+        if let Some(app) = app {
+            app.read(cx).change_backups(Backups::sooner);
+        }
         self.save_order(cx).detach();
         self.show(self.spaces.len() - 1, false, window, cx);
         true

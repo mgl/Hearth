@@ -4,8 +4,12 @@
 mod app;
 mod assets;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod autostart;
+#[cfg(not(target_arch = "wasm32"))]
 mod background;
 mod boot;
+#[cfg(not(target_arch = "wasm32"))]
+mod daily;
 mod frame;
 mod hotkey;
 mod i18n;

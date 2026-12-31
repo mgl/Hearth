@@ -685,13 +685,12 @@ impl Engine {
                 // as a command: our other devices add them too
                 self.command(Command::AddContact { id, name });
             }
-            Command::Backup(p) => match self.st.backup(&p.0) {
-                Ok(b) => self.emit(Event::Backup(b)),
-                Err(e) => self.error(text!(
-                    "Could not back up: %{error}",
-                    error = format!("{e:#}")
-                )),
-            },
+            Command::Backup(p) => self.back_up(&p),
+            Command::BackUpDaily => self.back_up_daily(),
+            Command::SetBackups(b) => {
+                self.st.backups = b;
+                self.dirty = true;
+            }
             Command::SetPassphrase(p) => self.set_passphrase(p),
             Command::SetDisplayName(n) => {
                 self.st.display_name = clean_name(&n);

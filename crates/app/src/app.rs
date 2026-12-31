@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 mod about;
 mod alerts;
+mod backup;
 mod calls;
 mod conversation;
 mod dialogs;

@@ -58,6 +58,11 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
+/// Whether an app runs on this profile.
+pub fn runs(dir: &Path) -> bool {
+    crate::store::in_use(dir)
+}
+
 /// Hand `msg` to the app running on this profile. False when none answered.
 pub fn forward(dir: &Path, msg: &str) -> bool {
     // Windows takes two seconds to tell that a port is closed
@@ -142,7 +147,9 @@ mod tests {
         std::fs::write(d.join(FILE), format!("{port} 00")).unwrap();
         assert!(!forward(&d, "x"));
         // even while another one starts
+        assert!(!runs(&d));
         let _app = hold(&d);
+        assert!(runs(&d));
         assert!(!forward(&d, "x"));
         std::fs::remove_dir_all(d).unwrap();
     }

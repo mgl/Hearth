@@ -2,6 +2,7 @@
 
 mod links;
 
+use crate::store::BackupKey;
 use crate::text::Text;
 use hearth_proto::hex;
 pub use links::{DeviceLink, GroupInvite, Invite, Link};
@@ -522,6 +523,11 @@ pub enum Command {
     /// [`SYSTEM_PICKS_SCREEN`].
     ListScreens,
     Shutdown,
+    /// Saved with the profile, for all those of the app.
+    SetBackups(Backups),
+    /// Make the backup of the day, sealed with the key of
+    /// [`Backups::daily`]: answered by [`Event::DailyBackup`].
+    BackUpDaily,
 }
 
 /// The system asks what to show in a dialog of its own (Linux desktops,
@@ -1141,6 +1147,99 @@ impl Default for Preferences {
     }
 }
 
+/// What keeps the profiles from being lost with this device. A copy of a
+/// profile has none of it but when it was made.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backups {
+    /// When the last one was made, by hand or not, in ms.
+    pub last: Option<u64>,
+    /// When to remind the user of them, in ms.
+    pub remind: u64,
+    /// One is made each day (desktop).
+    pub daily: Option<DailyBackup>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DailyBackup {
+    /// Each one takes the place of the last.
+    pub file: PathBuf,
+    pub key: BackupKey,
+    /// When the last one was made, in ms.
+    pub last: Option<u64>,
+    /// When to ask whether the user still knows the passphrase, in ms.
+    pub check: u64,
+}
+
+const DAY_MS: u64 = 24 * 3600 * 1000;
+
+impl Backups {
+    /// Of a new profile: it has little to lose yet.
+    pub(crate) fn new(now: u64) -> Self {
+        Self {
+            remind: now + 3 * DAY_MS,
+            ..Self::default()
+        }
+    }
+
+    /// One was just made, by hand: it is of use for some time.
+    pub fn made(now: u64) -> Self {
+        Self {
+            last: Some(now),
+            remind: now + 30 * DAY_MS,
+            daily: None,
+        }
+    }
+
+    /// The user does not want to hear of it now.
+    pub fn later(&mut self, now: u64) {
+        self.remind = now + 7 * DAY_MS;
+        if let Some(d) = self.daily.as_mut().filter(|d| d.check <= now) {
+            d.check = now + 7 * DAY_MS;
+        }
+    }
+
+    /// There is something new to lose.
+    pub fn sooner(&mut self, now: u64) {
+        self.remind = self.remind.min(now + 3 * DAY_MS);
+    }
+
+    /// The one of the day was made.
+    pub fn made_daily(&mut self, now: u64) {
+        self.last = Some(now);
+        // past that, something stops them
+        self.remind = now + 3 * DAY_MS;
+        if let Some(d) = &mut self.daily {
+            d.last = Some(now);
+        }
+    }
+
+    /// That of the day is to be made.
+    pub fn due(&self, now: u64) -> Option<&DailyBackup> {
+        // (the clock may have gone back)
+        let recent = |last: u64| last <= now && now - last < DAY_MS;
+        self.daily.as_ref().filter(|d| !d.last.is_some_and(recent))
+    }
+}
+
+impl DailyBackup {
+    /// In `folder`, under a name of its own: other devices may use the same
+    /// folder.
+    pub fn new(folder: &std::path::Path, key: BackupKey, now: u64) -> Self {
+        let name: [u8; 4] = hearth_crypto::prims::random();
+        Self {
+            file: folder.join(format!("hearth-backup-{}.hearth", hex(&name))),
+            key,
+            last: None,
+            check: now + 7 * DAY_MS,
+        }
+    }
+
+    /// The user knows it: not to be asked for some time.
+    pub fn checked(&mut self, now: u64) {
+        self.check = now + 180 * DAY_MS;
+    }
+}
+
 /// Which messages make an alert.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tell {
@@ -1310,6 +1409,7 @@ pub struct Snapshot {
     /// Whether the desktop app goes on once its window is closed. `None`: it
     /// does, and the user was not told yet.
     pub background: Option<bool>,
+    pub backups: Backups,
     /// Whether the desktop app looks for updates.
     pub updates: bool,
     /// Whether the desktop app may use the graphics card for video.
@@ -1492,11 +1592,61 @@ pub enum Event {
     Playing(Option<PlayingView>),
     Notice(Text),
     Error(Text),
+    /// As [`Event::Backup`], for [`Command::BackUpDaily`]; `None` if it could
+    /// not be made.
+    DailyBackup(Option<Vec<u8>>),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backups_are_spoken_of_when_it_is_time() {
+        let mut b = Backups::new(10);
+        assert_eq!((b.last, b.remind), (None, 10 + 3 * DAY_MS));
+        b.later(b.remind);
+        assert_eq!(b.remind, 10 + 10 * DAY_MS);
+        b.sooner(20);
+        assert_eq!(b.remind, 20 + 3 * DAY_MS);
+        b.sooner(30);
+        assert_eq!(b.remind, 20 + 3 * DAY_MS, "never put off");
+        assert_eq!(b.due(u64::MAX), None, "nobody asked for them");
+        let b = Backups::made(40);
+        assert_eq!((b.last, b.remind), (Some(40), 40 + 30 * DAY_MS));
+    }
+
+    #[test]
+    fn a_backup_is_due_each_day() {
+        let day = |b: &Backups| b.daily.clone().unwrap();
+        let key = BackupKey::new("p").unwrap();
+        let of = |key: &BackupKey| DailyBackup::new("folder".as_ref(), key.clone(), 10);
+        assert_ne!(
+            of(&key).file,
+            of(&key).file,
+            "another device may write there"
+        );
+        let mut b = Backups {
+            daily: Some(of(&key)),
+            ..Backups::default()
+        };
+        assert_eq!(b.due(10), b.daily.as_ref());
+        b.made_daily(DAY_MS);
+        assert_eq!((b.last, b.remind), (Some(DAY_MS), 4 * DAY_MS));
+        assert_eq!(b.due(DAY_MS), None);
+        assert_eq!(b.due(2 * DAY_MS - 1), None);
+        assert_eq!(b.due(2 * DAY_MS), b.daily.as_ref());
+        assert_eq!(b.due(DAY_MS - 1), b.daily.as_ref(), "a clock put back");
+
+        assert_eq!(day(&b).check, 10 + 7 * DAY_MS);
+        b.later(6 * DAY_MS);
+        assert_eq!(day(&b).check, 10 + 7 * DAY_MS, "not asked yet");
+        let asked = day(&b).check;
+        b.later(asked);
+        assert_eq!(day(&b).check, asked + 7 * DAY_MS);
+        b.daily.as_mut().unwrap().checked(5);
+        assert_eq!(day(&b).check, 5 + 180 * DAY_MS);
+    }
 
     #[test]
     fn a_volume_is_a_gain_of_at_most_one() {

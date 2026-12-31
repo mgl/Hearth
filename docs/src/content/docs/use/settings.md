@@ -16,7 +16,7 @@ description: Every part of the settings, and every keyboard shortcut.
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser; the size of texts, a 12-hour clock, fewer animations |
 | **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, the folder of saved files, how many messages each conversation keeps |
 | **Voice and video** | microphone, speakers, camera, voice processing, push to talk, the quality of your videos |
-| **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume |
+| **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume, whether Hearth goes on without its window and starts when you log in |
 | **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |
 | **Keyboard shortcuts** | the list below, also with <kbd>Ctrl</kbd>+<kbd>/</kbd> |
 | **About** | the version, whether there is a newer one, where to report a problem, and the [log](../../start/install/#when-something-goes-wrong) |

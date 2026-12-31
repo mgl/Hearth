@@ -153,10 +153,14 @@ impl HearthApp {
                 false => menu,
             };
             let menu = menu.separator();
-            if !shares {
-                let share = menus::item(I::Eye, t!("Show when I am online…"));
-                return menu.item(app(share, Self::open_privacy));
-            }
+            // the others see nothing of it until we choose to show it
+            let menu = match shares {
+                true => menu,
+                false => {
+                    let share = menus::item(I::Eye, t!("Show when I am online…"));
+                    menu.item(app(share, Self::open_privacy))
+                }
+            };
             // whether we are there, and whether we want to be disturbed
             let choices = [
                 (Presence::Online, t!("Online"), false, Some(false)),
@@ -168,6 +172,12 @@ impl HearthApp {
                 .fold(menu, |menu, (presence, label, invisible, quiet)| {
                     let quiet = quiet.unwrap_or(alerts.do_not_disturb);
                     let now = sharing.invisible == invisible && alerts.do_not_disturb == quiet;
+                    // unseen, only being disturbed or not is left: one switch
+                    let busy = presence == Presence::Busy;
+                    let (now, quiet) = match shares {
+                        true => (now, quiet),
+                        false => (busy && alerts.do_not_disturb, !alerts.do_not_disturb),
+                    };
                     let client = client.clone();
                     let shown = label.clone();
                     let item = PopupMenuItem::element(move |_, cx| {
@@ -183,11 +193,14 @@ impl HearthApp {
                             .child(shown.clone())
                     });
                     let item = item.accessibility_label(label).checked(now);
+                    let item = item.disabled(!shares && !busy);
                     menu.item(item.on_click(move |_, _, _| {
-                        client.send(Command::SetSharing(Sharing {
-                            invisible,
-                            ..sharing
-                        }));
+                        if shares {
+                            client.send(Command::SetSharing(Sharing {
+                                invisible,
+                                ..sharing
+                            }));
+                        }
                         client.send(Command::SetAlerts(AlertSettings {
                             do_not_disturb: quiet,
                             ..alerts

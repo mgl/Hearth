@@ -24,7 +24,8 @@ use kept::KeptDialog;
 pub(super) use kept::KeptPart;
 use people::AddContactDialog;
 pub(super) use picker::Picker;
-use profile::PassphraseDialog;
+pub(super) use profile::Sealed;
+use profile::{CheckDialog, PassphraseDialog};
 use setup::SetupDialog;
 pub(super) use setup::{relay_example, relay_help};
 use status::StatusDialog;
@@ -64,6 +65,7 @@ pub(super) enum Modal {
         passphrase: Entity<InputState>,
     },
     Passphrase(PassphraseDialog),
+    Check(CheckDialog),
     /// What we say of ourselves.
     Status(StatusDialog),
     RemoveDevice(IdentityKey, SharedString),
@@ -96,6 +98,7 @@ impl Modal {
             Self::Setup(d) => Some(&d.name),
             Self::Restore { passphrase, .. } => Some(passphrase),
             Self::Passphrase(d) => Some(&d.new[0]),
+            Self::Check(d) => Some(&d.typed),
             Self::Status(d) => Some(&d.text),
             Self::Join([code, _]) => Some(code),
             Self::AddMembers { .. }
@@ -322,6 +325,10 @@ impl HearthApp {
             Modal::Setup(d) => return self.apply_setup(d, window, cx),
             Modal::Passphrase(d) => return self.apply_passphrase(d, cx),
             Modal::Status(d) => return self.apply_status(d, window, cx),
+            Modal::Check(d) => {
+                self.apply_check(d, window, cx);
+                return false; // until it was tried
+            }
             Modal::CreateGroup(d) => {
                 if !members_fit(1 + d.selected.len(), window, cx) {
                     return false;
@@ -475,6 +482,7 @@ impl HearthApp {
             Modal::Restore { passphrase, .. } => self.restore_dialog(dialog, passphrase, p, cx),
             Modal::Passphrase(d) => self.passphrase_dialog(dialog, d, p, cx),
             Modal::Status(d) => self.status_dialog(dialog, d, p, cx),
+            Modal::Check(d) => self.check_dialog(dialog, d, p, cx),
             Modal::RemoveDevice(_, name) => dialog
                 .title(t!("Remove this device?"))
                 .body(div().text_sm().child(t!(

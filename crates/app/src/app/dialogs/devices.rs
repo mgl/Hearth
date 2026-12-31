@@ -236,6 +236,19 @@ impl HearthApp {
                 ),
                 p,
             ))
+            .child(note(
+                match main {
+                    true => t!(
+                        "This one is your main device: keep a backup of it, as nothing else can take \
+                         its place."
+                    ),
+                    false => t!(
+                        "Your main device is another one. If you lose it, only a backup of it lets \
+                         you add and remove devices again."
+                    ),
+                },
+                p,
+            ))
             .child(v_flex().gap_3().children(devices))
             .child(div().h_px().bg(p.border))
             .child(step)
@@ -257,8 +270,10 @@ impl HearthApp {
             LinkStep::Copying => t!("Copying your profile…"),
             _ => {
                 t!(
-                    "On the device you already use, open Settings, Devices, then “Add a device”. It \
-                 shows a code to type here. Both have to use the same relay."
+                    "You need your main device at hand, the one you started with: it alone adds \
+                 others. There, open Settings, Devices, then “Add a device”. It shows a code to type \
+                 here. Both have to use the same relay. If you no longer have it, restore a backup \
+                 instead."
                 )
             }
         };

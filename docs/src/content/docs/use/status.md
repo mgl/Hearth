@@ -81,9 +81,20 @@ running when the window is closed**.
 
 Some Linux desktops show no such icons: GNOME needs the
 [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
-Start Hearth again to open the window.
+Start Hearth again to open the window. The settings say so where it is the case.
+
+## When you log in
+
+**Settings › Notifications › Start Hearth when I log in** has it start with your
+session, without its window, so that messages and calls reach you. The first
+window offers it too. The window opens if the profile has a passphrase, to ask
+for it, or if Hearth quits when its window is closed. Off by default; Windows,
+macOS and the Linux desktops list it with the other programs that start by
+themselves.
 
 ## In the browser
 
-Hearth asks for the permission to show notifications when you
-send your first message, and shows them while its tab is open.
+Hearth asks for the permission to show notifications when you send your first
+message, and shows them while its tab is open. Once it is closed, neither
+messages nor calls reach you there: messages wait on the relay until you open it
+again.

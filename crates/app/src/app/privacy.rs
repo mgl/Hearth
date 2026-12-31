@@ -2,6 +2,7 @@
 //! and the lock, and about privacy: who may reach us, who sees when we are
 //! online.
 
+use super::dialogs::Sealed;
 use super::settings::{card, row, wide};
 use super::*;
 use gpui_component::switch::Switch;
@@ -16,55 +17,24 @@ impl HearthApp {
             true => button("passphrase-open", t!("Change…")),
             false => button("passphrase-open", t!("Set…")),
         }
-        .on_click(
-            cx.listener(|this, _: &ClickEvent, window, cx| this.open_passphrase(false, window, cx)),
-        );
-        let backup = button("backup-open", t!("Back up…")).on_click(
-            cx.listener(|this, _: &ClickEvent, window, cx| this.open_passphrase(true, window, cx)),
-        );
-        let restore = self.is_new().then(|| {
-            let restore = button("restore-open", t!("Restore…")).on_click(
-                cx.listener(|this, _: &ClickEvent, window, cx| this.pick_backup(window, cx)),
-            );
-            row(
-                t!("Restore a backup"),
-                t!("Its profile takes the place of this new one."),
-                restore,
-                p,
-            )
-        });
-        let mut rows = vec![
-            row(
-                t!("Passphrase"),
-                match self.passphrase {
-                    true => t!("Hearth asks for it at each start."),
-                    false => t!(
-                        "Without one, anyone who can read this device's files can open your \
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.open_passphrase(Sealed::Profile, window, cx)
+        }));
+        let rows = [row(
+            t!("Passphrase"),
+            match self.passphrase {
+                true => t!("Hearth asks for it at each start."),
+                false => t!(
+                    "Without one, anyone who can read this device's files can open your \
                               profile."
-                    ),
-                },
-                passphrase,
-                p,
-            ),
-            row(
-                t!("Backup"),
-                match self.client.together().several() {
-                    true => t!(
-                        "A file with your identities, contacts and messages on all your relays, \
-                         in case you lose this device."
-                    ),
-                    false => t!(
-                        "A file with your identity, contacts and messages, in case you lose this \
-                         device."
-                    ),
-                },
-                backup,
-                p,
-            ),
-        ];
-        rows.extend(restore);
+                ),
+            },
+            passphrase,
+            p,
+        )];
         v_flex()
             .gap_4()
+            .child(self.backup_card(p, cx))
             .child(card(rows, p))
             .child(self.lock_card(p, cx))
     }

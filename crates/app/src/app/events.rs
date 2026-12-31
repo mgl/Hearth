@@ -91,6 +91,10 @@ impl HearthApp {
             Event::Backup(data) => {
                 cx.emit(Asked::BackedUp(data));
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::DailyBackup(part) => crate::daily::part(&self.start.profile, part, cx),
+            #[cfg(target_arch = "wasm32")]
+            Event::DailyBackup(_) => {}
             Event::OwnDevices(d) => self.own_devices = d,
             Event::Linking(step) => self.linking_changed(step),
             Event::Removed => {
@@ -293,6 +297,10 @@ impl HearthApp {
         self.use_settings(settings, window, cx);
         self.start.ready = true;
         self.ask_name(window, cx);
+        #[cfg(target_arch = "wasm32")]
+        if self.is_set_up() {
+            crate::web::keep_profile();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.tell_missed(kept, window, cx);
         if self.start.shown {

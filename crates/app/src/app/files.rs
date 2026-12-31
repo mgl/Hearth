@@ -292,7 +292,7 @@ impl HearthApp {
         match self.files.get(&m.id) {
             Some(FileSlot::Ready { data, .. }) => {
                 let data = data.clone();
-                self.write_file(&a.name, &a.mime, data, window, cx);
+                self.write_file(&a.name, &a.mime, data, |_, _, _| {}, window, cx);
             }
             Some(FileSlot::Transfer { .. }) => {
                 self.save_when_ready.insert(m.id);
@@ -452,7 +452,7 @@ impl HearthApp {
         if self.save_when_ready.remove(&id)
             && let Some(a) = &att
         {
-            self.write_file(&a.name, &a.mime, data.clone(), window, cx);
+            self.write_file(&a.name, &a.mime, data.clone(), |_, _, _| {}, window, cx);
         }
         if image.is_some() {
             tracing::debug!("ui: picture shown");
@@ -473,6 +473,7 @@ impl HearthApp {
         name: &str,
         #[cfg_attr(not(target_arch = "wasm32"), allow(unused))] mime: &str,
         data: Arc<Vec<u8>>,
+        then: fn(&mut Self, &mut Window, &mut Context<Self>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -486,23 +487,23 @@ impl HearthApp {
                 let written = cx
                     .background_spawn(async move { std::fs::write(&path, &*data) })
                     .await;
-                if let Err(e) = written {
-                    let _ = this.update_in(cx, |_, window, cx| {
-                        window.push_notification(
-                            Notification::error(t!("Could not save the file: %{error}", error = e)),
-                            cx,
-                        )
-                    });
-                }
+                let _ = this.update_in(cx, |this, window, cx| match written {
+                    Ok(()) => then(this, window, cx),
+                    Err(e) => window.push_notification(
+                        Notification::error(t!("Could not save the file: %{error}", error = e)),
+                        cx,
+                    ),
+                });
             })
             .detach();
         }
         #[cfg(target_arch = "wasm32")]
-        if let Err(e) = crate::web::download(name, &data, mime) {
-            window.push_notification(
+        match crate::web::download(name, &data, mime) {
+            Ok(()) => then(self, window, cx),
+            Err(e) => window.push_notification(
                 Notification::error(t!("Could not save the file: %{error}", error = e)),
                 cx,
-            );
+            ),
         }
     }
 

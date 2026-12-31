@@ -23,6 +23,7 @@ pub struct Settings {
     pub alerts: AlertSettings,
     pub auto_lock: Option<u16>,
     pub background: Option<bool>,
+    pub backups: Backups,
 }
 
 impl From<&Snapshot> for Settings {
@@ -42,6 +43,7 @@ impl From<&Snapshot> for Settings {
             alerts: s.alerts,
             auto_lock: s.auto_lock,
             background: s.background,
+            backups: s.backups.clone(),
         }
     }
 }
@@ -64,6 +66,7 @@ impl Settings {
             Command::SetAlerts(a) => self.alerts = *a,
             Command::SetAutoLock(minutes) => self.auto_lock = *minutes,
             Command::SetBackground(on) => self.background = *on,
+            Command::SetBackups(b) => self.backups.clone_from(b),
             _ => return false,
         }
         true
@@ -86,6 +89,7 @@ impl Settings {
             Command::SetAlerts(self.alerts),
             Command::SetAutoLock(self.auto_lock),
             Command::SetBackground(self.background),
+            Command::SetBackups(self.backups.clone()),
         ];
         let changes = |c: &Command| {
             let mut changed = other.clone();
@@ -113,6 +117,12 @@ impl Together {
     /// The settings, once a client is ready.
     pub fn settings(&self) -> Option<Settings> {
         self.0.lock().settings.clone()
+    }
+
+    /// Of [`Self::settings`].
+    pub fn backups(&self) -> Option<Backups> {
+        let shared = self.0.lock();
+        shared.settings.as_ref().map(|s| s.backups.clone())
     }
 
     /// What opens the profiles, and protects the next one, once one of them
@@ -219,6 +229,7 @@ mod tests {
             alerts: AlertSettings::default(),
             auto_lock: None,
             background: None,
+            backups: Backups::default(),
         }
     }
 
@@ -261,6 +272,7 @@ mod tests {
             },
             auto_lock: Some(5),
             background: Some(false),
+            backups: Backups::made(1),
         }
     }
 
@@ -294,7 +306,7 @@ mod tests {
             assert!(theirs.follow(&c));
             n += 1;
         }
-        assert_eq!((theirs, n), (others(), 14));
+        assert_eq!((theirs, n), (others(), 15));
         // only what differs
         let mut nearly = others();
         nearly.updates = true;
@@ -312,6 +324,10 @@ mod tests {
         all.tell(&Command::SetUpdates(false), &a.0);
         assert_eq!(told(&mut b), ["SetUpdates(false)"]);
         assert!(!all.settings().unwrap().updates);
+        let backups = Backups::made(1);
+        all.tell(&Command::SetBackups(backups.clone()), &a.0);
+        assert_eq!(told(&mut b).len(), 1);
+        assert_eq!(all.backups(), Some(backups));
         all.tell(&Command::SetPassphrase(Some(Passphrase("p".into()))), &b.0);
         assert_eq!(told(&mut a).len(), 1);
         all.tell(&Command::SetDisplayName("Al".into()), &a.0);

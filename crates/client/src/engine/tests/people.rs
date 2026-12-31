@@ -347,7 +347,10 @@ async fn the_proxy_is_kept_but_not_in_a_backup() {
     assert!(!format!("{proxy:?}").contains("sesame"));
 
     // another network may have another
-    let backup = b.e.st.backup("pass").unwrap();
+    let backup =
+        b.e.st
+            .backup(&crate::store::BackupKey::new("pass").unwrap(), 0)
+            .unwrap();
     let mut c = Bench::new("proxy-restored");
     let inside = c.e.storage.restore(&backup, "pass", &[]).unwrap();
     assert_eq!(inside.proxy, ProxySettings::default());

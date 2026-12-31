@@ -246,6 +246,16 @@ fn miniature(dark: bool) -> Div {
         .child(lines([26., 38., 20.]))
 }
 
+/// Start with the computer, or no longer.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn set_autostart(on: bool, window: &mut Window, cx: &mut App) {
+    if let Err(e) = crate::autostart::set(on) {
+        tracing::warn!("could not change what starts with the computer: {e:#}");
+        let e = t!("Could not save: %{error}", error = format!("{e:#}"));
+        window.push_notification(Notification::error(e), cx);
+    }
+}
+
 impl HearthApp {
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let part = (!self.narrow).then_some(Part::Profile);
@@ -255,6 +265,11 @@ impl HearthApp {
     /// Where one chooses who sees when we are online.
     pub(super) fn open_privacy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_at(Some(Part::Privacy), window, cx);
+    }
+
+    /// Where the backups are.
+    pub(super) fn open_security(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_at(Some(Part::Security), window, cx);
     }
 
     pub(super) fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -971,7 +986,37 @@ impl HearthApp {
             this.client.send(Command::SetBackground(Some(on)));
         };
         let on = self.background != Some(false);
-        self.option("background", text, on, set, p, cx)
+        let option = self.option("background", text, on, set, p, cx);
+        let hidden = on && !crate::background::has_icon(cx);
+        v_flex().gap_2().child(option).when(hidden, |d| {
+            d.child(small(
+                t!(
+                    "This desktop shows no such icon. On GNOME, the extension “AppIndicator and \
+                     KStatusNotifierItem Support” adds it. Without it, open Hearth again to see its \
+                     window."
+                ),
+                p,
+            ))
+        })
+    }
+
+    /// Start with the computer. The system keeps this choice.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn login_option(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        let text = (
+            t!("Start Hearth when I log in"),
+            match self.background {
+                Some(false) => t!("Its window opens."),
+                _ => t!(
+                    "Without its window, so that messages and calls reach you. With a passphrase, \
+                     it asks for it first."
+                ),
+            },
+        );
+        let set = |_: &mut Self, on, window: &mut Window, cx: &mut Context<Self>| {
+            set_autostart(on, window, cx)
+        };
+        self.option_in("login", text, crate::autostart::is_on(), set, p, cx)
     }
 
     fn connection_part(&self, s: &Settings, p: Pal, cx: &mut Context<Self>) -> Div {

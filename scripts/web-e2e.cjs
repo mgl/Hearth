@@ -497,7 +497,7 @@ async function phone(url, peer, out) {
   bar = 0;
   await settings('Security');
   at = mark();
-  await click(1043, 113); // "Passphrase", "Set…"
+  await click(1043, 308); // "Passphrase", "Set…"
   await waitLog(/ui: dialog open/, 'the passphrase dialog', at);
   await type('correct horse');
   await press('Tab'); // "Repeat it" (the eye buttons take no focus)
@@ -539,7 +539,7 @@ async function phone(url, peer, out) {
   // takes over the contact and the messages, and the second relay.
   await settings('Security');
   at = mark();
-  await click(1024, 191); // "Back up…"
+  await click(1034, 125); // "Back up…"
   await waitLog(/ui: dialog open/, 'the backup dialog', at);
   await type('battery staple');
   await press('Tab');

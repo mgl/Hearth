@@ -40,8 +40,9 @@ The first release. Hearth has:
   networks, without UDP, and through an HTTP proxy, that of the system or
   another. Everyone who can hear a call is shown in it.
 - **Identities** without an account, on up to eight devices, with backups and
-  an optional passphrase. Each version opens the profiles and backups of those
-  before it.
+  an optional passphrase. A backup can be made each day by itself, in a folder
+  you choose, and Hearth reminds you when you have none or an old one. Each
+  version opens the profiles and backups of those before it.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender
   keys and sealed envelopes. Encryption and signatures also hold against quantum
   computers. The relay is not told who sends a message, who
@@ -57,7 +58,8 @@ The first release. Hearth has:
 - **Its window closed**, Hearth goes on: calls are not cut, messages and calls
   still notify, and an icon near the clock, or in the menu bar of macOS, brings
   the window back as it was. It then uses less memory and next to no processor
-  time. A setting makes closing quit instead.
+  time. A setting makes closing quit instead, and another starts Hearth that
+  way when you log in.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
   volume of notifications, quality of videos, and when those of a call stop
