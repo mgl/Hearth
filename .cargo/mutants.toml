@@ -24,6 +24,7 @@ exclude_globs = [
     "crates/app/**",
     # tests under `cfg(all(test, ...))`, which cargo-mutants does not recognise
     "crates/client/src/store/tests.rs",
+    "crates/client/src/store/tests/**",
     # browser-only glue, not compiled natively
     "crates/client-web/**",
     "crates/client/src/web/**",

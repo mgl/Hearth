@@ -19,6 +19,7 @@ pub(crate) mod browser;
 pub(crate) mod cut;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod disk;
+mod formats;
 mod history;
 mod seal;
 mod state;

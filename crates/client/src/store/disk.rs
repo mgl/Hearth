@@ -2,6 +2,7 @@
 
 use super::cut;
 use super::history::{PageId, Pages};
+use super::seal::Saved;
 use super::*;
 use crate::profiles;
 use anyhow::{Context, bail};
@@ -190,20 +191,20 @@ fn remove_old_keys(dir: &Path, used: Option<&Path>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Puts in `st` what is saved apart.
-fn read_pages(dir: &Path, pages: &mut Pages, st: &mut State) -> Result<()> {
-    pages.open(st, |id| match std::fs::read(page_file(dir, id)) {
+/// The state, with what is saved apart.
+fn read_pages(dir: &Path, saved: Saved) -> Result<(Pages, State)> {
+    let read = saved.read(|id| match std::fs::read(page_file(dir, id)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         r => r.context("read the messages"),
     })?;
     // left by a save that did not finish
-    let known: HashSet<PathBuf> = pages.ids().map(|id| page_file(dir, id)).collect();
+    let known: HashSet<PathBuf> = read.0.ids().map(|id| page_file(dir, id)).collect();
     for f in std::fs::read_dir(dir.join("history"))?.flatten() {
         if !known.contains(&f.path()) {
             let _ = std::fs::remove_file(f.path());
         }
     }
-    Ok(())
+    Ok(read)
 }
 
 /// Whether an app has opened the profile in `dir`.
@@ -229,8 +230,8 @@ impl Storage {
         if path.exists() {
             let bytes = std::fs::read(&path)?;
             let key = |salt: &_| std::fs::read(key_file(dir, salt)).ok();
-            let (sealer, mut pages, mut st) = Sealer::open(&bytes, passphrase, key)?;
-            read_pages(dir, &mut pages, &mut st)?;
+            let (sealer, saved) = Sealer::open(&bytes, passphrase, key)?;
+            let (pages, st) = read_pages(dir, saved)?;
             // left by a save that did not finish
             let key_changed = remove_old_keys(dir, key_of(dir, &sealer).as_deref()).is_err();
             Ok((

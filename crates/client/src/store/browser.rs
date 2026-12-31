@@ -279,13 +279,13 @@ impl Storage {
         let (k_state, k_key) = (format!("{profile}/state"), format!("{profile}/key"));
         if let Some(bytes) = get(&db, &k_state).await? {
             let key_file = get(&db, &k_key).await?;
-            let (sealer, mut pages, mut st) = Sealer::open(&bytes, passphrase, |_| key_file)?;
+            let (sealer, saved) = Sealer::open(&bytes, passphrase, |_| key_file)?;
             let mut sealed = HashMap::new();
-            for id in pages.ids() {
+            for id in saved.pages.ids() {
                 let page = get(&db, &page_key(profile, id)).await?;
                 sealed.insert(*id, page.unwrap_or_default());
             }
-            pages.open(&mut st, |id| Ok(sealed.remove(id).unwrap_or_default()))?;
+            let (pages, st) = saved.read(|id| Ok(sealed.remove(id).unwrap_or_default()))?;
             Ok((
                 Storage {
                     db: Rc::new(db),

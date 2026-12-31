@@ -38,7 +38,8 @@ The first release. Hearth has:
   networks, without UDP, and through an HTTP proxy, that of the system or
   another. Everyone who can hear a call is shown in it.
 - **Identities** without an account, on up to eight devices, with backups and
-  an optional passphrase.
+  an optional passphrase. Each version opens the profiles and backups of those
+  before it.
 - **End-to-end encryption** of all of it: PQXDH, the Double Ratchet, sender
   keys and sealed envelopes. Encryption and signatures also hold against quantum
   computers. The relay is not told who sends a message, who

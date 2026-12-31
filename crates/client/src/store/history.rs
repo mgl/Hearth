@@ -11,6 +11,7 @@
 //! save, the state on disk finds its pages.
 
 use super::State;
+use super::formats::{Format, ReadPage};
 use crate::api::{ConvId, MessageView, MsgId};
 use crate::seen::{self, Seen};
 use anyhow::{Context, Result, anyhow};
@@ -102,14 +103,12 @@ impl History {
         })
     }
 
-    /// Adds the messages of a page read, and gives their version.
-    fn append(&mut self, page: Vec<MessageView>) -> u64 {
+    /// Adds the messages of a page read, at least one, and gives their version.
+    pub(super) fn append(&mut self, page: Vec<MessageView>) -> u64 {
         let cut = Cut::new(page.len());
         let version = cut.version;
-        if !page.is_empty() {
-            self.cuts.push_back(cut);
-            self.messages.extend(page);
-        }
+        self.cuts.push_back(cut);
+        self.messages.extend(page);
         version
     }
 }
@@ -244,28 +243,20 @@ impl Pages {
 
     /// Puts in `st` what they hold, as `read` finds them. A page that is gone
     /// or damaged costs what it held, not the others.
-    pub fn open(
-        &mut self,
-        st: &mut State,
-        mut read: impl FnMut(&PageId) -> Result<Vec<u8>>,
-    ) -> Result<()> {
+    pub fn open<F: Format>(&mut self, st: &mut F, read: ReadPage) -> Result<()> {
         for (conv, pages) in &mut self.messages {
-            let mut h = History::default();
             for m in pages {
                 match m.page.open(&read(&m.page.id)?) {
-                    Ok(messages) => m.version = h.append(messages),
+                    Ok(messages) => m.version = st.add_page(*conv, messages),
                     Err(e) => tracing::error!("some messages of a conversation are lost: {e:#}"),
                 }
-            }
-            if !h.is_empty() {
-                st.history.insert(*conv, h);
             }
         }
         let mut ids = VecDeque::with_capacity(self.seen_len);
         for i in &mut self.seen {
-            match i.page.open::<MsgId>(&read(&i.page.id)?) {
+            match i.page.open(&read(&i.page.id)?) {
                 Ok(some) => {
-                    (i.first, i.len) = (some.first().copied(), some.len());
+                    (i.first, i.len) = (F::first_id(&some), some.len());
                     ids.extend(some);
                 }
                 Err(e) => tracing::error!("the ids of some messages are lost: {e:#}"),
@@ -273,7 +264,7 @@ impl Pages {
         }
         ids.drain(..ids.len().saturating_sub(self.seen_len));
         if !ids.is_empty() {
-            st.seen = ids.into();
+            st.set_seen(ids);
         }
         Ok(())
     }

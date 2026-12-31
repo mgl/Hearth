@@ -55,10 +55,10 @@ Also run what matches your change:
   change is intended. If it is, record them again with `HEARTH_BLESS=1` and
   explain the diff in the pull request. A change to the wire format needs a
   new `PROTOCOL_VERSION`.
-- **What a profile holds**: a test compares it with a golden file. Raise the
-  version in `MAGIC` (`client/src/store/seal.rs`), then record the file again
-  with `HEARTH_BLESS=1`: people are then told that their profile comes from
-  another version.
+- **What a profile holds**: a test fails when its format changes. Profiles and
+  backups of earlier versions must still open: raise the version and write how
+  to read the last one, as `client/src/store/formats.rs` explains. Never change
+  or remove a recorded `client/tests/golden/profile-*` file.
 - **Voice, DSP or networking**: run the benchmarks and `perf-report`. See
   [Benchmarks](https://mgl.github.io/Hearth/contribute/benchmarks/).
 - **New logic**: run `cargo mutants --in-diff <(git diff main)`. No mutant of

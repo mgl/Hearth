@@ -45,6 +45,9 @@ welcome screen, before you add anyone. The profile then opens with the
 passphrase of the backup, which you can change or remove in the settings.
 Your contacts have nothing to do.
 
+Hearth opens the backups and the profiles of earlier versions, not those of a
+later one: update it first.
+
 A backup is for a device that takes the place of another: the one you had says
 **In use on another device** and stays offline. Reconnecting it cuts off the new one.
 To use it for something else, delete its profile folder.
