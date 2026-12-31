@@ -58,7 +58,7 @@ pub type BlobId = [u8; 16];
 
 /// Version 14: passes ([`Pass`]). Version 18: the name of a relay.
 /// Version 19: read receipts, pinned messages and quotes.
-pub const PROTOCOL_VERSION: u16 = 20;
+pub const PROTOCOL_VERSION: u16 = 21;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
 pub const ALPN: &[u8] = b"hearth/1";

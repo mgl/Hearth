@@ -170,6 +170,8 @@ struct MessageView
   read_by: [[u8; 32]]
   expires: option u64
   call: option CallEnd
+  preview: option Preview
+  forwarded: bool
 
 struct Messages
   page: Page
@@ -287,6 +289,12 @@ struct PrekeyStore
   next_id: u32
   taken: {u32: [[u8; 32]]}
 
+struct Preview
+  url: str
+  title: str
+  text: str
+  picture: option [u8]
+
 struct Privacy
   requests: bool
   groups: Inviters
@@ -311,6 +319,12 @@ struct PublicKey
 struct PushToTalk
   on: bool
   key: str
+
+struct Query
+  text: str
+  from: option [u8; 32]
+  since: option u64
+  with: option Holds
 
 struct Ratchet
   dhs: XKeyPair
@@ -408,6 +422,7 @@ struct State
   turned_away: [[u8; 32]]
   auto_lock: option u16
   receipts: bool
+  typing: bool
   status_given: {[u8; 32]: (SharedSeal, u64)}
   status_keys: {[u8; 32]: SharedSeal}
   prekeys: PrekeyStore
@@ -419,6 +434,7 @@ struct State
   joining: {[u8; 16]: [[u8; 32]]}
   blocked: {[u8; 32]: str}
   history: {ConvId: [MessageView]}
+  drafts: {(ConvId, option str): str}
   outbox: [OutboxItem]
   pending_plain: {[u8; 32]: [PendingPlain]}
   pending_envelopes: {[u8; 32]: [PendingEnvelope]}
@@ -434,6 +450,7 @@ struct State
   updates: bool
   graphics_card: bool
   screen_sound: bool
+  link_previews: bool
   appearance: Appearance
   proxy: ProxySettings
   picker: PickerSettings
@@ -500,6 +517,7 @@ enum Change
   1 Delete
   2 React { emoji: str, on: bool }
   3 Pin { on: bool, at: u64 }
+  4 Preview Preview
 
 enum Command
   0 SetDisplayName str
@@ -601,6 +619,12 @@ enum Command
   96 SetLoudness Loudness
   97 TryMicrophone bool
   98 SetSmoothScreen bool
+  99 Find Query
+  100 Forward { conv: ConvId, id: [u8; 16], to: ConvId, channel: option str }
+  101 SetDraft { conv: ConvId, channel: option str, text: str }
+  102 Typing { conv: ConvId, channel: option str }
+  103 SetTyping bool
+  104 SetLinkPreviews bool
 
 enum ConvId
   0 Direct [u8; 32]
@@ -629,6 +653,7 @@ enum DirectContent
   19 CallKey { call: [u8; 32], epoch: u32, key: MediaKey }
   20 VoicePresence { group: [u8; 16], joined: bool }
   21 NotJoining { group: [u8; 16] }
+  22 Forwarded Message
 
 enum Exchange
   0 Rest u32
@@ -639,6 +664,7 @@ enum Exchange
 enum GroupContent
   0 Message { channel: str, message: Message }
   1 Change { id: [u8; 16], change: Change }
+  2 Forwarded { channel: str, message: Message }
 
 enum GroupEdit
   0 Rename str
@@ -652,6 +678,11 @@ enum GroupEdit
   8 AddChannel str
   9 RemoveChannel str
   10 Link option [u8; 16]
+
+enum Holds
+  0 Picture
+  1 File
+  2 Link
 
 enum Inviters
   0 Contacts

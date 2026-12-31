@@ -321,7 +321,7 @@ mod tests {
             assert!(theirs.follow(&c));
             n += 1;
         }
-        assert_eq!((theirs, n), (others(), 18));
+        assert_eq!((theirs, n), (others(), 17));
         // only what differs
         let mut nearly = others();
         nearly.updates = true;
