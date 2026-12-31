@@ -10,7 +10,7 @@ use hearth_crypto::media::{MediaKey, MediaReceiver, ProofKey};
 use hearth_crypto::prims::{XKeyPair, random};
 use hearth_crypto::ratchet::{Ratchet, RatchetMessage};
 use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{GroupKeyStore, GroupMessage, SenderKeyDistribution};
+use hearth_crypto::sender_key::{GroupKeyStore, SenderKeyDistribution, Tagged};
 use hearth_crypto::session::SessionStore;
 use hearth_crypto::x3dh::{PrekeyHeader, PrekeyStore, initiate, respond};
 use hearth_proto::{PrekeyBundle, decode};
@@ -55,11 +55,11 @@ fuzz_target!(|data: &[u8]| {
     const KEY: usize = 88;
     if let Some((key, rest)) = data.split_at_checked(KEY)
         && let Ok(key) = decode::<SenderKeyDistribution>(key)
-        && let Ok(m) = decode::<GroupMessage>(rest)
+        && let Ok(m) = decode::<Tagged>(rest)
     {
         let mut keys = GroupKeyStore::default();
-        keys.add(m.sender, &key);
-        let _ = keys.decrypt(&m);
+        keys.add(m.message.sender, &key);
+        let _ = keys.decrypt(&me.public, &m);
     }
 
     for of in [0, 2, 31] {

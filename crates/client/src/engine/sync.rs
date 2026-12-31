@@ -212,7 +212,8 @@ impl Engine {
         content: &GroupContent,
     ) {
         let knows = self.st.heard.get(device).copied().unwrap_or(0);
-        if self.others_missed(knows) {
+        let brief = matches!(content, GroupContent::Voice(_));
+        if !brief && self.others_missed(knows) {
             let content = content.clone();
             self.tell_own(&Own::HeardGroup {
                 group,
@@ -273,6 +274,8 @@ fn passed_on(c: &DirectContent) -> bool {
             | Read { .. }
             | Member { .. }
             | GroupState(_)
+            | GroupChanged(_)
+            | Cards { .. }
             | GroupLeave { .. }
             | NotJoining { .. }
             | Expel { .. }
@@ -463,10 +466,8 @@ mod tests {
                 .insert(id, Group::new(state.clone(), bobs, true));
         }
         main.e.command(Command::LeaveGroup(id));
-        for (to, payload) in main.envelopes().await {
-            if to == [second.device()] {
-                second.e.deliver(0, payload);
-            }
+        for (_, envelope) in main.envelopes().await {
+            second.gets(&envelope);
         }
         assert!(!second.e.st.groups.contains_key(&id));
     }
@@ -484,8 +485,8 @@ mod tests {
         assert_eq!(read.len(), 1);
         main.e.command(Command::MarkRead(conv));
         assert!(main.envelopes().await.is_empty(), "nothing more to read");
-        for (_, payload) in read {
-            second.e.deliver(0, payload);
+        for (_, envelope) in read {
+            second.gets(&envelope);
         }
         assert_eq!(second.e.st.contacts[&id].unread, 0);
 
@@ -501,10 +502,8 @@ mod tests {
         let sent = main.envelopes().await;
         let to_bob = sent.iter().filter(|(to, _)| to == &[bob.device()]).count();
         assert_eq!(to_bob, 2, "our name and status");
-        for (to, payload) in sent {
-            if to == [second.device()] {
-                second.e.deliver(0, payload);
-            }
+        for (_, envelope) in sent {
+            second.gets(&envelope);
         }
         assert_eq!(second.e.st.display_name, "Alice");
         assert_eq!(second.e.st.status, away);
@@ -554,15 +553,14 @@ mod tests {
         let (mut bob, mut main, mut second) = three("groups").await;
         let (name, members) = ("Club".into(), vec![bob.e.me()]);
         second.e.command(Command::CreateGroup { name, members });
-        for (to, payload) in second.envelopes().await {
-            if to == [main.device()] {
-                main.e.deliver(0, payload);
-            }
+        for (_, envelope) in second.envelopes().await {
+            main.gets(&envelope);
         }
         let g = *second.e.st.groups.keys().next().unwrap();
         assert!(main.e.st.groups.contains_key(&g));
         assert!(main.envelopes().await.is_empty(), "who made it says so");
-        second.e.broadcast_group(&g);
+        let state = second.e.st.groups[&g].state.clone();
+        second.e.tell_members(&state, &state.members);
         carry(&mut [&mut bob, &mut main, &mut second]).await;
         assert!(main.e.st.groups[&g].accepted, "it is ours");
         assert!(bob.e.st.groups[&g].accepted, "from a contact");
@@ -718,8 +716,8 @@ mod tests {
         bob.writes(club, "just you here");
         let sent = bob.envelopes().await;
         assert!(sent.iter().all(|(to, _)| to == &[main.device()]));
-        for (_, payload) in sent {
-            main.e.deliver(now_millis(), payload);
+        for (_, envelope) in sent {
+            main.gets(&envelope);
         }
         carry(&mut [&mut main, &mut second]).await;
         for b in [&main, &second] {
@@ -737,10 +735,8 @@ mod tests {
         let version = main.e.st.own_devices.version();
         assert_eq!(main.e.st.heard[&bob.device()], version);
         bob.writes(conv, "both of you");
-        for (to, payload) in bob.envelopes().await {
-            if to.contains(&main.device()) {
-                main.e.deliver(now_millis(), payload);
-            }
+        for (_, envelope) in bob.envelopes().await {
+            main.gets(&envelope);
         }
         assert!(main.envelopes().await.is_empty(), "nothing to pass on");
         // only the main one does

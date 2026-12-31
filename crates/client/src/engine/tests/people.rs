@@ -230,7 +230,7 @@ async fn nothing_more_is_heard_from_who_is_blocked() {
             channel: String::new(),
             message: Message::text(random(), 0, "hello".into()),
         };
-        let m = key.encrypt(g, *PEER, &[b.e.me()], &encode(&text).unwrap());
+        let m = b.sealed_by(&mut key, g, *PEER, &encode(&text).unwrap());
         b.e.group_message(m, 0);
         b.e.st.history.get(&ConvId::Group(g)).map_or(0, |h| h.len())
     };
@@ -413,7 +413,7 @@ async fn what_cannot_wait_passes_before_most_of_what_is_left_to_send() {
     let mut b = Bench::new("outbox");
     let item = |req: u32| OutboxItem {
         req,
-        to: vec![*PEER],
+        to: vec![(*PEER, [0; 16])],
         payload: vec![1],
         msg: None,
         created: now_millis(),

@@ -93,8 +93,13 @@ impl Engine {
         }
         self.st.status = status.clone();
         self.dirty = true;
-        for p in self.known_people() {
+        for p in self.close_people() {
             self.send_direct(p, DirectContent::Status(status.clone()), None);
+        }
+        let groups = self.st.groups.iter();
+        let large = groups.filter(|(g, gr)| gr.accepted && gr.state.is_large() && self.heard_in(g));
+        for g in large.map(|(g, _)| *g).collect::<Vec<_>>() {
+            self.group_tell(g, GroupContent::Status(status.clone()));
         }
         self.emit(Event::Status(status));
     }
@@ -185,7 +190,7 @@ impl Engine {
                 let contacts = self.st.contacts.iter().filter(|(_, c)| c.accepted);
                 contacts.map(|(p, _)| *p).collect()
             }
-            Audience::Groups => self.known_people(),
+            Audience::Groups => self.close_people(),
         };
         people.retain(|p| *p != self.me() && !self.st.blocked.contains_key(p));
         people
@@ -536,13 +541,14 @@ mod tests {
                 };
                 any = true;
                 signals += usize::from(signal);
-                for b in all
-                    .iter_mut()
-                    .filter(|b| to.iter().any(|r| r.who == b.device()))
-                {
+                for b in &mut *all {
+                    let us = b.device();
+                    let Some(to) = to.iter().find(|r| r.who == us) else {
+                        continue;
+                    };
                     match signal {
                         true => b.e.signaled(&payload),
-                        false => b.e.deliver(now_millis(), payload.clone()),
+                        false => b.e.deliver(now_millis(), to.tag, payload.clone()),
                     }
                 }
             }

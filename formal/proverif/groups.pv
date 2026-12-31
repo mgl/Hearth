@@ -1,40 +1,45 @@
 (* Group messages: Sender Keys inside group envelopes.
 
    Code: crates/crypto/src/sender_key.rs (OwnSenderKey, GroupKeyStore,
-   aad, tag), crates/crypto/src/seal.rs (SharedSeal), the rotation on removal
-   in crates/client/src/engine/groups.rs (group_state).
+   Tagger), crates/crypto/src/seal.rs (SharedSeal), who gets which key in
+   crates/client/src/engine/send.rs (seal_to), and the secrets of the group in
+   crates/client/src/content.rs (part_from, let_back_in).
 
    Alice writes in a group with Bob and Carol. Each member has a chain key
    of their own for the group, and a key for each reader, and gives the
    others the chain and their key over the pairwise sessions (pqxdh.pv,
-   ratchet.pv: here private channels). A message has a tag for each reader,
-   under that reader's key. Carol is malicious from the start: what she receives, the
-   attacker has. Alice sends two messages, then Carol is removed: Alice
-   draws a new sender key and a new group secret, and gives them to Bob
-   only, then sends two more. Dave joins after the second message: he gets
+   ratchet.pv: here private channels). The relay hands each device a message
+   with the tag that is for it, under its reader's key. Carol is malicious
+   from the start: what she receives, the attacker has. Alice sends two
+   messages, then Carol is removed: the group takes a new secret, given to
+   Bob only, and Alice sends two more, on the same chain. Then Carol comes
+   back: the group takes another secret, given to both, and Carol is told
+   where Alice's chain is. Dave joins after the second message: he gets
    Alice's chain as it is then.
 
    Properties:
-     - what Alice says after Carol left stays secret (m3, m4), and what she
-       said before Dave joined too (m1, m2, as far as Dave is concerned:
-       Carol was there and read them, so they are checked in a variant
-       where Carol is honest, carol-honest);
+     - what Alice says while Carol is out stays secret, also once she is back
+       (m3, m4), and what she said before Dave joined too (m1, m2, as far as
+       Dave is concerned: Carol was there and read them, so they are checked
+       in a variant where Carol is honest, carol-honest);
      - Bob takes a message as Alice's only if she sent it: Carol knows
        Alice's chain key, and the key that Alice gave her, not Bob's.
 
    Mutants: m-no-tag (Bob does not look for his tag: Carol forges),
    m-shared-tag (all readers have the same key: Carol forges too),
-   m-no-rotation (Alice keeps her sender key when Carol leaves),
+   m-no-rotation (the group keeps its secret when Carol leaves),
+   m-same-secret (the group keeps its secret when Carol comes back: with the
+   chain she had, she reads what was said while she was out),
    m-rewind (Dave gets the chain from its start; Carol honest).
    (*@ m-rewind: carol-honest *)
-   Either rotation alone, of Alice's sender key or of the group secret,
-   keeps Carol out: the mutant drops both. *)
+*)
 
-free gs1, gs2: key [private].        (* group secrets, before and after *)
+free gs1, gs2, gs3: key [private].   (* group secrets: before, while Carol is
+                                        out, once she is back *)
 free m1, m2, m3, m4: bitstring [private].
 free toBob, toCarol, toDave: channel [private].
 const group, alice, bob, carol, dave, info_key, info_hint, one, two, ctx_group,
-      i1, i2, i3, i4: bitstring.
+      i1, i2, i3, i4, bob_device, carol_device, dave_device: bitstring.
 
 event Sent(bitstring, bitstring).
 event Accepted(bitstring, bitstring).
@@ -56,24 +61,24 @@ letfun reader_key(rs: key, reader: bitstring) = hmac(rs, reader).  (*-m-shared-t
 (*+m-shared-tag
 letfun reader_key(rs: key, reader: bitstring) = hmac(rs, group).
 *)
-letfun tag(rs: key, reader: bitstring, ad: bitstring, ct: bitstring) =
-  hmac(reader_key(rs, reader), hash((ad, ct))).
+(* For each device of the reader: the relay sees them. *)
+letfun tag(rs: key, reader: bitstring, device: bitstring, ad: bitstring, ct: bitstring) =
+  hmac(reader_key(rs, reader), (device, hash((ad, ct)))).
 
 (* OwnSenderKey::encrypt, then SharedSeal::seal around it. *)
 letfun group_message(gsec: key, ck: key, rs: key, i: bitstring, m: bitstring, nonce: bitstring) =
   let ad = (ctx_group, group, alice, i) in
   let ct = aead(mkey(ck), ad, m) in
-  let tags = (tag(rs, bob, ad, ct), tag(rs, carol, ad, ct), tag(rs, dave, ad, ct)) in
-  let inner = (group, alice, i, ct, tags) in
+  let tags = (tag(rs, bob, bob_device, ad, ct), tag(rs, carol, carol_device, ad, ct),
+              tag(rs, dave, dave_device, ad, ct)) in
+  let inner = (group, alice, i, ct) in
   let hint = hmac(hmac(gsec, info_hint), nonce) in
-  (nonce, k2b(hint), aead(hmac(gsec, info_key), (nonce, hint), inner)).
+  (nonce, k2b(hint), aead(hmac(gsec, info_key), (nonce, hint), inner), tags).
 
 let Alice =
-  new ck1: key; new rs1: key; new ck2: key; new rs2: key;
+  new ck1: key; new rs1: key;
   new n1: bitstring; new n2: bitstring; new n3: bitstring; new n4: bitstring;
   (*+m-no-rotation
-  let ck2 = next(next(ck1)) in
-  let rs2 = rs1 in
   let gs2 = gs1 in
   *)
   (* SenderKeyDistribution to the members, then two messages *)
@@ -88,41 +93,45 @@ let Alice =
   (*+m-rewind
   out(toDave, (gs1, ck1, reader_key(rs1, dave)));
   *)
-  (* Carol is removed: a new sender key and group secret, to Bob alone *)
-  out(toBob, (i3, gs2, ck2, reader_key(rs2, bob)));
+  (* Carol is removed: a new group secret, to Bob alone *)
+  out(toBob, (i3, gs2));
+  let ck2 = next(next(ck1)) in
   event Sent(i3, m3);
-  out(c, group_message(gs2, ck2, rs2, i3, m3, n3));
+  out(c, group_message(gs2, ck2, rs1, i3, m3, n3));
   event Sent(i4, m4);
-  out(c, group_message(gs2, next(ck2), rs2, i4, m4, n4)).
+  out(c, group_message(gs2, next(ck2), rs1, i4, m4, n4));
+  (* Carol comes back: another secret, and the chain as it is now *)
+  (*+m-same-secret
+  let gs3 = gs2 in
+  *)
+  out(toCarol, (gs3, next(next(ck2)), reader_key(rs1, carol))).
 
-(* Bob opens what comes in either group secret, with either chain, at
-   either position; GroupKeyStore::decrypt looks for his tag first. *)
+(* Bob opens what comes in either group secret, at any position of the
+   chain; GroupKeyStore::decrypt looks for his tag first. *)
 let Bob =
-  in(toBob, (=i1, gsa: key, cka: key, rka: key));
-  in(toBob, (=i3, gsb: key, ckb: key, rkb: key));
-  ! in(c, (nonce: bitstring, hint: bitstring, sealed: bitstring));
-    in(c, (which: bool, step: bool));
+  in(toBob, (=i1, gsa: key, ck0: key, rk: key));
+  in(toBob, (=i3, gsb: key));
+  ! in(c, (nonce: bitstring, hint: bitstring, sealed: bitstring, mine: key));
+    in(c, (which: bool, late: bool, step: bool));
     let gsec = if which then gsa else gsb in
-    let ck0 = if which then cka else ckb in
-    let rk = if which then rka else rkb in
-    let ck = if step then next(ck0) else ck0 in
-    let (=group, =alice, i: bitstring, ct: bitstring,
-         (mine: key, carols: key, daves: key)) =
+    let cks = if late then next(next(ck0)) else ck0 in
+    let ck = if step then next(cks) else cks in
+    let (=group, =alice, i: bitstring, ct: bitstring) =
       open(hmac(gsec, info_key), (nonce, hmac(hmac(gsec, info_hint), nonce)), sealed) in
     let ad = (ctx_group, group, alice, i) in
-    if mine = hmac(rk, hash((ad, ct))) then  (*-m-no-tag*)
+    if mine = hmac(rk, (bob_device, hash((ad, ct)))) then  (*-m-no-tag*)
     let m = open(mkey(ck), ad, ct) in
     event Accepted(i, m).
 
 process
   (  Alice | Bob
    (* Carol, malicious; and Dave, who joined late, too *)
-   | (in(toCarol, x: bitstring); out(c, x))  (*-carol-honest*) (*-m-rewind*)
+   | (in(toCarol, x: bitstring); out(c, x); in(toCarol, y: bitstring); out(c, y))  (*-carol-honest*) (*-m-rewind*)
 (*+carol-honest
-   | (in(toCarol, x: bitstring); 0)
+   | (in(toCarol, x: bitstring); in(toCarol, y: bitstring); 0)
 *)
 (*+m-rewind
-   | (in(toCarol, x: bitstring); 0)
+   | (in(toCarol, x: bitstring); in(toCarol, y: bitstring); 0)
 *)
    | (in(toDave, x: bitstring); out(c, x))
    (* the attacker may also send in the group under keys of its own *)

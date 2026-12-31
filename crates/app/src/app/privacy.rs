@@ -66,7 +66,8 @@ impl HearthApp {
             t!("Who sees when I am online"),
             t!(
                 "It works both ways: with nobody, you do not see who is online either. The relay \
-             cannot read it, but it sees a connection write to the same people every few minutes."
+             cannot read it, but it sees a connection write to the same people every few minutes. \
+             Groups of more than 100 people are left out."
             ),
             self.choices(
                 "sharing",

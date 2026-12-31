@@ -9,7 +9,7 @@ messages, listen to calls or impersonate users.
 | | How it is protected |
 |---|---|
 | **Messages** | [PQXDH and the Double Ratchet](../encryption/#direct-messages), as in Signal |
-| **Groups** | [Sender Keys](../encryption/#groups), changed whenever someone leaves |
+| **Groups** | [Sender Keys](../encryption/#groups), under a secret changed whenever someone leaves |
 | **Calls** | [A key for each participant](../encryption/#calls), changed whenever someone joins or leaves |
 | **Files** | [A key for each file](../encryption/#files-and-pictures), sent in a message |
 | **Who writes to whom** | [Sealed envelopes](../metadata/#sealed-envelopes), sent over an anonymous connection |

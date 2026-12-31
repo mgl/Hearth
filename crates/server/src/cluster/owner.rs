@@ -111,6 +111,7 @@ pub async fn serve(shared: &Arc<Shared>, link: Option<&Arc<Link>>, request: Requ
                 let message = Queued {
                     id,
                     ts,
+                    tag: to.tag,
                     payload: payload.clone(),
                     stranger: true,
                     wake: to.wake,
@@ -511,7 +512,11 @@ mod tests {
             here.sessions.open(&s);
             s.catch_up(Vec::new()).await.unwrap();
             let pass = Some([1; 16]);
-            let to = vec![Recipient { who, pass, wake }];
+            let to = vec![Recipient {
+                pass,
+                wake,
+                ..who.into()
+            }];
             front::send(here, to, vec![1].into()).await.unwrap();
             let other = owner.cluster.link(2).unwrap();
             let its_own = owner.attached.lock()[&who].link.clone().unwrap();

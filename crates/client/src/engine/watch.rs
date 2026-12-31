@@ -54,6 +54,8 @@ impl Engine {
     pub(super) fn is_busy(&self) -> bool {
         self.dirty
             || !self.held.is_empty()
+            || self.send_again.is_some()
+            || !self.newcomers.is_empty()
             || self.call.is_some()
             || !self.ringing.is_empty()
             || self.notes.is_busy()
@@ -66,6 +68,8 @@ impl Engine {
 
     /// What is looked at a few times a second.
     pub(super) fn tick(&mut self) {
+        self.send_more();
+        self.name_newcomers(Some(Instant::now()));
         self.notes_progress();
         self.ring();
         self.sounds_progress();

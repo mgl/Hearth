@@ -364,7 +364,7 @@ fn batches(messages: Vec<Queued>) -> Vec<Vec<Queued>> {
             bytes = 0;
         }
         // what goes with each payload counts too, for the empty ones
-        bytes += m.payload.len() + 32;
+        bytes += m.payload.len() + 48;
         all.last_mut().expect("never empty").push(m);
     }
     all
@@ -679,6 +679,7 @@ mod tests {
         let message = |id| Queued {
             id,
             ts: 0,
+            tag: [0; 16],
             payload: vec![0; BATCH / 2].into(),
             stranger: false,
             wake: false,
@@ -692,7 +693,8 @@ mod tests {
         let full = Queued {
             id: 0,
             ts: 0,
-            payload: vec![0; BATCH - 32].into(),
+            tag: [0; 16],
+            payload: vec![0; BATCH - 48].into(),
             stranger: false,
             wake: false,
         };
@@ -700,6 +702,7 @@ mod tests {
         let empty = Queued {
             id: 0,
             ts: 0,
+            tag: [0; 16],
             payload: vec![].into(),
             stranger: false,
             wake: false,

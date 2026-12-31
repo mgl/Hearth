@@ -30,8 +30,10 @@ use tokio::sync::Semaphore;
 /// Wakes per second (burst) of one device. One that is awake reads all that
 /// waits, so more say nothing new.
 const RATE: (f64, f64) = (1.0 / 20.0, 6.0);
-/// Requests under way at once. Past so many, a device is not woken.
+/// Requests under way at once: the others wait.
 const AT_ONCE: usize = 256;
+/// Devices to wake at once, a few large groups. Past so many, one is not woken.
+const WAITING: usize = 10_000;
 /// People whose wakes are counted at once.
 const COUNTED: usize = 100_000;
 /// How long the service tries to reach a device that is off, in seconds.
@@ -52,7 +54,8 @@ struct Service {
     /// Those that may be asked, and all below them.
     hosts: Vec<String>,
     paces: Mutex<HashMap<IdentityKey, TokenBucket>>,
-    under_way: Arc<Semaphore>,
+    waiting: Arc<Semaphore>,
+    under_way: Semaphore,
     /// Without TLS too: for tests.
     plain: bool,
 }
@@ -185,7 +188,8 @@ impl Waker {
             http,
             hosts: c.services.clone(),
             paces: Mutex::default(),
-            under_way: Arc::new(Semaphore::new(AT_ONCE)),
+            waiting: Arc::new(Semaphore::new(WAITING)),
+            under_way: Semaphore::new(AT_ONCE),
             plain: cfg!(test),
         });
         Ok(Self { on })
@@ -210,7 +214,7 @@ pub fn wake(shared: &Arc<Shared>, who: IdentityKey) {
     let Some(service) = &shared.waker.on else {
         return;
     };
-    let Ok(place) = service.under_way.clone().try_acquire_owned() else {
+    let Ok(place) = service.waiting.clone().try_acquire_owned() else {
         asked("busy");
         return;
     };
@@ -228,6 +232,7 @@ pub fn wake(shared: &Arc<Shared>, who: IdentityKey) {
             asked("paced");
             return;
         }
+        let _turn = service.under_way.acquire().await;
         let became = service.ask(&to).await.unwrap_or_else(|e| {
             tracing::debug!("a push service was not reached: {e:#}");
             Asked::Failed
@@ -432,7 +437,11 @@ pub(crate) mod tests {
             b.wake = Some(Box::new(address(&url)));
             front::publish(here, who, b).await;
             let send = async |pass, wake| {
-                let to = vec![Recipient { who, pass, wake }];
+                let to = vec![Recipient {
+                    pass,
+                    wake,
+                    ..who.into()
+                }];
                 front::send(here, to, vec![1].into()).await.unwrap();
             };
             let pass = Some([1; 16]);
@@ -485,6 +494,25 @@ pub(crate) mod tests {
             send(pass, false).await;
             front::sign_out(here, &s);
             assert_eq!(asked_soon(&mut asked).await, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn everyone_in_a_large_group_is_woken() {
+        let relays = relays(1).await;
+        let here = &relays[0].shared;
+        let (url, mut asked) = service("201 Created").await;
+        let all: Vec<IdentityKey> = (0..AT_ONCE + 50).map(|_| random()).collect();
+        for who in &all {
+            let mut b = bundle(1, 0);
+            b.wake = Some(Box::new(address(&url)));
+            front::publish(here, *who, b).await;
+        }
+        for who in &all {
+            wake(here, *who);
+        }
+        for _ in &all {
+            asked_at_last(&mut asked).await;
         }
     }
 

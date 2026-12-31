@@ -9,10 +9,12 @@ pub(super) const MIN_ONE_TIME: u32 = 40;
 
 pub(super) const ONE_TIME_BATCH: usize = 100;
 
-/// Messages that the relay has not answered yet. It reads in order, and 60 a
-/// second once it had 300: what cannot wait, such as entering a call, comes
+/// Messages that the relay has not answered yet. It reads in order, and 200 a
+/// second once it had 3,000: what cannot wait, such as entering a call, comes
 /// after these at most, however many are left to send.
 pub(super) const SENDS_AT_ONCE: usize = 64;
+/// How long after the relay had enough: it takes 2 MB more by then.
+const SEND_AGAIN: Duration = Duration::from_secs(1);
 
 impl Engine {
     /// Connect to the profile's relay, which just changed.
@@ -206,6 +208,7 @@ impl Engine {
             }
             NetEvent::Offline { .. } => {
                 self.anon_connected = false;
+                self.send_again = None;
                 self.inflight.clear();
                 self.st.outbox.iter_mut().for_each(|o| o.sent = false);
             }
@@ -250,7 +253,7 @@ impl Engine {
     /// Send what this connection has not carried yet and is saved, a part at a
     /// time.
     pub(super) fn send_outbox(&mut self) {
-        if !self.anon_connected {
+        if !self.anon_connected || self.send_again.is_some_and(|t| Instant::now() < t) {
             return;
         }
         let unsaved = |r| {
@@ -270,19 +273,39 @@ impl Engine {
             room -= 1;
             let sent = self.anon.send(ClientMsg::Send {
                 req: o.req,
-                to: o.to.iter().map(|d| self.recipient(*d, o.wakes())).collect(),
+                to: o
+                    .to
+                    .iter()
+                    .map(|(d, tag)| Recipient {
+                        tag: *tag,
+                        ..self.recipient(*d, o.wakes())
+                    })
+                    .collect(),
                 payload: o.payload.clone(),
             });
             self.st.outbox[i].sent = sent;
         }
     }
 
+    /// Go on once the relay takes more.
+    pub(super) fn send_more(&mut self) {
+        if self.send_again.is_some_and(|t| Instant::now() >= t) {
+            self.send_again = None;
+            self.send_outbox();
+        }
+    }
+
     pub(super) fn server_msg(&mut self, m: ServerMsg) {
         match m {
-            ServerMsg::Deliver { id, ts, payload } => {
+            ServerMsg::Deliver {
+                id,
+                ts,
+                tag,
+                payload,
+            } => {
                 self.held.acks.push(id);
                 self.dirty = true;
-                self.survive(|e| e.deliver(ts, payload.into()));
+                self.survive(|e| e.deliver(ts, tag, payload.into()));
             }
             ServerMsg::Signal { payload } => self.survive(|e| e.signaled(&payload)),
             ServerMsg::Refused { strangers, others } => self.mailbox_refused(strangers, others),
@@ -295,7 +318,7 @@ impl Engine {
                     }
                     if let Some(h) = o.handshake {
                         let sessions = &mut self.st.sessions;
-                        sessions.handshake_kept(&o.to[0], h, now_millis());
+                        sessions.handshake_kept(&o.to[0].0, h, now_millis());
                     }
                     if let Some((conv, id)) = o.msg {
                         self.set_status(conv, id, MessageStatus::Sent);
@@ -309,9 +332,12 @@ impl Engine {
             ServerMsg::Error { req, code } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     match code {
-                        // tried again by maintenance
-                        ErrorCode::RateLimited => self.st.outbox[pos].sent = false,
-                        // the same, when there is room or tomorrow
+                        ErrorCode::RateLimited => {
+                            self.st.outbox[pos].sent = false;
+                            self.send_again = Some(Instant::now() + SEND_AGAIN);
+                        }
+                        // tried again by maintenance, when there is room or
+                        // tomorrow
                         ErrorCode::NetworkLimit => {
                             self.st.outbox[pos].sent = false;
                             self.notice(About::NetworkFull, |_| {

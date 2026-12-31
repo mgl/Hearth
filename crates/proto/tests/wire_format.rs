@@ -108,6 +108,7 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                         who: key(9),
                         pass: Some([0xE2; 16]),
                         wake: true,
+                        tag: [0xE3; 16],
                     },
                     key(10).into(),
                 ],
@@ -231,6 +232,7 @@ fn client_messages() -> Vec<(&'static str, ClientMsg)> {
                     who: key(9),
                     pass: Some([0xE2; 16]),
                     wake: false,
+                    tag: [0xE3; 16],
                 }],
                 payload: b"online".to_vec(),
             },
@@ -273,6 +275,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
             ServerMsg::Deliver {
                 id: 12345,
                 ts: 1_766_000_000_000,
+                tag: [0xE3; 16],
                 payload: vec![0, 1, 2, 255].into(),
             },
         ),

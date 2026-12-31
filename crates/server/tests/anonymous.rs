@@ -22,6 +22,35 @@ async fn relay() -> hearth_server::ServerHandle {
     .unwrap()
 }
 
+/// Whether they are there or not when it is sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_recipient_gets_their_own_tag_with_a_message() {
+    let server = relay().await;
+    let mut anon = Peer::anonymous(server.addr).await;
+    let mut there = Peer::new(server.addr).await;
+    let away = Identity::generate();
+    let to = [(there.id.public, 1), (away.public, 2)].map(|(who, n)| Recipient {
+        tag: [n; 16],
+        ..who.into()
+    });
+    anon.send(&ClientMsg::Send {
+        req: 1,
+        to: to.to_vec(),
+        payload: b"to both".to_vec(),
+    })
+    .await;
+    let full = vec![];
+    assert_eq!(anon.next().await, ServerMsg::Sent { req: 1, full });
+    let mut back = Peer::with(server.addr, away).await;
+    for (peer, n) in [(&mut there, 1), (&mut back, 2)] {
+        let m = peer.next().await;
+        let ServerMsg::Deliver { tag, payload, .. } = m else {
+            panic!("{m:?}");
+        };
+        assert_eq!((tag, &payload[..]), ([n; 16], &b"to both"[..]));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_anonymous_connection_sends_fetches_and_transfers_files() {
     let server = relay().await;

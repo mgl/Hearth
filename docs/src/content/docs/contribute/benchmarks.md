@@ -104,3 +104,12 @@ seconds:
 ```bash
 cargo run --release -p hearth-client --example loadgen -- 127.0.0.1:7443 20 5 300
 ```
+
+`client/examples/large.rs` puts as many people as asked in one group, and says
+how long each of them waits for what happens there. They all come from one
+address, of which the relay has to take more than usual:
+
+```bash
+hearth-server --set connections.per_ip=5000 --set connections.new_per_ip=5000 --set "files.daily_upload_per_ip=900 TB"
+cargo run --release -p hearth-client --example large -- 127.0.0.1:7443 /tmp/large 1000
+```

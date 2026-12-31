@@ -235,12 +235,12 @@ async fn acknowledged_messages_are_not_delivered_again() {
 async fn a_burst_of_requests_is_answered_in_full_but_slowly() {
     let server = relay().await;
     let mut a = Peer::new(server.addr).await;
-    // 300 at once, then 60 a second
+    // 3,000 at once, then 200 a second
     let start = std::time::Instant::now();
-    for t in 0..400 {
+    for t in 0..3300 {
         a.send(&ClientMsg::Ping { t }).await;
     }
-    for t in 0..400 {
+    for t in 0..3300 {
         assert_eq!(a.next().await, ServerMsg::Pong { t });
     }
     let took = start.elapsed();

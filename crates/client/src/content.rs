@@ -5,8 +5,11 @@
 //! its group's key. Nothing tells the relay which of the two it is.
 
 use crate::admins::{self, Admin};
-use crate::api::{CallId, Command, ConvId, MsgId, Pin, Presence, Preview, Reply, Status};
+use crate::api::{
+    CallId, Command, ConvId, LARGE_GROUP, MsgId, Pin, Presence, Preview, Reply, Status,
+};
 use crate::commands::BotCommand;
+use crate::delta::GroupDelta;
 use crate::rights::{BotAccess, Channel, Role, RoleId, Room};
 use hearth_crypto::devices::SignedDevices;
 use hearth_crypto::media::MediaKey;
@@ -17,6 +20,9 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+
+/// Most people listed as gone from a group ([`GroupState::gone`]).
+pub const MAX_GONE: usize = 1000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupState {
@@ -39,6 +45,14 @@ pub struct GroupState {
     pub banned: Vec<IdentityKey>,
     /// The members that are bots, and what each reads.
     pub bots: Vec<BotAccess>,
+    /// Who left since `era` last changed, by the start of their ID. They may
+    /// still have the sender keys of the others, which only the secret taken
+    /// when they left makes useless: they never get that one, for the group
+    /// takes another if they come back.
+    pub gone: Vec<[u8; 4]>,
+    /// Another one when too many are gone to be listed: everyone then takes a
+    /// new sender key.
+    pub era: u32,
     /// Shared secret of the members: the key of the group's envelopes and of
     /// its calls, so the relay can link neither to the group.
     pub secret: [u8; 32],
@@ -69,6 +83,8 @@ impl GroupState {
             holders: BTreeMap::new(),
             banned: Vec::new(),
             bots: Vec::new(),
+            gone: Vec::new(),
+            era: 0,
             secret: random(),
             lifetime: None,
             link: None,
@@ -100,6 +116,17 @@ impl GroupState {
         admins::changes_of(&self.admins, id)
     }
 
+    /// Tells it from any other state.
+    pub fn hash(&self) -> [u8; 32] {
+        sha256(&[&postcard::to_allocvec(self).expect("a group")])
+    }
+
+    /// Whether its members are too many for each to write to all the others
+    /// (`engine/crowd.rs`).
+    pub fn is_large(&self) -> bool {
+        self.members.len() > LARGE_GROUP
+    }
+
     /// Whether this state replaces `other`, of the same group.
     ///
     /// Two administrators may change a group at once, unaware of each other:
@@ -111,9 +138,8 @@ impl GroupState {
     ///
     /// Two devices of one administrator may count the same: a hash decides.
     pub fn follows(&self, other: &Self) -> bool {
-        let hash = |s: &Self| sha256(&[&postcard::to_allocvec(s).expect("a group")]);
         match admins::compare(&self.admins, &other.admins) {
-            Ordering::Equal => hash(self) > hash(other),
+            Ordering::Equal => self.hash() > other.hash(),
             order => order == Ordering::Greater,
         }
     }
@@ -148,6 +174,26 @@ impl GroupState {
         self.members.len() < before
     }
 
+    /// `who` is out, and may come back.
+    pub fn part_from(&mut self, who: &IdentityKey) {
+        self.secret = random();
+        self.gone.push(start_of(who));
+        if self.gone.len() > MAX_GONE {
+            self.gone.clear();
+            self.era += 1;
+        }
+    }
+
+    /// `who` comes in. If it is not for the first time, the group takes
+    /// another secret.
+    pub fn let_back_in(&mut self, who: &IdentityKey) {
+        let before = self.gone.len();
+        self.gone.retain(|g| *g != start_of(who));
+        if self.gone.len() < before {
+            self.secret = random();
+        }
+    }
+
     /// The first member but `who`: a bot if there is nobody else.
     pub fn heir(&self, who: &IdentityKey) -> Option<IdentityKey> {
         let others = || self.members.iter().filter(|m| *m != who);
@@ -163,14 +209,22 @@ impl GroupState {
     }
 
     /// The state as told to a member who was just removed: enough to learn
-    /// it, but not the group's new secret.
+    /// it, but not the group's new secret, nor who is there.
     pub fn for_removed(&self) -> Self {
+        let active: Vec<_> = self.active().copied().collect();
         Self {
+            id: self.id,
+            admins: self.admins.clone(),
             secret: [0; 32],
-            link: None,
-            ..self.clone()
+            ..Self::new(self.name.clone(), active[0], active)
         }
     }
+}
+
+/// How someone is listed among those who are gone. Another may have the same:
+/// the group then takes a new secret for nothing.
+fn start_of(who: &IdentityKey) -> [u8; 4] {
+    *who.first_chunk().expect("it is longer")
 }
 
 /// A part of a file: where its ciphertext is on the relay, and the key to
@@ -373,6 +427,28 @@ pub enum DirectContent {
         group: GroupId,
         content: GroupContent,
     },
+    /// An administrator changed a group, and gave it another secret.
+    GroupChanged(GroupDelta),
+    /// We cannot follow what they changed in this group: they are to send it
+    /// whole.
+    WhichGroup {
+        group: GroupId,
+    },
+    /// Who the members of a large group are, for one who joins it.
+    Cards {
+        group: GroupId,
+        cards: Vec<Card>,
+    },
+}
+
+/// How a member of a group is called, from an administrator whom they told
+/// (`engine/crowd.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Card {
+    pub id: IdentityKey,
+    pub name: String,
+    /// Those of a bot.
+    pub commands: Option<Vec<BotCommand>>,
 }
 
 /// A message of a group, as one member tells it to another who was not there.
@@ -472,6 +548,22 @@ pub enum GroupContent {
     Remove {
         ids: Vec<MsgId>,
     },
+    /// An administrator changed the group, which keeps its secret.
+    Changed(Box<GroupDelta>),
+    /// Who we are, in a large group.
+    Member {
+        name: String,
+        picture: Option<Arc<Vec<u8>>>,
+        status: Option<Status>,
+        /// Those of a bot.
+        commands: Option<Vec<BotCommand>>,
+    },
+    /// What we say of ourselves changed.
+    Status(Option<Status>),
+    /// Who some members are, from an administrator.
+    Cards(Vec<Card>),
+    /// The voice room we are in, if any.
+    Voice(Option<String>),
 }
 
 /// Messages that must not be retried forever / persisted in an outbox (real-time signalling).
@@ -512,6 +604,15 @@ mod tests {
     }
 
     #[test]
+    fn a_group_is_large_past_a_hundred() {
+        let mut state = state(&[]);
+        state.members = vec![*ANN; LARGE_GROUP];
+        assert!(!state.is_large());
+        state.members.push(*BOB);
+        assert!(state.is_large());
+    }
+
+    #[test]
     fn a_removed_member_learns_the_state_but_not_the_secret() {
         let state = GroupState {
             link: Some([5; 16]),
@@ -519,14 +620,8 @@ mod tests {
         };
         let told = state.for_removed();
         assert_eq!((told.secret, told.link), ([0; 32], None));
-        assert_eq!(
-            GroupState {
-                secret: state.secret,
-                link: state.link,
-                ..told
-            },
-            state
-        );
+        assert_eq!((&told.admins, told.id), (&state.admins, state.id));
+        assert_eq!(told.members, [*ANN], "nor who is there");
     }
 
     #[test]

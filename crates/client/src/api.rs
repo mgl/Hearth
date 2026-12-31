@@ -41,18 +41,21 @@ pub const MAX_GROUP_NAME: usize = 64;
 /// Longest name of a channel, in characters.
 pub const MAX_CHANNEL_NAME: usize = 32;
 /// Members of a group, at most.
-pub const MAX_MEMBERS: usize = hearth_proto::MAX_RECIPIENTS;
+pub const MAX_MEMBERS: usize = 1000;
+/// Members past which a group is large: they no longer each tell all the
+/// others when they join, are online or change their picture.
+pub const LARGE_GROUP: usize = 100;
 /// Channels of a group, at most.
-pub const MAX_CHANNELS: usize = 50;
+pub const MAX_CHANNELS: usize = 100;
 /// Voice rooms of a group, at most.
-pub const MAX_ROOMS: usize = 20;
+pub const MAX_ROOMS: usize = 50;
 /// Roles of a group, at most.
-pub const MAX_ROLES: usize = 20;
+pub const MAX_ROLES: usize = 50;
 /// Longest name of a role, in characters.
 pub const MAX_ROLE_NAME: usize = 32;
 /// People banned from a group, at most: past it, the first ones are
 /// forgotten.
-pub const MAX_BANNED: usize = 300;
+pub const MAX_BANNED: usize = 500;
 /// The last messages of a group that who joins is given, besides those that
 /// are pinned.
 pub const PAST_MESSAGES: usize = 200;

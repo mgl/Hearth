@@ -7,9 +7,9 @@ impl Engine {
     /// A sealed envelope from the relay, which does not say who sent it nor
     /// whether it is a group message: a group of ours, by its hint, or else
     /// a direct message to us.
-    pub(super) fn deliver(&mut self, ts: u64, payload: Vec<u8>) {
-        if let Some(gm) = self.st.open_group(&payload) {
-            self.group_message(gm, ts);
+    pub(super) fn deliver(&mut self, ts: u64, tag: Tag, payload: Vec<u8>) {
+        if let Some(message) = self.st.open_group(&payload) {
+            self.group_message(Tagged { message, tag }, ts);
             return;
         }
         if self.answered(&payload) {
@@ -23,7 +23,7 @@ impl Engine {
             Ok((device, plain)) => self.said(ts, device, &plain),
             // a group whose invite has not arrived yet, perhaps
             Err(CryptoError::NoSession) => {
-                if !self.st.keep_sealed(PendingSealed { ts, payload }) {
+                if !self.st.keep_sealed(PendingSealed { ts, tag, payload }) {
                     self.never_read();
                 }
                 self.dirty = true;
@@ -76,7 +76,8 @@ impl Engine {
         }
     }
 
-    pub(super) fn group_message(&mut self, gm: GroupMessage, ts: u64) {
+    pub(super) fn group_message(&mut self, msg: Tagged, ts: u64) {
+        let gm = &msg.message;
         // the relay's name for them is their device
         let from = self.owner(&gm.sender);
         // that of a channel, perhaps
@@ -85,12 +86,18 @@ impl Engine {
         let member = |p: &IdentityKey| group.is_some_and(|g| g.state.members.contains(p));
         let from = from.filter(member);
         let (from, result) = match from {
-            Some(p) => (p, self.st.group_keys.decrypt(&gm)),
+            Some(p) => (p, self.st.group_keys.decrypt(&self.id.public, &msg)),
             None => (gm.sender, Err(CryptoError::NoSession)),
         };
         match result {
             // read all the same: their key moves on with each message
-            Ok(_) if self.st.blocked.contains_key(&from) => {}
+            Ok(plain) if self.st.blocked.contains_key(&from) => {
+                // what keeps the group working counts all the same
+                if let Ok(c @ (GroupContent::Changed(_) | GroupContent::Voice(_))) = decode(&plain)
+                {
+                    self.group_content(g, from, ts, c, &gm.group);
+                }
+            }
             Ok(plain) => {
                 if let Ok(content) = decode(&plain) {
                     if from != self.me() {
@@ -101,7 +108,7 @@ impl Engine {
             }
             Err(CryptoError::NoSession) => {
                 // the sender key (or group invite) has not arrived yet
-                for key in self.st.keep_for_later(PendingGroup { msg: gm, ts }) {
+                for key in self.st.keep_for_later(PendingGroup { msg, ts }) {
                     self.unopened(self.st.group_of_key(&key).unwrap_or(key));
                 }
             }
@@ -147,6 +154,32 @@ impl Engine {
                     self.messages_removed(g, from, &ids);
                 }
             }
+            // our devices tell each other otherwise
+            _ if from == self.me() => {}
+            GroupContent::Changed(delta) => {
+                if delta.group == g {
+                    self.group_delta(from, *delta);
+                }
+            }
+            GroupContent::Member {
+                name,
+                picture,
+                status,
+                commands,
+            } => {
+                let person = Person {
+                    name,
+                    picture,
+                    status,
+                };
+                self.is_called(from, g, person);
+                if let Some(commands) = commands {
+                    self.is_bot(from, commands);
+                }
+            }
+            GroupContent::Status(status) => self.peer_status(from, status),
+            GroupContent::Cards(cards) => self.cards(from, g, cards),
+            GroupContent::Voice(room) => self.peer_presence(from, ts, g, room),
         }
     }
 
@@ -185,12 +218,23 @@ impl Engine {
     }
 
     pub(super) fn retry_pending_group(&mut self) {
-        for (ts, gm) in self.st.take_openable() {
-            self.group_message(gm, ts);
+        // one of them may change the group, and open others
+        if self.retrying.is_some() {
+            self.retrying = Some(true);
+            return;
         }
-        let pending: Vec<PendingGroup> = self.st.pending_group.drain(..).collect();
-        for p in pending {
-            self.group_message(p.msg, p.ts);
+        loop {
+            self.retrying = Some(false);
+            for (ts, gm) in self.st.take_openable() {
+                self.group_message(gm, ts);
+            }
+            let pending: Vec<PendingGroup> = self.st.pending_group.drain(..).collect();
+            for p in pending {
+                self.group_message(p.msg, p.ts);
+            }
+            if self.retrying.take() != Some(true) {
+                return;
+            }
         }
     }
 
@@ -256,6 +300,9 @@ impl Engine {
             DirectContent::Restored => self.peer_restored(from),
             DirectContent::Lifetime(secs) => self.peer_lifetime(from, secs),
             DirectContent::GroupState(state) => self.group_state(from, state),
+            DirectContent::GroupChanged(delta) => self.group_delta(from, delta),
+            DirectContent::WhichGroup { group } => self.which_group(from, group),
+            DirectContent::Cards { group, cards } => self.cards(from, group, cards),
             DirectContent::GroupLeave { group } => self.left_group(from, group),
             DirectContent::NotJoining { group } => self.not_joining(from, group),
             DirectContent::Join { group, link } => self.asked_to_join(from, group, link),

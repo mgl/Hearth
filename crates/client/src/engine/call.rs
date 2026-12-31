@@ -494,9 +494,18 @@ impl Engine {
         members: &BTreeSet<IdentityKey>,
         room: Option<String>,
     ) {
-        for m in members {
-            let room = room.clone();
-            self.send_direct(*m, DirectContent::VoicePresence { group, room }, None);
+        // told once to all, unless some are not to know
+        let all = self.st.groups.get(&group).is_some_and(|gr| {
+            let people = gr.state.members.len() - gr.state.bots.len();
+            gr.state.is_large() && members.len() + 1 >= people
+        });
+        if all {
+            self.group_tell(group, GroupContent::Voice(room.clone()));
+        } else {
+            for m in members {
+                let room = room.clone();
+                self.send_direct(*m, DirectContent::VoicePresence { group, room }, None);
+            }
         }
         self.tell_own(&Own::Voice { group, room });
     }

@@ -258,3 +258,43 @@ async fn only_messages_wake_the_devices_of_a_group() {
         c.carry().await;
     }
 }
+
+#[tokio::test]
+async fn who_was_expelled_reads_nothing_more_before_the_group_has_another_secret() {
+    let mut c = Club::new("expelled").await;
+    c.says(BOB, "general", "one").await.unwrap();
+    let (group, member) = (c.g, c.id(EVE));
+    let given = |c: &Club, who: usize| {
+        c.all[BOB].e.st.own_keys[&group]
+            .sent_to
+            .contains(&c.all[who].device())
+    };
+    assert!(given(&c, EVE) && given(&c, ANN));
+    let bob = &mut c.all[BOB].e;
+    bob.command(Command::RemoveGroupMember { group, member });
+    let secret = bob.st.groups[&group].state.secret;
+    assert_eq!(bob.st.groups[&group].leaked, Some(secret));
+    let key = |e: &Engine| encode(&e.st.own_keys[&group].key).unwrap();
+    let first = key(bob);
+    let conv = ConvId::Group(group);
+    let mut says = |body: &str| {
+        let (channel, body) = (Some("general".into()), body.into());
+        let reply = None;
+        bob.command(Command::SendText {
+            conv,
+            channel,
+            body,
+            reply,
+        });
+        key(bob)
+    };
+    let second = says("two");
+    let third = says("three");
+    // what stays the same as a key moves on: what the readers' come from
+    let same = |a: &[u8], b: &[u8]| a.windows(32).any(|w| b.windows(32).any(|x| x == w));
+    assert!(!same(&first, &second) && same(&second, &third));
+    assert!(!given(&c, EVE));
+    c.carry().await;
+    assert_ne!(c.state(BOB).unwrap().secret, secret);
+    assert_eq!(c.texts(ANN), ["one", "two", "three"]);
+}

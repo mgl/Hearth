@@ -19,6 +19,8 @@ The first release. Hearth has:
 - **Roles and moderation** in groups: roles with a color, channels that only some
   read or write in, moderators who delete messages, remove and ban members. Who
   joins gets the last 200 messages and the pinned ones, if the group wants it.
+- **Large groups**: up to 1,000 members, 100 channels, 50 voice rooms and 50
+  roles. A message costs each member the same whatever their number.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, quoted, selected and copied, marked as unread, or set to disappear.
   Read receipts, off by default. The pictures, files and pinned messages of each

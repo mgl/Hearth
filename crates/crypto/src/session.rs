@@ -8,12 +8,16 @@ use crate::ratchet::{Ratchet, RatchetMessage};
 use crate::seal::{SharedSeal, seal_first};
 use crate::x3dh::{self, PrekeyHeader, PrekeyStore};
 use crate::{CryptoError, Result};
-use hearth_proto::{PrekeyBundle, SignedPrekey};
+use hearth_proto::{KEM_PUBLIC, PrekeyBundle};
 use serde::{Deserialize, Serialize};
+use serde_big_array::BigArray;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_SESSIONS_PER_PEER: usize = 3;
 const PAD_BLOCK: usize = 64;
+/// Parts in which sessions are saved ([`SessionStore::shelf`]).
+pub const SHELVES: usize = 64;
 
 /// What the first envelopes of a session hold: the handshake goes with each
 /// message until the peer answers, or the relay keeps one for it.
@@ -27,7 +31,9 @@ struct First {
 #[derive(Clone, Serialize, Deserialize)]
 struct Pending {
     header: PrekeyHeader,
-    to: SignedPrekey,
+    key: [u8; 32],
+    #[serde(with = "BigArray")]
+    kem: [u8; KEM_PUBLIC],
     /// Since when the relay keeps a message with the handshake: the peer gets
     /// it before the next ones, which do without.
     kept: Option<u64>,
@@ -48,7 +54,42 @@ struct Session {
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct SessionStore {
     peers: HashMap<IdentityKey, Vec<Session>>,
+    #[serde(skip)]
+    versions: Versions,
 }
+
+/// Those of each shelf: another one after each change, never used twice in
+/// this process.
+#[derive(Clone)]
+struct Versions([u64; SHELVES]);
+
+impl Default for Versions {
+    fn default() -> Self {
+        Self(std::array::from_fn(|_| new_version()))
+    }
+}
+
+impl Versions {
+    /// The sessions with `peer` change.
+    fn touch(&mut self, peer: &IdentityKey) {
+        self.0[shelf_of(peer)] = new_version();
+    }
+}
+
+fn new_version() -> u64 {
+    // 0 is that of a shelf not read
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Where the sessions with `peer` are. IDs are keys: spread evenly.
+fn shelf_of(peer: &IdentityKey) -> usize {
+    usize::from(peer[0]) % SHELVES
+}
+
+/// The sessions with some peers, to save apart.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Shelf(Vec<(IdentityKey, Vec<Session>)>);
 
 /// The key of a session's envelopes, which a leak of its later states does
 /// not turn into one of its messages.
@@ -65,6 +106,35 @@ fn decode<'a, T: Deserialize<'a>>(b: &'a [u8]) -> Result<T> {
 }
 
 impl SessionStore {
+    /// How many peers we have sessions with.
+    pub fn len(&self) -> usize {
+        self.peers.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.peers.is_empty()
+    }
+
+    /// The version of each shelf that is not empty. The same one means the
+    /// same sessions.
+    pub fn shelves(&self) -> impl Iterator<Item = (usize, u64)> {
+        let used: std::collections::BTreeSet<_> = self.peers.keys().map(shelf_of).collect();
+        used.into_iter().map(|n| (n, self.versions.0[n]))
+    }
+
+    /// What the shelf `n` holds.
+    pub fn shelf(&self, n: usize) -> Shelf {
+        let peers = self.peers.iter().filter(|(p, _)| shelf_of(p) == n);
+        Shelf(peers.map(|(p, s)| (*p, s.clone())).collect())
+    }
+
+    /// Take back what a shelf held. Its version, if it is one: 0 otherwise.
+    pub fn put(&mut self, shelf: Shelf) -> u64 {
+        let first = shelf.0.first().map(|(p, _)| shelf_of(p));
+        self.peers.extend(shelf.0);
+        first.map_or(0, |n| self.versions.0[n])
+    }
+
     pub fn has_session(&self, peer: &IdentityKey) -> bool {
         self.peers
             .get(peer)
@@ -86,15 +156,19 @@ impl SessionStore {
         let mut pending = sessions.filter_map(|s| s.pending.as_mut());
         if let Some(p) = pending.find(|p| p.header.ephemeral == handshake) {
             p.kept = Some(now);
+            self.versions.touch(peer);
         }
     }
 
     /// Send again, with the next message, the handshakes that the relay has
     /// kept since `before` or earlier: it may no longer have them.
     pub fn repeat_handshakes(&mut self, before: u64) {
-        let sessions = self.peers.values_mut().flatten();
-        for p in sessions.filter_map(|s| s.pending.as_mut()) {
-            p.kept = p.kept.filter(|t| *t > before);
+        for (peer, sessions) in &mut self.peers {
+            for p in sessions.iter_mut().filter_map(|s| s.pending.as_mut()) {
+                if p.kept.take_if(|t| *t <= before).is_some() {
+                    self.versions.touch(peer);
+                }
+            }
         }
     }
 
@@ -103,13 +177,14 @@ impl SessionStore {
     pub fn start(&mut self, me: &Identity, bundle: &PrekeyBundle) -> Result<IdentityKey> {
         let r = x3dh::initiate(me, bundle)?;
         let peer = id_of(&bundle.key);
-        let to = bundle.signed_prekey.clone();
+        let to = &bundle.signed_prekey;
         let session = Session {
             seal: session_seal(&r.sk),
             ratchet: Ratchet::init_initiator(r.sk, to.key, r.ad)?,
             pending: Some(Box::new(Pending {
                 header: r.header,
-                to,
+                key: to.key,
+                kem: to.kem,
                 kept: None,
             })),
             origin: None,
@@ -119,6 +194,7 @@ impl SessionStore {
     }
 
     fn insert(&mut self, peer: IdentityKey, s: Session) {
+        self.versions.touch(&peer);
         let v = self.peers.entry(peer).or_default();
         v.insert(0, s);
         v.truncate(MAX_SESSIONS_PER_PEER);
@@ -131,11 +207,12 @@ impl SessionStore {
             .iter_mut()
             .find(|s| s.ratchet.can_send())
             .ok_or(CryptoError::NoSession)?;
+        self.versions.touch(peer);
         let msg = s.ratchet.encrypt(&pad(plaintext, PAD_BLOCK))?;
         match &s.pending {
             Some(p) if p.kept.is_none() => {
                 let prekey = p.header.clone();
-                seal_first(&p.to.key, &p.to.kem, &encode(&First { prekey, msg })?)
+                seal_first(&p.key, &p.kem, &encode(&First { prekey, msg })?)
             }
             _ => Ok(s.seal.seal(&encode(&msg)?)),
         }
@@ -153,6 +230,7 @@ impl SessionStore {
         for (peer, sessions) in &mut self.peers {
             if let Some(i) = sessions.iter().position(|s| s.seal.matches(sealed)) {
                 let msg = decode(&sessions[i].seal.open(sealed)?)?;
+                self.versions.touch(peer);
                 return Ok((*peer, read(sessions, i, &msg)?));
             }
         }
@@ -164,6 +242,7 @@ impl SessionStore {
         if let Some(sessions) = self.peers.get_mut(&peer) {
             let same = |s: &Session| s.origin == Some(prekey.ephemeral);
             if let Some(i) = sessions.iter().position(same) {
+                self.versions.touch(&peer);
                 return Ok((peer, read(sessions, i, &msg)?));
             }
         }
@@ -186,6 +265,7 @@ impl SessionStore {
     /// original writes on. A new session is needed to send, or a message
     /// from the peer.
     pub fn stop_sending(&mut self) {
+        self.versions = Versions::default();
         for s in self.peers.values_mut().flatten() {
             s.ratchet.stop_sending();
             s.pending = None;
@@ -193,6 +273,7 @@ impl SessionStore {
     }
 
     pub fn forget(&mut self, peer: &IdentityKey) {
+        self.versions.touch(peer);
         self.peers.remove(peer);
     }
 }
@@ -531,5 +612,73 @@ mod tests {
             }
         }
         assert_eq!(heavy, 3, "an ML-KEM key now and then");
+    }
+
+    /// What is saved is what the version says: a change that leaves it the
+    /// same would be lost.
+    #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
+    fn each_change_gives_a_shelf_another_version() {
+        let (mut a, mut b) = (Party::new(), Party::new());
+        let (a_id, b_id) = (a.id.public, b.id.public);
+        let version = |p: &Party| p.sess.shelves().map(|(_, v)| v).collect::<Vec<_>>();
+        assert!(a.sess.is_empty() && version(&a).is_empty());
+        let mut seen = vec![version(&a), version(&b)];
+        let mut other = |p: &Party, what: &str| {
+            let v = version(p);
+            assert_eq!(v, version(p));
+            assert!(!seen.contains(&v), "{what}");
+            seen.push(v);
+        };
+        a.sess.start(&a.id, &b.bundle(true)).unwrap();
+        other(&a, "started");
+        assert_eq!((a.sess.len(), a.sess.is_empty()), (1, false));
+        let handshake = a.sess.handshake(&b_id).unwrap();
+        let one = a.sess.seal(&b_id, b"one").unwrap();
+        other(&a, "sealed");
+        let two = a.sess.seal(&b_id, b"two").unwrap();
+        other(&a, "sealed again");
+        a.sess.handshake_kept(&b_id, handshake, 5);
+        other(&a, "kept");
+        a.sess.repeat_handshakes(5);
+        other(&a, "repeated");
+        b.recv(&a_id, &one).unwrap();
+        other(&b, "a first message");
+        b.recv(&a_id, &two).unwrap();
+        other(&b, "another with its handshake");
+        let answer = b.sess.seal(&a_id, b"hi").unwrap();
+        other(&b, "answered");
+        a.recv(&b_id, &answer).unwrap();
+        other(&a, "heard");
+
+        // on the shelf of the peer, and back
+        let (n, v) = a.sess.shelves().next().unwrap();
+        assert_eq!(n, shelf_of(&b_id));
+        assert!(a.sess.shelf((n + 1) % SHELVES).0.is_empty());
+        let mut back = SessionStore::default();
+        assert_eq!(back.put(Shelf(vec![])), 0);
+        let put = back.put(a.sess.shelf(n));
+        assert_eq!(back.shelves().collect::<Vec<_>>(), [(n, put)]);
+        assert!(put != v && put != 0);
+        a.sess = back;
+        let m = a.sess.seal(&b_id, b"still").unwrap();
+        assert_eq!(b.recv(&a_id, &m).unwrap(), b"still");
+
+        a.sess.stop_sending();
+        other(&a, "stopped");
+        a.sess.forget(&b_id);
+        assert!(version(&a).is_empty());
+        a.sess.start(&a.id, &b.bundle(true)).unwrap();
+        other(&a, "started again");
+    }
+
+    #[test]
+    fn peers_are_spread_over_the_shelves() {
+        let mut all = SessionStore::default();
+        all.peers.extend((0..=255).map(|n| ([n; 32], Vec::new())));
+        assert_eq!(all.len(), 256);
+        let shelves: Vec<_> = all.shelves().map(|(n, _)| n).collect();
+        assert_eq!(shelves, (0..SHELVES).collect::<Vec<_>>());
+        assert!(shelves.iter().all(|n| all.shelf(*n).0.len() == 4));
     }
 }

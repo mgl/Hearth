@@ -1,12 +1,13 @@
-//! What grows with the messages, saved apart from the rest of the state: those
-//! of each conversation, and the ids of those already taken.
+//! What grows with the messages and with the people, saved apart from the rest
+//! of the state: the messages of each conversation, the ids of those already
+//! taken, and the sessions once there are many.
 //!
 //! The state changes with every message (ratchets, queues), the messages of a
 //! conversation only with its own, and mostly the last ones. Each conversation
 //! is therefore cut into pages of at most [`PAGE`] messages, each sealed on
 //! its own, and a save writes only the pages that changed. The ids are in
-//! pages of [`IDS`]. The state lists the
-//! pages it goes with. A page is never overwritten: a change makes a new one,
+//! pages of [`IDS`], and the sessions on shelves, by peer: a message to a large
+//! group changes none of them. The state lists the pages it goes with. A page is never overwritten: a change makes a new one,
 //! and the old one goes once a state without it is saved. Whatever stops a
 //! save, the state on disk finds its pages.
 
@@ -16,6 +17,7 @@ use crate::api::{ConvId, MessageView, MsgId};
 use crate::seen::{self, Seen};
 use anyhow::{Context, Result, anyhow};
 use hearth_crypto::prims::{Aead, random};
+use hearth_crypto::session::SessionStore;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -186,7 +188,7 @@ impl Page {
         Ok(page)
     }
 
-    fn open<T: DeserializeOwned>(&self, sealed: &[u8]) -> Result<Vec<T>> {
+    fn open<T: DeserializeOwned>(&self, sealed: &[u8]) -> Result<T> {
         let pt = Aead::new(&self.key)
             .open_to_vec(self.nonce, &[], sealed)
             .map_err(|_| anyhow!("not the page the state lists"))?;
@@ -217,6 +219,19 @@ struct Ids {
     len: usize,
 }
 
+/// Peers whose sessions stay in the state, at most: a page for each of so few
+/// would only make a save longer.
+pub(super) const PEERS: usize = 64;
+
+/// A page of sessions.
+#[derive(Clone, Serialize, Deserialize)]
+struct Sessions {
+    page: Page,
+    /// That of its shelf.
+    #[serde(skip)]
+    version: u64,
+}
+
 /// All the pages that go with a state, the oldest content first.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Pages {
@@ -224,12 +239,16 @@ pub struct Pages {
     seen: Vec<Ids>,
     /// How many ids they hold, without those of the first page that have gone.
     seen_len: usize,
+    /// None if they are in the state.
+    sessions: Vec<Sessions>,
 }
 
 impl Pages {
     pub fn ids(&self) -> impl Iterator<Item = &PageId> {
         let messages = self.messages.values().flatten().map(|m| &m.page.id);
-        messages.chain(self.seen.iter().map(|i| &i.page.id))
+        let sessions = self.sessions.iter().map(|s| &s.page.id);
+        let seen = self.seen.iter().map(|i| &i.page.id);
+        messages.chain(seen).chain(sessions)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -246,7 +265,7 @@ impl Pages {
     pub fn open<F: Format>(&mut self, st: &mut F, read: ReadPage) -> Result<()> {
         for (conv, pages) in &mut self.messages {
             for m in pages {
-                match m.page.open(&read(&m.page.id)?) {
+                match m.page.open::<Vec<_>>(&read(&m.page.id)?) {
                     Ok(messages) => m.version = st.add_page(*conv, messages),
                     Err(e) => tracing::error!("some messages of a conversation are lost: {e:#}"),
                 }
@@ -254,7 +273,7 @@ impl Pages {
         }
         let mut ids = VecDeque::with_capacity(self.seen_len);
         for i in &mut self.seen {
-            match i.page.open(&read(&i.page.id)?) {
+            match i.page.open::<Vec<_>>(&read(&i.page.id)?) {
                 Ok(some) => {
                     (i.first, i.len) = (F::first_id(&some), some.len());
                     ids.extend(some);
@@ -265,6 +284,12 @@ impl Pages {
         ids.drain(..ids.len().saturating_sub(self.seen_len));
         if !ids.is_empty() {
             st.set_seen(ids);
+        }
+        for s in &mut self.sessions {
+            match s.page.open(&read(&s.page.id)?) {
+                Ok(shelf) => s.version = st.add_sessions(shelf),
+                Err(e) => tracing::error!("the sessions with some people are lost: {e:#}"),
+            }
         }
         Ok(())
     }
@@ -292,6 +317,25 @@ impl Pages {
             all.insert(*conv, pages);
         }
         Ok(all)
+    }
+
+    /// The same for the sessions, by shelf.
+    fn sessions(
+        &self,
+        sessions: &SessionStore,
+        new: &mut Vec<(PageId, Vec<u8>)>,
+    ) -> Result<Vec<Sessions>> {
+        if sessions.len() <= PEERS {
+            return Ok(Vec::new());
+        }
+        let page = |(shelf, version)| match self.sessions.iter().find(|s| s.version == version) {
+            Some(s) => Ok(s.clone()),
+            None => Ok(Sessions {
+                page: Page::seal(&sessions.shelf(shelf), new)?,
+                version,
+            }),
+        };
+        sessions.shelves().map(page).collect()
     }
 
     /// The same for the ids: mostly, some are added to the last page.
@@ -351,6 +395,7 @@ impl Changes {
             messages: saved.messages(&st.history, &mut new)?,
             seen: saved.seen(&st.seen, &mut new)?,
             seen_len: st.seen.ids().len(),
+            sessions: saved.sessions(&st.sessions, &mut new)?,
         };
         let kept: HashSet<_> = pages.ids().collect();
         let old = saved.ids().filter(|id| !kept.contains(id)).copied();
@@ -365,7 +410,12 @@ pub fn encode(pages: &Pages, st: &mut State) -> Result<Vec<u8>> {
         std::mem::take(&mut st.history),
         std::mem::take(&mut st.seen),
     );
+    let apart = !pages.sessions.is_empty();
+    let sessions = apart.then(|| std::mem::take(&mut st.sessions));
     let encoded = postcard::to_allocvec(&(pages, &*st));
     (st.history, st.seen) = (history, seen);
+    if let Some(sessions) = sessions {
+        st.sessions = sessions;
+    }
     Ok(encoded?)
 }

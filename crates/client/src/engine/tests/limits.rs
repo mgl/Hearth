@@ -26,7 +26,7 @@ impl Bench {
     fn sends(&mut self, req: u32, to: &[IdentityKey], msg: Option<(ConvId, MsgId)>) {
         self.e.st.outbox.push_back(OutboxItem {
             req,
-            to: to.to_vec(),
+            to: to.iter().map(|d| (*d, [0; 16])).collect(),
             payload: vec![],
             msg,
             created: 0,
@@ -80,7 +80,7 @@ async fn messages_that_were_never_read_are_told_once() {
     let mut b = Bench::new("unread");
     let mut key = OwnSenderKey::generate();
     let mut early = |b: &mut Bench| {
-        b.e.group_message(key.encrypt(*GROUP, *PEER, &[b.e.me()], &[]), 0);
+        b.e.group_message(b.sealed_by(&mut key, *GROUP, *PEER, &[]), 0);
     };
     for _ in 0..PENDING_GROUP_MAX {
         early(&mut b);
@@ -95,11 +95,11 @@ async fn messages_that_were_never_read_are_told_once() {
     let mut b = Bench::new("unknown");
     let sealed = SharedSeal::group(&random()).seal(b"hello");
     for _ in 0..PENDING_SEALED_MAX {
-        b.e.deliver(0, sealed.clone());
+        b.e.deliver(0, [0; 16], sealed.clone());
     }
     assert_eq!(b.e.st.pending_sealed.len(), PENDING_SEALED_MAX);
     assert!(b.warned().is_empty());
-    b.e.deliver(0, sealed);
+    b.e.deliver(0, [0; 16], sealed);
     b.warned_of("could not be read");
 }
 
@@ -292,7 +292,7 @@ async fn a_full_group_says_so() {
     b.e.command(add(vec![there]));
     assert!(b.warned().is_empty());
     b.e.command(add(crowd(2)));
-    b.warned_of("at most 256 members: 2 left out");
+    b.warned_of("at most 1000 members: 2 left out");
 
     b.e.command(Command::SetGroupLink { group, on: true });
     let link = b.e.st.groups[&group].state.link.unwrap();
@@ -309,7 +309,7 @@ async fn a_full_group_says_so() {
     assert!(b.warned().is_empty());
     let name = "more".to_string();
     b.e.command(Command::AddChannel { group, name });
-    b.warned_of("at most 50 channels");
+    b.warned_of("at most 100 channels");
 
     b.e.st.groups.clear();
     b.e.command(create(crowd(MAX_MEMBERS)));

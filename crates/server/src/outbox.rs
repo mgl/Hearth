@@ -111,6 +111,7 @@ mod tests {
         ServerMsg::Deliver {
             id: 1,
             ts: 1,
+            tag: [0; 16],
             payload: vec![0; bytes].into(),
         }
     }

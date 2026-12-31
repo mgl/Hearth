@@ -22,8 +22,6 @@ const REFILL: f64 = 10.0;
 const STORAGE_SHARE: u64 = 8;
 /// It may fill that much in any case.
 const STORAGE_LEAST: u64 = 1 << 20;
-/// What a message takes besides its content.
-pub const MESSAGE_COST: u64 = 256;
 /// Connections being made, all networks together, beyond which an address must
 /// show that it is its own.
 const PENDING: usize = 32;

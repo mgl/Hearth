@@ -67,6 +67,7 @@ impl Engine {
             // logged by the panic hook
             tracing::error!("a message could not be handled");
             self.mirroring = false;
+            self.retrying = None;
             self.notice(About::Broken, |_| {
                 text!(
                     "A message could not be read: it made the app fail. The app goes on without it."
@@ -205,6 +206,7 @@ impl Engine {
             who: device,
             pass: self.st.passes.get(&device).copied(),
             wake: wakes && !self.st.own_devices.keys().any(|d| d == device),
+            tag: Tag::default(),
         }
     }
 }

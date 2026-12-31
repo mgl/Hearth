@@ -117,7 +117,8 @@ impl Engine {
             .into_iter()
             .flatten()
         {
-            self.enqueue(devices.clone(), e.payload, e.msg, false);
+            let to = devices.iter().map(|d| (*d, e.tagger.tag(d))).collect();
+            self.enqueue_with(to, e.payload, e.msg, false, None, false);
         }
     }
 
@@ -352,7 +353,22 @@ pub(super) mod tests {
     use hearth_crypto::devices::{Device, Root, SignedDevices};
     use hearth_crypto::token::{Grant, Issuer};
 
+    /// What the relay is to hand to each of `to`.
+    #[derive(Clone)]
+    pub(in crate::engine) struct Envelope {
+        to: Vec<Recipient>,
+        pub(in crate::engine) payload: Vec<u8>,
+    }
+
     impl Bench {
+        /// The relay gives this one what is for it in `e`.
+        pub(in crate::engine) fn gets(&mut self, e: &Envelope) {
+            let us = self.device();
+            for r in e.to.iter().filter(|r| r.who == us) {
+                self.e.deliver(now_millis(), r.tag, e.payload.clone());
+            }
+        }
+
         pub(in crate::engine) fn device(&self) -> IdentityKey {
             self.e.id.public
         }
@@ -380,10 +396,11 @@ pub(super) mod tests {
 
         /// The recipients and content of the messages sent since the last
         /// call.
-        pub(in crate::engine) async fn envelopes(&mut self) -> Vec<(Vec<IdentityKey>, Vec<u8>)> {
+        pub(in crate::engine) async fn envelopes(&mut self) -> Vec<(Vec<IdentityKey>, Envelope)> {
             let sent = |m| match m {
                 ClientMsg::Send { to, payload, .. } => {
-                    Some((to.into_iter().map(|r| r.who).collect(), payload))
+                    let who = to.iter().map(|r| r.who).collect();
+                    Some((who, Envelope { to, payload }))
                 }
                 _ => None,
             };
@@ -444,9 +461,9 @@ pub(super) mod tests {
             if sent.is_empty() {
                 return;
             }
-            for (to, payload) in sent {
-                for b in all.iter_mut().filter(|b| to.contains(&b.device())) {
-                    b.e.deliver(now_millis(), payload.clone());
+            for (_, envelope) in sent {
+                for b in all.iter_mut() {
+                    b.gets(&envelope);
                 }
             }
         }

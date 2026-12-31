@@ -55,9 +55,8 @@ async fn strangers_do_not_fill_a_mailbox() {
     let mut mallory = Peer::anonymous(server.addr).await;
     // 8 MiB for all strangers; the wrong pass is none
     let wrong = Recipient {
-        who: bob,
         pass: Some([1; 16]),
-        wake: false,
+        ..bob.into()
     };
     let mut stored = 0;
     for i in 0..400 {

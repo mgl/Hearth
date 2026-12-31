@@ -15,6 +15,7 @@ pub mod commands;
 mod congestion;
 mod content;
 pub mod decoded;
+mod delta;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;
 mod engine;
@@ -60,8 +61,10 @@ mod web;
 pub mod fuzz {
     pub use crate::admins::Admin;
     pub use crate::content::{
-        Beat, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part, Said,
+        Beat, Card, Change, DirectContent, FileRef, GroupContent, GroupState, Message, Own, Part,
+        Said,
     };
+    pub use crate::delta::GroupDelta;
     pub use crate::engine::bench::Bench;
     pub use crate::net::proxy::fuzz_answer as proxy_answer;
     pub use crate::rights::BotAccess;

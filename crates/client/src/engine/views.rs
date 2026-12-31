@@ -56,10 +56,7 @@ impl Engine {
             roles: gr.state.roles.clone(),
             holders: gr.state.holders.clone(),
             banned: gr.state.banned.clone(),
-            under_us: (gr.state.members.iter())
-                .filter(|m| gr.state.moderates(&me, m))
-                .copied()
-                .collect(),
+            under_us: gr.state.moderated(&me),
             moderates: gr.state.moderates(&me, &NOBODY),
             past: gr.state.past,
             bots: (gr.state.bots.iter())

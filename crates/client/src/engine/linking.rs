@@ -544,16 +544,14 @@ mod tests {
 
         /// What it sends arrives at the address of the code of `main`.
         async fn asks(&mut self, main: &mut Self) {
-            for (_, payload) in self.envelopes().await {
-                main.e.asked(1, &payload);
+            for (_, envelope) in self.envelopes().await {
+                main.e.asked(1, &envelope.payload);
             }
         }
 
         async fn answers(&mut self, new: &mut Self) {
-            for (to, payload) in self.envelopes().await {
-                if to == [new.device()] {
-                    new.e.deliver(0, payload);
-                }
+            for (_, envelope) in self.envelopes().await {
+                new.gets(&envelope);
             }
         }
     }

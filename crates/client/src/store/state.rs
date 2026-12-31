@@ -19,10 +19,12 @@ use hearth_crypto::devices::{Device, Devices, Root, SignedDevices};
 use hearth_crypto::identity::{Identity, IdentitySecret};
 use hearth_crypto::prims::random;
 use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{GroupId, GroupKeyStore, GroupMessage, OwnSenderKey};
+use hearth_crypto::sender_key::{
+    GroupId, GroupKeyStore, GroupMessage, OwnSenderKey, Tagged, Tagger,
+};
 use hearth_crypto::session::SessionStore;
 use hearth_crypto::x3dh::PrekeyStore;
-use hearth_proto::{IdentityKey, Pass};
+use hearth_proto::{IdentityKey, Pass, Tag};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -73,7 +75,8 @@ pub struct OwnGroupKey {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OutboxItem {
     pub req: u32,
-    pub to: Vec<IdentityKey>,
+    /// Each with its own tag.
+    pub to: Vec<(IdentityKey, Tag)>,
     #[serde(with = "serde_bytes")]
     pub payload: Vec<u8>,
     pub msg: Option<(ConvId, MsgId)>,
@@ -109,6 +112,8 @@ pub struct PendingPlain {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingEnvelope {
     pub payload: Vec<u8>,
+    /// For their devices.
+    pub tagger: Tagger,
     pub msg: Option<(ConvId, MsgId)>,
 }
 
@@ -120,7 +125,7 @@ pub struct Person {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingGroup {
-    pub msg: GroupMessage,
+    pub msg: Tagged,
     pub ts: u64,
 }
 
@@ -128,6 +133,7 @@ pub struct PendingGroup {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingSealed {
     pub ts: u64,
+    pub tag: Tag,
     #[serde(with = "serde_bytes")]
     pub payload: Vec<u8>,
 }
@@ -603,6 +609,8 @@ impl State {
             | NotJoining { .. }
             | SenderKey(_)
             | VoicePresence { .. }
+            | GroupChanged(_)
+            | WhichGroup { .. }
             | Expel { .. } => false,
             GroupState(s) if self.groups.contains_key(&s.id) => false,
             GroupState(s) if self.asked_to_join(&s.id, from) => false,
@@ -637,21 +645,21 @@ impl State {
         let mut gone = Vec::new();
         let q = &mut self.pending_group;
         q.push_back(p);
-        let size = |p: &PendingGroup| p.msg.ciphertext.len();
+        let size = |p: &PendingGroup| p.msg.message.ciphertext.len();
         while q.len() > PENDING_GROUP_MAX || q.iter().map(size).sum::<usize>() > PENDING_GROUP_BYTES
         {
             let mut by_sender: BTreeMap<_, usize> = BTreeMap::new();
             for p in &*q {
-                *by_sender.entry(p.msg.sender).or_default() += size(p) + 1;
+                *by_sender.entry(p.msg.message.sender).or_default() += size(p) + 1;
             }
             let most = by_sender.into_iter().max_by_key(|(_, bytes)| *bytes);
             let first = q
                 .iter()
-                .position(|p| Some(p.msg.sender) == most.map(|m| m.0));
+                .position(|p| Some(p.msg.message.sender) == most.map(|m| m.0));
             let Some(old) = q.remove(first.unwrap_or(0)) else {
                 break;
             };
-            gone.push(old.msg.group);
+            gone.push(old.msg.message.group);
         }
         gone
     }
@@ -698,11 +706,14 @@ impl State {
 
     /// The kept envelopes that a group of ours now opens, in the order they
     /// arrived, with their relay time. The others stay.
-    pub fn take_openable(&mut self) -> Vec<(u64, GroupMessage)> {
+    pub fn take_openable(&mut self) -> Vec<(u64, Tagged)> {
         let mut opened = Vec::new();
         for p in std::mem::take(&mut self.pending_sealed) {
             match self.open_group(&p.payload) {
-                Some(gm) => opened.push((p.ts, gm)),
+                Some(message) => {
+                    let tag = p.tag;
+                    opened.push((p.ts, Tagged { message, tag }));
+                }
                 None => self.pending_sealed.push_back(p),
             }
         }

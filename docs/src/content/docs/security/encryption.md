@@ -28,11 +28,14 @@ the key at every message.
 Each member has a hash chain (Sender Keys), sent to the others over the direct
 sessions.
 
-- **Who writes**: all members have the chain, so each message also carries a
+- **Who writes**: all members have the chain, so each message also comes with a
   proof for each reader: 16 bytes of HMAC-SHA256, under a key that only the
-  writer and that reader have. No member can pass for another.
-- **Who reads**: keys change whenever someone leaves or is removed, who then
-  reads nothing more. A newcomer has no key to the past; the group may have
+  writer and that reader have. No member can pass for another. The relay hands
+  each device its own proof, which differs from the others.
+- **Who reads**: the group takes a new secret whenever someone leaves or is
+  removed, who then reads nothing more. The chains go on: what they give opens
+  nothing without that secret. Someone who comes back is given yet another
+  one, not that of what was said meanwhile. A newcomer has no key to the past; the group may have
   whoever lets them in [give them the last messages](#roles-and-channels).
 - **Who decides**: only the group's [administrators](#group-administrators)
   change it.
@@ -89,6 +92,9 @@ of changes that two administrators make at once.
   then decides, and the device whose change lost makes it again. If one of
   them made more changes while the other was offline, those of the other are
   lost.
+- A change is sent as what differs from the state before it, with a hash of
+  both. A member who has another one before asks that administrator for all of
+  it.
 - Members take a state only from an administrator of the one they have, and
   one that takes the role from none of those before them. One who was removed,
   or lost the role, changes nothing any more.
@@ -105,8 +111,7 @@ Roles, bans, and whom each channel is for are part of the group's state, so only
 administrators change them. Each member's app applies them to what it receives.
 
 - **Who reads a channel**: a channel that not everyone reads has its own Sender
-  Keys, sent only to its readers and renewed when one of them leaves or loses
-  access. The others get none of its messages. Its name is in the state, which
+  Keys, sent only to its readers and renewed when one of them loses access. The others get none of its messages. Its name is in the state, which
   all members have.
 - **Who writes**: the readers' apps drop what comes from someone who may not
   write there.
@@ -118,7 +123,11 @@ administrators change them. Each member's app applies them to what it receives.
   and each app checks that they may. One who removes a member is obeyed at once,
   but the group's secret changes only when an administrator is online: until
   then, that member can still open the outside of the group's envelopes, not the
-  messages, whose keys changed.
+  messages, for whoever writes takes another chain first.
+- **In a group of more than 100**, members do not introduce themselves to each
+  other. Who joins tells their name to the administrator who let them in, who
+  tells the others: until someone writes, an administrator could give them
+  another name. Their ID is what counts.
 - **The last messages, given to a newcomer**, are a copy made by the
   administrator who lets them in. Nothing proves who wrote them, nor that none is
   missing: the app says who gave them.

@@ -29,26 +29,35 @@ impl Engine {
         }
     }
 
-    /// `from` says that they are a bot.
+    /// `from` says to us alone that they are a bot.
     pub(super) fn peer_bot(&mut self, from: IdentityKey, commands: Vec<BotCommand>) {
+        for g in self.is_bot(from, commands) {
+            self.pass_card(from, g, false, true);
+        }
+    }
+
+    /// `from` is a bot with these commands. The groups they are in, if that is
+    /// new.
+    pub(super) fn is_bot(&mut self, from: IdentityKey, commands: Vec<BotCommand>) -> Vec<GroupId> {
         let theirs = |gr: &Group| gr.state.members.contains(&from);
         let groups = self.st.groups.iter().filter(|(_, gr)| theirs(gr));
         let groups: Vec<_> = groups.map(|(g, _)| *g).collect();
         if groups.is_empty() && !self.st.contacts.contains_key(&from) {
-            return;
+            return Vec::new();
         }
         let commands = clean_commands(commands);
         if self.st.bots.get(&from) == Some(&commands) {
-            return;
+            return Vec::new();
         }
         self.st.bots.insert(from, commands);
         self.forget_bots();
         self.dirty = true;
         self.emit_contact(&from);
-        for g in groups {
-            self.mark_bots(g);
-            self.emit_group(&g);
+        for g in &groups {
+            self.mark_bots(*g);
+            self.emit_group(g);
         }
+        groups
     }
 
     /// Forget those who are nothing to us any more.
@@ -161,7 +170,8 @@ impl Engine {
         let group = self.st.groups.get(&g);
         let member = group.is_some_and(|gr| gr.state.members.contains(&from));
         // to anyone else, it would pass for what the whole group was told
-        if member && self.st.bot.is_some() {
+        let about_all = matches!(content, GroupContent::Changed(_));
+        if member && (self.st.bot.is_some() || about_all) {
             self.group_content(g, from, ts, content, &g);
         }
     }

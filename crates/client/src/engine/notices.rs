@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(b.noticed().len(), 1, "a group we do not know");
         let mut key = OwnSenderKey::generate();
         for _ in 0..PENDING_GROUP_MAX + 2 {
-            let msg = key.encrypt(g, *PEER, &[b.e.me()], &[]);
+            let msg = b.sealed_by(&mut key, g, *PEER, &[]);
             b.e.group_message(msg, 0);
         }
         let text = "Messages of “team” are left out: the keys to read them did not come.";

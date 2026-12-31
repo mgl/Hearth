@@ -151,9 +151,15 @@ impl Engine {
             self.send_profile_if_needed(p);
         }
         let groups = self.st.groups.iter().filter(|(_, g)| g.accepted);
-        let members = groups.flat_map(|(g, gr)| gr.state.members.iter().map(|m| (*m, *g)));
+        let (large, small): (Vec<_>, Vec<_>) = groups.partition(|(_, gr)| gr.state.is_large());
+        let large: Vec<_> = large.into_iter().map(|(g, _)| *g).collect();
+        let small = small.into_iter();
+        let members = small.flat_map(|(g, gr)| gr.state.members.iter().map(|m| (*m, *g)));
         for (m, g) in members.collect::<Vec<_>>() {
             self.tell_member(m, g, false);
+        }
+        for g in large {
+            self.tell_crowd(&g, false);
         }
         self.emit(Event::Profile {
             display_name: self.st.display_name.clone(),

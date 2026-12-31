@@ -1,6 +1,6 @@
 use super::cut;
 use super::history::Pages;
-use super::history::{IDS, PAGE};
+use super::history::{IDS, PAGE, PEERS};
 use super::seal::argon2_key;
 use super::*;
 use crate::api::{
@@ -8,9 +8,12 @@ use crate::api::{
 };
 use crate::content::{FileRef, GroupState, Message, Part};
 use crate::group::{Group, GroupEdit};
+use hearth_crypto::identity::Identity;
 use hearth_crypto::prims::random;
 use hearth_crypto::seal::SharedSeal;
-use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey};
+use hearth_crypto::sender_key::{GroupId, GroupMessage, OwnSenderKey, Tagged};
+use hearth_crypto::x3dh::PrekeyStore;
+use hearth_proto::PrekeyBundle;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -33,9 +36,20 @@ fn join(st: &mut State, name: &str, id: GroupId, secret: [u8; 32]) {
 }
 
 fn group_envelope(g: GroupId, secret: &[u8; 32], body: &[u8]) -> (GroupMessage, Vec<u8>) {
-    let gm = OwnSenderKey::generate().encrypt(g, [2; 32], &[], body);
+    let gm = OwnSenderKey::generate().encrypt(g, [2; 32], body);
     let sealed = SharedSeal::group(secret).seal(&postcard::to_allocvec(&gm).unwrap());
     (gm, sealed)
+}
+
+fn tagged(message: GroupMessage, tag: u8) -> Tagged {
+    let tag = [tag; 16];
+    Tagged { message, tag }
+}
+
+/// An envelope whose tag is its time.
+fn sealed(ts: u64, payload: Vec<u8>) -> PendingSealed {
+    let tag = [ts as u8; 16];
+    PendingSealed { ts, tag, payload }
 }
 
 #[test]
@@ -95,18 +109,18 @@ fn kept_envelopes_open_once_their_group_is_known() {
     let secret = random::<32>();
     let (first, e1) = group_envelope(id, &secret, b"early");
     let (second, e2) = group_envelope(id, &secret, b"early too");
-    st.keep_sealed(PendingSealed { ts: 1, payload: e1 });
-    st.keep_sealed(PendingSealed {
-        ts: 2,
-        payload: vec![7; 50],
-    });
-    st.keep_sealed(PendingSealed { ts: 3, payload: e2 });
+    st.keep_sealed(sealed(1, e1));
+    st.keep_sealed(sealed(2, vec![7; 50]));
+    st.keep_sealed(sealed(3, e2));
     assert!(st.take_openable().is_empty());
     assert_eq!(st.pending_sealed.len(), 3);
 
     // the invite arrives
     join(&mut st, "late", id, secret);
-    assert_eq!(st.take_openable(), [(1, first), (3, second)]);
+    assert_eq!(
+        st.take_openable(),
+        [(1, tagged(first, 1)), (3, tagged(second, 3))]
+    );
     let left: Vec<u64> = st.pending_sealed.iter().map(|p| p.ts).collect();
     assert_eq!(left, [2]);
 }
@@ -114,12 +128,8 @@ fn kept_envelopes_open_once_their_group_is_known() {
 #[test]
 fn unopened_envelopes_are_bounded_oldest_first() {
     let mut st = State::new(0);
-    let sealed = |ts, len| PendingSealed {
-        ts,
-        payload: vec![0; len],
-    };
     for ts in 0..PENDING_SEALED_MAX as u64 + 3 {
-        st.keep_sealed(sealed(ts, 10));
+        st.keep_sealed(sealed(ts, vec![0; 10]));
     }
     assert_eq!(st.pending_sealed.len(), PENDING_SEALED_MAX);
     assert_eq!(st.pending_sealed.front().unwrap().ts, 3);
@@ -127,14 +137,14 @@ fn unopened_envelopes_are_bounded_oldest_first() {
     let mut st = State::new(0);
     let big = PENDING_SEALED_BYTES / 4;
     for ts in 0..4 {
-        st.keep_sealed(sealed(ts, big));
+        st.keep_sealed(sealed(ts, vec![0; big]));
     }
     assert_eq!(st.pending_sealed.len(), 4, "exactly the limit is kept");
-    st.keep_sealed(sealed(4, 1));
+    st.keep_sealed(sealed(4, vec![0]));
     let left: Vec<u64> = st.pending_sealed.iter().map(|p| p.ts).collect();
     assert_eq!(left, [1, 2, 3, 4]);
     // one envelope over the limit on its own is not kept
-    st.keep_sealed(sealed(5, PENDING_SEALED_BYTES + 1));
+    st.keep_sealed(sealed(5, vec![0; PENDING_SEALED_BYTES + 1]));
     assert!(st.pending_sealed.is_empty());
 }
 
@@ -502,6 +512,62 @@ fn a_save_writes_only_the_conversations_that_changed() {
     assert_eq!((third.len(), third.intersection(&first).count()), (1, 1));
     drop(s);
     assert_eq!(opened(&dir), [None, Some(vec![1])]);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn many_sessions_are_saved_apart_where_they_changed() {
+    let (dir, mut s, mut st) = two_conversations();
+    let us = Identity::from_secret(&st.identity).unwrap();
+    let meet = |st: &mut State| {
+        let (id, keys) = (Identity::generate(), PrekeyStore::new(0));
+        let bundle = PrekeyBundle {
+            key: id.key().clone(),
+            signed_prekey: keys.signed_prekey(&id),
+            one_time: None,
+        };
+        st.sessions.start(&us, &bundle).unwrap()
+    };
+    let mut peers: Vec<_> = (0..PEERS).map(|_| meet(&mut st)).collect();
+    s.save(&mut st).unwrap();
+    let few = pages(&dir);
+    assert_eq!(few.len(), 2, "they are in the state");
+    peers.push(meet(&mut st));
+    s.save(&mut st).unwrap();
+    let all = pages(&dir);
+    let shelves = st.sessions.shelves().count();
+    assert_eq!(all.len(), 2 + shelves);
+    assert_eq!(st.sessions.len(), PEERS + 1, "and in memory still");
+
+    // each change writes one page again, also after a new start
+    drop(s);
+    let (mut s, mut st) = Storage::open(&dir, None, 0).unwrap();
+    assert!(peers.iter().all(|p| st.sessions.has_session(p)));
+    s.save(&mut st).unwrap();
+    assert_eq!(pages(&dir), all);
+    let mut before = all;
+    let changes: [fn(&mut State, &IdentityKey); 3] = [
+        |st, p| drop(st.sessions.seal(p, b"hello").unwrap()),
+        |st, p| {
+            let handshake = st.sessions.handshake(p).unwrap();
+            st.sessions.handshake_kept(p, handshake, 1);
+        },
+        |st, _| st.sessions.repeat_handshakes(2),
+    ];
+    for change in changes {
+        change(&mut st, &peers[0]);
+        s.save(&mut st).unwrap();
+        let now = pages(&dir);
+        assert_eq!(now.len(), before.len());
+        assert_eq!(now.intersection(&before).count(), now.len() - 1);
+        before = now;
+    }
+    st.sessions.forget(&peers[0]);
+    s.save(&mut st).unwrap();
+    assert_eq!(pages(&dir).len(), 2, "few again");
+    drop(s);
+    let (_s, st) = Storage::open(&dir, None, 0).unwrap();
+    assert!(!st.sessions.has_session(&peers[0]) && st.sessions.has_session(&peers[1]));
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -1055,9 +1121,12 @@ fn a_member_over_their_share_of_a_group_loses_their_own() {
 fn so_much_waits_for_a_key_and_each_message_counts() {
     let mut st = State::new(0);
     let msg = |who: u8, len: usize| {
-        let mut msg = OwnSenderKey::generate().encrypt([who; 16], [who; 32], &[], &[]);
+        let mut msg = OwnSenderKey::generate().encrypt([who; 16], [who; 32], &[]);
         msg.ciphertext = vec![0; len];
-        PendingGroup { msg, ts: 0 }
+        PendingGroup {
+            msg: tagged(msg, 0),
+            ts: 0,
+        }
     };
     assert!(st.keep_for_later(msg(1, PENDING_GROUP_BYTES)).is_empty());
     assert_eq!(st.keep_for_later(msg(2, 1)), [[1; 16]]);
@@ -1072,21 +1141,34 @@ fn so_much_waits_for_a_key_and_each_message_counts() {
 fn who_sends_too_much_ahead_of_their_key_loses_their_own() {
     let mut st = State::new(0);
     let msg = |who: u8, len: usize| PendingGroup {
-        msg: OwnSenderKey::generate().encrypt([1; 16], [who; 32], &[], &vec![0; len]),
+        msg: tagged(
+            OwnSenderKey::generate().encrypt([1; 16], [who; 32], &vec![0; len]),
+            0,
+        ),
         ts: 0,
     };
     st.keep_for_later(msg(1, 10));
     for _ in 0..12 {
         st.keep_for_later(msg(2, 1 << 20));
     }
-    let bytes: usize = (st.pending_group.iter().map(|p| p.msg.ciphertext.len())).sum();
+    let bytes: usize = (st
+        .pending_group
+        .iter()
+        .map(|p| p.msg.message.ciphertext.len()))
+    .sum();
     assert!(bytes <= PENDING_GROUP_BYTES);
-    assert_eq!(st.pending_group.front().unwrap().msg.sender, [1; 32]);
+    assert_eq!(
+        st.pending_group.front().unwrap().msg.message.sender,
+        [1; 32]
+    );
     for _ in 0..PENDING_GROUP_MAX * 2 {
         st.keep_for_later(msg(2, 10));
     }
     assert!(st.pending_group.len() <= PENDING_GROUP_MAX);
-    assert_eq!(st.pending_group.front().unwrap().msg.sender, [1; 32]);
+    assert_eq!(
+        st.pending_group.front().unwrap().msg.message.sender,
+        [1; 32]
+    );
 }
 
 #[test]

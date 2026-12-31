@@ -56,10 +56,10 @@ relay refuses anything on the wrong one (`BadRequest`).
    corrupted message never changes the session state.
 3. **Groups** use **Sender Keys**: each device of a member has one hash chain
    per group, and a key for each reader that proves who writes, sent to the
-   others over the pairwise sessions. The keys rotate whenever membership changes, so a removed member
+   others over the pairwise sessions. The group takes a new secret whenever someone leaves, so a removed member
    cannot read later messages. A channel that not everyone reads has
    [chains of its own](../../security/encryption/#roles-and-channels). The group itself (name, members, channels,
-   roles, administrators) is a state that administrators send to everyone, ordered so
+   roles, administrators) is a state that administrators change, ordered so
    that members agree without the relay's help
    ([how](../../security/encryption/#group-administrators)).
    That state lists the [bots](../../use/bots/) too. The others do not give their
@@ -71,8 +71,9 @@ relay refuses anything on the wrong one (`BadRequest`).
    ones under a key of the session, a group message under a key derived from
    the group secret. The relay sees neither the
    headers nor the sender: the client sends over its anonymous connection.
-5. A `Send` carries one opaque payload to up to 256 recipients. The relay
-   delivers it at once to connected recipients, or queues it for offline
+5. A `Send` carries one opaque payload to up to 256 recipients,
+   with 16 bytes for each of them: the proof of a group message, random bytes
+   otherwise. A larger group takes several. The relay delivers it at once to connected recipients, or queues it for offline
    ones. A recipient acknowledges with `Ack`, and only then does the relay
    drop it. The relay says that a message is sent once it is
    [on disk](../relay/#what-survives-a-crash).

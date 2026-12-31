@@ -5,7 +5,7 @@ use super::files::{Chunk, Files};
 use crate::Shared;
 use crate::cluster::front;
 use crate::limits::*;
-use crate::networks::{MESSAGE_COST, Network};
+use crate::networks::Network;
 use crate::outbox::Outbox;
 use crate::rooms::Member;
 use crate::sessions::Session;
@@ -295,7 +295,7 @@ impl<'a> Control<'a> {
         if !networks.may_store(self.client.network, bytes, self.shared.store.free(), now) {
             return Err(ErrorCode::NetworkLimit);
         }
-        let each = payload.len() as u64 + MESSAGE_COST;
+        let each = (payload.len() + MESSAGE_COST) as u64;
         let sent = front::send(self.shared, distinct(to), payload.into()).await?;
         networks.stored(self.client.network, sent.waiting as u64 * each, now);
         Ok(sent.full)
@@ -413,7 +413,7 @@ fn ack_cost(ids: usize) -> f64 {
 
 /// What `payload` takes, with a copy for each recipient.
 fn cost(to: &[Recipient], payload: &[u8]) -> u64 {
-    to.len() as u64 * (payload.len() as u64 + MESSAGE_COST)
+    (to.len() * (payload.len() + MESSAGE_COST)) as u64
 }
 
 #[cfg(test)]
@@ -429,6 +429,6 @@ mod tests {
     #[test]
     fn a_message_costs_a_copy_for_each_recipient() {
         let to = [Recipient::from([1; 32]); 3];
-        assert_eq!(cost(&to, &[0; 10]), 3 * (10 + MESSAGE_COST));
+        assert_eq!(cost(&to, &[0; 10]), 3 * (10 + MESSAGE_COST as u64));
     }
 }

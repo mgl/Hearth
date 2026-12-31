@@ -48,15 +48,20 @@ async fn the_last_administrator_who_leaves_names_another() {
     let mut b = Bench::new("last-admin");
     let me = b.e.me();
     let group = b.join_group(true);
+    let before = b.state().clone();
     b.e.command(Command::LeaveGroup(group));
     let told = b.waiting(*PEER);
     let [
-        DirectContent::GroupState(s),
+        DirectContent::SenderKey(_),
         DirectContent::GroupLeave { .. },
     ] = &told[..]
     else {
         panic!("{told:?}");
     };
+    let [GroupContent::Changed(delta)] = &b.told_in_group(*PEER, &before.secret, &told)[..] else {
+        panic!("not told");
+    };
+    let s = delta.clone().apply(&before).unwrap();
     assert_eq!(s.active().collect::<Vec<_>>(), [&me, &*PEER]);
     assert!(b.e.st.groups.is_empty());
     b.waiting(*OTHER);
@@ -78,10 +83,10 @@ async fn the_last_administrator_who_leaves_names_another() {
 }
 
 #[tokio::test]
-async fn a_group_holds_each_member_once_and_no_more_than_the_relay_serves() {
+async fn a_group_holds_each_member_once_and_no_more_than_it_may() {
     let mut b = Bench::new("create");
     let me = b.e.me();
-    let crowd = || (0..MAX_RECIPIENTS).map(|_| random()).collect::<Vec<_>>();
+    let crowd = || (0..MAX_MEMBERS).map(|_| random()).collect::<Vec<_>>();
     let create = |b: &mut Bench, members| {
         b.e.st.groups.clear();
         let name = String::new();
@@ -90,7 +95,7 @@ async fn a_group_holds_each_member_once_and_no_more_than_the_relay_serves() {
         (gr.state.id, gr.state.members.clone())
     };
     let (_, members) = create(&mut b, crowd());
-    assert_eq!(members.len(), MAX_RECIPIENTS);
+    assert_eq!(members.len(), MAX_MEMBERS);
     let (group, members) = create(&mut b, vec![me, *PEER, *PEER]);
     assert_eq!(members, [me, *PEER]);
     let add = |members| Command::AddGroupMembers { group, members };
@@ -100,7 +105,7 @@ async fn a_group_holds_each_member_once_and_no_more_than_the_relay_serves() {
     assert_eq!(state.changes_of(&me), 2);
     b.e.command(add(crowd()));
     let state = &b.e.st.groups[&group].state;
-    assert_eq!(state.members.len(), MAX_RECIPIENTS);
+    assert_eq!(state.members.len(), MAX_MEMBERS);
 }
 
 #[tokio::test]
@@ -162,22 +167,25 @@ async fn only_an_administrator_changes_a_group() {
 #[tokio::test]
 async fn a_removed_member_is_told_and_the_secret_changes() {
     let mut b = Bench::new("removed");
+    let me = b.e.me();
     let group = b.join_group(true);
-    let secret = b.state().secret;
+    let before = b.state().clone();
     b.e.command(Command::RemoveGroupMember {
         group,
         member: *PEER,
     });
     assert_eq!(b.our_changes(), 2);
-    assert_ne!(b.state().secret, secret);
-    for (peer, kept) in [(*PEER, false), (*OTHER, true)] {
-        let told = b.waiting(peer);
-        let [DirectContent::GroupState(state)] = &told[..] else {
-            panic!("{told:?}");
-        };
-        assert_eq!(state.members.contains(&peer), kept);
-        assert_eq!(state.secret == b.state().secret, kept);
-    }
+    assert_ne!(b.state().secret, before.secret);
+    let told = b.waiting(*PEER);
+    let [DirectContent::GroupState(state)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((&state.members[..], state.secret), (&[me][..], [0; 32]));
+    let told = b.waiting(*OTHER);
+    let [DirectContent::GroupChanged(delta)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(delta.clone().apply(&before).as_ref(), Some(b.state()));
 }
 
 #[tokio::test]
@@ -200,7 +208,7 @@ async fn who_leaves_our_group_does_not_get_its_new_secret() {
 }
 
 #[tokio::test]
-async fn a_group_has_at_most_fifty_channels_each_once() {
+async fn a_group_has_at_most_so_many_channels_each_once() {
     let mut b = Bench::new("channels");
     let group = b.join_group(true);
     let add = |b: &mut Bench, name: &str| {
@@ -213,10 +221,10 @@ async fn a_group_has_at_most_fifty_channels_each_once() {
     assert_eq!(b.our_changes(), 2);
     assert_eq!(add(&mut b, "new room"), 2);
     assert_eq!(add(&mut b, " "), 2);
-    for n in 3..=50 {
+    for n in 3..=MAX_CHANNELS {
         assert_eq!(add(&mut b, &n.to_string()), n);
     }
-    assert_eq!(add(&mut b, "one more"), 50);
+    assert_eq!(add(&mut b, "one more"), MAX_CHANNELS);
 }
 
 #[tokio::test]
@@ -306,7 +314,7 @@ async fn a_group_left_is_forgotten_and_the_others_kept() {
     let group = b.join_group(false);
     let mut key = OwnSenderKey::generate();
     for g in [group, [2; 16]] {
-        b.e.group_message(key.encrypt(g, *PEER, &[b.e.me()], &[]), 0);
+        b.e.group_message(b.sealed_by(&mut key, g, *PEER, &[]), 0);
     }
     b.e.command(Command::StartCall(*PEER));
     b.waiting(*PEER);
@@ -314,7 +322,12 @@ async fn a_group_left_is_forgotten_and_the_others_kept() {
     assert!(b.e.call.is_some(), "a call of its own");
     let told = b.waiting(*PEER);
     assert!(matches!(told[..], [DirectContent::GroupLeave { group: g }] if g == group));
-    let left: Vec<_> = b.e.st.pending_group.iter().map(|p| p.msg.group).collect();
+    let left: Vec<_> =
+        b.e.st
+            .pending_group
+            .iter()
+            .map(|p| p.msg.message.group)
+            .collect();
     assert_eq!(left, [[2; 16]]);
     assert!(b.e.st.groups.is_empty());
 
