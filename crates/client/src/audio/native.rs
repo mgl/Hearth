@@ -1,4 +1,4 @@
-//! Desktop audio I/O: capture -> encoder thread (echo cancellation, neural
+//! Audio I/O on the desktop and on phones: capture -> encoder thread (echo cancellation, neural
 //! noise suppression, gain control, Opus) -> seal -> QUIC datagram, and
 //! datagram -> open -> mixer thread (jitter buffer, loss recovery) -> playback.
 //!
@@ -15,11 +15,12 @@
 //! woken by the callbacks; the codec work itself is `hearth_voice`, shared
 //! with the browser.
 
+#[cfg(sound_devices)]
 mod devices;
+pub mod lent;
+mod processing;
 
-pub use devices::list_devices;
-
-use crate::api::{AudioDevice, DeviceChoice, Event, VoiceSettings};
+use crate::api::{DeviceChoice, Event};
 use crate::engine::Internal;
 use crate::media::MediaShared;
 use crate::text::text;
@@ -28,11 +29,52 @@ use hearth_proto::IdentityKey;
 use hearth_voice::note::{self, NoteEncoder, Player};
 use hearth_voice::pipeline::{Mixer, VoiceEncoder, amplify, desktop_complexity};
 use hearth_voice::{FRAME, RATE, codec};
+use processing::Processing;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::thread::JoinHandle;
+use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+
+/// Answers with [`Event::AudioDevices`]: nothing where the app has its own.
+pub fn list_devices(events: async_channel::Sender<Event>) {
+    #[cfg(sound_devices)]
+    if !lent::is_used() {
+        return devices::list_devices(events);
+    }
+    let _ = events.try_send(Event::AudioDevices {
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+    });
+}
+
+/// What opens the sound devices, and what they feed or drain.
+struct Wanted {
+    #[cfg_attr(not(sound_devices), expect(dead_code))]
+    devices: DeviceChoice,
+    /// Whether the microphone is opened too.
+    mic: bool,
+    samples_in: rtrb::Producer<f32>,
+    samples_out: rtrb::Consumer<f32>,
+    /// Woken by the microphone and by the output.
+    encoder: Thread,
+    mixer: Thread,
+    stop: Arc<AtomicBool>,
+    #[cfg_attr(not(sound_devices), expect(dead_code))]
+    internal: mpsc::UnboundedSender<Internal>,
+    #[cfg_attr(not(sound_devices), expect(dead_code))]
+    events: async_channel::Sender<Event>,
+}
+
+/// Opens the devices, tells `ready` how that went, and holds them until the
+/// engine stops.
+fn hold_devices(wanted: Wanted, ready: std::sync::mpsc::Sender<Result<()>>) {
+    #[cfg(sound_devices)]
+    if !lent::is_used() {
+        return devices::run(wanted, ready);
+    }
+    lent::run(wanted, ready);
+}
 
 pub struct AudioEngine {
     stop: Arc<AtomicBool>,
@@ -186,7 +228,6 @@ impl AudioEngine {
         mic: bool,
     ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let reopen = devices::Reopen::new(stop.clone(), internal.clone());
         let (cap_prod, cap_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
         let (out_prod, out_cons) = rtrb::RingBuffer::<f32>::new(RATE as usize / 5);
         // echo reference: what the mixer plays, for the encoder thread
@@ -216,19 +257,20 @@ impl AudioEngine {
 
         let (ready, opened) = std::sync::mpsc::channel();
         let io = {
-            let wanted = devices::Wanted {
+            let wanted = Wanted {
                 devices: devices.clone(),
                 mic,
                 samples_in: cap_prod,
                 samples_out: out_cons,
                 encoder: enc.thread().clone(),
                 mixer: mix.thread().clone(),
-                reopen,
+                stop: stop.clone(),
+                internal: internal.clone(),
                 events: events.clone(),
             };
             std::thread::Builder::new()
                 .name("hearth-audio-io".into())
-                .spawn(move || devices::run(wanted, ready))?
+                .spawn(move || hold_devices(wanted, ready))?
         };
         let engine = Self {
             stop,
@@ -255,26 +297,6 @@ fn read_into(cons: &mut rtrb::Consumer<f32>, out: &mut [f32]) {
     }
 }
 
-/// The user's microphone processing settings, as last stored by the engine.
-fn dsp_settings(media: &MediaShared, mic: bool) -> hearth_dsp::Settings {
-    let v = VoiceSettings::from_bits(media.voice.load(Ordering::Relaxed));
-    hearth_dsp::Settings {
-        echo_cancellation: v.echo_cancellation,
-        // its networks take memory
-        noise_suppression: v.noise_suppression && mic,
-        auto_gain: v.auto_gain,
-    }
-}
-
-fn log_settings(s: hearth_dsp::Settings) {
-    tracing::info!(
-        "audio: echo cancellation {}, noise suppression {}, gain control {}",
-        on_off(s.echo_cancellation),
-        on_off(s.noise_suppression),
-        on_off(s.auto_gain),
-    );
-}
-
 fn encoder_thread(
     media: Arc<MediaShared>,
     mic: bool,
@@ -297,13 +319,7 @@ fn encoder_thread(
         }
     };
     tracing::info!("audio: {} (DRED, OSCE)", codec::version());
-    let settings = dsp_settings(&media, mic);
-    let mut dsp = hearth_dsp::CaptureProcessor::new(settings);
-    log_settings(settings);
-    const SUB: usize = hearth_dsp::FRAME;
-    const _: () = assert!(FRAME.is_multiple_of(SUB));
-    let mut far_frame = [0f32; SUB];
-    let mut last_stats = Instant::now();
+    let mut processing = Processing::new(&media, mic);
     let mut pcm = [0f32; FRAME];
     let mut sealed = Vec::with_capacity(1500);
     while !stop.load(Ordering::Acquire) {
@@ -315,25 +331,8 @@ fn encoder_thread(
         let muted = media.muted.load(Ordering::Relaxed);
         let send = !muted && media.is_active();
         let process = send || notes.recorder.lock().is_some();
-        let settings = dsp_settings(&media, mic);
-        if settings != dsp.settings() {
-            dsp.set_settings(settings);
-            log_settings(settings);
-        }
-        // the reference first (everything played so far), then the microphone,
-        // 10 ms at a time
-        while far.slots() >= SUB {
-            read_into(&mut far, &mut far_frame);
-            dsp.render(&far_frame);
-        }
-        // reference -> speaker: the playout queue, plus device and capture
-        // buffering; AEC3 refines this itself
-        dsp.set_delay_ms(queued_ms.load(Ordering::Relaxed) as i32 + 30);
-        for sub in pcm.as_chunks_mut::<SUB>().0 {
-            if let Err(e) = dsp.capture(sub, process) {
-                tracing::warn!("voice processing: {e:#}");
-            }
-        }
+        let queued = queued_ms.load(Ordering::Relaxed);
+        processing.run(&media, &mut pcm, &mut far, queued, process);
         // last: the automatic gain would undo it
         amplify(&mut pcm, media.microphone.gain());
         if let Some(r) = notes.recorder.lock().as_mut()
@@ -341,15 +340,8 @@ fn encoder_thread(
         {
             tracing::warn!("voice message: {e}");
         }
-        if last_stats.elapsed() > Duration::from_secs(5) && send {
-            last_stats = Instant::now();
-            let s = dsp.stats();
-            tracing::debug!(
-                "voice processing: echo removed {} dB (delay {} ms), speech/noise {} dB",
-                s.erle_db.map_or("-".into(), |v| format!("{v:.0}")),
-                s.echo_delay_ms.map_or("-".into(), |v| v.to_string()),
-                s.snr_db.map_or("-".into(), |v| format!("{v:.0}")),
-            );
+        if send {
+            processing.log_stats();
         }
         let tuning = media.tuning();
         enc.set_bitrate(tuning.bitrate);
@@ -364,10 +356,6 @@ fn encoder_thread(
         let level = if muted { 0.0 } else { enc.level() };
         media.mic_level.store(level.to_bits(), Ordering::Relaxed);
     }
-}
-
-fn on_off(b: bool) -> &'static str {
-    if b { "on" } else { "off" }
 }
 
 fn mixer_thread(

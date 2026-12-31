@@ -45,15 +45,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import app.hearth.core.Call
-import app.hearth.core.Connection
 import app.hearth.core.Conversation
+import app.hearth.core.Home
 import app.hearth.core.Message
 import app.hearth.core.Quote
 import app.hearth.core.Status
 import java.util.Date
 
 @Composable
-fun ConversationScreen(session: Session, c: Conversation, place: Place, connection: Connection) {
+fun ConversationScreen(session: Session, c: Conversation, place: Place, home: Home) {
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val seen = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     // `at` too: a message that comes while the ones before it are marked as read
@@ -72,13 +72,24 @@ fun ConversationScreen(session: Session, c: Conversation, place: Place, connecti
             Face(session, c, 36.dp)
             Text(
                 c.title,
+                Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (c.accepted && home.inCall?.conversation != c.id) {
+                val microphone = withMicrophone(session)
+                val group = c.channels.isNotEmpty()
+                // how many talk there already
+                if (c.talking > 0u) Text("${c.talking}", color = MaterialTheme.colorScheme.primary)
+                IconButton({ microphone { session.call(c.id) } }) {
+                    val what = if (group) R.string.join_voice else R.string.call_them
+                    Icon(painterResource(R.drawable.phone), stringResource(what))
+                }
+            }
         }
-        ConnectionBar(connection)
+        ConnectionBar(home.connection)
         if (c.channels.size > 1) {
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),

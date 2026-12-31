@@ -3,9 +3,9 @@
 use crate::say;
 use crate::view::*;
 use hearth_client::{
-    AlertSettings, CallEnd, ConnState, ContactView, ConvId, DeviceView, Event, GroupId, GroupView,
-    IdentityKey, LinkStep, MessageStatus, MessageView, Reply, Snapshot, WakeKey,
-    identity_to_string,
+    AlertSettings, CallEnd, CallId, CallPhase, CallView, ConnState, ContactView, ConvId,
+    DeviceView, Event, GroupId, GroupView, IdentityKey, LinkStep, MessageStatus, MessageView,
+    Reply, Snapshot, WakeKey, identity_to_string,
 };
 use rust_i18n::t;
 use std::cmp::Reverse;
@@ -30,6 +30,8 @@ pub(crate) struct State {
     wake_key: Option<WakeKey>,
     /// The user does not want to hear of calls.
     quiet: bool,
+    ringing: Vec<(CallId, IdentityKey)>,
+    call: Option<CallView>,
 }
 
 impl State {
@@ -49,6 +51,8 @@ impl State {
             history: HashMap::new(),
             wake_key: None,
             quiet: false,
+            ringing: Vec::new(),
+            call: None,
         }
     }
 
@@ -120,15 +124,20 @@ impl State {
                 self.quiet = quiet(&a);
                 return None;
             }
-            Event::IncomingCall { .. } if self.quiet => return None,
             Event::IncomingCall { call, from } => {
-                let (call, from) = (hex(&call), self.name_of(&from));
-                return Some(Change::Ringing { call, from });
+                self.no_longer_rings(&call);
+                self.ringing.push((call, from));
+                if !self.quiet {
+                    let ringing = self.rings(&call, &from);
+                    return Some(Change::Rings { ringing });
+                }
             }
             Event::IncomingCallCancelled { call } => {
+                self.no_longer_rings(&call);
                 let call = hex(&call);
                 return Some(Change::RingingOver { call });
             }
+            Event::Call(c) => self.call = c,
             Event::WakeKey(key) => {
                 self.wake_key = key;
                 return Some(Change::Waking);
@@ -141,6 +150,11 @@ impl State {
             _ => return None,
         }
         Some(Change::Home)
+    }
+
+    /// The core only says so when it was not this phone that answered.
+    pub fn no_longer_rings(&mut self, call: &CallId) {
+        self.ringing.retain(|(c, _)| c != call);
     }
 
     fn ready(&mut self, s: Snapshot) {
@@ -193,6 +207,37 @@ impl State {
             joining: self.joining,
             check: self.check.clone(),
             conversations,
+            ringing: (self.ringing.iter())
+                .map(|(call, from)| self.rings(call, from))
+                .collect(),
+            in_call: self.call.as_ref().map(|c| self.in_call(c)),
+        }
+    }
+
+    fn rings(&self, call: &CallId, from: &IdentityKey) -> Ringing {
+        Ringing {
+            call: hex(call),
+            from: self.name_of(from),
+        }
+    }
+
+    fn in_call(&self, c: &CallView) -> InCall {
+        let title = match c.conv {
+            ConvId::Direct(id) => self.name_of(&id),
+            ConvId::Group(g) => (self.groups.get(&g)).map_or_default(|g| g.name.clone()),
+        };
+        let talker = |id| Talker {
+            name: self.name_of(id),
+            connected: c.connected(id),
+        };
+        InCall {
+            conversation: conv_id(&c.conv),
+            title,
+            calling: c.phase == CallPhase::Outgoing,
+            people: c.participants.iter().map(talker).collect(),
+            muted: c.muted,
+            trouble: c.audio_error.clone(),
+            video: !c.videos.is_empty(),
         }
     }
 
@@ -208,6 +253,7 @@ impl State {
         (out.unread, out.muted, out.pinned) = (g.unread, g.muted, g.pinned);
         (out.accepted, out.has_picture) = (g.accepted, g.picture.is_some());
         out.channels = g.channels.clone();
+        out.talking = g.voice.len() as u32;
         out
     }
 
@@ -229,6 +275,7 @@ impl State {
             pinned: false,
             has_picture: false,
             channels: Vec::new(),
+            talking: 0,
             accepted: true,
         }
     }
@@ -523,16 +570,21 @@ mod tests {
         assert_eq!(s.apply(alert), Some(told));
         let (id, from) = ([7; 32], key(2));
         let call = "07".repeat(32);
-        let ringing = Change::Ringing {
+        let ringing = Ringing {
             call: call.clone(),
             from: "Bob".into(),
         };
+        let told = s.apply(Event::IncomingCall { call: id, from });
         assert_eq!(
-            s.apply(Event::IncomingCall { call: id, from }),
-            Some(ringing)
+            told,
+            Some(Change::Rings {
+                ringing: ringing.clone()
+            })
         );
+        assert_eq!(s.home().ringing, [ringing]);
         let over = s.apply(Event::IncomingCallCancelled { call: id });
         assert_eq!(over, Some(Change::RingingOver { call }));
+        assert!(s.home().ringing.is_empty());
 
         for (enabled, do_not_disturb, rings) in [
             (true, true, false),
@@ -545,9 +597,52 @@ mod tests {
                 ..AlertSettings::default()
             };
             assert_eq!(s.apply(Event::AlertSettings(choice)), None);
+            // it shows in any case
             let told = s.apply(Event::IncomingCall { call: id, from });
-            assert_eq!(told.is_some(), rings);
+            assert_eq!(told == Some(Change::Home), !rings);
+            assert_eq!(s.home().ringing.len(), 1);
         }
+    }
+
+    #[test]
+    fn a_call_shows_who_is_there() {
+        let (mut s, conv) = with_bob();
+        assert_eq!(s.home().in_call, None);
+        let mut call = CallView {
+            id: [7; 32],
+            conv,
+            phase: CallPhase::Outgoing,
+            participants: Vec::new(),
+            connecting: Vec::new(),
+            muted: false,
+            deafened: false,
+            audio_error: None,
+            camera: false,
+            screen: false,
+            videos: Vec::new(),
+            absence: Default::default(),
+        };
+        assert_eq!(s.apply(Event::Call(Some(call.clone()))), Some(Change::Home));
+        let shown = s.home().in_call.unwrap();
+        assert_eq!((&*shown.title, shown.calling), ("Bob", true));
+        assert_eq!(shown.conversation, conv_id(&conv));
+
+        call.phase = CallPhase::Active;
+        call.participants = vec![key(2), key(3)];
+        call.connecting = vec![key(3)];
+        call.muted = true;
+        s.apply(Event::Call(Some(call)));
+        let shown = s.home().in_call.unwrap();
+        assert!(shown.muted && !shown.calling && !shown.video);
+        let people = shown.people.iter().map(|p| (&*p.name, p.connected));
+        let stranger = &identity_to_string(&key(3))[..8];
+        assert_eq!(
+            people.collect::<Vec<_>>(),
+            [("Bob", true), (stranger, false)]
+        );
+
+        s.apply(Event::Call(None));
+        assert_eq!(s.home().in_call, None);
     }
 
     #[test]

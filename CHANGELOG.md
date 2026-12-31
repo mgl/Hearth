@@ -86,7 +86,7 @@ The first release. Hearth has:
   bar in the app's colors, and one pane at a time in a narrow window.
   The page also fits a phone: its keyboard, its long press and its back button.
   An Android prototype, in the same languages and to build from source, reads
-  and writes messages, and notifies of messages and calls.
+  and writes messages, makes voice calls, and notifies of messages and calls.
 - **Installation in one step**: one click on Windows, a disk image or one
   command on macOS, one command or a package on Linux.
 - **Updates that install themselves**: signed, downloaded in the background,

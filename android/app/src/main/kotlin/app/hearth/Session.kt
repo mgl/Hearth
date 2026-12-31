@@ -11,6 +11,7 @@ import app.hearth.core.Conversation
 import app.hearth.core.Home
 import app.hearth.core.JoinException
 import app.hearth.core.Message
+import app.hearth.core.Ringing
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,9 +30,12 @@ data class Place(val conversation: String, val channel: String?)
 interface Outside {
     fun alert(alert: Change.Alert)
 
-    fun ringing(call: Change.Ringing)
+    fun ringing(call: Ringing)
 
     fun ringingOver(call: String)
+
+    /** A call starts, or goes through another speaker, or ends. */
+    fun inCall(on: Boolean)
 
     /** The conversations that still have something unread. */
     fun unread(conversations: Set<String>)
@@ -108,8 +112,14 @@ class Session(
                 }
                 is Change.Error -> error = change.text
                 is Change.Alert -> outside.alert(change)
-                is Change.Ringing -> outside.ringing(change)
-                is Change.RingingOver -> outside.ringingOver(change.call)
+                is Change.Rings -> {
+                    show(c)
+                    outside.ringing(change.ringing)
+                }
+                is Change.RingingOver -> {
+                    show(c)
+                    outside.ringingOver(change.call)
+                }
                 is Change.Waking -> outside.wakeKey(withContext(core) { c.wakeKey() })
                 is Change.NotWoken -> outside.notWoken()
                 is Change.Joined, null -> {
@@ -127,7 +137,12 @@ class Session(
     private suspend fun show(c: Client) {
         val now = withContext(core) { c.home() }
         val first = home == null
+        val called = home?.inCall != null
         home = now
+        if ((now.inCall != null) != called) {
+            loud = false
+            outside.inCall(now.inCall != null)
+        }
         connected.value = now.connection is Connection.Connected
         // that of a notification, tapped before the profile was open
         if (first) load()
@@ -169,6 +184,34 @@ class Session(
     }
 
     fun read(conversation: String) = tell { it.markRead(conversation) }
+
+    /** A call that the user answers from its notification. */
+    var answering by mutableStateOf<String?>(null)
+
+    /** The call goes through the loudspeaker. */
+    var loud by mutableStateOf(false)
+        private set
+
+    fun speakLoud(loud: Boolean) {
+        this.loud = loud
+        if (home?.inCall != null) outside.inCall(true)
+    }
+
+    fun call(conversation: String) = tell { it.call(conversation) }
+
+    fun answer(call: String) {
+        outside.ringingOver(call)
+        tell { it.answer(call) }
+    }
+
+    fun decline(call: String) {
+        outside.ringingOver(call)
+        tell { it.decline(call) }
+    }
+
+    fun hangUp() = tell { it.hangUp() }
+
+    fun mute(muted: Boolean) = tell { it.mute(muted) }
 
     fun reconnect() = tell { it.reconnect() }
 

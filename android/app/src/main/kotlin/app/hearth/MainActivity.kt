@@ -24,6 +24,7 @@ class MainActivity : ComponentActivity() {
 
     private fun follow(intent: Intent) {
         Notices.place(intent)?.let(app.session::open)
+        Notices.answered(intent)?.let { app.session.answering = it }
     }
 
     override fun onStart() {

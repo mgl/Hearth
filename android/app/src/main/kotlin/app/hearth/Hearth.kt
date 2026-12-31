@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.res.Configuration
 import android.os.Build
 import app.hearth.core.Change
+import app.hearth.core.Ringing
 import app.hearth.core.speak
 
 /** The profile stays open as long as the process, whatever its screens do. */
@@ -13,7 +14,7 @@ class Hearth : Application(), Outside {
         Session(dir, "${Build.MANUFACTURER} ${Build.MODEL}", this) { Keys(this).profile() }
     }
     val waking by lazy { Waking(this) }
-    private val notices by lazy { Notices(this) }
+    val notices by lazy { Notices(this) }
 
     /** Whether the user looks at Hearth: they need no notification then. */
     var visible = false
@@ -32,8 +33,13 @@ class Hearth : Application(), Outside {
         if (waking.on == true && !visible) notices.alert(alert)
     }
 
-    override fun ringing(call: Change.Ringing) {
+    // on screen too: it is what rings
+    override fun ringing(call: Ringing) {
         if (waking.on == true) notices.ringing(call)
+    }
+
+    override fun inCall(on: Boolean) {
+        if (on) CallService.start(this) else CallService.stop(this)
     }
 
     override fun ringingOver(call: String) = notices.ringingOver(call)

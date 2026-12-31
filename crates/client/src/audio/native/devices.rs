@@ -1,10 +1,10 @@
 //! The sound devices of a call: found, opened, and watched for unplugging.
 
 use super::*;
+use crate::api::AudioDevice;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use std::sync::mpsc::Sender;
-use std::thread::Thread;
 
 /// How often a call that uses a chosen device checks that it is still
 /// there, or, running on the default because it is missing, looks for it.
@@ -82,7 +82,7 @@ fn stream_config(sc: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
 /// be reopened: one was unplugged (the call falls back to the default), or
 /// the chosen one is back.
 #[derive(Clone)]
-pub(super) struct Reopen {
+struct Reopen {
     fired: Arc<AtomicBool>,
     /// The engine's stop flag: streams torn down on purpose report errors too.
     stop: Arc<AtomicBool>,
@@ -90,7 +90,7 @@ pub(super) struct Reopen {
 }
 
 impl Reopen {
-    pub(super) fn new(stop: Arc<AtomicBool>, internal: mpsc::UnboundedSender<Internal>) -> Self {
+    fn new(stop: Arc<AtomicBool>, internal: mpsc::UnboundedSender<Internal>) -> Self {
         Self {
             fired: Arc::default(),
             stop,
@@ -270,7 +270,7 @@ fn device_list(host: &cpal::Host, input: bool) -> Vec<(AudioDevice, cpal::Device
 
 /// Enumerate the sound devices on a short-lived thread (a backend can take
 /// a few hundred milliseconds) and answer with [`Event::AudioDevices`].
-pub fn list_devices(events: async_channel::Sender<Event>) {
+pub(super) fn list_devices(events: async_channel::Sender<Event>) {
     let r = std::thread::Builder::new()
         .name("hearth-audio-list".into())
         .spawn(move || {
@@ -329,20 +329,6 @@ fn open_device(
     Ok((default()?, Some(want.name.clone())))
 }
 
-/// What [`run`] opens, and what the streams feed or drain.
-pub(super) struct Wanted {
-    pub devices: DeviceChoice,
-    /// Whether the microphone is opened too.
-    pub mic: bool,
-    pub samples_in: rtrb::Producer<f32>,
-    pub samples_out: rtrb::Consumer<f32>,
-    /// Woken by the microphone and by the output.
-    pub encoder: Thread,
-    pub mixer: Thread,
-    pub reopen: Reopen,
-    pub events: async_channel::Sender<Event>,
-}
-
 /// A device the user chose, watched for unplugging and plugging back in.
 struct Watched {
     device: AudioDevice,
@@ -357,12 +343,12 @@ struct Streams {
     _output: cpal::Stream,
 }
 
-/// Opens the devices, tells `ready` how that went, and holds them until the
-/// engine stops. A thread of its own runs this: cpal streams are !Send on
+/// [`hold_devices`], on those of the computer. A thread of its own runs this: cpal streams are !Send on
 /// some platforms.
 pub(super) fn run(wanted: Wanted, ready: Sender<Result<()>>) {
-    let (events, reopen) = (wanted.events.clone(), wanted.reopen.clone());
-    match open(wanted) {
+    let events = wanted.events.clone();
+    let reopen = Reopen::new(wanted.stop.clone(), wanted.internal.clone());
+    match open(wanted, &reopen) {
         Ok((_streams, watched)) => {
             let _ = ready.send(Ok(()));
             watch(watched, &events, &reopen);
@@ -373,7 +359,7 @@ pub(super) fn run(wanted: Wanted, ready: Sender<Result<()>>) {
     }
 }
 
-fn open(w: Wanted) -> Result<(Streams, Vec<Watched>)> {
+fn open(w: Wanted, reopen: &Reopen) -> Result<(Streams, Vec<Watched>)> {
     let host = cpal::default_host();
     let input = match w.mic {
         true => Some(open_device(&host, w.devices.input.as_ref(), true)?),
@@ -408,12 +394,12 @@ fn open(w: Wanted) -> Result<(Streams, Vec<Watched>)> {
         label(&output)
     );
     let input = match input {
-        Some(d) => Some(capture(&d, w.samples_in, w.encoder, &w.reopen)?),
+        Some(d) => Some(capture(&d, w.samples_in, w.encoder, reopen)?),
         None => None,
     };
     let streams = Streams {
         _input: input,
-        _output: play(&output, w.samples_out, w.mixer, &w.reopen)?,
+        _output: play(&output, w.samples_out, w.mixer, reopen)?,
     };
     Ok((streams, watched))
 }

@@ -128,7 +128,7 @@ pub enum Internal {
     AudioError(String),
     /// A sound device of the call was unplugged, or the chosen one is back:
     /// reopen them (desktop).
-    #[cfg_attr(not(native_audio), allow(dead_code))]
+    #[cfg_attr(not(sound_devices), allow(dead_code))]
     AudioDevicesChanged,
     /// For how long nobody used this computer, if its system can say.
     Unused(Option<Duration>),

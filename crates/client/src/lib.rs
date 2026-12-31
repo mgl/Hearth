@@ -62,6 +62,8 @@ pub mod fuzz {
 }
 
 pub use api::*;
+#[cfg(native_audio)]
+pub use audio::lent;
 pub use backups::{join_backups, split_backup};
 pub use group::Person;
 pub use hearth_crypto::safety::safety_number;

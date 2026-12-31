@@ -57,11 +57,16 @@ fun App(session: Session, waking: Waking) {
                         stringResource(R.string.removed),
                         stringResource(R.string.removed_how),
                     )
-                open != null && place != null -> {
-                    BackHandler { session.leave() }
-                    ConversationScreen(session, open, place, home.connection)
-                }
-                else -> HomeScreen(session, waking, home)
+                else ->
+                    Column {
+                        Calls(session, home)
+                        if (open != null && place != null) {
+                            BackHandler { session.leave() }
+                            ConversationScreen(session, open, place, home)
+                        } else {
+                            HomeScreen(session, waking, home)
+                        }
+                    }
             }
             // not at the bottom, where people write
             SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter))

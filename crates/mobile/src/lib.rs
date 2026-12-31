@@ -13,7 +13,8 @@ mod view;
 pub use view::*;
 
 use hearth_client::{
-    ClientConfig, ClientHandle, Command, DeviceLink, Event, Locked, Text, WakeAddress, WakeKey,
+    ClientConfig, ClientHandle, Command, ConvId, DeviceLink, Event, Locked, Text, WakeAddress,
+    WakeKey, lent,
 };
 use parking_lot::Mutex;
 use state::State;
@@ -26,6 +27,9 @@ rust_i18n::i18n!("../app/locales", fallback = "en");
 
 /// How long [`Client::stop`] waits for the last save.
 const STOP: Duration = Duration::from_secs(5);
+
+/// A second of sound.
+const MOST_PLAYED: u32 = 96_000;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum OpenError {
@@ -48,6 +52,21 @@ pub enum JoinError {
 #[uniffi::export]
 pub fn speak(language: String) {
     rust_i18n::set_locale(&language);
+}
+
+/// What the microphone heard in a call: 48 kHz, one channel, 16 bits, the
+/// lowest byte first.
+#[uniffi::export]
+pub fn heard(pcm: Vec<u8>) {
+    lent::heard(&pcm);
+}
+
+/// What the speaker plays next in a call, as many bytes of it: as [`heard`].
+#[uniffi::export]
+pub fn play(bytes: u32) -> Vec<u8> {
+    let mut pcm = vec![0; bytes.min(MOST_PLAYED) as usize];
+    lent::play(&mut pcm);
+    pcm
 }
 
 /// A text of the core, in the language.
@@ -76,8 +95,9 @@ impl Client {
             server: None,
             data_dir: dir.into(),
             passphrase: Some(key),
-            audio: false,
+            audio: true,
         };
+        lent::lend();
         let handle = hearth_client::start(config).map_err(|e| match e.downcast_ref() {
             Some(Locked::NeedsPassphrase | Locked::WrongPassphrase) => OpenError::WrongKey,
             None => OpenError::Other {
@@ -199,6 +219,40 @@ impl Client {
     /// Have the relay no longer wake this phone.
     pub fn never_wake(&self) {
         self.handle.send(Command::WakeAt(None));
+    }
+
+    /// Call the person of a conversation, or join the voice channel of a group.
+    /// The app then opens the microphone and the speaker, for as long as
+    /// [`Home::in_call`]: see [`heard`] and [`play`].
+    pub fn call(&self, conversation: String) {
+        match parse_conv(&conversation) {
+            Some(ConvId::Direct(id)) => self.handle.send(Command::StartCall(id)),
+            Some(ConvId::Group(g)) => self.handle.send(Command::JoinVoice(g)),
+            None => {}
+        }
+    }
+
+    /// Answer the call of a [`Ringing`]; the one in progress ends.
+    pub fn answer(&self, call: String) {
+        if let Some(call) = parse_call(&call) {
+            self.state.lock().no_longer_rings(&call);
+            self.handle.send(Command::AcceptCall(call));
+        }
+    }
+
+    pub fn decline(&self, call: String) {
+        if let Some(call) = parse_call(&call) {
+            self.state.lock().no_longer_rings(&call);
+            self.handle.send(Command::DeclineCall(call));
+        }
+    }
+
+    pub fn hang_up(&self) {
+        self.handle.send(Command::LeaveCall);
+    }
+
+    pub fn mute(&self, muted: bool) {
+        self.handle.send(Command::SetMuted(muted));
     }
 
     /// Save and stop; the profile can then be opened again. This waits for

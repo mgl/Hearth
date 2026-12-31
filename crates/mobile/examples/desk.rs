@@ -51,14 +51,26 @@ async fn main() -> Result<()> {
     let hello = "Are you coming on Sunday?".to_string();
     say(&sam, ConvId::Direct(alex.me), None, hello);
 
-    // Sam answers everything
+    // Sam answers everything, calls too, and calls back once each time
+    let back = alex.me;
     tokio::spawn(async move {
+        let mut called = 0;
         while let Ok(e) = sam.events.recv().await {
-            if let Event::Message(m) = e
-                && !m.outgoing
-            {
-                let answer = format!("You said: {}", m.body);
-                say(&sam, m.conv, m.channel, answer);
+            match e {
+                // not what tells of a call
+                Event::Message(m) if !m.outgoing && m.call.is_none() => {
+                    let answer = format!("You said: {}", m.body);
+                    say(&sam, m.conv, m.channel, answer);
+                }
+                Event::IncomingCall { call, .. } => {
+                    called += 1;
+                    sam.send(Command::AcceptCall(call));
+                }
+                Event::Call(None) if called % 2 == 1 => {
+                    called += 1;
+                    sam.send(Command::StartCall(back));
+                }
+                _ => {}
             }
         }
     });

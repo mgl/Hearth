@@ -1,5 +1,6 @@
 package app.hearth
 
+import android.Manifest.permission.RECORD_AUDIO
 import android.app.Application
 import android.app.NotificationManager
 import android.graphics.Bitmap
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import app.hearth.core.Change
+import app.hearth.core.Ringing
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.LuminanceSource
 import com.google.zxing.RGBLuminanceSource
@@ -81,15 +83,20 @@ class AppTest {
         val notices = Notices(context)
         val waking = Waking(context)
         var refused = false
+        val calls = mutableListOf<Boolean>()
         val outside =
             object : Outside {
                 lateinit var session: Session
 
                 override fun alert(alert: Change.Alert) = notices.alert(alert)
 
-                override fun ringing(call: Change.Ringing) = notices.ringing(call)
+                override fun ringing(call: Ringing) = notices.ringing(call)
 
                 override fun ringingOver(call: String) = notices.ringingOver(call)
+
+                override fun inCall(on: Boolean) {
+                    calls += on
+                }
 
                 override fun unread(conversations: Set<String>) = notices.keepOnly(conversations)
 
@@ -149,6 +156,29 @@ class AppTest {
             compose.waitForIdle()
             session.home!!.conversations.all { it.unread == 0u }
         }
+
+        // Sam answers, then calls back
+        shadowOf(context).grantPermissions(RECORD_AUDIO)
+        compose.onNodeWithContentDescription("Call").performClick()
+        see("Call in progress")
+        picture("7-call")
+        compose.onNodeWithContentDescription("Mute").performClick()
+        compose.waitUntil("a closed microphone", 10_000) {
+            compose.waitForIdle()
+            session.home!!.inCall!!.muted
+        }
+        compose.onNodeWithContentDescription("Hang up").performClick()
+        see("Incoming call")
+        picture("8-ringing")
+        compose.onNodeWithText("Answer").performClick()
+        see("Call in progress")
+        compose.onNodeWithContentDescription("Hang up").performClick()
+        compose.waitUntil("the end of the call", 10_000) {
+            compose.waitForIdle()
+            session.home!!.inCall == null
+        }
+        assertEquals(listOf(true, false, true, false), calls)
+
         compose.onNodeWithContentDescription("Back").performClick()
         see("Hiking")
         assertNull(session.failure)
@@ -175,7 +205,7 @@ class AppTest {
             notices.alert(Change.Alert("@sam", null, "Sam", body, false))
         }
         notices.alert(Change.Alert("#hiking", "general", "Alex, Hiking", "Sunday?", false))
-        notices.ringing(Change.Ringing("07", "Sam"))
+        notices.ringing(Ringing("07", "Sam"))
         assertEquals(setOf("@sam", "#hiking", "07"), shown())
 
         val group = manager.activeNotifications.single { it.tag == "#hiking" }.notification
@@ -207,7 +237,9 @@ class AppTest {
 private object Nobody : Outside {
     override fun alert(alert: Change.Alert) = Unit
 
-    override fun ringing(call: Change.Ringing) = Unit
+    override fun ringing(call: Ringing) = Unit
+
+    override fun inCall(on: Boolean) = Unit
 
     override fun ringingOver(call: String) = Unit
 
