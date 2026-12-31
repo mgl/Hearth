@@ -108,7 +108,7 @@ pub struct Browsers {
     pub hosts: Vec<String>,
 }
 
-/// Waking the devices that are away ([`crate::wake`]).
+/// Waking the devices that are away (`wake.rs`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Wake {
     pub enabled: bool,
