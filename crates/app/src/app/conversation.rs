@@ -422,6 +422,7 @@ impl HearthApp {
             }))
             .children(self.render_left_out(conv, p))
             .children(self.render_unanswered(conv, p))
+            .children(self.render_waits(conv, p))
             .children(self.render_composing(p, cx))
             .children(self.render_mentions(p, cx))
             .child(self.render_composer(conv, p, cx))

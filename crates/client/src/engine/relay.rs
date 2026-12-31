@@ -13,6 +13,9 @@ pub(super) const ONE_TIME_BATCH: usize = 100;
 /// second once it had 3,000: what cannot wait, such as entering a call, comes
 /// after these at most, however many are left to send.
 pub(super) const SENDS_AT_ONCE: usize = 64;
+/// And what they cost it, about: it takes 2 MB a second once it had 8. With
+/// more at once, it would refuse a large one each time for those after it.
+pub(super) const BYTES_AT_ONCE: usize = 2 << 20;
 /// How long after the relay had enough: it takes 2 MB more by then.
 const SEND_AGAIN: Duration = Duration::from_secs(1);
 
@@ -260,17 +263,21 @@ impl Engine {
             let mut held = self.saving.iter().chain([&self.held]);
             held.any(|h| h.outbox.contains(&r))
         };
-        let unanswered = self.st.outbox.iter().filter(|o| o.sent).count();
-        let mut room = SENDS_AT_ONCE.saturating_sub(unanswered);
-        for i in 0..self.st.outbox.len() {
+        // what the relay counts for a message
+        let cost = |o: &OutboxItem| o.to.len() * (o.payload.len() + MESSAGE_COST);
+        let unanswered = self.st.outbox.iter().filter(|o| o.sent);
+        let (mut some, mut bytes) = unanswered.fold((0, 0), |(n, b), o| (n + 1, b + cost(o)));
+        let waiting = self.st.outbox.iter().enumerate();
+        let waiting = waiting.filter(|(_, o)| !o.sent && !unsaved(o.req));
+        let mut waiting: Vec<_> = waiting.map(|(i, o)| (self.rounds.turn(o.req), i)).collect();
+        waiting.sort_unstable();
+        for (_, i) in waiting {
             let o = &self.st.outbox[i];
-            if room == 0 {
+            (some, bytes) = (some + 1, bytes + cost(o));
+            // a large one goes alone
+            if some > SENDS_AT_ONCE || some > 1 && bytes > BYTES_AT_ONCE {
                 break;
             }
-            if o.sent || unsaved(o.req) {
-                continue;
-            }
-            room -= 1;
             let sent = self.anon.send(ClientMsg::Send {
                 req: o.req,
                 to: o
@@ -312,6 +319,7 @@ impl Engine {
             ServerMsg::Sent { req, full } => {
                 if let Some(pos) = self.st.outbox.iter().position(|o| o.req == req) {
                     let o = self.st.outbox.remove(pos).unwrap();
+                    self.rounds.answered(req);
                     self.dirty = true;
                     if full.is_empty() {
                         self.taken(&o);
@@ -349,6 +357,7 @@ impl Engine {
                         }
                         _ => {
                             let o = self.st.outbox.remove(pos).unwrap();
+                            self.rounds.answered(req);
                             self.dirty = true;
                             self.refused(o, code);
                             self.send_outbox();

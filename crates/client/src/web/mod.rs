@@ -8,7 +8,8 @@
 //!              <--Event (postcard)---
 //! page: AudioContext, microphone, AudioWorklet (Window-only APIs), set up on
 //!       the worker's request; then voice worker <-> client worker directly;
-//!       cameras and screens, whose pictures the video worker encodes
+//!       cameras and screens, whose pictures the video worker encodes;
+//!       photos, which a worker of their own makes small
 //! ```
 //!
 //! Messages are small JS objects `{t: <type>, ...}`; commands and events are
@@ -16,12 +17,14 @@
 
 mod audio_host;
 mod log;
+mod picture_worker;
 pub mod remote;
 mod video_host;
 mod video_worker;
 pub(crate) mod webcodecs;
 mod worker;
 
+pub use picture_worker::{make_aside, picture_worker_main};
 pub use remote::start_remote;
 pub use video_worker::video_worker_main;
 pub(crate) use worker::post_ui;

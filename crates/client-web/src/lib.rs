@@ -1,4 +1,4 @@
-//! wasm module of two of the page's workers, each with its own copy:
+//! wasm module of three of the page's workers, each with its own copy:
 //! `web/src/worker.ts` calls the function of the one it is, which then waits
 //! for the page's messages.
 
@@ -16,5 +16,11 @@ mod workers {
     #[wasm_bindgen]
     pub fn video_worker() {
         hearth_client::video_worker_main();
+    }
+
+    /// Photos made small.
+    #[wasm_bindgen]
+    pub fn picture_worker() {
+        hearth_client::picture_worker_main();
     }
 }

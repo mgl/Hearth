@@ -13,6 +13,12 @@ const start: Record<string, () => Promise<void>> = {
     await module.default();
     module.video_worker();
   },
+  // photos made small (crates/client/src/web/picture_worker.rs)
+  async picture() {
+    const module = await import('./pkg/hearth_client_web.js');
+    await module.default();
+    module.picture_worker();
+  },
   // libopus (crates/voice/src/web.rs)
   async voice() {
     const module = await import('./pkg/hearth_voice.js');

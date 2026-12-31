@@ -67,6 +67,15 @@ impl Relays {
         let parts = std::mem::take(parts).into_iter().filter_map(|(_, p)| p);
         let file = Arc::new(join_backups(parts.collect()));
         self.backing_up = None;
+        for shown in self
+            .spaces
+            .iter()
+            .filter_map(|s| s.app(cx))
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            shown.update(cx, |app, cx| app.dialog_done(window, cx));
+        }
         app.update(cx, |app, cx| {
             let mime = "application/octet-stream";
             let saved = |app: &mut HearthApp, window: &mut Window, cx: &mut Context<HearthApp>| {
@@ -96,6 +105,7 @@ impl Relays {
     ) {
         let left = VecDeque::from(split_backup(file));
         if self.spaces.len() - 1 + left.len() > MAX_RELAYS {
+            app.update(cx, |app, cx| app.dialog_failed(cx));
             return Self::full(window, cx);
         }
         let first = app.read(cx).start.profile.clone();
@@ -196,6 +206,11 @@ impl Relays {
             self.remove(&r.into, window, cx);
         }
         if !r.taken && r.into == r.first {
+            if let Some(i) = self.place(&r.first)
+                && let Some(app) = self.spaces[i].app(cx).cloned()
+            {
+                app.update(cx, |app, cx| app.dialog_failed(cx));
+            }
             return;
         }
         tracing::debug!("ui: backup restored");

@@ -22,6 +22,7 @@ mod limits;
 mod moderation;
 mod past;
 mod people;
+mod progress;
 mod scale;
 
 fn connected() -> NetEvent {

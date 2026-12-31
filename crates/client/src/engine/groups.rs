@@ -36,9 +36,17 @@ impl Engine {
         let g = state.id;
         self.tell_own(&Own::Group(state.clone()));
         self.tell_members(&state, &state.members);
+        let invited: Vec<_> = state
+            .members
+            .iter()
+            .filter(|m| **m != me)
+            .copied()
+            .collect();
         self.st.groups.insert(g, Group::new(state, me, true));
         self.dirty = true;
         self.emit_group(&g);
+        let all = invited.len();
+        self.follow(g, GroupStep::Inviting, invited, all);
     }
 
     /// Change a group we administer and tell its members, unless there is

@@ -112,7 +112,7 @@ played goes back to the encoder thread, as the reference of the echo canceller.
 The page holds only what a window can have: the GPUI canvas, the
 microphone, the `AudioContext` and the AudioWorklet. The client core runs in
 a Web Worker, libopus in a second worker, and the browser's video codecs in a
-third. See [Browser client](../browser/).
+third. One more makes photos small, then ends. See [Browser client](../browser/).
 
 ## Performance
 

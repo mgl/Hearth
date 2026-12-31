@@ -39,34 +39,40 @@ impl Chosen {
     }
 
     /// Small pictures of the first ones that are images. It takes a moment.
+    #[cfg(not(target_arch = "wasm32"))]
     fn small(&self) -> Vec<Option<Arc<gpui::Image>>> {
-        let small = |data: &[u8]| {
-            let data = preview(data, SMALL)?;
-            let image = gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, data);
-            Some(Arc::new(image))
+        let Self::Paths(paths) = self else {
+            return Vec::new();
         };
-        match self {
-            Self::Image(_) => Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::Paths(paths) => {
-                let light = |p: &&std::path::PathBuf| {
-                    // nor what only comes as it is read, a pipe for one
-                    let about = std::fs::metadata(p);
-                    about.is_ok_and(|a| a.is_file() && a.len() <= MAX_IN_MEMORY)
-                };
-                let read = |p: &std::path::PathBuf| {
-                    light(&p).then_some(())?;
-                    let kind = imagesize::size(p).ok();
-                    kind.and_then(|_| small(&std::fs::read(p).ok()?))
-                };
-                paths.iter().take(SMALL_MAX).map(read).collect()
-            }
-            #[cfg(target_arch = "wasm32")]
-            Self::Files(files) => {
-                let first = files.iter().take(SMALL_MAX);
-                first.map(|(_, data)| small(data)).collect()
-            }
+        let light = |p: &std::path::PathBuf| {
+            // nor what only comes as it is read, a pipe for one
+            let about = std::fs::metadata(p);
+            about.is_ok_and(|a| a.is_file() && a.len() <= MAX_IN_MEMORY)
+        };
+        let read = |p: &std::path::PathBuf| {
+            light(p).then_some(())?;
+            imagesize::size(p).ok()?;
+            preview(&std::fs::read(p).ok()?, SMALL).map(shown)
+        };
+        paths.iter().take(SMALL_MAX).map(read).collect()
+    }
+
+    /// The same, made by a worker: the page would not answer meanwhile.
+    #[cfg(target_arch = "wasm32")]
+    async fn small(&self) -> Vec<Option<Arc<gpui::Image>>> {
+        let Self::Files(files) = self else {
+            return Vec::new();
+        };
+        let first = || files.iter().take(SMALL_MAX).map(|(_, data)| data);
+        let image = |data: &&Vec<u8>| imagesize::blob_size(data).is_ok();
+        let images: Vec<_> = first().filter(image).cloned().collect();
+        if images.is_empty() {
+            return Vec::new();
         }
+        let made = hearth_client::make_aside(Make::Preview(SMALL), images).await;
+        let mut made = made.unwrap_or_default().into_iter();
+        let small = |data| image(&data).then(|| made.next()?.ok().map(shown))?;
+        first().map(small).collect()
     }
 
     /// What sending each does to it. It may wait for the disk.
@@ -82,6 +88,10 @@ impl Chosen {
             }
         }
     }
+}
+
+fn shown(jpeg: Vec<u8>) -> Arc<gpui::Image> {
+    Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, jpeg))
 }
 
 fn image_name(i: &gpui::Image) -> String {
@@ -119,6 +129,11 @@ pub(super) struct ToSend {
 }
 
 impl ToSend {
+    /// Whether the user has to agree, even if we are not to `ask`.
+    fn asks(&self, ask: bool) -> bool {
+        ask || self.changes || !self.kept.is_empty()
+    }
+
     fn looked(&mut self, looks: Vec<Look>) {
         self.changes = looks.contains(&Look::Changes);
         let names = self.chosen.names().into_iter().zip(looks);
@@ -146,6 +161,7 @@ impl HearthApp {
         if !self.caption_fits(window, cx) {
             return;
         }
+        let files = chosen.names().len();
         let mut to = ToSend {
             conv,
             channel: self.channel.clone(),
@@ -159,15 +175,22 @@ impl HearthApp {
         let look = cx.background_spawn(async move {
             let looks = to.chosen.looks();
             to.looked(looks);
-            if ask || to.changes || !to.kept.is_empty() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if to.asks(ask) {
                 to.small = to.chosen.small();
             }
             to
         });
+        self.looks_at(Some(files), cx);
         cx.spawn_in(window, async move |this, cx| {
             let mut to = look.await;
+            #[cfg(target_arch = "wasm32")]
+            if to.asks(ask) {
+                to.small = to.chosen.small().await;
+            }
             let _ = this.update_in(cx, |this, window, cx| {
-                match ask || to.changes || !to.kept.is_empty() {
+                this.looks_at(None, cx);
+                match to.asks(ask) {
                     true => {
                         tracing::debug!("ui: asked before sending");
                         let caption = this.caption_field(&to, window, cx);

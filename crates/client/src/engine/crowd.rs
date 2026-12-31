@@ -25,6 +25,8 @@ const CARDS_WAIT: Duration = Duration::from_secs(2);
 /// Who to name to a group, and when.
 pub(super) struct Newcomers {
     who: HashSet<IdentityKey>,
+    /// Those who are to be told who all the others are.
+    new: BTreeSet<IdentityKey>,
     at: Instant,
 }
 
@@ -89,6 +91,8 @@ impl Engine {
         let there: HashSet<_> = before.members.iter().collect();
         let (known, new): (Vec<_>, Vec<_>) = now.members.iter().partition(|m| there.contains(m));
         self.tell_members(now, &new);
+        let (invited, all) = (new, now.members.len() - known.len());
+        self.follow(now.id, GroupStep::Inviting, invited, all);
         if before.secret == now.secret {
             let me = self.me();
             let others: Vec<_> = known.into_iter().filter(|m| *m != me).collect();
@@ -216,26 +220,34 @@ impl Engine {
         if !gr.state.is_large() || gr.state.rank(&me).is_none() {
             return;
         }
-        let named = |(p, who): (&IdentityKey, &Person)| {
-            (*p != from && !who.name.is_empty()).then(|| self.card(p, &who.name))
-        };
-        let cards: Vec<_> = match new {
-            true => gr.people.iter().filter_map(named).collect(),
-            false => Vec::new(),
-        };
         if !new && !changed || !self.takes(ConvId::Group(g), from, CARD_COST, now_millis()) {
             return;
         }
+        // One who comes alone learns it at once. Each of a thousand who come
+        // together would be told of a thousand.
+        let alone = new && !self.newcomers.contains_key(&g);
+        let cards = if alone { self.cards_of(&g) } else { Vec::new() };
+        let newcomers = self.newcomers.entry(g).or_insert_with(|| Newcomers {
+            who: HashSet::new(),
+            new: BTreeSet::new(),
+            at: Instant::now() + CARDS_WAIT,
+        });
         if changed {
-            let newcomers = self.newcomers.entry(g).or_insert_with(|| Newcomers {
-                who: HashSet::new(),
-                at: Instant::now() + CARDS_WAIT,
-            });
             newcomers.who.insert(from);
+        }
+        if new && !alone {
+            newcomers.new.insert(from);
         }
         for cards in in_parts(cards) {
             self.send_direct(from, DirectContent::Cards { group: g, cards }, None);
         }
+    }
+
+    /// All those of a group whose name we know.
+    fn cards_of(&self, g: &GroupId) -> Vec<Card> {
+        let people = self.st.groups.get(g).into_iter().flat_map(|gr| &gr.people);
+        let named = people.filter(|(_, who)| !who.name.is_empty());
+        named.map(|(p, who)| self.card(p, &who.name)).collect()
     }
 
     /// Name to the large groups we run those who came in, where it is time
@@ -243,14 +255,21 @@ impl Engine {
     pub(super) fn name_newcomers(&mut self, now: Option<Instant>) {
         let due = |_: &GroupId, n: &mut Newcomers| now.is_none_or(|now| n.at <= now);
         let due: Vec<_> = self.newcomers.extract_if(due).collect();
-        for (g, Newcomers { who, .. }) in due {
+        let me = self.me();
+        for (g, Newcomers { who, new, .. }) in due {
             let Some(gr) = self.st.groups.get(&g) else {
                 continue;
             };
             let named = |p: &IdentityKey| Some(self.card(p, &gr.people.get(p)?.name));
             let cards = who.iter().filter_map(named).collect();
-            for cards in in_parts(cards) {
-                self.group_tell(g, GroupContent::Cards(cards));
+            let others = gr.state.members.iter().filter(|m| **m != me);
+            let (new, known) = others.copied().partition(|m| new.contains(m));
+            let all = self.cards_of(&g);
+            for (to, cards) in [(known, cards), (new, all)] {
+                let to: Vec<_> = to;
+                for cards in in_parts(cards).into_iter().filter(|_| !to.is_empty()) {
+                    self.group_tell_to(g, to.clone(), GroupContent::Cards(cards));
+                }
             }
         }
     }

@@ -14,6 +14,9 @@ A group has up to 1,000 members. Past 100, it is a large group:
 - The members who are not your contacts have the name that they gave when they
   joined, and their picture once they write.
 - Someone who leaves is on the list until an admin is online.
+- Each member is invited on their own, and given the key of your messages the
+  first time you write: about 20 seconds for a thousand people. A bar above the
+  message field shows how far it is, and you can go on meanwhile.
 
 ## Channels
 

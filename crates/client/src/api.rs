@@ -1678,6 +1678,24 @@ pub struct DeviceView {
     pub this: bool,
 }
 
+/// How far a group is, member by member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupProgress {
+    pub step: GroupStep,
+    /// Members seen to.
+    pub done: usize,
+    pub total: usize,
+}
+
+/// What each member of a group is written to alone for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum GroupStep {
+    /// They are told of the group.
+    Inviting,
+    /// They get the key of what we write there: once, before a first message.
+    GivingKeys,
+}
+
 /// How adding a device goes, on both of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkStep {
@@ -1829,6 +1847,11 @@ pub enum Event {
     /// All of them, after a change.
     OwnDevices(Vec<DeviceView>),
     Linking(LinkStep),
+    /// Bytes of the profile copied so far ([`LinkStep::Copying`]).
+    Copied {
+        done: u64,
+        total: u64,
+    },
     /// The main device took this one off the list.
     Removed,
     Contact(ContactView),
@@ -1837,6 +1860,9 @@ pub enum Event {
     Blocked(Vec<(IdentityKey, String)>),
     Group(GroupView),
     GroupRemoved(GroupId),
+    /// Something that a group waits for takes time: how far it is, a few times
+    /// a second, then `None` once it is over.
+    GroupProgress(GroupId, Option<GroupProgress>),
     Message(MessageView),
     /// A message was edited, pinned or read, or its reactions changed.
     MessageChanged(MessageView),
@@ -1903,6 +1929,9 @@ pub enum Event {
         /// Shared with the engine's cache: a large file is not copied.
         data: Arc<Vec<u8>>,
     },
+    /// Files that were given to send and show nowhere yet: they are read,
+    /// and photos made smaller. After a change.
+    Preparing(usize),
     /// A message's file is where the user wanted it.
     FileSaved {
         conv: ConvId,

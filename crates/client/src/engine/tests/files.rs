@@ -382,8 +382,19 @@ async fn a_photo_does_not_let_the_next_files_pass() {
     send(&mut b, "a.png", &photo, false);
     send(&mut b, "b.txt", b"hello", false);
     assert!(b.e.uploads.is_empty());
-    for (name, data) in [("a.png", &bare[..]), ("b.txt", b"hello")] {
+    // the user is told how many are being prepared
+    let preparing = |b: &mut Bench| {
+        let events = std::iter::from_fn(|| b.events.try_recv().ok());
+        let files = |e| match e {
+            Event::Preparing(files) => Some(files),
+            _ => None,
+        };
+        events.filter_map(files).collect::<Vec<_>>()
+    };
+    assert_eq!(preparing(&mut b), [1, 2]);
+    for (left, name, data) in [(1, "a.png", &bare[..]), (0, "b.txt", b"hello")] {
         let id = next_opened(&mut b, &mut rx).await;
+        assert_eq!(preparing(&mut b), [left]);
         assert_eq!(sent(&b.e.uploads[&id]), data);
         assert_eq!(outgoing(&mut b, id).view.name, name);
     }
@@ -397,6 +408,7 @@ async fn a_photo_does_not_let_the_next_files_pass() {
         reply: None,
         original: false,
     });
+    assert_eq!(preparing(&mut b), [1]);
     send(&mut b, "f.txt", b"hello", false);
     for name in ["e", "f.txt"] {
         let id = next_opened(&mut b, &mut rx).await;

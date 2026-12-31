@@ -264,7 +264,7 @@ impl HearthApp {
         // the browser end-to-end test waits for these `ui:` lines
         tracing::debug!("ui: dialog open");
         let first_focus = Cell::new(modal.first_field().cloned());
-        self.modal = Some(modal);
+        (self.modal, self.waits.dialog) = (Some(modal), None);
         let view = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, window, cx| {
             if let Some(input) = first_focus.take() {
@@ -279,6 +279,7 @@ impl HearthApp {
             // Escape, which keeps `modal` as it is
             let dialog = dialog.on_cancel(move |_, _, cx| {
                 let _ = cancel_view.update(cx, |this, _| {
+                    this.waits.dialog = None;
                     if this.modal.as_ref().is_some_and(Modal::links) {
                         this.stop_linking();
                     }
@@ -297,13 +298,16 @@ impl HearthApp {
         if self.modal.take().is_some_and(|m| m.links()) {
             self.stop_linking();
         }
-        self.choosing_key = None;
+        (self.choosing_key, self.waits.dialog) = (None, None);
         window.close_dialog(cx);
         cx.notify();
     }
 
     /// Validate and apply the open dialog. Returns whether it should close.
     pub(super) fn submit_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.waits.dialog.is_some() {
+            return false; // it was asked
+        }
         let Some(mut modal) = self.modal.take() else {
             return true;
         };
@@ -350,7 +354,7 @@ impl HearthApp {
         match modal {
             Modal::AddContact(d) => return self.apply_add_contact(d, window, cx),
             Modal::Setup(d) => return self.apply_setup(d, window, cx),
-            Modal::Passphrase(d) => return self.apply_passphrase(d, cx),
+            Modal::Passphrase(d) => return self.apply_passphrase(d, window, cx),
             Modal::Status(d) => return self.apply_status(d, window, cx),
             Modal::Check(d) => {
                 self.apply_check(d, window, cx);
@@ -360,12 +364,12 @@ impl HearthApp {
                 if !members_fit(1 + d.selected.len(), window, cx) {
                     return false;
                 }
-                return self.with_name(&d.name, MAX_GROUP_NAME, window, cx, |name| {
-                    Command::CreateGroup {
-                        name,
-                        members: d.selected.iter().copied().collect(),
-                    }
-                });
+                let create = |name| Command::CreateGroup {
+                    name,
+                    members: d.selected.iter().copied().collect(),
+                };
+                self.waits.creates = self.with_name(&d.name, MAX_GROUP_NAME, window, cx, create);
+                return self.waits.creates;
             }
             Modal::Role(d) => return self.apply_role(d, window, cx),
             Modal::AddChannel { group, name, voice } => {
@@ -389,6 +393,7 @@ impl HearthApp {
             }
             Modal::Restore { backup, passphrase } => {
                 let passphrase = Passphrase(passphrase.read(cx).value().to_string());
+                self.dialog_waits(cx);
                 cx.emit(Asked::Restore(backup.clone(), passphrase));
                 return false; // until it opened
             }
@@ -624,7 +629,10 @@ impl HearthApp {
         DialogFooter::new()
             .children(first)
             .child(cancel)
-            .children(accept.map(|label| Self::accept_button(label, cx).primary()))
+            .children(accept.map(|label| {
+                let slow = self.waits.dialog.is_some_and(is_slow);
+                Self::accept_button(label, cx).primary().loading(slow)
+            }))
     }
 
     /// The buttons of a dialog that destroys something: Enter does not.

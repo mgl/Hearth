@@ -8,7 +8,7 @@ use crate::engine::crowd::{CARDS_AT_ONCE, in_parts};
 const TOMS: &str = "Tom";
 
 /// The club with so many more that it is large.
-async fn crowd(what: &str) -> Club {
+pub(super) async fn crowd(what: &str) -> Club {
     let mut c = Club::new(what).await;
     let names = ["Ann", "Bob", "Eve", TOMS];
     for (who, name) in names.into_iter().enumerate() {

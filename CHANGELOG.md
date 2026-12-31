@@ -21,6 +21,10 @@ The first release. Hearth has:
   joins gets the last 200 messages and the pinned ones, if the group wants it.
 - **Large groups**: up to 1,000 members, 100 channels, 50 voice rooms and 50
   roles. A message costs each member the same whatever their number.
+- **What takes time shows how far it is**, and never holds the window: the
+  invitations of a large group and the first message there, member by member,
+  photos being prepared, files, the copy of a profile to another device, backups
+  and passphrases.
 - **Messages** that can be edited, deleted, pinned, searched, reacted to,
   replied to, quoted, selected and copied, marked as unread, or set to disappear.
   Read receipts, off by default. The pictures, files and pinned messages of each

@@ -39,7 +39,7 @@ pub struct Sending {
 /// Files that are being read, to be sent in the order they were given.
 #[derive(Default)]
 pub(super) struct Opening {
-    files: usize,
+    pub(super) files: usize,
     last: Option<oneshot::Receiver<()>>,
 }
 
@@ -90,6 +90,7 @@ impl Engine {
     /// Open files one after the other, and send them in that order.
     pub(super) fn send_paths(&mut self, mut to: Sending, paths: Vec<PathBuf>, original: bool) {
         self.opening.files += paths.len();
+        self.emit(Event::Preparing(self.opening.files));
         let (before, done) = self.opening.after_the_last();
         let tx = self.internal_tx.clone();
         rt::spawn(async move {
@@ -114,6 +115,7 @@ impl Engine {
             Ok(file) => self.send_file(to, file),
             Err(e) => self.error(e),
         }
+        self.emit(Event::Preparing(self.opening.files));
     }
 
     pub(super) fn send_bytes(&mut self, to: Sending, name: &str, data: Vec<u8>, original: bool) {
@@ -125,6 +127,7 @@ impl Engine {
             return self.send_file(to, OutFile::from_bytes(name, data));
         }
         self.opening.files += 1;
+        self.emit(Event::Preparing(self.opening.files));
         let (before, done) = self.opening.after_the_last();
         let (tx, name) = (self.internal_tx.clone(), name.to_owned());
         rt::spawn(async move {

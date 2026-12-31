@@ -109,9 +109,12 @@ impl Engine {
             return;
         };
         let handshake = self.st.sessions.handshake(&device).filter(|_| !ephemeral);
+        let (turn, from) = (self.turn_of(&direct.content), self.st.outbox.len());
         match self.st.sessions.seal(&device, &plain) {
             Ok(sealed) => {
                 self.enqueue_with(untagged([device]), sealed, msg, ephemeral, handshake, rings);
+                self.takes_turn(from, turn);
+                self.takes_step(from, &direct.content);
             }
             Err(e) => self.error(text!("Could not encrypt: %{error}", error = e)),
         }
@@ -190,6 +193,8 @@ impl Engine {
         let mut devices: Vec<_> = ours.into_iter().map(|d| (d, me)).collect();
         // someone whose devices we do not know yet stands for them
         let mut unknown = Vec::new();
+        // the user waits for what they wrote, not for the rest
+        let told = msg.is_some().then(|| readers.clone());
         for m in readers {
             match self.devices_of(&m) {
                 [] => unknown.push(m),
@@ -253,7 +258,20 @@ impl Engine {
             let tagged = |(d, reader): &(_, _)| (*d, tagger(reader).tag(d));
             let to = devices.iter().map(tagged).collect();
             let brief = matches!(content, GroupContent::Voice(_));
+            let from = self.st.outbox.len();
             self.enqueue_with(to, sealed, msg, brief, None, false);
+            let large = self.st.groups.get(&g).is_some_and(|gr| gr.state.is_large());
+            let turn = match content {
+                GroupContent::Cards(_) => Turn::Names,
+                // after the keys that open it
+                _ if large => Turn::Crowd,
+                _ => Turn::First,
+            };
+            self.takes_turn(from, turn);
+        }
+        if let Some(readers) = told {
+            let all = readers.len();
+            self.follow(g, GroupStep::GivingKeys, readers, all);
         }
     }
 }
