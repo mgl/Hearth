@@ -246,4 +246,6 @@ exclude_re = [
     "replace \\+ with [*-] in code_end",
     # equivalent: a picture of just that size comes out the same
     "replace > with >= in preview$",
+    # how many unread messages a relay remembers: one is enough to wake
+    "replace < with <= in enqueue$",
 ]

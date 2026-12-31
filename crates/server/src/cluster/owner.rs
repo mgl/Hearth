@@ -493,6 +493,35 @@ mod tests {
         assert_eq!(refused[&all[0].0].strangers, 2, "those there still are");
     }
 
+    #[tokio::test]
+    async fn only_who_was_on_a_link_that_is_down_is_woken() {
+        use crate::cluster::{front, tests};
+        use crate::wake::tests::{address, asked_soon, service};
+        let relays = tests::relays(3).await;
+        let (here, owner) = (&relays[0].shared, &relays[1].shared);
+        let (url, mut asked) = service("201 Created").await;
+        for wake in [false, true] {
+            let who = tests::owned_by(&relays[0], [1, 2]);
+            let (s, _out) = crate::sessions::tests::session(100, true);
+            let s = s.of(who);
+            let mut b = crate::store::tests::bundle(1, 0);
+            b.wake = Some(Box::new(address(&url)));
+            front::publish(here, who, b).await;
+            front::sign_in(here, &s).await;
+            here.sessions.open(&s);
+            s.catch_up(Vec::new()).await.unwrap();
+            let pass = Some([1; 16]);
+            let to = vec![Recipient { who, pass, wake }];
+            front::send(here, to, vec![1].into()).await.unwrap();
+            let other = owner.cluster.link(2).unwrap();
+            let its_own = owner.attached.lock()[&who].link.clone().unwrap();
+            for (link, woken) in [(other, false), (its_own, wake)] {
+                detach_all(owner, &link);
+                assert_eq!(asked_soon(&mut asked).await.is_some(), woken);
+            }
+        }
+    }
+
     #[test]
     fn only_a_newer_record_is_asked_for() {
         assert!(outdated(None, 0));

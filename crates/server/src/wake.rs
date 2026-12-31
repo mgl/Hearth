@@ -249,7 +249,7 @@ fn asked(result: &'static str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::cluster::{front, tests::relays};
     use crate::sessions::tests::session;
@@ -263,7 +263,7 @@ mod tests {
         URL_SAFE_NO_PAD.decode(text).unwrap()
     }
 
-    fn address(url: &str) -> WakeAddress {
+    pub fn address(url: &str) -> WakeAddress {
         let key = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
         WakeAddress {
             url: url.into(),
@@ -372,7 +372,7 @@ mod tests {
             id
         };
         let mut counted = 0;
-        while service.pace(&who(counted)) {
+        while counted < COUNTED && service.pace(&who(counted)) {
             counted += 1;
         }
         assert_eq!(counted, COUNTED - 1, "with the first one");
@@ -383,7 +383,7 @@ mod tests {
     }
 
     /// A push service that gives the same answer to all; what it is asked.
-    async fn service(status: &'static str) -> (String, UnboundedReceiver<Vec<u8>>) {
+    pub async fn service(status: &'static str) -> (String, UnboundedReceiver<Vec<u8>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/device", listener.local_addr().unwrap());
         let (tx, rx) = unbounded_channel();
@@ -405,7 +405,7 @@ mod tests {
         (url, rx)
     }
 
-    async fn asked_soon(rx: &mut UnboundedReceiver<Vec<u8>>) -> Option<String> {
+    pub async fn asked_soon(rx: &mut UnboundedReceiver<Vec<u8>>) -> Option<String> {
         let asked = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await;
         asked
             .ok()
@@ -471,6 +471,27 @@ mod tests {
             front::acknowledged(here, &s, read);
             front::sign_out(here, &s);
             assert_eq!(asked_soon(&mut asked).await, None);
+            // nor for one that is not worth it
+            front::sign_in(here, &s).await;
+            here.sessions.open(&s);
+            s.catch_up(Vec::new()).await.unwrap();
+            send(pass, false).await;
+            front::sign_out(here, &s);
+            assert_eq!(asked_soon(&mut asked).await, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_answer_says_what_became_of_it() {
+        let w = waker(&["127.0.0.1"]);
+        for (status, became) in [
+            ("201 Created", Asked::Woken),
+            ("410 Gone", Asked::Gone),
+            ("429 Too Many Requests", Asked::Failed),
+        ] {
+            let (url, _asked) = service(status).await;
+            let answer = w.on.as_ref().unwrap().ask(&address(&url)).await;
+            assert_eq!(answer.unwrap(), became, "{status}");
         }
     }
 
