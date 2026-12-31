@@ -93,7 +93,10 @@ async fn work(
                         // waits while the reader is slow
                         bulk_tx.send(ServerMsg::BlobData { req, data }).await?;
                     }
-                    Err(code) => answer(&tx, req, Err(code))?,
+                    Err(code) => {
+                        answer(&tx, req, Err(code))?;
+                        bytes.take_when_ready(looked_for(code, rate)).await;
+                    }
                 }
             }
         }
@@ -101,7 +104,54 @@ async fn work(
     Ok(())
 }
 
+/// What an answer that is no chunk takes of the pace of files. A file that
+/// is nowhere was looked for in the bucket, which bills each request, or at
+/// the other relays: as much as a second of files, so one such a second.
+fn looked_for(code: ErrorCode, rate: f64) -> f64 {
+    if code == ErrorCode::NotFound {
+        rate
+    } else {
+        0.0
+    }
+}
+
 fn count(bytes: usize, direction: &'static str) {
     let direction = KeyValue::new("direction", direction);
     METRICS.blob_bytes.add(bytes as u64, &[direction]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::outbox;
+    use std::time::Duration;
+
+    #[test]
+    fn only_a_file_that_is_nowhere_costs_a_second_of_files() {
+        assert_eq!(looked_for(ErrorCode::NotFound, 500.0), 500.0);
+        assert_eq!(looked_for(ErrorCode::BadRequest, 500.0), 0.0);
+        assert_eq!(looked_for(ErrorCode::Internal, 500.0), 0.0);
+    }
+
+    #[tokio::test]
+    async fn files_that_are_nowhere_are_looked_for_one_a_second() {
+        let relays = crate::cluster::tests::relays(1).await;
+        let shared = relays[0].shared.clone();
+        let (tx, mut answers) = outbox::outbox();
+        let (bulk_tx, _bulk) = mpsc::channel(BULK_OUTBOX);
+        let files = Files::start(shared, tx, bulk_tx);
+        let started = std::time::Instant::now();
+        for req in 1..=3 {
+            let (blob, index) = ([req as u8; 16], 0);
+            files.ask(Chunk::Get { req, blob, index }).await.unwrap();
+        }
+        for req in 1..=3 {
+            let answer = tokio::time::timeout(Duration::from_secs(10), answers.recv());
+            let code = ErrorCode::NotFound;
+            assert_eq!(answer.await, Ok(Some(ServerMsg::Error { req, code })));
+        }
+        // the first took what there was: the third waits a second of files
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(900), "{took:?}");
+    }
 }

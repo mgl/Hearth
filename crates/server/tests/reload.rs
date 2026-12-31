@@ -131,9 +131,14 @@ async fn files_go_at_the_rate_of_the_settings() {
     // a second's worth goes at once
     for (count, at_least) in [(10, 0), (10, 900)] {
         for req in 0..count {
-            let blob = [1; 16];
-            let index = 0;
-            peer.send(&ClientMsg::BlobGet { req, blob, index }).await;
+            // (of no file: one that is asked for and is nowhere waits longer)
+            let put = ClientMsg::BlobPut {
+                req,
+                blob: [1; 16],
+                index: 0,
+                data: vec![0; BLOB_CHUNK],
+            };
+            peer.send(&put).await;
         }
         for _ in 0..count {
             peer.next().await;
