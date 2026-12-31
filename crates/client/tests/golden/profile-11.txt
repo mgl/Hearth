@@ -66,6 +66,10 @@ struct DailyBackup
   last: option u64
   check: u64
 
+struct Device
+  ed: [u8; 32]
+  keys: [u8; 32]
+
 struct DeviceChoice
   input: option AudioDevice
   output: option AudioDevice
@@ -391,7 +395,7 @@ struct Sharing
 
 struct SignedDevices
   version: u64
-  devices: [[u8; 32]]
+  devices: [Device]
   key: PublicKey
   sig: [u8; 2484]
 

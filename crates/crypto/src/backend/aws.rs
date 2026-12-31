@@ -19,6 +19,14 @@ pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {
     ctx.finish().as_ref().try_into().unwrap()
 }
 
+pub fn sha512(parts: &[&[u8]]) -> [u8; 64] {
+    let mut ctx = digest::Context::new(&digest::SHA512);
+    for p in parts {
+        ctx.update(p);
+    }
+    ctx.finish().as_ref().try_into().unwrap()
+}
+
 pub fn hmac256(key: &[u8], data: &[u8]) -> [u8; 32] {
     MacKey::new(key).sign(data)
 }

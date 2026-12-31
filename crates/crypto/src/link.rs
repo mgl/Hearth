@@ -175,9 +175,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "minutes under Miri")]
     fn the_digits_are_those_of_a_known_exchange() {
         let device = Device::of(&Identity::from_seed([3; 32]).unwrap());
-        assert_eq!(check(&[1; 32], &device, &[5; 32], &[6; 32]), "247 256");
+        assert_eq!(check(&[1; 32], &device, &[5; 32], &[6; 32]), "347 788");
         // small numbers keep their zeros: every one of 200 has 7 characters
         let short = (0..200u8).map(|i| check(&[i; 32], &device, &[5; 32], &[6; 32]));
         let mut groups = std::collections::HashSet::new();

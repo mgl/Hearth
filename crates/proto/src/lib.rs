@@ -24,8 +24,9 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 
-/// Who someone is: the SHA-256 of their [`PublicKey`] (computed by
-/// `hearth_crypto::identity`). There are no accounts: a key pair generated
+/// Who someone is: a point of the curve of Ed25519 made from their whole
+/// [`PublicKey`] (computed by `hearth_crypto::identity`), so that it stands
+/// for that key as a hash would. There are no accounts: a key pair generated
 /// locally *is* the user.
 pub type IdentityKey = [u8; 32];
 /// Opaque, random call room identifier (unguessable, chosen by clients).
@@ -99,8 +100,9 @@ pub type BlobId = [u8; 16];
 
 /// Version 14: passes ([`Pass`]). Version 18: the name of a relay.
 /// Version 19: read receipts, pinned messages and quotes. Version 21: relays
-/// wake the devices that are away ([`WakeAddress`]).
-pub const PROTOCOL_VERSION: u16 = 21;
+/// wake the devices that are away ([`WakeAddress`]). Version 22: IDs
+/// are points of a curve, and a [`Record`] is kept where its writer says.
+pub const PROTOCOL_VERSION: u16 = 22;
 /// The longest name of a relay, in characters.
 pub const MAX_RELAY_NAME: usize = 48;
 pub const ALPN: &[u8] = b"hearth/1";
@@ -166,18 +168,18 @@ pub fn blob_chunk_len(size: u64, index: u32) -> usize {
 /// Where the relay keeps a [`Record`].
 pub type RecordSlot = [u8; 32];
 /// Bytes of a record's data: all have the same size, whatever they hold.
-pub const RECORD_LEN: usize = 4156;
-const RECORD_CONTEXT: &[u8] = b"hearth-record-v1";
+pub const RECORD_LEN: usize = 4412;
+const RECORD_CONTEXT: &[u8] = b"hearth-record-v3";
 
 /// Something the relay keeps for whoever knows where it is: the sealed list
 /// of the devices of an identity (`hearth_crypto::devices`). The relay can
-/// tell neither what it holds nor whose it is.
+/// tell neither what it holds nor whose it is. Its place follows from its
+/// writer (`hearth_crypto::devices::verify_record`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
-    pub slot: RecordSlot,
-    /// Ed25519 key of the only one who may replace it, made for that. A
-    /// quantum computer could replace it too, which the relay can anyway:
-    /// the list inside is signed by its root.
+    /// Ed25519 key of the only one who may write there, made from the ID
+    /// without telling it. A quantum computer could write there too, which
+    /// the relay can anyway: the list inside is signed by its root.
     pub writer: [u8; 32],
     /// Only a higher one replaces it.
     pub version: u64,
@@ -192,7 +194,7 @@ impl Record {
     /// What its writer signs.
     pub fn message(&self) -> Vec<u8> {
         let version = self.version.to_be_bytes();
-        [RECORD_CONTEXT, &self.slot, &version, &self.data].concat()
+        [RECORD_CONTEXT, &version, &self.data].concat()
     }
 }
 
@@ -382,8 +384,9 @@ pub enum ClientMsg {
     GetTokenKey {
         req: u32,
     },
-    /// Keep `record`, in place of an older one of the same writer; answered
-    /// by [`ServerMsg::RecordStored`]. A slot not used yet takes a token.
+    /// Keep `record` in the slot of its writer, in place of an older one;
+    /// answered by [`ServerMsg::RecordStored`]. A slot not used yet takes a
+    /// token.
     PutRecord {
         req: u32,
         record: Box<Record>,

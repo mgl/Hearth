@@ -680,7 +680,7 @@ async fn put_list(anon: &mut Peer, root: &Root, version: u64, token: Option<Toke
 /// The version of the device list of `root` that a relay gives.
 async fn list_version(addr: SocketAddr, root: &Root) -> Option<u64> {
     let mut anon = Peer::anonymous(addr).await;
-    let slot = record_slot(&root.public());
+    let slot = record_slot(&root.public()).unwrap();
     anon.send(&ClientMsg::GetRecord { req: 6, slot }).await;
     let ServerMsg::Record { req: 6, data } = anon.next().await else {
         panic!("no answer");

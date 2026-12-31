@@ -5,7 +5,7 @@
 mod common;
 
 use common::Peer;
-use hearth_crypto::devices::{Device, Root, open_record};
+use hearth_crypto::devices::{Device, Root, open_record, record_slot};
 use hearth_crypto::identity::Identity;
 use hearth_crypto::x3dh::PrekeyStore;
 use hearth_proto::{
@@ -263,11 +263,12 @@ async fn a_device_list_is_kept_for_who_has_the_id() {
     let mut anon = Peer::anonymous(server.addr).await;
     let root = Root::generate();
     let (first, second) = (record(&root, 1), record(&root, 2));
-    let slot = first.slot;
+    let slot = record_slot(&root.public()).unwrap();
     let mut forged = second.clone();
     forged.version = 3;
+    // signed by another, under the key that writes there
     let mut stolen = record(&Root::generate(), 9);
-    stolen.slot = slot; // no longer what its writer signed
+    stolen.writer = first.writer;
 
     let paid = common::tokens(&mut a, &mut anon, 1).await.pop();
     let bad = |code| ServerMsg::Error { req: 2, code };
