@@ -43,7 +43,8 @@ The first release. Hearth has:
   Video takes the best codec that everyone in the call reads (AV1, HEVC or
   H.264), on the graphics card when it can. They hold on slow and lossy
   networks, without UDP, and through an HTTP proxy, that of the system or
-  another. Everyone who can hear a call is shown in it.
+  another. Everyone who can hear a call is shown in it. Someone who enters an
+  empty voice room is told to the others, without a sound.
 - **Identities** without an account, on up to eight devices, with backups and
   an optional passphrase. A backup can be made each day by itself, in a folder
   you choose, and Hearth reminds you when you have none or an old one. Each

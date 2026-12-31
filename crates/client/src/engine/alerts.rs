@@ -64,6 +64,11 @@ fn in_a_row(age: Duration) -> bool {
     age < BURST
 }
 
+/// Whether a voice room was told of too lately, that long ago, to be again.
+fn told_lately(age: Duration) -> bool {
+    age < ALERT_GAP_MAX
+}
+
 /// What one alert says of `n` messages of a conversation, or `n` requests.
 fn told_together(key: Option<ConvId>, n: u32, title: Text) -> (Text, Text) {
     match key {
@@ -105,7 +110,7 @@ impl Engine {
     /// Tell of a message that just arrived. Of a stranger's, only that they
     /// wrote, once: they choose what they write.
     pub(super) fn alert_message(&mut self, m: &MessageView) {
-        let mut name = self.name_of(&m.from);
+        let name = self.name_of(&m.from);
         let (title, asks) = match &m.conv {
             ConvId::Direct(p) => match self.st.contacts.get(p) {
                 Some(c) if self.tells_of(m, &c.alerts) => (name, !c.accepted),
@@ -113,11 +118,7 @@ impl Engine {
             },
             ConvId::Group(g) => match self.st.groups.get(g) {
                 Some(g) if g.accepted && self.tells_of(m, &g.alerts) => {
-                    let says = g.people.get(&m.from).filter(|p| !p.name.is_empty());
-                    if let Some(p) = says.filter(|_| !self.st.contacts.contains_key(&m.from)) {
-                        name = format!("{} (?)", p.name); // no one vouches for it
-                    }
-                    (format!("{name} · {}", g.state.name), false)
+                    (self.name_in_group(&m.from, g), false)
                 }
                 _ => return,
             },
@@ -143,6 +144,7 @@ impl Engine {
             channel: m.channel.clone(),
             title: title.into(),
             body,
+            quiet: false,
         };
         self.alert(key, 1, alert);
     }
@@ -156,9 +158,45 @@ impl Engine {
                 channel: None,
                 title: self.name_of(from).into(),
                 body: text!("Invites you to “%{group}”.", group = gr.state.name),
+                quiet: false,
             };
             self.alert(None, 1, alert);
         }
+    }
+
+    /// Tell, without a sound, that someone entered the empty voice room of a
+    /// group all of whose messages notify: they may wait for company.
+    pub(super) fn alert_voice(&mut self, from: &IdentityKey, g: &GroupId) {
+        let alerts = self.st.alerts;
+        let quiet = !alerts.enabled || alerts.do_not_disturb || self.locked;
+        let lately = |at: &Instant| told_lately(at.elapsed());
+        if quiet || self.voice_told.get(g).is_some_and(lately) {
+            return;
+        }
+        let conv = ConvId::Group(*g);
+        let wanted = |gr: &&Group| gr.accepted && self.tells(&conv, &gr.alerts) == Tell::All;
+        let Some(gr) = self.st.groups.get(g).filter(wanted) else {
+            return;
+        };
+        let alert = Alert {
+            conv,
+            channel: None,
+            title: self.name_in_group(from, gr).into(),
+            body: text!("Is in the voice room."),
+            quiet: true,
+        };
+        self.voice_told.insert(*g, Instant::now());
+        self.emit(Event::Alert(alert));
+    }
+
+    /// Who, and in which group, as alerts say it.
+    fn name_in_group(&self, from: &IdentityKey, g: &Group) -> String {
+        let says = g.people.get(from).filter(|p| !p.name.is_empty());
+        let name = match says.filter(|_| !self.st.contacts.contains_key(from)) {
+            Some(p) => format!("{} (?)", p.name), // no one vouches for it
+            None => self.name_of(from),
+        };
+        format!("{name} · {}", g.state.name)
     }
 
     fn alert(&mut self, key: Option<ConvId>, count: u32, a: Alert) {
@@ -368,6 +406,62 @@ mod tests {
             everyone: None,
         };
         Command::SetConvAlerts { conv, alerts }
+    }
+
+    #[tokio::test]
+    async fn an_empty_voice_room_someone_enters_is_told_once() {
+        let mut b = Bench::new("alert-voice");
+        let group = b.join_group(false);
+        let conv = ConvId::Group(group);
+        let other = b.e.st.groups[&group].state.members[1];
+        let says = |b: &mut Bench, who, ago, joined| {
+            let ts = now_millis() - ago;
+            b.e.direct(who, ts, DirectContent::VoicePresence { group, joined });
+            b.alerts().len()
+        };
+        assert!(told_lately(ALERT_GAP_MAX / 2) && !told_lately(ALERT_GAP_MAX));
+        let long = RING_TIMEOUT.as_millis() as u64 + 1000;
+        assert_eq!(says(&mut b, *PEER, long, true), 0, "delivered late");
+        says(&mut b, *PEER, 0, false);
+        b.e.command(tell(conv, Tell::Mentions));
+        assert_eq!(says(&mut b, *PEER, 0, true), 0, "not wanted");
+        says(&mut b, *PEER, 0, false);
+        b.e.command(tell(conv, Tell::All));
+        for (enabled, do_not_disturb) in [(false, false), (true, true)] {
+            b.e.st.alerts.enabled = enabled;
+            b.e.st.alerts.do_not_disturb = do_not_disturb;
+            assert_eq!(says(&mut b, *PEER, 0, true), 0);
+            says(&mut b, *PEER, 0, false);
+        }
+        b.e.st.alerts.do_not_disturb = false;
+        b.e.locked = true;
+        assert_eq!(says(&mut b, *PEER, 0, true), 0, "locked");
+        says(&mut b, *PEER, 0, false);
+        b.e.locked = false;
+
+        let now = now_millis();
+        let joined = true;
+        b.e.direct(*PEER, now, DirectContent::VoicePresence { group, joined });
+        let told: Vec<_> = std::iter::from_fn(|| b.events.try_recv().ok())
+            .filter_map(|e| match e {
+                Event::Alert(a) => Some(a),
+                _ => None,
+            })
+            .collect();
+        assert!(matches!(&told[..], [a] if a.quiet && a.conv == conv));
+        assert_eq!(told[0].body.to_string(), "Is in the voice room.");
+        assert_eq!(says(&mut b, other, 0, true), 0, "not alone");
+        says(&mut b, *PEER, 0, false);
+        says(&mut b, other, 0, false);
+        assert_eq!(says(&mut b, other, 0, true), 0, "too soon");
+        says(&mut b, other, 0, false);
+        *b.e.voice_told.get_mut(&group).unwrap() -= ALERT_GAP_MAX;
+        assert_eq!(says(&mut b, other, 0, true), 1);
+        // we are there: the sound of the call tells it
+        says(&mut b, other, 0, false);
+        b.e.voice_told.clear();
+        b.e.command(Command::JoinVoice(group));
+        assert_eq!(says(&mut b, other, 0, true), 0);
     }
 
     #[tokio::test]

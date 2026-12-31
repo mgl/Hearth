@@ -60,6 +60,9 @@ all.
 To hear from a few people only, choose **Nothing** for contacts and groups, then
 **All messages** in the menu of each conversation that matters.
 
+A group on **All messages** also tells you, without a sound, when someone enters
+its voice room while nobody is there: at most once in five minutes.
+
 Messages that do not notify you are still counted beside the conversation, and
 its calls still ring. With **Nothing** for contacts or groups, new requests or
 invitations do not notify you either: they wait in the sidebar.

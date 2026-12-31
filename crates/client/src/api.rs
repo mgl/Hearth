@@ -1370,6 +1370,8 @@ pub struct Alert {
     /// Who, and in which group.
     pub title: Text,
     pub body: Text,
+    /// Without a sound.
+    pub quiet: bool,
 }
 
 /// A sound device, or a camera. `id` is stable across restarts where the platform allows

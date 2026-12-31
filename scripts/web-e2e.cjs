@@ -372,6 +372,9 @@ async function phone(url, peer, out) {
   await click(255, 657); // "Share the screen", in the call bar
   await received('Screen', 'our screen');
   await shot(page, `${out}/web-video.png`);
+  await click(801, 270); // our screen, in large: sharp or smooth
+  await page.waitForTimeout(1000);
+  await shot(page, `${out}/web-own-screen.png`);
   await press('Control+Shift+KeyE');
   await click(255, 657); // "Stop sharing the screen"
   await page.waitForTimeout(1000);

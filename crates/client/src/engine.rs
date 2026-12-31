@@ -251,6 +251,8 @@ pub struct Engine {
     /// Alerts given lately, by conversation; those of strangers share one.
     told: HashMap<Option<ConvId>, Told>,
     burst: Burst,
+    /// When we last told of someone in the voice room of a group.
+    voice_told: HashMap<GroupId, Instant>,
     warned: Warned,
     /// A code of ours that adds a device.
     linking: Option<Linking>,
@@ -385,6 +387,7 @@ impl Engine {
             notes: Notes::default(),
             told: HashMap::new(),
             burst: Burst::default(),
+            voice_told: HashMap::new(),
             warned: Warned::default(),
             linking: None,
             joining: None,

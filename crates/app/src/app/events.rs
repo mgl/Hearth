@@ -164,7 +164,7 @@ impl HearthApp {
                     && self.reads()
                     && self.current == Some(a.conv)
                     && (a.channel.is_none() || a.channel == self.channel);
-                if !seen {
+                if !seen && !a.quiet {
                     self.client.send(Command::MessageSound);
                 }
                 if !window.is_window_active() {

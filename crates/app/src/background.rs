@@ -478,7 +478,9 @@ impl Away {
         };
         match e {
             Event::Alert(a) => {
-                client.send(Command::MessageSound);
+                if !a.quiet {
+                    client.send(Command::MessageSound);
+                }
                 let (title, body) = (say(&a.title), say(&a.body));
                 let about = About::Conv(a.conv, a.channel);
                 kept.notices.show(about, title, body, cx);

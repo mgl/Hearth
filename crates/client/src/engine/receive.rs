@@ -219,7 +219,7 @@ impl Engine {
                 self.peer_media_key(from, call, epoch, &key)
             }
             DirectContent::VoicePresence { group, joined } => {
-                self.peer_presence(from, group, joined)
+                self.peer_presence(from, ts, group, joined)
             }
         }
     }
