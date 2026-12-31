@@ -1,15 +1,14 @@
 //! The encryption of a profile.
 
-use super::history::{self, Changes, Pages};
+use super::formats::{self, Reader, VERSION};
+use super::history::{self, Changes, PageId, Pages};
 use super::{IdentityKey, state::State};
 use anyhow::{Context, Result, bail};
 use hearth_crypto::prims::{Aead, random};
 use zeroize::Zeroizing;
 
+/// What a state starts with, before the version of its format.
 const NAME: &[u8] = b"HRTH";
-/// What a state starts with: the last byte is the version of its format, to
-/// raise with every change of what [`State`] holds.
-pub(super) const MAGIC: &[u8; 5] = b"HRTH\x08";
 
 /// Why a profile did not open, when the right passphrase opens it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -30,8 +29,8 @@ impl Locked {
     }
 }
 
-/// The profile is whole, but it has the format of another version, older or
-/// newer.
+/// The profile is whole, but it has the format of a newer version, or of one
+/// too old to be read.
 #[derive(Debug, thiserror::Error)]
 #[error("this profile was made by another version of Hearth")]
 pub struct OtherVersion;
@@ -54,6 +53,34 @@ pub struct Sealer {
     key: Zeroizing<[u8; 32]>,
     kdf: u8,
     salt: [u8; 16],
+}
+
+/// A state decrypted, in the format of the version that saved it.
+pub(super) struct Saved {
+    /// Those that hold its messages.
+    pub pages: Pages,
+    /// With the list of the pages, up to `start`.
+    state: Zeroizing<Vec<u8>>,
+    start: usize,
+    read: Reader,
+}
+
+impl Saved {
+    /// The state in the format of today, with what `page` finds in its pages,
+    /// and those, to save what changes from them.
+    pub fn read(
+        mut self,
+        mut page: impl FnMut(&PageId) -> Result<Vec<u8>>,
+    ) -> Result<(Pages, State)> {
+        let st = (self.read)(&self.state[self.start..], &mut self.pages, &mut page)?;
+        Ok((self.pages, st))
+    }
+
+    /// The state as encoded, with the list of the pages.
+    #[cfg(test)]
+    pub fn encoded(&self) -> Vec<u8> {
+        self.state.to_vec()
+    }
 }
 
 pub(super) fn argon2_key(pass: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>> {
@@ -107,18 +134,16 @@ impl Sealer {
     }
 
     /// Existing profile: derive the key or load the one with this salt, and
-    /// decrypt the state, with the list of the pages that hold its messages.
+    /// decrypt the state.
     pub(super) fn open(
         bytes: &[u8],
         passphrase: Option<&str>,
         key: impl FnOnce(&[u8; 16]) -> Option<Vec<u8>>,
-    ) -> Result<(Self, Pages, State)> {
+    ) -> Result<(Self, Saved)> {
         if bytes.len() < 5 + 1 + 16 + 12 + 16 || !bytes.starts_with(NAME) {
             bail!("state file corrupted");
         }
-        if !bytes.starts_with(MAGIC) {
-            bail!(OtherVersion);
-        }
+        let read = formats::format(bytes[4]).ok_or(OtherVersion)?.read;
         let kdf = bytes[5];
         let salt: [u8; 16] = bytes[6..22].try_into().unwrap();
         let nonce: [u8; 12] = bytes[22..34].try_into().unwrap();
@@ -137,14 +162,16 @@ impl Sealer {
                 1 => anyhow::anyhow!(Locked::WrongPassphrase),
                 _ => anyhow::anyhow!("cannot decrypt the state with its key"),
             })?;
-        let pt = Zeroizing::new(pt);
-        // it is as it was written, since it decrypts: what changed is the
-        // format, even if its version was left as it was
-        let (pages, st): (Pages, State) = postcard::from_bytes(&pt).map_err(|e| {
-            tracing::warn!("could not decode the state: {e}");
-            OtherVersion
-        })?;
-        Ok((Self { key, kdf, salt }, pages, st))
+        let state = Zeroizing::new(pt);
+        let (pages, rest) = postcard::take_from_bytes(&state).map_err(|_| OtherVersion)?;
+        let start = state.len() - rest.len();
+        let saved = Saved {
+            pages,
+            state,
+            start,
+            read,
+        };
+        Ok((Self { key, kdf, salt }, saved))
     }
 
     /// What [`State::backup`] made, unless it is that of an identity among
@@ -154,8 +181,9 @@ impl Sealer {
         passphrase: &str,
         here: &[IdentityKey],
     ) -> Result<(Self, State)> {
-        let (sealer, pages, mut st) = Self::open(backup, Some(passphrase), |_| None)?;
-        anyhow::ensure!(pages.is_empty(), "this is a profile, not a backup");
+        let (sealer, saved) = Self::open(backup, Some(passphrase), |_| None)?;
+        anyhow::ensure!(saved.pages.is_empty(), "this is a profile, not a backup");
+        let (_, mut st) = saved.read(|_| bail!("a backup has no pages"))?;
         anyhow::ensure!(!here.contains(&st.me), AlreadyHere);
         st.start_as_a_backup();
         Ok((sealer, st))
@@ -170,10 +198,16 @@ impl Sealer {
     }
 
     /// Encrypts `body` in place.
-    pub(super) fn seal(&self, mut body: Vec<u8>) -> Vec<u8> {
+    pub(super) fn seal(&self, body: Vec<u8>) -> Vec<u8> {
+        self.seal_as(VERSION, body)
+    }
+
+    /// The same for a body in the format `version`.
+    pub(super) fn seal_as(&self, version: u8, mut body: Vec<u8>) -> Vec<u8> {
         let nonce = random::<12>();
         let mut out = Vec::with_capacity(body.len() + 64);
-        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(NAME);
+        out.push(version);
         out.push(self.kdf);
         out.extend_from_slice(&self.salt);
         Aead::new(&self.key).seal(nonce, &out, &mut body);

@@ -65,10 +65,12 @@ scripts/web-e2e.sh
   golden files.
 - **Cryptography**: `crypto/tests/known_answers.rs` compares both backends,
   aws-lc-rs and RustCrypto, with recorded values.
-- **Profiles**: `client/src/store/tests.rs` reads a recorded profile and writes
-  it again, so that its format never changes without a new version.
+- **Profiles**: `client/src/store/tests/formats.rs` opens a recorded profile of
+  each version of the format, and compares the types that read it with those
+  recorded, so that the format never changes without a way to read the last one.
+  These files never change: see `client/src/store/formats.rs`.
 
-After an intended change, record them again and review the diff:
+After an intended change of the first two, record them again and review the diff:
 
 ```bash
 HEARTH_BLESS=1 cargo test -p hearth-proto --test wire_format
