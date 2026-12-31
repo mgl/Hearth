@@ -585,6 +585,9 @@ impl HearthApp {
             && expired.is_none()
             && m.status != MessageStatus::Failed;
         let failed = m.status == MessageStatus::Failed || expired.is_some();
+        if self.graphics_card && a.mime.starts_with("video/") && media::plays(a) {
+            hearth_client::player::prepare();
+        }
         let offers = match media::plays(a) && !failed {
             true => Offers::Play(self.unplayable.get(&m.id).cloned()),
             false if offered => Offers::Show,
@@ -723,6 +726,7 @@ pub(super) fn file_card(
         }
         _ => (fmt_size(a.size).into(), p.muted_fg),
     };
+    let refused = matches!(offers, Offers::Play(Some(_)));
     let msg = m.clone();
     h_flex()
         .w(px(340.))
@@ -765,7 +769,8 @@ pub(super) fn file_card(
                     div()
                         .text_xs()
                         .text_color(status_color)
-                        .truncate()
+                        // why it is not played is to be read whole
+                        .when(!refused, |d| d.truncate())
                         .child(status),
                 ),
         )

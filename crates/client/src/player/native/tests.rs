@@ -137,6 +137,7 @@ struct Fake {
     ours: reader::Ours,
     late: Vec<(I420, u64)>,
     ready: VecDeque<(I420, u64)>,
+    next: Option<(I420, u64)>,
     given: u32,
     fails_at: u32,
 }
@@ -157,11 +158,14 @@ impl DecodeFilm for Fake {
         Ok(())
     }
 
-    fn take(&mut self, to: &mut I420) -> Result<Option<u64>, String> {
-        Ok(self.ready.pop_front().map(|(p, at)| {
-            *to = p;
-            at
-        }))
+    fn next(&mut self) -> Result<Option<u64>, String> {
+        self.next = self.ready.pop_front();
+        Ok(self.next.as_ref().map(|(_, at)| *at))
+    }
+
+    fn copy(&mut self, to: &mut I420) -> Result<(), String> {
+        *to = self.next.take().ok_or("no picture")?.0;
+        Ok(())
     }
 
     fn finish(&mut self) -> Result<(), String> {
@@ -207,6 +211,7 @@ fn card(fails_at: u32) -> (Cards, Arc<AtomicU32>) {
                 ours,
                 late: Vec::new(),
                 ready: VecDeque::new(),
+                next: None,
                 given: 0,
                 fails_at,
             }) as Box<dyn DecodeFilm>)
@@ -238,17 +243,41 @@ fn a_card_shows_the_same_pictures_and_when_it_fails_none_is_lost() {
 }
 
 #[test]
-fn a_far_search_shows_something_meanwhile() {
+fn a_slow_search_shows_where_it_is() {
     for (name, on_card) in [("h264.mp4", false), ("h264.mp4", true), ("av1.webm", false)] {
         let cards = if on_card { card(0).0 } else { none() };
         let mut r = Reader::open(sample(name), &cards).unwrap();
-        for (to, shown) in [(1850, 1), (300, 0), (1100, 0)] {
+        let (never, at_once) = (Duration::from_secs(3600), Duration::ZERO);
+        for (slow, to, shows) in [
+            (at_once, 1850, true),
+            (never, 1850, false),
+            (at_once, 300, false),
+            (at_once, 1100, false),
+        ] {
+            r.slow = slow;
             r.seek(to);
             let items = std::iter::from_fn(|| r.next()).flatten();
             let early = items.take_while(|i| !matches!(i, Item::Picture(_)));
             let early = early.filter(|i| matches!(i, Item::Early(_))).count();
-            assert_eq!(early, shown, "{name} to {to}");
+            assert_eq!(early > 0, shows, "{name} to {to}");
         }
+    }
+}
+
+#[test]
+fn the_first_picture_does_not_wait_for_the_card() {
+    for name in ["h264.mp4", "av1.webm"] {
+        let (cards, opened) = card(0);
+        let mut r = Reader::open(sample(name), &cards).unwrap();
+        let mut first = std::iter::from_fn(|| r.next()).flatten();
+        let first = first.find(|i| !matches!(i, Item::Sound(_)));
+        assert_eq!(opened.load(Ordering::Relaxed), 0, "{name}");
+        let Some(Item::Early(p)) = first else {
+            panic!("{name}: no picture");
+        };
+        let expected = pictures(&mut open(sample(name)).unwrap());
+        assert_eq!((p.at_ms, p.picture().bgra[0]), expected[0], "{name}");
+        assert_eq!(pictures(&mut r), expected, "{name}");
     }
 }
 
@@ -315,6 +344,27 @@ fn a_player_says_why_it_stops_before_the_end() {
     let p = start("h264.mp4", card(2).0);
     until(&p, "h264.mp4", |at| at.over);
     assert_eq!(p.failed(), None);
+}
+
+#[test]
+fn a_video_that_is_over_gets_larger_too() {
+    let no_device = |_| anyhow::bail!("no device");
+    let p = Player::start(sample("h264.mp4"), none(), no_device).unwrap();
+    p.within((32, 32));
+    let end = until(&p, "the end", |at| at.over);
+    let small = p.picture().unwrap();
+    p.within((96, 96));
+    let since = Instant::now();
+    let large = loop {
+        assert!(since.elapsed() < Duration::from_secs(20));
+        if let Some(large) = p.picture() {
+            break large;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!((small.width, large.width), (32, 96));
+    assert!(small.bgra[0].abs_diff(large.bgra[0]) < 5, "the same one");
+    assert_eq!(p.at(), end);
 }
 
 /// None may stop the app, whatever a file holds.

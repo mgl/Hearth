@@ -43,6 +43,9 @@ fn resize(canvas: &HtmlCanvasElement, (w, h): (u32, u32), room: (u32, u32)) {
     }
 }
 
+/// The browser needs nothing.
+pub fn prepare() {}
+
 /// A file being played, until it is dropped.
 pub struct Player {
     pub info: Info,

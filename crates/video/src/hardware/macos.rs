@@ -76,6 +76,8 @@ struct Session {
     /// Where the callback puts pictures, from whichever thread the system
     /// calls it: at an address of its own, which the session has.
     made: Box<Mutex<Made>>,
+    /// Of a film: the picture whose time was told.
+    next: Option<(CFRetained<CVPixelBuffer>, u64)>,
 }
 
 #[derive(Default)]
@@ -215,6 +217,7 @@ impl Session {
             pixels,
             size: (s.width, s.height),
             made: made_in,
+            next: None,
         })
     }
 
@@ -354,10 +357,15 @@ impl DecodeFilm for Session {
         self.put(frame, at)
     }
 
-    fn take(&mut self, to: &mut I420) -> Result<Option<u64>, String> {
-        let made = self.made().pictures.pop_front();
-        made.map(|(p, at)| self.read(&p, to).map(|()| at))
-            .transpose()
+    fn next(&mut self) -> Result<Option<u64>, String> {
+        let next = self.made().pictures.pop_front();
+        self.next = next;
+        Ok(self.next.as_ref().map(|(_, at)| *at))
+    }
+
+    fn copy(&mut self, to: &mut I420) -> Result<(), String> {
+        let (p, _) = self.next.take().ok_or("no picture")?;
+        self.read(&p, to)
     }
 
     fn finish(&mut self) -> Result<(), String> {
@@ -365,6 +373,7 @@ impl DecodeFilm for Session {
     }
 
     fn clear(&mut self) -> Result<(), String> {
+        self.next = None;
         *self.made() = Made::default();
         Ok(())
     }

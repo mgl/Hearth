@@ -7,9 +7,9 @@ mod native;
 mod web;
 
 #[cfg(native_player)]
-pub use native::Player;
+pub use native::{Player, prepare};
 #[cfg(target_arch = "wasm32")]
-pub use web::Player;
+pub use web::{Player, prepare};
 
 /// Why a file is not played.
 #[derive(Debug, Clone, PartialEq, Eq)]

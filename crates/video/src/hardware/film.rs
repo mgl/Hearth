@@ -14,8 +14,11 @@ use std::sync::Arc;
 pub trait DecodeFilm {
     /// A frame, and when its picture shows, in ms.
     fn give(&mut self, frame: &[u8], at: u64) -> Result<(), String>;
-    /// A picture that is ready, and when it shows, in any order.
-    fn take(&mut self, to: &mut I420) -> Result<Option<u64>, String>;
+    /// When the next picture that is ready shows; they come in any order. The
+    /// one before is gone.
+    fn next(&mut self) -> Result<Option<u64>, String>;
+    /// That picture: it takes time, so only if it is of use.
+    fn copy(&mut self, to: &mut I420) -> Result<(), String>;
     /// No frame follows: all its pictures can be taken.
     fn finish(&mut self) -> Result<(), String>;
     /// Forget them. A key frame follows.
@@ -48,6 +51,8 @@ pub struct Film {
 
 /// Gets a picture, which it may keep, its colors, and when it shows.
 pub type ShowFilm<'a> = &'a mut dyn FnMut(&mut I420, Colors, u64);
+/// Whether the picture of that time is of use.
+pub type Wanted<'a> = &'a mut dyn FnMut(u64) -> bool;
 
 impl Film {
     pub fn new(codec: Codec, open: OpenFilm) -> Self {
@@ -61,11 +66,17 @@ impl Film {
 
     /// Decode a frame whose picture shows at `at` ms. After an error, the
     /// video is not for this card.
-    pub fn decode(&mut self, frame: &[u8], at: u64, show: ShowFilm) -> Result<(), String> {
+    pub fn decode(
+        &mut self,
+        frame: &[u8],
+        at: u64,
+        wanted: Wanted,
+        show: ShowFilm,
+    ) -> Result<(), String> {
         if let Some(s) = start(self.codec, frame)
             && self.decoder.as_ref().is_none_or(|(_, before)| *before != s)
         {
-            self.finish(show)?;
+            self.finish(wanted, show)?;
             let pixels = u64::from(s.width) * u64::from(s.height);
             if s.width % 2 + s.height % 2 > 0 || pixels > u64::from(MAX_PIXELS) {
                 return Err(format!("{}x{} is not for a card", s.width, s.height));
@@ -76,14 +87,14 @@ impl Film {
         }
         let (decoder, _) = self.decoder.as_mut().ok_or("it starts with no key frame")?;
         decoder.give(frame, at)?;
-        self.take(show)
+        self.take(wanted, show)
     }
 
     /// The pictures it still holds. A key frame may follow.
-    pub fn finish(&mut self, show: ShowFilm) -> Result<(), String> {
+    pub fn finish(&mut self, wanted: Wanted, show: ShowFilm) -> Result<(), String> {
         if let Some((decoder, _)) = &mut self.decoder {
             decoder.finish()?;
-            self.take(show)?;
+            self.take(wanted, show)?;
         }
         Ok(())
     }
@@ -97,11 +108,15 @@ impl Film {
         }
     }
 
-    fn take(&mut self, show: ShowFilm) -> Result<(), String> {
+    fn take(&mut self, wanted: Wanted, show: ShowFilm) -> Result<(), String> {
         let Some((decoder, s)) = &mut self.decoder else {
             return Ok(());
         };
-        while let Some(at) = decoder.take(&mut self.picture)? {
+        while let Some(at) = decoder.next()? {
+            if !wanted(at) {
+                continue;
+            }
+            decoder.copy(&mut self.picture)?;
             if (self.picture.width, self.picture.height) != (s.width, s.height) {
                 return Err("another size".into());
             }
@@ -147,9 +162,9 @@ pub fn check_film(codec: Codec, open: &OpenFilm) -> Result<(), String> {
             seen.push((n, db));
         };
         for (n, frame) in &frames[from as usize..] {
-            film.decode(frame, u64::from(*n) * EVERY, &mut show)?;
+            film.decode(frame, u64::from(*n) * EVERY, &mut |_| true, &mut show)?;
         }
-        film.finish(&mut show)?;
+        film.finish(&mut |_| true, &mut show)?;
         seen.sort_by_key(|s| s.0);
         let right = seen.iter().all(|(_, db)| *db >= LIKE);
         if !right || !seen.iter().map(|s| s.0).eq(from..FRAMES) {
@@ -188,6 +203,7 @@ mod tests {
         flaw: Flaw,
         held: Vec<u64>,
         ready: Vec<u64>,
+        next: u64,
     }
 
     impl DecodeFilm for Fake {
@@ -202,19 +218,25 @@ mod tests {
             Ok(())
         }
 
-        fn take(&mut self, to: &mut I420) -> Result<Option<u64>, String> {
+        fn next(&mut self) -> Result<Option<u64>, String> {
             if self.ready.is_empty() {
                 return Ok(None);
             }
-            let at = self.ready.remove(0);
-            *to = scene((at / EVERY) as u32);
+            self.next = self.ready.remove(0);
+            Ok(Some(match self.flaw {
+                Flaw::Mistakes => self.next ^ EVERY,
+                _ => self.next,
+            }))
+        }
+
+        fn copy(&mut self, to: &mut I420) -> Result<(), String> {
+            *to = scene((self.next / EVERY) as u32);
             match self.flaw {
-                Flaw::Mistakes => return Ok(Some(at ^ EVERY)),
                 Flaw::Narrow => to.width -= 2,
                 Flaw::Fails => return Err("lost".into()),
                 _ => {}
             }
-            Ok(Some(at))
+            Ok(())
         }
 
         fn finish(&mut self) -> Result<(), String> {
@@ -240,8 +262,13 @@ mod tests {
         let count = opened.clone();
         let open = move |_: &crate::hardware::Sequence| {
             count.fetch_add(1, Ordering::Relaxed);
-            let (held, ready) = (Vec::new(), Vec::new());
-            Ok(Box::new(Fake { flaw, held, ready }) as Box<dyn DecodeFilm>)
+            let fake = Fake {
+                flaw,
+                held: Vec::new(),
+                ready: Vec::new(),
+                next: 0,
+            };
+            Ok(Box::new(fake) as Box<dyn DecodeFilm>)
         };
         (Arc::new(open), opened)
     }
@@ -282,32 +309,34 @@ mod tests {
         let (open, opened) = fake(Flaw::None);
         let count = || opened.load(Ordering::Relaxed);
         let mut film = Film::new(Codec::H264, open);
+        let all = &mut |_| true;
         let frames: Vec<_> = nal::frames(Codec::H264, FILM_H264).collect();
         assert!(
-            film.decode(&frames[1], 0, &mut show).is_err(),
+            film.decode(&frames[1], 0, all, &mut show).is_err(),
             "no key frame"
         );
         assert_eq!(count(), 0);
         for at in [0, 40] {
-            film.decode(&frames[0], at, &mut show).unwrap();
+            film.decode(&frames[0], at, all, &mut show).unwrap();
         }
         assert_eq!((count(), seen.lock().unwrap().len()), (1, 0));
         // another one: what the first held is shown before
         film.decoder.as_mut().unwrap().1.width = 640;
         assert!(
-            film.decode(&frames[0], 80, &mut show).is_err(),
+            film.decode(&frames[0], 80, all, &mut show).is_err(),
             "not its size"
         );
         film.decoder.as_mut().unwrap().1.header.clear();
         film.decoder.as_mut().unwrap().1.width = 1280;
-        film.decode(&frames[0], 80, &mut show).unwrap();
+        film.decode(&frames[0], 80, all, &mut show).unwrap();
         assert_eq!(count(), 2);
         film.clear();
-        film.decode(&frames[0], 120, &mut show).unwrap();
+        film.decode(&frames[0], 120, all, &mut show).unwrap();
         assert_eq!(count(), 2);
-        film.finish(&mut show).unwrap();
+        film.decode(&frames[0], 160, all, &mut show).unwrap();
+        film.finish(&mut |at| at != 160, &mut show).unwrap();
         let times: Vec<_> = seen.lock().unwrap().iter().map(|s| s.1).collect();
-        assert_eq!(times.last(), Some(&120));
+        assert_eq!(times.last(), Some(&120), "160 is of no use");
         assert!(!times.contains(&80), "forgotten by the search");
     }
 }

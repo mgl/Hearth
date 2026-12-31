@@ -51,12 +51,16 @@ pub(super) type Cards = Box<dyn Fn(Codec, (u32, u32)) -> Option<OpenFilm> + Send
 pub(super) enum Item {
     Sound(Samples),
     Picture(Drawn),
-    /// One far before the moment searched, to show something meanwhile.
+    /// To show something meanwhile: the first one, before the card is ready,
+    /// or one on the way to the moment searched.
     Early(Drawn),
 }
 
-/// A search that starts this much earlier shows where it starts.
+/// A search that is not over by then shows where it is, unless it is as near
+/// as that, and again after a while.
+const SLOW: Duration = Duration::from_millis(300);
 const FAR_MS: u64 = 500;
+const AGAIN: Duration = Duration::from_millis(150);
 /// A decoder that is late skips pictures, but shows one this often.
 const LATE: Duration = Duration::from_millis(100);
 
@@ -97,6 +101,10 @@ pub(super) struct Reader {
     sound_to_ms: u64,
     /// See [`Wanted`].
     pub late: (u64, u64),
+    /// Of a search, before it shows where it is.
+    pub slow: Duration,
+    /// Read, but not decoded yet.
+    kept: Option<Packet>,
     /// Why it reads no further, before its end.
     pub failed: Option<Unplayable>,
 }
@@ -119,8 +127,10 @@ struct Video {
     times: Times,
     decoder: VideoDecoder,
     drawing: Drawing,
-    /// The search has shown nothing yet.
-    searched: bool,
+    /// Nothing was decoded yet.
+    new: bool,
+    /// From when on a search shows where it is.
+    shows: Instant,
     /// When a picture was last made ready.
     drawn: Option<Instant>,
 }
@@ -233,13 +243,19 @@ impl Reader {
             sound_from_ms: 0,
             sound_to_ms: 0,
             late: (0, 0),
+            slow: SLOW,
+            kept: None,
             failed: None,
         })
     }
 
     /// What the next packet holds, maybe nothing. `None` at the end.
     pub fn next(&mut self) -> Option<Vec<Item>> {
-        let packet = match self.format.next_packet() {
+        let packet = match self
+            .kept
+            .take()
+            .map_or_else(|| self.format.next_packet(), |p| Ok(Some(p)))
+        {
             Ok(Some(p)) => p,
             Ok(None) => {
                 self.ended = true;
@@ -253,6 +269,14 @@ impl Reader {
                 return self.rest();
             }
         };
+        if let Some(v) = &mut self.video
+            && v.track == packet.track_id
+            && std::mem::take(&mut v.new)
+            && let Some(first) = v.first(&packet)
+        {
+            self.kept = Some(packet);
+            return Some(vec![Item::Early(first)]);
+        }
         let mut items = Vec::new();
         let wanted = self.wanted();
         // a video goes on without its sound, not without its pictures
@@ -383,6 +407,7 @@ impl Reader {
 
     /// Go on from there.
     pub fn seek(&mut self, ms: u64) {
+        self.kept = None;
         self.go_to(ms);
         (self.from_ms, self.sound_from_ms, self.bad) = (ms, ms, 0);
         (self.sound_to_ms, self.late) = (0, (0, 0));
@@ -393,7 +418,7 @@ impl Reader {
             }
         }
         if let Some(v) = &mut self.video {
-            v.restart();
+            v.restart(self.slow);
         }
     }
 }
@@ -628,7 +653,8 @@ impl Video {
             times,
             decoder,
             drawing: Drawing::new(size, turned),
-            searched: false,
+            new: true,
+            shows: Instant::now(),
             drawn: None,
         })
     }
@@ -645,6 +671,26 @@ impl Video {
         millis(self.base, listed.unwrap_or(packet.pts))
     }
 
+    /// The first picture, by the processor: a card takes a few tenths of a
+    /// second to be ready.
+    fn first(&mut self, packet: &Packet) -> Option<Drawn> {
+        if !matches!(self.decoder, VideoDecoder::Card(_)) {
+            return None;
+        }
+        let mut ours = Ours::new(self.coded.codec).ok()?;
+        let at = self.shown(packet);
+        let mut first = None;
+        let drawing = &mut self.drawing;
+        let mut show = |p: Planes, _| first = Some(drawing.keep(p, at));
+        if let Ok(frame) = self.coded.frame(&packet.data) {
+            let _ = ours.decode(&frame, &mut show);
+            ours.finish(&mut show);
+        }
+        // the card gets the settings again
+        self.coded.restart();
+        first
+    }
+
     fn read(
         &mut self,
         packet: &Packet,
@@ -657,19 +703,26 @@ impl Video {
             return Ok(());
         }
         let frame = self.coded.frame(&packet.data).map_err(Fault::Packet)?;
-        let (drawing, searched) = (&mut self.drawing, &mut self.searched);
-        let mut early = |at| std::mem::take(searched) && at + FAR_MS < from;
+        let (drawing, shows) = (&mut self.drawing, &mut self.shows);
+        let mut early = |at| {
+            let shown = at + FAR_MS < from && Instant::now() >= *shows;
+            if shown {
+                *shows = Instant::now() + AGAIN;
+            }
+            shown
+        };
         match &mut self.decoder {
             VideoDecoder::Card(card) => {
                 let Card { film, held, last } = &mut **card;
                 let hold = &mut |p: &mut I420, colors, at| {
-                    if early(at) {
-                        show(Item::Early(drawing.take(p, colors, at)));
-                    } else if at >= from {
-                        hold(held, drawing.take(p, colors, at));
+                    let p = drawing.take(p, colors, at);
+                    match at >= from {
+                        true => hold(held, p),
+                        false => show(Item::Early(p)),
                     }
                 };
-                film.decode(&frame, at, hold).map_err(Fault::Card)?;
+                let wanted = &mut |at| at >= from || early(at);
+                film.decode(&frame, at, wanted, hold).map_err(Fault::Card)?;
                 while held.len() > HELD {
                     give(held, last, show);
                 }
@@ -699,10 +752,8 @@ impl Video {
         match &mut self.decoder {
             VideoDecoder::Card(card) => {
                 let Card { film, held, last } = &mut **card;
-                film.finish(&mut |p, colors, at| {
-                    if at >= from {
-                        hold(held, drawing.take(p, colors, at));
-                    }
+                film.finish(&mut |at| at >= from, &mut |p, colors, at| {
+                    hold(held, drawing.take(p, colors, at));
                 })?;
                 while !held.is_empty() {
                     give(held, last, show);
@@ -717,9 +768,9 @@ impl Video {
         Ok(())
     }
 
-    fn restart(&mut self) {
+    fn restart(&mut self, slow: Duration) {
         self.coded.restart();
-        self.searched = true;
+        self.shows = Instant::now() + slow;
         match &mut self.decoder {
             VideoDecoder::Card(card) => {
                 card.film.clear();

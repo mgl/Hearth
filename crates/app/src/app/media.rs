@@ -388,6 +388,8 @@ impl HearthApp {
     fn not_played(&mut self, id: MsgId, e: &Unplayable) {
         tracing::debug!("ui: not played: {e:?}");
         self.unplayable.insert(id, why(e));
+        // it may take one more line
+        self.remeasure(id);
     }
 
     /// It plays no more, and its message shows its file again.

@@ -196,9 +196,11 @@ fn play(codec: Codec, open: &OpenFilm, from: Option<&Open>, c: Config) -> Result
     let (mut film, mut times, mut made) = (Film::new(codec, open.clone()), Times::default(), 0);
     let mut video = (0..).zip((0..TIMES).flat_map(|_| &frames));
     times.all(|t| {
-        video.try_for_each(|(n, f)| t.time(|| film.decode(f, n * 33, &mut |_, _, _| made += 1)))
+        video.try_for_each(|(n, f)| {
+            t.time(|| film.decode(f, n * 33, &mut |_| true, &mut |_, _, _| made += 1))
+        })
     })?;
-    film.finish(&mut |_, _, _| made += 1)?;
+    film.finish(&mut |_| true, &mut |_, _, _| made += 1)?;
     match made == times.each.len() {
         true => Ok(times),
         false => Err(format!("{made} pictures for {} frames", times.each.len())),

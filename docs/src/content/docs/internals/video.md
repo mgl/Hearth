@@ -80,6 +80,10 @@ file, that file goes on with rav1d or OpenH264 from the picture that was due; HE
 has no other decoder, so it stops and the message says that it cannot be played. An MP4 in fragments does not say its times in
 a way that we read: its H.264 is left to the processor.
 
+A card takes a few tenths of a second to open a video: the processor makes its first
+picture meanwhile, but not in HEVC. A search shows only the picture asked for, or, after
+0.3 s, where it is.
+
 Pictures are made no larger than the place they have in the window. A decoder that
 gets late first leaves out the frames from which no other is made, then shows one
 picture in a tenth of a second until it is in time again.

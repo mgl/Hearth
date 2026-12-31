@@ -2,12 +2,15 @@
 //! that costs, with the graphics card then without:
 //! `cargo run --release -p hearth-client --features player --example film -- a.mp4 b.webm`.
 
-use hearth_client::player::Player;
+use hearth_client::player::{Player, prepare};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long each is played.
 const PLAYED: Duration = Duration::from_secs(6);
+
+/// A search that shows nothing more for so long is over.
+const QUIET: Duration = Duration::from_millis(500);
 
 /// That of a video in a conversation, on a dense screen.
 const ROOM: (u32, u32) = (960, 540);
@@ -18,6 +21,9 @@ async fn main() {
         .with_max_level(tracing::Level::INFO)
         .without_time()
         .init();
+    // as the app does once a conversation has a video
+    prepare();
+    tokio::time::sleep(Duration::from_secs(2)).await;
     for path in std::env::args().skip(1) {
         let data = match std::fs::read(&path) {
             Ok(data) => Arc::new(data),
@@ -65,10 +71,19 @@ async fn play(data: Arc<Vec<u8>>, card: bool) {
         player.picture();
         let asked = Instant::now();
         player.seek(player.info.duration_ms * part / 10);
-        while player.picture().is_none() && asked.elapsed() < Duration::from_secs(5) {
+        // a slow one shows where it is: the last picture is the right one
+        let (mut last, mut found) = (asked, None);
+        while found.is_none() || last.elapsed() < QUIET {
+            if player.picture().is_some() {
+                last = Instant::now();
+                found = Some(asked.elapsed().as_millis());
+            }
+            if asked.elapsed() > Duration::from_secs(10) {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
-        searches.push(asked.elapsed().as_millis());
+        searches.push(found);
     }
     println!(
         "  {:?}, opened in {} ms, first picture after {} ms, {:.1} pictures a second, \

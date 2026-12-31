@@ -46,6 +46,8 @@ struct Transform {
     context: ID3D11DeviceContext,
     /// Where the processor reads pictures, and its size.
     readable: Option<(ID3D11Texture2D, (u32, u32))>,
+    /// Of a film: the picture whose time was told.
+    next: Option<IMFSample>,
     // last: what is above is released before
     _manager: IMFDXGIDeviceManager,
     _started: Started,
@@ -129,6 +131,7 @@ impl Transform {
                 device,
                 context,
                 readable: None,
+                next: None,
                 _manager: manager,
                 _started: started,
             };
@@ -272,9 +275,9 @@ impl DecodeWith for Transform {
     fn decode(&mut self, frame: &[u8], to: &mut I420) -> Result<(), String> {
         self.put(frame, self.given * EVERY)?;
         self.given += 1;
-        let made = Transform::take(self)?.ok_or("the decoder keeps pictures for later")?;
+        let made = self.take()?.ok_or("the decoder keeps pictures for later")?;
         self.read(&made, to)?;
-        match Transform::take(self)? {
+        match self.take()? {
             None => Ok(()),
             Some(_) => Err("two pictures for a frame".into()),
         }
@@ -288,14 +291,21 @@ impl DecodeFilm for Transform {
         self.put(frame, at.saturating_mul(MILLISECOND))
     }
 
-    fn take(&mut self, to: &mut I420) -> Result<Option<u64>, String> {
-        let Some(made) = Transform::take(self)? else {
+    fn next(&mut self) -> Result<Option<u64>, String> {
+        // the transform may need its place
+        self.next = None;
+        let Some(made) = self.take()? else {
             return Ok(None);
         };
-        self.read(&made, to)?;
         // SAFETY: a plain call, on an object that is held.
         let time = unsafe { made.GetSampleTime() }.map_err(why("time"))?;
+        self.next = Some(made);
         Ok(Some(u64::try_from(time).unwrap_or(0) / MILLISECOND as u64))
+    }
+
+    fn copy(&mut self, to: &mut I420) -> Result<(), String> {
+        let made = self.next.take().ok_or("no picture")?;
+        self.read(&made, to)
     }
 
     fn finish(&mut self) -> Result<(), String> {
@@ -304,6 +314,7 @@ impl DecodeFilm for Transform {
     }
 
     fn clear(&mut self) -> Result<(), String> {
+        self.next = None;
         self.tell(MFT_MESSAGE_COMMAND_FLUSH)?;
         self.tell(MFT_MESSAGE_NOTIFY_START_OF_STREAM)
     }

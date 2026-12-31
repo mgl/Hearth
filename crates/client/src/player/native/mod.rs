@@ -18,8 +18,8 @@ use reader::{Cards, Item, Reader};
 use sound::Output;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
 /// Sound ready to be played.
@@ -55,6 +55,16 @@ fn film(codec: Codec, (w, h): (u32, u32)) -> Option<hardware::OpenFilm> {
         _ => TRIED,
     };
     hardware::films(codec).wait(wait)
+}
+
+/// A video may be played soon: see what the card can do, once.
+pub fn prepare() {
+    static DONE: Once = Once::new();
+    DONE.call_once(|| {
+        for codec in Codec::ALL {
+            hardware::films(codec).works();
+        }
+    });
 }
 
 #[derive(Default)]
@@ -123,6 +133,7 @@ impl Player {
                     output,
                     queue,
                     pictures: VecDeque::new(),
+                    shown: 0,
                     read_all: false,
                     base: 0,
                     at: At {
@@ -199,6 +210,8 @@ struct Playing {
     rate: Option<u32>,
     queue: sound::Queue,
     pictures: VecDeque<draw::Drawn>,
+    /// When the last one that was shown is.
+    shown: u64,
     read_all: bool,
     /// Where the sound that is played began.
     base: u64,
@@ -242,8 +255,10 @@ impl Playing {
                 Ok(Ask::Volume(percent)) => self.queue.lock().gain = f32::from(percent) / 100.,
                 Ok(Ask::Within(room)) => {
                     // the one that shows is made again if it was too small
-                    if self.reader.within(room) && !self.at.playing && !self.at.over {
-                        self.seek(self.at.ms);
+                    if self.reader.within(room) && !self.at.playing {
+                        let at = self.at;
+                        self.seek(if at.over { self.shown } else { at.ms });
+                        self.at = at;
                     }
                 }
                 Err(RecvTimeoutError::Timeout) if self.searches => {}
@@ -387,6 +402,7 @@ impl Playing {
                 Item::Picture(p) => {
                     // at once: the rest may take longer
                     if self.searches && self.pictures.is_empty() {
+                        self.shown = p.at_ms;
                         self.put(p.picture());
                     }
                     self.pictures.push_back(p);
@@ -406,6 +422,7 @@ impl Playing {
             let due = self.pictures.partition_point(|p| p.at_ms <= self.at.ms);
             let last = self.pictures.drain(..due).next_back();
             if let Some(p) = last {
+                self.shown = p.at_ms;
                 self.put(p.picture());
             }
         }
