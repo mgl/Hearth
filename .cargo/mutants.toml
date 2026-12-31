@@ -45,6 +45,8 @@ exclude_globs = [
     # none of, Windows and macOS (what is done with the answer is tested)
     "crates/client/src/idle.rs",
     "crates/client/src/idle/**",
+    # calls to Windows alone
+    "crates/client/src/desktop.rs",
     # hardware audio I/O (no devices on CI)
     "crates/client/src/audio/native.rs",
     "crates/client/src/audio/native/**",

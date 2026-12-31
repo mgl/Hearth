@@ -35,12 +35,14 @@ impl Composing {
 }
 
 /// Take what the font lacks from the emoji font.
-pub(super) fn with_emojis<E: Styled>(mut e: E) -> E {
+pub(super) fn with_emojis<E: Styled>(e: E) -> E {
     #[cfg(any(target_os = "linux", target_arch = "wasm32"))]
-    {
+    let e = {
+        let mut e = e;
         let fonts = vec![crate::assets::EMOJI_FONT.to_string()];
         e.text_style().font_fallbacks = Some(gpui::FontFallbacks::from_fonts(fonts));
-    }
+        e
+    };
     e
 }
 

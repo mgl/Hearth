@@ -72,9 +72,10 @@ The first release. Hearth has:
   wakes them through their push service, which learns nothing of the messages.
 - **Its window closed**, Hearth goes on: calls are not cut, messages and calls
   still notify, and an icon near the clock, or in the menu bar of macOS, brings
-  the window back as it was. It then uses less memory and next to no processor
-  time. A setting makes closing quit instead, and another starts Hearth that
-  way when you log in.
+  the window back as it was. On Windows, a small window shows who calls for as
+  long as it rings. Hearth then uses less memory and next to no processor time.
+  A setting makes closing quit instead, and another starts Hearth that way when
+  you log in.
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
   volume of notifications, quality of videos, and when those of a call stop

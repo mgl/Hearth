@@ -4,7 +4,7 @@
 //! what must reach the user: alerts, calls, the icon near the clock. The
 //! window opens again as it was left.
 
-use crate::app::{About, COMMAND_KEY, Kept, Left, Quit, Relays, ToRead, Was, whose};
+use crate::app::{About, COMMAND_KEY, Kept, Left, Quit, Relays, ToRead, Was, ring, whose};
 use crate::i18n::say;
 use crate::tray::{self, Tray};
 use crate::{Launch, daily, updates};
@@ -215,6 +215,7 @@ fn open_window(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Root>>> {
             None => Relays::new(launch, window, cx),
         });
         cx.global_mut::<Shell>().shown = Shown::Window(view.clone());
+        ring::dismiss_all(cx); // it says who calls
         window.on_window_should_close(cx, |_, cx| may_close(cx));
         crate::framed(view, window, cx)
     })
@@ -300,6 +301,11 @@ fn free(cx: &App) {
         trim();
     })
     .detach();
+}
+
+/// The theme asked for at launch.
+pub(crate) fn theme(cx: &App) -> Option<Appearance> {
+    cx.global::<Shell>().setup.launch.theme
 }
 
 /// The client in a call.

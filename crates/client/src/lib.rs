@@ -14,6 +14,8 @@ mod clean;
 mod congestion;
 mod content;
 pub mod decoded;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod desktop;
 mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod environment;

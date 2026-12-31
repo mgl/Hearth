@@ -58,6 +58,8 @@ mod privacy;
 mod proxy;
 mod reading;
 mod relays;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod ring;
 mod search;
 mod sending;
 mod settings;

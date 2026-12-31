@@ -13,8 +13,19 @@ pub fn responses(cx: &App) -> Receiver<SystemNotificationResponse> {
 #[cfg(not(target_arch = "wasm32"))]
 mod imp {
     use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static CLICKS: RefCell<Option<Sender<SystemNotificationResponse>>> = const { RefCell::new(None) };
+    }
+
+    /// A click on what stands in for a notification.
+    pub fn clicked(r: SystemNotificationResponse) {
+        CLICKS.with_borrow(|tx| tx.as_ref().map(|tx| tx.try_send(r)));
+    }
 
     pub fn listen(tx: Sender<SystemNotificationResponse>, cx: &App) {
+        CLICKS.set(Some(tx.clone()));
         cx.on_system_notification_response(move |r, _| {
             let _ = tx.try_send(r);
         });
@@ -184,6 +195,8 @@ mod imp {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use imp::clicked;
 #[cfg(target_arch = "wasm32")]
 pub use imp::close_all;
 use imp::listen;
