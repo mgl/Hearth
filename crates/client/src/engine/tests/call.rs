@@ -471,6 +471,47 @@ async fn who_restarts_before_the_relay_sees_them_leave_gets_our_key_again() {
 }
 
 #[tokio::test]
+async fn who_restarts_again_and_again_gets_our_key_once_in_a_while() {
+    let mut b = Bench::new("restarting");
+    let g = b.join_group(false);
+    b.e.command(Command::JoinVoice(g));
+    b.in_room(&[*PEER, *OTHER]);
+    let call = b.e.call.as_ref().unwrap().id;
+    let keys = |b: &mut Bench| -> usize {
+        let key = |c: &DirectContent| matches!(c, DirectContent::CallKey { .. });
+        b.waiting(*OTHER).iter().filter(|c| key(c)).count()
+    };
+    let aged = |b: &mut Bench, age: Duration| {
+        let came_back = &mut b.e.call.as_mut().unwrap().came_back;
+        came_back.get_mut(&*PEER).unwrap().0 = Instant::now().checked_sub(age).unwrap();
+        b.e.forget_old_keys();
+    };
+    let opens = |b: &Bench, p: &[u8]| b.e.media.receiver.lock().open(p).is_ok();
+    b.e.direct(*PEER, 0, given(&PEER, call, 5).0);
+    keys(&mut b);
+    b.e.direct(*PEER, 0, given(&PEER, call, 1).0);
+    assert_eq!(keys(&mut b), 1, "at once");
+    aged(&mut b, BACK_EVERY - Duration::from_secs(1));
+    let (key, packet) = given(&PEER, call, 1);
+    b.e.direct(*PEER, 0, key);
+    let (key, last) = given(&PEER, call, 1);
+    b.e.direct(*PEER, 0, key);
+    assert_eq!(keys(&mut b), 0, "not so soon");
+    assert!(opens(&b, &last) && !opens(&b, &packet), "we hear them");
+    aged(&mut b, BACK_EVERY - Duration::from_secs(1));
+    assert_eq!(keys(&mut b), 0);
+    aged(&mut b, BACK_EVERY);
+    assert_eq!(keys(&mut b), 1, "what waited");
+    assert!(b.e.call.as_ref().unwrap().came_back.is_empty());
+    // who came back once waits for nothing
+    b.e.direct(*PEER, 0, given(&PEER, call, 1).0);
+    assert_eq!(keys(&mut b), 1);
+    aged(&mut b, BACK_EVERY);
+    assert_eq!(keys(&mut b), 0);
+    assert!(b.e.call.as_ref().unwrap().came_back.is_empty());
+}
+
+#[tokio::test]
 async fn only_a_contact_rings_and_only_they_stop_it() {
     let mut b = Bench::new("ring");
     let call = [1; 32];

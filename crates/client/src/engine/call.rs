@@ -18,6 +18,10 @@ pub(super) const OLD_KEY_KEPT: Duration = Duration::from_secs(10);
 /// Keys come over another connection than the relay's word.
 pub(super) const EARLY_KEY_KEPT: Duration = Duration::from_secs(60);
 
+/// Who comes back to the room unseen by the relay has everyone take a new
+/// key and give it to all: at once the first time, then once in so long.
+pub(super) const BACK_EVERY: Duration = Duration::from_secs(10);
+
 pub(super) struct Call {
     pub(super) id: CallId,
     pub(super) room: RoomId,
@@ -38,6 +42,9 @@ pub(super) struct Call {
     /// We entered the room again: the others may have seen us leave, and
     /// forgotten our key.
     pub(super) back: bool,
+    /// Since when each one who came back unseen waits, and whether they did
+    /// again since: our next key is still to come.
+    pub(super) came_back: BTreeMap<IdentityKey, (Instant, bool)>,
     pub(super) epoch: u32,
     pub(super) muted: bool,
     pub(super) deafened: bool,
@@ -139,6 +146,7 @@ impl Engine {
             early: BTreeMap::new(),
             current: BTreeMap::new(),
             back: false,
+            came_back: BTreeMap::new(),
             epoch: 1,
             muted: false,
             deafened: false,
@@ -350,6 +358,13 @@ impl Engine {
         for (who, (_, epoch)) in c.current.extract_if(.., old) {
             self.media.receiver.lock().keep_only(&who, epoch);
         }
+        let waited =
+            |_: &IdentityKey, (since, _): &mut (Instant, bool)| since.elapsed() >= BACK_EVERY;
+        let late = c.came_back.extract_if(.., waited);
+        // all of them: only one key is taken for those who came back again
+        if late.filter(|(_, (_, again))| *again).count() > 0 {
+            self.change_media_key();
+        }
     }
 
     /// Call someone.
@@ -504,10 +519,17 @@ impl Engine {
             self.media.receiver.lock().remove_sender(&from);
             self.media.video.remove(&from);
         }
+        let mut soon = false;
+        if back {
+            match c.came_back.get_mut(&from) {
+                Some((_, again)) => (*again, soon) = (true, true),
+                None => drop(c.came_back.insert(from, (Instant::now(), false))),
+            }
+        }
         if c.hear(&self.media, from, epoch, key) || back {
             self.emit_call();
         }
-        if back {
+        if back && !soon {
             self.change_media_key();
         }
     }
