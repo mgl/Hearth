@@ -98,6 +98,21 @@ fn find(text: &str) -> Vec<&'static Emoji> {
     found.into_iter().map(|(_, e)| e).collect()
 }
 
+/// The emojis with a short name that begins with `text`, or with a word that
+/// does, and that name; the best first.
+pub(super) fn begun(text: &str, max: usize) -> Vec<(&'static Emoji, &'static str)> {
+    let words = [text.to_lowercase()];
+    let best = |e: &'static Emoji| {
+        let names = e.shortcodes().filter_map(|s| Some((rank(s, &words)?, s)));
+        names.min_by_key(|(rank, name)| (*rank, name.len()))
+    };
+    let named = ALL.iter().filter_map(|e| Some((best(e)?, *e)));
+    let mut found: Vec<_> = named.filter(|((rank, _), _)| *rank < 4).collect();
+    found.sort_by_key(|((rank, name), _)| (*rank, name.len()));
+    found.truncate(max);
+    found.into_iter().map(|((_, name), e)| (e, name)).collect()
+}
+
 /// `e` with a skin tone, if it takes one.
 fn toned(e: &'static Emoji, tone: u8) -> &'static Emoji {
     let tone = TONES
@@ -490,6 +505,15 @@ pub(super) struct Picking {
 }
 
 impl HearthApp {
+    /// An emoji as the user has them, now one of those used last.
+    pub(super) fn use_emoji(&mut self, e: &'static Emoji) -> &'static str {
+        let e = toned(e, self.picker_settings.tone).as_str();
+        used(&mut self.picker_settings.recent, e);
+        let settings = self.picker_settings.clone();
+        self.client.send(Command::SetPicker(settings));
+        e
+    }
+
     /// Show the picker beside `at`, where the user clicked.
     pub(super) fn open_picker(
         &mut self,
@@ -591,6 +615,15 @@ mod tests {
 
     fn first(text: &str) -> Option<&'static str> {
         find(text).first().map(|e| e.as_str())
+    }
+
+    #[test]
+    fn a_short_name_begun_offers_emojis() {
+        let of = |text| -> Vec<_> { begun(text, 3).iter().map(|(e, _)| e.as_str()).collect() };
+        assert_eq!(of("fire")[0], "🔥");
+        assert_eq!(of("smil")[0], begun("smile", 1)[0].0.as_str());
+        assert_eq!(begun("a", 8).len(), 8);
+        assert!(of("ngry").is_empty() && of("qzx").is_empty());
     }
 
     #[test]

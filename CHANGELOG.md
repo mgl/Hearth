@@ -16,7 +16,8 @@ The first release. Hearth has:
   replied to, quoted, selected and copied, marked as unread, or set to disappear.
   Read receipts, off by default. The pictures, files and pinned messages of each
   conversation and channel, in one place. Mentions, requests from
-  strangers, and every emoji, found by name.
+  strangers, and every emoji, found by name or typed as `:name:`. Bold, italic,
+  struck out, code, quoted lines, and passages hidden until they are clicked.
 - **Profiles**: click a face or a name to see who it is, write to them or call
   them. A right click offers what can be done with a person, a message or a
   picture.
@@ -31,6 +32,7 @@ The first release. Hearth has:
   you under another identity, and can announce its name.
 - **Files** up to 5 GB, or the limit of the relay, that go on after a cut or a
   restart. Images to look at up close, GIFs that play, and voice messages.
+  Something can be said with a photo before it leaves.
   Photos lose the place where they were taken and what else they hide, and large
   ones are made smaller, unless you send the original.
 - **Calls** between two and voice rooms in groups, with camera, screen sharing

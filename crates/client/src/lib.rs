@@ -23,6 +23,7 @@ mod idle;
 pub mod instance;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod logs;
+pub mod markup;
 mod media;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod memory;
@@ -67,7 +68,7 @@ pub use hearth_crypto::{identity_to_string, parse_identity};
 pub use hearth_proto::{IdentityKey, now_millis};
 pub use hearth_video::Source;
 pub use photo::{Look, look};
-pub use picture::make_picture;
+pub use picture::{make_picture, preview};
 pub use profiles::{MAX_RELAYS, Profiles};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::write_backup;

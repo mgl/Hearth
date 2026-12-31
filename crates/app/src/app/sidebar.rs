@@ -483,6 +483,48 @@ impl HearthApp {
         )
     }
 
+    /// Someone's name and what they say of themselves, then what was last said
+    /// with them and when.
+    fn last_said(&self, c: &ContactView, p: Pal) -> Div {
+        let last = self
+            .history
+            .get(&ConvId::Direct(c.id))
+            .and_then(|h| h.last());
+        let text = last.map(|m| match (m.call, m.outgoing) {
+            (Some(end), _) => messages::call_name(end, m.outgoing).to_string(),
+            (None, true) => t!("You: %{text}", text = messages::excerpt(m, &[])).into(),
+            (None, false) => messages::excerpt(m, &[]),
+        });
+        let status = c.status.as_ref().map(|s| s.text.clone());
+        // it takes the second line while there is nothing else to show there
+        let (beside, below) = match text {
+            Some(text) => (status, Some(text)),
+            None => (None, status),
+        };
+        let name = h_flex()
+            .gap_1p5()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(c.name.clone()),
+            )
+            .child(
+                small(beside.unwrap_or_default(), p)
+                    .font_weight(FontWeight::NORMAL)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
+            )
+            .children(last.map(|m| {
+                small(fmt_when(m.ts), p)
+                    .font_weight(FontWeight::NORMAL)
+                    .flex_none()
+            }));
+        status::two_lines(name, below, p)
+    }
+
     fn render_person(&self, c: &ContactView, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let id = c.id;
         let selected = self.current == Some(ConvId::Direct(id));
@@ -495,13 +537,7 @@ impl HearthApp {
         .h_full()
         .gap_3()
         .child(self.present_face(&id, 32., around, p))
-        .child(status::two_lines(
-            div()
-                .when(c.unread > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .child(c.name.clone()),
-            c.status.as_ref().map(|s| s.text.clone()),
-            p,
-        ))
+        .child(self.last_said(c, p))
         .when(c.pinned, |d| d.child(icon(I::Pin, 14., p.muted_fg)))
         .children(self.alerts_mark(&ConvId::Direct(id), p))
         .when(c.unread > 0, |d| d.child(count_pill(c.unread, p)))

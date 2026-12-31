@@ -1,6 +1,9 @@
-//! Naming someone of a group: who an `@` may be about, while it is typed.
+//! Naming someone of a group, or an emoji: who an `@` may be about, and which
+//! emojis a `:` may, while it is typed.
 
+use super::picker::begun;
 use super::*;
+use emojis::Emoji;
 use gpui_component::input::{Enter, IndentInline, MoveDown, MoveUp};
 use hearth_client::mentions::{EVERYONE, mentions};
 use std::ops::Range;
@@ -17,6 +20,22 @@ fn typed(text: &str, cursor: usize) -> Option<Range<usize>> {
     let at = text[..cursor].rfind('@')?;
     let inside = text[..at].ends_with(char::is_alphanumeric);
     (!inside && !text[at..cursor].contains('\n')).then_some(at..cursor)
+}
+
+/// The `:` of an emoji being typed at `cursor`, and the letters after it. One
+/// that ends a word, or tells the time, is not one.
+fn short_name(text: &str, cursor: usize) -> Option<Range<usize>> {
+    let name = |c: char| c.is_ascii_alphanumeric() || "_+-".contains(c);
+    let before = text[..cursor].trim_end_matches(name).strip_suffix(':')?;
+    let inside = before.ends_with(|c: char| c.is_alphanumeric() || c == ':');
+    (!inside).then_some(before.len()..cursor)
+}
+
+/// What completes what is typed.
+#[derive(Clone)]
+enum Choice {
+    Name(String),
+    Emoji(&'static Emoji, &'static str),
 }
 
 /// Those of `names` that `query` begins, in any case, then everyone: a
@@ -98,34 +117,68 @@ impl HearthApp {
         self.mention = None;
     }
 
-    /// The `@` being typed and the names that would complete it.
-    fn offer(&self, cx: &App) -> Option<(Range<usize>, Vec<String>)> {
+    /// What is being typed after an `@` or a `:`, and what would complete it.
+    fn offer(&self, cx: &App) -> Option<(Range<usize>, Vec<Choice>)> {
         self.mention?;
         let composer = self.composer.read(cx);
         let text = composer.value();
-        let range = typed(&text, composer.cursor())?;
+        let cursor = composer.cursor();
+        if let Some(range) = short_name(&text, cursor).filter(|r| r.len() > 2) {
+            let found = begun(&text[range.start + 1..range.end], OFFERED);
+            let choices: Vec<_> = found
+                .into_iter()
+                .map(|(e, n)| Choice::Emoji(e, n))
+                .collect();
+            return (!choices.is_empty()).then_some((range, choices));
+        }
+        let range = typed(&text, cursor)?;
         if !matches!(self.current, Some(ConvId::Group(_))) {
             return None;
         }
         let names = offered(self.member_names(), &text[range.start + 1..range.end]);
-        (!names.is_empty()).then_some((range, names))
+        (!names.is_empty()).then(|| (range, names.into_iter().map(Choice::Name).collect()))
     }
 
-    /// Complete the `@` being typed with the `ix`th name offered, or else the
-    /// one selected. Whether there was one.
+    /// Something was typed: a short name that is now whole, `:fire:`, becomes
+    /// its emoji.
+    pub(super) fn typed_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mention = Some(0);
+        let composer = self.composer.read(cx);
+        let (text, cursor) = (composer.value(), composer.cursor());
+        let Some(before) = text[..cursor].strip_suffix(':') else {
+            return;
+        };
+        let named = short_name(&text, before.len());
+        let emoji =
+            named.and_then(|r| Some((emojis::get_by_shortcode(&before[r.start + 1..])?, r)));
+        if let Some((e, r)) = emoji {
+            let e = self.use_emoji(e);
+            self.composer.update(cx, |s, cx| {
+                s.set_selected_range(r.start..cursor, cx);
+                s.replace(e, window, cx);
+            });
+        }
+    }
+
+    /// Complete what is being typed with the `ix`th choice offered, or else
+    /// the one selected. Whether there was one.
     pub(super) fn complete_mention(
         &mut self,
         ix: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((range, names)) = self.offer(cx) else {
+        let Some((range, choices)) = self.offer(cx) else {
             return false;
         };
-        let ix = ix.or(self.mention).unwrap_or(0) % names.len();
+        let ix = ix.or(self.mention).unwrap_or(0) % choices.len();
+        let text = match &choices[ix] {
+            Choice::Name(name) => format!("@{name} "),
+            Choice::Emoji(e, _) => format!("{} ", self.use_emoji(e)),
+        };
         self.composer.update(cx, |s, cx| {
             s.set_selected_range(range, cx);
-            s.replace(format!("@{} ", names[ix]), window, cx);
+            s.replace(text, window, cx);
             s.focus(window, cx);
         });
         true
@@ -165,10 +218,10 @@ impl HearthApp {
             }))
     }
 
-    /// The names offered, above the composer.
+    /// What is offered, above the composer.
     pub(super) fn render_mentions(&self, p: Pal, cx: &mut Context<Self>) -> Option<Div> {
-        let (_, names) = self.offer(cx)?;
-        let selected = self.mention? % names.len();
+        let (_, choices) = self.offer(cx)?;
+        let selected = self.mention? % choices.len();
         Some(
             v_flex()
                 .flex_none()
@@ -178,14 +231,17 @@ impl HearthApp {
                 .rounded(p.radius)
                 .border_1()
                 .border_color(p.border)
-                .children(names.into_iter().enumerate().map(|(ix, name)| {
+                .children(choices.into_iter().enumerate().map(|(ix, choice)| {
                     nav_row(("mention", ix), ix == selected, p)
-                        .map(|d| match name == EVERYONE {
-                            true => d
+                        .map(|d| match choice {
+                            Choice::Emoji(e, name) => d
+                                .child(div().w(px(22.)).child(messages::emoji(e.as_str())))
+                                .child(div().flex_1().truncate().child(format!(":{name}:"))),
+                            Choice::Name(name) if name == EVERYONE => d
                                 .child(div().w(px(22.)).child(icon(I::Users, 18., p.muted_fg)))
                                 .child(div().flex_none().child(name))
                                 .child(small(t!("Everyone in the group"), p).truncate()),
-                            false => d
+                            Choice::Name(name) => d
                                 .child(avatar(&name, 22.))
                                 .child(div().flex_1().min_w_0().truncate().child(name)),
                         })
@@ -200,6 +256,24 @@ impl HearthApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_emoji_is_named_after_a_colon() {
+        for (text, query) in [
+            (":smi", Some(":smi")),
+            ("so :+1", Some(":+1")),
+            ("(:", Some(":")),
+            ("10:30", None),
+            ("std::fs", None),
+            ("https://", None),
+            ("a:b", None),
+            (":a b", None),
+            (":é", None),
+        ] {
+            let found = short_name(text, text.len()).map(|r| &text[r]);
+            assert_eq!(found, query, "{text}");
+        }
+    }
 
     #[test]
     fn a_mention_is_completed_where_it_is_typed() {

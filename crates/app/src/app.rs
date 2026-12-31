@@ -36,6 +36,7 @@ mod dialogs;
 mod events;
 mod faces;
 mod files;
+mod form;
 mod invites;
 #[cfg(not(target_arch = "wasm32"))]
 mod kept;
@@ -313,8 +314,12 @@ pub struct HearthApp {
     whole: HashSet<ConvId>,
     /// Long messages shown to their end.
     unfolded: HashSet<MsgId>,
+    /// Messages whose hidden passages were clicked.
+    uncovered: HashSet<MsgId>,
     /// The message we went to, by a search or an answer.
     marked: Option<MsgId>,
+    /// What that search was for, word by word.
+    sought: Vec<String>,
     search: Entity<InputState>,
     /// Messages that match the search.
     found: Vec<MessageView>,
@@ -342,8 +347,8 @@ pub struct HearthApp {
     aimed: text::Aimed,
     /// The picture seen on its own.
     viewer: Option<viewer::Viewer>,
-    /// Which of the names offered for an `@` is selected, `None` once they
-    /// are refused.
+    /// Which of the names offered for an `@`, or of the emojis for a `:`, is
+    /// selected; `None` once they are refused.
     mention: Option<usize>,
     modal: Option<Modal>,
     settings: Option<Settings>,
@@ -405,7 +410,7 @@ impl HearthApp {
                 {
                     this.send_composer(window, cx)
                 }
-                InputEvent::Change => this.mention = Some(0),
+                InputEvent::Change => this.typed_more(window, cx),
                 _ => {}
             },
         );
@@ -518,7 +523,9 @@ impl HearthApp {
             visible: Vec::new(),
             whole: HashSet::new(),
             unfolded: HashSet::new(),
+            uncovered: HashSet::new(),
             marked: None,
+            sought: Vec::new(),
             search,
             found: Vec::new(),
             list,

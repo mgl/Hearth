@@ -700,6 +700,7 @@ impl HearthApp {
                         },
                     ),
                 ))
+                .when(!self.narrow, |d| d.child(self.form_button(p, cx)))
                 .child(self.emoji_button(cx))
                 .child(self.record_button(conv, p))
                 .child(

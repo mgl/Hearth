@@ -16,6 +16,7 @@ use std::rc::Rc;
 pub(super) type Aimed = Rc<RefCell<Option<(Point<Pixels>, SharedString)>>>;
 
 type Open = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+type Uncover = Rc<dyn Fn(&mut App)>;
 
 pub(super) struct Words {
     id: ElementId,
@@ -25,13 +26,16 @@ pub(super) struct Words {
     order: u64,
     links: Vec<Range<usize>>,
     open: Open,
+    /// Passages that a click shows.
+    covers: Vec<Range<usize>>,
+    uncover: Uncover,
     aimed: Aimed,
 }
 
 /// Kept from one frame to the next.
 struct Kept {
     handle: TextSelectionHandle,
-    /// The link where the button went down.
+    /// The link where the button went down, or after them the passage covered.
     pressed: Rc<Cell<Option<usize>>>,
     _drawn: Subscription,
 }
@@ -51,6 +55,8 @@ impl Words {
             order: order as u64,
             links: Vec::new(),
             open: Rc::new(|_, _, _| {}),
+            covers: Vec::new(),
+            uncover: Rc::new(|_| {}),
             aimed,
         }
     }
@@ -70,14 +76,26 @@ impl Words {
         self
     }
 
+    pub(super) fn covers(
+        mut self,
+        covers: Vec<Range<usize>>,
+        uncover: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        self.covers = covers;
+        self.uncover = Rc::new(uncover);
+        self
+    }
+
     fn listen(&self, pressed: Rc<Cell<Option<usize>>>, hitbox: &Hitbox, window: &mut Window) {
         let layout = self.styled.layout().clone();
-        let links = Rc::new(self.links.clone());
+        let links = self.links.len();
+        let targets: Vec<_> = self.links.iter().chain(&self.covers).cloned().collect();
+        let targets = Rc::new(targets);
         let link_at = {
-            let links = links.clone();
+            let targets = targets.clone();
             move |at| {
                 let at = layout.index_for_position(at).ok()?;
-                links.iter().position(|l| l.contains(&at))
+                targets.iter().position(|l| l.contains(&at))
             }
         };
         if hitbox.is_hovered(window) {
@@ -92,7 +110,7 @@ impl Words {
         }
         window.on_mouse_event({
             let (hitbox, link_at, pressed) = (hitbox.clone(), link_at.clone(), pressed.clone());
-            let (aimed, links, text) = (self.aimed.clone(), links.clone(), self.text.clone());
+            let (aimed, targets, text) = (self.aimed.clone(), targets.clone(), self.text.clone());
             move |e: &MouseDownEvent, phase, window, _| {
                 if !phase.capture() || !hitbox.is_hovered(window) {
                     return;
@@ -101,7 +119,8 @@ impl Words {
                 match e.button {
                     MouseButton::Left => pressed.set(link),
                     MouseButton::Right => {
-                        let link = link.map(|l| text[links[l].clone()].to_string().into());
+                        let link = link.filter(|l| *l < links);
+                        let link = link.map(|l| text[targets[l].clone()].to_string().into());
                         *aimed.borrow_mut() = link.map(|l| (e.position, l));
                     }
                     _ => {}
@@ -111,16 +130,17 @@ impl Words {
         // a long press, before it opens the menu
         window.on_mouse_event({
             let (hitbox, link_at) = (hitbox.clone(), link_at.clone());
-            let (aimed, links, text) = (self.aimed.clone(), links.clone(), self.text.clone());
+            let (aimed, targets, text) = (self.aimed.clone(), targets.clone(), self.text.clone());
             move |e: &LongPressEvent, phase, window, _| {
                 if phase.capture() && hitbox.is_hovered(window) {
-                    let link = link_at(e.start_position);
-                    let link = link.map(|l| text[links[l].clone()].to_string().into());
+                    let link = link_at(e.start_position).filter(|l| *l < links);
+                    let link = link.map(|l| text[targets[l].clone()].to_string().into());
                     *aimed.borrow_mut() = link.map(|l| (e.start_position, l));
                 }
             }
         });
-        let (hitbox, text, open) = (hitbox.clone(), self.text.clone(), self.open.clone());
+        let (hitbox, text) = (hitbox.clone(), self.text.clone());
+        let (open, uncover) = (self.open.clone(), self.uncover.clone());
         window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
             if !phase.bubble() || e.button != MouseButton::Left {
                 return;
@@ -131,7 +151,10 @@ impl Words {
                 && link_at(e.position) == Some(link)
                 && !TextSelection::has_selection(window, cx)
             {
-                open(&text[links[link].clone()], window, cx);
+                match link < links {
+                    true => open(&text[targets[link].clone()], window, cx),
+                    false => uncover(cx),
+                }
             }
         });
     }

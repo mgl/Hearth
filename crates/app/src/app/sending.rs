@@ -9,6 +9,11 @@ use gpui_component::dialog::Dialog;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{io::Read, path::Path};
 
+/// Pixels on the longest side of a picture beside the name of its file.
+const SMALL: u32 = 400;
+/// Files that show one, at most.
+const SMALL_MAX: usize = 10;
+
 pub(super) enum Chosen {
     /// From the clipboard.
     Image(Arc<gpui::Image>),
@@ -30,6 +35,37 @@ impl Chosen {
             }
             #[cfg(target_arch = "wasm32")]
             Self::Files(files) => files.iter().map(|(name, _)| name.clone()).collect(),
+        }
+    }
+
+    /// Small pictures of the first ones that are images. It takes a moment.
+    fn small(&self) -> Vec<Option<Arc<gpui::Image>>> {
+        let small = |data: &[u8]| {
+            let data = preview(data, SMALL)?;
+            let image = gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, data);
+            Some(Arc::new(image))
+        };
+        match self {
+            Self::Image(_) => Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Paths(paths) => {
+                let light = |p: &&std::path::PathBuf| {
+                    // nor what only comes as it is read, a pipe for one
+                    let about = std::fs::metadata(p);
+                    about.is_ok_and(|a| a.is_file() && a.len() <= MAX_IN_MEMORY)
+                };
+                let read = |p: &std::path::PathBuf| {
+                    light(&p).then_some(())?;
+                    let kind = imagesize::size(p).ok();
+                    kind.and_then(|_| small(&std::fs::read(p).ok()?))
+                };
+                paths.iter().take(SMALL_MAX).map(read).collect()
+            }
+            #[cfg(target_arch = "wasm32")]
+            Self::Files(files) => {
+                let first = files.iter().take(SMALL_MAX);
+                first.map(|(_, data)| small(data)).collect()
+            }
         }
     }
 
@@ -76,6 +112,10 @@ pub(super) struct ToSend {
     kept: Vec<String>,
     /// Whether they stay as they are.
     original: bool,
+    /// Pictures of the first files, those that are images.
+    small: Vec<Option<Arc<gpui::Image>>>,
+    /// What to say with them, asked in the window.
+    caption: Option<Entity<TextareaState>>,
 }
 
 impl ToSend {
@@ -113,36 +153,97 @@ impl HearthApp {
             changes: false,
             kept: Vec::new(),
             original: false,
+            small: Vec::new(),
+            caption: None,
         };
         let look = cx.background_spawn(async move {
             let looks = to.chosen.looks();
             to.looked(looks);
+            if ask || to.changes || !to.kept.is_empty() {
+                to.small = to.chosen.small();
+            }
             to
         });
         cx.spawn_in(window, async move |this, cx| {
-            let to = look.await;
+            let mut to = look.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match ask || to.changes || !to.kept.is_empty() {
                     true => {
                         tracing::debug!("ui: asked before sending");
+                        let caption = this.caption_field(&to, window, cx);
+                        to.caption = Some(caption.clone());
                         this.open_modal(Modal::Send(to), window, cx);
+                        caption.update(cx, |s, cx| s.focus(window, cx));
                     }
-                    false => this.send_files(&to, window, cx),
+                    false => {
+                        this.send_files(&to, window, cx);
+                    }
                 }
             });
         })
         .detach();
     }
 
-    /// Send files; the composer's text becomes the caption of the first one.
-    pub(super) fn send_files(&mut self, to: &ToSend, window: &mut Window, cx: &mut Context<Self>) {
+    /// Where to say something with files: first what the composer has.
+    fn caption_field(
+        &mut self,
+        to: &ToSend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        let written = match self.is_here(to) && !self.editing() {
+            true => self.composer.read(cx).value(),
+            false => SharedString::default(),
+        };
+        let enter_sends = self.preferences.enter_sends;
+        let field = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 5)
+                .submit_on_enter(enter_sends)
+                .placeholder(t!("Say something with it"))
+                .default_value(written)
+        });
+        cx.subscribe_in(&field, window, |this, _, ev, window, cx| {
+            if let InputEvent::PressEnter { shift, secondary } = ev
+                && this.enter_sends(*shift, *secondary)
+                && matches!(this.modal, Some(Modal::Send(_)))
+                && this.submit_modal(window, cx)
+            {
+                window.close_dialog(cx);
+            }
+        })
+        .detach();
+        field
+    }
+
+    fn is_here(&self, to: &ToSend) -> bool {
+        self.current == Some(to.conv) && self.channel == to.channel
+    }
+
+    /// Send files; the composer's text becomes the caption of the
+    /// first one, unless there is another. Whether they went.
+    pub(super) fn send_files(
+        &mut self,
+        to: &ToSend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // another conversation may be open by now
-        let here = self.current == Some(to.conv) && self.channel == to.channel;
-        if here && !self.caption_fits(window, cx) {
-            return;
+        let here = self.is_here(to);
+        let said = to
+            .caption
+            .as_ref()
+            .map(|c| c.read(cx).value().trim().to_string());
+        let fit = match &said {
+            Some(said) => fits(said, MAX_MESSAGE, window, cx),
+            None => !here || self.caption_fits(window, cx),
+        };
+        if !fit {
+            return false;
         }
         let composed = here.then(|| self.take_composed(window, cx));
-        let (caption, reply) = composed.unwrap_or_default();
+        let (composed, reply) = composed.unwrap_or_default();
+        let caption = said.unwrap_or(composed);
         let (conv, channel, original) = (to.conv, to.channel.clone(), to.original);
         #[cfg(target_arch = "wasm32")]
         let (mut caption, mut reply) = (caption, reply);
@@ -180,6 +281,7 @@ impl HearthApp {
                 }
             }
         }
+        true
     }
 
     /// Whether the composer's text can go with files. If not, it is said.
@@ -230,13 +332,25 @@ impl HearthApp {
                     .max_h(px(PREVIEW_H))
                     .overflow_y_scroll()
                     .text_sm()
-                    .children(names);
+                    .gap_2()
+                    .children(names.into_iter().enumerate().map(|(i, name)| {
+                        let small = to.small.get(i).cloned().flatten();
+                        let small = small.map(|image| {
+                            gpui::img(image)
+                                .max_w_full()
+                                .max_h(px(if n == 1 { PREVIEW_H - 40. } else { 96. }))
+                                .rounded(p.radius)
+                                .object_fit(gpui::ObjectFit::Contain)
+                        });
+                        v_flex().items_start().gap_1().children(small).child(name)
+                    }));
                 (title, list.into_any_element())
             }
         };
         let body = v_flex()
             .gap_4()
             .child(what)
+            .children(to.caption.as_ref().map(Textarea::new))
             .when(to.changes, |d| {
                 d.child(self.original_choice(to.original, p, cx))
             })

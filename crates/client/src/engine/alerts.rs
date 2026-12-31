@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::api::{Alert, AlertSettings, ConvAlerts, Tell};
+use crate::markup::plain;
 use crate::mentions::{EVERYONE, mentions};
 
 /// Least time between two alerts of a conversation: the messages in between
@@ -130,7 +131,11 @@ impl Engine {
             _ if !self.st.alerts.preview => text!("New message"),
             Some(a) if a.is_voice() => text!("Voice message"),
             Some(a) if m.body.is_empty() => a.name.clone().into(),
-            _ => m.body.chars().take(ALERT_TEXT).collect::<String>().into(),
+            _ => plain(&m.body)
+                .chars()
+                .take(ALERT_TEXT)
+                .collect::<String>()
+                .into(),
         };
         let key = (!asks).then_some(m.conv);
         let alert = Alert {
@@ -499,6 +504,7 @@ mod tests {
         let long = "é".repeat(ALERT_TEXT + 1);
         for (body, file, shown) in [
             ("hello", None, "hello"),
+            ("**he** is ||the one||", None, "he is ■■■ ■■■"),
             (&long, None, &long[..2 * ALERT_TEXT]),
             ("", Some(file("a/b", None)), "a.bin"),
             ("look", Some(file("a/b", None)), "look"),

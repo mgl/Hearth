@@ -76,14 +76,18 @@ impl HearthApp {
     }
 
     fn go_to(&mut self, m: &MessageView, window: &mut Window, cx: &mut Context<Self>) {
+        let sought = self.query(cx);
         self.select(Some(m.conv), m.channel.clone(), window, cx);
         self.show_message(m.id, cx);
+        self.sought = sought.split_whitespace().map(String::from).collect();
     }
 
     /// Scroll to a message of the open conversation and mark it, after
     /// loading what comes before if it is older than what we have.
     pub(super) fn show_message(&mut self, id: MsgId, cx: &mut Context<Self>) {
-        self.marked = Some(id);
+        if self.marked.replace(id) != Some(id) {
+            self.sought.clear();
+        }
         match self.visible.iter().rposition(|m| m.id == id) {
             Some(ix) => self.list.scroll_to_reveal_item(ix),
             None => self.load_older(),
@@ -225,7 +229,7 @@ impl HearthApp {
             .min_w_0()
             .gap_0p5()
             .child(about)
-            .child(div().truncate().child(text));
+            .child(div().truncate().child(form::with_sought(text, &words, cx)));
         let m = m.clone();
         nav_row(("found", i), self.marked == Some(m.id), p)
             .h_full()

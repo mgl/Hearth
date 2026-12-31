@@ -126,7 +126,12 @@ impl HearthApp {
 
             Event::Message(m) => self.on_message(m, window, cx),
             Event::MessageStatus { conv, id, status } => {
-                self.update_message(conv, id, |m| m.status = status)
+                self.update_message(conv, id, |m| m.status = status);
+                // its picture can show now, if it could not while it left
+                let left = matches!(self.files.get(&id), Some(FileSlot::Transfer { .. }));
+                if left && status == MessageStatus::Sent {
+                    self.files.remove(&id);
+                }
             }
             Event::MessageChanged(m) => self.update_message(m.conv, m.id, |old| *old = m.clone()),
             Event::MessageDeleted { conv, id } => self.remove_message(conv, id, window, cx),

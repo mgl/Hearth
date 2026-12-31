@@ -9,6 +9,7 @@ use gpui::{
 };
 use gpui_base::TextSelection;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use hearth_client::markup::plain;
 use std::rc::Rc;
 
 /// The menu on screen.
@@ -321,11 +322,10 @@ impl HearthApp {
             ));
         }
         let selected = TextSelection::selected_text(window, cx);
+        let says = |some: &str| m.body.contains(some) || plain(&m.body).contains(some);
         // a passage of this message, or all of it
         let (quote, label) = match selected.trim() {
-            some if !some.is_empty() && m.body.contains(some) => {
-                (some.to_string(), t!("Quote the selection"))
-            }
+            some if !some.is_empty() && says(some) => (some.to_string(), t!("Quote the selection")),
             _ => (m.body.trim().to_string(), t!("Quote")),
         };
         let mut texts = Vec::new();

@@ -18,6 +18,7 @@ gpui_kit_assets::icon_assets!(
         AudioLines,
         Bell,
         BellOff,
+        Bold,
         Check,
         CheckCheck,
         ChevronDown,
@@ -259,6 +260,8 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         Cow::Borrowed(include_bytes!("../assets/fonts/InterVariable.ttf").as_slice()),
         // made by scripts/semibold-font.py
         Cow::Borrowed(include_bytes!("../assets/fonts/InterSemiBold.ttf").as_slice()),
+        // made by scripts/italic-font.py
+        Cow::Borrowed(include_bytes!("../assets/fonts/InterItalic.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/NotoSans-Regular.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/FiraMono-Regular.ttf").as_slice()),
     ]

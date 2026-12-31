@@ -161,13 +161,16 @@ fn free_path(
 impl HearthApp {
     /// What the button that sends files says.
     pub(super) fn attach_tip(&self) -> Cow<'static, str> {
-        let max = self.max_file.map(|max| match cfg!(target_arch = "wasm32") {
-            true => max.min(MAX_IN_MEMORY),
-            false => max,
-        });
-        max.map_or(t!("Send files"), |max| {
-            t!("Send files (up to %{size})", size = fmt_size(max))
-        })
+        let web = cfg!(target_arch = "wasm32");
+        match self.max_file {
+            Some(max) if web && max > MAX_IN_MEMORY => t!(
+                "Send files (up to %{size} here, %{more} from the desktop app)",
+                size = fmt_size(MAX_IN_MEMORY),
+                more = fmt_size(max)
+            ),
+            Some(max) => t!("Send files (up to %{size})", size = fmt_size(max)),
+            None => t!("Send files"),
+        }
     }
 
     pub(super) fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -2,6 +2,7 @@
 
 mod links;
 
+use crate::markup::plain;
 use crate::store::BackupKey;
 use crate::text::Text;
 use hearth_proto::hex;
@@ -788,11 +789,13 @@ impl MessageView {
         self.pin.is_some_and(|p| p.on)
     }
 
-    /// The passage of this message that `reply` quotes, if it is there:
-    /// nobody has another say what they did not, or no longer.
+    /// The passage of this message that `reply` quotes, if it is there, as
+    /// typed or as it shows: nobody has another say what they did not, or no
+    /// longer.
     pub fn quoted<'a>(&self, reply: &'a Reply) -> Option<&'a str> {
         let quote = reply.quote.as_deref()?;
-        (reply.to == self.id && self.body.contains(quote)).then_some(quote)
+        let there = self.body.contains(quote) || plain(&self.body).contains(quote);
+        (reply.to == self.id && there).then_some(quote)
     }
 
     /// Whether it counts as unread until seen.

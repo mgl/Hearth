@@ -276,7 +276,7 @@ impl HearthApp {
     }
 
     /// Validate and apply the open dialog. Returns whether it should close.
-    fn submit_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn submit_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(mut modal) = self.modal.take() else {
             return true;
         };
@@ -404,7 +404,7 @@ impl HearthApp {
             }),
             Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
             Modal::KeepFewer(max) => self.keep_history(*max, window, cx),
-            Modal::Send(to) => self.send_files(to, window, cx),
+            Modal::Send(to) => return self.send_files(to, window, cx),
             Modal::RefuseAll(all) => {
                 // but those answered since
                 for conv in all.iter().filter(|c| self.is_request(**c)) {

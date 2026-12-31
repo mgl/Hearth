@@ -4,6 +4,7 @@
 use super::*;
 use crate::app::files::{Picture, file_card};
 use crate::app::messages::excerpt;
+use hearth_client::markup::plain;
 
 /// Shown at first, and more each time it is asked: a picture has to be
 /// downloaded to show.
@@ -294,7 +295,7 @@ impl HearthApp {
             let (conv, id) = (m.conv, m.id);
             let text: String = match m.body.is_empty() {
                 true => excerpt(m, &[]),
-                false => m.body.chars().take(PIN_TEXT).collect(),
+                false => plain(&m.body).chars().take(PIN_TEXT).collect(),
             };
             let by = m.pin.map(|pin| match pin.by == self.me {
                 true => t!("Pinned by you"),

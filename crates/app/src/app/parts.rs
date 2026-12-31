@@ -152,6 +152,16 @@ pub(super) fn fmt_time(ts: u64) -> String {
     }
 }
 
+/// The time today, else the day.
+pub(super) fn fmt_when(ts: u64) -> String {
+    match local(ts) {
+        Some((t, today)) if t.date() == today => clock_now(t.time()),
+        Some((t, today)) if t.date().tomorrow().is_ok_and(|d| d == today) => t!("Yesterday").into(),
+        Some((t, today)) => date_name(t.date(), &month_name(t.date().month(), true), today),
+        None => String::new(),
+    }
+}
+
 /// The day, as it separates messages.
 pub(super) fn fmt_day(ts: u64) -> String {
     local(ts).map_or_else(String::new, |(t, today)| day_name(t.date(), today))

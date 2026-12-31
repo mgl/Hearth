@@ -10,6 +10,29 @@ Type in the composer and press <kbd>Enter</kbd> to send;
 swap this: <kbd>Enter</kbd> then starts a line, and <kbd>Ctrl</kbd>+<kbd>Enter</kbd>
 sends.
 
+### Bold, code and more
+
+Signs around words give them a form. The **B** button of the composer puts them
+around what you selected:
+
+| You type | It shows |
+| --- | --- |
+| `**bold**` | **bold** |
+| `*italic*` or `_italic_` | *italic* |
+| `~~struck out~~` | ~~struck out~~ |
+| `` `code` `` | `code` |
+| `||hidden||` | covered until someone clicks it |
+| `> ` before a line | a quoted line |
+| ```` ``` ```` on a line before and after | a block of code, with a button to copy it |
+
+Nothing else is read as a form. A backslash before a sign keeps the sign:
+`\*` shows a star.
+
+### Emojis
+
+Type `:` and the first letters of its name, such as `:fire`, then choose with the
+arrows and <kbd>Enter</kbd>. `:fire:` in full becomes the emoji at once.
+
 The button beside the field has every emoji, by category or by name:
 <kbd>Enter</kbd> takes the first one found, and <kbd>Shift</kbd>+click picks
 several. The hand at the bottom sets the skin tone. <kbd>Esc</kbd> or a click
@@ -111,8 +134,9 @@ message, read or not. Whoever reads a message can still keep a copy.
 
 The field at the top of the sidebar finds people, channels and messages: those
 with every word you type, in their text or the name of their file.
-<kbd>Enter</kbd> opens the first result. The search runs on your device: the
-relay never sees what you look for.
+<kbd>Enter</kbd> opens the first result. The words you
+looked for are marked in the results, and in the message you open. The search
+runs on your device: the relay never sees what you look for.
 
 ## Files and images
 
@@ -121,6 +145,9 @@ Click the paperclip left of the composer, or drop files on the conversation
 inline: click one to see it on its own, zoom with the wheel, drag to move it,
 and go to the next with the arrows. In **Settings**, **Messages**, you can have
 them shown only when you ask for each.
+
+Before a photo or a picture you paste leaves, a window shows it small, with a
+field to say something with it.
 
 ### Photos
 
@@ -150,7 +177,8 @@ Transfers go on by themselves after a disconnection. In the desktop app, they
 also go on after you close Hearth and start it again, as long as you leave the
 file you send where it is and as it is.
 
-In the browser, files are at most 100 MiB, sent or received.
+In the browser, files are at most 100 MiB, sent or received. The desktop app
+has no such limit.
 
 ## Voice messages
 
