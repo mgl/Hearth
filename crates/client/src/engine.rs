@@ -270,6 +270,8 @@ pub struct Engine {
     talk: Talk,
     absence: Absent,
     floods: Floods,
+    /// Since when the relay may have kept messages for us, by our clock.
+    backlog_from: u64,
     receipts: Receipts,
     notices: Notices,
     /// The user has to type the passphrase again: alerts tell nothing.
@@ -390,6 +392,7 @@ impl Engine {
             talk: Talk::default(),
             absence: Absent::new(),
             floods: Floods::default(),
+            backlog_from: 0,
             receipts: Receipts::default(),
             notices: Notices::default(),
             locked: false,
