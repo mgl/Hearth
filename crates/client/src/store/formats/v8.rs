@@ -1,4 +1,5 @@
-//! Version 8: nothing about backups.
+//! Version 8: nothing about backups, nor how loud the microphone and the
+//! speakers are.
 
 use super::Format;
 use super::state;
@@ -180,6 +181,7 @@ impl From<State> for state::State {
             entered: old.entered,
             // it was never spoken of: at once
             backups: Backups::default(),
+            loudness: Loudness::default(),
         }
     }
 }

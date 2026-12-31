@@ -184,7 +184,6 @@ pub struct State {
     pub seen: Seen,
     pub next_req: u32,
     pub voice: VoiceSettings,
-    pub loudness: Loudness,
     pub push_to_talk: PushToTalk,
     /// Whether the desktop app goes on once its window is closed.
     pub background: Option<bool>,
@@ -225,6 +224,7 @@ pub struct State {
     /// The voice channel this device is in.
     pub entered: Option<GroupId>,
     pub backups: Backups,
+    pub loudness: Loudness,
 }
 
 /// A file being uploaded; announced once the relay holds all of it.

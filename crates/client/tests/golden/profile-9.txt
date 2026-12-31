@@ -137,6 +137,10 @@ struct Invite
   name: str
   relay: option Relay
 
+struct Loudness
+  microphone: u8
+  speakers: u8
+
 struct MediaKey
   secret: [u8; 32]
   proof: option ProofKey
@@ -449,6 +453,7 @@ struct State
   in_voice: {[u8; 16]: [[u8; 32]]}
   entered: option [u8; 16]
   backups: Backups
+  loudness: Loudness
 
 struct Status
   text: str
@@ -593,6 +598,8 @@ enum Command
   93 Shutdown
   94 SetBackups Backups
   95 BackUpDaily
+  96 SetLoudness Loudness
+  97 TryMicrophone bool
 
 enum ConvId
   0 Direct [u8; 32]

@@ -312,8 +312,9 @@ fn a_profile_of_version_8_keeps_its_pages() {
     let key = std::fs::read(key).ok();
     let (sealer, saved) = Sealer::open(&state, None, |_| key).unwrap();
     let mut encoded = saved.encoded().to_vec();
-    // it ended before what there is to know of backups
-    assert_eq!(encoded.split_off(encoded.len() - 3), [0; 3]);
+    // it ended before what there is to know of backups, and how loud all is
+    let new = postcard::to_allocvec(&(&st.backups, &st.loudness)).unwrap();
+    assert_eq!(encoded.split_off(encoded.len() - new.len()), new);
     std::fs::write(&file, sealer.seal_as(8, encoded)).unwrap();
     let before = pages(&dir);
     for _ in 0..2 {
@@ -323,6 +324,7 @@ fn a_profile_of_version_8_keeps_its_pages() {
         }
         assert_eq!(st.seen.ids().len(), IDS + 1);
         assert_eq!(st.backups.remind, 0);
+        assert_eq!(st.loudness, Default::default());
         s.save(&mut st).unwrap();
         assert_eq!(pages(&dir), before, "they are the same in both");
         assert_eq!(std::fs::read(&file).unwrap()[4], VERSION);
