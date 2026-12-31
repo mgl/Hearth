@@ -504,6 +504,15 @@ pub fn tcp_config(certs: Arc<Certs>) -> Result<rustls::ServerConfig> {
     Ok(tls)
 }
 
+/// What a connection may send that the relay has not read yet, all its
+/// streams together: more than one stream may (quinn's 1.25 MB, which the
+/// pace of files needs), so that those the relay never reads add little.
+const RECEIVE_WINDOW: u32 = 2 * 1024 * 1024;
+/// What the relay keeps to send again until the client says it has it: the
+/// most of files in a second ([`crate::config::Files::rate`] as it comes,
+/// 32 MiB) for a client 125 ms away.
+const SEND_WINDOW: u64 = 4 * 1024 * 1024;
+
 pub fn transport() -> quinn::TransportConfig {
     let mut t = quinn::TransportConfig::default();
     t.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()))
@@ -512,6 +521,8 @@ pub fn transport() -> quinn::TransportConfig {
         // peer's H3 control and QPACK unidirectional streams
         .max_concurrent_bidi_streams(4u32.into())
         .max_concurrent_uni_streams(4u32.into())
+        .receive_window(RECEIVE_WINDOW.into())
+        .send_window(SEND_WINDOW)
         .datagram_receive_buffer_size(Some(256 * 1024))
         .datagram_send_buffer_size(DATAGRAM_SEND_BUFFER)
         .congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
@@ -897,6 +908,9 @@ mod tests {
         for field in [
             "max_concurrent_bidi_streams: 4,",
             "max_concurrent_uni_streams: 4,",
+            "stream_receive_window: 1250000,",
+            " receive_window: 2097152,",
+            "send_window: 4194304,",
             "max_idle_timeout: Some(30000)",
             "keep_alive_interval: Some(10s)",
             "datagram_receive_buffer_size: Some(262144)",
