@@ -2,9 +2,11 @@
 //! back if the new one does not start.
 //!
 //! `trial` holds `<from> <to> <starts>` from just before the app is replaced
-//! until the new one has worked for a moment ([`keep`]); `previous` is a copy
-//! of the app it replaced. Whatever stops this, the app is the old one or the
-//! new one: the last step is one rename (on Windows, the installer's).
+//! until the new one has worked for a moment ([`keep`]). The copy of the app
+//! it replaced is beside the app ([`previous`]), not in that folder: it may be
+//! run again, so only who can change the app may change it. Whatever stops
+//! this, the app is the old one or the new one: the last step is one rename
+//! (on Windows, the installer's).
 
 use super::{REFUSED, Update, VERSION, clean, ready};
 use crate::store::write_over;
@@ -82,7 +84,7 @@ pub fn start(dir: &Path, key: &hearth_crypto::IdentityKey, install_now: bool) ->
         Verdict::Trying => return Ok(false),
         Verdict::GoBack => {
             let place = place();
-            let back = place.and_then(|p| restore(&dir.join(PREVIOUS), &p).and_then(|()| run(&p)));
+            let back = place.and_then(|p| restore(&previous(&p), &p).and_then(|()| run(&p)));
             keep(dir);
             back.context("the version before this one could not be put back")?;
             return Ok(true);
@@ -115,7 +117,7 @@ pub fn install(dir: &Path, update: &Update) -> Result<()> {
 }
 
 fn replace(dir: &Path, update: &Update, place: &Path) -> Result<()> {
-    let previous = dir.join(PREVIOUS);
+    let previous = previous(place);
     remove(&previous);
     copy(place, &previous)?;
     let trial = Trial {
@@ -144,8 +146,10 @@ fn replace(dir: &Path, update: &Update, place: &Path) -> Result<()> {
 pub fn keep(dir: &Path) {
     if dir.join(TRIAL).exists() {
         remove(&dir.join(TRIAL));
+        // (where older versions kept it)
         remove(&dir.join(PREVIOUS));
         if let Ok(place) = place() {
+            remove(&previous(&place));
             remove(&aside(&place));
         }
     }
@@ -197,6 +201,14 @@ fn writable(place: &Path) -> bool {
     let made = std::fs::write(&test, "").is_ok();
     remove(&test);
     made
+}
+
+/// Where the copy of the app that an update replaces is kept, to put it back
+/// if the new one does not start: beside it, where whoever could write can
+/// change the app as well. The folder of updates is in the profile, which
+/// more programs may write to.
+fn previous(place: &Path) -> PathBuf {
+    place.with_extension("previous")
 }
 
 /// Where the replaced app goes, beside it: a rename does not cross disks.
@@ -364,6 +376,20 @@ mod tests {
         let (from, to) = ("0.1.0".into(), "0.2.0".into());
         Trial { from, to, starts }.write(dir).unwrap();
         std::fs::write(dir.join(PREVIOUS), "old").unwrap();
+    }
+
+    #[test]
+    fn the_app_to_go_back_to_is_kept_beside_the_app() {
+        for (app, kept) in [
+            (
+                "/home/a/.local/bin/hearth",
+                "/home/a/.local/bin/hearth.previous",
+            ),
+            ("C:/Hearth/hearth.exe", "C:/Hearth/hearth.previous"),
+            ("/Applications/Hearth.app", "/Applications/Hearth.previous"),
+        ] {
+            assert_eq!(previous(Path::new(app)), Path::new(kept));
+        }
     }
 
     #[test]

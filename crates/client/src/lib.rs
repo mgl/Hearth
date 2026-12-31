@@ -298,7 +298,7 @@ fn assemble(
 ) -> Result<(ClientHandle, impl std::future::Future<Output = ()> + use<>)> {
     let identity = Arc::new(hearth_crypto::Identity::from_secret(&st.identity)?);
     if let Some(s) = &cfg.server {
-        st.use_relay(s)?;
+        st.start_on(s, cfg!(target_arch = "wasm32"))?;
     }
     let net = Arc::new(net::Net::new(st.proxy.clone()));
     let anon = Arc::new(net::Net::new(st.proxy.clone()));

@@ -388,6 +388,25 @@ fn a_relay_keeps_its_pins_unless_given_new_ones() {
     assert_eq!((r.addr.as_str(), r.pins.len()), ("b:2", 0));
 }
 
+#[test]
+fn the_address_of_a_page_does_not_move_a_profile() {
+    let pin = |n: &str| n.repeat(32);
+    let mut st = State::new(0);
+    st.start_on(&format!("a:1#{}", pin("01")), true).unwrap();
+    assert_eq!(st.relay.as_ref().unwrap().addr, "a:1", "a new profile");
+    st.start_on("b:2", true).unwrap();
+    st.start_on(&format!("b:2#{}", pin("03")), true).unwrap();
+    let r = st.relay.clone().unwrap();
+    assert_eq!((r.addr.as_str(), r.pins), ("a:1", vec![[1; 32]]));
+    // the same relay, with its certificates of today
+    st.start_on(&format!("a:1#{}", pin("02")), true).unwrap();
+    assert_eq!(st.relay.as_ref().unwrap().pins, [[2; 32]]);
+    assert!(st.start_on("", true).is_err());
+    // the desktop app is told by its user
+    st.start_on("b:2", false).unwrap();
+    assert_eq!(st.relay.as_ref().unwrap().addr, "b:2");
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -820,6 +839,27 @@ fn a_backup_holds_the_messages_and_a_profile_is_no_backup() {
     assert!(st.uploads.is_empty() && st.saves.is_empty());
     s.save(&mut st).unwrap();
     assert_eq!(pages(&dir).len(), 2, "its pages take the place of others");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A backup that this app did not write may hold anything.
+#[test]
+fn a_backup_made_by_someone_else_starts_nothing() {
+    let (dir, mut s, _) = two_conversations();
+    let mut theirs = State::new(0);
+    theirs.uploads.insert([1; 16], outgoing());
+    theirs.saves.insert([1; 16], (A, "/where/they/like".into()));
+    theirs.preferences.downloads = Some("there".into());
+    theirs.entered = Some([1; 16]);
+    theirs.in_voice.insert([1; 16], [theirs.me].into());
+    theirs.proxy.mode = crate::api::ProxyMode::Manual;
+    let file = postcard::to_allocvec(&(Pages::default(), &theirs)).unwrap();
+    let sealer = super::seal::Sealer::create(Some("pass")).unwrap();
+    let st = s.restore(&sealer.seal(file), "pass", &[]).unwrap();
+    assert!(st.uploads.is_empty() && st.saves.is_empty());
+    assert!(st.entered.is_none() && st.in_voice.is_empty() && st.restored);
+    assert_eq!(st.preferences.downloads, None);
+    assert_eq!(st.proxy, crate::ProxySettings::default());
     std::fs::remove_dir_all(dir).ok();
 }
 

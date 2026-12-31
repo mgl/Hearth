@@ -17,7 +17,7 @@ pub(crate) struct Left {
     pub spaces: Vec<(String, Was)>,
     pub current: usize,
     /// Links to follow, once they can be.
-    pub links: Vec<Link>,
+    pub links: Vec<(Link, bool)>,
     /// The passphrase is asked for again.
     pub locked: bool,
     pub(super) idle: Idle,

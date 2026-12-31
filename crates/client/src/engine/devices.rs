@@ -76,8 +76,11 @@ impl Engine {
             if !gone.is_empty() {
                 self.devices_left(&person, &gone);
             }
-            // they pass on what we say to those we do not know, until then
-            self.send_direct(person, DirectContent::Devices, None);
+            // they pass on what we say to those we do not know, until then.
+            // Not to a stranger, whom an answer tells that this app runs
+            if self.welcome(&person) {
+                self.send_direct(person, DirectContent::Devices, None);
+            }
         }
         self.dirty = true;
         if first {
@@ -658,6 +661,23 @@ pub(super) mod tests {
                 alice.e.relay_changed();
             }
             assert!(!light(&alice), "lost: {lost}");
+        }
+    }
+
+    /// An answer would tell anyone who signs two lists that this app runs.
+    #[tokio::test]
+    async fn only_who_we_know_is_told_that_we_have_their_new_list() {
+        let mut b = Bench::new("list-told");
+        let (stranger, friend) = (random(), random());
+        let (id, name) = (friend, "Friend".to_string());
+        b.e.command(Command::AddContact { id, name });
+        for (person, told) in [(stranger, false), (friend, true)] {
+            b.has_devices(person, 1, &[random()]);
+            b.e.st.pending_plain.clear();
+            b.has_devices(person, 2, &[random()]);
+            let waiting = b.e.st.pending_plain.values().flatten();
+            let said = waiting.filter(|p| matches!(p.content, DirectContent::Devices));
+            assert_eq!(said.count(), usize::from(told));
         }
     }
 

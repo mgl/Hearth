@@ -327,7 +327,8 @@ pub fn parse_server(s: &str) -> Result<(String, Vec<[u8; 32]>)> {
     if addr.is_empty() {
         anyhow::bail!("empty server address");
     }
-    if addr.contains(|c: char| c.is_whitespace() || c.is_control()) {
+    // nor what would make it read as another host than the one it reaches
+    if addr.contains(|c: char| c.is_whitespace() || c.is_control() || "@/?\\".contains(c)) {
         anyhow::bail!("not a server address: {addr:?}");
     }
     let mut pins = Vec::new();
@@ -770,6 +771,23 @@ impl Net {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_names_one_host_and_nothing_else() {
+        let (addr, pins) = parse_server(" https://relay.example:4433/ ").unwrap();
+        assert_eq!((addr.as_str(), pins.len()), ("relay.example:4433", 0));
+        for bad in [
+            "",
+            "a b:1",
+            "a\u{1}b:1",
+            "a@b:1",
+            "a/b:1",
+            "a?b:1",
+            "a\\b:1",
+        ] {
+            assert!(parse_server(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn deadline_doubles_after_each_timeout_up_to_four_times() {

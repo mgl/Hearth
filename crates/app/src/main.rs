@@ -37,9 +37,26 @@ impl Launch {
     /// The argument: an invite link (`hearth://add/...`, `hearth://join/...`),
     /// or a relay, which replaces the one saved in the first profile. Without either, the app asks for one.
     fn new(arg: Option<String>) -> Result<Self, &'static str> {
-        let link = arg.clone().filter(|a| a.starts_with("hearth:"));
+        let scheme = |a: &String| {
+            a.get(..7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("hearth:"))
+        };
+        let link = arg.clone().filter(scheme);
         if link.as_deref().is_some_and(|l| Link::parse(l).is_none()) {
             return Err("not a valid invite link");
+        }
+        // an option, a file or a link of another kind is not a relay
+        let path = |a: &str| {
+            a.trim_start_matches("https://")
+                .trim_end_matches('/')
+                .contains('/')
+        };
+        if link.is_none()
+            && arg
+                .as_deref()
+                .is_some_and(|a| a.starts_with('-') || path(a))
+        {
+            return Err("not an invite link nor the address of a relay");
         }
         let server = arg
             .filter(|_| link.is_none())
