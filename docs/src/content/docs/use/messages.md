@@ -126,8 +126,9 @@ them shown only when you ask for each.
 
 A photo often hides where and when it was taken, and with which camera. Hearth
 removes this before it sends a JPEG, PNG or WebP photo, and makes photos above
-1 MB smaller: 2,560 pixels on the longest side. A window tells you so before the
-photo leaves. Tick **Send the original** there to send it exactly as it is,
+1 MB smaller: 2,560 pixels on the longest side. A GIF loses its comments and the
+notes of the app that made it, and keeps its pixels. A window tells you so
+before the photo leaves. Tick **Send the original** there to send it exactly as it is,
 hidden information included.
 
 Hearth cannot do this for HEIC, AVIF, JPEG XL, TIFF and raw photos, for photos

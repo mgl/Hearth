@@ -17,6 +17,9 @@ const SIDE: u32 = 2560;
 /// Files up to this size keep their pixels.
 const LIGHT: usize = 1 << 20;
 const QUALITY: u8 = 85;
+/// The largest color profile that stays, in bytes. Those of cameras, phones
+/// and screens take a few hundred to a few thousand; anything fits in one.
+const COLORS: usize = 8192;
 
 /// What sending a file does to it, unless the original was asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,7 +112,7 @@ fn redraw(data: &[u8]) -> Option<(Vec<u8>, &'static str)> {
         image = image.resize(SIDE, SIDE, FilterType::CatmullRom);
     }
     // this one is for colors that are red, green and blue
-    let colors = colors.filter(|c| c.get(16..20) == Some(b"RGB "));
+    let colors = colors.filter(|c| c.get(16..20) == Some(b"RGB ") && c.len() <= COLORS);
     let clear = image.color().has_alpha() && image.to_rgba8().pixels().any(|p| p.0[3] < u8::MAX);
     let mut out = Vec::new();
     let end = match clear {
@@ -164,11 +167,11 @@ fn is_foreign(head: &[u8]) -> bool {
         .any(|magic| head.starts_with(magic))
 }
 
-/// The kinds that [`strip`] knows. GIFs are no photos.
+/// The kinds that [`strip`] knows.
 fn kind(head: &[u8]) -> Option<ImageType> {
     let kind = imagesize::image_type(head).ok()?;
-    use ImageType::{Bmp, Jpeg, Png, Webp};
-    matches!(kind, Jpeg | Png | Webp | Bmp).then_some(kind)
+    use ImageType::{Bmp, Gif, Jpeg, Png, Webp};
+    matches!(kind, Jpeg | Png | Webp | Bmp | Gif).then_some(kind)
 }
 
 /// A photo without what it hid.
@@ -210,7 +213,8 @@ fn strip(data: &[u8]) -> Option<Bare> {
         ImageType::Jpeg => bare.jpeg(data),
         ImageType::Png => bare.png(data),
         ImageType::Webp => bare.webp(data),
-        // it has no room for more than its pixels
+        ImageType::Gif => bare.gif(data),
+        // a BMP: no part of it is made for more than its pixels
         _ => {
             bare.data.extend(data);
             Some(())
@@ -246,7 +250,7 @@ impl Bare {
             match marker {
                 // how to draw it, and Adobe's note on its colors
                 0xc0..=0xdf => self.jpeg_part(marker, body),
-                0xe2 if body.starts_with(b"ICC_PROFILE\0") => self.jpeg_part(marker, body),
+                0xe2 if is_colors(body) => self.jpeg_part(marker, body),
                 0xee if body.starts_with(b"Adobe") => self.jpeg_part(marker, body),
                 // its thumbnail, at the end, may show what was cut out
                 0xe0 if body.starts_with(b"JFIF\0") && body.len() >= 14 => {
@@ -278,9 +282,9 @@ impl Bare {
             // its length, its name and its checksum
             let part = rest.split_off(..len.checked_add(12)?)?;
             match &part[4..8] {
-                b"IHDR" | b"PLTE" | b"IDAT" | b"tRNS" | b"cHRM" | b"gAMA" | b"iCCP" | b"sBIT"
-                | b"sRGB" | b"cICP" | b"mDCV" | b"cLLI" | b"bKGD" | b"pHYs" | b"fcTL" | b"fdAT" => {
-                }
+                b"IHDR" | b"PLTE" | b"IDAT" | b"tRNS" | b"cHRM" | b"gAMA" | b"sBIT" | b"sRGB"
+                | b"cICP" | b"mDCV" | b"cLLI" | b"bKGD" | b"pHYs" | b"fcTL" | b"fdAT" => {}
+                b"iCCP" if len <= COLORS => {}
                 b"acTL" => self.moves = true,
                 b"IEND" => {
                     self.data.extend(part);
@@ -299,6 +303,7 @@ impl Bare {
     fn webp(&mut self, data: &[u8]) -> Option<()> {
         let mut rest = data;
         self.data.extend(rest.split_off(..12)?);
+        let mut flags_at = None;
         while !rest.is_empty() {
             let len = u32::from_le_bytes(*rest.get(4..)?.first_chunk()?) as usize;
             let len = len.checked_add(8).filter(|len| *len <= rest.len())?;
@@ -308,13 +313,20 @@ impl Bare {
             match &part[..4] {
                 b"VP8X" => {
                     self.data.extend(part);
+                    flags_at = Some(from + 8);
                     if let Some(flags) = self.data.get_mut(from + 8) {
                         self.moves = *flags & 2 != 0;
                         *flags &= !0x0c; // it has no EXIF and no XMP now
                     }
                 }
-                b"VP8 " | b"VP8L" | b"ALPH" | b"ICCP" | b"ANIM" | b"ANMF" => {
-                    self.data.extend(part);
+                b"VP8 " | b"VP8L" | b"ALPH" | b"ANIM" | b"ANMF" => self.data.extend(part),
+                b"ICCP" if len <= COLORS + 8 => self.data.extend(part),
+                b"ICCP" => {
+                    self.hid = true;
+                    // it has no profile now
+                    if let Some(flags) = flags_at.and_then(|at: usize| self.data.get_mut(at)) {
+                        *flags &= !0x20;
+                    }
                 }
                 _ => self.hid = true,
             }
@@ -322,6 +334,80 @@ impl Bare {
             self.data[4..8].copy_from_slice(&size.to_le_bytes());
         }
         Some(())
+    }
+}
+
+impl Bare {
+    /// A GIF keeps its pictures, how long each one shows and how many times
+    /// they play: no comment, and no note of the app that made it.
+    fn gif(&mut self, data: &[u8]) -> Option<()> {
+        // it may move
+        self.moves = true;
+        let mut rest = data;
+        let head = rest.split_off(..13)?;
+        self.data.extend(head);
+        self.gif_colors(head[10], &mut rest)?;
+        loop {
+            let kind = *rest.split_off_first()?;
+            match kind {
+                0x3b => {
+                    self.data.push(kind);
+                    self.hid |= !rest.is_empty();
+                    return Some(());
+                }
+                0x2c => {
+                    // where it goes, its colors, then its pixels
+                    let place = rest.split_off(..9)?;
+                    self.data.push(kind);
+                    self.data.extend(place);
+                    self.gif_colors(place[8], &mut rest)?;
+                    self.data.extend(rest.split_off(..1)?);
+                    self.data.extend(gif_blocks(&mut rest)?);
+                }
+                0x21 => {
+                    let label = *rest.split_off_first()?;
+                    let blocks = gif_blocks(&mut rest)?;
+                    let plays = label == 0xff
+                        && blocks.len() == 17
+                        && blocks.starts_with(b"\x0bNETSCAPE2.0\x03\x01");
+                    // how long a picture shows, and what becomes of it
+                    if label == 0xf9 || plays {
+                        self.data.extend([kind, label]);
+                        self.data.extend(blocks);
+                    } else {
+                        self.hid = true;
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// The colors that follow, if these `flags` say that some do.
+    fn gif_colors(&mut self, flags: u8, rest: &mut &[u8]) -> Option<()> {
+        if flags & 0x80 != 0 {
+            let len = 3usize << ((flags & 7) + 1);
+            self.data.extend(rest.split_off(..len)?);
+        }
+        Some(())
+    }
+}
+
+/// Whether this part of a JPEG is a whole color profile, and a small one.
+fn is_colors(body: &[u8]) -> bool {
+    body.starts_with(b"ICC_PROFILE\0\x01\x01") && body.len() <= 14 + COLORS
+}
+
+/// The blocks of a GIF that follow each other, to the empty one that ends
+/// them, taken off `rest`.
+fn gif_blocks<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let all = *rest;
+    loop {
+        let len = usize::from(*rest.split_off_first()?);
+        if len == 0 {
+            return Some(&all[..all.len() - rest.len()]);
+        }
+        rest.split_off(..len)?;
     }
 }
 
@@ -628,6 +714,135 @@ mod tests {
         };
         assert!(hides(&photo(b"RGB "), &profile(b"RGB ")));
         assert!(!hides(&photo(b"CMYK"), b"ICC_PROFILE"));
+        // nor one that is too large to be only that
+        let profile = |len: usize| [&[7; 16], &b"RGB "[..], &vec![7; len - 20]].concat();
+        let photo = |len: usize| {
+            let mut out = Vec::new();
+            let mut encoder = PngEncoder::new(&mut out);
+            encoder.set_icc_profile(profile(len)).unwrap();
+            let image = DynamicImage::from(noise(800, 600, 255));
+            image.write_with_encoder(encoder).unwrap();
+            light("a.png", &out).1
+        };
+        assert!(hides(&photo(COLORS), b"ICC_PROFILE"));
+        assert!(!hides(&photo(COLORS + 1), b"ICC_PROFILE"));
+    }
+
+    #[test]
+    fn a_color_profile_that_is_too_large_goes() {
+        let (fits, large) = (vec![7; COLORS], vec![7; COLORS + 1]);
+        let jpeg = encoded(halves(32, 16), ImageFormat::Jpeg);
+        let colors = |n: &[u8], body: &[u8]| jpeg_part(0xe2, &[b"ICC_PROFILE\0", n, body].concat());
+        let kept = with_parts(&jpeg, &[colors(&[1, 1], &fits)]);
+        assert_eq!(looked(&kept), Look::Same);
+        assert_eq!(light("a.jpg", &kept).1, kept);
+        // or one in several parts
+        let parts = [colors(&[1, 2], b"colors"), colors(&[2, 2], b"colors")];
+        for photo in [vec![colors(&[1, 1], &large)], parts.to_vec()] {
+            let photo = with_parts(&jpeg, &photo);
+            assert_eq!(looked(&photo), Look::Changes);
+            assert_eq!(light("a.jpg", &photo).1, jpeg);
+        }
+
+        let png = encoded(halves(32, 16), ImageFormat::Png);
+        let kept = with_png_part(&png, &png_part(b"iCCP", &fits));
+        assert_eq!(light("a.png", &kept).1, kept);
+        let photo = with_png_part(&png, &png_part(b"iCCP", &large));
+        assert_eq!(looked(&photo), Look::Changes);
+        assert_eq!(light("a.png", &photo).1, png);
+
+        let pixels = encoded(halves(8, 4), ImageFormat::WebP)[12..].to_vec();
+        let kept = webp(&[vp8x(0x20), webp_part(b"ICCP", &fits), pixels.clone()]);
+        assert_eq!(light("a.webp", &kept).1, kept);
+        let photo = webp(&[vp8x(0x30), webp_part(b"ICCP", &large), pixels.clone()]);
+        assert_eq!(looked(&photo), Look::Changes);
+        let bare = webp(&[vp8x(0x10), pixels.clone()]);
+        assert_eq!(light("a.webp", &photo).1, bare);
+        // one that does not say what it holds
+        let photo = webp(&[pixels.clone(), webp_part(b"ICCP", &large)]);
+        assert_eq!(light("a.webp", &photo).1, webp(&[pixels]));
+    }
+
+    /// A part of a GIF that draws nothing, made of these blocks.
+    fn gif_part(label: u8, blocks: &[&[u8]]) -> Vec<u8> {
+        let mut out = vec![0x21, label];
+        for b in blocks {
+            out.push(b.len() as u8);
+            out.extend(*b);
+        }
+        out.push(0);
+        out
+    }
+
+    /// One pixel, with two colors of its own after the four of the file,
+    /// and `parts` before it.
+    fn gif(parts: &[Vec<u8>]) -> Vec<u8> {
+        gif_with(parts, &[8; 6])
+    }
+
+    /// The same, with these colors of its own, if any.
+    fn gif_with(parts: &[Vec<u8>], own: &[u8]) -> Vec<u8> {
+        let head = b"GIF89a\x01\0\x01\0\x81\0\0";
+        let flags = if own.is_empty() { 0 } else { 0x80 };
+        let picture = [b"\x2c\0\0\0\0\x01\0\x01\0", &[flags][..]].concat();
+        let pixels = [&[2, 2, 0x4c, 1, 0][..], &[0x3b]].concat();
+        [head, &[9; 12][..], &parts.concat(), &picture, own, &pixels].concat()
+    }
+
+    #[test]
+    fn a_gif_keeps_what_draws_it_and_how_it_plays() {
+        let shows = gif_part(0xf9, &[&[4, 10, 0, 0]]);
+        let plays = gif_part(0xff, &[b"NETSCAPE2.0", &[1, 0, 0]]);
+        let bare = gif(&[plays.clone(), shows.clone()]);
+        assert!(is_photo(&bare));
+        assert_eq!(size_of(&bare), Some((1, 1)));
+        assert_eq!(looked(&bare), Look::Same);
+        assert_eq!(light("a.gif", &bare), ("a.gif".into(), bare.clone()));
+        let hidden = [
+            gif_part(0xfe, &[PLACE]),
+            gif_part(0xfe, &[b"NETSCAPE2.0", &[1, 0, 0]]),
+            gif_part(0xff, &[b"XMP DataXMP", PLACE, PLACE]),
+            gif_part(0xff, &[b"XMP DataXMP", &[1, 0, 0]]),
+            gif_part(0xff, &[b"NETSCAPE2.0", &[1, 0, 0, 0]]),
+            gif_part(0x01, &[&[0; 12], PLACE]),
+        ];
+        for part in hidden {
+            let photo = gif(&[plays.clone(), part, shows.clone()]);
+            assert_eq!(looked(&photo), Look::Changes);
+            assert_eq!(light("a.gif", &photo).1, bare);
+            // and what follows it
+            let more = [&photo[..], PLACE].concat();
+            assert_eq!(looked(&more), Look::Changes);
+            assert_eq!(light("a.gif", &more).1, bare);
+        }
+        let more = [&bare[..], PLACE].concat();
+        assert_eq!(looked(&more), Look::Changes);
+        assert_eq!(light("a.gif", &more).1, bare);
+        // a picture in the colors of the file
+        let photo = gif_with(&[gif_part(0xfe, &[PLACE])], &[]);
+        assert_eq!(light("a.gif", &photo).1, gif_with(&[], &[]));
+        // what the image crate writes, large or not, is never drawn again
+        for side in [8, 1200] {
+            let made = encoded(noise(side, side, 255), ImageFormat::Gif);
+            assert_eq!(made.len() > LIGHT, side > 8);
+            assert_eq!(looked(&made), Look::Same);
+            assert_eq!(light("a.gif", &made), ("a.gif".into(), made.clone()));
+        }
+    }
+
+    #[test]
+    fn a_damaged_gif_leaves_as_it_is_if_it_hides_nothing() {
+        let whole = gif(&[]);
+        let cuts = [whole.len() - 1, whole.len() - 3, 30, 24, 20, 12];
+        for cut in cuts.map(|at| &whole[..at]) {
+            assert!(!strip(cut).unwrap().whole, "{}", cut.len());
+            assert_eq!(light("a.gif", cut).1, cut);
+        }
+        let odd = [&whole[..25], &[0x99], &whole[25..]].concat();
+        assert!(!strip(&odd).unwrap().whole);
+        let hiding = gif(&[gif_part(0xfe, &[PLACE])]);
+        let cut = hiding[..hiding.len() - 1].to_vec();
+        assert_eq!(lighten("a.gif".into(), cut), None);
     }
 
     #[test]
@@ -686,8 +901,7 @@ mod tests {
 
     #[test]
     fn other_files_are_left_alone() {
-        let gif = encoded(halves(8, 4), ImageFormat::Gif);
-        for data in [&b"hello"[..], b"", b"%PDF-1.7", &gif] {
+        for data in [&b"hello"[..], b"", b"%PDF-1.7", b"GIF89"] {
             assert_eq!(looked(data), Look::Same);
             assert!(!is_photo(data));
             assert_eq!(light("a", data), ("a".into(), data.to_vec()));
