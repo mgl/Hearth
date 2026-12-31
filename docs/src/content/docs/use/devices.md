@@ -35,7 +35,7 @@ on each device. Set a passphrase on those that others could open.
 
 ## Back up and move your profile
 
-**Settings › Privacy and security › Backup** makes a file with your identity,
+**Settings › Security › Backup** makes a file with your identity,
 contacts, groups and messages, sealed with a passphrase you choose. Files you received
 are not in it. Take a long passphrase: whoever has the file and guesses it
 becomes you. Keep a recent backup: messages since the last one are lost with

@@ -4,6 +4,7 @@
 use super::*;
 use crate::app::status::two_lines;
 use gpui_component::checkbox::Checkbox;
+use gpui_component::menu::PopupMenuItem;
 
 /// How long messages may be asked to live.
 const LIFETIMES: [Option<u32>; 5] = [None, Some(3600), Some(DAY), Some(7 * DAY), Some(30 * DAY)];
@@ -340,7 +341,6 @@ impl HearthApp {
         p: Pal,
         cx: &mut Context<Self>,
     ) -> Div {
-        let button = |what: &str| Button::new(format!("{what}-{}", hex(&m)));
         let status = self.status_of(&m).map(str::to_string);
         let name = div().child(self.name_of(&m));
         let who = h_flex()
@@ -348,48 +348,62 @@ impl HearthApp {
             .child(self.present_face(&m, 32., p.popover, p))
             .child(messages::with_emojis(two_lines(name, status, p)));
         let id = format!("member-{}", hex(&m));
-        let admin = group.admins.contains(&m);
+        let g = group.id;
         h_flex()
             .gap_3()
             .h(scaled(44.))
             .child(self.person(id, m, who, cx).flex_1().min_w_0())
-            .when(admin, |d| d.child(small(t!("Admin"), p).pr_2()))
-            .when(m != self.me, |d| {
-                d.child(self.block_button(button("block"), m, p))
+            .when(self.blocked.contains_key(&m), |d| {
+                d.child(small(t!("Blocked"), p).text_color(p.danger))
             })
-            .when(overrules(&group.admins, &self.me, &m), |d| {
-                let promote = button("promote").icon(I::Crown);
-                let promote = match admin {
-                    true => promote.primary().tooltip(t!("No longer admin")),
-                    false => promote.quiet(p).tooltip(t!("Make admin")),
-                };
-                d.child(promote.on_click(self.sends(Command::SetGroupAdmin {
-                    group: group.id,
-                    member: m,
-                    admin: !admin,
-                })))
-                .child(
-                    button("kick")
-                        .icon(I::UserMinus)
+            .when(group.admins.contains(&m), |d| {
+                d.child(small(t!("Admin"), p))
+            })
+            .when(m != self.me, |d| {
+                let name = self.name_of(&m);
+                d.child(
+                    Button::new(format!("member-menu-{}", hex(&m)))
+                        .icon(I::EllipsisVertical)
                         .quiet(p)
-                        .tooltip(t!("Remove from group"))
-                        .on_click(self.sends(Command::RemoveGroupMember {
-                            group: group.id,
-                            member: m,
+                        .tooltip(t!("More"))
+                        .accessibility_label(t!("Manage “%{name}”", name = name))
+                        .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                            this.open_member_menu(g, m, e.position(), window, cx)
                         })),
                 )
             })
     }
 
-    fn block_button(&self, b: Button, id: IdentityKey, p: Pal) -> Button {
-        let b = b.icon(I::Ban);
-        if self.blocked.contains_key(&id) {
-            let unblock = self.sends(Command::Unblock(id));
-            b.danger().tooltip(t!("Unblock")).on_click(unblock)
-        } else {
-            let block = self.sends(Command::Block(id));
-            b.quiet(p).tooltip(t!("Block")).on_click(block)
-        }
+    /// What we may do of someone's place in a group: name them administrator,
+    /// or not any more, and remove them.
+    pub(in crate::app) fn about_member(
+        &self,
+        g: GroupId,
+        m: IdentityKey,
+        cx: &mut Context<Self>,
+    ) -> Vec<PopupMenuItem> {
+        let group = self.groups.get(&g);
+        let Some(group) = group.filter(|g| overrules(&g.admins, &self.me, &m)) else {
+            return Vec::new();
+        };
+        let admin = !group.admins.contains(&m);
+        let label = match admin {
+            true => t!("Make admin"),
+            false => t!("No longer admin"),
+        };
+        let command = Command::SetGroupAdmin {
+            group: g,
+            member: m,
+            admin,
+        };
+        vec![
+            menus::item(I::Crown, label).on_click(self.sends(command)),
+            Self::acts(
+                menus::danger(I::UserMinus, t!("Remove from group…"), Pal::of(cx)),
+                move |this, window, cx| this.open_modal(Modal::RemoveMember(g, m), window, cx),
+                cx,
+            ),
+        ]
     }
 
     /// The invite link of a group: anyone in it may pass it on, its

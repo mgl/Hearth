@@ -57,6 +57,7 @@ mod relays;
 mod search;
 mod sending;
 mod settings;
+mod shortcuts;
 mod sidebar;
 mod stage;
 mod status;
@@ -92,6 +93,7 @@ actions!(
     [
         Quit,
         OpenSettings,
+        OpenShortcuts,
         AddContact,
         NewGroup,
         ConversationInfo,
@@ -145,6 +147,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(k!("q"), Quit, None),
         KeyBinding::new(k!(","), OpenSettings, Some("HearthApp")),
+        KeyBinding::new(k!("/"), OpenShortcuts, Some("HearthApp")),
         KeyBinding::new(k!("n"), AddContact, Some("HearthApp")),
         KeyBinding::new(k!("shift-n"), NewGroup, Some("HearthApp")),
         KeyBinding::new(k!("i"), ConversationInfo, Some("HearthApp")),
@@ -641,6 +644,9 @@ impl Render for HearthApp {
             }))
             .on_action(
                 cx.listener(|this, _: &OpenSettings, window, cx| this.open_settings(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &OpenShortcuts, window, cx| this.open_shortcuts(window, cx)),
             )
             .on_action(cx.listener(|this, _: &AddContact, window, cx| {
                 this.open_add_contact(None, window, cx)

@@ -3,7 +3,7 @@
 
 use super::settings::{card, wide};
 use super::*;
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::menu::PopupMenu;
 use hearth_client::{ConvAlerts, Tell};
 
 const LEVELS: [Tell; 3] = [Tell::All, Tell::Mentions, Tell::Nothing];
@@ -66,7 +66,7 @@ impl HearthApp {
         move |menu, _, _| {
             let item = |label: Cow<'static, str>, checked, alerts: ConvAlerts| {
                 let client = client.clone();
-                PopupMenuItem::new(label)
+                menus::entry(label)
                     .checked(checked)
                     .on_click(move |_, _, _| client.send(Command::SetConvAlerts { conv, alerts }))
             };
@@ -189,7 +189,7 @@ impl HearthApp {
             |this, tell, _, cx| this.set_alerts(|a| a.groups = tell, cx),
             cx,
         );
-        let own_choice = t!("To choose for one conversation, open its ⋮ menu.");
+        let own_choice = t!("To choose for one conversation, right click its name.");
         let which = [
             wide(t!("From contacts"), own_choice, contacts, p),
             wide(t!("In groups"), "", groups, p),

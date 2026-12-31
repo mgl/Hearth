@@ -138,25 +138,24 @@ impl HearthApp {
                     view.update(cx, |this, cx| open(this, window, cx))
                 })
             };
-            let edit = PopupMenuItem::new(match saying {
+            let edit = match saying {
                 true => t!("Change status…"),
                 false => t!("Set a status…"),
-            });
+            };
             let menu = menu.min_w(px(200.));
-            let menu = menu.item(app(edit.icon(Icon::new(I::Pencil)), Self::open_status));
+            let menu = menu.item(app(menus::item(I::Pencil, edit), Self::open_status));
             let clear = client.clone();
             let menu = match saying {
                 true => menu.item(
-                    PopupMenuItem::new(t!("Clear status"))
-                        .icon(Icon::new(I::X))
+                    menus::item(I::X, t!("Clear status"))
                         .on_click(move |_, _, _| clear.send(Command::SetStatus(None))),
                 ),
                 false => menu,
             };
             let menu = menu.separator();
             if !shares {
-                let share = PopupMenuItem::new(t!("Show when I am online…"));
-                return menu.item(app(share.icon(Icon::new(I::Eye)), Self::open_privacy));
+                let share = menus::item(I::Eye, t!("Show when I am online…"));
+                return menu.item(app(share, Self::open_privacy));
             }
             // whether we are there, and whether we want to be disturbed
             let choices = [
@@ -177,7 +176,11 @@ impl HearthApp {
                         let ring = div().size(px(10.)).rounded_full().border_2();
                         let ring = ring.border_color(p.muted_fg);
                         let mark = mark(presence, 10., p).unwrap_or(ring);
-                        h_flex().gap_2().child(mark).child(shown.clone())
+                        h_flex()
+                            .h(scaled(30.))
+                            .gap_2()
+                            .child(mark)
+                            .child(shown.clone())
                     });
                     let item = item.accessibility_label(label).checked(now);
                     menu.item(item.on_click(move |_, _, _| {

@@ -11,7 +11,7 @@ use super::*;
 use crate::boot::{Boot, Opened, Opener};
 use gpui::Focusable;
 use gpui_component::dialog::{Dialog, DialogFooter};
-use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu};
 use std::cell::Cell;
 
 mod backups;
@@ -855,8 +855,7 @@ impl Relays {
             view.update(cx, |this, _| this.menu = Some(shown));
             let item = |icon, label: Cow<'static, str>, on: bool, act: Do| {
                 let (view, profile) = (view.clone(), profile.clone());
-                PopupMenuItem::new(label)
-                    .icon(Icon::new(icon))
+                menus::item(icon, label)
                     .disabled(!on)
                     .on_click(move |_, window, cx| {
                         view.update(cx, |this, cx| act(this, &profile, window, cx))

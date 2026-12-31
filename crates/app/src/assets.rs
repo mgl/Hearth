@@ -45,6 +45,7 @@ gpui_kit_assets::icon_assets!(
         ImageOff,
         Info,
         KeyRound,
+        Keyboard,
         Link,
         Lock,
         LogOut,

@@ -2,6 +2,7 @@
 //! composer.
 
 use super::dialogs::Picker;
+use super::menus::item;
 use super::*;
 use gpui::Anchor;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
@@ -53,8 +54,6 @@ impl HearthApp {
             ConvId::Direct(_) => None,
         };
         move |menu, window, cx| {
-            let item =
-                |icon, label: Cow<'static, str>| PopupMenuItem::new(label).icon(Icon::new(icon));
             let sends = |item: PopupMenuItem, command: Command| {
                 let client = client.clone();
                 item.on_click(move |_, _, _| client.send(command.clone()))
@@ -105,7 +104,7 @@ impl HearthApp {
                     },
                 ))
                 .submenu_with_icon(
-                    Some(Icon::new(I::Bell)),
+                    Some(menus::submenu_icon(I::Bell)),
                     t!("Notifications"),
                     window,
                     cx,
@@ -604,14 +603,17 @@ impl HearthApp {
     fn call_button(&self, conv: ConvId, request: bool, p: Pal) -> Option<Button> {
         let busy = self.call.is_some();
         match conv {
-            ConvId::Direct(peer) => Some(
-                Button::new("call")
-                    .icon(I::Phone)
-                    .quiet(p)
-                    .tooltip(t!("Voice call"))
-                    .disabled(request || busy)
-                    .on_click(self.sends(Command::StartCall(peer))),
-            ),
+            ConvId::Direct(peer) => {
+                let call = Button::new("call").icon(I::Phone);
+                let call = match self.narrow {
+                    true => call.quiet(p).tooltip(t!("Voice call")),
+                    false => call.label(t!("Voice call")).outline(),
+                };
+                Some(
+                    call.disabled(request || busy)
+                        .on_click(self.sends(Command::StartCall(peer))),
+                )
+            }
             ConvId::Group(g) => {
                 let in_voice = self.call.as_ref().is_some_and(|c| c.conv == conv);
                 (!in_voice && !request).then(|| {

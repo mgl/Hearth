@@ -32,7 +32,7 @@ key in your profile folder. If you lose it, only a
 | Browser | the site's storage (IndexedDB) |
 
 **Passphrase**: without one, anyone who can read the folder can open your
-profile. Set it in **Settings › Privacy and security**: Hearth then asks for it
+profile. Set it in **Settings › Security**: Hearth then asks for it
 at each start, and can [lock](../settings/#lock-hearth) while it runs. Nobody can
 recover a forgotten passphrase. On the desktop, `HEARTH_PASSPHRASE` gives it
 without the prompt; Hearth takes it out of its environment at start, so that
@@ -89,7 +89,7 @@ rename them.
 **Block someone**: in their profile, or in the list of a group's members. You receive nothing from them any more: no
 messages, calls or invitations, and in the groups you share, neither what
 they write nor their voice. They are not told, and still receive what you
-write in those groups. **Settings › Privacy and security** lists them and
+write in those groups. **Settings › Privacy** lists them and
 unblocks them; adding them as a contact does too. Your app does the blocking:
 the relay cannot tell who writes to you, and knows nothing of your list.
 
@@ -98,7 +98,7 @@ and choose **Remove contact**.
 
 ## Who can reach you
 
-**Settings › Privacy and security** has three choices, shared by all your
+**Settings › Privacy** has three choices, shared by all your
 devices:
 
 | Choice | Options |

@@ -14,8 +14,42 @@ pub(super) struct Opened {
     _closed: Subscription,
 }
 
+/// A row of a menu, as tall as is easy to aim at: those of the library are
+/// lower than all the rest of the app.
+pub(super) fn entry(label: impl Into<SharedString>) -> PopupMenuItem {
+    written(label.into(), None)
+}
+
+fn written(label: SharedString, color: Option<Hsla>) -> PopupMenuItem {
+    let shown = label.clone();
+    let row = PopupMenuItem::element(move |_, _| {
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .h(scaled(ENTRY_H))
+            .when_some(color, |d, color| d.text_color(color))
+            .child(div().min_w_0().truncate().child(shown.clone()))
+    });
+    row.accessibility_label(label)
+}
+
+/// The height of a row.
+const ENTRY_H: f32 = 30.;
+
 pub(super) fn item(what: I, label: impl Into<SharedString>) -> PopupMenuItem {
-    PopupMenuItem::new(label).icon(Icon::new(what))
+    entry(label).icon(Icon::new(what).size(px(16.)))
+}
+
+/// An item that destroys something, or shuts someone out.
+pub(super) fn danger(what: I, label: impl Into<SharedString>, p: Pal) -> PopupMenuItem {
+    written(label.into(), Some(p.danger)).icon(icon(what, 16., p.danger))
+}
+
+/// The icon of an item that opens another menu: it makes the row as tall as
+/// the others.
+pub(super) fn submenu_icon(what: I) -> Icon {
+    let around = scaled((ENTRY_H - 16.) / 2.);
+    Icon::new(what).size(px(16.)).my(around)
 }
 
 fn copies(item: PopupMenuItem, text: impl Into<String>) -> PopupMenuItem {
@@ -149,6 +183,7 @@ impl HearthApp {
             let id = copies(item(I::Copy, t!("Copy my ID")), id);
             return vec![vec![profile], vec![id]];
         }
+        let p = Pal::of(cx);
         let blocked = self.blocked.contains_key(&who);
         let mut first = vec![profile];
         if !blocked {
@@ -180,9 +215,26 @@ impl HearthApp {
         second.push(copies(item(I::Copy, t!("Copy the ID")), id));
         let block = match blocked {
             true => self.sends_item(item(I::Ban, t!("Unblock")), Command::Unblock(who)),
-            false => self.sends_item(item(I::Ban, t!("Block")).danger(), Command::Block(who)),
+            false => self.sends_item(danger(I::Ban, t!("Block"), p), Command::Block(who)),
         };
         vec![first, second, vec![block]]
+    }
+
+    /// The menu of a member of a group: what concerns the group before what
+    /// keeps them away from us.
+    pub(super) fn open_member_menu(
+        &mut self,
+        group: GroupId,
+        who: IdentityKey,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut groups = self.about_person(who, cx);
+        let block = groups.pop();
+        groups.push(self.about_member(group, who, cx));
+        groups.extend(block);
+        self.open_menu(at, groups, window, cx);
     }
 
     /// The menu of a message, at `at`.
@@ -310,7 +362,7 @@ impl HearthApp {
                 false => t!("Delete for me"),
             };
             delete.push(Self::acts(
-                item(I::Trash, label).danger(),
+                danger(I::Trash, label, Pal::of(cx)),
                 move |this, window, cx| this.delete_message(&m, window, cx),
                 cx,
             ));

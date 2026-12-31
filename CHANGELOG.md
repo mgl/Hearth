@@ -20,6 +20,8 @@ The first release. Hearth has:
 - **Profiles**: click a face or a name to see who it is, write to them or call
   them. A right click offers what can be done with a person, a message or a
   picture.
+- **Groups run by their admins**: name others, or remove someone after a
+  confirmation, from the menu beside each member.
 - **Statuses**: a few words beside your name, and who is online among your
   contacts and in your groups. Showing when you are online is off by default.
 - **Privacy choices**: who can send you a request, add you to a group or call
@@ -59,7 +61,8 @@ The first release. Hearth has:
 - **Settings** for what people like differently: size of texts, clock, what
   Enter does, pictures, folder of saved files, how many messages are kept,
   volume of notifications, quality of videos, and when those of a call stop
-  because you are away.
+  because you are away. Every keyboard shortcut is listed there, and Ctrl+/
+  opens the list.
 - **Apps** for Windows, macOS and Linux, and for Chromium browsers, on a page
   that works with any relay that has a certificate for browsers, in English,
   Chinese, French, German, Japanese, Korean, Polish, Portuguese, Russian and

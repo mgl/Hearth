@@ -75,6 +75,16 @@ fn call_status(call: &CallView, p: Pal) -> (Cow<'static, str>, Hsla) {
     }
 }
 
+/// What is cut in a call, in words: a red icon does not say which side.
+fn cut_off(call: &CallView) -> Option<Cow<'static, str>> {
+    match (call.deafened, call.muted) {
+        (true, true) => Some(t!("You hear nobody, and nobody hears you")),
+        (true, false) => Some(t!("You hear nobody, but they hear you")),
+        (false, true) => Some(t!("Microphone off: nobody hears you")),
+        (false, false) => None,
+    }
+}
+
 impl HearthApp {
     /// Answer or decline a call that rings; one that no longer does is left.
     pub(super) fn answer(&mut self, call: CallId, yes: bool, cx: &mut Context<Self>) {
@@ -163,7 +173,8 @@ impl HearthApp {
                         .child(h_flex().flex_wrap().gap_1().children(people)),
                 )
             })
-            .when(self.push_to_talk.on, |d| {
+            .children(cut_off(call).map(|cut| small(cut, p).text_color(p.danger)))
+            .when(self.push_to_talk.on && cut_off(call).is_none(), |d| {
                 d.child(match self.talking.any() {
                     true => small(t!("You are heard"), p).text_color(p.success),
                     false => {
@@ -183,6 +194,7 @@ impl HearthApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (status, color) = call_status(call, p);
+        let status = cut_off(call).unwrap_or(status);
         let bar = h_flex()
             .flex_none()
             .w_full()

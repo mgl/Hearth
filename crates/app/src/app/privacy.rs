@@ -1,5 +1,6 @@
-//! The part of the settings about privacy: who may reach us, who sees when we
-//! are online, the passphrase and the lock.
+//! The parts of the settings about security, with the passphrase, the backup
+//! and the lock, and about privacy: who may reach us, who sees when we are
+//! online.
 
 use super::settings::{card, row, wide};
 use super::*;
@@ -9,7 +10,7 @@ use gpui_component::switch::Switch;
 const LOCK_AFTER: [Option<u16>; 5] = [None, Some(1), Some(5), Some(15), Some(60)];
 
 impl HearthApp {
-    pub(super) fn privacy_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+    pub(super) fn security_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
         let button = |id, label| Button::new(id).label(label).outline();
         let passphrase = match self.passphrase {
             true => button("passphrase-open", t!("Change…")),
@@ -62,15 +63,20 @@ impl HearthApp {
             ),
         ];
         rows.extend(restore);
-        // the rest is not the same on each relay
+        v_flex()
+            .gap_4()
+            .child(card(rows, p))
+            .child(self.lock_card(p, cx))
+    }
+
+    pub(super) fn privacy_part(&self, p: Pal, cx: &mut Context<Self>) -> Div {
+        // not the same on each relay
         let here = |title: Cow<'static, str>| match self.client.together().several() {
             true => section_title(format!("{title} · {}", self.relay_title()), p),
             false => section_title(title, p),
         };
         v_flex()
             .gap_4()
-            .child(card(rows, p))
-            .child(self.lock_card(p, cx))
             .child(here(t!("Who can reach me")))
             .child(self.reach_card(p, cx))
             .child(here(t!("Status")))

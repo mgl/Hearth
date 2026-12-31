@@ -119,7 +119,7 @@ const { chromium } = require('playwright');
   const reopened = /microphone reopened/;
   // The settings: a list of parts at the left, the one shown beside it. In a
   // call, its bar is above them.
-  const PARTS = ['Profile', 'Devices', 'Privacy', 'Appearance', 'Messages', 'Calls'];
+  const PARTS = ['Profile', 'Devices', 'Security', 'Privacy', 'Appearance', 'Messages', 'Calls'];
   let bar = 0;
   const settings = async (part) => {
     let at = mark();
@@ -432,7 +432,7 @@ const { chromium } = require('playwright');
   // Passphrase: set one in the settings, then reload: the profile asks for
   // it, refuses a wrong one and opens with the right one.
   bar = 0;
-  await settings('Privacy');
+  await settings('Security');
   at = mark();
   await click(1043, 113); // "Passphrase", "Set…"
   await waitLog(/ui: dialog open/, 'the passphrase dialog', at);
@@ -474,7 +474,7 @@ const { chromium } = require('playwright');
 
   // Backup: save one of both relays, then open it in a new profile, which
   // takes over the contact and the messages, and the second relay.
-  await settings('Privacy');
+  await settings('Security');
   at = mark();
   await click(1024, 191); // "Back up…"
   await waitLog(/ui: dialog open/, 'the backup dialog', at);
@@ -532,7 +532,7 @@ const { chromium } = require('playwright');
   await press('Control+Comma');
   await waitLog(/ui: settings open/, 'the settings, in a narrow window', at);
   at = mark();
-  await click(164, 215); // the fourth part
+  await click(164, 261); // the fifth part
   await waitLog(/ui: settings Appearance/, 'the theme', at);
   await click(325, 151); // "Dark"
   await page.waitForTimeout(500);

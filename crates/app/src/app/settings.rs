@@ -23,25 +23,29 @@ const PART_W: f32 = 640.;
 pub(super) enum Part {
     Profile,
     Devices,
+    Security,
     Privacy,
     Appearance,
     Messages,
     Calls,
     Notifications,
     Connection,
+    Shortcuts,
     About,
 }
 
 impl Part {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Profile,
         Self::Devices,
+        Self::Security,
         Self::Privacy,
         Self::Appearance,
         Self::Messages,
         Self::Calls,
         Self::Notifications,
         Self::Connection,
+        Self::Shortcuts,
         Self::About,
     ];
 
@@ -49,12 +53,14 @@ impl Part {
         match self {
             Self::Profile => t!("Profile"),
             Self::Devices => t!("Devices"),
-            Self::Privacy => t!("Privacy and security"),
+            Self::Security => t!("Security"),
+            Self::Privacy => t!("Privacy"),
             Self::Appearance => t!("Appearance"),
             Self::Messages => t!("Messages"),
             Self::Calls => t!("Voice and video"),
             Self::Notifications => t!("Notifications"),
             Self::Connection => t!("Connection"),
+            Self::Shortcuts => t!("Keyboard shortcuts"),
             Self::About => t!("About"),
         }
     }
@@ -63,12 +69,14 @@ impl Part {
         match self {
             Self::Profile => I::CircleUser,
             Self::Devices => I::MonitorSmartphone,
+            Self::Security => I::KeyRound,
             Self::Privacy => I::ShieldCheck,
             Self::Appearance => I::SunMoon,
             Self::Messages => I::MessageSquare,
             Self::Calls => I::Mic,
             Self::Notifications => I::Bell,
             Self::Connection => I::Globe,
+            Self::Shortcuts => I::Keyboard,
             Self::About => I::Info,
         }
     }
@@ -247,6 +255,13 @@ impl HearthApp {
     /// Where one chooses who sees when we are online.
     pub(super) fn open_privacy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_at(Some(Part::Privacy), window, cx);
+    }
+
+    pub(super) fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.settings.is_some() {
+            true => self.show_part(Some(Part::Shortcuts), window, cx),
+            false => self.open_settings_at(Some(Part::Shortcuts), window, cx),
+        }
     }
 
     pub(super) fn open_settings_at(
@@ -659,12 +674,14 @@ impl HearthApp {
         let body = match part {
             Part::Profile => self.profile_part(s, p, cx),
             Part::Devices => card([self.devices_part(p, cx)], p),
+            Part::Security => self.security_part(p, cx),
             Part::Privacy => self.privacy_part(p, cx),
             Part::Appearance => self.appearance_part(s, p, cx),
             Part::Messages => self.messages_part(p, cx),
             Part::Calls => self.calls_part(s, p, cx),
             Part::Notifications => self.notifications_part(p, cx),
             Part::Connection => self.connection_part(s, p, cx),
+            Part::Shortcuts => self.shortcuts_part(p),
             Part::About => self.about_part(p, cx),
         };
         v_flex()

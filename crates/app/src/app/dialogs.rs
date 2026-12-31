@@ -52,6 +52,8 @@ pub(super) enum Modal {
     },
     /// Remove a channel, for everyone.
     RemoveChannel(GroupId, String),
+    /// Remove someone from a group.
+    RemoveMember(GroupId, IdentityKey),
     /// The first questions: a name and a relay.
     Setup(SetupDialog),
     /// Choose the screen or the window to show.
@@ -98,6 +100,7 @@ impl Modal {
             Self::Join([code, _]) => Some(code),
             Self::AddMembers { .. }
             | Self::RemoveChannel(..)
+            | Self::RemoveMember(..)
             | Self::ShareScreen
             | Self::RemoveDevice(..)
             | Self::ContactInfo(_)
@@ -382,6 +385,10 @@ impl HearthApp {
                 group: *group,
                 name: name.clone(),
             }),
+            Modal::RemoveMember(group, member) => self.client.send(Command::RemoveGroupMember {
+                group: *group,
+                member: *member,
+            }),
             Modal::RemoveDevice(key, _) => self.client.send(Command::RemoveDevice(*key)),
             Modal::DeleteMessage(conv, id) => self.client.send(Command::DeleteMessage {
                 conv: *conv,
@@ -440,6 +447,20 @@ impl HearthApp {
                     p,
                 ))
                 .footer(self.danger_footer(t!("Remove"), cx)),
+            Modal::RemoveMember(group, member) => dialog
+                .title(t!(
+                    "Remove %{name} from %{group}?",
+                    name = self.name_of(member),
+                    group = self.conv_title(&ConvId::Group(*group))
+                ))
+                .body(note(
+                    t!(
+                        "They receive nothing more from it, and keep what they have. The invite \
+                         link changes: to come back, they need the new one."
+                    ),
+                    p,
+                ))
+                .footer(self.danger_footer(t!("Remove from group"), cx)),
             Modal::Setup(d) => self.setup_dialog(dialog, d, p, cx),
             Modal::ShareScreen => dialog
                 .title(t!("Share a screen or a window"))
