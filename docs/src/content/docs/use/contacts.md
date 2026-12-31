@@ -35,7 +35,8 @@ key in your profile folder. If you lose it, only a
 profile. Set it in **Settings › Privacy and security**: Hearth then asks for it
 at each start, and can [lock](../settings/#lock-hearth) while it runs. Nobody can
 recover a forgotten passphrase. On the desktop, `HEARTH_PASSPHRASE` gives it
-without the prompt.
+without the prompt; Hearth takes it out of its environment at start, so that
+the programs it opens, a browser for a link, do not get it.
 
 ## Invite a friend
 

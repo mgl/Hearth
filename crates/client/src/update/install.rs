@@ -9,6 +9,7 @@
 //! (on Windows, the installer's).
 
 use super::{REFUSED, Update, VERSION, clean, ready};
+use crate::environment;
 use crate::store::write_over;
 use crate::text::{Text, text};
 use anyhow::{Context, Result, ensure};
@@ -130,7 +131,7 @@ fn replace(dir: &Path, update: &Update, place: &Path) -> Result<()> {
     if cfg!(windows) {
         // it closes the app if it is still there, and starts the new one,
         // which finds the passphrase where this one did
-        Command::new(file)
+        environment::app(file)
             .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=yes"])
             .spawn()?;
         return Ok(());
@@ -329,8 +330,9 @@ fn swap(_: &Path, _: &Path) -> Result<()> {
 }
 
 /// A program that helps to install. It does not get the passphrase that the
-/// environment may hold; what starts the app again does, or the app would ask
-/// for it.
+/// environment may hold, should the app not have taken it out
+/// ([`environment::take_passphrase`]); what starts the app again does
+/// ([`environment::app`]), or the app would ask for it.
 fn helper(program: &str) -> Command {
     let mut helper = Command::new(program);
     helper.env_remove("HEARTH_PASSPHRASE");
@@ -351,7 +353,7 @@ pub fn again() -> Result<()> {
 /// Start the app at `place` once this one is gone: one runs per profile.
 fn run(place: &Path) -> Result<()> {
     if cfg!(windows) {
-        Command::new(place).spawn()?;
+        environment::app(place).spawn()?;
         return Ok(());
     }
     let open = if cfg!(target_os = "macos") {
@@ -360,7 +362,7 @@ fn run(place: &Path) -> Result<()> {
         "exec"
     };
     let wait = format!("while kill -0 $1 2>/dev/null; do sleep 0.1; done; {open} \"$2\"");
-    Command::new("/bin/sh")
+    environment::app("/bin/sh")
         .args(["-c", &wait, "sh", &std::process::id().to_string()])
         .arg(place)
         .spawn()?;
