@@ -5,7 +5,7 @@ use super::picker::PickFor;
 use super::sending::Chosen;
 use super::text::Words;
 use super::*;
-use gpui::{Anchor, ClipboardEntry, HighlightStyle, MouseButton, MouseDownEvent, UnderlineStyle};
+use gpui::{Anchor, ClipboardEntry, HighlightStyle, Point, UnderlineStyle};
 use gpui_component::popover::Popover;
 use std::ops::Range;
 
@@ -544,8 +544,9 @@ impl HearthApp {
             .rounded(p.radius)
             .relative()
             .id(format!("message-{}", hex(&id)))
-            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                if *over {
+            // a finger is over nothing: a long press opens the menu instead
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
+                if *over && !window.last_input_was_touch() {
                     this.hovered = Some(id);
                 } else {
                     this.hovered.take_if(|h| *h == id);
@@ -553,7 +554,7 @@ impl HearthApp {
                 this.panes.draw_main(cx);
             }))
             .when(self.marked == Some(m.id), |d| d.bg(p.warning.opacity(0.12)))
-            .on_mouse_down(MouseButton::Right, Self::shows_menu(id, cx))
+            .on_menu(Self::shows_menu(id, cx))
             .hover(move |s| s.bg(hover));
         let row = if grouped {
             row.py_0p5()
@@ -620,7 +621,7 @@ impl HearthApp {
         h_flex()
             .id(format!("call-{}", hex(&id)))
             .group(MESSAGE)
-            .on_mouse_down(MouseButton::Right, Self::shows_menu(id, cx))
+            .on_menu(Self::shows_menu(id, cx))
             .px_5()
             .py_1p5()
             .gap_3()
@@ -650,13 +651,13 @@ impl HearthApp {
             )
     }
 
-    /// What a right click on a message does.
-    fn shows_menu(
+    /// What a right click or a long press on a message does.
+    pub(super) fn shows_menu(
         id: MsgId,
         cx: &mut Context<Self>,
-    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-            this.open_message_menu(id, e.position, window, cx)
+    ) -> impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, at: &Point<Pixels>, window, cx| {
+            this.open_message_menu(id, *at, window, cx)
         })
     }
 

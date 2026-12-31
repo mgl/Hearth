@@ -5,9 +5,9 @@
 
 use crate::i18n::{counted, decimal};
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
-    FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels, SharedString,
-    Stateful, Subscription, Task, Window, actions, div, list, prelude::*, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Edges, ElementId, Entity,
+    FocusHandle, FollowMode, FontWeight, Hsla, KeyBinding, ListAlignment, ListState, Pixels,
+    SharedString, Stateful, Subscription, Task, Window, actions, div, list, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, WindowExt,
@@ -76,6 +76,7 @@ use files::FileSlot;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use kept::Kept;
 use lock::Lock;
+use menus::OnMenu;
 use messages::Composing;
 use panes::Panes;
 use parts::*;
@@ -114,6 +115,26 @@ const NARROW: f32 = 720. + relays::RAIL_W;
 fn width(window: &Window) -> Pixels {
     let around = window_paddings(window);
     window.viewport_size().width - around.left - around.right
+}
+
+/// What the keyboard of a phone and its system bars hide of the window.
+fn covered(window: &Window) -> Edges<Pixels> {
+    let (all, seen) = (window.viewport_size(), window.fully_visible_bounds());
+    Edges {
+        top: seen.top(),
+        right: all.width - seen.right(),
+        bottom: all.height - seen.bottom(),
+        left: seen.left(),
+    }
+}
+
+/// Bring the window before the others. A browser does it for a page when its
+/// notification is clicked: asking GPUI too would hide from it that the page
+/// has the focus again.
+fn come_forward(window: &Window) {
+    if cfg!(not(target_arch = "wasm32")) {
+        window.activate_window();
+    }
 }
 
 fn is_narrow(window: &Window) -> bool {

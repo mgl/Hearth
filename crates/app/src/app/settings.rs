@@ -408,7 +408,7 @@ impl HearthApp {
         cx.notify();
     }
 
-    fn part_shown(&self) -> Option<Part> {
+    pub(super) fn part_shown(&self) -> Option<Part> {
         self.settings.as_ref()?.part
     }
 
@@ -423,7 +423,7 @@ impl HearthApp {
     }
 
     /// Escape, or the arrow: to the list of parts where it hides, or out.
-    fn settings_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn settings_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.narrow && self.part_shown().is_some() {
             true => self.show_part(None, window, cx),
             false => self.close_settings(window, cx),

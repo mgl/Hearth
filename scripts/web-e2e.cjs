@@ -13,6 +13,69 @@
 // Screenshots go to OUT.
 const { chromium } = require('playwright');
 
+// The page on a phone: a long press opens the menu of a message, and the
+// button "back" of the browser closes what is open, one step at a time.
+async function phone(url, peer, out) {
+  // without the scale that the other browser is started with
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({
+    viewport: { width: 412, height: 760 },
+    deviceScaleFactor: 1,
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await ctx.newPage();
+  const cdp = await ctx.newCDPSession(page);
+  const log = [];
+  page.on('console', (m) => log.push(m.text()));
+  const logged = async (what, from, ms = 60000) => {
+    for (const end = Date.now() + ms; !log.slice(from).some((l) => l.includes(what)); ) {
+      if (Date.now() > end) throw new Error(`phone: no "${what}"\n${log.slice(-12).join('\n')}`);
+      await page.waitForTimeout(50);
+    }
+  };
+  const drawn = async () => {
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  };
+  const depth = (n) => page.waitForFunction((n) => (history.state ?? 0) === n, n, { timeout: 20000 });
+
+  await page.goto(url.replace('profile=e2e', 'profile=phone'));
+  await logged('ui: dialog open', 0);
+  await page.keyboard.type('Phone');
+  await page.keyboard.press('Enter');
+  await logged('ui: dialog done', 0);
+  await drawn(); // the dialog is gone, and the page has the focus again
+  let at = log.length;
+  await page.keyboard.press('Control+n');
+  await logged('ui: dialog open', at);
+  await page.keyboard.type(peer);
+  at = log.length;
+  await page.keyboard.press('Enter');
+  await logged('ui: conversation open', at);
+  await depth(1);
+  await drawn();
+  await page.touchscreen.tap(200, 722);
+  await page.keyboard.type('Hello from a phone');
+  await drawn();
+  at = log.length;
+  await page.touchscreen.tap(374, 722);
+  await page.waitForTimeout(3000); // the echo
+  const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await touch('touchStart', [{ x: 100, y: 640 }]);
+  await logged('ui: menu', at);
+  await touch('touchEnd', []);
+  await depth(2);
+  await page.screenshot({ path: `${out}/web-phone.png` });
+  await page.goBack();
+  await depth(1);
+  await page.goBack();
+  await depth(0);
+  await page.screenshot({ path: `${out}/web-phone-list.png` });
+  await browser.close();
+  console.log('phone: long press and back work');
+}
+
 (async () => {
   const [url, peer, out, relay2] = process.argv.slice(2);
   // HiDPI at 2x. Playwright's deviceScaleFactor emulation makes headless
@@ -550,6 +613,8 @@ const { chromium } = require('playwright');
   const french = await abroad.newPage();
   await french.goto(url.replace('profile=e2e', 'profile=french'));
   await french.waitForFunction(() => document.documentElement.lang === 'fr', null, { timeout: 60000 });
+  await abroad.close();
+  await phone(url, peer, out);
   require('fs').writeFileSync(`${out}/voice.log`, voiceLog.join('\n') + '\n');
   await browser.close();
 

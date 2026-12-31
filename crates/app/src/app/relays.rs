@@ -168,7 +168,7 @@ pub(crate) struct Relays {
     unread: u32,
     idle: lock::Idle,
     /// Links and clicks on notifications, heard while the window is there.
-    _heard: [Task<()>; 2],
+    _heard: Vec<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -205,7 +205,7 @@ impl Relays {
                         None if link.is_empty() => {}
                         None => tracing::warn!("not a valid invite link"),
                     }
-                    window.activate_window();
+                    come_forward(window);
                 });
                 if followed.is_err() {
                     break;
@@ -257,7 +257,12 @@ impl Relays {
             closing: false,
             unread: 0,
             idle: lock::Idle::default(),
-            _heard: [links, clicks],
+            _heard: vec![
+                links,
+                clicks,
+                #[cfg(target_arch = "wasm32")]
+                Self::follow_page(window, cx),
+            ],
             _subs: vec![resized, keys],
         }
     }
@@ -459,6 +464,34 @@ impl Relays {
         if let Some(app) = self.spaces[space].app(cx).cloned() {
             app.update(cx, |app, cx| app.on_notification(i, r, window, cx));
         }
+    }
+
+    /// The "back" of the phone, and the page that shows again.
+    #[cfg(target_arch = "wasm32")]
+    fn follow_page(window: &Window, cx: &Context<Self>) -> Task<()> {
+        use crate::page::{self, Said};
+        let said = page::listen();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(said) = said.recv().await {
+                let heard = this.update_in(cx, |this, window, cx| match said {
+                    Said::Back => {
+                        let app = this.spaces.get(this.current).and_then(|s| s.app(cx));
+                        if let Some(app) = app.cloned() {
+                            app.update(cx, |app, cx| app.go_back(window, cx));
+                        }
+                        cx.notify();
+                    }
+                    Said::Shown => {
+                        for app in this.spaces.iter().filter_map(|s| s.app(cx)) {
+                            app.read(cx).client.reconnect_now();
+                        }
+                    }
+                });
+                if heard.is_err() {
+                    break;
+                }
+            }
+        })
     }
 
     // ---- Links ----
@@ -1128,6 +1161,14 @@ impl Render for Relays {
         let p = Pal::of(cx);
         let space = self.spaces.get(self.current);
         let app = space.and_then(|s| s.app(cx)).cloned();
+        #[cfg(target_arch = "wasm32")]
+        {
+            let depth = app
+                .as_ref()
+                .map(|a| a.update(cx, |a, cx| a.depth(window, cx)));
+            crate::page::set_depth(depth.unwrap_or_default());
+        }
+        let covered = covered(window);
         // where there is room for one thing, the rail goes with the
         // conversations
         let lists = app.as_ref().is_none_or(|a| a.read(cx).shows_list());
@@ -1173,6 +1214,10 @@ impl Render for Relays {
         v_flex()
             .size_full()
             .relative()
+            .pt(covered.top)
+            .pr(covered.right)
+            .pb(covered.bottom)
+            .pl(covered.left)
             .bg(p.bg)
             .text_color(p.fg)
             .key_context("HearthRelays")

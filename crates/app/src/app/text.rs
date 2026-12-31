@@ -4,15 +4,15 @@
 use super::*;
 use gpui::{
     Bounds, CursorStyle, Element, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
-    LayoutId, MouseButton, MouseDownEvent, MouseUpEvent, Point, StyledText, TextLayout, fill,
-    point,
+    LayoutId, LongPressEvent, MouseButton, MouseDownEvent, MouseUpEvent, Point, StyledText,
+    TextLayout, fill, point,
 };
 use gpui_base::{TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
-/// The link under the last right click, and where that was.
+/// The link under the last right click or long press, and where that was.
 pub(super) type Aimed = Rc<RefCell<Option<(Point<Pixels>, SharedString)>>>;
 
 type Open = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -105,6 +105,18 @@ impl Words {
                         *aimed.borrow_mut() = link.map(|l| (e.position, l));
                     }
                     _ => {}
+                }
+            }
+        });
+        // a long press, before it opens the menu
+        window.on_mouse_event({
+            let (hitbox, link_at) = (hitbox.clone(), link_at.clone());
+            let (aimed, links, text) = (self.aimed.clone(), links.clone(), self.text.clone());
+            move |e: &LongPressEvent, phase, window, _| {
+                if phase.capture() && hitbox.is_hovered(window) {
+                    let link = link_at(e.start_position);
+                    let link = link.map(|l| text[links[l].clone()].to_string().into());
+                    *aimed.borrow_mut() = link.map(|l| (e.start_position, l));
                 }
             }
         });

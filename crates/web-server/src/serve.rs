@@ -51,6 +51,7 @@ pub fn mime(path: &str) -> &'static str {
         Some("js" | "mjs") => "text/javascript; charset=utf-8",
         Some("wasm") => "application/wasm",
         Some("json") => "application/json",
+        Some("webmanifest") => "application/manifest+json",
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
@@ -576,6 +577,7 @@ mod tests {
         let r = get(&s, "/logo.png", "br", None);
         assert!(r.headers().get(header::CONTENT_ENCODING).is_none());
         assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(mime("/hearth.webmanifest"), "application/manifest+json");
     }
 
     #[test]

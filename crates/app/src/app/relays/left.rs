@@ -128,7 +128,7 @@ impl Relays {
         if !self.goes_on(cx) {
             return None;
         }
-        self._heard = [Task::ready(()), Task::ready(())];
+        self._heard = Vec::new();
         let settings = self.opener.together.settings();
         let locked = self.locked(cx);
         let spaces = std::mem::take(&mut self.spaces).into_iter();

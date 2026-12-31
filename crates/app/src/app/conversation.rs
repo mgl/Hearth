@@ -592,11 +592,13 @@ impl HearthApp {
             .icon(I::ArrowLeft)
             .quiet(p)
             .tooltip(t!("Conversations"))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.listing = true;
-                window.focus(&this.focus, cx);
-                cx.notify();
-            }))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.list_again(window, cx)))
+    }
+
+    pub(super) fn list_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.listing = true;
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     /// Call them, or join the voice channel of the group.

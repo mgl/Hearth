@@ -275,7 +275,9 @@ impl HearthApp {
             .on_click(self.sends(Command::LeaveCall));
         h_flex()
             .gap_1()
-            .children([mute, deafen, camera, screen, hangup])
+            .children([mute, deafen, camera])
+            .when(crate::shares_screen(), |d| d.child(screen))
+            .child(hangup)
     }
 
     /// Someone in the call; a click shows their volume. Who is not `connected`

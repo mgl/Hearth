@@ -556,7 +556,8 @@ impl HearthApp {
 
     pub(super) fn render_picker(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let picking = self.picking.as_ref().filter(|_| self.reads())?;
-        let room = window.viewport_size() - gpui::size(px(2. * MARGIN), px(2. * MARGIN));
+        let around = gpui::size(px(2. * MARGIN), px(2. * MARGIN + ABOVE));
+        let room = window.fully_visible_bounds().size - around;
         let size = StyleRefinement::default()
             .w(px(WIDTH).min(room.width))
             .h(px(HEIGHT).min(room.height));

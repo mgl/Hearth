@@ -22,6 +22,48 @@ impl HearthApp {
         true
     }
 
+    /// How many times "back" has something to leave, where one thing shows at
+    /// a time: what is over the window, a dialog, a part of the settings, the
+    /// settings, the conversation.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn depth(&self, window: &mut Window, cx: &mut App) -> u32 {
+        if !self.narrow {
+            return 0;
+        }
+        let settings = self.settings.is_some() as u32 + self.part_shown().is_some() as u32;
+        let conversation = self.current.is_some() && !self.lists();
+        self.is_covered() as u32
+            + window.has_active_dialog(cx) as u32
+            + settings
+            + conversation as u32
+    }
+
+    /// Whether something small is over the window, a dialog aside.
+    #[cfg(target_arch = "wasm32")]
+    fn is_covered(&self) -> bool {
+        let picks = self.picking.is_some() || self.reacting.is_some();
+        self.menu.is_some() || picks || self.viewer.is_some()
+    }
+
+    /// Leave the topmost of what [`Self::depth`] counts.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_covered() {
+            if self.menu.take().is_some() {
+                self.focus_composer(window, cx);
+                cx.notify();
+            } else {
+                self.close_top(window, cx);
+            }
+        } else if window.has_active_dialog(cx) {
+            self.close_modal(window, cx);
+        } else if self.settings.is_some() {
+            self.settings_back(window, cx);
+        } else {
+            self.list_again(window, cx);
+        }
+    }
+
     /// Give the keys back to the composer, or to the window without one.
     pub(super) fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
         match self.writes() {

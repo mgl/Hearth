@@ -1,11 +1,15 @@
-//! What a right click offers: on a message, on someone.
+//! What a right click or a long press offers: on a message, on someone.
 
 use super::picker::PickFor;
 use super::*;
 use crate::frame::ABOVE_DIALOGS;
-use gpui::{MouseButton, MouseDownEvent, Point, anchored, deferred};
+use gpui::{
+    HitboxBehavior, LongPressEvent, MouseButton, MouseDownEvent, Point, TouchPhase, anchored,
+    canvas, deferred,
+};
 use gpui_base::TextSelection;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use std::rc::Rc;
 
 /// The menu on screen.
 pub(super) struct Opened {
@@ -73,6 +77,34 @@ fn fill(menu: PopupMenu, groups: Groups) -> PopupMenu {
     })
 }
 
+/// What opens a menu at a place: a right click, or a long press on a touch
+/// screen.
+pub(super) trait OnMenu: InteractiveElement + ParentElement + Sized {
+    fn on_menu(self, open: impl Fn(&Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        let open = Rc::new(open);
+        let held = open.clone();
+        // before what else is in it, which hears of the press first
+        let press = canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
+                    let starts = phase.bubble() && e.phase == TouchPhase::Started;
+                    if starts && !window.default_prevented() && hitbox.is_hovered(window) {
+                        window.prevent_default();
+                        held(&e.start_position, window, cx);
+                    }
+                });
+            },
+        );
+        self.on_mouse_down(MouseButton::Right, move |e: &MouseDownEvent, window, cx| {
+            open(&e.position, window, cx)
+        })
+        .child(press.absolute().inset_0())
+    }
+}
+
+impl<E: InteractiveElement + ParentElement> OnMenu for E {}
+
 impl HearthApp {
     /// An item that acts on the app.
     pub(super) fn acts(
@@ -139,8 +171,8 @@ impl HearthApp {
         )
     }
 
-    /// Someone's face or name: a click shows who they are, a right click what
-    /// can be done.
+    /// Someone's face or name: a click shows who they are, a right click or a
+    /// long press what can be done.
     pub(super) fn person(
         &self,
         id: impl Into<ElementId>,
@@ -156,20 +188,17 @@ impl HearthApp {
     }
 
     /// `e` with the menu of someone.
-    pub(super) fn person_menu<E: InteractiveElement>(
+    pub(super) fn person_menu<E: InteractiveElement + ParentElement>(
         &self,
         e: E,
         who: IdentityKey,
         cx: &mut Context<Self>,
     ) -> E {
-        e.on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                let groups = this.about_person(who, cx);
-                this.open_menu(e.position, groups, window, cx);
-            }),
-        )
+        e.on_menu(cx.listener(move |this, at: &Point<Pixels>, window, cx| {
+            cx.stop_propagation();
+            let groups = this.about_person(who, cx);
+            this.open_menu(*at, groups, window, cx);
+        }))
     }
 
     fn about_person(&self, who: IdentityKey, cx: &mut Context<Self>) -> Groups {

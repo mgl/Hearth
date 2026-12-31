@@ -24,7 +24,13 @@ fn enter_sends(alone: bool, shift: bool, secondary: bool) -> bool {
 
 impl HearthApp {
     pub(super) fn enter_sends(&self, shift: bool, secondary: bool) -> bool {
-        enter_sends(self.preferences.enter_sends, shift, secondary)
+        enter_sends(self.enter_alone_sends(), shift, secondary)
+    }
+
+    /// The keyboard of a phone has no Shift+Enter, and its page has a button
+    /// that sends.
+    fn enter_alone_sends(&self) -> bool {
+        self.preferences.enter_sends && !crate::on_touch_screen()
     }
 
     fn prefer(
@@ -55,7 +61,7 @@ impl HearthApp {
             }
             _ => {}
         }
-        let enter_sends = p.enter_sends;
+        let enter_sends = self.enter_alone_sends();
         self.composer
             .update(cx, |s, cx| s.set_submit_on_enter(enter_sends, cx));
         crate::theme::size_texts(p.text_size, window, cx);
@@ -185,7 +191,8 @@ impl HearthApp {
         );
         v_flex()
             .gap_4()
-            .child(card([enter, pictures], p))
+            .when(!crate::on_touch_screen(), |d| d.child(card([enter], p)))
+            .child(card([pictures], p))
             // a browser has its own setting for this
             .when(cfg!(not(target_arch = "wasm32")), |d| {
                 d.child(card([self.folder_row(p, cx)], p))

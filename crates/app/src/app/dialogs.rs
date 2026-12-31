@@ -183,7 +183,8 @@ struct Body(AnyElement);
 impl RenderOnce for Body {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let around = window_paddings(window);
-        let mut height = window.viewport_size().height - around.top - around.bottom;
+        let seen = window.fully_visible_bounds();
+        let mut height = seen.size.height - around.top - around.bottom;
         if crate::frame::has_title_bar(window) {
             height -= TITLE_BAR_HEIGHT;
         }
