@@ -273,8 +273,11 @@ impl Decoder {
             let r = self.call(|ctx| unsafe { dav1d::dav1d_get_picture(Some(ctx), Some(to)).0 })?;
             made += usize::from(r == 0);
             let fits = made <= PICTURES;
-            // SAFETY: a picture is whole, and valid until released below.
-            let shown = (r == 0 && fits).then(|| unsafe { planes(&pic).map(&mut *show) });
+            let shown = match (r, fits) {
+                // SAFETY: a picture is whole, and valid until released below.
+                (0, true) => Some(unsafe { planes(&pic).map(&mut *show) }),
+                _ => None,
+            };
             // SAFETY: given by `dav1d_get_picture`, even without a picture,
             // and not used after. What the first call leaves in `pic` is an
             // empty picture of its own, with one allocation, which nothing
