@@ -444,9 +444,10 @@ fn decode(
         if let Err(e) = decoded {
             tracing::debug!("{:?}: frame {}: {e}", of.1, f.number);
             broken.store(true, Ordering::Relaxed);
-            // nothing else reads these: the others have to know
+            // nothing else reads these: the others have to know. For a
+            // while only: the frame may be what is wrong, not the card
             if player.lost(f.codec) {
-                decodes(f.codec).give_up(&e);
+                decodes(f.codec).failed(&e);
             }
         }
         stats.decoded(of.1, start.elapsed());

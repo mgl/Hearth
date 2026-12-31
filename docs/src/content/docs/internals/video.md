@@ -94,7 +94,9 @@ trusted:
 - At the first error of the encoder, another one goes on with a key frame, and
   the card encodes that codec no more until the app starts again.
 - When the card fails to decode a video in AV1, rav1d takes that video over from
-  the next key frame.
+  the next key frame. When it fails on HEVC or H.264, which nothing else reads,
+  the card decodes that codec no more for ten minutes, then is checked and used
+  again: the frame may have been what was wrong.
 
 **Hardware acceleration for video**, in the settings, is on by default, and
 recommended. Without it, the processor does both, in AV1. A driver that
