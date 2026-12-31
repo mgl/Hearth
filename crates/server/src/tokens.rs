@@ -98,9 +98,16 @@ impl Tokens {
     }
 
     /// The nonces of `tokens` up to the first that is not ours of today, to
-    /// [`Self::spend`]: all of them if all are good. Takes milliseconds.
+    /// [`Self::spend`]: all of them if all are good. Takes milliseconds,
+    /// unless one is known here to be spent: none is looked at then.
     pub fn check(&self, tokens: &[Token], now: u64) -> Vec<[u8; 32]> {
-        let issuer = self.today(now, |day| day.issuer.clone());
+        let (issuer, spent) = self.today(now, |day| {
+            let spent = tokens.iter().any(|t| day.spent.contains(&t.nonce));
+            (day.issuer.clone(), spent)
+        });
+        if spent {
+            return Vec::new();
+        }
         let good = tokens.iter().take_while(|t| issuer.granted(t));
         good.map(|t| t.nonce).collect()
     }
@@ -162,8 +169,13 @@ mod tests {
         assert!(!spend(&tokens, &twice[..1], T0), "it was spent");
         let mut forged = mine[2].clone();
         forged.mac[0] ^= 1;
-        let mixed = [mine[2].clone(), forged, mine[0].clone()];
+        let other = get(&tokens, BOB, 1).unwrap().remove(0);
+        let mixed = [mine[2].clone(), forged, other];
         assert_eq!(tokens.check(&mixed, T0), [mine[2].nonce]);
+        // with one that was spent here, none is looked at
+        let again = [mine[2].clone(), mine[0].clone()];
+        assert!(tokens.check(&again, T0).is_empty());
+        assert_eq!(tokens.check(&mine[2..], T0), [mine[2].nonce]);
         let key = tokens.key(T0);
         assert_eq!(tokens.key(TOMORROW - 1), key);
         assert!(!spend(&tokens, &mine[2..], TOMORROW));
