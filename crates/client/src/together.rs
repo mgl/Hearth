@@ -15,6 +15,7 @@ pub struct Settings {
     pub updates: bool,
     pub graphics_card: bool,
     pub screen_sound: bool,
+    pub link_previews: bool,
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
@@ -36,6 +37,7 @@ impl From<&Snapshot> for Settings {
             updates: s.updates,
             graphics_card: s.graphics_card,
             screen_sound: s.screen_sound,
+            link_previews: s.link_previews,
             appearance: s.appearance,
             proxy: s.proxy.clone(),
             picker: s.picker.clone(),
@@ -60,6 +62,7 @@ impl Settings {
             Command::SetUpdates(on) => self.updates = *on,
             Command::SetGraphicsCard(on) => self.graphics_card = *on,
             Command::SetScreenSound(on) => self.screen_sound = *on,
+            Command::SetLinkPreviews(on) => self.link_previews = *on,
             Command::SetAppearance(a) => self.appearance = *a,
             Command::SetProxy(p) => self.proxy.clone_from(p),
             Command::SetPicker(p) => self.picker.clone_from(p),
@@ -84,6 +87,7 @@ impl Settings {
             Command::SetUpdates(self.updates),
             Command::SetGraphicsCard(self.graphics_card),
             Command::SetScreenSound(self.screen_sound),
+            Command::SetLinkPreviews(self.link_previews),
             Command::SetAppearance(self.appearance),
             Command::SetProxy(self.proxy.clone()),
             Command::SetPicker(self.picker.clone()),
@@ -225,6 +229,7 @@ mod tests {
             updates: true,
             graphics_card: true,
             screen_sound: true,
+            link_previews: true,
             appearance: Appearance::default(),
             proxy: ProxySettings::default(),
             picker: PickerSettings::default(),
@@ -257,6 +262,7 @@ mod tests {
             updates: false,
             graphics_card: false,
             screen_sound: false,
+            link_previews: false,
             appearance: Appearance::Dark,
             proxy: ProxySettings {
                 mode: ProxyMode::Off,
@@ -315,7 +321,7 @@ mod tests {
             assert!(theirs.follow(&c));
             n += 1;
         }
-        assert_eq!((theirs, n), (others(), 16));
+        assert_eq!((theirs, n), (others(), 18));
         // only what differs
         let mut nearly = others();
         nearly.updates = true;

@@ -157,6 +157,8 @@ pub struct State {
     pub auto_lock: Option<u16>,
     /// Whether we say what we read, and are told.
     pub receipts: bool,
+    /// The same for what we are typing.
+    pub typing: bool,
     /// By device, the key of what we say to it, and since when.
     pub status_given: HashMap<IdentityKey, (SharedSeal, u64)>,
     /// By device, the key of what it says to us.
@@ -173,6 +175,8 @@ pub struct State {
     /// is a contact.
     pub blocked: BTreeMap<IdentityKey, String>,
     pub history: HashMap<ConvId, History>,
+    /// What was being written, by conversation and channel.
+    pub drafts: HashMap<(ConvId, Option<String>), String>,
     pub outbox: VecDeque<OutboxItem>,
     /// By device, or by person while we do not know their devices.
     pub pending_plain: HashMap<IdentityKey, VecDeque<PendingPlain>>,
@@ -192,6 +196,8 @@ pub struct State {
     pub graphics_card: bool,
     /// Whether a screen we show is heard too.
     pub screen_sound: bool,
+    /// Whether our messages show what their link leads to.
+    pub link_previews: bool,
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
@@ -260,6 +266,7 @@ pub struct ProfileCopy {
     sharing: Sharing,
     privacy: Privacy,
     receipts: bool,
+    typing: bool,
     contacts: HashMap<IdentityKey, Contact>,
     groups: HashMap<GroupId, Group>,
     blocked: BTreeMap<IdentityKey, String>,
@@ -308,6 +315,7 @@ impl State {
             turned_away: BTreeSet::new(),
             auto_lock: None,
             receipts: false,
+            typing: false,
             status_given: HashMap::new(),
             status_keys: HashMap::new(),
             prekeys: PrekeyStore::new(now),
@@ -319,6 +327,7 @@ impl State {
             joining: HashMap::new(),
             blocked: BTreeMap::new(),
             history: HashMap::new(),
+            drafts: HashMap::new(),
             outbox: VecDeque::new(),
             pending_plain: HashMap::new(),
             pending_envelopes: HashMap::new(),
@@ -335,6 +344,7 @@ impl State {
             updates: true,
             graphics_card: true,
             screen_sound: true,
+            link_previews: true,
             appearance: Appearance::default(),
             proxy: ProxySettings::default(),
             picker: PickerSettings::default(),
@@ -404,6 +414,7 @@ impl State {
             sharing: self.sharing,
             privacy: self.privacy,
             receipts: self.receipts,
+            typing: self.typing,
             contacts: self.contacts.clone(),
             groups: self.groups.clone(),
             blocked: self.blocked.clone(),
@@ -440,6 +451,7 @@ impl State {
             privacy: c.privacy,
             turned_away: BTreeSet::new(),
             receipts: c.receipts,
+            typing: c.typing,
             contacts: c.contacts,
             groups: c.groups,
             blocked: c.blocked,
@@ -539,7 +551,7 @@ impl State {
                 let taken = may && self.privacy.groups != Inviters::Nobody;
                 new && s.invites(from, &self.me) && !taken
             }
-            Message(_) | Profile { .. } => {
+            Message(_) | Forwarded(_) | Profile { .. } => {
                 !self.privacy.requests && !self.contacts.contains_key(from)
             }
             _ => false,
@@ -570,7 +582,7 @@ impl State {
             GroupState(_) => {
                 blocked || !self.takes_groups_of(from) && self.requests() >= REQUESTS_MAX
             }
-            Message(_) | Profile { .. } => {
+            Message(_) | Forwarded(_) | Profile { .. } => {
                 blocked || !self.contacts.contains_key(from) && self.requests() >= REQUESTS_MAX
             }
             _ => blocked,

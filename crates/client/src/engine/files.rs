@@ -170,7 +170,7 @@ impl Engine {
             lifetime: self.lifetime(&conv),
             ..Message::text(id, now_millis(), clean(&to.caption, MAX_MESSAGE, true))
         };
-        self.show_outgoing(conv, channel.clone(), &message, Some(view.clone()));
+        self.show_outgoing(conv, channel.clone(), &message, Some(view.clone()), false);
         if !self.may_send(conv, 1.0) {
             return self.set_status(conv, id, MessageStatus::Failed);
         }
@@ -298,7 +298,7 @@ impl Engine {
             file: Some(file),
             ..u.message
         };
-        self.send_message(u.conv, u.channel, message);
+        self.send_message(u.conv, u.channel, message, false);
     }
 
     pub(super) fn fetch_file(&mut self, conv: ConvId, id: MsgId) {

@@ -31,6 +31,8 @@ pub mod mentions;
 mod net;
 mod photo;
 mod picture;
+#[cfg(not(target_arch = "wasm32"))]
+mod preview;
 mod profiles;
 mod rt;
 mod seen;

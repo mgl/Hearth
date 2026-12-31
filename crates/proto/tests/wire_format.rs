@@ -238,6 +238,7 @@ fn server_messages() -> Vec<(&'static str, ServerMsg)> {
                 pass: Some([0xE1; 16]),
                 max_file: 5_000_000_000,
                 keep_messages: 2_592_000,
+                keep_files: 2_592_000,
                 name: "Chez Zoé".into(),
             },
         ),

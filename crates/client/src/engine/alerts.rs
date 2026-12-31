@@ -613,7 +613,7 @@ mod tests {
                     file: file.clone(),
                     ..Message::text(random(), 0, body.into())
                 };
-                b.e.incoming(*DIRECT, None, *PEER, 0, m);
+                b.e.incoming(*DIRECT, None, *PEER, 0, m, false);
                 let shown = if preview { shown } else { "New message" };
                 assert_eq!(b.alerts(), [alert("Ann", shown)]);
             }

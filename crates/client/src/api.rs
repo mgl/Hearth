@@ -50,6 +50,9 @@ pub const MAX_PINS: usize = 50;
 /// In a group with more members, nobody says what they have read: each
 /// message would bring its author as many receipts.
 pub const RECEIPTS_MEMBERS: usize = 50;
+/// Nobody is told who types in a group with more members: each device is told
+/// on its own, every few seconds.
+pub const TYPING_MEMBERS: usize = 20;
 /// Requests of strangers waiting for an answer: IDs are free, so past this
 /// many, those of new strangers are turned away.
 pub const REQUESTS_MAX: usize = 100;
@@ -538,6 +541,65 @@ pub enum Command {
     /// Whether movement comes before what is written in the screen we show:
     /// for a film or a game. Applies at once, and is not saved.
     SetSmoothScreen(bool),
+    /// The same as [`Command::Search`], among some of the messages.
+    Find(Query),
+    /// Send a message again in another conversation, with its file. It says
+    /// that it is forwarded, not who wrote it.
+    Forward {
+        conv: ConvId,
+        id: MsgId,
+        to: ConvId,
+        channel: Option<String>,
+    },
+    /// What is being written in a conversation, saved with the profile; empty
+    /// once it is sent.
+    SetDraft {
+        conv: ConvId,
+        channel: Option<String>,
+        text: String,
+    },
+    /// The user is typing there: to say as long as they do.
+    Typing {
+        conv: ConvId,
+        channel: Option<String>,
+    },
+    /// Whether others see that we are typing, and we see that they are: both,
+    /// or neither.
+    SetTyping(bool),
+    /// Whether our messages show what their link leads to: this device then
+    /// opens it, and those who get the message do not (desktop).
+    SetLinkPreviews(bool),
+}
+
+/// Which messages to find ([`Command::Find`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Query {
+    /// All of its words are in the text, or in the name of the file.
+    pub text: String,
+    /// Who wrote them.
+    pub from: Option<IdentityKey>,
+    /// The oldest, in milliseconds since 1970.
+    pub since: Option<u64>,
+    pub with: Option<Holds>,
+}
+
+impl Query {
+    /// Whether it asks for nothing.
+    pub fn is_empty(&self) -> bool {
+        self.text.trim().is_empty()
+            && self.from.is_none()
+            && self.since.is_none()
+            && self.with.is_none()
+    }
+}
+
+/// What a message has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Holds {
+    Picture,
+    /// Any but a picture or a voice message.
+    File,
+    Link,
 }
 
 /// The system asks what to show in a dialog of its own (Linux desktops,
@@ -767,6 +829,22 @@ pub struct MessageView {
     pub expires: Option<u64>,
     /// Not a message but a call, and how it went.
     pub call: Option<CallEnd>,
+    /// What its link leads to.
+    pub preview: Option<Preview>,
+    /// It comes from another conversation.
+    pub forwarded: bool,
+}
+
+/// What a link leads to, as whoever sent it saw it: they may say anything, so
+/// the link itself shows too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preview {
+    /// The first link of the message.
+    pub url: String,
+    pub title: String,
+    pub text: String,
+    /// A small JPEG.
+    pub picture: Option<Arc<Vec<u8>>>,
 }
 
 /// The message that another answers.
@@ -1441,6 +1519,8 @@ pub struct Snapshot {
     pub auto_lock: Option<u16>,
     /// [`Command::SetReceipts`].
     pub receipts: bool,
+    /// [`Command::SetTyping`].
+    pub typing: bool,
     /// `None` until one is set.
     pub relay: Option<Relay>,
     pub relay_names: RelayNames,
@@ -1457,6 +1537,7 @@ pub struct Snapshot {
     pub graphics_card: bool,
     /// Whether a screen we show is heard too (desktop).
     pub screen_sound: bool,
+    pub link_previews: bool,
     pub appearance: Appearance,
     pub proxy: ProxySettings,
     pub picker: PickerSettings,
@@ -1472,6 +1553,8 @@ pub struct Snapshot {
     pub contacts: Vec<ContactView>,
     pub groups: Vec<GroupView>,
     pub blocked: Vec<(IdentityKey, String)>,
+    /// What was being written, by conversation and channel.
+    pub drafts: Vec<((ConvId, Option<String>), String)>,
     pub history: Vec<(ConvId, Vec<MessageView>)>,
 }
 
@@ -1511,6 +1594,15 @@ pub enum Event {
     Lock(LockState),
     /// [`Command::SetReceipts`], after a change.
     Receipts(bool),
+    /// [`Command::SetTyping`], after a change.
+    SharesTyping(bool),
+    /// Those who are typing in a conversation, or in a channel of a group,
+    /// after a change.
+    Typing {
+        conv: ConvId,
+        channel: Option<String>,
+        who: Vec<IdentityKey>,
+    },
     /// Someone is there, or no longer: nobody is until this says so.
     Presence {
         id: IdentityKey,
@@ -1524,6 +1616,8 @@ pub enum Event {
     },
     /// For how many seconds the relay keeps the messages of who is away.
     KeepsMessages(u64),
+    /// For how many seconds it keeps files.
+    KeepsFiles(u64),
     /// Whether a passphrase now protects the profile (it is saved with it).
     Passphrase(bool),
     /// A copy of the profile, to keep in a file.
@@ -1554,10 +1648,9 @@ pub enum Event {
         conv: ConvId,
         id: MsgId,
     },
-    /// The last messages with every word of `text`, in their body or the name
-    /// of their file, latest first.
+    /// The last messages that `query` asks for, latest first.
     Found {
-        text: String,
+        query: Query,
         messages: Vec<MessageView>,
     },
     History {

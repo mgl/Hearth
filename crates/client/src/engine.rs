@@ -59,6 +59,7 @@ mod send;
 mod sounds;
 mod status;
 mod sync;
+mod typing;
 mod views;
 mod watch;
 use absence::Absent;
@@ -74,6 +75,7 @@ use notices::{About, Notices};
 use reading::{RECEIPTS_WAIT, Receipts};
 use sounds::Sound;
 use status::Statuses;
+use typing::Typing;
 
 /// How often what changed is saved, unless something waits to be sent.
 const SAVE_EVERY: Duration = Duration::from_millis(150);
@@ -94,6 +96,13 @@ pub enum Internal {
     Bundle(IdentityKey, Option<Box<PrekeyBundle>>),
     /// Something arrived at the address of our link code.
     Asked { id: u64, payload: bytes::Bytes },
+    /// What the link of a message of ours leads to.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Previewed {
+        conv: ConvId,
+        id: MsgId,
+        preview: Preview,
+    },
     /// The copy for a new device is on the relay, or not.
     CopyGiven {
         /// The device, which reads at `to` until it has the copy.
@@ -233,6 +242,7 @@ pub struct Engine {
     watched: bool,
     /// For how many seconds the relay keeps messages, once it said so.
     relay_keeps: Option<u64>,
+    relay_keeps_files: Option<u64>,
     anon_connected: bool,
     /// The live session goes over TCP (UDP blocked).
     over_tcp: bool,
@@ -278,6 +288,7 @@ pub struct Engine {
     /// Who made us give groups a new secret lately.
     rekeys: Rekeys,
     receipts: Receipts,
+    typing: Typing,
     notices: Notices,
     /// The user has to type the passphrase again: alerts tell nothing.
     locked: bool,
@@ -373,6 +384,7 @@ impl Engine {
             conn: ConnState::Connecting { attempt: 0 },
             watched: true,
             relay_keeps: None,
+            relay_keeps_files: None,
             anon_connected: false,
             over_tcp: false,
             uploads: HashMap::new(),
@@ -403,6 +415,7 @@ impl Engine {
             backlog_from: 0,
             rekeys: Rekeys::default(),
             receipts: Receipts::default(),
+            typing: Typing::default(),
             notices: Notices::default(),
             locked: false,
         }
@@ -657,6 +670,9 @@ impl Engine {
                 result,
                 from_disk,
             } => self.fetched((conv, id), blob, result, from_disk),
+            Internal::Previewed { conv, id, preview } => {
+                self.change(conv, id, Change::Preview(preview));
+            }
             Internal::Asked { id, payload } => self.asked(id, &payload),
             Internal::CopyGiven {
                 key,
@@ -746,7 +762,28 @@ impl Engine {
             } => self.send_text(conv, channel, &body, reply),
             Command::EditMessage { conv, id, body } => self.change(conv, id, Change::Edit(body)),
             Command::DeleteMessage { conv, id } => self.change(conv, id, Change::Delete),
-            Command::Search(text) => self.search(text),
+            Command::Search(text) => self.find(Query {
+                text,
+                ..Query::default()
+            }),
+            Command::Find(query) => self.find(query),
+            Command::Forward {
+                conv,
+                id,
+                to,
+                channel,
+            } => self.forward(conv, id, to, channel),
+            Command::SetDraft {
+                conv,
+                channel,
+                text,
+            } => self.set_draft(conv, channel, text),
+            Command::Typing { conv, channel } => self.type_in(conv, channel),
+            Command::SetTyping(on) => self.set_typing(on),
+            Command::SetLinkPreviews(on) => {
+                self.st.link_previews = on;
+                self.dirty = true;
+            }
             Command::LoadHistory(conv) => {
                 let messages = self.st.history.get(&conv).into_iter().flatten();
                 let messages = messages.cloned().collect();

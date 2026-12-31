@@ -514,6 +514,8 @@ impl HearthApp {
             true => t!("End-to-end encrypted").to_string(),
             false => about.join(" · "),
         };
+        let typing = self.who_types(conv, self.channel.as_ref());
+        let about = typing.unwrap_or(about);
         let faces = match conv {
             ConvId::Group(g) if !self.narrow => self.groups.get(&g),
             _ => None,

@@ -18,6 +18,9 @@ The first release. Hearth has:
   conversation and channel, in one place. Mentions, requests from
   strangers, and every emoji, found by name or typed as `:name:`. Bold, italic,
   struck out, code, quoted lines, and passages hidden until they are clicked.
+  Messages can be forwarded, a link shows the title and picture of its page,
+  what is being written is kept, and a search can be narrowed by person, date and
+  content. An optional sign that someone is typing.
 - **Profiles**: click a face or a name to see who it is, write to them or call
   them. A right click offers what can be done with a person, a message or a
   picture.

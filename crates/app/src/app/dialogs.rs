@@ -9,6 +9,7 @@ use gpui_component::{TITLE_BAR_HEIGHT, scroll::ScrollableElement};
 use std::cell::Cell;
 
 mod devices;
+mod forward;
 mod groups;
 mod kept;
 mod people;
@@ -18,6 +19,7 @@ mod setup;
 mod status;
 
 pub(super) use devices::ShownLink;
+use forward::ForwardDialog;
 use groups::NewGroupDialog;
 pub(super) use groups::fmt_lifetime;
 use kept::KeptDialog;
@@ -86,6 +88,8 @@ pub(super) enum Modal {
     KeepFewer(u32),
     /// Send files: photos, or what was pasted.
     Send(ToSend),
+    /// Choose where a message goes too.
+    Forward(ForwardDialog),
 }
 
 impl Modal {
@@ -103,6 +107,7 @@ impl Modal {
             Self::Check(d) => Some(&d.typed),
             Self::Status(d) => Some(&d.text),
             Self::Join([code, _]) => Some(code),
+            Self::Forward(d) => Some(&d.search),
             Self::AddMembers { .. }
             | Self::RemoveChannel(..)
             | Self::RemoveMember(..)
@@ -410,6 +415,7 @@ impl HearthApp {
             Modal::ClearHistory(conv) => self.client.send(Command::ClearHistory(*conv)),
             Modal::KeepFewer(max) => self.keep_history(*max, window, cx),
             Modal::Send(to) => return self.send_files(to, window, cx),
+            Modal::Forward(d) => return self.apply_forward(d, window, cx),
             Modal::RefuseAll(all) => {
                 // but those answered since
                 for conv in all.iter().filter(|c| self.is_request(**c)) {
@@ -548,6 +554,7 @@ impl HearthApp {
                 .footer(self.danger_footer(t!("Clear"), cx)),
             Modal::KeepFewer(max) => self.keep_fewer_dialog(dialog, *max, p, cx),
             Modal::Send(to) => self.send_dialog(dialog, to, p, cx),
+            Modal::Forward(d) => self.forward_dialog(dialog, d, p, cx),
         };
         self.modal = Some(modal);
         dialog

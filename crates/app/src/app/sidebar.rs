@@ -580,6 +580,8 @@ impl HearthApp {
             (None, false) => messages::excerpt(m, &[]),
         });
         let status = c.status.as_ref().map(|s| s.text.clone());
+        let typing = self.who_types(ConvId::Direct(c.id), None);
+        let text = typing.or(text);
         // it takes the second line while there is nothing else to show there
         let (beside, below) = match text {
             Some(text) => (status, Some(text)),

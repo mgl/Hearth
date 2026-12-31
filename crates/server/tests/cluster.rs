@@ -315,6 +315,7 @@ async fn a_one_time_prekey_is_handed_out_once_whoever_is_asked() {
         pass: Some(common::PASS),
         max_file: Config::default().files.max_size,
         keep_messages: 30 * 86_400,
+        keep_files: 2_592_000,
         name: String::new(),
     };
     assert_eq!(alice.welcome, welcome);

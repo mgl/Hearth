@@ -388,6 +388,7 @@ async fn a_relay_has_the_name_it_says_unless_the_user_gave_it_another() {
             pass,
             max_file,
             keep_messages,
+            keep_files: 2_592_000,
             tcp,
             ..
         } = connected()
@@ -400,6 +401,7 @@ async fn a_relay_has_the_name_it_says_unless_the_user_gave_it_another() {
             pass,
             max_file,
             keep_messages,
+            keep_files: 2_592_000,
             tcp,
             name: says.into(),
         });

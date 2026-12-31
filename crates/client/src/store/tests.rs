@@ -333,6 +333,8 @@ fn message(id: u8, attachment: Option<AttachmentView>) -> MessageView {
         read_by: Vec::new(),
         expires: None,
         call: None,
+        preview: None,
+        forwarded: false,
     }
 }
 

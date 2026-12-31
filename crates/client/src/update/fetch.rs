@@ -2,6 +2,7 @@
 
 use crate::api::{ProxyMode, ProxySettings};
 use crate::net::proxy::Route;
+use crate::preview::is_public;
 use anyhow::{Context, Result, ensure};
 use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
@@ -9,8 +10,9 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use ureq::config::Config;
+use ureq::config::{Config, ConfigBuilder};
 use ureq::http::{Response, Uri, header};
+use ureq::typestate::AgentScope;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
 use ureq::unversioned::transport::{
     Buffers, ConnectionDetails, Connector, LazyBuffers, NextTimeout, RustlsConnector, TcpConnector,
@@ -21,6 +23,30 @@ use ureq::unversioned::transport::{
 pub fn get(url: &str, max: u64, proxy: &ProxySettings) -> Result<Vec<u8>> {
     let mut response = agent(proxy).get(url).call()?;
     Ok(response.body_mut().with_config().limit(max).read_to_vec()?)
+}
+
+/// The start of a page of the internet, at most `max` bytes, if it is of this
+/// `kind`, and where it was in the end. Never one of this network.
+pub fn page(url: &str, max: u64, kind: &str, proxy: &ProxySettings) -> Result<(Vec<u8>, String)> {
+    let limits = ureq::Agent::config_builder()
+        .https_only(!cfg!(test))
+        .user_agent("Mozilla/5.0 (compatible; Hearth link preview)")
+        .max_redirects(5)
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(20)));
+    let names = Names {
+        public: !cfg!(test),
+        ..Names::new(proxy)
+    };
+    let response = with(limits, names, proxy).get(url).call()?;
+    let mime = response.headers().get(header::CONTENT_TYPE);
+    let mime = mime.and_then(|m| m.to_str().ok()).unwrap_or_default();
+    ensure!(mime.starts_with(kind), "it is {mime:?}");
+    let at = ureq::ResponseExt::get_uri(&response).to_string();
+    let mut start = Vec::new();
+    let body = response.into_body().into_with_config().limit(u64::MAX);
+    body.reader().take(max).read_to_end(&mut start)?;
+    Ok((start, at))
 }
 
 /// Write what is at `url` to `path`, after what a download that stopped left
@@ -76,26 +102,28 @@ fn resumes_at<T>(response: &Response<T>) -> Option<u64> {
 }
 
 fn agent(proxy: &ProxySettings) -> ureq::Agent {
+    let limits = ureq::Agent::config_builder()
+        .https_only(super::RELEASES.starts_with("https:") && !cfg!(test))
+        .user_agent("hearth")
+        .timeout_connect(Some(Duration::from_secs(20)))
+        // what came before it is kept
+        .timeout_global(Some(Duration::from_mins(30)));
+    with(limits, Names::new(proxy), proxy)
+}
+
+fn with(limits: ConfigBuilder<AgentScope>, names: Names, proxy: &ProxySettings) -> ureq::Agent {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .unversioned_rustls_crypto_provider(provider)
         .build();
-    let config = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .https_only(super::RELEASES.starts_with("https:") && !cfg!(test))
-        .user_agent("hearth")
-        // `Proxied` does it
-        .proxy(None)
-        .timeout_connect(Some(Duration::from_secs(20)))
-        // what came before it is kept
-        .timeout_global(Some(Duration::from_mins(30)))
-        .build();
+    // `Proxied` does it
+    let config = limits.tls_config(tls).proxy(None).build();
     let connector =
         ().chain(Proxied(proxy.clone()))
             .chain(TcpConnector::default())
             .chain(RustlsConnector::default());
-    ureq::Agent::with_parts(config, connector, Names::new(proxy))
+    ureq::Agent::with_parts(config, connector, names)
 }
 
 /// Goes through the proxies of these settings. Without any, `TcpConnector`
@@ -216,6 +244,8 @@ struct Names {
     system: DefaultResolver,
     /// The proxy is the user's choice: the names go to it alone.
     unasked: bool,
+    /// Only addresses of the internet.
+    public: bool,
 }
 
 impl Names {
@@ -235,8 +265,17 @@ impl Resolver for Names {
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
         if !self.unasked
-            && let Ok(found) = self.system.resolve(uri, config, timeout)
+            && let Ok(mut found) = self.system.resolve(uri, config, timeout)
         {
+            if self.public {
+                let all = std::mem::replace(&mut found, self.empty());
+                all.iter()
+                    .filter(|a| is_public(a.ip()))
+                    .for_each(|a| found.push(*a));
+                if found.is_empty() {
+                    return Err(ureq::Error::HostNotFound);
+                }
+            }
             return Ok(found);
         }
         let mut none = self.empty();
@@ -421,5 +460,52 @@ mod tests {
         assert!(site.accept().is_err(), "reached directly");
         proxy.mode = ProxyMode::Off;
         assert_eq!(found(&proxy), 1);
+    }
+
+    #[test]
+    fn the_start_of_a_page_is_read_if_it_is_one() {
+        let read = |head: &str, max| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/a", listener.local_addr().unwrap());
+            let answer = format!("HTTP/1.1 200 OK\r\n{head}Content-Length: 4\r\n\r\npage");
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 4096]).unwrap();
+                let _ = stream.write_all(answer.as_bytes());
+            });
+            let got = page(&url, max, "text/html", &ProxySettings::default());
+            server.join().unwrap();
+            got.map(|(body, at)| {
+                assert_eq!(at, url);
+                String::from_utf8(body).unwrap()
+            })
+        };
+        const HTML: &str = "Content-Type: text/html; charset=utf-8\r\n";
+        assert_eq!(read(HTML, 9).unwrap(), "page");
+        assert_eq!(read(HTML, 2).unwrap(), "pa", "no more than asked");
+        assert!(read("Content-Type: video/mp4\r\n", 9).is_err());
+        assert!(read("", 9).is_err());
+    }
+
+    #[test]
+    fn a_page_of_this_network_is_not_found() {
+        let names = Names {
+            public: true,
+            ..Names::default()
+        };
+        let find = |names: &Names, uri: &str| {
+            let config = ureq::Agent::config_builder().build();
+            names.resolve(&uri.parse().unwrap(), &config, NextTimeout::default())
+        };
+        for private in [
+            "https://127.0.0.1/",
+            "https://192.168.1.1/",
+            "https://[::1]/",
+        ] {
+            assert!(find(&names, private).is_err(), "{private}");
+            assert!(find(&Names::default(), private).is_ok(), "{private}");
+        }
+        let found = find(&names, "https://9.9.9.9/").unwrap();
+        assert_eq!(found[0].ip().to_string(), "9.9.9.9");
     }
 }

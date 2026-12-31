@@ -67,6 +67,7 @@ mod stage;
 mod status;
 mod talk;
 mod text;
+mod typing;
 mod viewer;
 mod voice_notes;
 #[cfg(not(target_arch = "wasm32"))]
@@ -345,6 +346,21 @@ pub struct HearthApp {
     kept_unread: Option<(ConvId, Option<String>)>,
     /// What was left in the composer of each conversation.
     drafts: HashMap<(ConvId, Option<String>), SharedString>,
+    /// Saves what is being written, after a pause.
+    saves_draft: Option<Task<()>>,
+    /// Who types where.
+    typing: HashMap<(ConvId, Option<String>), Vec<IdentityKey>>,
+    /// Whether we say that we type, and are told.
+    shares_typing: bool,
+    link_previews: bool,
+    /// Pictures of what links lead to.
+    link_pictures: HashMap<MsgId, Arc<gpui::Image>>,
+    /// Which messages the search is about, and whether that is on screen.
+    filter: Query,
+    filter_days: Option<u16>,
+    filtering: bool,
+    /// For how many seconds the relay keeps files.
+    keep_files: Option<u64>,
     /// The message whose reactions are being picked.
     reacting: Option<MsgId>,
     /// The message under the pointer, which shows what can be done with it.
@@ -548,6 +564,15 @@ impl HearthApp {
             fresh: None,
             kept_unread: None,
             drafts: HashMap::new(),
+            saves_draft: None,
+            typing: HashMap::new(),
+            shares_typing: false,
+            link_previews: true,
+            link_pictures: HashMap::new(),
+            filter: Query::default(),
+            filter_days: None,
+            filtering: false,
+            keep_files: None,
             reacting: None,
             hovered: None,
             picking: None,

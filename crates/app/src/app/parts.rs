@@ -101,6 +101,11 @@ fn time_zone(now: jiff::Timestamp) -> jiff::tz::TimeZone {
 }
 
 /// A time here, and today's date.
+/// Milliseconds since 1970.
+pub(super) fn now_ms() -> u64 {
+    jiff::Timestamp::now().as_millisecond().max(0) as u64
+}
+
 fn local(ts: u64) -> Option<(jiff::ZonedDateTime, jiff::civil::Date)> {
     let now = jiff::Timestamp::now();
     let tz = time_zone(now);

@@ -261,6 +261,8 @@ impl HearthApp {
         crate::notify::ask();
         self.composer
             .update(cx, |s, cx| s.set_value("", window, cx));
+        self.saves_draft = None;
+        self.save_draft(conv, self.channel.clone(), "");
     }
 
     /// Keep what is being written here for when we come back, and take up
@@ -291,6 +293,7 @@ impl HearthApp {
     pub(super) fn keep_draft(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value();
         if let Some(conv) = self.current.filter(|_| !text.trim().is_empty()) {
+            self.save_draft(conv, self.channel.clone(), &text);
             self.drafts.insert((conv, self.channel.clone()), text);
         }
     }
@@ -457,6 +460,70 @@ impl HearthApp {
         told
     }
 
+    /// What the link of a message leads to, as its author saw it.
+    fn render_preview(
+        &mut self,
+        m: &MessageView,
+        preview: &Preview,
+        p: Pal,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = m.id;
+        // as for any picture: not from a stranger
+        let shows = !self.is_request(m.conv) && (self.preferences.show_pictures || m.outgoing);
+        let picture = preview.picture.as_ref().filter(|_| shows).map(|data| {
+            let image = self.link_pictures.entry(id).or_insert_with(|| {
+                let jpeg = gpui::ImageFormat::Jpeg;
+                Arc::new(gpui::Image::from_bytes(jpeg, data.to_vec()))
+            });
+            gpui::img(image.clone())
+                .flex_none()
+                .w(px(88.))
+                .h(px(66.))
+                .rounded(p.radius)
+                .object_fit(gpui::ObjectFit::Cover)
+        });
+        let url = preview.url.clone();
+        // the site as the link names it: what it says of itself may be a lie
+        let site = url.split("//").nth(1).unwrap_or_default();
+        let site = site.split(['/', '?', '#']).next().unwrap_or_default();
+        let site = site.rsplit('@').next().unwrap_or_default().to_string();
+        let texts = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_0p5()
+            .child(small(site, p).truncate())
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_clamp(2)
+                    .child(preview.title.clone()),
+            )
+            .when(!preview.text.is_empty(), |d| {
+                d.child(small(preview.text.clone(), p).line_clamp(2))
+            });
+        h_flex()
+            .id(SharedString::from(format!("link-{}", hex(&id))))
+            .pressable(Role::Link, preview.title.clone(), p)
+            .w(px(440.))
+            .max_w_full()
+            .items_start()
+            .gap_3()
+            .p_3()
+            .rounded(px(10.))
+            .border_1()
+            .border_color(p.border)
+            .bg(p.muted.opacity(0.3))
+            .cursor_pointer()
+            .hover(|s| s.bg(p.muted.opacity(0.6)))
+            .child(texts)
+            .children(picture)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_link(&url, window, cx);
+            }))
+    }
+
     /// A message; `grouped` with the one before, it does not name its author.
     fn render_row(
         &mut self,
@@ -474,6 +541,8 @@ impl HearthApp {
             .attachment
             .clone()
             .map(|a| self.render_attachment(&m, &a, p, cx));
+        let link = m.preview.clone();
+        let link = link.map(|preview| self.render_preview(&m, &preview, p, cx));
         let body = h_flex()
             .items_start()
             .gap_2()
@@ -482,6 +551,16 @@ impl HearthApp {
                     .flex_1()
                     .min_w_0()
                     .gap_1()
+                    .when(m.forwarded, |d| {
+                        d.child(
+                            h_flex()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(p.muted_fg)
+                                .child(icon(I::Forward, 12., p.muted_fg))
+                                .child(t!("Forwarded")),
+                        )
+                    })
                     .when(!m.body.is_empty(), |d| {
                         d.child(
                             div()
@@ -490,6 +569,7 @@ impl HearthApp {
                         )
                     })
                     .children(attachment)
+                    .children(link)
                     .when(m.pinned(), |d| {
                         d.child(
                             h_flex()

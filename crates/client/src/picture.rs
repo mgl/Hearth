@@ -84,9 +84,22 @@ pub fn make_picture(image: &[u8]) -> Result<Vec<u8>> {
 /// Whether this may be shown as a picture: what [`make_picture`] makes, and
 /// nothing else that a peer could send.
 pub(crate) fn is_picture(data: &[u8]) -> bool {
-    data.len() <= PICTURE_MAX
+    is_jpeg(data, PICTURE_MAX, PICTURE_SIDE)
+}
+
+/// Whether it is a JPEG of at most `max` bytes, and `side` pixels on each side.
+fn is_jpeg(data: &[u8], max: usize, side: u32) -> bool {
+    data.len() <= max
         && matches!(imagesize::image_type(data), Ok(imagesize::ImageType::Jpeg))
-        && imagesize::blob_size(data).is_ok_and(|s| s.width.max(s.height) <= PICTURE_SIDE as usize)
+        && imagesize::blob_size(data).is_ok_and(|s| s.width.max(s.height) <= side as usize)
+}
+
+/// Pixels on each side of the picture of a link, and its bytes, at most.
+pub const PREVIEW_SIDE: u32 = 320;
+pub const PREVIEW_MAX: usize = 24 << 10;
+
+pub(crate) fn is_preview(data: &[u8]) -> bool {
+    is_jpeg(data, PREVIEW_MAX, PREVIEW_SIDE)
 }
 
 #[cfg(test)]

@@ -369,6 +369,8 @@ mod tests {
             read_by: Vec::new(),
             expires: None,
             call: None,
+            preview: None,
+            forwarded: false,
         }
     }
 

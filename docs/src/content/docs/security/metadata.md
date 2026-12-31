@@ -134,6 +134,24 @@ their content. It does see that your anonymous connection sends something small
 to someone soon after you were sent a message, which can hint that you are
 reading. Leave the option off if this matters to you.
 
+## Who is typing
+
+The typing indicator is off by default. When it is on, your app sends a signal to
+those you write to, every four seconds at most while you type. It is sealed with the
+same keys as [who is online](#who-is-online), is as long, and is not stored either.
+But it is sent more often: the relay can guess that someone is writing to these
+devices, before the message leaves. Leave the option off if this matters to you.
+
+Even if you do not show when you are online, those who get this signal learn that you
+are there while you type.
+
+## Links in messages
+
+The sites of the links you send see the address of your device, which opens them
+to [show what they lead to](../../use/messages/#links). The relay only sees that
+something small follows your message. Those who receive a link contact
+nobody until they click it. This can be turned off, in **Settings**, **Messages**.
+
 ## Several relays
 
 [Relays that make one service](../../relay/cluster/) are as

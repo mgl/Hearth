@@ -39,6 +39,7 @@ imagesize = { version = "0.15", default-features = false, features = ["png", "jp
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 web-time = "1.1"
 unicode-segmentation = "1.13"
+url = "2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 hearth-proto = { workspace = true, features = ["quic", "tcp"] }
@@ -124,7 +125,6 @@ web-sys = { version = "0.3", features = [
 log = "0.4"
 gloo-timers = { version = "0.4", features = ["futures"] }
 futures-channel = "0.3"
-url = "2"
 
 [dev-dependencies]
 hearth-server = { path = "../server" }

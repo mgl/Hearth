@@ -12,7 +12,7 @@
 //! before the profile is opened (`install`), and starts the new version. One
 //! that does not start well gives its place back to the version before it.
 
-mod fetch;
+pub(crate) mod fetch;
 mod install;
 
 use crate::api::ProxySettings;

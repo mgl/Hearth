@@ -12,9 +12,9 @@ description: Every part of the settings, and every keyboard shortcut.
 | **Profile** | your name, your status, your picture (cropped to a square and made small on your device) and your ID |
 | **Devices** | the devices that share your identity |
 | **Security** | passphrase, lock, backup |
-| **Privacy** | who can reach you, who sees when you are online, read receipts, blocked people |
+| **Privacy** | who can reach you, who sees when you are online, read receipts, the typing indicator, blocked people |
 | **Appearance** | light, dark, or the theme of the system; the language, by default that of the system or browser; the size of texts, a 12-hour clock, fewer animations |
-| **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, the folder of saved files, how many messages each conversation keeps |
+| **Messages** | what <kbd>Enter</kbd> does, whether pictures show as they arrive, whether your links show what they lead to, the folder of saved files, how many messages each conversation keeps |
 | **Voice and video** | microphone, speakers, their volumes, a trial of the microphone, camera, voice processing, push to talk, the quality of your videos |
 | **Notifications** | which messages notify you, `@everyone`, do not disturb, what notifications show, whether calls ring, sounds and their volume, whether Hearth goes on without its window and starts when you log in |
 | **Connection** | the relay you use and how long it keeps your messages, [your other relays](../relays/), and the proxy to reach them |

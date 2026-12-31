@@ -427,6 +427,8 @@ pub enum ServerMsg {
         /// Seconds that a message waits for its recipient. Someone who was
         /// away for longer may have missed some: apps say so.
         keep_messages: u64,
+        /// Seconds that a file stays, unless the relay lacks room.
+        keep_files: u64,
         /// What the relay calls itself, at most [`MAX_RELAY_NAME`]
         /// characters; empty if its operator gave it no name.
         name: String,

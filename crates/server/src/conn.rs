@@ -219,9 +219,10 @@ where
         None => Default::default(),
     };
     let max_file = shared.blobs.limits.read().max_size;
-    let (keep_messages, name) = {
+    let (keep_messages, keep_files, name) = {
         let config = shared.config.read();
-        (config.messages.keep.as_secs(), config.name.clone())
+        let (messages, files) = (config.messages.keep, config.files.keep);
+        (messages.as_secs(), files.as_secs(), config.name.clone())
     };
     let greeting = async {
         tx.send(ServerMsg::Welcome {
@@ -230,6 +231,7 @@ where
             pass: mailbox.bundle.map(|b| b.pass),
             max_file,
             keep_messages,
+            keep_files,
             name,
         })
         .await?;

@@ -119,21 +119,37 @@ impl Engine {
         let conv = ConvId::Group(g);
         match content {
             GroupContent::Message { channel, message } => {
-                let channels = &self.st.groups[&g].state.channels;
-                let there = channels.contains(&channel);
-                let channel = there.then_some(channel);
-                let channel = channel.unwrap_or_else(|| channels[0].clone());
-                if from == self.me() {
-                    self.said_elsewhere(conv, Some(channel), message);
-                } else {
-                    self.incoming(conv, Some(channel), from, ts, message);
-                }
+                self.said_in(g, channel, from, ts, message, false);
+            }
+            GroupContent::Forwarded { channel, message } => {
+                self.said_in(g, channel, from, ts, message, true);
             }
             GroupContent::Change { id, change } => {
                 if self.takes(conv, from, 1.0, ts) {
                     self.changed(conv, from, id, &change);
                 }
             }
+        }
+    }
+
+    fn said_in(
+        &mut self,
+        g: GroupId,
+        channel: String,
+        from: IdentityKey,
+        ts: u64,
+        message: Message,
+        forwarded: bool,
+    ) {
+        let conv = ConvId::Group(g);
+        let channels = &self.st.groups[&g].state.channels;
+        let there = channels.contains(&channel);
+        let channel = there.then_some(channel);
+        let channel = channel.unwrap_or_else(|| channels[0].clone());
+        if from == self.me() {
+            self.said_elsewhere(conv, Some(channel), message, forwarded);
+        } else {
+            self.incoming(conv, Some(channel), from, ts, message, forwarded);
         }
     }
 
@@ -169,7 +185,12 @@ impl Engine {
         }
         self.let_in();
         match c {
-            DirectContent::Message(m) => self.incoming(ConvId::Direct(from), None, from, ts, m),
+            DirectContent::Message(m) => {
+                self.incoming(ConvId::Direct(from), None, from, ts, m, false);
+            }
+            DirectContent::Forwarded(m) => {
+                self.incoming(ConvId::Direct(from), None, from, ts, m, true);
+            }
             DirectContent::Change { id, change } => {
                 let conv = ConvId::Direct(from);
                 if self.takes(conv, from, 1.0, ts) {

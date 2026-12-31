@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::content::{Change, Message};
+use crate::markup;
+use crate::picture;
 
 /// How long a reaction may be, in characters: an emoji can take several.
 const MAX_EMOJI: usize = 12;
@@ -12,6 +14,12 @@ const LETTERS: &str = "ℹⓂ🅰🅱🅾🅿";
 /// How far ahead of ours the clock of who pins a message may be: nobody could
 /// take down one pinned at the end of times.
 const PIN_AHEAD_MS: u64 = 86_400_000;
+
+/// Characters of a draft: more than a message, to cut it.
+const MAX_DRAFT: usize = 4 * MAX_MESSAGE;
+/// Characters of a preview.
+const MAX_PREVIEW_TITLE: usize = 150;
+const MAX_PREVIEW_TEXT: usize = 300;
 
 /// Messages a search finds at most.
 const MAX_FOUND: usize = 100;
@@ -27,6 +35,8 @@ fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
                 return false;
             }
             (m.body, m.edited) = (body, true);
+            let url = markup::first_link(&m.body);
+            m.preview.take_if(|p| url.as_ref() != Some(&p.url));
         }
         Change::React { emoji, on: true } => {
             let i = match m.reactions.iter().position(|(e, _)| e == emoji) {
@@ -66,9 +76,39 @@ fn apply(m: &mut MessageView, from: IdentityKey, change: &Change) -> bool {
                 at: *at,
             });
         }
+        Change::Preview(p) => {
+            // of its own link, not of another
+            let url = markup::first_link(&m.body);
+            if m.from != from || m.preview.is_some() || url.as_ref() != Some(&p.url) {
+                return false;
+            }
+            m.preview = clean_preview(p.clone());
+            return m.preview.is_some();
+        }
         Change::Delete => return false,
     }
     true
+}
+
+/// A preview as it is shown, or none without a title.
+pub(super) fn clean_preview(p: Preview) -> Option<Preview> {
+    let title = clean(&p.title, MAX_PREVIEW_TITLE, false);
+    let small = |p: &Arc<Vec<u8>>| picture::is_preview(p);
+    (!title.is_empty()).then(|| Preview {
+        title,
+        text: clean(&p.text, MAX_PREVIEW_TEXT, false),
+        picture: p.picture.filter(small),
+        url: p.url,
+    })
+}
+
+/// Whether a message has that.
+fn has(m: &MessageView, what: Holds) -> bool {
+    match what {
+        Holds::Picture => m.attachment.as_ref().is_some_and(AttachmentView::is_image),
+        Holds::File => (m.attachment.as_ref()).is_some_and(|a| !a.is_image() && !a.is_voice()),
+        Holds::Link => markup::first_link(&m.body).is_some(),
+    }
 }
 
 /// Whether every word is in the text of a message or the name of its file.
@@ -96,16 +136,21 @@ pub(super) fn clean_reply(r: Reply) -> Reply {
 }
 
 impl Engine {
-    pub(super) fn search(&self, text: String) {
-        let lower = text.to_lowercase();
+    pub(super) fn find(&self, query: Query) {
+        let lower = query.text.to_lowercase();
         let words: Vec<&str> = lower.split_whitespace().collect();
         let all = self.st.history.values().flatten();
-        let mut found: Vec<_> = all
-            .filter(|m| !words.is_empty() && holds(m, &words))
-            .collect();
+        let wanted = |m: &&MessageView| {
+            query.from.is_none_or(|p| m.from == p)
+                && query.since.is_none_or(|at| m.ts >= at)
+                // a call has no words
+                && (words.is_empty() && m.call.is_none() || holds(m, &words))
+                && query.with.is_none_or(|what| has(m, what))
+        };
+        let mut found: Vec<_> = all.filter(|_| !query.is_empty()).filter(wanted).collect();
         found.sort_by_key(|m| std::cmp::Reverse(m.ts));
         let messages = found.into_iter().take(MAX_FOUND).cloned().collect();
-        self.emit(Event::Found { text, messages });
+        self.emit(Event::Found { query, messages });
     }
 
     pub(super) fn message(&mut self, conv: &ConvId, id: &MsgId) -> Option<&mut MessageView> {
@@ -143,6 +188,7 @@ impl Engine {
         channel: Option<String>,
         m: &Message,
         attachment: Option<AttachmentView>,
+        forwarded: bool,
     ) {
         let view = MessageView {
             id: m.id,
@@ -161,9 +207,12 @@ impl Engine {
             read_by: Vec::new(),
             expires: lifetime::expiry(m.lifetime, now_millis()),
             call: None,
+            preview: None,
+            forwarded,
         };
         self.st.mark_seen(m.id);
         self.st.push_history(view.clone());
+        self.typed(self.me(), conv, view.channel.as_ref());
         self.dirty = true;
         self.emit(Event::Message(view));
     }
@@ -190,24 +239,119 @@ impl Engine {
             lifetime: self.lifetime(&conv),
             ..Message::text(random(), now_millis(), body)
         };
-        self.show_outgoing(conv, channel.clone(), &m, None);
+        self.show_outgoing(conv, channel.clone(), &m, None, false);
         if !self.may_send(conv, 1.0) {
             return self.set_status(conv, m.id, MessageStatus::Failed);
         }
-        self.send_message(conv, channel, m);
+        let id = m.id;
+        self.send_message(conv, channel, m, false);
+        self.look_at_link(conv, id);
     }
 
-    pub(super) fn send_message(&mut self, conv: ConvId, channel: Option<String>, message: Message) {
+    pub(super) fn send_message(
+        &mut self,
+        conv: ConvId,
+        channel: Option<String>,
+        message: Message,
+        forwarded: bool,
+    ) {
         let msg = Some((conv, message.id));
         match (conv, channel) {
             (ConvId::Direct(peer), _) => {
-                self.send_direct(peer, DirectContent::Message(message), msg)
+                let content = match forwarded {
+                    true => DirectContent::Forwarded(message),
+                    false => DirectContent::Message(message),
+                };
+                self.send_direct(peer, content, msg)
             }
             (ConvId::Group(g), Some(channel)) => {
-                self.group_send(g, GroupContent::Message { channel, message }, msg)
+                let content = match forwarded {
+                    true => GroupContent::Forwarded { channel, message },
+                    false => GroupContent::Message { channel, message },
+                };
+                self.group_send(g, content, msg)
             }
             (ConvId::Group(_), None) => {}
         }
+    }
+
+    /// Send a message again elsewhere. Its file stays where it is on the
+    /// relay: those who get it fetch the same one.
+    pub(super) fn forward(&mut self, conv: ConvId, id: MsgId, to: ConvId, channel: Option<String>) {
+        let Some(m) = self.message(&conv, &id).filter(|m| m.call.is_none()) else {
+            return;
+        };
+        let (body, attachment, preview) = (m.body.clone(), m.attachment.clone(), m.preview.clone());
+        let file = self.st.files.get(&id).cloned();
+        if attachment.is_some() && file.is_none() {
+            return self.error(text!("This file is not on the relay yet, or no longer."));
+        }
+        let Some(channel) = self.channel_for(&to, channel) else {
+            return;
+        };
+        let m = Message {
+            file,
+            lifetime: self.lifetime(&to),
+            ..Message::text(random(), now_millis(), body)
+        };
+        let id = m.id;
+        if let Some(file) = &m.file {
+            self.st.files.insert(id, file.clone());
+        }
+        self.show_outgoing(to, channel.clone(), &m, attachment, true);
+        if !self.may_send(to, 1.0) {
+            return self.set_status(to, id, MessageStatus::Failed);
+        }
+        self.send_message(to, channel, m, true);
+        if let Some(p) = preview {
+            self.change(to, id, Change::Preview(p));
+        }
+    }
+
+    /// See what the link of a message of ours leads to, for those who get it.
+    fn look_at_link(&mut self, conv: ConvId, id: MsgId) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.st.link_previews
+            && let Some(url) = self
+                .message(&conv, &id)
+                .filter(|m| m.preview.is_none())
+                .and_then(|m| markup::first_link(&m.body))
+        {
+            let (proxy, tx) = (self.st.proxy.clone(), self.internal_tx.clone());
+            rt::spawn(async move {
+                let seen = rt::blocking(move || crate::preview::of(&url, &proxy)).await;
+                if let Some(preview) = seen {
+                    let _ = tx.send(Internal::Previewed { conv, id, preview });
+                }
+            });
+        }
+        // a page may not read another one
+        #[cfg(target_arch = "wasm32")]
+        let _ = (self, conv, id);
+    }
+
+    pub(super) fn set_draft(&mut self, conv: ConvId, channel: Option<String>, text: String) {
+        let text: String = text.chars().take(MAX_DRAFT).collect();
+        let place = (conv, channel);
+        let same = match self.st.drafts.get(&place) {
+            Some(was) => *was == text,
+            None => text.is_empty(),
+        };
+        if same {
+            return;
+        }
+        match text.is_empty() {
+            true => self.st.drafts.remove(&place),
+            false => self.st.drafts.insert(place, text),
+        };
+        // those of conversations that are gone
+        let st = &mut self.st;
+        let there = |c: &ConvId| match c {
+            ConvId::Direct(p) => st.contacts.contains_key(p),
+            ConvId::Group(g) => st.groups.contains_key(g),
+        };
+        st.drafts.retain(|(c, _), _| there(c));
+        self.dirty = true;
     }
 
     /// A message from `from`, which the relay got at `ts`.
@@ -218,6 +362,7 @@ impl Engine {
         from: IdentityKey,
         ts: u64,
         m: Message,
+        forwarded: bool,
     ) {
         if !self.takes(conv, from, 1.0, ts) || self.st.known(&m.id) {
             return;
@@ -257,8 +402,11 @@ impl Engine {
             read_by: Vec::new(),
             expires: lifetime::expiry(m.lifetime, now_millis()),
             call: None,
+            preview: None,
+            forwarded,
         };
         self.st.push_history(view.clone());
+        self.typed(from, conv, view.channel.as_ref());
         self.alert_message(&view);
         self.emit(Event::Message(view));
         self.emit_conv(&conv);
@@ -418,7 +566,7 @@ impl Engine {
             match &change {
                 Change::Edit(body) => u.message.body = clean(body, MAX_MESSAGE, true),
                 Change::Delete => {}
-                Change::React { .. } | Change::Pin { .. } => return,
+                Change::React { .. } | Change::Pin { .. } | Change::Preview(_) => return,
             }
             self.changed(conv, me, id, &change);
             return;
@@ -434,9 +582,13 @@ impl Engine {
         if !self.changed(conv, me, id, &change) || unsent {
             return;
         }
+        let edited = matches!(change, Change::Edit(_));
         match conv {
             ConvId::Direct(p) => self.send_direct(p, DirectContent::Change { id, change }, None),
             ConvId::Group(g) => self.group_send(g, GroupContent::Change { id, change }, None),
+        }
+        if edited {
+            self.look_at_link(conv, id);
         }
     }
 }
@@ -800,7 +952,7 @@ mod tests {
             b.e.command(Command::Search(text.into()));
             std::iter::from_fn(|| b.events.try_recv().ok())
                 .find_map(|e| match e {
-                    Event::Found { text: of, messages } if of == text => Some(messages),
+                    Event::Found { query, messages } if query.text == text => Some(messages),
                     _ => None,
                 })
                 .unwrap()
@@ -1043,5 +1195,218 @@ mod tests {
             quote: Some("at eight".into()),
         };
         assert_eq!(b.shown()[0].quoted(&other), None, "of another message");
+    }
+
+    /// A file which the relay has.
+    fn file(name: &str, mime: &str) -> FileRef {
+        FileRef {
+            parts: vec![Part {
+                blob: random(),
+                key: random(),
+            }],
+            size: 1,
+            name: name.into(),
+            mime: mime.into(),
+            dims: mime.starts_with("image/").then_some((1, 1)),
+            duration_ms: None,
+        }
+    }
+
+    fn preview(url: &str, title: &str) -> Preview {
+        Preview {
+            url: url.into(),
+            title: title.into(),
+            text: String::new(),
+            picture: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_is_narrowed_by_person_date_and_content() {
+        let mut b = Bench::new("search-filters");
+        b.hears(Message::text([1; 16], 1, "see https://hearth.test".into()));
+        for (id, name, mime) in [(2, "cat.png", "image/png"), (3, "a.pdf", "application/pdf")] {
+            let mut m = Message::text([id; 16], id.into(), String::new());
+            m.file = Some(file(name, mime));
+            b.hears(m);
+        }
+        let mine = b.say("hello");
+        let mut find = |q: Query| {
+            b.e.command(Command::Find(q.clone()));
+            std::iter::from_fn(|| b.events.try_recv().ok())
+                .find_map(|e| match e {
+                    Event::Found { query, messages } if query == q => Some(messages),
+                    _ => None,
+                })
+                .unwrap()
+                .iter()
+                .map(|m| if m.id == mine { 4 } else { m.id[0] })
+                .collect::<Vec<_>>()
+        };
+        let with = |with| Query {
+            with: Some(with),
+            ..Query::default()
+        };
+        assert!(find(Query::default()).is_empty());
+        assert_eq!(find(with(Holds::Link)), [1]);
+        assert_eq!(find(with(Holds::Picture)), [2]);
+        assert_eq!(find(with(Holds::File)), [3]);
+        let mut q = Query {
+            from: Some(*PEER),
+            ..Query::default()
+        };
+        assert_eq!(find(q.clone()), [3, 2, 1]);
+        q.since = Some(2);
+        assert_eq!(find(q.clone()), [3, 2]);
+        q.text = "cat".into();
+        assert_eq!(find(q.clone()), [2]);
+        q.with = Some(Holds::File);
+        assert!(find(q).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_message_is_forwarded_with_its_file_and_said_to_be() {
+        let mut b = Bench::new("forward");
+        let conv = ConvId::Group(b.group());
+        let mut m = text(1, "look");
+        m.file = Some(file("cat.png", "image/png"));
+        b.hears(m);
+        let forward = |id, to| Command::Forward {
+            conv: *DIRECT,
+            id,
+            to,
+            channel: None,
+        };
+        b.e.command(forward([1; 16], conv));
+        let there = b.e.st.history[&conv].back().unwrap().clone();
+        assert!(there.forwarded && there.outgoing);
+        assert_eq!((&*there.body, there.reply), ("look", None));
+        assert_eq!(there.attachment.unwrap().name, "cat.png");
+        let blob = |id: &MsgId| b.e.st.files[id].parts[0].blob;
+        assert_eq!(blob(&there.id), blob(&[1; 16]), "not uploaded again");
+        let sent = |b: &Bench| {
+            let waiting = b.e.st.pending_plain.values().flatten();
+            let sent =
+                |p: &&crate::store::PendingPlain| matches!(p.content, DirectContent::Forwarded(_));
+            waiting.filter(sent).count()
+        };
+        assert_eq!(sent(&b), 0, "in the group only");
+        b.e.command(forward([1; 16], *DIRECT));
+        assert_eq!(sent(&b), 1);
+
+        // a file which is not on the relay, and a message which is not there
+        b.e.st.files.remove(&[1; 16]);
+        let before = b.shown().len();
+        b.e.command(forward([1; 16], *DIRECT));
+        b.e.command(forward([9; 16], *DIRECT));
+        assert_eq!(b.shown().len(), before);
+
+        let theirs = DirectContent::Forwarded(text(2, "a joke"));
+        b.e.direct(*PEER, 9, theirs);
+        let last = b.shown().pop().unwrap();
+        assert!(last.forwarded && !last.outgoing);
+    }
+
+    #[tokio::test]
+    async fn a_preview_is_of_the_link_of_its_message() {
+        const URL: &str = "https://hearth.test/a";
+        let mut b = Bench::new("preview");
+        b.hears(text(1, &format!("see {URL}")));
+        let id = [1; 16];
+        let said = |p: Preview| Change::Preview(p);
+        b.changes();
+        let me = b.e.me();
+        b.hears_change(me, id, said(preview(URL, "ours")));
+        b.hears_change(*PEER, id, said(preview("https://else.test/", "other")));
+        b.hears_change(*PEER, id, said(preview(URL, " \n")));
+        assert_eq!(b.shown()[0].preview, None);
+        assert_eq!(b.changes(), 0);
+        let long = Preview {
+            text: "é".repeat(MAX_PREVIEW_TEXT + 1),
+            picture: Some(Arc::new(vec![1; 9])),
+            ..preview(URL, &"é".repeat(MAX_PREVIEW_TITLE + 1))
+        };
+        b.hears_change(*PEER, id, said(long));
+        let p = b.shown()[0].preview.clone().unwrap();
+        assert_eq!(p.title.chars().count(), MAX_PREVIEW_TITLE);
+        assert_eq!(p.text.chars().count(), MAX_PREVIEW_TEXT);
+        assert_eq!(p.picture, None, "no picture");
+        assert_eq!(b.changes(), 1);
+        b.hears_change(*PEER, id, said(preview(URL, "again")));
+        assert_eq!(b.shown()[0].preview.as_ref(), Some(&p));
+
+        // it goes with a message that is forwarded
+        let before = b.sent_changes();
+        b.e.command(Command::Forward {
+            conv: *DIRECT,
+            id,
+            to: *DIRECT,
+            channel: None,
+        });
+        assert_eq!(b.shown().pop().unwrap().preview, Some(p));
+        assert_eq!(b.sent_changes(), before + 1);
+    }
+
+    #[tokio::test]
+    async fn what_a_link_leads_to_is_sent_once_seen() {
+        const URL: &str = "https://hearth.test/a";
+        let mut b = Bench::new("previewed");
+        b.e.command(Command::SetLinkPreviews(false));
+        assert!(!b.e.snapshot().link_previews);
+        let id = b.say(URL);
+        let conv = *DIRECT;
+        let seen = |id| Internal::Previewed {
+            conv,
+            id,
+            preview: preview(URL, "A page"),
+        };
+        b.e.internal(seen([9; 16]));
+        assert_eq!(b.sent_changes(), 0);
+        b.e.internal(seen(id));
+        assert_eq!(b.sent_changes(), 1);
+        assert_eq!(b.shown()[0].preview.as_ref().unwrap().title, "A page");
+        // another link, another page
+        b.e.command(Command::EditMessage {
+            conv,
+            id,
+            body: "https://else.test".into(),
+        });
+        assert_eq!(b.shown()[0].preview, None);
+    }
+
+    #[tokio::test]
+    async fn a_draft_is_kept_until_it_is_empty() {
+        let mut b = Bench::new("drafts");
+        let conv = ConvId::Group(b.group());
+        let draft = |channel: Option<&str>, text: &str| Command::SetDraft {
+            conv,
+            channel: channel.map(str::to_string),
+            text: text.into(),
+        };
+        b.e.dirty = false;
+        b.e.command(draft(None, ""));
+        assert!(!b.e.dirty);
+        b.e.command(draft(None, "hel"));
+        assert!(std::mem::take(&mut b.e.dirty));
+        b.e.command(draft(None, "hel"));
+        assert!(!b.e.dirty, "the same");
+        b.e.command(draft(Some("plans"), &"é".repeat(MAX_DRAFT + 1)));
+        let drafts: HashMap<_, _> = b.e.snapshot().drafts.into_iter().collect();
+        let of = |c: Option<&str>| drafts.get(&(conv, c.map(str::to_string)));
+        assert_eq!(of(None).unwrap(), "hel");
+        assert_eq!(of(Some("plans")).unwrap().chars().count(), MAX_DRAFT);
+        b.e.command(draft(None, ""));
+        assert_eq!(b.e.st.drafts.len(), 1);
+        b.e.st.groups.clear();
+        b.e.command(Command::AddContact {
+            id: *PEER,
+            name: String::new(),
+        });
+        b.e.command(Command::SetDraft {
+            conv: *DIRECT,
+            channel: None,
+            text: "hi".into(),
+        });
+        assert_eq!(b.e.st.drafts.keys().collect::<Vec<_>>(), [&(*DIRECT, None)]);
     }
 }

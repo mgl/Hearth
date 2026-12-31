@@ -142,11 +142,14 @@ impl Engine {
                 pass,
                 max_file,
                 keep_messages,
+                keep_files,
                 name,
                 tcp,
             } => {
                 self.connected = true;
                 self.back_after(keep_messages, now_millis());
+                self.relay_keeps_files = Some(keep_files);
+                self.emit(Event::KeepsFiles(keep_files));
                 self.relay_says_its_name(&name);
                 self.share_presence_again();
                 self.over_tcp = tcp;

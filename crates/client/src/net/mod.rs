@@ -62,6 +62,7 @@ pub enum NetEvent {
         max_file: u64,
         /// Seconds.
         keep_messages: u64,
+        keep_files: u64,
         /// What the relay calls itself, as it says it.
         name: String,
         tcp: bool,
@@ -357,6 +358,7 @@ pub(crate) struct Connected<S: Link> {
     pub pass: Option<hearth_proto::Pass>,
     pub max_file: u64,
     pub keep_messages: u64,
+    pub keep_files: u64,
     pub name: String,
 }
 
@@ -376,6 +378,7 @@ async fn greet<S: Link>(
             pass,
             max_file,
             keep_messages,
+            keep_files,
             name,
         }) => Ok(Connected {
             session,
@@ -386,6 +389,7 @@ async fn greet<S: Link>(
             pass,
             max_file,
             keep_messages,
+            keep_files,
             name,
         }),
         Some(ServerMsg::Error { code, .. }) => anyhow::bail!("server refused: {code:?}"),
@@ -539,6 +543,7 @@ async fn drive<S: Link>(
         pass,
         max_file,
         keep_messages,
+        keep_files,
         name,
     } = c;
     *net.live.write() = Some(Box::new(session.clone()));
@@ -584,6 +589,7 @@ async fn drive<S: Link>(
         pass,
         max_file,
         keep_messages,
+        keep_files,
         name,
         tcp: session.over_tcp(),
     });
@@ -914,6 +920,7 @@ mod tests {
                     pass: None,
                     max_file: 0,
                     keep_messages: 0,
+                    keep_files: 0,
                     name: String::new(),
                 };
                 let sink: DatagramSink = Arc::new(|_| {});

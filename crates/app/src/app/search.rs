@@ -2,6 +2,28 @@
 
 use super::sidebar::{Row, Section};
 use super::*;
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+
+/// Contacts offered as authors, at most.
+const PEOPLE: usize = 200;
+
+type Label = fn() -> Cow<'static, str>;
+
+/// Days that the search goes back.
+const SINCE: [(Option<u16>, Label); 5] = [
+    (None, || t!("Any time")),
+    (Some(1), || t!("Last 24 hours")),
+    (Some(7), || t!("Last 7 days")),
+    (Some(30), || t!("Last 30 days")),
+    (Some(365), || t!("Last year")),
+];
+
+const WITH: [(Option<Holds>, Label); 4] = [
+    (None, || t!("Everything")),
+    (Some(Holds::Picture), || t!("Pictures")),
+    (Some(Holds::File), || t!("Files")),
+    (Some(Holds::Link), || t!("Links")),
+];
 
 /// Where a name goes among those found: first those that the search begins.
 fn rank(name: &str, query: &str) -> (bool, String) {
@@ -15,16 +37,25 @@ impl HearthApp {
     }
 
     pub(super) fn search_changed(&mut self, cx: &mut Context<Self>) {
-        match self.query(cx) {
-            none if none.is_empty() => self.found.clear(),
-            text => self.client.send(Command::Search(text)),
+        let asked = self.asked(cx);
+        match asked.is_empty() {
+            true => self.found.clear(),
+            false => self.client.send(Command::Find(asked)),
         }
         self.nav.to_top();
         cx.notify();
     }
 
-    pub(super) fn on_found(&mut self, text: &str, messages: Vec<MessageView>, cx: &App) {
-        if self.query(cx) == text {
+    /// What the search asks for.
+    fn asked(&self, cx: &App) -> Query {
+        Query {
+            text: self.query(cx),
+            ..self.filter.clone()
+        }
+    }
+
+    pub(super) fn on_found(&mut self, query: &Query, messages: Vec<MessageView>, cx: &App) {
+        if self.asked(cx) == *query {
             self.found = messages;
         }
     }
@@ -32,6 +63,7 @@ impl HearthApp {
     pub(super) fn end_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.found.clear();
+        (self.filter, self.filter_days, self.filtering) = Default::default();
         self.nav.reveal();
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
@@ -39,7 +71,7 @@ impl HearthApp {
 
     /// The people and channels with every word of `query` in their name, the
     /// closest first.
-    fn named(&self, query: &str) -> Vec<(ConvId, Option<String>, String)> {
+    pub(super) fn named(&self, query: &str) -> Vec<(ConvId, Option<String>, String)> {
         let people = self.contacts.values().filter(|c| c.accepted);
         let people = people.map(|c| (ConvId::Direct(c.id), None, c.name.clone()));
         let groups = self.groups.values().filter(|g| g.accepted);
@@ -65,7 +97,9 @@ impl HearthApp {
 
     /// Open what the search shows first.
     pub(super) fn open_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((conv, channel, _)) = self.named(&self.query(cx)).into_iter().next() {
+        let filtered = self.filter != Query::default();
+        let named = self.named(&self.query(cx)).into_iter().next();
+        if let Some((conv, channel, _)) = named.filter(|_| !filtered) {
             self.select(Some(conv), channel, window, cx);
         } else if let Some(m) = self.found.first().cloned() {
             self.go_to(&m, window, cx);
@@ -149,23 +183,115 @@ impl HearthApp {
     }
 
     pub(super) fn render_search(&self, cx: &mut Context<Self>) -> Div {
+        let filters = Button::new("filters")
+            .icon(I::ListFilter)
+            .ghost()
+            .xsmall()
+            .selected(self.filtering)
+            .tooltip(t!("Filter the messages"))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.filtering = !this.filtering;
+                (this.filter, this.filter_days) = Default::default();
+                this.search_changed(cx);
+            }));
         div()
             .px_2()
             .capture_action(cx.listener(|this, _: &Escape, window, cx| this.end_search(window, cx)))
             .child(
                 Input::new(&self.search)
                     .prefix(icon(I::Search, 14., cx.theme().muted_foreground))
+                    .suffix(filters)
                     .cleanable(true),
             )
+            .when(self.filtering, |d| d.child(self.render_filters(cx)))
+    }
+
+    /// Who wrote it, when, and what it has.
+    fn render_filters(&self, cx: &mut Context<Self>) -> Div {
+        let from = match self.filter.from {
+            None => t!("Anyone").into(),
+            Some(id) if id == self.me => t!("You").into(),
+            Some(id) => self.name_of(&id),
+        };
+        let contacts = self.contacts.values().filter(|c| c.accepted);
+        let mut people: Vec<_> = contacts.map(|c| (c.name.clone(), Some(c.id))).collect();
+        people.sort_by_key(|(name, _)| name.to_lowercase());
+        people.truncate(PEOPLE);
+        people.insert(0, (t!("You").into(), Some(self.me)));
+        people.insert(0, (t!("Anyone").into(), None));
+        let since = SINCE.iter().find(|(days, _)| *days == self.filter_days);
+        let since = since.map_or_else(String::new, |(_, label)| label().into());
+        let days = SINCE.map(|(days, label)| (label().to_string(), days));
+        let with = WITH.iter().find(|(what, _)| *what == self.filter.with);
+        let with = with.map_or_else(String::new, |(_, label)| label().into());
+        let kinds = WITH.map(|(what, label)| (label().to_string(), what));
+        h_flex()
+            .pt_1()
+            .gap_1()
+            .child(self.filter("filter-from", from, people, |f, _, id| f.from = id, cx))
+            .child(self.filter(
+                "filter-since",
+                since,
+                days.into(),
+                |f, kept, days| {
+                    *kept = days;
+                    f.since = days.map(|d| now_ms().saturating_sub(u64::from(d) * 86_400_000));
+                },
+                cx,
+            ))
+            .child(self.filter(
+                "filter-with",
+                with,
+                kinds.into(),
+                |f, _, what| f.with = what,
+                cx,
+            ))
+    }
+
+    /// One of them: what it is now, and what it may be.
+    fn filter<T: Copy + 'static>(
+        &self,
+        id: &'static str,
+        now: String,
+        all: Vec<(String, T)>,
+        set: impl Fn(&mut Query, &mut Option<u16>, T) + Copy + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let view = cx.entity();
+        let button = Button::new(id)
+            .label(now)
+            .outline()
+            .xsmall()
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                let all = all.clone().into_iter();
+                all.fold(
+                    menu.scrollable(true).max_h(px(320.)),
+                    |menu, (label, value)| {
+                        let view = view.clone();
+                        menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                            view.update(cx, |this, cx| {
+                                set(&mut this.filter, &mut this.filter_days, value);
+                                this.search_changed(cx);
+                            })
+                        }))
+                    },
+                )
+            });
+        div().flex_1().min_w_0().child(button)
     }
 
     /// What the search finds, in the place of the conversations.
     pub(super) fn found_rows(&self, cx: &App) -> Option<Vec<Row>> {
-        let query = self.query(cx);
-        if query.is_empty() {
+        if self.asked(cx).is_empty() {
             return None;
         }
-        let named = self.named(&query).into_iter().enumerate();
+        // filters are about messages
+        let named = match self.filter == Query::default() {
+            true => self.named(&self.query(cx)),
+            false => Vec::new(),
+        };
+        let named = named.into_iter().enumerate();
         let mut rows: Vec<_> = named
             .map(|(i, (conv, channel, name))| Row::Named(i, conv, channel, name))
             .collect();

@@ -373,6 +373,14 @@ impl HearthApp {
                 },
                 cx,
             ));
+            if matches!(m.status, MessageStatus::Sent | MessageStatus::Received) {
+                let what = m.clone();
+                answers.push(Self::acts(
+                    item(I::Forward, t!("Forward…")),
+                    move |this, window, cx| this.open_forward(what.clone(), window, cx),
+                    cx,
+                ));
+            }
             if m.outgoing {
                 answers.push(Self::acts(
                     item(I::Pencil, t!("Edit")),

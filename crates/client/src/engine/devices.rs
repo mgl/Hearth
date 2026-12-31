@@ -360,6 +360,7 @@ pub(super) mod tests {
                 pass: None,
                 max_file: MAX_FILE,
                 keep_messages: 2_592_000,
+                keep_files: 2_592_000,
                 name: String::new(),
                 tcp: false,
             });
@@ -696,6 +697,7 @@ pub(super) mod tests {
                     pass: None,
                     max_file: MAX_FILE,
                     keep_messages: 2_592_000,
+                    keep_files: 2_592_000,
                     name: String::new(),
                     tcp: false,
                 });
@@ -1111,6 +1113,7 @@ pub(super) mod tests {
             pass: None,
             max_file: MAX_FILE,
             keep_messages: 2_592_000,
+            keep_files: 2_592_000,
             name: String::new(),
             tcp: false,
         });

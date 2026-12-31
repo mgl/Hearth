@@ -38,6 +38,7 @@ impl HearthApp {
             Event::Levels(_) if self.trial.is_some() => Shown::Everywhere,
             Event::Levels(_) if self.on_stage().is_empty() => Shown::Sidebar,
             Event::CallQuality(_) => Shown::Sidebar,
+            Event::Typing { .. } => Shown::Everywhere,
             Event::Transfer { .. } | Event::Playing(_) | Event::Recording(_) => Shown::Main,
             _ => Shown::Everywhere,
         };
@@ -137,7 +138,7 @@ impl HearthApp {
             }
             Event::MessageChanged(m) => self.update_message(m.conv, m.id, |old| *old = m.clone()),
             Event::MessageDeleted { conv, id } => self.remove_message(conv, id, window, cx),
-            Event::Found { text, messages } => self.on_found(&text, messages, cx),
+            Event::Found { query, messages } => self.on_found(&query, messages, cx),
             Event::History { conv, messages } => self.on_history(conv, messages, cx),
             Event::HistoryCleared(conv) => self.on_history_cleared(conv, window, cx),
 
@@ -179,6 +180,8 @@ impl HearthApp {
             Event::TurnedAway(n) => self.turned_away = n,
             Event::Lock(state) => self.lock_changed(state, window, cx),
             Event::Receipts(on) => self.receipts = on,
+            Event::SharesTyping(on) => self.shares_typing = on,
+            Event::Typing { conv, channel, who } => self.on_typing(conv, channel, who),
             Event::Presence { id, presence } => {
                 tracing::debug!("ui: presence {presence:?}");
                 self.online.insert(id, presence);
@@ -206,6 +209,7 @@ impl HearthApp {
             Event::File { conv, id, data } => self.on_file(conv, id, data, window, cx),
             Event::MaxFile(max) => self.max_file = Some(max),
             Event::KeepsMessages(secs) => self.keep_messages = Some(secs),
+            Event::KeepsFiles(secs) => self.keep_files = Some(secs),
             Event::Away { from, to } => self.tell_away(from, to, window, cx),
             Event::FileSaved { id, .. } => {
                 tracing::debug!("ui: file saved");
@@ -283,6 +287,10 @@ impl HearthApp {
         let left = kept.as_ref().and_then(|k| k.open.clone());
         #[cfg(target_arch = "wasm32")]
         let left = None;
+        // those of a window closed since are the latest
+        for (place, text) in s.drafts {
+            self.drafts.entry(place).or_insert(text.into());
+        }
         let left = left.filter(|(conv, channel)| self.has_conv(conv, channel));
         let latest = self
             .history
@@ -301,6 +309,7 @@ impl HearthApp {
         self.privacy = s.privacy;
         self.turned_away = s.turned_away;
         self.receipts = s.receipts;
+        self.shares_typing = s.typing;
         self.volumes = s.volumes.into_iter().collect();
         self.relay = s.relay;
         self.passphrase = s.passphrase;
@@ -345,6 +354,7 @@ impl HearthApp {
         self.loudness = s.loudness;
         self.graphics_card = s.graphics_card;
         self.screen_sound = s.screen_sound;
+        self.link_previews = s.link_previews;
         self.apply_preferences(window, cx);
         self.language_changed(window, cx);
     }

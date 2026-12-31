@@ -25,6 +25,9 @@ impl Engine {
         if let Some(keep) = self.relay_keeps {
             self.emit(Event::KeepsMessages(keep));
         }
+        if let Some(keep) = self.relay_keeps_files {
+            self.emit(Event::KeepsFiles(keep));
+        }
         for p in self.people_heard() {
             self.emit_presence(&p);
         }
@@ -58,6 +61,7 @@ impl Engine {
             || self.burst.has_more()
             || self.statuses.has_due()
             || self.receipts.has_more()
+            || self.typing.is_busy()
     }
 
     /// What is looked at a few times a second.
@@ -71,6 +75,7 @@ impl Engine {
         self.forget_old_keys();
         self.tell_some();
         self.tell_read(RECEIPTS_WAIT);
+        self.typing_goes_on(Instant::now());
         self.flush();
     }
 }

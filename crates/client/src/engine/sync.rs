@@ -26,7 +26,10 @@ impl Engine {
     pub(super) fn tell_sent(&mut self, peer: IdentityKey, content: &DirectContent) {
         let shows = matches!(
             content,
-            DirectContent::Message(_) | DirectContent::Change { .. } | DirectContent::Lifetime(_)
+            DirectContent::Message(_)
+                | DirectContent::Forwarded(_)
+                | DirectContent::Change { .. }
+                | DirectContent::Lifetime(_)
         );
         if shows && let Ok(content) = encode(content) {
             self.tell_own(&Own::Sent { peer, content });
@@ -154,11 +157,8 @@ impl Engine {
         }
         let conv = ConvId::Direct(peer);
         match content {
-            DirectContent::Message(m) => {
-                self.mirror(|e| e.ensure_contact(peer, true));
-                self.said_elsewhere(conv, None, m);
-                self.emit_contact(&peer);
-            }
+            DirectContent::Message(m) => self.said_to(peer, m, false),
+            DirectContent::Forwarded(m) => self.said_to(peer, m, true),
             DirectContent::Change { id, change } => {
                 self.changed(conv, self.me(), id, &change);
             }
@@ -167,8 +167,20 @@ impl Engine {
         }
     }
 
+    fn said_to(&mut self, peer: IdentityKey, m: Message, forwarded: bool) {
+        self.mirror(|e| e.ensure_contact(peer, true));
+        self.said_elsewhere(ConvId::Direct(peer), None, m, forwarded);
+        self.emit_contact(&peer);
+    }
+
     /// We said `m` from another device.
-    pub(super) fn said_elsewhere(&mut self, conv: ConvId, channel: Option<String>, mut m: Message) {
+    pub(super) fn said_elsewhere(
+        &mut self,
+        conv: ConvId,
+        channel: Option<String>,
+        mut m: Message,
+        forwarded: bool,
+    ) {
         if self.st.known(&m.id) {
             return;
         }
@@ -181,7 +193,7 @@ impl Engine {
             self.st.files.insert(m.id, file);
             view = Some(shown);
         }
-        self.show_outgoing(conv, channel, &m, view);
+        self.show_outgoing(conv, channel, &m, view, forwarded);
         self.set_status(conv, m.id, MessageStatus::Sent);
     }
 
@@ -248,6 +260,7 @@ fn about(c: &Command) -> Option<(u8, ConvId)> {
         SetPrivacy(_) => (10, ConvId::Direct([0; 32])),
         LetCall { id, .. } => (11, ConvId::Direct(*id)),
         SetReceipts(_) => (12, ConvId::Direct([0; 32])),
+        SetTyping(_) => (13, ConvId::Direct([0; 32])),
         _ => return None,
     })
 }
@@ -258,6 +271,7 @@ fn passed_on(c: &DirectContent) -> bool {
     matches!(
         c,
         Message(_)
+            | Forwarded(_)
             | Change { .. }
             | Lifetime(_)
             | Profile { .. }

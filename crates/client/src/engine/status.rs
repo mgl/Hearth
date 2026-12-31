@@ -28,6 +28,9 @@ const KEY_LASTS_MS: u64 = 604_800_000;
 /// to be friends.
 const KEYS_OF_STRANGERS: usize = 1024;
 
+/// Bytes of a [`Word`], at most.
+const WORD: usize = 48;
+
 /// What a device of someone last said.
 struct Heard {
     beat: Beat,
@@ -65,6 +68,14 @@ pub(super) fn clean_status(s: Option<Status>, now: u64) -> Option<Status> {
     let text = clean(&s.text, MAX_STATUS, false);
     let over = s.until.is_some_and(|at| at <= now);
     (!text.is_empty() && !over).then_some(Status { text, ..s })
+}
+
+/// What a word is sealed as: always as long, so that the relay cannot tell
+/// one from another.
+pub(super) fn sealable(word: &Word) -> Vec<u8> {
+    let mut plain = encode(word).unwrap_or_default();
+    plain.resize(WORD, 0);
+    plain
 }
 
 /// Whether a key given at `at` still serves.
@@ -266,8 +277,7 @@ impl Engine {
         let leaving = beat.presence == Presence::Offline;
         let given = given.filter(|(_, at)| leaving || serves(*at, now));
         if let Some((seal, _)) = given {
-            let Ok(plain) = encode(&beat) else { return };
-            let payload = seal.seal(&plain);
+            let payload = seal.seal(&sealable(&Word::Beat(beat)));
             self.anon.send(ClientMsg::Signal {
                 to: vec![self.recipient(d)],
                 payload,
@@ -278,6 +288,35 @@ impl Engine {
             self.st.status_given.insert(d, (seal, now));
             self.send_to_device(d, DirectContent::Presence { key, beat }, None);
         }
+    }
+
+    /// Say `word` to `d`, or give it the key of what we say first: it would
+    /// not know what to do with the word before. Whether it was said.
+    pub(super) fn say(&mut self, d: IdentityKey, word: &Word) -> bool {
+        let now = now_millis();
+        let given = self.st.status_given.get(&d);
+        if let Some((seal, _)) = given.filter(|(_, at)| serves(*at, now)) {
+            let payload = seal.seal(&sealable(word));
+            self.anon.send(ClientMsg::Signal {
+                to: vec![self.recipient(d)],
+                payload,
+            });
+            return true;
+        } else if self.statuses.told.contains_key(&d) {
+            self.tell_device(d);
+        } else {
+            let key = random();
+            let beat = Beat {
+                at: now,
+                presence: Presence::Offline,
+                ask: false,
+            };
+            self.st
+                .status_given
+                .insert(d, (SharedSeal::status(&key), now));
+            self.send_to_device(d, DirectContent::Presence { key, beat }, None);
+        }
+        false
     }
 
     /// The app stops: tell everyone at once.
@@ -350,10 +389,13 @@ impl Engine {
         };
         let device = *device;
         if let Ok(plain) = seal.open(payload)
-            && let Ok(beat) = decode(&plain)
+            && let Ok((word, _)) = postcard::take_from_bytes(&plain)
             && let Some(from) = self.owner(&device)
         {
-            self.beat(from, device, beat);
+            match word {
+                Word::Beat(beat) => self.beat(from, device, beat),
+                Word::Typing { at, place } => self.peer_types(from, device, at, place),
+            }
         }
     }
 
@@ -687,7 +729,7 @@ mod tests {
         let mut hears = |at, presence| {
             let ask = false;
             let beat = Beat { at, presence, ask };
-            ann.e.signaled(&seal.seal(&encode(&beat).unwrap()));
+            ann.e.signaled(&seal.seal(&sealable(&Word::Beat(beat))));
             ann.sees(&bob)
         };
         for at in [0, now - lasts, now + lasts + 60_000] {
