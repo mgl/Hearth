@@ -250,4 +250,6 @@ exclude_re = [
     "replace > with >= in preview$",
     # how many unread messages a relay remembers: one is enough to wake
     "replace < with <= in enqueue$",
+    # sends one command, which the engine's tests cover: only the relay sees it
+    "replace Client::never_wake with",
 ]

@@ -279,16 +279,19 @@ async fn call(bob: &ClientHandle, me: IdentityKey, phone: &Client, with_bob: &st
     // 20 ms of a tone at a time, as a phone gives them
     let mut tone = (0..).map(|i| (f32::sin(i as f32 * 0.03) * 8000.0) as i16);
     let loudest = soon("the voice to come back", async {
+        // for a second: the sound of a call that begins is over then
+        let mut sent_back = 0;
         loop {
             heard(tone.by_ref().take(960).flat_map(i16::to_le_bytes).collect());
             for (_, _, packet) in bob.take_media_frames() {
                 bob.send_raw_media_frame(&packet);
+                sent_back += 1;
             }
             let played = play(1920);
             assert_eq!(played.len(), 1920);
             let samples = played.as_chunks().0.iter().map(|s| i16::from_le_bytes(*s));
             let loudest = samples.map(i16::unsigned_abs).max().unwrap();
-            if loudest > 1000 {
+            if sent_back > 50 && loudest > 1000 {
                 return loudest;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
