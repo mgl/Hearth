@@ -27,7 +27,7 @@ runs:
       if: runner.os == 'Windows'
       shell: bash
       run: |
-        choco install nasm --yes --no-progress
+        choco install nasm --version=3.2.0 --yes --no-progress
         echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
     - name: Rust toolchain (rust-toolchain.toml)
       shell: bash

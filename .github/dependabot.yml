@@ -5,7 +5,8 @@
 # through CI, cargo-deny included.
 #
 # Not covered on purpose: the Rust toolchain (rust-toolchain.toml and the
-# Dockerfile's RUST_VERSION move together, by hand). The wasm-bindgen CLI
+# Dockerfile's RUST_VERSION and RUST_IMAGE move together, by hand), and NASM
+# on Windows (.github/actions/setup). The wasm-bindgen CLI
 # follows the crate in Cargo.lock by itself (.github/actions/setup).
 version: 2
 updates:
@@ -80,7 +81,8 @@ updates:
     cooldown:
       default-days: 3
 
-  # OpenTelemetry Collector, Prometheus and Grafana of the Compose stack
+  # OpenTelemetry Collector, Prometheus and Grafana of the Compose stack,
+  # pinned by digest
   - package-ecosystem: docker-compose
     directory: /deploy/compose
     schedule:
