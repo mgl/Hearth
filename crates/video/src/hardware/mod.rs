@@ -245,7 +245,7 @@ impl<T: Clone + Send> Card<T> {
     }
 
     /// It failed on a video someone sends, which may be made to: not used
-    /// for [a while](AGAIN), then tried again.
+    /// for a while, then tried again.
     pub fn failed(&self, why: &str) {
         self.failed_at(why, Instant::now());
     }

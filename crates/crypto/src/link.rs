@@ -9,7 +9,7 @@
 //! exchange is of no use to a future quantum computer either.
 //!
 //! Whoever reads the code over a shoulder could answer in place of either
-//! device. So both show six digits ([`Check`]) that the user compares, and
+//! device. So both show six digits ([`check`]) that the user compares, and
 //! that nobody can choose: each device adds a number drawn at random, and the
 //! new one commits to its own before it learns the other.
 
