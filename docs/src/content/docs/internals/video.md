@@ -65,7 +65,8 @@ and gets another one.
 - **Browser**: WebCodecs, in a worker of its own. The browser says what it
   encodes and decodes, and whether the hardware does the work.
 
-Pictures of more than 4096 × 2304 pixels are refused.
+Pictures of more than 4096 × 2304 pixels are refused, and so is an AV1 frame
+that makes more than four pictures.
 
 ### On the graphics card
 

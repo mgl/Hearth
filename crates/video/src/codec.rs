@@ -266,13 +266,16 @@ impl Decoder {
     }
 
     fn pictures(&mut self, show: &mut impl FnMut(Planes)) -> Result<(), String> {
+        let mut made = 0;
         loop {
             let mut pic = Dav1dPicture::default();
             let to = NonNull::from(&mut pic);
             // SAFETY: the context is open, and `pic` empty as it must be.
             let r = self.call(|ctx| unsafe { dav1d::dav1d_get_picture(Some(ctx), Some(to)).0 })?;
+            made += usize::from(r == 0);
+            let fits = made <= PICTURES;
             // SAFETY: a picture is whole, and valid until released below.
-            let shown = (r == 0).then(|| unsafe { planes(&pic).map(&mut *show) });
+            let shown = (r == 0 && fits).then(|| unsafe { planes(&pic).map(&mut *show) });
             // SAFETY: given by `dav1d_get_picture`, even without a picture,
             // and not used after. What the first call leaves in `pic` is an
             // empty picture of its own, with one allocation, which nothing
@@ -282,6 +285,7 @@ impl Decoder {
                 drop(pic.itut_t35_ref.take().map(|r| r.into_arc()));
             }
             match shown {
+                _ if !fits => return Err("AV1 decoder: too many pictures in a frame".into()),
                 Some(shown) => shown.ok_or("AV1 decoder: only 8 bit 4:2:0 is expected")?,
                 None if r == -EAGAIN => return Ok(()),
                 None => return Err(format!("AV1 decoder: picture: error {r}")),
@@ -309,6 +313,10 @@ impl Decoder {
         }
     }
 }
+
+/// Most pictures a frame makes: ours makes one, and a frame of a few bytes
+/// can ask for one of each of those before it.
+const PICTURES: usize = 4;
 
 /// The error of a decoder that panicked.
 const OVER: &str = "AV1 decoder: it failed earlier";
@@ -515,6 +523,28 @@ mod tests {
                 assert_eq!(r, Err("AV1 decoder: panic".into()));
             }
         }
+    }
+
+    #[test]
+    fn a_frame_makes_a_few_pictures_at_most() {
+        let mut enc = Encoder::new(config(Source::Camera, 320, 180)).unwrap();
+        let frames: Vec<Vec<u8>> = (0..=PICTURES as u32)
+            .map(|n| enc.encode(&scene(320, 180, n), false).unwrap().unwrap().0)
+            .collect();
+        let mut dec = Decoder::new().unwrap();
+        let mut n = 0;
+        dec.decode(&frames[..PICTURES].concat(), |_| n += 1)
+            .unwrap();
+        assert_eq!(n, PICTURES);
+        let r = dec.decode(&frames.concat(), |_| n += 1);
+        assert_eq!(r, Err("AV1 decoder: too many pictures in a frame".into()));
+        assert_eq!(n, 2 * PICTURES, "the one too many is not shown");
+        assert!(
+            dec.decode(&frames[1], |_| panic!("without its key frame"))
+                .is_err()
+        );
+        dec.decode(&frames[0], |_| n += 1).unwrap();
+        assert_eq!(n, 2 * PICTURES + 1);
     }
 
     #[test]
