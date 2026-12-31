@@ -32,6 +32,8 @@ mod alerts;
 mod backup;
 mod calls;
 mod conversation;
+#[cfg(not(target_arch = "wasm32"))]
+mod detached;
 mod dialogs;
 mod events;
 mod faces;

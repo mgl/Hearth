@@ -455,7 +455,7 @@ impl HearthApp {
             let e = t!("Audio unavailable: %{error}", error = e);
             window.push_notification(Notification::error(e), cx);
         }
-        self.set_call(c, window);
+        self.set_call(c, window, cx);
         self.listen_to_talk_key(cx);
     }
 }

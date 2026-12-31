@@ -265,6 +265,11 @@ fn disconnect(cx: &mut App) {
 fn closed(cx: &mut App) {
     let shell = cx.global_mut::<Shell>();
     shell.window = None;
+    // those of the videos: what they show goes with it
+    for window in cx.windows() {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    let shell = cx.global_mut::<Shell>();
     let left = match std::mem::replace(&mut shell.shown, Shown::Nothing) {
         Shown::Window(relays) => relays.update(cx, |relays, cx| relays.leave(cx)),
         _ => None,

@@ -39,6 +39,11 @@ Everyone's videos appear above the conversation, yours too. Click one to see it
 large, and click it again to go back. The button in the corner hides the
 conversation to give them more room.
 
+The button in the corner of a video opens it in its own window, to read a screen
+while you write, or on another display. There, <kbd>F11</kbd> or a double click
+fills the display. Close that window to bring the video back. The page in a
+browser has no such button.
+
 ### The sound of your screen
 
 From the desktop app, the others also hear what your other programs play:
