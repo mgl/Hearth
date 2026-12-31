@@ -125,7 +125,8 @@ enum Shown {
     Moving(Entity<Moving>),
 }
 
-/// What there is between the title bar and the edges of the window.
+/// What there is between the title bar, the relays and the edges of the
+/// window.
 fn room(window: &Window) -> gpui::Bounds<Pixels> {
     let (around, covered) = (window_paddings(window), covered(window));
     let mut room = gpui::Bounds::from_corners(
@@ -138,6 +139,11 @@ fn room(window: &Window) -> gpui::Bounds<Pixels> {
     if crate::frame::has_title_bar(window) {
         room.origin.y += TITLE_BAR_HEIGHT;
         room.size.height -= TITLE_BAR_HEIGHT;
+    }
+    // a narrow window shows them with the conversations only
+    if !is_narrow(window) {
+        room.origin.x += px(relays::RAIL_W);
+        room.size.width -= px(relays::RAIL_W);
     }
     room
 }
